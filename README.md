@@ -7,11 +7,16 @@ Every step goes into a record that shows if anyone changed it.
 **Status: being moved in.** The program works in a private prototype and is arriving here piece by piece, each piece
 through the checks in this repository. Nothing can be installed yet. The name is a placeholder.
 
-Here so far: the tamper-evident record. `cargo run -- record verify --home DIR` checks one and names every line that
-was changed, removed or added by hand.
+Here so far: the tamper-evident record and the sandbox. `cargo run -p workroom -- record verify --home DIR` checks a
+record and names every line that was changed, removed or added by hand. `cargo run -p fence -- describe` says what the
+sandbox can do on your machine.
 
+- [docs/architecture.md](docs/architecture.md): how the parts fit, and what they do and do not protect against
+- [docs/decisions.md](docs/decisions.md): why it is built this way
+- [docs/roadmap.md](docs/roadmap.md): what is next, and what the first version leaves out
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to set up a clone and propose a change
 - [docs/publishing.md](docs/publishing.md): how a change becomes public, and how a release is made
+- [AGENTS.md](AGENTS.md): instructions for coding agents that work on this repository
 - [SECURITY.md](SECURITY.md): how to report a vulnerability
 
 Licensed under [Apache-2.0](LICENSE).

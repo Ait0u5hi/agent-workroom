@@ -1,0 +1,55 @@
+# How it fits together
+
+Agent Workroom runs coding agents on your own machine and leaves the decisions to you. An agent works in a sandbox on a
+copy of your files. What it wrote comes back through one checked path, and you read the diff before it is merged.
+
+Parts marked *planned* are not in this repository yet; see [roadmap.md](roadmap.md).
+
+## The path of a task
+
+1. You describe a task for one of your git repositories. It gets a branch and a git worktree. *(planned)*
+2. The worktree's files are copied into an empty work copy, without git metadata.
+3. The agent program starts in the sandbox. It sees the work copy and not the worktree or your home folder.
+4. Its network is one socket. A proxy on the other side passes connections to listed places and refuses the rest.
+   *(proxy planned)*
+5. The page shows what the agent says, and you answer what it asks. *(planned)*
+6. The work copy is read back into the worktree, and the program commits it on the task's branch. *(commit planned)*
+7. You read the diff, ask a second agent for a review if you want one, and merge it or send it back. *(planned)*
+
+Each step goes into the record. The record is here; the steps that write to it arrive with the page.
+
+## The parts
+
+| Where | What it does |
+|---|---|
+| `crates/ledger` | The record: one JSON entry per line, each holding the hash of the one before |
+| `crates/store` | A second copy of those hashes in SQLite, so that a shortened or rebuilt record shows |
+| `crates/fence` | The sandbox, files in and out, and the environment an agent starts with. Its program is `workroom-fence` |
+| `crates/workroom` | The command line. Later also the page |
+
+The top of each source file says what it promises and what it does not.
+
+## What is trusted
+
+Trusted: you, your user account, the kernel, bubblewrap, git, and this program. **Not** trusted: what an agent writes or
+prints, and any file it has touched.
+
+| An agent might | What stands against it |
+|---|---|
+| Read your files or keys | The sandbox shows `/usr`, a minimal `/etc`, the work copy and what the caller adds by name |
+| Find a credential in its environment | It starts with a list of allowed variables, not a copy of yours |
+| Send data away | The sandbox has no network of its own, only the socket it is given |
+| Plant a git hook or a link that acts on your side | No link is followed and no git metadata is taken back |
+| Overwrite what you changed meanwhile | A file that changed on your side is left alone and named in the report |
+| Keep running | It ends when its launcher ends, and stopping a session ends what is left in its scopes |
+
+## What this does not protect against
+
+- **A kernel fault.** The sandbox shares your kernel. It is not a virtual machine.
+- **An old bubblewrap.** Before 0.8.0, a sandboxed program can make user namespaces of its own, which exposes more of the
+  kernel. `workroom-fence describe` says what your version offers.
+- **Anything you give the agent.** It can read what it is shown and send it to any place on its network list.
+- **Someone with your account.** They can rewrite the record and its second copy together. The record shows changes made
+  to one of them, not a careful change to both.
+- **Bad code.** The sandbox limits what an agent can do while it works. It says nothing about what it wrote, so read the
+  diff before you merge or run it.

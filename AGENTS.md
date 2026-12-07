@@ -1,0 +1,29 @@
+# Instructions for coding agents
+
+This repository is public from the first push, and it is being filled piece by piece. Read these first:
+
+- [docs/architecture.md](docs/architecture.md): the parts, how they fit, and what each protects against
+- [docs/decisions.md](docs/decisions.md): what was chosen, what was not, and what would change it
+- [docs/roadmap.md](docs/roadmap.md): what is here, what is next, and what the first version leaves out
+- [docs/publishing.md](docs/publishing.md): the path from a change to a release
+
+## Commands
+
+- `make setup` once in a clone: it turns the git hooks on.
+- `make ci` before every push. CI runs the same command.
+- `make pr TEXT=FILE` opens a draft pull request after checking its text (first line: title; rest: body).
+
+## Rules
+
+- Work on a branch, one logical change per commit. `main` takes pull requests only.
+- Never go around a hook (`--no-verify`) or weaken a check to get a change through. If a check is wrong, fix it in its
+  own change, with a test.
+- Write for a reader who has only this repository. No private names, home paths, private addresses, chat ids or tokens,
+  in files, commit messages or pull requests.
+- Do not bring in code under a copyleft licence (GPL, AGPL), or code written from reading such code.
+- A new dependency needs a reason in the pull request and a licence that `make licences` accepts.
+- A change to a security boundary (the sandbox, the proxy, the environment rules, the record) needs a test that fails
+  without it, and a matching change in `docs/architecture.md` if what is promised changes.
+- Reverse a decision in `docs/decisions.md` by editing its entry in the same pull request, not silently in code.
+- Say what was run and what it printed. A check that was not run is reported as not run.
+- Add a line to `CHANGELOG.md` for a change a user or contributor would notice.
