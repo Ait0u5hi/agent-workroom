@@ -8,3 +8,4 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - The tamper-evident record, and `workroom record` to check one.
 - The rules for the environment an agent starts with, and for starting one without a sandbox.
 - Files in and out of an agent's work copy: no link followed, no git metadata back, nothing changed by a copy that fails.
+- The sandbox: an agent's session behind bubblewrap, with no network unless a relay socket is given.
