@@ -2,6 +2,8 @@
 
 1. Clone the repository and run `make setup` once. It turns on the git hooks for that clone. You need `git`, `make`,
    a C compiler, Python 3.10 or newer, and Rust through `rustup` (the version is in `rust-toolchain.toml`).
+   The sandbox and its tests need Linux with `bubblewrap`, `socat` and a systemd user session. On Ubuntu 24.04, programs
+   may not make user namespaces by default, which bubblewrap needs; `.github/workflows/ci.yml` shows the setting.
 2. Work on a branch, one logical change per commit.
 3. Run `make ci`. CI runs the same command.
 4. Open a pull request against `main`.

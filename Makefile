@@ -4,7 +4,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := ci
 PYTHON ?= python3
 
-.PHONY: setup ci hooks public test-checks rust licences pr
+.PHONY: setup ci hooks public test-checks rust test-fence licences pr
 
 # Turn the git hooks on for this clone. A contributor needs nothing else. A maintainer passes the list of private
 # names and the leak gate:  make setup PRIVATE_NAMES_FILE=/path/to/list LEAK_GATE=/path/to/gate
@@ -16,7 +16,7 @@ setup:
 	@if [ -n "$(LEAK_GATE)" ]; then git config leakgate.path "$(LEAK_GATE)"; fi
 	@echo "setup: hooks are on for this clone"
 
-ci: hooks public test-checks rust licences
+ci: hooks public test-checks rust test-fence licences
 	@echo "ci: every check passed"
 
 # A clone without the hooks would push unchecked, so the local check refuses to pass there. CI has no hooks to run.
@@ -34,6 +34,11 @@ rust:
 	cargo fmt --all --check
 	cargo clippy --locked --workspace --all-targets -- -D warnings
 	cargo test --locked --workspace
+
+# The sandbox, started for real and judged from outside it. Needs bubblewrap.
+test-fence:
+	cargo build --locked -p fence
+	$(PYTHON) crates/fence/tests/live.py target/debug/workroom-fence
 
 # Every dependency has a licence this project can ship with.
 licences:
