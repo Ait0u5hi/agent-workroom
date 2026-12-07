@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Refuse a commit message that is not fit for a public repository.
+set -euo pipefail
+exec python3 "$(git rev-parse --show-toplevel)/scripts/check_public_text.py" "$(git rev-parse --show-toplevel)" --text "$1"

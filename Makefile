@@ -1,0 +1,37 @@
+# The one task surface. `make setup` once per clone, then `make ci` before a change goes up: CI runs the same command.
+SHELL := /bin/bash
+.SHELLFLAGS := -eu -o pipefail -c
+.DEFAULT_GOAL := ci
+PYTHON ?= python3
+
+.PHONY: setup ci hooks public test-checks pr
+
+# Turn the git hooks on for this clone. A contributor needs nothing else. A maintainer passes the list of private
+# names and the leak gate:  make setup PRIVATE_NAMES_FILE=/path/to/list LEAK_GATE=/path/to/gate
+PRIVATE_NAMES_FILE ?= none
+LEAK_GATE ?=
+setup:
+	git config core.hooksPath .githooks
+	git config publictext.names "$(PRIVATE_NAMES_FILE)"
+	@if [ -n "$(LEAK_GATE)" ]; then git config leakgate.path "$(LEAK_GATE)"; fi
+	@echo "setup: hooks are on for this clone"
+
+ci: hooks public test-checks
+	@echo "ci: every check passed"
+
+# A clone without the hooks would push unchecked, so the local check refuses to pass there. CI has no hooks to run.
+hooks:
+	@[ -n "$${CI:-}" ] || [ "$$(git config --get core.hooksPath)" = .githooks ] || { echo "the git hooks are off in this clone: run make setup" >&2; exit 1; }
+
+public:
+	$(PYTHON) scripts/check_public_text.py .
+
+# The checks' own tests: each rule must refuse a planted example.
+test-checks:
+	$(PYTHON) -m unittest discover -s tests/checks -p 'test_*.py'
+
+# Open a draft pull request for the current branch from a file (first line: title; rest: body). The text is checked
+# first, because the edit history of a pull request stays public.   make pr TEXT=/tmp/pr.md
+pr:
+	$(PYTHON) scripts/check_public_text.py . --text "$(TEXT)"
+	gh pr create --draft --title "$$(head -n 1 "$(TEXT)")" --body-file <(tail -n +2 "$(TEXT)")
