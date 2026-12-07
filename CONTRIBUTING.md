@@ -1,7 +1,7 @@
 # Contributing
 
-1. Clone the repository and run `make setup` once. It turns on the git hooks for that clone. You need `git`, `make`
-   and Python 3.10 or newer.
+1. Clone the repository and run `make setup` once. It turns on the git hooks for that clone. You need `git`, `make`,
+   a C compiler, Python 3.10 or newer, and Rust through `rustup` (the version is in `rust-toolchain.toml`).
 2. Work on a branch, one logical change per commit.
 3. Run `make ci`. CI runs the same command.
 4. Open a pull request against `main`.

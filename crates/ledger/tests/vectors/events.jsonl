@@ -1,0 +1,5 @@
+{"ts": 1722600000.0, "action": "task.created", "task": "T-1", "actor": "person:maya"}
+{"ts": 1722600000.1, "action": "session.started", "task": "T-1", "actor": "agent:builder"}
+{"ts": 1722600001.3000000004, "action": "task.submitted", "task": "T-1", "actor": "agent:builder", "usage": {"input_tokens": 123, "output_tokens": 456, "cost_usd": 0.000123}, "duration_s": 12.5, "note": "café ☕ <>&/"}
+{"ts": 1722600002, "action": "review.finished", "task": "T-1", "actor": "agent:reviewer", "verdict": "approve", "usage": {"cost_usd": null}, "findings": [], "again": true}
+{"ts": 1722600003.5, "action": "task.merged", "task": "T-1", "actor": "person:maya", "big": 123456789012345678901234567890, "small": 1e-05, "wide": 1e+16, "emoji": "\ud83d\ude00", "tab": "a\tb\u0000"}

@@ -4,7 +4,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := ci
 PYTHON ?= python3
 
-.PHONY: setup ci hooks public test-checks pr
+.PHONY: setup ci hooks public test-checks rust licences pr
 
 # Turn the git hooks on for this clone. A contributor needs nothing else. A maintainer passes the list of private
 # names and the leak gate:  make setup PRIVATE_NAMES_FILE=/path/to/list LEAK_GATE=/path/to/gate
@@ -16,7 +16,7 @@ setup:
 	@if [ -n "$(LEAK_GATE)" ]; then git config leakgate.path "$(LEAK_GATE)"; fi
 	@echo "setup: hooks are on for this clone"
 
-ci: hooks public test-checks
+ci: hooks public test-checks rust licences
 	@echo "ci: every check passed"
 
 # A clone without the hooks would push unchecked, so the local check refuses to pass there. CI has no hooks to run.
@@ -29,6 +29,15 @@ public:
 # The checks' own tests: each rule must refuse a planted example.
 test-checks:
 	$(PYTHON) -m unittest discover -s tests/checks -p 'test_*.py'
+
+rust:
+	cargo fmt --all --check
+	cargo clippy --locked --workspace --all-targets -- -D warnings
+	cargo test --locked --workspace
+
+# Every dependency has a licence this project can ship with.
+licences:
+	$(PYTHON) scripts/check_licences.py
 
 # Open a draft pull request for the current branch from a file (first line: title; rest: body). The text is checked
 # first, because the edit history of a pull request stays public.   make pr TEXT=/tmp/pr.md

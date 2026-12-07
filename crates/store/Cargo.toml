@@ -1,0 +1,11 @@
+[package]
+name = "store"
+description = "The anchor copy of the record, in SQLite."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ledger = { path = "../ledger" }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
