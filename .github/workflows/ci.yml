@@ -1,0 +1,68 @@
+# The backstop. The git hooks stop a leak before it is public; this catches a clone that had no hooks.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    # GitHub-hosted on purpose: a self-hosted runner would run code from any pull request on its own machine.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Say whether the private-name list is here
+        env:
+          PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
+        run: |
+          # GitHub gives no secrets to a pull request from a fork; the other rules still run.
+          if [ -z "$PRIVATE_NAMES" ]; then
+            git config publictext.names none
+            echo "::notice::No private-name list in this run; every other rule is checked."
+          fi
+      - name: make ci
+        env:
+          PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
+        run: make ci
+      - name: Pull request title and body
+        if: github.event_name == 'pull_request'
+        env:
+          PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: printf '%s\n%s\n' "$PR_TITLE" "$PR_BODY" | python3 scripts/check_public_text.py . --text -
+
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Scan the whole history for credentials
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --max-time 120 -o gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tgz" | sha256sum --check --quiet
+          tar -xzf gitleaks.tgz gitleaks
+          # The built-in rules, never a config from the scanned tree: a change must not be able to excuse its own leak.
+          printf '[extend]\nuseDefault = true\n' > rules.toml
+          ./gitleaks git --config rules.toml --redact --verbose "$GITHUB_WORKSPACE"
