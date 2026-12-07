@@ -1,0 +1,59 @@
+# How a change becomes public, and how it ships
+
+Everything in this repository is public from its first push: branches, commit messages, pull requests and build logs.
+Deleting something later does not take it back. So the checks run by themselves, as early as they can.
+
+## The path of a change
+
+| Step | What runs | What it refuses |
+|---|---|---|
+| `git commit` | `.githooks/pre-commit`, `.githooks/commit-msg` | Private text in the staged files or the message |
+| `git push` | `.githooks/pre-push` | The same in every pushed commit and the whole tree; for maintainers also credentials and wrong commit identities |
+| Arriving at GitHub | Push protection | Credentials in a known format |
+| `make pr` | The same text check | Private text in the pull request's title or body |
+| Pull request | CI: `checks` and `secrets` | All of the above again, and a credential anywhere in history |
+| Merge | The rules for `main` | A direct push, a force push, or a merge while a check is red |
+
+The push hook is the one that matters most, because a pushed branch is public before CI starts. CI is there for a
+clone that had no hooks. `make ci` fails in a clone where the hooks are off.
+
+## What is checked
+
+`scripts/check_public_text.py` describes every rule at its top. A file outside its list of allowed places is refused
+too, so a new kind of file is a decision and not an accident.
+
+The names of private machines, repositories and people are a special case: a list of them in this repository would
+publish them. The list stays outside. A maintainer's clone reads it from a file, CI can read it from the secret
+`PRIVATE_NAMES`, and a finding never prints the name.
+
+The checks have tests that plant a violation of each rule and require a refusal (`make test-checks`).
+
+## Bringing in existing code
+
+Code from a private prototype comes in by files, never by history. Each piece is one pull request, builds and passes
+its tests on its own, and has been read for private text as well as checked for it. Nothing derived from
+copyleft-licensed code comes in.
+
+## Releases
+
+This is the design. The release workflow arrives together with the first program that can be released.
+
+1. A pull request sets the version and moves the "Unreleased" notes in `CHANGELOG.md` under it.
+2. After the merge, a maintainer pushes the tag `vX.Y.Z` on `main`.
+3. CI builds that tag on GitHub's own machines, for Linux on x86-64 and ARM64. It runs the tests, writes the SHA-256
+   sums and a signed statement of how the files were built, and makes a *draft* release.
+4. A maintainer installs from the draft on a clean machine, following only the README, and then publishes it.
+
+No release is built on a personal machine, and no publishing key is stored on one. A published version is never
+changed: a bad one is marked as such and followed by a new one.
+
+The program runs on the user's own machine, so there is no server to deploy to. Going back means installing the
+previous version. A change to stored data must say in the changelog whether the previous version can still read it.
+
+## Repository settings
+
+These cannot be set from a file, so a maintainer sets them once:
+
+- Import `.github/rulesets/main.json` under Settings, Rules, Rulesets.
+- Turn on private vulnerability reporting, secret scanning and push protection under Settings, Advanced Security.
+- Optionally add the Actions secret `PRIVATE_NAMES`, one name per line.
