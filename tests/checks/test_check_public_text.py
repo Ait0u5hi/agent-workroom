@@ -1,9 +1,13 @@
 """Tests for scripts/check_public_text.py: each rule refuses a planted example, and clean text passes."""
 import importlib.util
+import os
 import pathlib
 import subprocess
 import tempfile
 import unittest
+
+# CI sets the real list for the check itself. The tests bring lists of their own, which it would override.
+os.environ.pop("PRIVATE_NAMES", None)
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("check_public_text", ROOT / "scripts" / "check_public_text.py")
