@@ -81,3 +81,14 @@ Every step is one line of JSON that holds the hash of the line before. The hashe
   [publishing.md](publishing.md) in daily use.
 - **Not chosen:** MIT, which says nothing about patents. A copyleft licence, which limits who can build on it.
 - **Would change it:** nothing expected. Changing a licence later needs every contributor's agreement.
+
+## 9. A wall around the sign-in, made of the agent program's own features
+
+The agent program gets managed settings that close its sign-in to its own tools: its command sandbox, its deny rules, and
+a check by this program before every tool call. Text shaped like a sign-in token is also taken out of what is stored.
+
+- **Why:** by entry 6 the unmodified program needs its own sign-in, so the file has to be where the program runs. Its
+  tools do not need it.
+- **Not chosen:** a relay that holds the sign-in outside the sandbox, which the terms in entry 6 do not allow for a
+  subscription. A second sandbox for the tools alone, which is a stronger wall but means replacing the program's tools.
+- **Would change it:** a test that gets past it. None has been tried with the real program, so it counts as not proven.

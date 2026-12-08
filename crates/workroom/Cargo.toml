@@ -7,5 +7,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+agent = { path = "../agent" }
 ledger = { path = "../ledger" }
 store = { path = "../store" }
+
+[dev-dependencies]
+serde_json = "1.0.154"

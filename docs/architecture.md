@@ -26,6 +26,7 @@ Each step goes into the record. The record is here; the steps that write to it a
 | `crates/fence` | The sandbox, files in and out, and the environment an agent starts with. Its program is `workroom-fence` |
 | `crates/proxy` | The one way out to the network: tunnels to listed places, and a count of what passed and what was refused |
 | `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge |
+| `crates/agent` | The agent program: how it is shown in the sandbox, what it may do without asking, and the wall around its sign-in |
 | `crates/workroom` | The command line. Later also the page |
 
 The top of each source file says what it promises and what it does not.
@@ -50,6 +51,9 @@ prints, and any file it has touched.
 - **A kernel fault.** The sandbox shares your kernel. It is not a virtual machine.
 - **An old bubblewrap.** Before 0.8.0, a sandboxed program can make user namespaces of its own, which exposes more of the
   kernel. `workroom-fence describe` says what your version offers.
+- **An agent after its own sign-in.** The agent program needs its sign-in file, so the file is inside the sandbox,
+  read-only. The wall is meant to keep the agent's tools from it (`workroom wall-settings` prints it). It is built from
+  the agent program's own features, and no test with the real program has tried to get past it. Do not count on it yet.
 - **Anything you give the agent.** It can read what it is shown and send it to any place on its network list.
 - **Someone with your account.** They can rewrite the record and its second copy together. The record shows changes made
   to one of them, not a careful change to both.
