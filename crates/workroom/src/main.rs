@@ -1,5 +1,8 @@
-//! `workroom`: the command line. So far it checks a record; the page that runs agents and writes one comes later.
+//! `workroom`: the command line. `workroom start` runs agents and answers the HTTP API; its page comes later.
 
+mod api;
+mod db;
+mod engine;
 mod record;
 
 use std::path::PathBuf;
@@ -29,6 +32,7 @@ fn main() -> ExitCode {
             eprint!("{}", out.stderr);
             ExitCode::from(out.code)
         }
+        Some("start") => api::main(&args[1..]),
         // The check the agent program asks before every tool call, inside the sandbox.
         Some("wall-hook") => {
             let (code, why) = agent::wall::hook_main(&args[1..], &mut std::io::stdin().lock());
@@ -39,7 +43,9 @@ fn main() -> ExitCode {
         }
         Some("wall-settings") => wall_settings(&args[1..]),
         _ => {
-            eprintln!("usage: workroom --version | record COMMAND | wall-settings [--home DIR]");
+            eprintln!(
+                "usage: workroom --version | start | record COMMAND | wall-settings [--home DIR]"
+            );
             ExitCode::from(2)
         }
     }

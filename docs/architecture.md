@@ -7,15 +7,15 @@ Parts marked *planned* are not in this repository yet; see [roadmap.md](roadmap.
 
 ## The path of a task
 
-1. You describe a task for one of your git repositories. It gets a branch and a git worktree. *(planned)*
+1. You describe a task for one of your git repositories. It gets a branch and a git worktree.
 2. The worktree's files are copied into an empty work copy, without git metadata.
 3. The agent program starts in the sandbox. It sees the work copy and not the worktree or your home folder.
 4. Its network is one socket. A proxy on the other side passes connections to listed places and refuses the rest.
-5. The page shows what the agent says, and you answer what it asks. *(planned)*
-6. The work copy is read back into the worktree, and the program commits it on the task's branch. *(commit planned)*
-7. You read the diff, ask a second agent for a review if you want one, and merge it or send it back. *(planned)*
+5. The page shows what the agent says, and you answer what it asks. *(the page is planned; its HTTP API is here)*
+6. The work copy is read back into the worktree, and the program commits it on the task's branch.
+7. You read the diff, ask a second agent for a review if you want one, and merge it or send it back.
 
-Each step goes into the record. The record is here; the steps that write to it arrive with the page.
+Each step goes into the record.
 
 ## The parts
 
@@ -27,7 +27,7 @@ Each step goes into the record. The record is here; the steps that write to it a
 | `crates/proxy` | The one way out to the network: tunnels to listed places, and a count of what passed and what was refused |
 | `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge |
 | `crates/agent` | The agent program: how it is shown in the sandbox, what it may do without asking, and the wall around its sign-in |
-| `crates/workroom` | The command line. Later also the page |
+| `crates/workroom` | The command line, and `workroom start`: tasks, sessions, reviews, merges, and the HTTP API for the page. Later also the page |
 
 The top of each source file says what it promises and what it does not.
 
@@ -44,6 +44,7 @@ prints, and any file it has touched.
 | Plant a git hook or a link that acts on your side | No link is followed and no git metadata is taken back |
 | Overwrite what you changed meanwhile | A file that changed on your side is left alone and named in the report |
 | Add work after you read the diff | A merge takes the commit you read, not whatever the branch is at by then |
+| Write its reviewer's instructions | A reviewer gets the project's `CLAUDE.md` as it was before the change |
 | Keep running | It ends when its launcher ends, and stopping a session ends what is left in its scopes |
 
 ## What this does not protect against
@@ -55,6 +56,8 @@ prints, and any file it has touched.
   read-only. The wall is meant to keep the agent's tools from it (`workroom wall-settings` prints it). It is built from
   the agent program's own features, and no test with the real program has tried to get past it. Do not count on it yet.
 - **Anything you give the agent.** It can read what it is shown and send it to any place on its network list.
+- **Other programs you run.** `workroom start` answers on 127.0.0.1 and refuses other accounts and other sites' pages. Any
+  program that runs as you can use it, because it has no sign-in of its own.
 - **Someone with your account.** They can rewrite the record and its second copy together. The record shows changes made
   to one of them, not a careful change to both.
 - **Filters and merge drivers in the repository's own `.git/config`.** Those run, and an agent's `.gitattributes` file can

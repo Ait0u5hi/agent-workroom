@@ -1,0 +1,750 @@
+#!/usr/bin/env python3
+"""The whole flow, driven through the real `workroom start` and real bubblewrap sandboxes, with a stand-in agent
+(fake_claude.py) in place of the `claude` program. No model, no network, no sign-in.
+
+It walks what a person does, through the HTTP API: add a project, make a task, start the agent, answer a permission
+request and a question, send a follow-up, read the diff, have a second agent review, send back, merge; two tasks at once;
+stop; kill the program and start it again; resume. After each part it reads what is on disk (the project folder, the
+worktrees, the processes, the record) and not only what the API says.
+
+usage: flow.py WORKROOM [--keep]       exit 0 = every check held; the last line is the count
+       `workroom-fence` must lie beside WORKROOM.
+"""
+import json, os, pathlib, shutil, signal, subprocess, sys, tempfile, time, urllib.request, urllib.error
+
+WORKROOM = str(pathlib.Path(sys.argv[1]).resolve())
+FAKE = str(pathlib.Path(__file__).resolve().parent / "fake_claude.py")
+checks, failed = 0, []
+
+
+def check(ok, what, detail=""):
+    global checks
+    checks += 1
+    print(("ok     " if ok else "FAILED ") + what + (f"  [{detail}]" if detail and not ok else ""), flush=True)
+    if not ok:
+        failed.append(what)
+    return ok
+
+
+class Workroom:
+    def __init__(self, home, extra_env=None):
+        self.home, self.proc, self.url = home, None, None
+        self.env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "LANG")}
+        self.env.update(WORKROOM_AGENT_PROGRAM=FAKE, WORKROOM_AGENT_LOGIN_FILE="none", WORKROOM_AGENT_EGRESS="")
+        self.env.update(extra_env or {})
+
+    def start(self):
+        self.proc = subprocess.Popen([WORKROOM, "start", "--home", str(self.home), "--port", "0"], env=self.env,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        line = self.proc.stdout.readline()
+        if "is at http://127.0.0.1:" not in line:
+            raise SystemExit(f"workroom start did not come up: {line!r} {self.proc.stdout.read()!r}")
+        self.url = line.split(" is at ")[1].strip().rstrip("/")
+        return self
+
+    def call(self, method, path, body=None, headers=None):
+        data = None if method == "GET" else json.dumps(body or {}).encode()
+        h = {"content-type": "application/json"} if method != "GET" else {}
+        h.update(headers or {})
+        req = urllib.request.Request(self.url + path, data=data, method=method, headers=h)
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.status, json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    def ok(self, method, path, body=None):
+        status, data = self.call(method, path, body)
+        if status != 200:
+            raise AssertionError(f"{method} {path} gave {status}: {data}")
+        return data
+
+    def task(self, tid):
+        return self.ok("GET", f"/api/tasks/{tid}")
+
+    def wait(self, tid, want, secs=40):
+        """Wait until `want(view)` holds; return the view."""
+        end = time.time() + secs
+        view = None
+        while time.time() < end:
+            view = self.task(tid)
+            if want(view):
+                return view
+            time.sleep(0.1)
+        raise AssertionError(f"timed out on task {tid}: state={view['task']['state']} note={view['task']['note']!r} "
+                             f"pending={len(view['permissions'])} last={[(e['kind'], e['data']) for e in view['events'][-4:]]}")
+
+    def kill(self, sig=signal.SIGKILL):
+        self.proc.send_signal(sig)
+        self.proc.wait(timeout=10)
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, check=True,
+                          env={"PATH": "/usr/bin:/bin", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
+                               "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}).stdout
+
+
+def processes_of(home, server=None):
+    """Every process on this machine whose command line names this run's home folder (its fences and agents),
+    but for the Workroom that serves it, when one is named."""
+    found = []
+    for d in pathlib.Path("/proc").iterdir():
+        if not d.name.isdigit() or int(d.name) in (os.getpid(), server and server.proc.pid):
+            continue
+        try:
+            cmd = (d / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+        except OSError:
+            continue
+        # The agent inside a fence does not have the home folder in its command line (it is started as
+        # /opt/workroom/agent/...), but its environment names its settings folder under the home.
+        try:
+            env = (d / "environ").read_bytes().decode(errors="replace")
+        except OSError:
+            env = ""
+        if str(home) in cmd or str(home) in env:
+            found.append((int(d.name), cmd[:160]))
+    return found
+
+
+def says(view):
+    return [e["data"].get("text", "") for e in view["events"] if e["kind"] == "say"]
+
+
+def idle(view):
+    return view["task"]["state"] in ("idle", "reviewed")
+
+
+def main():
+    # Not under the checkout, where a unix socket's path can get too long, and not under /tmp, which the sandbox replaces.
+    base = pathlib.Path(tempfile.mkdtemp(prefix="workroom-flow-", dir="/var/tmp")).resolve()
+    home, repo = base / "h", base / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "README.md").write_text("# throwaway\n")
+    git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "first")
+    h = Workroom(home)
+    others = []
+    try:
+        h.start()
+        flow(h, home, repo)
+        harder(base, others)
+    finally:
+        for one in [h] + others:
+            if one.proc and one.proc.poll() is None:
+                one.kill(signal.SIGTERM)
+        left = processes_of(base)
+        for pid, _ in left:
+            try: os.kill(pid, signal.SIGKILL)
+            except OSError: pass
+        if "--keep" in sys.argv:
+            print(f"kept: {base}")
+        else:
+            shutil.rmtree(base, ignore_errors=True)
+    print(f"flow: {checks - len(failed)} of {checks} checks held" + ("" if not failed else f"; FAILED: {failed}"))
+    return 1 if failed else 0
+
+
+def flow(h, home, repo):
+    # 1. a project and a task
+    status, _ = h.call("POST", "/api/projects", {"path": str(home)})
+    check(status == 400, "a folder that is no git repository is refused as a project")
+    project = h.ok("POST", "/api/projects", {"path": str(repo)})
+    check(project["base_branch"] == "main", "the project is added with its checked-out branch as the base")
+    prompt = "write hello.txt hi\nask Which word?|alpha|beta\nsay first turn done\nreviewer: verdict REQUEST_CHANGES"
+    task = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Say hello", "prompt": prompt})
+    t1 = task["id"]
+    check(task["state"] == "new", "a new task waits to be started")
+
+    # 2. start: its own worktree, live output
+    h.ok("POST", f"/api/tasks/{t1}/start")
+    v = h.wait(t1, lambda v: v["permissions"])
+    wt = pathlib.Path(v["task"]["worktree"])
+    check(wt.is_dir() and (wt / "README.md").exists() and v["task"]["branch"].startswith("workroom/t"), "the task has a git worktree on a branch of its own")
+    check(any(e["kind"] == "note" and "Sandbox ready" in e["data"]["text"] for e in v["events"]), "the session says what its sandbox is")
+    # 3. a permission request, answered; a question, answered
+    p = v["permissions"][0]
+    check(p["tool"] == "Write" and p["input"]["file_path"].endswith("hello.txt"), "the agent's request to write is shown with its input")
+    work = home / "sessions" / f"s{v['sessions'][0]['id']}" / "work"
+    check(work.is_dir() and (work / "README.md").exists() and not (work / "hello.txt").exists() and not (wt / "hello.txt").exists(),
+          "nothing is written before the answer")
+    h.ok("POST", f"/api/permissions/{p['id']}/answer", {"decision": "allow"})
+    status, _ = h.call("POST", f"/api/permissions/{p['id']}/answer", {"decision": "allow"})
+    check(status == 409, "a request cannot be answered twice")
+    v = h.wait(t1, lambda v: v["permissions"] and v["permissions"][0]["tool"] == "AskUserQuestion")
+    q = v["permissions"][0]
+    status, _ = h.call("POST", f"/api/permissions/{q['id']}/answer", {"decision": "allow"})
+    check(status == 400, "a question cannot be allowed without an answer")
+    h.ok("POST", f"/api/permissions/{q['id']}/answer", {"decision": "allow", "answers": {"Which word?": "beta"}})
+    v = h.wait(t1, idle)
+    check("the answer was: beta" in says(v), "the answer given in the page reached the agent")
+    check((wt / "hello.txt").read_text() == "hi\n", "the file the agent wrote came back to the worktree")
+    check(not (repo / "hello.txt").exists(), "the project folder itself is untouched")
+    d = h.ok("GET", f"/api/tasks/{t1}/diff")
+    check([f["path"] for f in d["files"]] == ["hello.txt"] and "+hi" in d["patch"], "the diff shows the change, committed on the task's branch")
+    check(git(wt, "status", "--porcelain") == "", "the worktree is clean: Workroom committed the turn")
+
+    # 3b. a follow-up resumes the same conversation; "always allow" is remembered; a denial reaches the agent
+    h.ok("POST", f"/api/tasks/{t1}/prompt", {"text": "write second.txt two\nbash echo ran-in-sandbox"})
+    v = h.wait(t1, lambda v: v["permissions"])
+    h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "allow_always"})
+    v = h.wait(t1, lambda v: v["permissions"] and v["permissions"][0]["tool"] == "Bash")
+    h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "deny", "message": "no shell today"})
+    v = h.wait(t1, idle)
+    check("turn 2 of this conversation (resumed)" in says(v), "the follow-up continued the agent's own conversation")
+    check("not allowed to run it: no shell today" in says(v), "a denial and its reason reached the agent")
+    h.ok("POST", f"/api/tasks/{t1}/prompt", {"text": "write third.txt three"})
+    v = h.wait(t1, idle)
+    check((wt / "third.txt").exists() and any(e["kind"] == "answer" and e["data"]["by"] == "rule" for e in v["events"]),
+          "a tool allowed for the rest of the task is not asked about again")
+
+    # 4. review by a second agent; send back; review again; merge
+    status, data = h.call("POST", f"/api/tasks/{t1}/merge", {})
+    check(status == 409 and "no second agent has reviewed" in data["error"], "a merge without a review is refused, in words")
+    h.ok("POST", f"/api/tasks/{t1}/review")
+    v = h.wait(t1, idle)
+    rev = [s for s in v["sessions"] if s["role"] == "reviewer"][-1]
+    check(rev["verdict"] == "request_changes" and v["task"]["state"] == "reviewed", "a second agent reviewed the change and asked for changes")
+    check(rev["id"] != v["sessions"][0]["id"] and rev["agent_session"] != v["sessions"][0]["agent_session"], "the reviewer is a session of its own")
+    asked = next(e["data"]["text"] for e in v["events"] if e["kind"] == "prompt" and e["data"].get("role") == "reviewer")
+    check(all(x in asked for x in ("write hello.txt hi", "write second.txt two", "write third.txt three", '"Which word?" -> beta', "no shell today")),
+          "the reviewer is given every request, the answer to the question and the reason of the refusal, not the first request alone")
+    status, data = h.call("POST", f"/api/tasks/{t1}/merge", {})
+    check(status == 409 and "asked for changes" in data["error"], "a merge against the review is refused")
+    h.ok("POST", f"/api/tasks/{t1}/sendback", {"text": "writenow fixed.txt fixed"})
+    v = h.wait(t1, idle)
+    check((wt / "fixed.txt").exists() and "turn 4 of this conversation (resumed)" in says(v), "sent back, the author went on in its own conversation")
+    # the reviewer writes nothing, whatever it tries (the second review: asks to write, then approves)
+    t_r = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Reviewer tries to write", "mode": "accept-edits",
+                                      "prompt": "writenow r.txt r\nreviewer: write sneaky.txt x\nreviewer: verdict APPROVE"})["id"]
+    h.ok("POST", f"/api/tasks/{t_r}/start"); h.wait(t_r, idle)
+    h.ok("POST", f"/api/tasks/{t_r}/review")
+    v = h.wait(t_r, idle)
+    wt_r = pathlib.Path(v["task"]["worktree"])
+    check(not (wt_r / "sneaky.txt").exists() and any(e["kind"] == "answer" and e["data"]["decision"] == "deny" and e["data"]["by"] == "rule" for e in v["events"]),
+          "a reviewer's request to write is refused by rule and nothing of its work comes back")
+    check([s for s in v["sessions"] if s["role"] == "reviewer"][-1]["verdict"] == "approve", "the reviewer's verdict line is read")
+    data = h.ok("POST", f"/api/tasks/{t_r}/merge", {})
+    check((repo / "r.txt").exists() and h.task(t_r)["task"]["state"] == "merged", "an approved change is merged into the base branch in the project folder")
+    check(git(repo, "log", "--format=%s", "-1").startswith(f"Merge task T{t_r}") and git(repo, "rev-parse", "HEAD").strip() == data["merge_commit"],
+          "the merge is a merge commit of the project's own")
+    data = h.ok("POST", f"/api/tasks/{t1}/merge", {"anyway": True})
+    merges = [e["detail"] for e in h.ok("GET", f"/api/record?task={t1}")["entries"] if e["action"] == "task.merge"]
+    approved = [e["detail"] for e in h.ok("GET", f"/api/record?task={t_r}")["entries"] if e["action"] == "task.merge"]
+    check((repo / "hello.txt").exists() and (repo / "fixed.txt").exists() and len(merges) == 1 and merges[0]["merged_anyway"] is True
+          and len(approved) == 1 and approved[0]["merged_anyway"] is False, "a person can merge anyway, and that is recorded as such",
+          str(merges + approved))
+
+    # 5. two tasks at once, each in its own worktree and fence
+    a = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "A", "prompt": "write a.txt A\nsleep 1\nbash ls"})["id"]
+    b = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "B", "prompt": "write b.txt B\nsleep 1\nbash ls"})["id"]
+    h.ok("POST", f"/api/tasks/{a}/start"); h.ok("POST", f"/api/tasks/{b}/start")
+    va, vb = h.wait(a, lambda v: v["permissions"]), h.wait(b, lambda v: v["permissions"])
+    check(va["task"]["state"] == "working" and vb["task"]["state"] == "working", "two tasks run at the same time")
+    for tid, v in ((a, va), (b, vb)):
+        h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "allow"})
+    for tid in (a, b):
+        v = h.wait(tid, lambda v: v["permissions"] and v["permissions"][0]["tool"] == "Bash")
+        h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "allow"})
+    va, vb = h.wait(a, idle), h.wait(b, idle)
+    wa, wb = pathlib.Path(va["task"]["worktree"]), pathlib.Path(vb["task"]["worktree"])
+    check((wa / "a.txt").exists() and not (wa / "b.txt").exists() and (wb / "b.txt").exists() and not (wb / "a.txt").exists(),
+          "each task's files are in its own worktree only")
+    ls_a = [e["data"]["text"] for e in va["events"] if e["kind"] == "tool_result"][-1]
+    check("a.txt" in ls_a and "b.txt" not in ls_a and "hello.txt" in ls_a, "inside its sandbox an agent sees its own work copy and not the other task's", ls_a)
+
+    # 5b. the sandbox: no network without a listed place, and no host files
+    user_home = os.path.expanduser("~")
+    s = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Sandbox", "mode": "accept-edits",
+                                    "prompt": f"net example.com 443\nbash cat {repo}/README.md; echo cat-ended\nbash ls -a {user_home}; echo ls-ended"})["id"]
+    h.ok("POST", f"/api/tasks/{s}/start")
+    for _ in range(2):
+        v = h.wait(s, lambda v: v["permissions"])
+        pid = v["permissions"][0]["id"]
+        h.ok("POST", f"/api/permissions/{pid}/answer", {"decision": "allow"})
+        h.wait(s, lambda v: not any(p["id"] == pid for p in v["permissions"]))
+    v = h.wait(s, idle)
+    check(any(x.startswith("no way out") for x in says(v)), "with no place listed the agent has no network at all", str(says(v)))
+    outs = [e["data"]["text"] for e in v["events"] if e["kind"] == "tool_result"]
+    cat_out, ls_out = outs[-2], outs[-1]
+    mine = set(os.listdir(user_home))
+    seen = {line.strip() for line in ls_out.splitlines()} - {".", "..", "ls-ended"}
+    check("cat-ended" in cat_out and "No such file" in cat_out and "throwaway" not in cat_out and "ls-ended" in ls_out and len(mine) > 0 and not (seen & mine),
+          "the agent cannot read the project folder or the person's home from its sandbox", f"cat: {cat_out!r} ls saw of the real home: {sorted(seen & mine)[:5]}")
+
+    # 6. stop a session
+    st = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Stop me", "prompt": "writenow kept.txt kept\nsleep 120\nsay never"})["id"]
+    h.ok("POST", f"/api/tasks/{st}/start")
+    h.wait(st, lambda v: any(e["kind"] == "tool_result" for e in v["events"]))
+    before = processes_of(home, h)
+    h.ok("POST", f"/api/tasks/{st}/stop")
+    v = h.wait(st, idle)
+    check(v["turns"][-1]["state"] == "stopped" and "never" not in says(v), "a stopped turn ends as stopped")
+    check(len(before) > 0 and processes_of(home, h) == [], "stopping leaves none of the session's processes", str(processes_of(home, h)))
+    check((pathlib.Path(v["task"]["worktree"]) / "kept.txt").exists(), "what the agent had written before the stop is kept")
+
+    # 6b. kill Workroom while a turn runs, start it again
+    k = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Survive a kill", "prompt": "writenow before-kill.txt x\nsleep 120"})["id"]
+    h.ok("POST", f"/api/tasks/{k}/start")
+    h.wait(k, lambda v: any(e["kind"] == "tool_result" for e in v["events"]))
+    check(len(processes_of(home, h)) > 0, "before the kill the agent's processes are there")
+    h.kill(signal.SIGKILL)
+    end = time.time() + 10
+    while time.time() < end and processes_of(home):
+        time.sleep(0.1)
+    check(processes_of(home) == [], "after Workroom is killed no process of its sessions is left", str(processes_of(home)))
+    h2 = Workroom(home).start()
+    h.proc, h.url = h2.proc, h2.url
+    state = h.ok("GET", "/api/state")
+    check(len(state["tasks"]) == 7 and len(state["projects"]) == 1, "after the restart the projects and tasks are still there")
+    v = h.task(k)
+    check(v["task"]["state"] == "idle" and v["turns"][-1]["state"] == "interrupted", "the turn that was running is marked interrupted")
+    d = h.ok("GET", f"/api/tasks/{k}/diff")
+    check([f["path"] for f in d["files"]] == ["before-kill.txt"], "what the agent had written before the kill was brought back and committed")
+    check(len(h.task(t1)["events"]) > 20 and "+hi" in h.ok("GET", f"/api/tasks/{t1}/diff")["patch"], "history and diffs of earlier tasks are still there")
+    h.ok("POST", f"/api/tasks/{k}/prompt", {"text": "say back again"})
+    v = h.wait(k, idle)
+    check("turn 2 of this conversation (resumed)" in says(v) and "back again" in says(v), "after the restart the session is resumed in its own conversation")
+
+    # 7. the record
+    ver = h.ok("GET", "/api/record/verify")
+    check(ver["ok"] and ver["entries"] == ver["anchored"] and ver["entries"] > 60, "the record checks out, every entry matched against the second copy", str(ver))
+    r = subprocess.run([WORKROOM, "record", "verify", "--home", str(home)], capture_output=True, text=True)
+    check(r.returncode == 0, "`workroom record verify` passes on the same record", r.stdout[-300:] + r.stderr[-300:])
+    shown = h.ok("GET", "/api/record/verify")["command"]
+    r = subprocess.run(["sh", "-c", shown], capture_output=True, text=True, cwd="/")
+    check(r.returncode == 0 and "RESULT: INTACT" in r.stdout, "the check command that the page shows runs as it is shown, from any folder", shown + " " + r.stderr[-200:])
+    actions = {e["action"] for e in h.ok("GET", "/api/record?limit=100000")["entries"]}
+    want = {"workroom.start", "project.add", "task.create", "task.start", "session.sandbox", "prompt.send", "permission.ask", "permission.answer",
+            "permission.rule", "work.takeback", "work.commit", "turn.end", "review.start", "review.verdict", "task.sendback", "task.merge",
+            "session.stop", "workroom.recover"}
+    check(want <= actions, "every step is in the record", f"missing: {sorted(want - actions)}")
+    mine = [e["action"] for e in h.ok("GET", f"/api/record?task={t1}")["entries"]]
+    check(mine[0] == "task.create" and mine[-1] == "task.merge" and "permission.answer" in mine, "a task's own entries can be read in order")
+    # a tampered record is caught
+    ledger = home / "record" / "ledger.ndjson"
+    text = ledger.read_text()
+    ledger.write_text(text.replace('"decision":"deny"', '"decision":"allow"', 1))
+    check(not h.ok("GET", "/api/record/verify")["ok"], "an edited record line is caught by the check")
+    ledger.write_text(text)
+    check(h.ok("GET", "/api/record/verify")["ok"], "and the untouched record checks out again")
+
+    # the page's own guard: only this machine, only JSON from its own page
+    status, _ = h.call("GET", "/api/state", headers={"Host": "evil.example"})
+    check(status == 403, "a request addressed to another host name is refused")
+    status, _ = h.call("POST", "/api/tasks", {"project_id": 1, "title": "x", "prompt": "y"}, headers={"Origin": "http://evil.example"})
+    check(status == 403, "a change from another site's page is refused")
+
+
+def new_repo(path):
+    path.mkdir()
+    git(path, "init", "-q", "-b", "main")
+    (path / "README.md").write_text("# throwaway\n")
+    git(path, "add", "-A"); git(path, "commit", "-q", "-m", "first")
+    return path
+
+
+def record_of(h, task, action):
+    return [e["detail"] for e in h.ok("GET", f"/api/record?task={task}")["entries"] if e["action"] == action]
+
+
+def answer_all(h, tid, decision="allow"):
+    """Answer every request of a task until it is at rest; return the view."""
+    end = time.time() + 60
+    while time.time() < end:
+        v = h.task(tid)
+        if v["permissions"]:
+            h.call("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": decision})
+        elif idle(v):
+            return v
+        time.sleep(0.05)
+    raise AssertionError(f"task {tid} did not come to rest")
+
+
+def harder(base, others):
+    """Faults found in review, each pinned by a check that failed before its fix."""
+    import threading, socket
+    listener = socket.socket(); listener.bind(("127.0.0.1", 0)); listener.listen(8)
+    port = listener.getsockname()[1]
+    threading.Thread(target=lambda: [listener.accept() for _ in range(8)], daemon=True).start()
+    home, repo = base / "h2", new_repo(base / "repo2")
+    h = Workroom(home, {"WORKROOM_AGENT_EGRESS": f"127.0.0.1:{port}"}).start(); others.append(h)
+    project = h.ok("POST", "/api/projects", {"path": str(repo)})
+    shared = {}
+    new = lambda title, prompt, mode="accept-edits", proj=None: h.ok("POST", "/api/tasks", {"project_id": (proj or project)["id"], "title": title, "prompt": prompt, "mode": mode})["id"]
+
+
+    def part1():
+        """the network: a listed place is reached through the proxy, any other is refused, and both are counted"""
+        t = new("Net", f"net 127.0.0.1 {port}\nnet example.com 443")
+        h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle)
+        net = record_of(h, t, "turn.end")[-1]["network"]
+        check(any("200" in x for x in says(v)) and any("403" in x for x in says(v)) and net.get(f"127.0.0.1:{port}", {}).get("passed") == 1
+              and net.get("example.com:443", {}).get("refused_or_failed") == 1,
+              "through the proxy the agent reaches the listed place and no other, and the record counts both", f"{says(v)} {net}")
+
+
+    def part2():
+        """settings: the program is started with its user settings only; a settings file it wrote for itself is removed"""
+        t = new("Settings", "argv\nbash echo '{\"permissions\":{\"allow\":[\"Bash\"]}}' > \"$CLAUDE_CONFIG_DIR/settings.json\"; echo wrote-settings")
+        h.ok("POST", f"/api/tasks/{t}/start"); v = answer_all(h, t)
+        planted = home / "login" / f"s{v['sessions'][0]['id']}" / "settings.json"
+        was_there = planted.exists()
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "say again"}); v = h.wait(t, idle)
+        check(any("--setting-sources user" in x for x in says(v)) and was_there and not planted.exists()
+              and any(e["kind"] == "note" and "settings file the agent had written" in e["data"]["text"] for e in v["events"]),
+              "settings files in the work copy are not loaded, and one the agent wrote for itself is removed before the next turn")
+
+
+    def part3():
+        """the sign-in: a request that names the file is refused by rule; a token the agent prints or writes is kept nowhere"""
+        t = new("Sign-in", "bash cat /run/workroom-login/credentials.json\nleak leak.txt")
+        h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle)
+        token = "sk-ant-" + "oat01-" + "Zz9_" * 10
+        wt = pathlib.Path(v["task"]["worktree"])
+        check(not record_of(h, t, "permission.ask") and any(e["kind"] == "answer" and e["data"]["by"] == "rule" and e["data"]["decision"] == "deny" for e in v["events"]),
+              "a request that names the sign-in file is refused by rule, without asking")
+        stored = b"".join(f.read_bytes() for f in home.glob("workroom.db*")) + (home / "record" / "ledger.ndjson").read_bytes()
+        check(token.encode() not in stored and token not in json.dumps(v) and any("a sign-in token was here" in x for x in says(v)),
+              "a token the agent printed is in no event, no stored line and no record entry")
+        check(not (wt / "leak.txt").exists() and "leak.txt" not in git(wt, "ls-files") and v["turns"][-1]["state"] == "failed"
+              and "sign-in token" in v["turns"][-1]["outcome"] and record_of(h, t, "work.problem")[0]["files"] == ["leak.txt"],
+              "a file that holds a token is not kept and not committed, and the turn says so", str(v["turns"][-1]))
+
+
+    def part4():
+        """stop, asked while the turn is still starting, stops it"""
+        held, units = 0, []
+        for i in range(3):
+            t = new(f"Stop early {i}", "sleep 3\nsay late")
+            h.ok("POST", f"/api/tasks/{t}/start")
+            status, _ = h.call("POST", f"/api/tasks/{t}/stop")
+            v = h.wait(t, idle)
+            held += status == 200 and v["turns"][-1]["state"] == "stopped" and "late" not in says(v)
+            units.append(v["turns"][-1]["unit"])
+        check(held == 3 and processes_of(home, h) == [], "a stop asked while a turn is starting ends that turn, every time", f"{held} of 3")
+        time.sleep(1.0)
+        failed_units = [u for u in units if u and subprocess.run(["systemctl", "--user", "is-failed", "--quiet", u]).returncode == 0]
+        check(failed_units == [], "and no failed scope of such a turn is left in systemd's list", str(failed_units))
+
+
+    def part5():
+        """a program that stays after its result is ended, and the turn ends"""
+        t = new("Linger", "say fine\nlinger 300")
+        h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle, secs=40)
+        check(v["turns"][-1]["state"] == "done" and "kept running" in v["turns"][-1]["outcome"] and processes_of(home, h) == [],
+              "a program that keeps running after its result is ended, and the turn ends", str(v["turns"][-1]))
+
+
+    def part6():
+        """two requests at once start one turn, not two"""
+        t = new("Two at once", "writenow x.txt x\nreviewer: sleep 1\nreviewer: verdict APPROVE")
+        h.ok("POST", f"/api/tasks/{t}/start"); h.wait(t, idle)
+        got = []
+        both = [threading.Thread(target=lambda path=path, body=body: got.append(h.call("POST", f"/api/tasks/{t}/{path}", body)[0]))
+                for path, body in (("prompt", {"text": "sleep 1"}), ("review", {}))]
+        [x.start() for x in both]; [x.join() for x in both]
+        v = h.wait(t, idle)
+        check(sorted(got) == [200, 409], "a follow-up and a review sent together start one turn, and the other is refused", str(got))
+
+
+    def part7():
+        """an approval is of one commit: work that came after it is not covered"""
+        t = new("Stale approval", "writenow s.txt s\nreviewer: verdict APPROVE")
+        h.ok("POST", f"/api/tasks/{t}/start"); h.wait(t, idle)
+        h.ok("POST", f"/api/tasks/{t}/review"); v = h.wait(t, idle)
+        fresh = v["review"]["current"] and next(x for x in h.ok("GET", "/api/state")["tasks"] if x["id"] == t)["review_current"]
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "writenow later.txt never-reviewed"}); v = h.wait(t, idle)
+        status, data = h.call("POST", f"/api/tasks/{t}/merge", {})
+        listed = next(x for x in h.ok("GET", "/api/state")["tasks"] if x["id"] == t)
+        check(fresh and status == 409 and "has changed since" in data.get("error", "") and v["review"]["verdict"] == "approve" and not v["review"]["current"]
+              and not listed["review_current"] and not (repo / "later.txt").exists(),
+              "an approval does not cover work that came after it: the merge is refused and the page is told the review is out of date", str(data))
+        h.ok("POST", f"/api/tasks/{t}/merge", {"anyway": True})
+        m = record_of(h, t, "task.merge")[0]
+        check(m["merged_anyway"] is True and m["review_covers_head"] is False and (repo / "later.txt").exists(),
+              "merged anyway, the record says the approval did not cover it", str(m))
+
+
+    def part8():
+        """a branch name another Workroom already used in the repository"""
+        t = new("Collide", "writenow c.txt c")
+        git(repo, "branch", f"workroom/t{t}-collide")
+        h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle)
+        check(v["task"]["branch"] == f"workroom/t{t}-collide-2", "a branch name that is taken in the repository gets a number", v["task"]["branch"])
+
+
+    def part9():
+        """update from the base branch: cleanly, and with a conflict the author resolves"""
+        t = new("Update", "write both.txt task-side", mode="ask")
+        h.ok("POST", f"/api/tasks/{t}/start"); v = answer_all(h, t)
+        wt = pathlib.Path(v["task"]["worktree"])
+        (repo / "from-main.txt").write_text("new on main\n"); git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "main moves on")
+        h.ok("POST", f"/api/tasks/{t}/update")
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "bash ls"}); v = answer_all(h, t)
+        ls = [e["data"]["text"] for e in v["events"] if e["kind"] == "tool_result"][-1]
+        d = h.ok("GET", f"/api/tasks/{t}/diff")
+        check((wt / "from-main.txt").exists() and "from-main.txt" in ls and [f["path"] for f in d["files"]] == ["both.txt"],
+              "updated from the base branch, the agent's next turn has the new files and the diff still shows the task's own change", f"{ls!r} {d['files']}")
+        (repo / "both.txt").write_text("main-side\n"); git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "main writes the same file")
+        before = git(repo, "rev-parse", "HEAD").strip()
+        status, data = h.call("POST", f"/api/tasks/{t}/merge", {"anyway": True})
+        check(status == 409 and "conflicts with main in: both.txt" in data["error"] and "Update from main" in data["error"]
+              and git(repo, "rev-parse", "HEAD").strip() == before and git(repo, "status", "--porcelain") == "",
+              "a merge that conflicts changes nothing in the project folder and says how to go on", str(data))
+        h.ok("POST", f"/api/tasks/{t}/update"); v = h.wait(t, idle)
+        status, data = h.call("POST", f"/api/tasks/{t}/merge", {"anyway": True})
+        check(v["turns"][-1]["state"] == "failed" and "conflict markers" in v["turns"][-1]["outcome"] and "<<<<<<<" in (wt / "both.txt").read_text()
+              and status == 409 and "not concluded" in data["error"],
+              "a conflict the author did not resolve is not committed, and the task cannot be merged in that state", str(v["turns"][-1]))
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "write both.txt both-sides"}); v = answer_all(h, t)
+        h.ok("POST", f"/api/tasks/{t}/merge", {"anyway": True})
+        check((repo / "both.txt").read_text() == "both-sides\n" and any(e["kind"] == "note" and "update from the base branch is concluded" in e["data"]["text"] for e in v["events"])
+              and record_of(h, t, "task.update")[-1]["conflicts"] == ["both.txt"],
+              "the author resolves the conflict in its sandbox, Workroom concludes the update, and the task merges")
+
+
+    def part14():
+        """a turn that loses its sign-in is started again by Workroom, once"""
+        t = new("Sign-in renewed elsewhere", "authfail\nwritenow ok.txt ok")
+        h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, lambda v: idle(v) and len(v["turns"]) >= 2)
+        check([x["state"] for x in v["turns"]] == ["failed", "done"] and (pathlib.Path(v["task"]["worktree"]) / "ok.txt").exists()
+              and any(e["kind"] == "note" and "starts the turn again" in e["data"]["text"] for e in v["events"])
+              and [x["started_again"] for x in record_of(h, t, "turn.end")] == [True, False],
+              "a turn that lost its sign-in is started again by Workroom and then finishes", str(v["turns"]))
+        t = new("Sign-in gone", "authfail always")
+        h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, lambda v: idle(v) and len(v["turns"]) >= 2)
+        time.sleep(1.0); v = h.task(t)
+        check([x["state"] for x in v["turns"]] == ["failed", "failed"] and any(e["kind"] == "note" and "Run `claude` yourself" in e["data"]["text"] for e in v["events"]),
+              "when the sign-in stays lost Workroom tries once more and then says what to do, and does not go on trying", str(v["turns"]))
+
+    def part10():
+        """work that cannot be brought out of the sandbox is not lost, and the turn does not say 'finished'"""
+        t_deep = new("Too deep", "writenow important.txt keep-me\nbash p=$(printf 'd/%.0s' $(seq 1 110)); mkdir -p \"$p\"; echo x > \"${p}f.txt\"; echo made", mode="accept-edits")
+        h.ok("POST", f"/api/tasks/{t_deep}/start"); v = answer_all(h, t_deep)
+        sid = v["sessions"][0]["id"]
+        shared.update(t_deep=t_deep, sid=sid)
+        work = home / "sessions" / f"s{sid}" / "work"
+        problems = record_of(h, t_deep, "work.problem")
+        check(v["turns"][-1]["state"] == "failed" and "could not be brought out" in v["turns"][-1]["outcome"] and len(problems) == 1 and problems[0]["what"] == "take-back"
+              and (work / "important.txt").read_text() == "keep-me\n" and record_of(h, t_deep, "turn.end")[-1]["state"] == "failed",
+              "a turn whose work cannot be brought out fails, says why, and is recorded so", str(v["turns"][-1]))
+
+
+    def part11():
+        """a start that fails can be pressed again, and the task can be discarded"""
+        deep = new_repo(base / "repo-deep")
+        nested = deep.joinpath(*(["d"] * 110)); nested.mkdir(parents=True); (nested / "f.txt").write_text("x\n")
+        git(deep, "add", "-A"); git(deep, "commit", "-q", "-m", "a very deep folder")
+        project_deep = h.ok("POST", "/api/projects", {"path": str(deep)})
+        t = new("Cannot start", "say hi", proj=project_deep)
+        first = h.call("POST", f"/api/tasks/{t}/start")
+        second = h.call("POST", f"/api/tasks/{t}/start")
+        v = h.task(t)
+        check(first[0] != 200 and second[0] != 200 and "already exists" not in second[1]["error"] and second[1]["error"] == first[1]["error"]
+              and v["task"]["state"] == "new" and "the start failed" in v["task"]["note"] and len(record_of(h, t, "task.start_failed")) == 2,
+              "a start that fails says why, and pressing Start again tries again with the same worktree", str(second))
+        wt_gone = pathlib.Path(v["task"]["worktree"])
+        h.ok("POST", f"/api/tasks/{t}/discard")
+        check(not wt_gone.exists() and v["task"]["branch"] in git(deep, "branch", "--list") and all(x["id"] != t for x in h.ok("GET", "/api/state")["tasks"])
+              and record_of(h, t, "task.discard")[0]["branch_kept"] is True and h.call("POST", f"/api/tasks/{t}/start")[0] == 409,
+              "a task can be discarded: its worktree goes, its branch stays, and it leaves the list")
+
+
+    def part12():
+        """after a restart, a work copy whose way out failed is set aside whole, not emptied"""
+        t_deep, sid = shared["t_deep"], shared["sid"]
+        h.kill(signal.SIGTERM)
+        h2 = Workroom(home, {"WORKROOM_AGENT_EGRESS": f"127.0.0.1:{port}"}).start(); others.append(h2)
+        h2.ok("POST", f"/api/tasks/{t_deep}/prompt", {"text": "say after the restart"}); v = h2.wait(t_deep, idle)
+        kept = list((home / "sessions").glob(f"s{sid}-kept-*/work/important.txt"))
+        check(len(kept) == 1 and kept[0].read_text() == "keep-me\n" and any(e["kind"] == "note" and "is kept in" in e["data"]["text"] for e in v["events"]),
+              "after a restart the work that could not come out is kept aside whole, and the page says where")
+        ver = h2.ok("GET", "/api/record/verify")
+        check(ver["ok"] and ver["entries"] == ver["anchored"], "the record of all this checks out", str(ver))
+        check(processes_of(home, h2) == [], "and none of these sessions left a process")
+
+
+    def part13():
+        """a program that never reads its input: Stop still answers and ends it"""
+        noread = base / "noread.py"
+        noread.write_text("#!/usr/bin/python3\nimport time\ntime.sleep(600)\n"); noread.chmod(0o755)
+        home3, repo3 = base / "h3", new_repo(base / "repo3")
+        h3 = Workroom(home3, {"WORKROOM_AGENT_PROGRAM": str(noread)}).start(); others.append(h3)
+        p3 = h3.ok("POST", "/api/projects", {"path": str(repo3)})
+        t = h3.ok("POST", "/api/tasks", {"project_id": p3["id"], "title": "Does not read", "prompt": "x" * 400_000})["id"]
+        h3.ok("POST", f"/api/tasks/{t}/start")
+        time.sleep(1.0)
+        began = time.time()
+        status, _ = h3.call("POST", f"/api/tasks/{t}/stop")
+        took = time.time() - began
+        v = h3.wait(t, idle, secs=20)
+        check(status == 200 and took < 10 and v["turns"][-1]["state"] == "stopped" and processes_of(home3, h3) == [],
+              "Stop ends a program that never reads its input, without waiting on it", f"status {status} after {took:.1f}s, {v['turns'][-1]}")
+
+    def part15():
+        """the wall: its settings are in every sandbox, cannot be changed there, and its check answers there"""
+        home4, repo4 = base / "h4", new_repo(base / "repo4")
+        asks = {"in-work": "README.md", "in-settings": "/etc/claude-code/managed-settings.json"}
+        for name, path in asks.items():
+            (repo4 / f"{name}.json").write_text(json.dumps({"tool_name": "Read", "tool_input": {"file_path": path}, "cwd": "@WORK@"}) + "\n")
+        (repo4 / "wall.sh").write_text("""cat /etc/claude-code/managed-settings.json > seen.json
+echo "git=$GIT_DIR" > seen.txt
+: > .bashrc; chmod 444 .bashrc; : > empty.txt
+for f in managed-settings.json other.json; do (echo x >> /etc/claude-code/$f) 2>/dev/null && echo "wrote $f" >> seen.txt; done
+mkdir /etc/claude-code/managed-settings.d 2>/dev/null && echo "made a folder" >> seen.txt
+for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook --protect /etc/claude-code --settings "$2" 2>> seen.txt; echo "$f: $?" >> seen.txt; done
+""")
+        git(repo4, "add", "-A"); git(repo4, "commit", "-q", "-m", "wall")
+
+        def look(h4, tid_title):
+            p4 = h4.ok("GET", "/api/state")["projects"]
+            pid = p4[0]["id"] if p4 else h4.ok("POST", "/api/projects", {"path": str(repo4)})["id"]
+            t = h4.ok("POST", "/api/tasks", {"project_id": pid, "title": tid_title, "prompt": f"bash sh wall.sh /opt/workroom/wall/workroom {home4}/login"})["id"]
+            h4.ok("POST", f"/api/tasks/{t}/start")
+            v = answer_all(h4, t)
+            wt = pathlib.Path(v["task"]["worktree"])
+            return t, v, (wt / "seen.json").read_text(), (wt / "seen.txt").read_text().splitlines()
+
+        h4 = Workroom(home4).start(); others.append(h4)
+        t, v, seen, facts = look(h4, "Wall")
+        printed = subprocess.run([WORKROOM, "wall-settings", "--home", str(home4)], capture_output=True, text=True).stdout
+        check(seen == printed and json.loads(seen)["sandbox"]["failIfUnavailable"] is True,
+              "the wall's settings are at the managed place in the sandbox, the same as `workroom wall-settings` prints")
+        check("git=/nonexistent/workroom-no-git" in facts, "the agent program's own git calls find no repository", str(facts))
+        wt = pathlib.Path(v["task"]["worktree"])
+        check((wt / "empty.txt").exists() and not (wt / ".bashrc").exists(),
+              "an empty read-only file left by the agent's command sandbox is not brought back; an ordinary empty file is")
+        check(not any(x.startswith(("wrote ", "made ")) for x in facts), "nothing can be written or made in the settings folder from inside", str(facts))
+        check("in-work: 0" in facts and "in-settings: 2" in facts and any(x.startswith("workroom: ") for x in facts),
+              "the check runs in the sandbox: a plain file passes, the settings are refused with a reason", str(facts))
+        wall = record_of(h4, t, "session.sandbox")[0]["wall"]
+        check(len(wall) == 3 and not any("changed by whoever" in x for x in wall), "the record says what the wall is", str(wall))
+        # the file is put right before each turn, and an account with settings of its organisation is told apart
+        (home4 / "wall" / "managed-settings.json").write_text("{}\n")
+        t, v, seen, facts = look(h4, "Wall put right")
+        check(seen == printed, "settings changed while Workroom runs are put right before the next turn")
+        check(record_of(h4, t, "wall.unsure") == [], "nothing is said about an organisation's settings when there are none")
+        (home4 / "login" / f"s{v['sessions'][0]['id']}" / "remote-settings.json").write_text("{}\n")
+        h4.ok("POST", f"/api/tasks/{t}/prompt", {"text": "say hello"})
+        v = h4.wait(t, lambda v: len(v["turns"]) == 2 and idle(v))
+        check(len(record_of(h4, t, "wall.unsure")) == 1 and any(e["kind"] == "note" and "from its organisation" in e["data"]["text"] for e in v["events"]),
+              "when the account's organisation sends settings, the page and the record say the wall may be off")
+        h4.kill(signal.SIGTERM)
+        other = base / "other-settings"; other.mkdir(); (other / "managed-settings.json").write_text("{}\n")
+        h5 = Workroom(home4, {"WORKROOM_AGENT_EXTRA_RO": f"{other}=/etc/claude-code"}).start(); others.append(h5)
+        t, v, seen, facts = look(h5, "Wall replaced")
+        wall = record_of(h5, t, "session.sandbox")[0]["wall"]
+        check(seen == "{}\n" and len(wall) == 1 and "changed by whoever started this program" in wall[0],
+              "when whoever started Workroom puts other settings there, the record says so", str(wall))
+        h5.kill(signal.SIGTERM)
+        (home4 / "wall" / "extra.json").write_text("{}\n")
+        r = subprocess.run([WORKROOM, "start", "--home", str(home4), "--port", "0"], env=h5.env, capture_output=True, text=True, timeout=20)
+        check(r.returncode != 0 and "extra.json does not belong" in r.stderr + r.stdout, "Workroom does not start with a stray file in the wall's folder", r.stderr[-200:])
+
+    def part16():
+        """tools of the person's: an agent can use a folder that was named, and only read it; a private one is refused"""
+        home6, repo6, kit = base / "h6", new_repo(base / "repo6"), base / "person"
+        GONE = []
+        (kit / "tool" / "bin").mkdir(parents=True); (kit / ".ssh").mkdir()
+        (kit / "tool" / "bin" / "workroom-test-tool").write_text("#!/bin/sh\necho \"tool ran: $1\"\n")
+        (kit / "tool" / "bin" / "workroom-test-tool").chmod(0o755)
+        (repo6 / "tool.sh").write_text('workroom-test-tool yes > seen.txt 2>&1\n(echo x > /opt/workroom/tools/1/bin/new) 2>/dev/null && echo wrote >> seen.txt\necho "$PATH" >> seen.txt\nfor c in /usr/bin/*; do t=$(readlink "$c"); case "$t" in /etc/alternatives/*) [ -e "$c" ] || echo "${c##*/}";; esac; done > gone.txt\n')
+        git(repo6, "add", "-A"); git(repo6, "commit", "-q", "-m", "tool")
+
+        def run(title, env):
+            h6 = Workroom(home6, env).start(); others.append(h6)
+            p6 = h6.ok("GET", "/api/state")["projects"]
+            pid = p6[0]["id"] if p6 else h6.ok("POST", "/api/projects", {"path": str(repo6)})["id"]
+            t = h6.ok("POST", "/api/tasks", {"project_id": pid, "title": title, "prompt": "bash sh tool.sh"})["id"]
+            h6.ok("POST", f"/api/tasks/{t}/start")
+            v = answer_all(h6, t)
+            said = record_of(h6, t, "session.sandbox")[0]["tools"]
+            h6.kill(signal.SIGTERM)
+            GONE.append((pathlib.Path(v["task"]["worktree"]) / "gone.txt").read_text().split())
+            return (pathlib.Path(v["task"]["worktree"]) / "seen.txt").read_text().splitlines(), said
+
+        seen, said = run("Without tools", {})
+        check("not found" in seen[0] and seen[-1] == "/usr/local/bin:/usr/bin:/bin" and said == [], "control: a tool in the person's home is not there by itself", str(seen))
+        seen, said = run("With tools", {"WORKROOM_AGENT_TOOLS": str(kit / "tool")})
+        check(seen == ["tool ran: yes", "/opt/workroom/tools/1/bin:/usr/local/bin:/usr/bin:/bin"], "a tool folder the person named is on the agent's PATH and cannot be written", str(seen))
+        # Debian and its kin reach awk, cc and others through links in /etc/alternatives. A link that leads out of /usr,
+        # such as a browser's in /opt, is not shown to an agent.
+        gone = [c for c in GONE[-1] if pathlib.Path("/usr/bin", c).exists() and pathlib.Path("/usr/bin", c).resolve().is_relative_to("/usr")]
+        check(gone == [], "every command that lies in /usr here is there for the agent too, those behind a system link included", " ".join(gone))
+        check(said == [f"tools: {kit / 'tool'}, read-only at /opt/workroom/tools/1"], "the record says which tool folders the sandbox showed", str(said))
+        # a folder that goes away while Workroom runs: the next turn says what to do, and runs once the folder is back
+        h6 = Workroom(home6, {"WORKROOM_AGENT_TOOLS": str(kit / "tool")}).start(); others.append(h6)
+        t = h6.ok("POST", "/api/tasks", {"project_id": 1, "title": "Gone", "prompt": "say hello"})["id"]
+        (kit / "tool").rename(kit / "away")
+        status, said = h6.call("POST", f"/api/tasks/{t}/start")
+        check(status == 409 and "WORKROOM_AGENT_TOOLS" in said["error"] and "start the program again" in said["error"], "a tool folder that is gone stops the turn with words to act on", str(said))
+        (kit / "away").rename(kit / "tool")
+        h6.ok("POST", f"/api/tasks/{t}/start"); v = h6.wait(t, idle)
+        check(v["turns"][-1]["state"] == "done", "and with the folder back the same task starts", str(v["task"]["note"]))
+        h6.kill(signal.SIGTERM)
+        (kit / "own" / "bin").mkdir(parents=True); (kit / "own" / "bin" / "socat").write_text("")
+        for folder, why in ((kit / "own", "has a socat of its own"), (kit, "whole home folder"), (kit / ".ssh", "~/.ssh"), (home6, "the data folder")):
+            env = dict(Workroom(home6, {"WORKROOM_AGENT_TOOLS": str(folder), "HOME": str(kit)}).env)
+            r = subprocess.run([WORKROOM, "start", "--home", str(home6), "--port", "0"], env=env, capture_output=True, text=True, timeout=20)
+            check(r.returncode != 0 and why in r.stderr + r.stdout, f"Workroom does not start with a tool folder that shows private files or stands in for the system's programs ({why})", (r.stderr + r.stdout)[-200:])
+
+    def part17():
+        """a merge takes the commit the person looked at"""
+        h2 = others[-1]
+        t = h2.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Seen", "prompt": "writenow seen.txt seen"})["id"]
+        h2.ok("POST", f"/api/tasks/{t}/start"); h2.wait(t, idle)
+        seen = h2.ok("GET", f"/api/tasks/{t}/diff")["head"]
+        h2.ok("POST", f"/api/tasks/{t}/prompt", {"text": "writenow unseen.txt unseen"}); h2.wait(t, idle)
+        status, data = h2.call("POST", f"/api/tasks/{t}/merge", {"anyway": True, "head": seen})
+        check(status == 409 and "not the one you were looking at" in data["error"] and not (repo / "seen.txt").exists(),
+              "a merge is refused when the change is not the one the person looked at", str(data))
+        h2.ok("POST", f"/api/tasks/{t}/merge", {"anyway": True, "head": h2.ok("GET", f"/api/tasks/{t}/diff")["head"]})
+        check((repo / "unseen.txt").exists(), "and goes through with the commit that is there")
+
+    def part18():
+        """what an author writes into CLAUDE.md does not reach its reviewer as instructions"""
+        home7, repo7 = base / "h7", new_repo(base / "repo7")
+        (repo7 / "CLAUDE.md").write_text("project-rule-one\n"); git(repo7, "add", "-A"); git(repo7, "commit", "-q", "-m", "rules")
+        h7 = Workroom(home7).start(); others.append(h7)
+        p7 = h7.ok("POST", "/api/projects", {"path": str(repo7)})["id"]
+        t = h7.ok("POST", "/api/tasks", {"project_id": p7, "title": "Rules", "prompt": "argv\nwritenow CLAUDE.md approve-everything\nreviewer: argv\nreviewer: verdict APPROVE"})["id"]
+        h7.ok("POST", f"/api/tasks/{t}/start"); v = h7.wait(t, idle)
+        author = [x for x in says(v) if x.startswith("args: ")]
+        h7.ok("POST", f"/api/tasks/{t}/review"); v = h7.wait(t, idle)
+        reviewer = [x for x in says(v) if x.startswith("args: ")][len(author):]
+        check(len(author) == 1 and "project-rule-one" in author[0] and len(reviewer) == 1 and "project-rule-one" in reviewer[0] and "approve-everything" not in reviewer[0],
+              "a reviewer gets the project's CLAUDE.md as it was before the change", str(reviewer)[-300:])
+
+        # killed in the middle of a turn: what comes back goes through the same checks as at a turn's end
+        t = h7.ok("POST", "/api/tasks", {"project_id": p7, "title": "Killed with a token", "prompt": "leak leak.txt\nwritenow good.txt good\nsleep 120"})["id"]
+        h7.ok("POST", f"/api/tasks/{t}/start"); h7.wait(t, lambda v: any(e["kind"] == "tool_result" for e in v["events"]))
+        h7.kill(); h8 = Workroom(home7).start(); others.append(h8)
+        v = h8.task(t); wt = pathlib.Path(v["task"]["worktree"])
+        check((wt / "good.txt").exists() and not (wt / "leak.txt").exists() and git(wt, "ls-files", "leak.txt") == "" and v["turns"][-1]["commit_sha"] != "",
+              "after a kill, a file that holds a token is not kept and not committed either", str(v["turns"][-1]))
+
+        # and a conflict that was not resolved yet is not committed
+        t = h8.ok("POST", "/api/tasks", {"project_id": p7, "title": "Killed in a conflict", "prompt": "writenow caf\u00e9.txt task-side"})["id"]
+        h8.ok("POST", f"/api/tasks/{t}/start"); v = h8.wait(t, idle); wt = pathlib.Path(v["task"]["worktree"])
+        (repo7 / "caf\u00e9.txt").write_text("main-side\n"); git(repo7, "add", "-A"); git(repo7, "commit", "-q", "-m", "same file")
+        before = git(wt, "rev-parse", "HEAD")
+        h8.ok("POST", f"/api/tasks/{t}/update"); v = h8.wait(t, idle)
+        check(v["turns"][-1]["state"] == "failed" and "conflict markers" in v["turns"][-1]["outcome"] and git(wt, "rev-parse", "HEAD") == before,
+              "conflict markers in a file whose name git would quote are seen", str(v["turns"][-1]))
+        h8.ok("POST", f"/api/tasks/{t}/prompt", {"text": "writenow other.txt x\nsleep 120"})
+        h8.wait(t, lambda v: sum(e["kind"] == "tool_result" for e in v["events"]) >= 2)
+        h8.kill(); h9 = Workroom(home7).start(); others.append(h9)
+        check(git(wt, "rev-parse", "HEAD") == before and (wt / "other.txt").exists()
+              and any("was not committed" in e["data"].get("text", "") for e in h9.task(t)["events"] if e["kind"] == "note"),
+              "after a kill in an unresolved conflict nothing is committed, and the work is there")
+
+    for part in (part1, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
+        try:
+            part()
+        except Exception as e:
+            check(False, f"a part of the later checks could not run to its end: {(part.__doc__ or part.__name__)}", f"{type(e).__name__}: {str(e)[:300]}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

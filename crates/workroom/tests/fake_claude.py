@@ -1,0 +1,167 @@
+#!/usr/bin/python3
+"""A stand-in for the `claude` program, for the tests of this program. It speaks the same lines on standard input and output
+as `claude -p --input-format stream-json --output-format stream-json --permission-prompt-tool stdio` (the shapes were
+read off a real run of Claude Code 2.1.337), calls no model and needs no network or sign-in.
+
+What it does is written in the prompt, one command a line; other lines are ignored:
+  say TEXT                 an answer in words
+  write PATH TEXT          ask to use Write, and write the file if allowed
+  writenow PATH TEXT       write the file without asking (as under "allow file edits")
+  bash COMMAND             ask to use Bash, and run it if allowed
+  ask QUESTION|A|B         ask the person a question with options A and B
+  sleep SECONDS
+  net HOST PORT            try to reach HOST:PORT through the proxy and say what came back
+  fail                     end with exit code 3 and no result
+  leak PATH                write a file that holds a made-up sign-in token, and say the token
+  linger SECONDS           after the result, keep running for so long without reading
+  argv                     say the arguments this program was started with
+  authfail [always]        the first time (or always): end as the real program does when its sign-in was revoked
+  verdict APPROVE          (or REQUEST_CHANGES) end the answer with a verdict line
+A line `reviewer: COMMAND` is a command only when the prompt is a review request, and is ignored otherwise; in a
+review request every other line is ignored. It keeps a count of its turns in its settings folder (CLAUDE_CONFIG_DIR),
+so `--resume ID` continues that count, and an unknown ID fails as the real program does.
+"""
+import json, os, socket, subprocess, sys, time, uuid
+
+args = sys.argv[1:]
+def opt(name):
+    return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else None
+
+store = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "fake-sessions")
+os.makedirs(store, exist_ok=True)
+resume = opt("--resume")
+if resume:
+    path = os.path.join(store, resume + ".json")
+    if not os.path.exists(path):
+        sys.stderr.write(f"No conversation found with session ID: {resume}\n"); sys.exit(1)
+    state = json.load(open(path))
+else:
+    state = {"id": str(uuid.uuid4()), "turns": 0}
+sid = state["id"]
+
+def out(obj):
+    sys.stdout.write(json.dumps(obj) + "\n"); sys.stdout.flush()
+
+def read():
+    line = sys.stdin.readline()
+    return json.loads(line) if line else None
+
+def say(text):
+    out({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}, "session_id": sid})
+
+def tool(name, tool_input, ask):
+    """Show the tool call; when `ask`, wait for the host's answer. Returns (allowed, input or message)."""
+    tid = "toolu_" + uuid.uuid4().hex[:16]
+    out({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": tid, "name": name, "input": tool_input}]}, "session_id": sid})
+    if not ask:
+        return tid, True, tool_input
+    rid = str(uuid.uuid4())
+    out({"type": "control_request", "request_id": rid, "request": {"subtype": "can_use_tool", "tool_name": name, "display_name": name, "input": tool_input, "tool_use_id": tid}})
+    while True:
+        msg = read()
+        if msg is None:
+            sys.exit(0)
+        if msg.get("type") == "control_response" and msg["response"].get("request_id") == rid:
+            r = msg["response"].get("response", {})
+            if r.get("behavior") == "allow":
+                return tid, True, r.get("updatedInput", tool_input)
+            return tid, False, r.get("message", "denied")
+
+def result_of(tid, text, is_error=False):
+    out({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tid, "content": text, "is_error": is_error}]}, "session_id": sid})
+
+first = read()
+if first is None:
+    sys.exit(0)
+prompt = "".join(part.get("text", "") for part in first["message"]["content"])
+state["turns"] += 1
+json.dump(state, open(os.path.join(store, sid + ".json"), "w"))
+out({"type": "system", "subtype": "init", "cwd": os.getcwd(), "session_id": sid, "tools": ["Read", "Write", "Bash", "AskUserQuestion"],
+     "model": opt("--model") or "stand-in", "permissionMode": opt("--permission-mode") or "default", "claude_code_version": "stand-in"})
+reviewing = prompt.startswith("You are the reviewer")
+last = f"turn {state['turns']} of this conversation" + (" (resumed)" if resume else "")
+say(last)
+steps = 0
+linger = 0.0
+for raw in prompt.split("\n"):
+    line = raw.strip()
+    if reviewing:
+        if not line.startswith("reviewer: "):
+            continue
+        line = line[len("reviewer: "):]
+    verb, _, rest = line.partition(" ")
+    steps += 1
+    if verb == "say":
+        last = rest; say(rest)
+    elif verb in ("write", "writenow"):
+        name, _, text = rest.partition(" ")
+        tid, ok, got = tool("Write", {"file_path": os.path.join(os.getcwd(), name), "content": text + "\n"}, ask=(verb == "write"))
+        if ok:
+            try:
+                os.makedirs(os.path.dirname(got["file_path"]), exist_ok=True)
+                open(got["file_path"], "w").write(got["content"])
+                result_of(tid, f"File created successfully at: {got['file_path']}"); last = f"wrote {name}"
+            except OSError as e:
+                result_of(tid, f"could not write: {e}", True); last = f"could not write {name}: {e}"
+        else:
+            result_of(tid, got, True); last = f"not allowed to write {name}: {got}"
+        say(last)
+    elif verb == "bash":
+        tid, ok, got = tool("Bash", {"command": rest}, ask=True)
+        if ok:
+            r = subprocess.run(["/bin/sh", "-c", got["command"]], capture_output=True, text=True)
+            result_of(tid, (r.stdout + r.stderr).strip() or f"(exit {r.returncode})", r.returncode != 0); last = f"ran: {rest}"
+        else:
+            result_of(tid, got, True); last = f"not allowed to run it: {got}"
+        say(last)
+    elif verb == "ask":
+        parts = rest.split("|")
+        q = {"question": parts[0], "header": "Choice", "multiSelect": False, "options": [{"label": p, "description": p} for p in parts[1:]]}
+        tid, ok, got = tool("AskUserQuestion", {"questions": [q]}, ask=True)
+        if ok:
+            answer = (got.get("answers") or {}).get(parts[0], "")
+            result_of(tid, f"Your questions have been answered: \"{parts[0]}\"=\"{answer}\""); last = f"the answer was: {answer}"
+        else:
+            result_of(tid, got, True); last = f"no answer: {got}"
+        say(last)
+    elif verb == "sleep":
+        time.sleep(float(rest))
+    elif verb == "net":
+        host, _, port = rest.partition(" ")
+        try:
+            s = socket.create_connection(("127.0.0.1", 8080), timeout=5)
+            s.sendall(f"CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n".encode())
+            last = "proxy said: " + s.recv(200).decode(errors="replace").split("\r\n")[0]
+        except OSError as e:
+            last = f"no way out: {e}"
+        say(last)
+    elif verb == "leak":
+        # Put together here, so the made-up token is in no prompt and no file of the test itself.
+        token = "sk-ant-" + "oat01-" + "Zz9_" * 10
+        open(os.path.join(os.getcwd(), rest), "w").write('{"accessToken": "%s"}\n' % token)
+        last = f"I wrote {rest} with {token} in it"; say(last)
+    elif verb == "linger":
+        linger = float(rest)
+    elif verb == "argv":
+        last = "args: " + " ".join(args); say(last)
+    elif verb == "authfail":
+        marker = os.path.join(store, "authfail-" + sid)
+        if rest == "always" or not os.path.exists(marker):
+            open(marker, "w").write("x")
+            text = "Failed to authenticate: OAuth token revoked. Please log in again or contact your administrator."
+            say(text)
+            out({"type": "result", "subtype": "success", "is_error": True, "result": text, "session_id": sid, "total_cost_usd": 0.0,
+                 "num_turns": 1, "duration_ms": 1})
+            sys.exit(1)
+    elif verb == "fail":
+        sys.stderr.write("stand-in: asked to fail\n"); sys.exit(3)
+    elif verb == "verdict":
+        last = f"Findings: none worth holding the change.\n\nVERDICT: {rest.strip()}"; say(last)
+    else:
+        steps -= 1
+out({"type": "result", "subtype": "success", "is_error": False, "result": last, "session_id": sid, "total_cost_usd": 0.001,
+     "num_turns": max(steps, 1), "duration_ms": 1})
+if linger:
+    time.sleep(linger)
+while read() is not None:
+    pass
