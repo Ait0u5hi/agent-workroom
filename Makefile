@@ -4,7 +4,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := ci
 PYTHON ?= python3
 
-.PHONY: setup ci hooks public test-checks rust test-fence test-flow licences pr
+.PHONY: setup ci hooks public test-checks rust test-fence test-flow test-page licences pr run
 
 # Turn the git hooks on for this clone. A contributor needs nothing else. A maintainer passes the list of private
 # names and the leak gate:  make setup PRIVATE_NAMES_FILE=/path/to/list LEAK_GATE=/path/to/gate
@@ -16,7 +16,7 @@ setup:
 	@if [ -n "$(LEAK_GATE)" ]; then git config leakgate.path "$(LEAK_GATE)"; fi
 	@echo "setup: hooks are on for this clone"
 
-ci: hooks public test-checks rust test-fence test-flow licences
+ci: hooks public test-checks rust test-fence test-flow test-page licences
 	@echo "ci: every check passed"
 
 # A clone without the hooks would push unchecked, so the local check refuses to pass there. CI has no hooks to run.
@@ -45,6 +45,17 @@ test-fence:
 test-flow:
 	cargo build --locked --workspace
 	$(PYTHON) crates/workroom/tests/flow.py target/debug/workroom
+
+# The page in a real browser, with the same stand-in. Needs Node.js 22 and Chromium or Chrome; without a browser it says so
+# and passes, but not in CI.
+test-page:
+	cargo build --locked --workspace
+	node crates/workroom/tests/page.mjs target/debug/workroom
+
+# Build the program and serve the page on this machine.
+run:
+	cargo build --locked --release --workspace
+	target/release/workroom start
 
 # Every dependency has a licence this project can ship with.
 licences:

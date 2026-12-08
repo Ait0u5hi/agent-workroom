@@ -334,6 +334,9 @@ def flow(h, home, repo):
     check(status == 403, "a request addressed to another host name is refused")
     status, _ = h.call("POST", "/api/tasks", {"project_id": 1, "title": "x", "prompt": "y"}, headers={"Origin": "http://evil.example"})
     check(status == 403, "a change from another site's page is refused")
+    with urllib.request.urlopen(h.url + "/") as r:
+        page = r.read().decode()
+        check("Agent Workroom" in page and "script-src 'self'" in r.headers.get("Content-Security-Policy", ""), "the page is served with its content rules")
 
 
 def new_repo(path):

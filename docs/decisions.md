@@ -5,7 +5,7 @@ the pull request that changes the code.
 
 ## 1. The first version runs on your machine, for one person
 
-There is no server, account or telemetry. The page will listen on 127.0.0.1 only.
+There is no server, account or telemetry. The page listens on 127.0.0.1 only.
 
 - **Why:** the agent programs, their sign-ins and the code are already there, and nothing has to be sent elsewhere.
 - **Not chosen for now:** a hosted service, which would hold other people's code and credentials.

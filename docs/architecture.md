@@ -3,15 +3,13 @@
 Agent Workroom runs coding agents on your own machine and leaves the decisions to you. An agent works in a sandbox on a
 copy of your files. What it wrote comes back through one checked path, and you read the diff before it is merged.
 
-Parts marked *planned* are not in this repository yet; see [roadmap.md](roadmap.md).
-
 ## The path of a task
 
 1. You describe a task for one of your git repositories. It gets a branch and a git worktree.
 2. The worktree's files are copied into an empty work copy, without git metadata.
 3. The agent program starts in the sandbox. It sees the work copy and not the worktree or your home folder.
 4. Its network is one socket. A proxy on the other side passes connections to listed places and refuses the rest.
-5. The page shows what the agent says, and you answer what it asks. *(the page is planned; its HTTP API is here)*
+5. The page shows what the agent says, and you answer what it asks.
 6. The work copy is read back into the worktree, and the program commits it on the task's branch.
 7. You read the diff, ask a second agent for a review if you want one, and merge it or send it back.
 
@@ -27,7 +25,7 @@ Each step goes into the record.
 | `crates/proxy` | The one way out to the network: tunnels to listed places, and a count of what passed and what was refused |
 | `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge |
 | `crates/agent` | The agent program: how it is shown in the sandbox, what it may do without asking, and the wall around its sign-in |
-| `crates/workroom` | The command line, and `workroom start`: tasks, sessions, reviews, merges, and the HTTP API for the page. Later also the page |
+| `crates/workroom` | The command line, and `workroom start`: tasks, sessions, reviews, merges, and the page with its HTTP API |
 
 The top of each source file says what it promises and what it does not.
 
