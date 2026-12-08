@@ -345,3 +345,7 @@ dependencies = [
  "ledger",
  "store",
 ]
+
+[[package]]
+name = "worktree"
+version = "0.0.0"
