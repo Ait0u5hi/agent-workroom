@@ -1,4 +1,4 @@
-//! `workroom`: the command line. `workroom start` runs agents and answers the HTTP API; its page comes later.
+//! `workroom`: the command line. `workroom start` serves the page that runs agents.
 
 mod api;
 mod db;

@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Workroom</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <div class="brand">Agent Workroom <span>your coding agents work, you decide</span></div>
+  <span id="agent-line" class="head-note"></span>
+  <button id="record-pill" class="pill" type="button" title="The record of every step, and whether it checks out">record</button>
+  <span id="live" class="pill off" title="live connection to the program">offline</span>
+</header>
+<div id="layout">
+  <aside id="side">
+    <section>
+      <h3>Projects</h3>
+      <div id="projects"></div>
+      <div class="stack">
+        <input id="project-path" type="text" placeholder="/absolute/path/to/a/git/repository" autocomplete="off" spellcheck="false">
+        <button id="project-add" class="primary" type="button">Add project</button>
+      </div>
+    </section>
+    <section>
+      <h3>Tasks <button id="task-new" type="button">New task</button></h3>
+      <div id="task-form" class="stack" hidden>
+        <select id="task-project"></select>
+        <input id="task-title" type="text" placeholder="Title" autocomplete="off">
+        <textarea id="task-prompt" placeholder="What should the agent do?"></textarea>
+        <div class="row">
+          <label>Model <select id="task-model">
+            <option value="">agent's default</option><option value="haiku">haiku</option><option value="sonnet">sonnet</option><option value="opus">opus</option>
+          </select></label>
+          <label>File edits <select id="task-mode">
+            <option value="ask">ask me each time</option><option value="accept-edits">allow in the sandbox</option>
+          </select></label>
+        </div>
+        <div class="row">
+          <button id="task-create" class="primary" type="button">Create task</button>
+          <button id="task-cancel" type="button">Cancel</button>
+        </div>
+      </div>
+      <div id="tasks"></div>
+    </section>
+  </aside>
+  <main id="main">
+    <div id="empty" class="panel">
+      <h2>Nothing open</h2>
+      <p>Add a project (a git repository on this machine), make a task in it, and start the agent. Each task gets a git worktree and a branch of its own. The agent runs in a sandbox: it sees a copy of the worktree, and reaches the network only where the Sandbox tab says.</p>
+    </div>
+    <div id="task" hidden>
+      <div class="row">
+        <h2 id="t-title"></h2>
+        <span id="t-state" class="pill"></span>
+        <span id="t-meta" class="dim small"></span>
+      </div>
+      <div id="t-note" class="dim small"></div>
+      <div class="row actions">
+        <button id="act-start" class="primary" type="button">Start the agent</button>
+        <button id="act-stop" class="danger" type="button">Stop</button>
+        <button id="act-review" type="button">Have a second agent review it</button>
+        <button id="act-merge" class="ok" type="button">Merge</button>
+        <button id="act-anyway" type="button">Merge anyway</button>
+        <button id="act-update" type="button" title="Merge the base branch into this task's branch. Where both changed the same lines, the agent is asked to resolve it.">Update from the base branch</button>
+        <button id="act-discard" class="danger quiet" type="button" title="Give this task up: its worktree is removed, its branch stays in the project.">Discard</button>
+      </div>
+      <div class="tabs" id="tabs">
+        <button data-tab="session" class="on" type="button">Session</button>
+        <button data-tab="changes" type="button">Changes</button>
+        <button data-tab="review" type="button">Review</button>
+        <button data-tab="record" type="button">Record</button>
+        <button data-tab="sandbox" type="button">Sandbox</button>
+      </div>
+      <section id="pane-session">
+        <div id="stream" class="stream"></div>
+        <div id="asks"></div>
+        <div class="followup">
+          <textarea id="followup" placeholder="Send a follow-up to the agent"></textarea>
+          <button id="followup-send" class="primary" type="button">Send</button>
+        </div>
+      </section>
+      <section id="pane-changes" hidden>
+        <div id="diff-head" class="dim small"></div>
+        <pre id="diff-stat" class="mono"></pre>
+        <div id="diff" class="diff"></div>
+      </section>
+      <section id="pane-review" hidden>
+        <div id="review-body"></div>
+        <div class="followup">
+          <textarea id="sendback-note" placeholder="Add a note for the author (optional)"></textarea>
+          <button id="act-sendback" type="button">Send it back to the author</button>
+        </div>
+      </section>
+      <section id="pane-record" hidden>
+        <div id="record-verify"></div>
+        <label class="small dim"><input id="record-all" type="checkbox"> show every entry, not this task's alone</label>
+        <div id="record-body"></div>
+      </section>
+      <section id="pane-sandbox" hidden>
+        <div id="sandbox-body"></div>
+      </section>
+    </div>
+  </main>
+</div>
+<div id="toast" hidden></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

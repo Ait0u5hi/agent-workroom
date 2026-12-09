@@ -4,5 +4,4 @@
 pub mod entry;
 pub mod guards;
 pub mod rules;
-
 pub mod wall;

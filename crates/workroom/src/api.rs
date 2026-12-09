@@ -1,4 +1,4 @@
-//! The HTTP API, for the page that is still to come. It listens on 127.0.0.1 only, answers only requests addressed to this machine,
+//! The HTTP API and the page. It listens on 127.0.0.1 only, answers only requests addressed to this machine,
 //! takes changes only as JSON from its own page, and holds no logic of its own (`engine.rs` has it).
 //!
 //!   workroom start [--home DIR] [--port N]
@@ -20,6 +20,10 @@ use agent::entry;
 pub const DEFAULT_PORT: u16 = 7480;
 const MAX_HEAD: usize = 64 * 1024;
 const MAX_BODY: usize = 2 * 1024 * 1024;
+
+const INDEX_HTML: &str = include_str!("../web/index.html");
+const APP_JS: &str = include_str!("../web/app.js");
+const STYLE_CSS: &str = include_str!("../web/style.css");
 
 struct Request {
     method: String,
@@ -319,6 +323,15 @@ fn events(engine: &Arc<Engine>, req: &Request, stream: &mut TcpStream) {
     }
 }
 
+fn asset(path: &str) -> Option<(&'static str, &'static str)> {
+    match path {
+        "/" | "/index.html" => Some(("text/html; charset=utf-8", INDEX_HTML)),
+        "/app.js" => Some(("text/javascript; charset=utf-8", APP_JS)),
+        "/style.css" => Some(("text/css; charset=utf-8", STYLE_CSS)),
+        _ => None,
+    }
+}
+
 /// The user id that owns the other end of a connection made on this machine, read from the kernel's table of TCP
 /// sockets (`/proc/net/tcp`): the row whose own address is the peer's and whose far address is Workroom's.
 fn owner_in(table: &str, peer: (Ipv4Addr, u16), here: (Ipv4Addr, u16)) -> Option<u32> {
@@ -381,12 +394,15 @@ fn handle(engine: Arc<Engine>, mut stream: TcpStream, port: u16) {
             }
         };
     }
-    respond(
-        &mut stream,
-        404,
-        "text/plain; charset=utf-8",
-        b"not found\n",
-    )
+    match asset(&req.path).filter(|_| req.method == "GET") {
+        Some((kind, text)) => respond(&mut stream, 200, kind, text.as_bytes()),
+        None => respond(
+            &mut stream,
+            404,
+            "text/plain; charset=utf-8",
+            b"not found\n",
+        ),
+    }
 }
 
 struct Args {

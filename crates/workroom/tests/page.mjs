@@ -1,0 +1,79 @@
+// The page in a real browser, with the stand-in agent: no model, no sign-in. It holds what the page does by itself and
+// flow.py, which talks to the API, cannot see.
+//   node page.mjs WORKROOM [PICTURE-FOLDER]      exit 0 = every check held
+import { browser, openBrowser, sleep } from "./browser.mjs";
+import { spawn, execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
+if (!browser()) {
+  console.log("page: NOT RUN, there is no Chromium or Chrome on this machine");
+  process.exit(process.env.CI ? 1 : 0);
+}
+const [bin, pictures] = process.argv.slice(2);
+// Not under /tmp, which the sandbox replaces.
+const base = fs.mkdtempSync("/var/tmp/workroom-page-");
+const repo = `${base}/repo`; fs.mkdirSync(repo);
+const g = (...a) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a]).toString();
+g("init", "-q", "-b", "main"); fs.writeFileSync(`${repo}/README.md`, "# x\n"); g("add", "-A"); g("commit", "-q", "-m", "first");
+const server = spawn(path.resolve(bin), ["start", "--home", `${base}/data`, "--port", "0"], { env: { ...process.env, WORKROOM_AGENT_PROGRAM: path.join(import.meta.dirname, "fake_claude.py"), WORKROOM_AGENT_LOGIN_FILE: "none", WORKROOM_AGENT_EGRESS: "" } });
+let out = "", checks = 0, bad = 0;
+server.stdout.on("data", (d) => (out += d)); server.stderr.on("data", (d) => (out += d));
+const ok = (c, what, detail = "") => { checks++; console.log(`${c ? "ok    " : "FAILED"} ${what} ${c ? "" : `[${detail}]`}`); if (!c) bad++; };
+let b;
+try {
+  for (let i = 0; i < 100 && !/is at (\S+)/.test(out); i++) await sleep(100);
+  const url = out.match(/is at (\S+)/)?.[1];
+  if (!url) throw new Error(`the program did not start: ${out}`);
+  b = await openBrowser(`${base}/chrome`);
+  const ready = () => b.until("['ready for you', 'reviewed'].includes(document.querySelector('#t-state').textContent)", "the turn to end", 40000);
+  const shot = (name) => (pictures ? b.shot(path.join(pictures, name)) : null);
+  const mode = () => b.evaluate("document.querySelector('#task-mode').value");
+
+  await b.goto(url);
+  await b.type("#project-path", repo); await b.click("#project-add");
+  await b.evaluate("document.querySelector('#record-pill').click()"); await b.until("/Open a task/.test(document.querySelector('#toast').textContent)", "the record button to answer");
+  ok(/checks out/.test(await b.text("#toast")), "the record button answers with no task open", await b.text("#toast"));
+
+  await b.click("#task-new", 10000); await b.type("#task-title", "One"); await b.type("#task-prompt", "say hello"); await b.type("#task-mode", "accept-edits"); await b.click("#task-create");
+  await b.until("/allowed without asking: file edits/.test(document.querySelector('#t-meta').textContent)", "the task to open");
+  await b.click("#task-new");
+  ok(await mode() === "ask", "letting an agent edit without asking is not carried over to the next task");
+  await b.type("#task-mode", "accept-edits"); await b.click("#task-cancel"); await b.click("#task-new");
+  ok(await mode() === "ask", "and not after Cancel either");
+
+  await b.type("#task-title", "Two"); await b.type("#task-prompt", "write a.txt <b>hello</b>\nask Which word?|alpha|beta\nsay <img src=x onerror=alert(1)>\nreviewer: verdict APPROVE"); await b.click("#task-create");
+  await b.until("/T2/.test(document.querySelector('#t-title').textContent)", "the second task to open");
+  ok(/asks before edits and commands/.test(await b.text("#t-meta")), "a task's header says that it asks", await b.text("#t-meta"));
+  await b.click("#act-start"); await b.click(".perm-always", 30000);
+  await b.wait(".q-own", 20000); await b.type(".q-own", "gamma"); await shot("question.png"); await b.click(".q-send"); await ready();
+  await b.until("/the answer was: gamma/.test(document.querySelector('#stream').textContent)", "the answer to reach the agent");
+  ok(true, "a question can be answered in the person's own words");
+  await b.until("/allowed without asking: Write/.test(document.querySelector('#t-meta').textContent)", "the header to follow");
+  ok(/<img src=x/.test(await b.text("#stream")) && await b.evaluate("document.querySelectorAll('#stream img, #stream b').length") === 0, "what an agent writes is shown as text, not as markup");
+
+  await b.evaluate("document.querySelector('[data-tab=changes]').click()"); await b.until("/<b>hello/.test(document.querySelector('#diff').textContent)", "the diff");
+  await shot("changes.png");
+  // The branch moves on after the person looked, without the page being told.
+  const worktree = `${base}/data/worktrees/t2`;
+  fs.writeFileSync(`${worktree}/later.txt`, "later\n");
+  execFileSync("git", ["-C", worktree, "add", "-A"]); execFileSync("git", ["-C", worktree, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "later"]);
+  await b.click("#act-anyway"); await b.until("/not the one you were looking at/.test(document.querySelector('#toast').textContent)", "the refusal");
+  ok(!fs.existsSync(`${repo}/a.txt`), "a merge is refused when the change moved on after the person looked at it");
+
+  await b.click("#act-review"); await b.until("!document.querySelector('#act-merge').hidden", "the approval", 40000);
+  await b.evaluate("document.querySelector('[data-tab=changes]').click()"); await b.until("/later.txt/.test(document.querySelector('#diff').textContent)", "the new diff");
+  await b.click("#act-merge"); await b.until("document.querySelector('#t-state').textContent === 'merged'", "the merge");
+  ok(fs.existsSync(`${repo}/a.txt`) && fs.existsSync(`${repo}/later.txt`), "looked at again and approved, it is merged");
+  await b.evaluate("document.querySelector('[data-tab=record]').click()"); await b.wait("#verify-banner.ok", 10000);
+  await shot("record.png");
+  await b.goto(url); await b.until("/T2/.test(document.querySelector('#t-title').textContent)", "the task to open again");
+  ok(true, "a reload opens the same task again");
+  ok(b.errors.length === 0, "no script error, and nothing the page's content rules refused", b.errors.join("; "));
+} catch (e) {
+  ok(false, "the walk through the page ran to its end", e.message);
+} finally {
+  await b?.close(); server.kill("SIGTERM"); await sleep(500); fs.rmSync(base, { recursive: true, force: true });
+}
+console.log(`page: ${checks - bad} of ${checks} checks held`);
+process.exit(bad ? 1 : 0);
