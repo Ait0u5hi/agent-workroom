@@ -94,6 +94,7 @@ checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
 name = "fence"
 version = "0.0.0"
 dependencies = [
+ "proxy",
  "rustix",
 ]
 
@@ -181,6 +182,10 @@ checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
 ]
+
+[[package]]
+name = "proxy"
+version = "0.0.0"
 
 [[package]]
 name = "quote"

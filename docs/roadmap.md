@@ -7,13 +7,13 @@ There are no dates. The order is what the next piece needs.
 - The publishing checks
 - The tamper-evident record, and the command that checks one
 - The sandbox, with files in and out and the environment rules
+- The network proxy: a sandboxed agent reaches the places on its list and nothing else
 
 ## Next, in this order
 
-1. **The network proxy**: a sandboxed agent reaches the places on its list and nothing else.
-2. **The page that runs agents**: projects and tasks, a live session, answering an agent's requests, the diff, a review by
+1. **The page that runs agents**: projects and tasks, a live session, answering an agent's requests, the diff, a review by
    a second agent, and the merge. This is the first version worth installing.
-3. **The release workflow** described in [publishing.md](publishing.md), and a first release.
+2. **The release workflow** described in [publishing.md](publishing.md), and a first release.
 
 ## Later
 

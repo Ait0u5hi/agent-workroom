@@ -10,3 +10,4 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - Files in and out of an agent's work copy: no link followed, no git metadata back, nothing changed by a copy that fails.
 - The sandbox: an agent's session behind bubblewrap, with no network unless a relay socket is given.
 - How the parts fit, the decisions behind them, the roadmap, and instructions for coding agents.
+- The network proxy: a sandboxed agent reaches the places on its list and nothing else.

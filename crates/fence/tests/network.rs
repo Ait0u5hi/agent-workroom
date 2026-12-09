@@ -1,0 +1,103 @@
+//! The way out to the network, whole: a fenced program, the bridge inside the fence, the session's socket, the proxy,
+//! and a server on this machine. The server stands for a place on the internet; nothing outside is contacted.
+
+use std::ffi::OsString;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::Path;
+
+use fence::session::{Session, Start};
+use fence::Backend;
+use proxy::Proxy;
+
+#[path = "cases/session_cases.rs"]
+mod cases;
+use cases::{Place, FENCE, NOW};
+
+/// Run in the fence: ask the bridge for a tunnel to each port, and go straight to the first one without it.
+const CLIENT: &str = r#"
+import socket, sys
+def tunnel(port):
+    s = socket.create_connection(("127.0.0.1", 8080), 10)
+    s.sendall(f"CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\n".encode())
+    head = b""
+    while b"\r\n\r\n" not in head:
+        got = s.recv(1)
+        if not got: break
+        head += got
+    status = head.split(b"\r\n")[0].decode()
+    if " 200 " in status:
+        s.sendall(b"ping")
+        status += " " + s.recv(4).decode()
+    return status
+listed, other = sys.argv[1:]
+print("listed:", tunnel(listed))
+print("other:", tunnel(other))
+try:
+    socket.create_connection(("127.0.0.1", int(listed)), 5)
+    print("straight: connected")
+except OSError as e:
+    print("straight:", type(e).__name__)
+"#;
+
+/// A server that answers `ping` in capitals, and its port.
+fn server() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = listener.local_addr().expect("its address").port();
+    std::thread::spawn(move || {
+        for mut conn in listener.incoming().flatten() {
+            let mut buf = [0u8; 4];
+            if conn.read_exact(&mut buf).is_ok() {
+                let _ = conn.write_all(&buf.map(|b| b.to_ascii_uppercase()));
+            }
+        }
+    });
+    port
+}
+
+#[test]
+fn a_fenced_program_reaches_a_listed_place_and_nothing_else() {
+    let (listed, other) = (server(), server());
+    let place = Place::new("network");
+    let mut start = Start::new(
+        Backend::Bwrap,
+        "stand-in",
+        &place.session(),
+        Path::new(FENCE),
+    );
+    start.relay = true;
+    start.socat_bridge = true;
+    let mut session = Session::start(start).expect("a session");
+    let sock = session
+        .sock_dir()
+        .expect("its socket folder")
+        .join("relay.sock");
+    let proxy = Proxy::start(&sock, vec![("127.0.0.1".into(), listed)]).expect("the proxy");
+
+    let argv: Vec<OsString> = [
+        "/usr/bin/python3",
+        "-I",
+        "-c",
+        CLIENT,
+        &listed.to_string(),
+        &other.to_string(),
+    ]
+    .iter()
+    .map(OsString::from)
+    .collect();
+    let mut run = session.command(&argv, NOW).expect("a command");
+    let out = run.command.output().expect("it runs");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        text,
+        "listed: HTTP/1.1 200 Connection established PING\n\
+         other: HTTP/1.1 403 Forbidden\n\
+         straight: ConnectionRefusedError\n",
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let counts = proxy.summary();
+    assert_eq!(counts[&format!("127.0.0.1:{listed}")], (1, 0));
+    assert_eq!(counts[&format!("127.0.0.1:{other}")], (0, 1));
+    session.discard().expect("discarded");
+}
