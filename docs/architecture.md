@@ -25,6 +25,7 @@ Each step goes into the record. The record is here; the steps that write to it a
 | `crates/store` | A second copy of those hashes in SQLite, so that a shortened or rebuilt record shows |
 | `crates/fence` | The sandbox, files in and out, and the environment an agent starts with. Its program is `workroom-fence` |
 | `crates/proxy` | The one way out to the network: tunnels to listed places, and a count of what passed and what was refused |
+| `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge |
 | `crates/workroom` | The command line. Later also the page |
 
 The top of each source file says what it promises and what it does not.
@@ -41,6 +42,7 @@ prints, and any file it has touched.
 | Send data away | The sandbox has no network of its own, only the socket it is given, and the proxy there passes listed places only |
 | Plant a git hook or a link that acts on your side | No link is followed and no git metadata is taken back |
 | Overwrite what you changed meanwhile | A file that changed on your side is left alone and named in the report |
+| Add work after you read the diff | A merge takes the commit you read, not whatever the branch is at by then |
 | Keep running | It ends when its launcher ends, and stopping a session ends what is left in its scopes |
 
 ## What this does not protect against
@@ -51,5 +53,7 @@ prints, and any file it has touched.
 - **Anything you give the agent.** It can read what it is shown and send it to any place on its network list.
 - **Someone with your account.** They can rewrite the record and its second copy together. The record shows changes made
   to one of them, not a careful change to both.
+- **Filters and merge drivers in the repository's own `.git/config`.** Those run, and an agent's `.gitattributes` file can
+  choose which files they run on. Your global git settings and the repository's hooks are not used.
 - **Bad code.** The sandbox limits what an agent can do while it works. It says nothing about what it wrote, so read the
   diff before you merge or run it.

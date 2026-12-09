@@ -1,0 +1,791 @@
+//! The git a task needs: a worktree on a branch of its own, commits of what came back from the sandbox, the diff, and
+//! the merge into the project.
+//!
+//! - Every call runs the same careful way: no global or system settings, no hooks, no file-system monitor, no prompt.
+//!   The repository's own `.git/config` is read. It belongs to the person, and an agent cannot write it, because git
+//!   metadata never goes into a work copy and never comes back from one (`fence`, `copy.rs`).
+//! - File names are the agent's choice, so a path is always taken as it is written and never as a pattern.
+//! - A merge takes the commit it is given, not whatever the branch is at by then.
+//! - The project folder is the person's. A merge there is refused while something of theirs is in progress, and one that
+//!   does not go through is taken back.
+//! - What this is not: protection from the repository's own settings. A filter or merge driver that `.git/config` defines
+//!   does run, and a `.gitattributes` file an agent wrote can choose which files it runs on.
+
+use std::path::Path;
+use std::process::Command;
+
+const GIT: &str = "/usr/bin/git";
+/// Who commits when it is this program and not the person.
+const NAME: &str = "Agent Workroom";
+const EMAIL: &str = "workroom@localhost"; // leak-gate: allow a made-up address, no machine
+/// The mail address an agent's commits carry.
+const AGENT_EMAIL: &str = "agent@workroom.localhost"; // leak-gate: allow a made-up address, no machine
+
+/// The git command, set up the careful way. Every call in this file goes through here but `person_identity`.
+fn command(dir: &Path, args: &[&str]) -> Command {
+    let mut c = Command::new(GIT);
+    c.arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "safe.bareRepository=explicit",
+            "-c",
+            "advice.detachedHead=false",
+        ])
+        .args(args)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_LITERAL_PATHSPECS", "1")
+        .env("LC_ALL", "C.UTF-8")
+        .stdin(std::process::Stdio::null());
+    c
+}
+
+/// Run git and give its exit code, its output and its errors.
+fn run(dir: &Path, args: &[&str]) -> Result<(i32, String, String), String> {
+    let out = command(dir, args)
+        .output()
+        .map_err(|e| format!("git could not be started: {e}"))?;
+    Ok((
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    ))
+}
+
+/// Run git and give its output, or what it said when it failed.
+fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let (code, out, err) = run(dir, args)?;
+    if code == 0 {
+        Ok(out)
+    } else {
+        let said = if err.trim().is_empty() { out } else { err };
+        Err(format!("git {} failed: {}", verb(args), said.trim()))
+    }
+}
+
+/// The git word a call is named by in an error: the first argument that is neither an option nor a `-c` value.
+fn verb<'a>(args: &[&'a str]) -> &'a str {
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "-c" {
+            i += 2;
+        } else if args[i].starts_with('-') {
+            i += 1;
+        } else {
+            return args[i];
+        }
+    }
+    ""
+}
+
+/// Run git and take at most `max` bytes of what it prints; git is ended once that much has come. Says whether the
+/// output was cut (then it ends on a line end). A huge diff is never held in memory whole.
+fn git_capped(dir: &Path, args: &[&str], max: usize) -> Result<(String, bool), String> {
+    use std::io::Read;
+    let mut child = command(dir, args)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("git could not be started: {e}"))?;
+    let mut out = Vec::new();
+    if let Some(stdout) = child.stdout.take() {
+        let _ = stdout.take(max as u64 + 1).read_to_end(&mut out);
+    }
+    let cut = out.len() > max;
+    if cut {
+        let _ = child.kill();
+    }
+    let status = child
+        .wait()
+        .map_err(|e| format!("git could not be waited for: {e}"))?;
+    if !cut && !status.success() {
+        return Err(format!("git {} failed", verb(args)));
+    }
+    out.truncate(max);
+    let mut text = String::from_utf8_lossy(&out).into_owned();
+    if cut {
+        if let Some(i) = text.rfind('\n') {
+            text.truncate(i + 1);
+        }
+    }
+    Ok((text, cut))
+}
+
+fn one_line(dir: &Path, args: &[&str]) -> Result<String, String> {
+    git(dir, args).map(|s| s.trim().to_string())
+}
+
+/// What a folder is as a repository: the branch that is checked out and the commit it is at.
+#[derive(Debug)]
+pub struct Repo {
+    pub branch: String,
+    pub head: String,
+}
+
+/// `path` must be the top folder of a git repository with at least one commit and a branch checked out.
+pub fn inspect(path: &Path) -> Result<Repo, String> {
+    let top = one_line(path, &["rev-parse", "--show-toplevel"])
+        .map_err(|_| format!("{} is not a git repository", path.display()))?;
+    let same = std::fs::canonicalize(&top).ok() == std::fs::canonicalize(path).ok();
+    if !same {
+        return Err(format!(
+            "{} is inside a repository, not its top folder ({top})",
+            path.display()
+        ));
+    }
+    let head = one_line(path, &["rev-parse", "--verify", "HEAD"])
+        .map_err(|_| "the repository has no commit yet; make one first".to_string())?;
+    let branch = one_line(path, &["symbolic-ref", "--short", "-q", "HEAD"]).map_err(|_| {
+        "no branch is checked out there (detached HEAD); check out a branch first".to_string()
+    })?;
+    Ok(Repo { branch, head })
+}
+
+/// A new worktree on a new branch, from the base branch's commit. Returns the commit it starts from.
+pub fn worktree_add(
+    repo: &Path,
+    worktree: &Path,
+    branch: &str,
+    base: &str,
+) -> Result<String, String> {
+    let base_sha = one_line(
+        repo,
+        &["rev-parse", "--verify", &format!("refs/heads/{base}")],
+    )
+    .map_err(|_| format!("the base branch {base} is not in the repository"))?;
+    let wt = worktree.to_string_lossy();
+    git(repo, &["worktree", "add", "-b", branch, &wt, &base_sha])?;
+    Ok(base_sha)
+}
+
+pub fn branch_exists(repo: &Path, branch: &str) -> bool {
+    run(
+        repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ],
+    )
+    .is_ok_and(|(code, _, _)| code == 0)
+}
+
+/// Take a task's worktree out of the repository again. The branch stays.
+pub fn worktree_remove(repo: &Path, worktree: &Path) -> Result<(), String> {
+    let wt = worktree.to_string_lossy();
+    git(repo, &["worktree", "remove", "--force", &wt]).map(|_| ())
+}
+
+/// The commit a merge in progress in this folder is bringing in, if there is one.
+pub fn merge_head(dir: &Path) -> Option<String> {
+    one_line(dir, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"])
+        .ok()
+        .filter(|s| !s.is_empty())
+}
+
+/// Files that still have both sides of a merge in the index, by their real names (git would quote some of them).
+pub fn unmerged(dir: &Path) -> Result<Vec<String>, String> {
+    let out = git(dir, &["diff", "--name-only", "--diff-filter=U", "-z"])?;
+    Ok(out
+        .split('\0')
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect())
+}
+
+/// What the person has under way in this folder that a merge must not walk into, in words.
+pub fn in_progress(dir: &Path) -> Option<&'static str> {
+    if merge_head(dir).is_some() {
+        return Some("a merge");
+    }
+    for (file, what) in [
+        ("CHERRY_PICK_HEAD", "a cherry-pick"),
+        ("REVERT_HEAD", "a revert"),
+        ("rebase-merge", "a rebase"),
+        ("rebase-apply", "a rebase"),
+        ("BISECT_LOG", "a bisect"),
+    ] {
+        if let Ok(path) = one_line(dir, &["rev-parse", "--git-path", file]) {
+            let path = Path::new(&path);
+            let full = if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                dir.join(path)
+            };
+            if full.exists() {
+                return Some(what);
+            }
+        }
+    }
+    match unmerged(dir) {
+        Ok(files) if files.is_empty() => None,
+        Ok(_) => Some("unmerged files"),
+        Err(_) => Some("something git cannot read"),
+    }
+}
+
+/// Commit everything that changed in the worktree. Returns the new commit, or nothing when nothing changed.
+/// When a merge is in progress there, the commit concludes it.
+pub fn commit_all(worktree: &Path, message: &str, author: &str) -> Result<Option<String>, String> {
+    git(worktree, &["add", "-A"])?;
+    let (code, _, err) = run(worktree, &["diff", "--cached", "--quiet"])?;
+    match code {
+        0 if merge_head(worktree).is_none() => return Ok(None),
+        0 | 1 => {}
+        _ => return Err(format!("git diff failed: {}", err.trim())),
+    }
+    git(
+        worktree,
+        &[
+            "-c",
+            &format!("user.name={NAME}"),
+            "-c",
+            &format!("user.email={EMAIL}"),
+            "commit",
+            "-q",
+            "--no-verify",
+            &format!("--author={author} <{AGENT_EMAIL}>"),
+            "-m",
+            message,
+        ],
+    )?;
+    one_line(worktree, &["rev-parse", "HEAD"]).map(Some)
+}
+
+pub fn head(worktree: &Path) -> Result<String, String> {
+    one_line(worktree, &["rev-parse", "HEAD"])
+}
+
+/// The commit a branch is at.
+pub fn head_of(repo: &Path, branch: &str) -> Result<String, String> {
+    one_line(
+        repo,
+        &["rev-parse", "--verify", &format!("refs/heads/{branch}")],
+    )
+    .map_err(|_| format!("the branch {branch} is not in the repository"))
+}
+
+/// Put one path of a worktree back as it is in the last commit; a path that commit does not have is removed. An error
+/// means the file may still be there, so a caller that must not keep it must not commit.
+pub fn restore_path(worktree: &Path, path: &str) -> Result<(), String> {
+    let plain = Path::new(path)
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)));
+    if path.is_empty() || !plain {
+        return Err(format!("{path:?} is not a path inside the worktree"));
+    }
+    let listed = git(worktree, &["ls-tree", "--name-only", "-z", "HEAD", path])?;
+    if !listed.is_empty() {
+        return git(worktree, &["checkout", "-q", "HEAD", "--", path]).map(|_| ());
+    }
+    // Removed on disk, so no folder on the way may be a link that leads out of the worktree.
+    let mut at = worktree.to_path_buf();
+    for part in Path::new(path)
+        .parent()
+        .into_iter()
+        .flat_map(Path::components)
+    {
+        at.push(part);
+        if std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_symlink()) {
+            return Err(format!("{path:?} leads through a link"));
+        }
+    }
+    match std::fs::remove_file(worktree.join(path)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("{path:?} could not be removed: {e}"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The change on the task's branch since it left the base: a summary, the changed files and the patch text
+/// (cut at `max_bytes`, on a line end). `cut` says that the patch or the list of files is not whole.
+pub struct Diff {
+    pub stat: String,
+    /// What happened to each file (git's letter) and its name. A renamed file is one removed and one added.
+    pub files: Vec<(String, String)>,
+    pub patch: String,
+    pub cut: bool,
+}
+
+pub fn diff(worktree: &Path, base_sha: &str, max_bytes: usize) -> Result<Diff, String> {
+    let range = format!("{base_sha}..HEAD");
+    let common = [
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--no-renames",
+    ];
+    let args = |first: &[&'static str]| -> Vec<String> {
+        first
+            .iter()
+            .chain(common.iter())
+            .map(|a| a.to_string())
+            .chain(std::iter::once(range.clone()))
+            .collect()
+    };
+    let capped = |first: &[&'static str], max: usize| {
+        let owned = args(first);
+        let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
+        git_capped(worktree, &refs, max)
+    };
+    let (stat, _) = capped(&["diff", "--stat"], 64_000)?;
+    let (names, names_cut) = capped(&["diff", "--name-status", "-z"], 1 << 20)?;
+    // The letter and the name by turns, each ended by a zero byte. What follows the last one is a name that was cut.
+    let ended = names.rfind('\0').map_or("", |i| &names[..i]);
+    let parts: Vec<&str> = ended.split('\0').collect();
+    let files = parts
+        .chunks_exact(2)
+        .map(|p| (p[0].to_string(), p[1].to_string()))
+        .collect();
+    let (patch, patch_cut) = capped(&["diff"], max_bytes)?;
+    let cut = names_cut || patch_cut;
+    Ok(Diff {
+        stat,
+        files,
+        patch,
+        cut,
+    })
+}
+
+/// The person's own name and e-mail for git, read with their normal settings (the one call here that reads them:
+/// `git config --get` runs nothing). A merge the person asks for carries their name. Falls back to this
+/// program's.
+fn person_identity(repo: &Path) -> (String, String) {
+    let get = |key: &str| {
+        let mut c = Command::new(GIT);
+        c.arg("-C")
+            .arg(repo)
+            .args(["config", "--get", key])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        for name in ["HOME", "XDG_CONFIG_HOME"] {
+            if let Some(v) = std::env::var_os(name) {
+                c.env(name, v);
+            }
+        }
+        c.output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty() && !s.contains(['\n', '<', '>']))
+    };
+    (
+        get("user.name").unwrap_or_else(|| NAME.to_string()),
+        get("user.email").unwrap_or_else(|| EMAIL.to_string()),
+    )
+}
+
+/// How bringing the base branch into a task's branch ended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Updated {
+    UpToDate,
+    /// Merged cleanly: the new commit.
+    Merged(String),
+    /// The merge is left in progress in the worktree, with both sides marked in these files.
+    Conflicts(Vec<String>),
+}
+
+/// Merge the base branch into the task's branch, in the task's worktree. A conflict is left in place for the
+/// author to resolve; the next commit there concludes the merge.
+pub fn merge_base_in(worktree: &Path, base: &str, message: &str) -> Result<Updated, String> {
+    if let Some(what) = in_progress(worktree) {
+        return Err(format!("the task's worktree has {what} in progress"));
+    }
+    let before = head(worktree)?;
+    let (code, out, err) = run(
+        worktree,
+        &[
+            "-c",
+            &format!("user.name={NAME}"),
+            "-c",
+            &format!("user.email={EMAIL}"),
+            "merge",
+            "--no-ff",
+            "--no-edit",
+            "-m",
+            message,
+            &format!("refs/heads/{base}"),
+        ],
+    )?;
+    if code == 0 {
+        let after = head(worktree)?;
+        return Ok(if after == before {
+            Updated::UpToDate
+        } else {
+            Updated::Merged(after)
+        });
+    }
+    let files = unmerged(worktree)?;
+    if merge_head(worktree).is_some() && !files.is_empty() {
+        return Ok(Updated::Conflicts(files));
+    }
+    if merge_head(worktree).is_some() {
+        let _ = run(worktree, &["merge", "--abort"]);
+    }
+    let said = if err.trim().is_empty() { out } else { err };
+    Err(format!("git merge failed: {}", said.trim()))
+}
+
+/// Merge a task's commit into the base branch, in the project's own folder, with a merge commit. The base branch must
+/// be the one checked out there. `commit` is the full hash of what the person read or a reviewer approved: work that
+/// reached the task's branch after it does not come along. A merge that does not go through is taken back.
+pub fn merge(repo: &Path, base: &str, commit: &str, message: &str) -> Result<String, String> {
+    if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("{commit:?} is not the full hash of a commit"));
+    }
+    let current = one_line(repo, &["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_default();
+    if current != base {
+        return Err(format!(
+            "the project folder has {} checked out, not the base branch {base}; check out {base} there and merge again",
+            if current.is_empty() { "no branch" } else { &current }
+        ));
+    }
+    // The project folder is the person's. Whatever they have under way there is not this program's to end.
+    if let Some(what) = in_progress(repo) {
+        return Err(format!(
+            "the project folder has {what} of its own in progress; finish or abort it there, then merge again. Nothing was changed"
+        ));
+    }
+    let (name, email) = person_identity(repo);
+    let result = git(
+        repo,
+        &[
+            "-c",
+            &format!("user.name={name}"),
+            "-c",
+            &format!("user.email={email}"),
+            "merge",
+            "--no-ff",
+            "--no-edit",
+            "-m",
+            message,
+            commit,
+        ],
+    );
+    match result {
+        Ok(_) => one_line(repo, &["rev-parse", "HEAD"]),
+        Err(why) => {
+            // No merge was in progress before this call, so one that is in progress now is this call's own.
+            let files = unmerged(repo).unwrap_or_default();
+            if merge_head(repo).is_some() {
+                let _ = run(repo, &["merge", "--abort"]);
+            }
+            if files.is_empty() {
+                Err(format!(
+                    "the merge did not go through and was taken back: {why}"
+                ))
+            } else {
+                Err(format!(
+                    "the task's branch conflicts with {base} in: {}. The merge was taken back; nothing changed in the project folder",
+                    files.join(", ")
+                ))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// A folder for one test, gone when the test ends.
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new(name: &str) -> Temp {
+            let dir = std::env::temp_dir()
+                .join(format!("workroom-worktree-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Temp(dir)
+        }
+        /// A repository with one commit, and the place for a task's worktree beside it.
+        fn repo(name: &str) -> (Temp, PathBuf, PathBuf) {
+            let temp = Temp::new(name);
+            let dir = temp.0.join("project");
+            std::fs::create_dir(&dir).unwrap();
+            git(&dir, &["init", "-q", "-b", "main"]).unwrap();
+            std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+            commit_all(&dir, "first", "test").unwrap().unwrap();
+            let wt = temp.0.join("t1");
+            (temp, dir, wt)
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_worktree_a_commit_a_diff_and_a_merge() {
+        let (_temp, dir, wt) = Temp::repo("flow");
+        let found = inspect(&dir).unwrap();
+        assert_eq!(found.branch, "main");
+        let base = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+        assert_eq!(base, found.head);
+        assert_eq!(commit_all(&wt, "nothing", "agent").unwrap(), None);
+        std::fs::write(wt.join("b.txt"), "two\n").unwrap();
+        let sha = commit_all(&wt, "add b", "agent").unwrap().unwrap();
+        let d = diff(&wt, &base, 1 << 20).unwrap();
+        assert_eq!(d.files, vec![("A".to_string(), "b.txt".to_string())]);
+        assert!(d.patch.contains("+two"));
+        assert!(
+            !dir.join("b.txt").exists(),
+            "the project folder is untouched before the merge"
+        );
+        let merged = merge(&dir, "main", &sha, "Merge task 1").unwrap();
+        assert_ne!(merged, sha);
+        assert!(dir.join("b.txt").exists());
+    }
+
+    #[test]
+    fn a_merge_that_conflicts_is_taken_back() {
+        let (_temp, dir, wt) = Temp::repo("conflict");
+        worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+        std::fs::write(wt.join("a.txt"), "theirs\n").unwrap();
+        let sha = commit_all(&wt, "theirs", "agent").unwrap().unwrap();
+        std::fs::write(dir.join("a.txt"), "ours\n").unwrap();
+        let before = commit_all(&dir, "ours", "person").unwrap().unwrap();
+        // an edit of the person's that is in no commit yet
+        std::fs::write(dir.join("notes.txt"), "committed\n").unwrap();
+        let before = commit_all(&dir, "notes", "person")
+            .unwrap()
+            .unwrap_or(before);
+        std::fs::write(dir.join("notes.txt"), "not committed\n").unwrap();
+        let why = merge(&dir, "main", &sha, "Merge").unwrap_err();
+        assert!(why.contains("taken back"), "{why}");
+        assert_eq!(head(&dir).unwrap(), before);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+            "ours\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("notes.txt")).unwrap(),
+            "not committed\n",
+            "the person's edit was lost"
+        );
+        assert_eq!(
+            git(&dir, &["status", "--porcelain"]).unwrap(),
+            " M notes.txt\n"
+        );
+    }
+
+    #[test]
+    fn the_persons_own_merge_in_progress_is_left_alone() {
+        let (_temp, dir, wt) = Temp::repo("own-merge");
+        worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+        std::fs::write(wt.join("b.txt"), "task\n").unwrap();
+        let sha = commit_all(&wt, "task", "agent").unwrap().unwrap();
+        // the person starts a conflicting merge of their own and resolves it, without committing yet
+        git(&dir, &["checkout", "-q", "-b", "side"]).unwrap();
+        std::fs::write(dir.join("a.txt"), "side\n").unwrap();
+        commit_all(&dir, "side", "person").unwrap().unwrap();
+        git(&dir, &["checkout", "-q", "main"]).unwrap();
+        std::fs::write(dir.join("a.txt"), "main\n").unwrap();
+        commit_all(&dir, "main", "person").unwrap().unwrap();
+        let (code, out, _) = run(
+            &dir,
+            &[
+                "-c",
+                "user.name=person",
+                "-c",
+                &format!("user.email={EMAIL}"),
+                "merge",
+                "side",
+            ],
+        )
+        .unwrap();
+        assert!(
+            code != 0 && out.contains("CONFLICT"),
+            "the person's merge must conflict for this test: {out}"
+        );
+        std::fs::write(dir.join("a.txt"), "resolved by hand\n").unwrap();
+        git(&dir, &["add", "a.txt"]).unwrap();
+        let theirs = merge_head(&dir).expect("the person's merge is in progress");
+
+        let why = merge(&dir, "main", &sha, "Merge").unwrap_err();
+        assert!(why.contains("a merge of its own in progress"), "{why}");
+        assert_eq!(
+            merge_head(&dir),
+            Some(theirs),
+            "the person's merge was ended"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+            "resolved by hand\n",
+            "the person's resolution was lost"
+        );
+    }
+
+    #[test]
+    fn the_base_comes_into_a_task_branch_cleanly_or_with_marked_conflicts() {
+        let (_temp, dir, wt) = Temp::repo("update");
+        worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+        assert_eq!(
+            merge_base_in(&wt, "main", "Update").unwrap(),
+            Updated::UpToDate
+        );
+        std::fs::write(dir.join("new.txt"), "from main\n").unwrap();
+        commit_all(&dir, "main moves", "person").unwrap().unwrap();
+        std::fs::write(wt.join("b.txt"), "task\n").unwrap();
+        commit_all(&wt, "task", "agent").unwrap().unwrap();
+        assert!(matches!(
+            merge_base_in(&wt, "main", "Update").unwrap(),
+            Updated::Merged(_)
+        ));
+        assert!(wt.join("new.txt").exists());
+
+        std::fs::write(dir.join("a.txt"), "main says\n").unwrap();
+        commit_all(&dir, "main edits a", "person").unwrap().unwrap();
+        std::fs::write(wt.join("a.txt"), "task says\n").unwrap();
+        commit_all(&wt, "task edits a", "agent").unwrap().unwrap();
+        assert_eq!(
+            merge_base_in(&wt, "main", "Update").unwrap(),
+            Updated::Conflicts(vec!["a.txt".to_string()])
+        );
+        assert!(std::fs::read_to_string(wt.join("a.txt"))
+            .unwrap()
+            .contains("<<<<<<<"));
+        // the author resolves; the next commit concludes the merge, and the task then merges into the base
+        std::fs::write(wt.join("a.txt"), "both say\n").unwrap();
+        let sha = commit_all(&wt, "resolved", "agent").unwrap().unwrap();
+        assert_eq!(merge_head(&wt), None);
+        merge(&dir, "main", &sha, "Merge task").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+            "both say\n"
+        );
+    }
+
+    #[test]
+    fn a_long_diff_is_cut_on_a_line_and_an_error_names_the_git_word() {
+        let (_temp, dir, wt) = Temp::repo("capped");
+        let base = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+        let big: String = (0..20_000).map(|i| format!("line {i}\n")).collect();
+        std::fs::write(wt.join("big.txt"), big).unwrap();
+        commit_all(&wt, "big", "agent").unwrap().unwrap();
+        let d = diff(&wt, &base, 5_000).unwrap();
+        assert!(d.cut && d.patch.len() <= 5_000 && d.patch.ends_with('\n'));
+        assert_eq!(d.files.len(), 1);
+        let why = git(&dir, &["-c", "user.name=x", "merge", "no-such-branch"]).unwrap_err();
+        assert!(why.starts_with("git merge failed"), "{why}");
+        assert!(branch_exists(&dir, "task/t1") && !branch_exists(&dir, "task/t2"));
+    }
+
+    #[test]
+    fn a_hook_in_the_repository_does_not_run() {
+        let (_temp, dir, _) = Temp::repo("hook");
+        let marker = dir.join("hook-ran");
+        // not pre-commit, which the commit skips anyway
+        let hook = dir.join(".git/hooks/post-commit");
+        std::fs::write(&hook, format!("#!/bin/sh\ntouch {}\n", marker.display())).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.join("c.txt"), "three\n").unwrap();
+        commit_all(&dir, "with a hook present", "agent")
+            .unwrap()
+            .unwrap();
+        assert!(!marker.exists(), "the post-commit hook ran");
+    }
+
+    #[test]
+    fn a_merge_takes_the_commit_that_was_read_and_nothing_after_it() {
+        let (_temp, dir, wt) = Temp::repo("read");
+        worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+        std::fs::write(wt.join("read.txt"), "read\n").unwrap();
+        let read = commit_all(&wt, "read", "agent").unwrap().unwrap();
+        std::fs::write(wt.join("later.txt"), "later\n").unwrap();
+        commit_all(&wt, "later", "agent").unwrap().unwrap();
+        for name in ["task/t1", "--abort", ""] {
+            let why = merge(&dir, "main", name, "Merge").unwrap_err();
+            assert!(why.contains("not the full hash"), "{why}");
+        }
+        merge(&dir, "main", &read, "Merge").unwrap();
+        assert!(dir.join("read.txt").exists() && !dir.join("later.txt").exists());
+    }
+
+    #[test]
+    fn a_path_is_put_back_by_its_name_and_not_as_a_pattern() {
+        let (_temp, dir, _) = Temp::repo("restore");
+        // To git, the second name is a pattern that means the file a.txt, unless it is told to take names as they are.
+        for name in ["b.txt", ":(top)a.txt"] {
+            std::fs::write(dir.join(name), "from the agent\n").unwrap();
+        }
+        std::fs::write(dir.join("a.txt"), "changed\n").unwrap();
+        restore_path(&dir, ":(top)a.txt").unwrap();
+        let text = std::fs::read_to_string(dir.join("a.txt")).unwrap();
+        assert_eq!(text, "changed\n", "another file was put back");
+        assert!(!dir.join(":(top)a.txt").exists(), "the new file was kept");
+        restore_path(&dir, "a.txt").unwrap();
+        let text = std::fs::read_to_string(dir.join("a.txt")).unwrap();
+        assert_eq!(text, "one\n");
+        assert!(dir.join("b.txt").exists());
+    }
+
+    #[test]
+    fn a_path_that_leaves_the_worktree_is_not_removed() {
+        let (temp, dir, _) = Temp::repo("leave");
+        let outside = temp.0.join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(outside.join("mine.txt"), "mine\n").unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("link")).unwrap();
+        let full = outside.join("mine.txt");
+        let up = format!(
+            "../{}/mine.txt",
+            outside.file_name().unwrap().to_string_lossy()
+        );
+        for path in ["link/mine.txt", &up, full.to_str().unwrap(), ""] {
+            assert!(restore_path(&dir, path).is_err(), "{path:?} was taken");
+        }
+        assert!(full.exists());
+    }
+
+    #[test]
+    fn names_git_would_quote_come_as_they_are() {
+        let (_temp, dir, wt) = Temp::repo("names");
+        let odd = "caf\u{e9} \"one\"\ttwo.txt";
+        std::fs::write(dir.join(odd), "first\n").unwrap();
+        commit_all(&dir, "odd", "person").unwrap().unwrap();
+        let base = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+        std::fs::write(wt.join(odd), "task\n").unwrap();
+        std::fs::rename(wt.join("a.txt"), wt.join("moved.txt")).unwrap();
+        commit_all(&wt, "task", "agent").unwrap().unwrap();
+        let mut files = diff(&wt, &base, 1 << 20).unwrap().files;
+        files.sort();
+        let want = [("A", "moved.txt"), ("D", "a.txt"), ("M", odd)];
+        assert_eq!(files, want.map(|(s, f)| (s.to_string(), f.to_string())));
+        std::fs::write(dir.join(odd), "main\n").unwrap();
+        commit_all(&dir, "main", "person").unwrap().unwrap();
+        assert_eq!(
+            merge_base_in(&wt, "main", "Update").unwrap(),
+            Updated::Conflicts(vec![odd.to_string()])
+        );
+    }
+
+    #[test]
+    fn a_folder_that_is_no_repository_is_refused() {
+        let temp = Temp::new("none");
+        assert!(inspect(&temp.0)
+            .unwrap_err()
+            .contains("not a git repository"));
+    }
+}

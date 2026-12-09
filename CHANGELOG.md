@@ -11,3 +11,4 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - The sandbox: an agent's session behind bubblewrap, with no network unless a relay socket is given.
 - How the parts fit, the decisions behind them, the roadmap, and instructions for coding agents.
 - The network proxy: a sandboxed agent reaches the places on its list and nothing else.
+- The git a task needs: its own worktree and branch, commits, the diff, and a merge that takes the commit that was read.
