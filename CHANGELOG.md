@@ -13,3 +13,4 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - The network proxy: a sandboxed agent reaches the places on its list and nothing else.
 - The git a task needs: its own worktree and branch, commits, the diff, and a merge that takes the commit that was read.
 - The rules for the agent program: what it is shown, what it may do without asking, and a wall around its sign-in that is not proven yet.
+- `workroom start`: tasks, agent sessions in the sandbox, questions, review and merge, through a local HTTP API. The page for it is not here yet.

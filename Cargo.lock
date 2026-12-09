@@ -405,9 +405,14 @@ name = "workroom"
 version = "0.0.0"
 dependencies = [
  "agent",
+ "fence",
  "ledger",
+ "proxy",
+ "rusqlite",
+ "rustix",
  "serde_json",
  "store",
+ "worktree",
 ]
 
 [[package]]

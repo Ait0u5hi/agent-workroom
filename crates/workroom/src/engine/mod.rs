@@ -1,0 +1,786 @@
+//! Tasks, sessions, workspaces, reviews, merges.
+//!
+//! A task belongs to a project (a git repository on this machine). Starting it makes a git worktree on a branch of
+//! its own and an author session. A session is one conversation of the agent program; each prompt is a turn, and
+//! each turn is one run of the program behind the session's fence (`workroom-fence`), resumed by the program's own
+//! conversation id. The agent works on a copy of the worktree that has no git metadata in it; when a turn ends
+//! the files come back through the fence's one way out and Workroom commits them on the task's branch. A review is a
+//! second session with its own fence that may only read. Every step is appended to the record.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use fence::bwrap::Scope;
+use fence::session::{Outcome, Session, Start};
+use fence::Backend;
+use ledger::json::{Map as LMap, Value as LValue};
+use ledger::{NewEntry, Record};
+use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+use store::Store;
+
+use crate::db;
+use agent::entry::{self, AgentEntry};
+use agent::guards::{has_token, names_sign_in, redact};
+use agent::rules::{self, Decision};
+use agent::wall;
+
+mod recover;
+mod session;
+mod tasks;
+mod turn;
+use proxy::Proxy;
+
+/// The longest line taken from the agent. A longer one ends the turn.
+const MAX_LINE: usize = 16 << 20;
+/// How much patch text the page and a reviewer are given.
+const MAX_PATCH: usize = 400_000;
+const MAX_REVIEW_PATCH: usize = 60_000;
+/// Words by which the agent program says its sign-in did not work. A fenced agent cannot renew its sign-in
+/// (its network list does not hold the place for that), so when another Claude session of the person renews it while a turn runs, that turn loses its
+/// sign-in. The next start of the program reads the renewed one.
+const SIGN_IN_LOST: [&str; 3] = [
+    "OAuth token",
+    "Failed to authenticate",
+    "authentication_error",
+];
+/// How much of a project's CLAUDE.md is passed on to the agent.
+const MAX_PROJECT_NOTES: usize = 64 * 1024;
+/// How long the agent program may keep running after it sent its result, before Workroom ends it.
+const RESULT_GRACE_MS: u64 = 8_000;
+/// How many stored events are read at a time for a page that connects.
+pub const EVENT_BATCH: usize = 5000;
+/// How many events of a task the page is given when it opens the task.
+const MAX_VIEW_EVENTS: usize = 3000;
+
+/// What the agent is told about where it runs, added to its own system prompt.
+const AUTHOR_NOTE: &str = "You are running inside Workroom, in a sandbox. Your working folder is a copy of the task's git \
+worktree with no git metadata in it: do not run git. When your turn ends Workroom brings your files back, commits them on \
+the task's branch and shows the person the diff. The network is closed except for your own model. Work only inside \
+the working folder. A person answers your permission requests and questions in Workroom's page; when you need a decision \
+from them, ask with the AskUserQuestion tool.";
+const REVIEWER_NOTE: &str = "You are running inside Workroom as the reviewer of another agent's change, in a sandbox of \
+your own. Your working folder is a copy of the task's git worktree with no git metadata in it. You can read files and \
+nothing else: you cannot change files or run commands, and nothing you write comes back.";
+
+/// Why a request was not carried out, with the HTTP status that fits.
+#[derive(Debug)]
+pub struct Refusal {
+    pub status: u16,
+    pub text: String,
+}
+
+pub type R<T> = Result<T, Refusal>;
+
+pub fn no(status: u16, text: impl Into<String>) -> Refusal {
+    Refusal {
+        status,
+        text: text.into(),
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn now() -> i64 {
+    ledger::record::now_ts() as i64
+}
+
+/// Cut a text for showing, on a character boundary, and say how much was cut.
+pub fn clip(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let mut at = max;
+    while at > 0 && !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    format!(
+        "{}… ({} more bytes not shown)",
+        &text[..at],
+        text.len() - at
+    )
+}
+
+/// The same value with every long string cut, for an event that is shown.
+fn clip_value(v: &Value, max: usize) -> Value {
+    match v {
+        Value::String(s) => Value::String(clip(s, max)),
+        Value::Array(a) => Value::Array(a.iter().map(|x| clip_value(x, max)).collect()),
+        Value::Object(o) => Value::Object(
+            o.iter()
+                .map(|(k, x)| (k.clone(), clip_value(x, max)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// One line that says what a tool call is about, for the record.
+fn summarize(tool: &str, input: &Value) -> String {
+    let pick = |key: &str| input[key].as_str().map(str::to_string);
+    let text = match tool {
+        "Bash" => pick("command"),
+        "Write" | "Edit" | "Read" | "NotebookEdit" | "MultiEdit" => pick("file_path"),
+        "WebFetch" => pick("url"),
+        "AskUserQuestion" => input["questions"][0]["question"]
+            .as_str()
+            .map(str::to_string),
+        _ => None,
+    };
+    clip(&text.unwrap_or_else(|| input.to_string()), 300)
+}
+
+fn to_ledger(v: &Value) -> LValue {
+    match v {
+        Value::Null => LValue::Null,
+        Value::Bool(b) => LValue::Bool(*b),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                LValue::Int(i.to_string())
+            } else if let Some(u) = n.as_u64() {
+                LValue::Int(u.to_string())
+            } else {
+                match n.as_f64() {
+                    Some(f) if f.is_finite() => LValue::Float(f),
+                    _ => LValue::Null,
+                }
+            }
+        }
+        Value::String(s) => LValue::Str(s.clone()),
+        Value::Array(a) => LValue::Array(a.iter().map(to_ledger).collect()),
+        Value::Object(o) => {
+            LValue::Object(o.iter().map(|(k, x)| (k.clone(), to_ledger(x))).collect())
+        }
+    }
+}
+
+/// End every process of a systemd scope at once. `systemctl stop` alone asks them to end with a signal that the
+/// first process of a sandbox does not act on, and then waits a minute and a half before it ends them; a stop that
+/// meets a sandbox while it is still being set up would hang that long. This is always called first.
+fn kill_unit(unit: &str) {
+    let _ = Command::new(fence::session::SYSTEMCTL)
+        .args(["--user", "kill", "--signal=SIGKILL", unit])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// Take a scope that has ended out of systemd's list. A scope whose program was ended while the scope was still
+/// being made is kept there as "failed" until someone clears it; Workroom clears its own.
+fn forget_unit(unit: &str) {
+    let _ = Command::new(fence::session::SYSTEMCTL)
+        .args(["--user", "reset-failed", unit])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// Write one line to the program's input. Only the input's own lock is held while the write may block.
+fn write_line(stdin: &Mutex<Option<ChildStdin>>, line: &str) -> Result<(), String> {
+    let mut guard = lock(stdin);
+    let pipe = guard.as_mut().ok_or("the agent's input is closed")?;
+    pipe.write_all(format!("{line}\n").as_bytes())
+        .and_then(|_| pipe.flush())
+        .map_err(|e| format!("could not write to the agent: {e}"))
+}
+
+/// The first line of a prompt as a commit subject: cut on a character, with nothing added but the cut mark.
+fn subject_line(text: &str, max: usize) -> String {
+    let first = text.lines().next().unwrap_or("").trim();
+    if first.len() <= max {
+        return first.to_string();
+    }
+    let mut at = max;
+    while at > 0 && !first.is_char_boundary(at) {
+        at -= 1;
+    }
+    format!("{}…", first[..at].trim_end())
+}
+
+/// Does a file still have both sides of a merge marked in it?
+fn has_conflict_markers(path: &Path) -> bool {
+    let Ok(text) = std::fs::read(path) else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&text[..text.len().min(8 << 20)]).into_owned();
+    text.lines().any(|l| l.starts_with("<<<<<<< "))
+        && text.lines().any(|l| l.starts_with(">>>>>>> "))
+}
+
+/// A word of a command as a person can paste it into a shell.
+fn for_a_shell(word: &str) -> String {
+    if !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+=,@%".contains(c))
+    {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
+fn subject(task_id: i64) -> String {
+    format!("task/{task_id}")
+}
+
+fn slug(title: &str) -> String {
+    let mut out = String::new();
+    for c in title.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+        if out.len() >= 32 {
+            break;
+        }
+    }
+    out.trim_end_matches('-').to_string()
+}
+
+fn make_private_dir(dir: &Path) -> Result<(), String> {
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+        .map_err(|e| format!("cannot set {} to this user alone: {e}", dir.display()))
+}
+
+/// Write the settings that keep the sign-in from the agent's tools. The folder holds this one file and nothing else:
+/// the agent program merges whatever other settings it finds beside it.
+fn write_wall(home: &Path) -> Result<(), String> {
+    let dir = home.join("wall");
+    let fail = |e: std::io::Error| format!("cannot write the wall's settings: {e}");
+    for entry in std::fs::read_dir(&dir).map_err(fail)? {
+        let path = entry.map_err(fail)?.path();
+        if path.file_name() != Some(std::ffi::OsStr::new("managed-settings.json")) {
+            return Err(format!(
+                "{} does not belong in the wall's settings folder; move it away and start Workroom again",
+                path.display()
+            ));
+        }
+    }
+    let file = dir.join("managed-settings.json");
+    let text = format!("{:#}\n", wall::settings(home)?);
+    // Left alone when it is right: the agent program reloads its settings when the file changes.
+    if std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file())
+        && std::fs::read_to_string(&file).is_ok_and(|now| now == text)
+    {
+        return Ok(());
+    }
+    let new = home.join(".wall-settings.new");
+    std::fs::write(&new, text).map_err(fail)?;
+    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o600)).map_err(fail)?;
+    std::fs::rename(&new, &file).map_err(fail)
+}
+
+/// What Workroom was started with.
+pub struct Config {
+    pub fence_bin: PathBuf,
+    /// This program, shown inside the sandbox for the check before every tool call (`wall.rs`).
+    pub program_bin: PathBuf,
+    pub agent: AgentEntry,
+}
+
+struct TurnHandle {
+    /// The program's input, with a lock of its own: a write that blocks (a program that does not read) must not
+    /// hold up a stop, or an answer to another request.
+    stdin: Arc<Mutex<Option<ChildStdin>>>,
+    child: Arc<Mutex<Child>>,
+    /// The systemd scope the program runs in, when there is one.
+    unit: Option<String>,
+    /// Permission requests a person has not answered yet: our id, the agent's request id, the full input.
+    pending: HashMap<i64, (String, Value)>,
+}
+
+/// A session's fence and what runs in it now. It lives as long as this Workroom process: after a restart the next
+/// turn makes a new fence over the same folders.
+pub struct Live {
+    fence: Mutex<Session>,
+    egress: Option<Proxy>,
+    turn: Mutex<Option<TurnHandle>>,
+    /// A person asked to stop the turn that is running or starting. The turn's thread reads it around the start
+    /// of the program, so a stop that comes before the program exists still ends it.
+    stop_asked: AtomicBool,
+    /// The program kept running after its result and Workroom ended it.
+    lingered: AtomicBool,
+}
+
+#[derive(Clone)]
+struct TurnCtx {
+    sid: i64,
+    task_id: i64,
+    turn_id: i64,
+    turn_no: i64,
+    role: String,
+    prompt: String,
+    resume: String,
+    model: String,
+    mode: String,
+    worktree: PathBuf,
+    base_sha: String,
+}
+
+#[derive(Default)]
+struct TurnEnd {
+    outcome: Option<Outcome>,
+    result: Option<Value>,
+    stderr: String,
+    error: Option<String>,
+    said: String,
+    init_seen: bool,
+}
+
+pub struct Engine {
+    pub home: PathBuf,
+    pub cfg: Config,
+    db: Mutex<Connection>,
+    record: Mutex<(Record, Store)>,
+    hub: Mutex<Vec<SyncSender<String>>>,
+    live: Mutex<HashMap<i64, Arc<Live>>>,
+    starting: Mutex<()>,
+    /// Sessions whose turn Workroom has started again once by itself, after the sign-in was lost in it.
+    retried: Mutex<HashSet<i64>>,
+}
+
+impl Engine {
+    pub fn open(home: PathBuf, cfg: Config) -> Result<Arc<Engine>, String> {
+        for sub in ["", "sessions", "login", "worktrees", "record", "wall"] {
+            make_private_dir(&home.join(sub))?;
+        }
+        write_wall(&home)?;
+        let conn = db::open(&home.join("workroom.db"))?;
+        let store = Store::open(&home.join("workroom.db"))?;
+        let record = Record::new(home.join("record").join("ledger.ndjson"));
+        let engine = Arc::new(Engine {
+            home,
+            cfg,
+            db: Mutex::new(conn),
+            record: Mutex::new((record, store)),
+            hub: Mutex::new(Vec::new()),
+            live: Mutex::new(HashMap::new()),
+            starting: Mutex::new(()),
+            retried: Mutex::new(HashSet::new()),
+        });
+        engine.rec(
+            "workroom",
+            "workroom.start",
+            "workroom",
+            json!({
+                "version": env!("CARGO_PKG_VERSION"),
+                "agent": engine.cfg.agent.id,
+                "program": engine.cfg.agent.program.to_string_lossy(),
+                "pid": std::process::id(),
+            }),
+        )?;
+        engine.recover();
+        Ok(engine)
+    }
+
+    // ------------------------------------------------------------------ small helpers
+
+    fn db<T>(&self, f: impl FnOnce(&Connection) -> Result<T, String>) -> R<T> {
+        f(&lock(&self.db)).map_err(|e| no(500, e))
+    }
+
+    fn row(&self, table: &str, id: i64) -> R<Value> {
+        self.db(|c| {
+            db::one(
+                c,
+                &format!("SELECT * FROM {table} WHERE id = ?1"),
+                params![id],
+            )
+        })?
+        .ok_or_else(|| no(404, format!("no such entry in {table}: {id}")))
+    }
+
+    fn set_task(&self, task_id: i64, state: &str, note: &str) {
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE tasks SET state = ?1, note = ?2 WHERE id = ?3",
+                params![state, note, task_id],
+            )
+        });
+        self.emit(task_id, 0, "state", json!({"state": state, "note": note}));
+    }
+
+    /// Store an event and send it to every open page.
+    pub fn emit(&self, task_id: i64, session_id: i64, kind: &str, data: Value) -> i64 {
+        let ts = now();
+        let text = data.to_string();
+        let id = self
+            .db(|c| {
+                db::insert(
+                    c,
+                    "INSERT INTO events (ts, task_id, session_id, kind, data) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![ts, task_id, session_id, kind, text],
+                )
+            })
+            .unwrap_or(0);
+        let line = json!({"id": id, "ts": ts, "task_id": task_id, "session_id": session_id, "kind": kind, "data": data})
+            .to_string();
+        // A page that has fallen this far behind is let go: it connects again and is sent what it missed.
+        lock(&self.hub).retain(|tx| tx.try_send(line.clone()).is_ok());
+        id
+    }
+
+    pub fn subscribe(&self) -> Receiver<String> {
+        let (tx, rx) = sync_channel(20_000);
+        lock(&self.hub).push(tx);
+        rx
+    }
+
+    /// Append one entry to the record. A failure is the caller's to show: nothing counts as recorded then.
+    pub fn rec(
+        &self,
+        actor: &str,
+        action: &str,
+        subject: &str,
+        detail: Value,
+    ) -> Result<(), String> {
+        let detail: LMap = match to_ledger(&detail) {
+            LValue::Object(m) => m,
+            _ => LMap::new(),
+        };
+        let mut guard = lock(&self.record);
+        let (record, store) = &mut *guard;
+        record
+            .append(
+                NewEntry {
+                    org: "local",
+                    actor,
+                    action,
+                    subject,
+                    detail,
+                },
+                store,
+            )
+            .map(|_| ())
+    }
+
+    /// Record a step of a running session. Where the record cannot be written the page is told, loudly.
+    fn note(&self, task_id: i64, actor: &str, action: &str, detail: Value) {
+        if let Err(e) = self.rec(actor, action, &subject(task_id), detail) {
+            eprintln!("workroom: NOT RECORDED ({action}): {e}");
+            self.emit(
+                task_id,
+                0,
+                "note",
+                json!({"text": format!("This step could not be written to the record ({action}): {e}"), "error": true}),
+            );
+        }
+    }
+
+    fn frame(&self, ctx: &TurnCtx, dir: &str, body: &str) {
+        let body = clip(&redact(body), 1 << 20);
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "INSERT INTO frames (ts, session_id, turn_id, dir, body) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![now(), ctx.sid, ctx.turn_id, dir, body],
+            )
+        });
+    }
+
+    fn rules(&self, task_id: i64) -> Vec<String> {
+        self.db(|c| {
+            db::rows(
+                c,
+                "SELECT tool FROM rules WHERE task_id = ?1",
+                params![task_id],
+            )
+        })
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|r| r["tool"].as_str().map(str::to_string))
+        .collect()
+    }
+
+    // ------------------------------------------------------------------ reading
+
+    pub fn state(&self) -> R<Value> {
+        let agent = &self.cfg.agent;
+        let (projects, mut tasks, pending, sessions, last) = self.db(|c| {
+            Ok((
+                db::rows(c, "SELECT * FROM projects ORDER BY id", [])?,
+                db::rows(c, "SELECT * FROM tasks WHERE state != 'discarded' ORDER BY id DESC", [])?,
+                db::rows(
+                    c,
+                    "SELECT task_id, COUNT(*) AS n FROM permissions WHERE state = 'pending' GROUP BY task_id",
+                    [],
+                )?,
+                db::rows(c, "SELECT task_id, role, verdict, cost_usd, state, reviewed_head FROM sessions ORDER BY id", [])?,
+                db::one(c, "SELECT COALESCE(MAX(id), 0) AS id FROM events", [])?,
+            ))
+        })?;
+        for task in tasks.iter_mut() {
+            let id = task["id"].clone();
+            let n = pending
+                .iter()
+                .find(|p| p["task_id"] == id)
+                .map_or(0, |p| p["n"].as_i64().unwrap_or(0));
+            let mine: Vec<&Value> = sessions.iter().filter(|s| s["task_id"] == id).collect();
+            let cost: f64 = mine
+                .iter()
+                .map(|s| s["cost_usd"].as_f64().unwrap_or(0.0))
+                .sum();
+            let last = mine
+                .iter()
+                .rev()
+                .find(|s| s["role"] == "reviewer" && s["state"] == "ended");
+            let current = last.is_some_and(|s| {
+                s["reviewed_head"] != "" && s["reviewed_head"] == task["head_sha"]
+            });
+            task["pending"] = json!(n);
+            task["cost_usd"] = json!(cost);
+            task["review"] = last.map_or(json!(""), |s| s["verdict"].clone());
+            task["review_current"] = json!(current);
+        }
+        Ok(json!({
+            "product": "Workroom",
+            "version": env!("CARGO_PKG_VERSION"),
+            "home": self.home.to_string_lossy(),
+            "agent": {
+                "id": agent.id,
+                "program": agent.program.to_string_lossy(),
+                "sign_in": if agent.login_file.is_some() { "the program's own sign-in, shown to it read-only" } else { "none" },
+                "network": agent.egress.iter().map(|(h, p)| format!("{h}:{p}")).collect::<Vec<_>>(),
+                "sandbox": Backend::Bwrap.label(),
+            },
+            "projects": projects,
+            "tasks": tasks,
+            "last_event": last.map_or(json!(0), |l| l["id"].clone()),
+        }))
+    }
+
+    fn parse_events(rows: Vec<Value>) -> Vec<Value> {
+        rows.into_iter()
+            .map(|mut e| {
+                let data = e["data"]
+                    .as_str()
+                    .and_then(|s| serde_json::from_str(s).ok());
+                e["data"] = data.unwrap_or(Value::Null);
+                e
+            })
+            .collect()
+    }
+
+    pub fn task_view(&self, task_id: i64) -> R<Value> {
+        let task = self.row("tasks", task_id)?;
+        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+        let (sessions, turns, mut perms, events) = self.db(|c| {
+            Ok((
+                db::rows(c, "SELECT * FROM sessions WHERE task_id = ?1 ORDER BY id", params![task_id])?,
+                db::rows(
+                    c,
+                    "SELECT t.* FROM turns t JOIN sessions s ON s.id = t.session_id WHERE s.task_id = ?1 ORDER BY t.id",
+                    params![task_id],
+                )?,
+                db::rows(
+                    c,
+                    "SELECT * FROM permissions WHERE task_id = ?1 AND state = 'pending' ORDER BY id",
+                    params![task_id],
+                )?,
+                db::rows(
+                    c,
+                    &format!("SELECT * FROM (SELECT * FROM events WHERE task_id = ?1 ORDER BY id DESC LIMIT {MAX_VIEW_EVENTS}) ORDER BY id"),
+                    params![task_id],
+                )?,
+            ))
+        })?;
+        for p in perms.iter_mut() {
+            let input = p["input"]
+                .as_str()
+                .and_then(|s| serde_json::from_str(s).ok());
+            p["input"] = input.unwrap_or(Value::Null);
+        }
+        let review = sessions
+            .iter()
+            .rev()
+            .find(|s| s["role"] == "reviewer" && s["state"] == "ended")
+            .map_or(Value::Null, |s| {
+                json!({
+                    "session": s["id"], "verdict": s["verdict"], "summary": s["summary"], "head": s["reviewed_head"],
+                    "current": s["reviewed_head"] != "" && s["reviewed_head"] == task["head_sha"],
+                })
+            });
+        Ok(json!({
+            "task": task,
+            "project": project,
+            "sessions": sessions,
+            "turns": turns,
+            "permissions": perms,
+            "rules": self.rules(task_id),
+            "review": review,
+            "events_cut": events.len() >= MAX_VIEW_EVENTS,
+            "events": Self::parse_events(events),
+        }))
+    }
+
+    pub fn events_after(&self, after: i64) -> Vec<Value> {
+        Self::parse_events(
+            self.db(|c| {
+                db::rows(
+                    c,
+                    &format!("SELECT * FROM events WHERE id > ?1 ORDER BY id LIMIT {EVENT_BATCH}"),
+                    params![after],
+                )
+            })
+            .unwrap_or_default(),
+        )
+    }
+
+    pub fn diff(&self, task_id: i64) -> R<Value> {
+        let task = self.row("tasks", task_id)?;
+        let (worktree, base) = (
+            task["worktree"].as_str().unwrap_or(""),
+            task["base_sha"].as_str().unwrap_or(""),
+        );
+        if worktree.is_empty() {
+            return Ok(
+                json!({"base": "", "head": "", "stat": "", "files": [], "patch": "", "cut": false}),
+            );
+        }
+        let wt = Path::new(worktree);
+        let d = worktree::diff(wt, base, MAX_PATCH).map_err(|e| no(500, e))?;
+        Ok(json!({
+            "base": base,
+            "head": worktree::head(wt).unwrap_or_default(),
+            "branch": task["branch"],
+            "stat": d.stat,
+            "files": d.files.iter().map(|(s, f)| json!({"status": s, "path": f})).collect::<Vec<_>>(),
+            "patch": d.patch,
+            "cut": d.cut,
+        }))
+    }
+
+    pub fn record_entries(&self, task_id: Option<i64>, limit: usize) -> R<Value> {
+        let path = self.home.join("record").join("ledger.ndjson");
+        let _lock = ledger::record::read_lock(&path);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(no(500, format!("the record cannot be read: {e}"))),
+        };
+        let want = task_id.map(subject);
+        let mut entries: Vec<Value> = text
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter(|e| want.as_deref().is_none_or(|s| e["subject"] == s))
+            .collect();
+        let total = entries.len();
+        if entries.len() > limit {
+            entries.drain(..entries.len() - limit);
+        }
+        Ok(json!({"total": total, "entries": entries}))
+    }
+
+    /// The same check as `workroom record verify`: the chain against itself and against the anchor copy.
+    pub fn verify(&self) -> R<Value> {
+        let file = self.home.join("record").join("ledger.ndjson");
+        let _lock = ledger::record::read_lock(&file);
+        let anchors = Store::open_read_only(&self.home.join("workroom.db"))
+            .and_then(|s| s.anchors())
+            .map_err(|e| no(500, e))?;
+        let r = ledger::report::verify(&file, Some(&anchors)).map_err(|e| no(500, e))?;
+        Ok(json!({
+            "ok": r.ok,
+            "entries": r.entries,
+            "anchored": r.anchored,
+            "head": r.head,
+            "problems": r.problems.iter().map(|p| json!({"line": p.line, "seq": p.seq, "problem": p.problem})).collect::<Vec<_>>(),
+            "command": self.verify_command(),
+        }))
+    }
+
+    /// The command that checks this record, as a person can paste it: this program by its path, since `workroom` is
+    /// usually not on PATH.
+    pub fn verify_command(&self) -> String {
+        format!(
+            "{} record verify --home {}",
+            for_a_shell(&self.cfg.program_bin.to_string_lossy()),
+            for_a_shell(&self.home.to_string_lossy())
+        )
+    }
+}
+
+fn allow_response(request_id: &str, input: Value) -> Value {
+    json!({"type": "control_response", "response": {"subtype": "success", "request_id": request_id,
+        "response": {"behavior": "allow", "updatedInput": input}}})
+}
+
+fn deny_response(request_id: &str, message: &str) -> Value {
+    json!({"type": "control_response", "response": {"subtype": "success", "request_id": request_id,
+        "response": {"behavior": "deny", "message": message}}})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_that_is_shown_can_be_pasted() {
+        assert_eq!(for_a_shell("/a/b-1.0/workroom"), "/a/b-1.0/workroom");
+        assert_eq!(for_a_shell("/a b/h"), "'/a b/h'");
+        assert_eq!(for_a_shell("/it's"), "'/it'\\''s'");
+        assert_eq!(for_a_shell(""), "''");
+    }
+
+    #[test]
+    fn a_long_text_is_cut_on_a_character_and_says_so() {
+        assert_eq!(clip("short", 10), "short");
+        let cut = clip("ééééé", 3);
+        assert!(
+            cut.starts_with('é') && cut.contains("more bytes not shown"),
+            "{cut}"
+        );
+    }
+
+    #[test]
+    fn a_title_becomes_a_branch_name_part() {
+        assert_eq!(slug("Add a README, please!"), "add-a-readme-please");
+        assert_eq!(slug("***"), "");
+        assert!(slug(&"x".repeat(100)).len() <= 32);
+    }
+
+    #[test]
+    fn numbers_keep_their_kind_on_the_way_to_the_record() {
+        let v = to_ledger(&json!({"n": 3, "f": 0.5, "s": "x", "l": [true, null]}));
+        let LValue::Object(m) = v else {
+            panic!("not an object")
+        };
+        assert_eq!(m["n"], LValue::Int("3".into()));
+        assert_eq!(m["f"], LValue::Float(0.5));
+        assert_eq!(
+            m["l"],
+            LValue::Array(vec![LValue::Bool(true), LValue::Null])
+        );
+    }
+
+    #[test]
+    fn a_tool_call_is_summed_up_in_one_line() {
+        assert_eq!(summarize("Bash", &json!({"command": "ls"})), "ls");
+        assert_eq!(
+            summarize("Write", &json!({"file_path": "/w/a.txt", "content": "x"})),
+            "/w/a.txt"
+        );
+        assert!(summarize("Other", &json!({"k": 1})).contains("\"k\""));
+    }
+}

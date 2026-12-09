@@ -2,6 +2,7 @@
 //! kept from its tools.
 
 pub mod entry;
+pub mod guards;
 pub mod rules;
-pub mod tokens;
+
 pub mod wall;

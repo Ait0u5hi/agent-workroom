@@ -205,6 +205,55 @@ pub fn unmerged(dir: &Path) -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// Files whose content is new here: changed since the last commit or in no commit yet, and, while a merge is in progress,
+/// not just taken over from the other side. Ignored files are left out.
+pub fn changed(worktree: &Path) -> Result<Vec<String>, String> {
+    let names = |args: &[&str]| -> Result<Vec<String>, String> {
+        Ok(git(worktree, args)?
+            .split('\0')
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect())
+    };
+    let since = |commit: &str| {
+        names(&[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "--no-ext-diff",
+            "-z",
+            commit,
+        ])
+    };
+    let mut files = since("HEAD")?;
+    if let Some(other) = merge_head(worktree) {
+        let other = since(&other)?;
+        files.retain(|f| other.contains(f));
+    }
+    files.extend(names(&[
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        "-z",
+    ])?);
+    files.sort();
+    files.dedup();
+    Ok(files)
+}
+
+/// The text of a plain file at the top of a commit, up to `max` bytes; nothing when it is not there or is a link.
+pub fn file_at(worktree: &Path, commit: &str, name: &str, max: usize) -> Option<String> {
+    let listed = git(worktree, &["ls-tree", "-z", commit, name]).ok()?;
+    let mut words = listed.split([' ', '\t']);
+    let (mode, kind, blob) = (words.next()?, words.next()?, words.next()?);
+    if kind != "blob" || !mode.starts_with("100") {
+        return None;
+    }
+    git_capped(worktree, &["cat-file", "blob", blob], max)
+        .ok()
+        .map(|(text, _)| text)
+}
+
 /// What the person has under way in this folder that a merge must not walk into, in words.
 pub fn in_progress(dir: &Path) -> Option<&'static str> {
     if merge_head(dir).is_some() {
@@ -779,6 +828,38 @@ mod tests {
             merge_base_in(&wt, "main", "Update").unwrap(),
             Updated::Conflicts(vec![odd.to_string()])
         );
+    }
+
+    #[test]
+    fn new_content_is_listed_and_what_a_merge_brought_is_not() {
+        let (_temp, dir, wt) = Temp::repo("changed");
+        worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+        assert!(changed(&wt).unwrap().is_empty());
+        std::fs::write(wt.join("a.txt"), "task\n").unwrap();
+        commit_all(&wt, "task", "agent").unwrap().unwrap();
+        for (name, text) in [("a.txt", "main\n"), ("main.txt", "from main\n")] {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        commit_all(&dir, "main", "person").unwrap().unwrap();
+        assert!(matches!(
+            merge_base_in(&wt, "main", "Update").unwrap(),
+            Updated::Conflicts(_)
+        ));
+        std::fs::write(wt.join("a.txt"), "both\n").unwrap();
+        std::fs::write(wt.join("caf\u{e9}.txt"), "new\n").unwrap();
+        assert_eq!(changed(&wt).unwrap(), ["a.txt", "caf\u{e9}.txt"]);
+    }
+
+    #[test]
+    fn a_file_is_read_as_it_was_in_a_commit() {
+        let (_temp, dir, _) = Temp::repo("at");
+        std::os::unix::fs::symlink("a.txt", dir.join("link")).unwrap();
+        let first = commit_all(&dir, "link", "person").unwrap().unwrap();
+        std::fs::write(dir.join("a.txt"), "two\n").unwrap();
+        commit_all(&dir, "two", "person").unwrap().unwrap();
+        assert_eq!(file_at(&dir, &first, "a.txt", 100).unwrap(), "one\n");
+        assert_eq!(file_at(&dir, &first, "link", 100), None);
+        assert_eq!(file_at(&dir, &first, "gone", 100), None);
     }
 
     #[test]

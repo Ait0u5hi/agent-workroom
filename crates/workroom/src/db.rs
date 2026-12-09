@@ -1,0 +1,148 @@
+//! Workroom's own tables in `HOME/workroom.db` (the record's anchor copy lives in the same file, through the crate `store`).
+//! Rows are handed to the rest of the program as JSON objects, one key per column.
+
+use std::path::Path;
+
+use rusqlite::types::ValueRef;
+use rusqlite::{Connection, Params};
+use serde_json::{json, Map, Value};
+
+pub const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
+  base_branch TEXT NOT NULL, created_ts INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, title TEXT NOT NULL,
+  prompt TEXT NOT NULL, state TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', branch TEXT NOT NULL DEFAULT '',
+  worktree TEXT NOT NULL DEFAULT '', base_sha TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
+  mode TEXT NOT NULL DEFAULT 'ask', merge_sha TEXT NOT NULL DEFAULT '', created_ts INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, role TEXT NOT NULL,
+  agent TEXT NOT NULL, agent_session TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, verdict TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '', cost_usd REAL NOT NULL DEFAULT 0, created_ts INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS turns (id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL, prompt TEXT NOT NULL,
+  state TEXT NOT NULL, unit TEXT NOT NULL DEFAULT '', outcome TEXT NOT NULL DEFAULT '', commit_sha TEXT NOT NULL DEFAULT '',
+  cost_usd REAL NOT NULL DEFAULT 0, started_ts INTEGER NOT NULL, ended_ts INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, task_id INTEGER NOT NULL,
+  session_id INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS events_task ON events (task_id, id);
+CREATE TABLE IF NOT EXISTS frames (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, session_id INTEGER NOT NULL,
+  turn_id INTEGER NOT NULL, dir TEXT NOT NULL, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS permissions (id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL, task_id INTEGER NOT NULL,
+  turn_id INTEGER NOT NULL, request_id TEXT NOT NULL, tool TEXT NOT NULL, input TEXT NOT NULL, state TEXT NOT NULL,
+  answer TEXT NOT NULL DEFAULT '', asked_ts INTEGER NOT NULL, answered_ts INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS rules (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, tool TEXT NOT NULL,
+  created_ts INTEGER NOT NULL);
+";
+
+fn err(e: rusqlite::Error) -> String {
+    format!("database: {e}")
+}
+
+pub fn open(path: &Path) -> Result<Connection, String> {
+    let conn = Connection::open(path).map_err(err)?;
+    conn.busy_timeout(std::time::Duration::from_millis(5000))
+        .map_err(err)?;
+    conn.pragma_update(None, "journal_mode", "WAL")
+        .map_err(err)?;
+    conn.execute_batch(SCHEMA).map_err(err)?;
+    migrate(&conn)?;
+    Ok(conn)
+}
+
+/// Columns that came after the first build. A database made by an earlier build gets them added.
+pub fn migrate(conn: &Connection) -> Result<(), String> {
+    for (table, column) in [
+        // the commit a reviewer was shown: an approval counts for that commit only
+        ("sessions", "reviewed_head"),
+        // why the last attempt to bring this session's work out of its sandbox failed, if it did
+        ("sessions", "work_pending"),
+        // the commit the task's branch is at, as Workroom last left it
+        ("tasks", "head_sha"),
+    ] {
+        let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?
+            .iter()
+            .any(|r| r["name"] == column);
+        if !have {
+            conn.execute_batch(&format!(
+                "ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"
+            ))
+            .map_err(err)?;
+        }
+    }
+    Ok(())
+}
+
+/// Every row of a query, each as an object.
+pub fn rows(conn: &Connection, sql: &str, params: impl Params) -> Result<Vec<Value>, String> {
+    let mut st = conn.prepare(sql).map_err(err)?;
+    let names: Vec<String> = st.column_names().map(|s| s.to_string()).collect();
+    let mut found = st.query(params).map_err(err)?;
+    let mut out = Vec::new();
+    while let Some(row) = found.next().map_err(err)? {
+        let mut m = Map::new();
+        for (i, name) in names.iter().enumerate() {
+            let v = match row.get_ref(i).map_err(err)? {
+                ValueRef::Null | ValueRef::Blob(_) => Value::Null,
+                ValueRef::Integer(n) => json!(n),
+                ValueRef::Real(x) => json!(x),
+                ValueRef::Text(t) => Value::String(String::from_utf8_lossy(t).into_owned()),
+            };
+            m.insert(name.clone(), v);
+        }
+        out.push(Value::Object(m));
+    }
+    Ok(out)
+}
+
+pub fn one(conn: &Connection, sql: &str, params: impl Params) -> Result<Option<Value>, String> {
+    Ok(rows(conn, sql, params)?.into_iter().next())
+}
+
+pub fn exec(conn: &Connection, sql: &str, params: impl Params) -> Result<usize, String> {
+    conn.execute(sql, params).map_err(err)
+}
+
+/// Run an insert and give the new row's id.
+pub fn insert(conn: &Connection, sql: &str, params: impl Params) -> Result<i64, String> {
+    conn.execute(sql, params).map_err(err)?;
+    Ok(conn.last_insert_rowid())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::params;
+
+    #[test]
+    fn rows_come_back_as_objects_with_their_column_names() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        migrate(&conn).unwrap();
+        migrate(&conn).unwrap();
+        let id = insert(
+            &conn,
+            "INSERT INTO projects (name, path, base_branch, created_ts) VALUES (?1, ?2, ?3, ?4)",
+            params!["p", "/x", "main", 7],
+        )
+        .unwrap();
+        let row = one(&conn, "SELECT * FROM projects WHERE id = ?1", params![id])
+            .unwrap()
+            .unwrap();
+        assert_eq!(row["name"], "p");
+        assert_eq!(row["created_ts"], 7);
+        assert_eq!(
+            one(&conn, "SELECT * FROM projects WHERE id = 99", []).unwrap(),
+            None
+        );
+        exec(&conn, "INSERT INTO sessions (task_id, role, agent, state, created_ts) VALUES (1, 'reviewer', 'a', 'idle', 1)", []).unwrap();
+        let s = one(
+            &conn,
+            "SELECT reviewed_head, work_pending FROM sessions",
+            [],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            s["reviewed_head"], "",
+            "the later columns are there, once, with their default"
+        );
+    }
+}
