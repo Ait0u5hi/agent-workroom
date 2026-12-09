@@ -64,7 +64,7 @@ import sys
 
 ALLOWED = (
     "README.md", "LICENSE", "NOTICE", "SECURITY.md", "CONTRIBUTING.md", "CHANGELOG.md",
-    "CODE_OF_CONDUCT.md", "Makefile", ".gitignore", ".gitattributes", ".github/*", ".githooks/*",
+    "CODE_OF_CONDUCT.md", "AGENTS.md", "Makefile", ".gitignore", ".gitattributes", ".github/*", ".githooks/*",
     "docs/*", "scripts/*", "tests/*", "crates/*", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
     "deny.toml",
 )
