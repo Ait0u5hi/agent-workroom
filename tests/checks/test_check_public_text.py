@@ -257,7 +257,7 @@ class TestBypassesFromSecondReview(unittest.TestCase):
 
 
 class TestFollowUps(unittest.TestCase):
-    """Findings left open by the approved review of the check."""
+    """Edge cases of the phrase rule: names in code, emphasis, links and other markup."""
 
     def caught(self, text, prose=True):
         return any("[phrase]" in x for x in cpt.text_findings(text, str, prose=prose))
@@ -417,7 +417,7 @@ class TestPrivateData(unittest.TestCase):
     def test_line_rules(self):
         for text, rule in ((f"see /ho{'me'}/sam/notes", "home-path"), (f"/Us{'ers'}/sam/x", "home-path"),
                            (f"at 192.{'168'}.4.9:80", "private-ip"), (f"10.{'20'}.0.1", "private-ip"),
-                           (f"172.{'20'}.0.1", "private-ip"), ("cm" + "sg_01Br4GLwkZtv3FGVKf", "session-id"),
+                           (f"172.{'20'}.0.1", "private-ip"), ("cm" + "sg_01ExampleExampleEx", "session-id"),
                            ("https://claude.ai" + "/code/project/x", "session-id")):
             f = cpt.text_findings(text, lambda n: f"x:{n}")
             self.assertTrue(any(f"[{rule}]" in x for x in f), (text, f))
