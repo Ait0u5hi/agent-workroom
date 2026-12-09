@@ -1,0 +1,11 @@
+[package]
+name = "agent"
+description = "The agent program: how it is shown in the sandbox, what it may do without asking, and what is kept from its tools."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+proxy = { path = "../proxy" }
+serde_json = "1.0.154"

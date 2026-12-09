@@ -12,3 +12,4 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - How the parts fit, the decisions behind them, the roadmap, and instructions for coding agents.
 - The network proxy: a sandboxed agent reaches the places on its list and nothing else.
 - The git a task needs: its own worktree and branch, commits, the diff, and a merge that takes the commit that was read.
+- The rules for the agent program: what it is shown, what it may do without asking, and a wall around its sign-in that is not proven yet.

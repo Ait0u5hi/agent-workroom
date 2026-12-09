@@ -7,7 +7,8 @@ Every step goes into a record that shows if anyone changed it.
 **Status: being moved in.** The program works in a private prototype and is arriving here piece by piece, each piece
 through the checks in this repository. Nothing can be installed yet. The name is a placeholder.
 
-Here so far: the tamper-evident record, the sandbox, its network proxy, and the git a task needs.
+Here so far: the tamper-evident record, the sandbox, its network proxy, the git a task needs, and the rules
+for the agent program.
 `cargo run -p workroom -- record verify --home DIR` checks a record and names every line that was changed, removed or
 added by hand. `cargo run -p fence -- describe` says what the sandbox can do on your machine.
 

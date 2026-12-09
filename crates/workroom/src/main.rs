@@ -29,9 +29,45 @@ fn main() -> ExitCode {
             eprint!("{}", out.stderr);
             ExitCode::from(out.code)
         }
+        // The check the agent program asks before every tool call, inside the sandbox.
+        Some("wall-hook") => {
+            let (code, why) = agent::wall::hook_main(&args[1..], &mut std::io::stdin().lock());
+            if !why.is_empty() {
+                eprintln!("{why}");
+            }
+            ExitCode::from(code)
+        }
+        Some("wall-settings") => wall_settings(&args[1..]),
         _ => {
-            eprintln!("usage: workroom --version | record COMMAND");
+            eprintln!("usage: workroom --version | record COMMAND | wall-settings [--home DIR]");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// Print the settings that every sandbox shows the agent program, for whoever wants to read them.
+fn wall_settings(args: &[String]) -> ExitCode {
+    let given = match args {
+        [] => None,
+        [word, dir] if word == "--home" => Some(dir.clone()),
+        _ => {
+            eprintln!("usage: workroom wall-settings [--home DIR]");
+            return ExitCode::from(2);
+        }
+    };
+    let made = home_folder(given)
+        .ok_or("no data folder: give --home DIR or set WORKROOM_HOME".to_string())
+        .and_then(|h| std::path::absolute(&h).map_err(|e| e.to_string()))
+        .map(|h| std::fs::canonicalize(&h).unwrap_or(h))
+        .and_then(|h| agent::wall::settings(&h));
+    match made {
+        Ok(v) => {
+            println!("{v:#}");
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("workroom: {why}");
+            ExitCode::FAILURE
         }
     }
 }
