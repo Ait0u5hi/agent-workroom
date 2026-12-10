@@ -12,10 +12,13 @@ PRIVATE_NAMES_FILE ?= none
 LEAK_GATE ?=
 # A clone of a user whose hooks run from one global folder (`git config --global core.hooksPath`) keeps that folder:
 # a local core.hooksPath would switch the global hooks off. There setup asks the global hooks to run this clone's
-# .githooks after their own (`pushcheck.ownHooks`), and `make hooks` checks that the global pre-push honours it.
-GLOBAL_HOOKS = $(shell git config --global --get core.hooksPath)
+# .githooks after their own (`pushcheck.ownHooks`), and `make hooks` checks that the global hooks honour it.
+# The global folder counts only when each of its commit-msg, pre-commit and pre-push hooks reads pushcheck.ownHooks;
+# any other global folder (husky, a template) gets the local .githooks as before.
+GLOBAL_HOOKS = $(shell git config --global --type=path --get core.hooksPath)
+HONOURS_OWN = for h in commit-msg pre-commit pre-push; do grep -qs pushcheck.ownHooks "$(GLOBAL_HOOKS)/$$h" || exit 1; done
 setup:
-	@if [ -n "$(GLOBAL_HOOKS)" ]; then \
+	@if [ -n "$(GLOBAL_HOOKS)" ] && ( $(HONOURS_OWN) ); then \
 	  if git config --local --get core.hooksPath >/dev/null; then git config --unset core.hooksPath; fi; \
 	  git config pushcheck.ownHooks true; \
 	else git config core.hooksPath .githooks; fi
@@ -30,7 +33,7 @@ ci: hooks public test-checks rust test-fence test-flow test-page licences
 hooks:
 	@[ -n "$${CI:-}" ] || [ "$$(git config --get core.hooksPath)" = .githooks ] \
 	  || { [ -z "$$(git config --local --get core.hooksPath)" ] && [ "$$(git config --local --type=bool --get pushcheck.ownHooks)" = true ] \
-	       && grep -qs pushcheck.ownHooks "$$(git config --global --get core.hooksPath)/pre-push"; } \
+	       && [ -n "$(GLOBAL_HOOKS)" ] && ( $(HONOURS_OWN) ); } \
 	  || { echo "the git hooks are off in this clone: run make setup" >&2; exit 1; }
 
 public:
