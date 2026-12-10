@@ -10,8 +10,15 @@ PYTHON ?= python3
 # names and the leak gate:  make setup PRIVATE_NAMES_FILE=/path/to/list LEAK_GATE=/path/to/gate
 PRIVATE_NAMES_FILE ?= none
 LEAK_GATE ?=
+# A clone of a user whose hooks run from one global folder (`git config --global core.hooksPath`) keeps that folder:
+# a local core.hooksPath would switch the global hooks off. There setup asks the global hooks to run this clone's
+# .githooks after their own (`pushcheck.ownHooks`), and `make hooks` checks that the global pre-push honours it.
+GLOBAL_HOOKS = $(shell git config --global --get core.hooksPath)
 setup:
-	git config core.hooksPath .githooks
+	@if [ -n "$(GLOBAL_HOOKS)" ]; then \
+	  if git config --local --get core.hooksPath >/dev/null; then git config --unset core.hooksPath; fi; \
+	  git config pushcheck.ownHooks true; \
+	else git config core.hooksPath .githooks; fi
 	git config publictext.names "$(PRIVATE_NAMES_FILE)"
 	@if [ -n "$(LEAK_GATE)" ]; then git config leakgate.path "$(LEAK_GATE)"; fi
 	@echo "setup: hooks are on for this clone"
@@ -21,7 +28,10 @@ ci: hooks public test-checks rust test-fence test-flow test-page licences
 
 # A clone without the hooks would push unchecked, so the local check refuses to pass there. CI has no hooks to run.
 hooks:
-	@[ -n "$${CI:-}" ] || [ "$$(git config --get core.hooksPath)" = .githooks ] || { echo "the git hooks are off in this clone: run make setup" >&2; exit 1; }
+	@[ -n "$${CI:-}" ] || [ "$$(git config --get core.hooksPath)" = .githooks ] \
+	  || { [ -z "$$(git config --local --get core.hooksPath)" ] && [ "$$(git config --local --type=bool --get pushcheck.ownHooks)" = true ] \
+	       && grep -qs pushcheck.ownHooks "$$(git config --global --get core.hooksPath)/pre-push"; } \
+	  || { echo "the git hooks are off in this clone: run make setup" >&2; exit 1; }
 
 public:
 	$(PYTHON) scripts/check_public_text.py .

@@ -17,6 +17,10 @@ Deleting something later does not take it back. So the checks run by themselves,
 The push hook is the one that matters most, because a pushed branch is public before CI starts. CI is there for a
 clone that had no hooks. `make ci` fails in a clone where the hooks are off.
 
+If your hooks run from one global folder (`git config --global core.hooksPath`), `make setup` keeps it, because a
+local `core.hooksPath` would switch it off. It sets `pushcheck.ownHooks` instead, which asks the global hooks to run
+this clone's `.githooks` after their own; `make ci` checks that the global `pre-push` honours that setting.
+
 ## What is checked
 
 `scripts/check_public_text.py` describes every rule at its top. A file outside its list of allowed places is refused
