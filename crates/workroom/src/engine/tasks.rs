@@ -88,6 +88,7 @@ impl Engine {
     /// Make the task's worktree and branch, and start the agent on it. A start that failed part-way (the sandbox
     /// could not be made, say) left the worktree and the session behind: pressing Start again uses them.
     pub fn start_task(self: &Arc<Self>, task_id: i64) -> R<Value> {
+        self.require_consent()?;
         let task = self.row("tasks", task_id)?;
         if task["state"] != "new" {
             return Err(no(

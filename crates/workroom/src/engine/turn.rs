@@ -4,6 +4,8 @@ use super::*;
 
 impl Engine {
     pub(super) fn begin_turn(self: &Arc<Self>, sid: i64, text: &str, by: &str) -> R<i64> {
+        // Every run of an agent comes through here: a follow-up, a review, an update and a retry as well as a start.
+        self.require_consent()?;
         let _one_at_a_time = lock(&self.starting);
         let s = self.row("sessions", sid)?;
         let task_id = s["task_id"].as_i64().unwrap_or(0);

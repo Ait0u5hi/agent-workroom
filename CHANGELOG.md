@@ -4,6 +4,14 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `workroom doctor`: checks the machine, starts a sandboxed program to be sure, and prints the fix for each problem,
+  Ubuntu's AppArmor restriction on bubblewrap included. `workroom start` will not start while a check of the machine
+  fails.
+- "Before you start": what an agent can reach, in plain words, on the page and in `workroom setup`. No agent starts until
+  it is accepted, the acceptance is in the record, and it is asked again when a setting widens what an agent reaches.
+  `workroom consent show | accept VERSION | withdraw`.
+- A settings file, `~/.config/workroom/config.toml`, behind the environment variables: `workroom config`.
+- `workroom setup`: the checks, the settings and "Before you start", in a terminal.
 - The publishing checks: git hooks, CI, and the written path from a change to a release.
 - The tamper-evident record, and `workroom record` to check one.
 - The rules for the environment an agent starts with, and for starting one without a sandbox.

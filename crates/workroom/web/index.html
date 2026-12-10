@@ -46,6 +46,7 @@
     </section>
   </aside>
   <main id="main">
+    <div id="consent-banner" class="banner bad" hidden>No agent starts until you read "Before you start". <button id="consent-open" type="button">Read it</button></div>
     <div id="empty" class="panel">
       <h2>Nothing open</h2>
       <p>Add a project (a git repository on this machine), make a task in it, and start the agent. Each task gets a git worktree and a branch of its own. The agent runs in a sandbox: it sees a copy of the worktree, and reaches the network only where the Sandbox tab says.</p>
@@ -103,6 +104,19 @@
       </section>
     </div>
   </main>
+</div>
+<div id="consent" class="overlay" hidden>
+  <div class="panel consent" role="dialog" aria-modal="true" aria-labelledby="consent-title">
+    <h2 id="consent-title">Before you start</h2>
+    <p id="consent-intro" class="dim"></p>
+    <div id="consent-changed" class="banner info" hidden></div>
+    <div id="consent-body"></div>
+    <div class="row spaced">
+      <button id="consent-accept" class="primary" type="button">I understand. Continue</button>
+      <button id="consent-later" type="button">Not now</button>
+    </div>
+    <p class="dim small">Accepting is written to the record. To take it back: <code>workroom consent withdraw</code></p>
+  </div>
 </div>
 <div id="toast" hidden></div>
 <script type="module" src="/app.js"></script>

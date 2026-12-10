@@ -34,7 +34,7 @@ function toast(text, bad = false) {
 // Run an action; show what the program answered, refusals included, in its own words.
 async function act(fn, okText) {
   try { const r = await fn(); if (okText) toast(okText); return r; }
-  catch (e) { toast(e.message, true); return null; }
+  catch (e) { toast(e.message, true); if (e.status === 409 && /Before you start/.test(e.message)) loadConsent().catch(() => {}); return null; }
   finally { reloadSoon(); refreshSoon(); }
 }
 
@@ -47,6 +47,32 @@ function statePill(task) {
 const when = (ts) => (ts ? new Date(ts * 1000).toLocaleTimeString() : "");
 const short = (sha) => (sha ?? "").slice(0, 10);
 const money = (x) => (x ? `$${Number(x).toFixed(4)}` : "");
+
+// ------------------------------------------------------------------ before you start
+
+// What Workroom does, in plain words, read once before any agent starts. The server builds the text from the settings it
+// runs with and refuses to start an agent until this text, as it reads now, is accepted.
+async function loadConsent() {
+  S.consent = await api("GET", "/api/consent");
+  $("#consent-banner").hidden = S.consent.accepted;
+  if (!S.consent.accepted) showConsent();
+  else $("#consent").hidden = true;
+}
+function showConsent() {
+  const c = S.consent;
+  $("#consent-intro").textContent = c.intro;
+  const changed = $("#consent-changed");
+  changed.hidden = !c.changed?.length;
+  changed.textContent = c.changed?.length ? `You accepted this before. Since then, this changed: ${c.changed.join(", ")}.` : "";
+  $("#consent-body").replaceChildren(...c.sections.map((p) => h("div", { class: "consent-part" }, h("h4", {}, p.title), h("p", {}, p.text))));
+  $("#consent").hidden = false;
+  $("#consent-accept").focus();
+}
+async function acceptConsent() {
+  const r = await act(() => api("POST", "/api/consent", { hash: S.consent.hash }), "Accepted. It is in the record.");
+  if (r) { S.consent = r; $("#consent").hidden = true; $("#consent-banner").hidden = true; checkRecord(); }
+  else await loadConsent().catch(() => {});
+}
 
 // ------------------------------------------------------------------ the side column
 
@@ -370,9 +396,13 @@ async function sendFollowup() { const text = $("#followup").value; if (!text.tri
 $("#followup-send").addEventListener("click", sendFollowup);
 $("#followup").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) sendFollowup(); });
 $("#tabs").addEventListener("click", (e) => { const tab = e.target?.dataset?.tab; if (tab) showTab(tab); });
+$("#consent-accept").addEventListener("click", acceptConsent);
+$("#consent-later").addEventListener("click", () => ($("#consent").hidden = true));
+$("#consent-open").addEventListener("click", () => loadConsent().then(showConsent).catch((e) => toast(e.message, true)));
 $("#record-pill").addEventListener("click", async () => { await checkRecord(); if (S.open) showTab("record"); else toast(`${$("#record-pill").textContent}. Open a task to see its entries in the Record tab.`); });
 
 try {
+  await loadConsent();
   await loadState();
   S.lastEvent = S.state.last_event ?? 0;
   const saved = Number(localStorage.getItem("workroom.open"));

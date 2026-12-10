@@ -1,7 +1,7 @@
 # First run: a design
 
-**Status: a design, not built.** Nothing here changes the program yet. Each phase below is its own pull request, with
-tests, and changes this page from "planned" to "built" as it lands.
+**Status: phases 1 to 3 are built** (`workroom doctor`, "Before you start", the settings file, and `workroom setup`).
+The later phases are a design. Each lands with tests and changes its heading here from planned to built.
 
 ## Why
 
@@ -91,7 +91,8 @@ install ──► workroom setup (terminal) ──► workroom start ──► p
               settings, optional service                        given in the terminal)
 ```
 
-The terminal does what needs the terminal: checks, and the fixes that need `sudo`. The page does what is easier to read
+The terminal does what needs the terminal: checks, and the fixes that need `sudo`. As built, `workroom setup` runs the
+checks, then the settings, then the consent step, because a setting can change what the consent text says. The page does what is easier to read
 on a page: the consent screen, the first project and the practice run. Each step can be run again on its own later.
 
 The program never runs `sudo` itself and never changes a system setting. It prints the exact command and why, and
@@ -136,7 +137,7 @@ What is checked, in this order, and why each is blocking or not:
 | A sandbox actually starts | Start a fenced `true` with no network and read its exit status | Yes. This is the real test; the AppArmor check below only explains a failure |
 | Ubuntu's user-namespace restriction | Read `/proc/sys/kernel/apparmor_restrict_unprivileged_userns` and check for a profile for the `bwrap` on PATH | Explains the failure above; prints the [narrow fix first][claude-sandbox], the [Ubuntu explanation][ubuntu-userns] linked |
 | `socat` | `socat -V` | Yes. The agent's one socket to the proxy needs it |
-| systemd user session | The user's systemd manager answers | Yes. Stopping a session ends what is left in its scope |
+| systemd user session | The user's systemd manager answers | A warning without one: agents then run without a scope, so no memory or process limit holds them. A failure when `XDG_RUNTIME_DIR` is set and the manager does not answer, because scopes would be tried and fail |
 | The agent program | `WORKROOM_AGENT_PROGRAM` or `claude` on PATH, and `--version` | Yes |
 | A sign-in exists | That the sign-in file exists, without opening it | Warning only. The person may use another way the program supports |
 | Data folder | Can be made and written; free space | Yes if it cannot be written |
@@ -186,8 +187,10 @@ How it is kept:
   list and the data folder are the real ones. If a setting changes one of those facts, the screen is shown again.
 - `workroom consent show` prints the text and when it was accepted. `workroom consent withdraw` puts the screen back
   and stops new tasks until it is accepted again. Neither deletes anything.
-- A script can pass `workroom setup --accept VERSION`, which works only with the current version number, so nobody
-  accepts text they have not seen. There is no "yes to everything" flag for this step.
+- A script can pass `workroom setup --accept VERSION` or `workroom consent accept VERSION`, which work only with the
+  current version number, so nobody accepts text they have not seen. There is no "yes to everything" flag for this
+  step.
+- As built, every start of an agent asks first: a task's start, a follow-up, a review, an update and a retry.
 
 ### Screen 3: settings (terminal)
 
@@ -206,13 +209,17 @@ Start `claude` now to sign in? [y/N]
 Install as a service that starts when you log in? [y/N]
 ```
 
-- The file is `$XDG_CONFIG_HOME/workroom/config.toml`, else `~/.config/workroom/config.toml`. Its keys are the
+- The file is `$WORKROOM_CONFIG`, else `$XDG_CONFIG_HOME/workroom/config.toml`, else `~/.config/workroom/config.toml`. Its keys are the
   environment variables of today, under plain names: `home`, `port`, `agent.program`, `agent.login_file`,
   `agent.egress`, `agent.tools`, `agent.extra_ro`.
 - Order of precedence: a flag, then an environment variable, then the file, then the default. Today's variables keep
   working, so nothing that already runs breaks.
-- `workroom config path | list | get KEY | set KEY VALUE`. `set` checks the value the same way `start` would, so a typo
-  is caught at once and not on the next task.
+- `workroom config path | list | get KEY | set KEY VALUE | unset KEY`. `set` checks the value the same way `start`
+  would, so a typo is caught at once and not on the next task. A file with a key the program does not know, or a value
+  that is not a plain string (or a number, for the port), is refused as a whole.
+- As built, `setup` asks two things only: tool folders, when none are set, and whether to start the agent program to
+  sign in, when no sign-in is found. The other values are shown, and `workroom config set` changes them. The service
+  question waits for phase 5.
 - The file holds no secrets. The program has none to hold yet. When it does (a page password, later an API key for the
   relay in the roadmap), they go in a separate file at mode 600, as Hermes does.
 - A setting that widens what an agent can reach (a tool folder, a read-only bind, a network place) is marked as such
@@ -261,10 +268,10 @@ the first real usage cost happens, and the page says so once.
 | Command | What it does | Phase |
 |---|---|---|
 | `workroom doctor [--json]` | The checks, and the fix for each failure. Changes nothing | 1 |
-| `workroom setup` | Checks, then consent, then settings, then the optional service. Safe to run again: it keeps what is set | 1 to 3 |
+| `workroom setup` | Checks, then settings, then consent (later also the optional service). Safe to run again: it keeps what is set | 1 to 3 |
 | `workroom setup --accept VERSION` | Accept the consent text of that version without a prompt | 2 |
-| `workroom consent show / withdraw` | Read or take back the acceptance | 2 |
-| `workroom config path / list / get / set` | Read and change the settings file | 3 |
+| `workroom consent show / accept VERSION / withdraw` | Read, accept, or take back the acceptance | 2 |
+| `workroom config path / list / get / set / unset` | Read and change the settings file | 3 |
 | `workroom start` | As today, but refuses to start when `doctor` finds a blocking failure, and names it | 1 |
 | `workroom service install [--system] / uninstall / status / logs` | A systemd user unit; `--system` for a machine that starts at boot. Uninstall keeps the data | 5 |
 | `workroom password set / clear` | A password for the page | 7 |
@@ -274,22 +281,26 @@ the first real usage cost happens, and the page says so once.
 
 Steps 1 to 3 come first, in this order. Each later phase needs its own yes before it starts.
 
-### 1. Checks: `workroom doctor`, and `start` refusing when a check blocks
+### 1. Checks: `workroom doctor`, and `start` refusing when a check blocks (built)
 
 - Every check in the table above, as plain lines and as `--json`.
 - `start` runs the blocking checks and stops with the same words.
 - **Done when:** on a stock Ubuntu 24.04 with nothing installed, `doctor` names bubblewrap, socat and the AppArmor
   restriction with their fixes; after the fixes, it passes and a fenced `true` has run. Tests plant each failure
   (a PATH without `bwrap`, a `bwrap` that cannot make a namespace, a missing `claude`) and require the right line.
+- **As built:** the checks look at the system's own programs by path (`/usr/bin/bwrap`, `/usr/bin/socat`,
+  `/usr/bin/git`), as the sandbox does, not on PATH. Unit tests name stand-ins for missing programs and for a
+  bubblewrap that fails with Ubuntu's "setting up uid map" error, and `make test-flow` runs `doctor` against the real
+  machine. A real stock Ubuntu 24.04 with the restriction on has not been tried yet.
 
-### 2. Consent
+### 2. Consent (built)
 
 - The text, its version and hash; the screen on the page and in the terminal; the record entry; `consent show` and
   `withdraw`; starting a task is refused before acceptance.
 - **Done when:** a task cannot start on a fresh data folder before acceptance (a test), the record holds the
   acceptance, and changing the network list puts the screen back (a test).
 
-### 3. Settings file
+### 3. Settings file (built)
 
 - `config.toml`, the precedence order, `workroom config`, and `setup` writing it.
 - **Done when:** every current environment variable still works and wins over the file (tests), `config set` refuses

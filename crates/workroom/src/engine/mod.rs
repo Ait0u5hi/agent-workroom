@@ -141,7 +141,7 @@ fn summarize(tool: &str, input: &Value) -> String {
     clip(&text.unwrap_or_else(|| input.to_string()), 300)
 }
 
-fn to_ledger(v: &Value) -> LValue {
+pub(crate) fn to_ledger(v: &Value) -> LValue {
     match v {
         Value::Null => LValue::Null,
         Value::Bool(b) => LValue::Bool(*b),
@@ -252,7 +252,7 @@ fn slug(title: &str) -> String {
     out.trim_end_matches('-').to_string()
 }
 
-fn make_private_dir(dir: &Path) -> Result<(), String> {
+pub(crate) fn make_private_dir(dir: &Path) -> Result<(), String> {
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -690,6 +690,52 @@ impl Engine {
             entries.drain(..entries.len() - limit);
         }
         Ok(json!({"total": total, "entries": entries}))
+    }
+
+    /// "Before you start", as it reads with the settings this program runs with, and whether it is accepted.
+    pub fn consent_view(&self) -> R<Value> {
+        crate::consent::status(&self.record_file(), &self.facts()).map_err(|e| no(500, e))
+    }
+
+    /// Accept the text the page showed. `hash` is that text's: a text that changed meanwhile is not accepted.
+    pub fn accept_consent(&self, hash: &str) -> R<Value> {
+        let facts = self.facts();
+        if hash != crate::consent::hash(&facts) {
+            return Err(no(
+                409,
+                "\"Before you start\" changed since this page showed it. Read it again.",
+            ));
+        }
+        self.rec(
+            "person",
+            "consent.accept",
+            "consent",
+            crate::consent::accept_detail(&facts, "page"),
+        )
+        .map_err(|e| {
+            no(
+                500,
+                format!("the acceptance could not be written to the record: {e}"),
+            )
+        })?;
+        self.consent_view()
+    }
+
+    /// No agent starts before "Before you start" is accepted as it reads now.
+    pub(crate) fn require_consent(&self) -> R<()> {
+        match crate::consent::is_accepted(&self.record_file(), &self.facts()) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(no(409, crate::consent::REFUSAL)),
+            Err(e) => Err(no(500, e)),
+        }
+    }
+
+    fn facts(&self) -> crate::consent::Facts {
+        crate::consent::Facts::of(&self.cfg.agent, &self.home)
+    }
+
+    fn record_file(&self) -> PathBuf {
+        self.home.join("record").join("ledger.ndjson")
     }
 
     /// The same check as `workroom record verify`: the chain against itself and against the anchor copy.

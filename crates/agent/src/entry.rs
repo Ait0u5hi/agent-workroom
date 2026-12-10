@@ -238,7 +238,16 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
 ///
 /// `data` is this program's data folder by its real path.
 pub fn agent_from_env(home_dir: Option<&Path>, data: &Path) -> Result<AgentEntry, String> {
-    let var = |name: &str| std::env::var(name).ok();
+    agent_from_lookup(home_dir, data, &|name| std::env::var(name).ok())
+}
+
+/// The same as [`agent_from_env`], with each variable read through `var`: the command line uses it to put the
+/// settings file behind the environment. `var` gives `Some("")` for a value that is set and empty.
+pub fn agent_from_lookup(
+    home_dir: Option<&Path>,
+    data: &Path,
+    var: &dyn Fn(&str) -> Option<String>,
+) -> Result<AgentEntry, String> {
     let program = match var("WORKROOM_AGENT_PROGRAM").filter(|s| !s.is_empty()) {
         Some(p) => find_program(&p).ok_or(format!("the agent program {p} was not found"))?,
         None => find_program("claude").ok_or(

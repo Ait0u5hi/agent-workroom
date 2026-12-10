@@ -5,6 +5,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
 
 ## The path of a task
 
+0. Once, before any agent starts: `workroom doctor` has found what the sandbox needs on this machine, and you have
+   accepted "Before you start", which says what an agent can reach. Both are in [onboarding.md](onboarding.md).
 1. You describe a task for one of your git repositories. It gets a branch and a git worktree.
 2. The worktree's files are copied into an empty work copy, without git metadata.
 3. The agent program starts in the sandbox. It sees the work copy and not the worktree or your home folder.
@@ -25,7 +27,7 @@ Each step goes into the record.
 | `crates/proxy` | The one way out to the network: tunnels to listed places, and a count of what passed and what was refused |
 | `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge |
 | `crates/agent` | The agent program: how it is shown in the sandbox, what it may do without asking, and the wall around its sign-in |
-| `crates/workroom` | The command line, and `workroom start`: tasks, sessions, reviews, merges, and the page with its HTTP API |
+| `crates/workroom` | The command line, and `workroom start`: tasks, sessions, reviews, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config` |
 
 The top of each source file says what it promises and what it does not.
 
@@ -60,5 +62,7 @@ prints, and any file it has touched.
   to one of them, not a careful change to both.
 - **Filters and merge drivers in the repository's own `.git/config`.** Those run, and an agent's `.gitattributes` file can
   choose which files they run on. Your global git settings and the repository's hooks are not used.
+- **What "Before you start" cannot do.** It makes sure a person was told what an agent can reach before one runs, and
+  keeps when they accepted. It is not a boundary: anyone who can run this program as you can accept it.
 - **Bad code.** The sandbox limits what an agent can do while it works. It says nothing about what it wrote, so read the
   diff before you merge or run it.

@@ -14,7 +14,9 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use crate::doctor;
 use crate::engine::{no, Config, Engine, Refusal, R};
+use crate::settings::{self, Settings};
 use agent::entry;
 
 pub const DEFAULT_PORT: u16 = 7480;
@@ -247,6 +249,8 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
             engine.record_entries(task, limit)
         }
         ("GET", ["api", "record", "verify"]) => engine.verify(),
+        ("GET", ["api", "consent"]) => engine.consent_view(),
+        ("POST", ["api", "consent"]) => engine.accept_consent(body["hash"].as_str().unwrap_or("")),
         _ => Err(no(
             404,
             format!("no such endpoint: {} {}", req.method, req.path),
@@ -443,31 +447,31 @@ fn env(name: &str) -> Option<String> {
 
 fn start(args: &[String]) -> Result<(), String> {
     let args = parse_args(args)?;
+    let settings = Settings::load()?;
     let user_home = env("HOME").map(PathBuf::from);
-    let home = crate::home_folder(args.home)
-        .ok_or("no home folder: give --home DIR or set WORKROOM_HOME")?;
+    let home = settings::home_folder(args.home, &settings).ok_or(
+        "no home folder: give --home DIR, set WORKROOM_HOME, or set home in the settings file",
+    )?;
     std::fs::create_dir_all(&home).map_err(|e| format!("cannot make {}: {e}", home.display()))?;
     let home =
         std::fs::canonicalize(&home).map_err(|e| format!("cannot use {}: {e}", home.display()))?;
-    let port = match args.port {
-        Some(p) => p,
-        None => match env("WORKROOM_PORT") {
-            Some(p) => p
-                .parse()
-                .map_err(|_| "WORKROOM_PORT is not a port number".to_string())?,
-            None => DEFAULT_PORT,
-        },
-    };
+    let port = settings::port(args.port, &settings)?;
     let exe =
         std::env::current_exe().map_err(|e| format!("cannot find this program's own path: {e}"))?;
     let fence_bin = exe.with_file_name("workroom-fence");
-    if !fence_bin.is_file() {
+    // What every agent needs from this machine. A task would fail without it, later and with less to go on.
+    let machine = doctor::machine(&fence_bin, &doctor::Places::system());
+    if doctor::blocking(&machine) > 0 {
+        let failed: Vec<doctor::Check> = machine
+            .into_iter()
+            .filter(|c| c.level == doctor::Level::Fail)
+            .collect();
         return Err(format!(
-            "the sandbox program is missing: {} (build the whole workspace: cargo build --workspace)",
-            fence_bin.display()
+            "this machine is not ready for agents:\n{}Run `workroom doctor` for every check.",
+            doctor::render(&failed)
         ));
     }
-    let agent = entry::agent_from_env(user_home.as_deref(), &home)?;
+    let agent = entry::agent_from_lookup(user_home.as_deref(), &home, &|name| settings.var(name))?;
     // The page listens on this machine only: the address is not a setting.
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|e| {
         format!("cannot listen on 127.0.0.1:{port}: {e} (is another Workroom running? try --port)")
@@ -489,6 +493,9 @@ fn start(args: &[String]) -> Result<(), String> {
     println!("  home:  {}", home.display());
     println!("  agent: {program} (in a bubblewrap sandbox)");
     println!("  check the record: {}", engine.verify_command());
+    if engine.require_consent().is_err() {
+        println!("  before an agent starts: read \"Before you start\" on the page, or run `workroom setup`");
+    }
     for conn in listener.incoming() {
         let Ok(stream) = conn else { continue };
         let engine = engine.clone();

@@ -13,16 +13,39 @@ placeholder.
 make run
 ```
 
-It builds on the first run, then prints an address such as `http://127.0.0.1:7480/`. Open it in a browser on the same
-machine. End it with Ctrl-C. You need:
+It builds on the first run, checks this machine, then prints an address such as `http://127.0.0.1:7480/`. Open it in a
+browser on the same machine. End it with Ctrl-C. You need:
 
 - Linux with `bwrap` (bubblewrap), `socat` and `git`
 - A Rust toolchain
 - The `claude` program (Claude Code) on your PATH, signed in. Run `claude` yourself once to sign in. This program starts
   it as it is and never opens its sign-in file.
 
-`target/release/workroom start --port N --home DIR` picks the port and the folder for its data (default
-`~/.local/share/workroom`).
+`target/release/workroom doctor` checks all of that, starts a sandboxed program to be sure, and prints the fix for each
+problem. On Ubuntu 24.04 that includes letting bubblewrap make user namespaces. It never runs `sudo` itself: you run
+the fix, then the check again. `workroom start` will not start while a check of the machine fails.
+
+`target/release/workroom setup` is the same check, then your settings, then "Before you start": a short page that says
+what an agent can reach on this machine. No agent starts until it is accepted, in the terminal or on the page, and the
+acceptance goes into the record. It asks again when a setting widens what an agent can reach.
+
+### Settings
+
+`workroom config set KEY VALUE` writes `~/.config/workroom/config.toml`; `workroom config list` shows every setting and
+where it comes from. An environment variable of the same meaning wins over the file, and a flag wins over both.
+
+| Setting | Variable | What it is |
+|---|---|---|
+| `home` | `WORKROOM_HOME` | The data folder (default `~/.local/share/workroom`) |
+| `port` | `WORKROOM_PORT` | The page's port on 127.0.0.1 (default 7480) |
+| `agent.program` | `WORKROOM_AGENT_PROGRAM` | The agent program (default: `claude` on PATH) |
+| `agent.login_file` | `WORKROOM_AGENT_LOGIN_FILE` | Its sign-in file, or `none` |
+| `agent.egress` | `WORKROOM_AGENT_EGRESS` | Where an agent may connect, `host:port,...` (default `api.anthropic.com:443`) |
+| `agent.tools` | `WORKROOM_AGENT_TOOLS` | Folders of tools an agent may use, `DIR:DIR`, shown read-only |
+| `agent.extra_ro` | `WORKROOM_AGENT_EXTRA_RO` | More read-only folders, `SRC=DST,...` |
+
+`config set` checks a value as `start` would and saves nothing it would refuse. A file with a key it does not know is
+refused as a whole, so a typo never leaves a setting at its default without a word.
 
 ## Use it
 
@@ -38,8 +61,8 @@ You can run several tasks at once. If the program is stopped or killed, its agen
 they had written is brought back, and a follow-up resumes the conversation.
 
 An agent has the programs in `/usr/bin` and nothing from your home folder. To give it more, such as a Node.js or Rust
-installation, name the tool's own folder: `WORKROOM_AGENT_TOOLS=/path/to/node make run`, with a colon between two folders.
-Agents can read everything in such a folder.
+installation, name the tool's own folder: `workroom config set agent.tools /path/to/node`, with a colon between two
+folders. Agents can read everything in such a folder.
 
 ## What to know first
 
