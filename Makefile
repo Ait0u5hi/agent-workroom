@@ -10,8 +10,18 @@ PYTHON ?= python3
 # names and the leak gate:  make setup PRIVATE_NAMES_FILE=/path/to/list LEAK_GATE=/path/to/gate
 PRIVATE_NAMES_FILE ?= none
 LEAK_GATE ?=
+# A clone of a user whose hooks run from one global folder (`git config --global core.hooksPath`) keeps that folder:
+# a local core.hooksPath would switch the global hooks off. There setup asks the global hooks to run this clone's
+# .githooks after their own (`pushcheck.ownHooks`), and `make hooks` checks that the global hooks honour it.
+# The global folder counts only when each of its commit-msg, pre-commit and pre-push hooks reads pushcheck.ownHooks;
+# any other global folder (husky, a template) gets the local .githooks as before.
+GLOBAL_HOOKS = $(shell git config --global --type=path --get core.hooksPath)
+HONOURS_OWN = for h in commit-msg pre-commit pre-push; do grep -qs pushcheck.ownHooks "$(GLOBAL_HOOKS)/$$h" || exit 1; done
 setup:
-	git config core.hooksPath .githooks
+	@if [ -n "$(GLOBAL_HOOKS)" ] && ( $(HONOURS_OWN) ); then \
+	  if git config --local --get core.hooksPath >/dev/null; then git config --unset core.hooksPath; fi; \
+	  git config pushcheck.ownHooks true; \
+	else git config core.hooksPath .githooks; fi
 	git config publictext.names "$(PRIVATE_NAMES_FILE)"
 	@if [ -n "$(LEAK_GATE)" ]; then git config leakgate.path "$(LEAK_GATE)"; fi
 	@echo "setup: hooks are on for this clone"
@@ -21,7 +31,10 @@ ci: hooks public test-checks rust test-fence test-flow test-page licences
 
 # A clone without the hooks would push unchecked, so the local check refuses to pass there. CI has no hooks to run.
 hooks:
-	@[ -n "$${CI:-}" ] || [ "$$(git config --get core.hooksPath)" = .githooks ] || { echo "the git hooks are off in this clone: run make setup" >&2; exit 1; }
+	@[ -n "$${CI:-}" ] || [ "$$(git config --get core.hooksPath)" = .githooks ] \
+	  || { [ -z "$$(git config --local --get core.hooksPath)" ] && [ "$$(git config --local --type=bool --get pushcheck.ownHooks)" = true ] \
+	       && [ -n "$(GLOBAL_HOOKS)" ] && ( $(HONOURS_OWN) ); } \
+	  || { echo "the git hooks are off in this clone: run make setup" >&2; exit 1; }
 
 public:
 	$(PYTHON) scripts/check_public_text.py .
