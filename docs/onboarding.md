@@ -266,7 +266,7 @@ the first real usage cost happens, and the page says so once.
 | `workroom consent show / withdraw` | Read or take back the acceptance | 2 |
 | `workroom config path / list / get / set` | Read and change the settings file | 3 |
 | `workroom start` | As today, but refuses to start when `doctor` finds a blocking failure, and names it | 1 |
-| `workroom service install [--system] / uninstall / status / logs` | A systemd user unit; `--system` for a machine that starts at boot. Uninstall keeps the data | 6 |
+| `workroom service install [--system] / uninstall / status / logs` | A systemd user unit; `--system` for a machine that starts at boot. Uninstall keeps the data | 5 |
 | `workroom password set / clear` | A password for the page | 7 |
 | `workroom start --listen ADDRESS` | Listen on an address other than loopback. Refused without a password | 7 |
 
@@ -301,12 +301,7 @@ Steps 1 to 3 come first, in this order. Each later phase needs its own yes befor
 - **Done when:** a task in a Python project with no `.gitignore` commits no `__pycache__` (a test), and the page
   explains why.
 
-### 5. Practice run
-
-- The sample repository, the stand-in agent, the guided steps.
-- **Done when:** a person with no Claude sign-in can finish it, and `make test-page` drives it.
-
-### 6. Installed program and service
+### 5. Installed program and service
 
 - Releases of a prebuilt `workroom` and `workroom-fence` for Linux x86-64 and arm64, with checksums, from the release
   workflow in [publishing.md](publishing.md). An install script that downloads one, checks its checksum, puts it in
@@ -315,6 +310,11 @@ Steps 1 to 3 come first, in this order. Each later phase needs its own yes befor
   restarting the service ends running agents, as stopping the program does today; the page says so before a restart.
 - **Done when:** a fresh machine goes from the install line to the page without Rust, and `service uninstall` leaves
   the data in place.
+
+### 6. Practice run
+
+- The sample repository, the stand-in agent, the guided steps.
+- **Done when:** a person with no Claude sign-in can finish it, and `make test-page` drives it.
 
 ### 7. Password and other machines
 
@@ -326,14 +326,21 @@ Steps 1 to 3 come first, in this order. Each later phase needs its own yes befor
   test), and with one, a request without the cookie is refused (a test). architecture.md's line about other programs
   is updated in the same pull request.
 
-## Open questions
+## Decided, and still open
 
-- **The name in the commands.** Everything here says `workroom`; the final name is open (roadmap.md).
-- **Phase order after 3.** The first-project check (4) comes before the installed program (6) here because the
-  `__pycache__` commits are a real harm today, and a practice run (5) before both because it is the cheapest way to
-  learn the page. The other order gets people to an installed program sooner.
-- **Whether `setup` should offer to run fixes itself** with the person's `sudo`, as the Hermes installer does for one
-  package. This design says no: it prints, the person runs, and the program checks again.
+- **The program does not run fixes with `sudo` itself.** It prints the command and why, the person runs it, and the
+  program checks again. Of the eleven programs surveyed, only the Hermes installer runs `sudo` on its own, for one
+  system package and after asking. Claude Code prints the bubblewrap, socat and AppArmor commands and never runs them.
+  Hermes and Kandev print `loginctl enable-linger` and leave `--system` service installs to a `sudo` the person types.
+  The rest need no privilege to install.
+- **Phase order after 3: the first-project check, then the installed program, then the practice run, then the
+  password.** Nearly every program surveyed makes a prebuilt download its front door and leaves building from source to
+  contributors, so the installed program comes before the practice run. Service install and remote access are
+  separate commands a person runs later, never part of the first run, except agent-swarm, whose installer starts a
+  background stack with a public tunnel by default. A practice run is rare (Paperclip's `test-drive`, Hermes' free
+  model, agent-swarm's hosted trial), so it waits until a stranger's first run matters. The first-project check stays
+  first because the `__pycache__` commits are a real harm today.
+- **Open: the name in the commands.** Everything here says `workroom`; the final name is open (roadmap.md).
 
 <!-- Sources -->
 [hermes-install]: https://hermesagent.com/docs/getting-started/installation
