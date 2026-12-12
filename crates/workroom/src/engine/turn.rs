@@ -181,7 +181,9 @@ impl Engine {
         let mut add = |words: &[&str]| argv.extend(words.iter().map(OsString::from));
         if ctx.role == "reviewer" {
             add(&["--tools", rules::REVIEWER_TOOLS]);
-        } else if ctx.mode == "accept-edits" {
+        } else if ctx.mode == "accept-edits" && self.cfg.agent.rules.edits != rules::Answer::Deny {
+            // A task made before the rules refused file edits does not edit without asking now: the request comes
+            // to the rules, which refuse it.
             add(&["--permission-mode", "acceptEdits"]);
         }
         if !ctx.model.is_empty() {
@@ -510,7 +512,12 @@ impl Engine {
         if names_sign_in(&input) {
             return auto(false, "This request names the agent's sign-in file. Tools do not read, copy or change it.");
         }
-        match rules::decide(&ctx.role, &tool, &self.rules(task_id)) {
+        match rules::decide(
+            &ctx.role,
+            &tool,
+            &self.rules(task_id),
+            &self.cfg.agent.rules,
+        ) {
             Decision::Allow(why) => auto(true, why),
             Decision::Deny(why) => auto(false, why),
             Decision::Ask => {

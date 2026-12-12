@@ -167,9 +167,11 @@ where it is explained.
 > Agent Workroom itself sends nothing anywhere: no account, no telemetry.
 >
 > **What changes on your machine.** A data folder at `~/.local/share/workroom`. In each project you add: a branch and a
-> worktree per task. Your checked-out branch changes only when you press Merge. Nothing is pushed.
+> worktree per task. Your own files change only when you finish a task. Nothing is pushed.
 >
-> **What it asks you.** Before the agent uses a tool, a card asks you. You decide; the agent cannot answer for you.
+> **Your rules.** It asks you first for: changing files, running commands, other tools. A question an agent puts to
+> you is always yours to answer. A task is finished only when you press it. (Built from the person's own rules since
+> version 2 of the text; this is what the defaults say.)
 >
 > **What is not proven yet.** The agent's sign-in file is inside its sandbox, read-only, because the program needs it.
 > Settings keep the agent's tools away from it, and no one has yet tried to get past them. The sandbox shares your
@@ -296,7 +298,8 @@ Steps 1 to 3 come first, in this order. Each later phase needs its own yes befor
 ### 2. Consent (built)
 
 - The text, its version and hash; the screen on the page and in the terminal; the record entry; `consent show` and
-  `withdraw`; starting a task is refused before acceptance.
+  `withdraw`; starting a task is refused before acceptance. Since version 2 the text lists the person's own rules
+  (`rules.*` settings) instead of fixed lines on what an agent will and will not do, and a change of rule asks again.
 - **Done when:** a task cannot start on a fresh data folder before acceptance (a test), the record holds the
   acceptance, and changing the network list puts the screen back (a test).
 
