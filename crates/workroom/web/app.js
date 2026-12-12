@@ -88,13 +88,17 @@ function renderSettings() {
   $("#settings-restart").hidden = !v.restart;
   $("#settings-body").replaceChildren(...v.settings.map((r) => {
     const shown = r.value === null ? "" : r.value === "" ? "(empty)" : r.value;
-    const input = h("input", { type: "text", class: "setting-value", value: r.file_value ?? "", placeholder: r.file_value === null ? "not in the file" : "(empty)", autocomplete: "off", spellcheck: "false" });
+    // A setting with a few words to choose from is a list of them; "" is the default, as it is when it is not in the file.
+    const input = r.choices
+      ? h("select", { class: "setting-value" }, h("option", { value: "", selected: !r.file_value }, r.file_value === null ? "not in the file: the default" : "the default"),
+          r.choices.map((c) => h("option", { value: c, selected: r.file_value === c }, c)))
+      : h("input", { type: "text", class: "setting-value", value: r.file_value ?? "", placeholder: r.file_value === null ? "not in the file" : "(empty)", autocomplete: "off", spellcheck: "false" });
     // Save is offered once the box says something else than the file: an empty box next to a setting that is not in
     // the file is not taken as "empty" (no network, no sign-in), which would be a change nobody typed.
     const changed = () => input.value !== (r.file_value ?? "");
     const save = () => { if (changed()) changeSetting({ key: r.key, value: input.value }); };
     const button = h("button", { class: "primary setting-save", type: "button", onclick: save, disabled: true }, "Save");
-    input.addEventListener("input", () => (button.disabled = !changed()));
+    input.addEventListener(r.choices ? "change" : "input", () => (button.disabled = !changed()));
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
     const hidden = ["environment", "flag"].includes(r.by) && r.file_value !== null;
     return h("div", { class: "setting", "data-key": r.key },
@@ -131,6 +135,7 @@ async function loadState() {
   const chosen = sel.value;
   sel.replaceChildren(...st.projects.map((p) => h("option", { value: p.id, selected: String(p.id) === chosen }, p.name)));
   $("#task-new").disabled = st.projects.length === 0;
+  editsChoice(st.agent.rules?.edits ?? "ask");
   const name = (id) => st.projects.find((p) => p.id === id)?.name ?? "";
   $("#tasks").replaceChildren(...(st.tasks.length ? st.tasks.map((t) => h("div", { class: `card ${t.id === S.open ? "open" : ""}`, "data-task": t.id, onclick: () => openTask(t.id) },
     h("div", {}, h("span", { class: "key" }, `T${t.id}`), t.title),
@@ -138,6 +143,15 @@ async function loadState() {
       t.review && t.state !== "merged" && !t.review_current ? h("span", { class: "pill warn" }, "review: out of date") : null,
       t.review === "approve" && t.state !== "merged" && t.review_current ? h("span", { class: "pill ok" }, "review: approve") : null,
       t.review === "request_changes" && t.review_current ? h("span", { class: "pill bad" }, "review: changes asked") : null))) : [h("div", { class: "dim small" }, "No task yet.")]));
+}
+// The task form's choice on file edits, as the person's rules leave it: theirs to make only when the rule is "ask".
+function editsChoice(rule) {
+  const sel = $("#task-mode");
+  if (sel.dataset.rule === rule) return;
+  sel.dataset.rule = rule;
+  const opts = rule === "allow" ? [["accept-edits", "allowed by your rules"]] : rule === "deny" ? [["ask", "refused by your rules"]] : [["ask", "ask me each time"], ["accept-edits", "allow in the sandbox"]];
+  sel.replaceChildren(...opts.map(([value, text]) => h("option", { value }, text)));
+  sel.disabled = rule !== "ask";
 }
 let stateTimer;
 function reloadSoon() { clearTimeout(stateTimer); stateTimer = setTimeout(() => loadState().catch(() => {}), 120); }
@@ -216,7 +230,9 @@ function renderMeta() {
   $("#t-title").textContent = `T${task.id}  ${task.title}`;
   $("#t-state").replaceWith(Object.assign(statePill({ ...task, pending: permissions.length }), { id: "t-state" }));
   // What passes without a question in this task: the choice made with it, and every "always allow" since.
-  const free = [...(task.mode === "accept-edits" ? ["file edits"] : []), ...(S.view.rules ?? [])];
+  const rules = S.state?.agent?.rules ?? {};
+  const byRule = [["edits", "file edits"], ["commands", "commands"], ["other_tools", "other tools"]].filter(([k]) => rules[k] === "allow").map(([, w]) => `${w} (your rules)`);
+  const free = [...(task.mode === "accept-edits" && rules.edits !== "allow" && rules.edits !== "deny" ? ["file edits"] : []), ...byRule, ...(S.view.rules ?? [])];
   const cost = sessions.reduce((n, s) => n + (s.cost_usd || 0), 0);
   $("#t-meta").textContent = [project.name, task.branch ? `branch ${task.branch}` : "", task.model ? `model ${task.model}` : "", free.length ? `allowed without asking: ${free.join(", ")}` : "asks before edits and commands", money(cost)].filter(Boolean).join("  ·  ");
   $("#t-note").textContent = task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
@@ -229,7 +245,7 @@ function renderMeta() {
   $("#act-review").hidden = !ready;
   $("#act-merge").hidden = !ready || !approved;
   $("#act-merge").textContent = `Merge into ${project.base_branch}`;
-  $("#act-anyway").hidden = !ready || approved;
+  $("#act-anyway").hidden = !ready || approved || rules.finish_unreviewed === "deny";
   $("#act-anyway").textContent = !review ? "Merge without a review" : !review.current ? "Merge anyway (changed since the review)" : "Merge anyway (the review did not approve)";
   $("#act-update").hidden = !ready;
   $("#act-update").textContent = `Update from ${project.base_branch}`;
@@ -451,7 +467,7 @@ $("#pc-add").addEventListener("click", addProject);
 $("#pc-again").addEventListener("click", () => { $("#project-path").value = S.checked?.path ?? $("#project-path").value; checkProject(); });
 $("#pc-back").addEventListener("click", () => ($("#project-check").hidden = true));
 // Letting an agent edit without asking is chosen for one task. The form never carries it over to the next one.
-$("#task-new").addEventListener("click", () => { if ($("#task-form").hidden) $("#task-mode").value = "ask"; $("#task-form").hidden = false; $("#task-title").focus(); });
+$("#task-new").addEventListener("click", () => { if ($("#task-form").hidden) $("#task-mode").selectedIndex = 0; $("#task-form").hidden = false; $("#task-title").focus(); });
 $("#task-cancel").addEventListener("click", () => ($("#task-form").hidden = true));
 $("#task-create").addEventListener("click", createTask);
 $("#act-start").addEventListener("click", () => taskAct("start", {}, "The agent is starting in its sandbox."));

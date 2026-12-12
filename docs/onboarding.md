@@ -167,9 +167,11 @@ where it is explained.
 > Agent Workroom itself sends nothing anywhere: no account, no telemetry.
 >
 > **What changes on your machine.** A data folder at `~/.local/share/workroom`. In each project you add: a branch and a
-> worktree per task. Your checked-out branch changes only when you press Merge. Nothing is pushed.
+> worktree per task. Your own files change only when you finish a task. Nothing is pushed.
 >
-> **What it asks you.** Before the agent uses a tool, a card asks you. You decide; the agent cannot answer for you.
+> **Your rules.** It asks you first for: changing files, running commands, other tools. A question an agent puts to
+> you is always yours to answer. A task is finished only when you press it. (Built from the person's own rules since
+> version 2 of the text; this is what the defaults say.)
 >
 > **What is not proven yet.** The agent's sign-in file is inside its sandbox, read-only, because the program needs it.
 > Settings keep the agent's tools away from it, and no one has yet tried to get past them. The sandbox shares your
@@ -296,7 +298,8 @@ Steps 1 to 3 come first, in this order. Each later phase needs its own yes befor
 ### 2. Consent (built)
 
 - The text, its version and hash; the screen on the page and in the terminal; the record entry; `consent show` and
-  `withdraw`; starting a task is refused before acceptance.
+  `withdraw`; starting a task is refused before acceptance. Since version 2 the text lists the person's own rules
+  (`rules.*` settings) instead of fixed lines on what an agent will and will not do, and a change of rule asks again.
 - **Done when:** a task cannot start on a fresh data folder before acceptance (a test), the record holds the
   acceptance, and changing the network list puts the screen back (a test).
 
@@ -307,7 +310,7 @@ Steps 1 to 3 come first, in this order. Each later phase needs its own yes befor
 - **Done when:** every current environment variable still works and wins over the file (tests), `config set` refuses
   a value `start` would refuse, and a widening setting asks for consent again.
 
-### 4. First project check, and the copy back leaving build output out (the check built)
+### 4. First project check, and the copy back leaving build output out (built)
 
 - The checks in Screen 4, and the separate fix to the copy back.
 - **Done when:** a task in a Python project with no `.gitignore` commits no `__pycache__` (a test), and the page
@@ -320,8 +323,14 @@ Steps 1 to 3 come first, in this order. Each later phase needs its own yes befor
   off; a warning does not. `POST /api/projects/check` gives the same checks and changes nothing. The checks of the
   folder as a git repository are all in one function (`first_project.rs`, `repository`), apart from the ones that read
   its files. Not built yet: offering to commit a starting `.gitignore` on a branch of its own (the page shows the lines
-  to add instead), the same checks in the terminal, and the copy back leaving build output out, which comes in its own
-  pull request with its test.
+  to add instead), and the same checks in the terminal.
+- **As built (build output):** left out where the task commits, not in the copy back: a task's commit skips new files
+  in `__pycache__`, `node_modules`, `.pytest_cache` and `.mypy_cache` folders at any depth, and in `target` at the top
+  of a project with a `Cargo.toml`, unless the project already tracks a file in that folder. The files stay in the
+  task's worktree, so the agent's next turn still has its caches, but they are in no diff and no merge. The session
+  names the folders this turn's work wrote into ("Not committed, as build output"), and the record holds a
+  `work.left_out` entry. Tests: `worktree` unit tests, and a flow check that a task in a project with no `.gitignore`
+  commits no `__pycache__`.
 
 ### 5. Installed program and service
 

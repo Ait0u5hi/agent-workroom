@@ -630,6 +630,12 @@ impl Engine {
                 "sign_in": if agent.login_file.is_some() { "the program's own sign-in, shown to it read-only" } else { "none" },
                 "network": agent.egress.iter().map(|(h, p)| format!("{h}:{p}")).collect::<Vec<_>>(),
                 "sandbox": Backend::Bwrap.label(),
+                "rules": {
+                    "edits": agent.rules.edits.word(),
+                    "commands": agent.rules.commands.word(),
+                    "other_tools": agent.rules.other_tools.word(),
+                    "finish_unreviewed": if agent.rules.finish_unreviewed { "allow" } else { "deny" },
+                },
             },
             "projects": projects,
             "tasks": tasks,

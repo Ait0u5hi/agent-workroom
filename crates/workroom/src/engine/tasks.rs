@@ -99,6 +99,12 @@ impl Engine {
         if !["ask", "accept-edits"].contains(&mode.as_str()) {
             return Err(no(400, "mode is ask or accept-edits"));
         }
+        if mode == "accept-edits" && self.cfg.agent.rules.edits == agent::rules::Answer::Deny {
+            return Err(no(
+                400,
+                "your rules do not let an agent change files (rules.edits is deny), so a task cannot allow it",
+            ));
+        }
         let id = self.db(|c| {
             db::insert(
                 c,
@@ -522,6 +528,13 @@ impl Engine {
         // A review is of one commit. Work that came after it was never seen by the reviewer.
         let current = !reviewed.is_empty() && reviewed == head;
         let approved = verdict == "approve" && current;
+        if !approved && anyway && !self.cfg.agent.rules.finish_unreviewed {
+            return Err(no(
+                409,
+                "Not merged: your rules finish a task only when a review approved it as it is now \
+                 (rules.finish_unreviewed is deny). Start a review.",
+            ));
+        }
         if !approved && !anyway {
             let why = match verdict.as_str() {
                 "" => "no second agent has reviewed this change".to_string(),
