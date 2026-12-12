@@ -14,6 +14,7 @@
   <datalist id="jump-list"></datalist>
   <span class="grow"></span>
   <span id="agent-line" class="chip mono" title="Where agents run, and where they may reach"></span>
+  <button id="notify-toggle" class="chip" type="button" title="A browser notification when an agent waits on you and this page is not in view">notify me</button>
   <button id="record-pill" class="chip mono" type="button" title="The record of every step, and whether it checks out">record</button>
   <span id="live" class="chip off" title="live connection to the program">offline</span>
 </header>
@@ -83,6 +84,9 @@
     <section id="view-tasks" class="view" hidden>
       <div class="view-head"><div><h1>Tasks</h1><p class="dim">Every task that is not discarded.</p></div></div>
       <div id="task-table"></div>
+      <h3 class="sec">Projects</h3>
+      <p class="dim small">The check command is what Workroom runs itself on a fresh copy of a task's work after each turn of the agent, in a sandbox with no network. Any command that ends with 0 when the work is fine: tests, a linter, a build.</p>
+      <div id="project-table"></div>
     </section>
 
     <section id="view-record" class="view" hidden>
@@ -104,12 +108,14 @@
         <span id="t-meta" class="dim small"></span>
       </div>
       <div id="t-note" class="dim small"></div>
+      <div id="t-check" class="dim small"></div>
       <div class="row actions">
         <button id="act-start" class="primary" type="button">Start the agent</button>
         <button id="act-stop" class="danger" type="button">Stop</button>
         <button id="act-review" type="button">Ask for review</button>
         <button id="act-merge" class="primary" type="button">Finish</button>
         <button id="act-anyway" type="button">Finish anyway</button>
+        <button id="act-check" type="button" title="Run the project's check command on this task's work now, in a sandbox of its own">Run the check</button>
         <button id="act-update" type="button" title="Merge the base branch into this task's branch. Where both changed the same lines, the agent is asked to resolve it.">Update from the base branch</button>
         <button id="act-discard" class="danger quiet" type="button" title="Give this task up: its worktree is removed, its branch stays in the project.">Discard</button>
       </div>

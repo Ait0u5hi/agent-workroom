@@ -7,7 +7,21 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - The page has a new shell: a dark theme, a left column (Cockpit, Needs you, Tasks, Record, Sandbox, Settings, and
   every task under its project) and a Cockpit home: what each waiting agent asks, answered in place, what is running
   and what it did last, the last steps from the record, and a board. Finishing a task is called "Finish" on the page.
-  `GET /api/state` now gives each task `state_ts` and `activity`.
+  `GET /api/state` now gives each task `state_ts` and `activity`. A project's check command is set in the Tasks view,
+  under Projects; "notify me" sits in the top bar.
+- The release workflow: a tag `vX.Y.Z` on `main` builds and tests archives for Linux on x86-64 and ARM64, with
+  `SHA256SUMS` and build provenance, into a draft release. `make dist` makes the same archive locally. The README says
+  how to install one.
+- A check command per project, set beside the project on the page. After each turn that moved the task's branch, the
+  program runs it on the new commit in a sandbox of its own (no network, no sign-in, 15 minutes at most), shows the
+  result on the task, tells a reviewer of that commit, and writes it to the record. "Run the check" runs it again.
+- What waits on you: the tab's title counts the requests and questions that wait on you, and "notify me" in the header
+  turns on a browser notification for each new one and for each task that becomes ready for you, while the page is not in
+  view. `GET /api/state` lists them under `waiting`.
+- Faster record: an entry is added by reading only the end of the record, so adding one costs the same however long
+  the record is. The page's repeated record check is answered from the last check while nothing changed, and it is not
+  asked while the page is hidden; the record button still checks the whole record.
+- Stop ends a sandbox that was still being set up when it was pressed, also on a machine without a systemd user session.
 - `workroom doctor`: checks the machine, starts a sandboxed program to be sure, and prints the fix for each problem,
   Ubuntu's AppArmor restriction on bubblewrap included. `workroom start` will not start while a check of the machine
   fails.
