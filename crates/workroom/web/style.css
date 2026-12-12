@@ -302,3 +302,34 @@ ul.plain { margin:4px 0; padding-left:18px; }
 #rv-record { color:var(--dim); line-height:1.6; }
 @media (max-width: 1200px) { .rv-grid { grid-template-columns:200px minmax(0, 1fr); } .rv-review { grid-column:1 / -1; } }
 @media (max-width: 860px) { .rv-grid, .rv-top { grid-template-columns:minmax(0, 1fr); } }
+
+/* ------------------------------------------------------------ a phone: what needs you first, a tab bar at the bottom */
+#tabbar { display:none; }
+.need .age { display:none; }
+.mini-list { display:flex; flex-direction:column; gap:2px; max-width:760px; }
+.mini { display:flex; align-items:center; gap:10px; border:0; background:none; text-align:left; padding:7px 4px; border-radius:6px; font-size:13px; }
+.mini:hover { background:#1f1f1f; } .mini .t { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+@media (max-width: 640px) {
+  #side, .jump, #agent-line, #record-pill, kbd { display:none !important; }
+  #top { padding:8px 12px; } #top .brand { width:auto; }
+  #main { padding:14px 12px 80px; }
+  #main.full { padding:0 0 64px; overflow-y:auto; display:block; }
+  .task-main { padding:12px; }
+  h1 { font-size:20px; } .view-head { margin-bottom:12px; } .seg { display:none; }
+  .needs-cards, .needs-cards.column { grid-template-columns:minmax(0, 1fr); gap:10px; }
+  .need .age { display:inline; margin-left:6px; color:var(--faint); }
+  .need .row { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .need .row button { padding:10px; }
+  .need .row .need-always { grid-column:1 / -1; order:3; }
+  .board { grid-template-columns:minmax(0, 1fr); }
+  .run { grid-template-columns:30px minmax(0, 1fr) 40px; } .run .act { display:none; }
+  .happened { grid-template-columns:auto minmax(0, 1fr); } .happened .ts { display:none; }
+  #tabbar { display:grid; grid-template-columns:repeat(4, 1fr); position:fixed; left:0; right:0; bottom:0; background:var(--side); border-top:1px solid var(--line); z-index:7; padding:4px 0 max(4px, env(safe-area-inset-bottom)); }
+  #tabbar button { display:flex; flex-direction:column; align-items:center; gap:3px; border:0; background:none; color:var(--dim); font-size:11px; padding:6px 0; position:relative; }
+  #tabbar button.on { color:var(--ink); }
+  #tabbar .count { position:absolute; top:2px; left:calc(50% + 6px); font-size:10px; }
+  #task { display:block; } .details { border-left:0; border-top:1px solid var(--line); }
+  .chat { min-height:50vh; } .msg { grid-template-columns:26px minmax(0, 1fr); gap:8px; } .setup, .event, .turn-end, #asks .ask-card { margin-left:0; }
+  .overlay { padding:12px 8px; }
+}
+.sec.spaced { margin-top:22px; }

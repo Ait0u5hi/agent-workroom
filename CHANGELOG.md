@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The page on a phone: it opens on Needs you, with big buttons to answer each request, what is running below, and a
+  tab bar (Needs you, Cockpit, Tasks, Record) instead of the left column.
 - Review & finish: a task's change on one screen, as the person reads it before finishing: the files with their line
   counts, one file's diff (or all) with old and new line numbers, the second agent's review with a box to send it
   back, the task's last record entries, and a bar whose Finish names the commit that was read.
