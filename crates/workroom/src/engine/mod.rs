@@ -522,7 +522,7 @@ impl Engine {
 
     pub fn state(&self) -> R<Value> {
         let agent = &self.cfg.agent;
-        let (projects, mut tasks, pending, sessions, last) = self.db(|c| {
+        let (projects, mut tasks, pending, sessions, last, waiting) = self.db(|c| {
             Ok((
                 db::rows(c, "SELECT * FROM projects ORDER BY id", [])?,
                 db::rows(c, "SELECT * FROM tasks WHERE state != 'discarded' ORDER BY id DESC", [])?,
@@ -533,8 +533,29 @@ impl Engine {
                 )?,
                 db::rows(c, "SELECT task_id, role, verdict, cost_usd, state, reviewed_head FROM sessions ORDER BY id", [])?,
                 db::one(c, "SELECT COALESCE(MAX(id), 0) AS id FROM events", [])?,
+                db::rows(
+                    c,
+                    "SELECT p.id AS permission_id, p.task_id, p.tool, p.input, p.asked_ts, t.title FROM permissions p \
+                     JOIN tasks t ON t.id = p.task_id WHERE p.state = 'pending' AND t.state != 'discarded' ORDER BY p.id",
+                    [],
+                )?,
             ))
         })?;
+        // Every request and question that waits on the person, oldest first, with one line on what it is about.
+        let waiting: Vec<Value> = waiting
+            .into_iter()
+            .map(|mut w| {
+                let input = w["input"]
+                    .as_str()
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                    .unwrap_or(Value::Null);
+                w["what"] = json!(summarize(w["tool"].as_str().unwrap_or(""), &input));
+                if let Some(o) = w.as_object_mut() {
+                    o.remove("input");
+                }
+                w
+            })
+            .collect();
         for task in tasks.iter_mut() {
             let id = task["id"].clone();
             let n = pending
@@ -572,6 +593,7 @@ impl Engine {
             "projects": projects,
             "tasks": tasks,
             "last_event": last.map_or(json!(0), |l| l["id"].clone()),
+            "waiting": waiting,
         }))
     }
 

@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- What waits on you: the tab's title counts the requests and questions that wait on you, and "notify me" in the header
+  turns on a browser notification for each new one and for each task that becomes ready for you, while the page is not in
+  view. `GET /api/state` lists them under `waiting`.
 - `workroom doctor`: checks the machine, starts a sandboxed program to be sure, and prints the fix for each problem,
   Ubuntu's AppArmor restriction on bubblewrap included. `workroom start` will not start while a check of the machine
   fails.
