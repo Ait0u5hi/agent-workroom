@@ -270,6 +270,18 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
                 )),
             }
         }
+        ("GET", ["api", "projects", id, "settings"]) => engine.project_settings_view(id_of(id)?),
+        ("POST", ["api", "projects", id, "settings"]) => {
+            let key = body["key"].as_str().unwrap_or("");
+            match (&body["value"], body["unset"].as_bool().unwrap_or(false)) {
+                (Value::String(v), false) => engine.change_project_setting(id_of(id)?, key, Some(v)),
+                (Value::Null, true) => engine.change_project_setting(id_of(id)?, key, None),
+                _ => Err(no(
+                    400,
+                    "send {\"key\": K, \"value\": \"...\"} to give the project its own value, or {\"key\": K, \"unset\": true} to use the one every project has",
+                )),
+            }
+        }
         _ => Err(no(
             404,
             format!("no such endpoint: {} {}", req.method, req.path),
@@ -499,6 +511,15 @@ fn start(args: &[String]) -> Result<(), String> {
         ));
     }
     let agent = entry::agent_from_lookup(user_home.as_deref(), &home, &|name| settings.var(name))?;
+    let projects = settings::project_agents(&settings, user_home.as_deref(), &home)?;
+    let project_settings_at_start = settings
+        .project_dirs()
+        .into_iter()
+        .map(|dir| {
+            let values = settings.project_values(&dir);
+            (dir, values)
+        })
+        .collect();
     // The page listens on this machine only: the address is not a setting.
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|e| {
         format!("cannot listen on 127.0.0.1:{port}: {e} (is another Workroom running? try --port)")
@@ -511,8 +532,10 @@ fn start(args: &[String]) -> Result<(), String> {
             fence_bin,
             program_bin: exe,
             agent,
+            projects,
             flags,
             settings_at_start,
+            project_settings_at_start,
         },
     )?;
     println!(

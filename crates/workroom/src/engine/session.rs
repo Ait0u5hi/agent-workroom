@@ -104,7 +104,8 @@ impl Engine {
         if let Some(live) = lock(&self.live).get(&sid) {
             return Ok(live.clone());
         }
-        let agent = &self.cfg.agent;
+        // The project's own network list, tool folders and folders shown, when it has them.
+        let agent = self.agent_of_project(task["project_id"].as_i64().unwrap_or(0))?;
         let task_id = task["id"].as_i64().unwrap_or(0);
         let fail = |what: &str, e: String| no(500, format!("{what}: {e}"));
         let dir = self.home.join("sessions").join(format!("s{sid}"));

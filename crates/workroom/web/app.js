@@ -158,6 +158,50 @@ async function openSettings() {
   catch (e) { toast(e.message, true); }
 }
 
+// A project's own settings: each one a project can have, with its own value or the one every project has.
+async function openProjectSettings(id) {
+  try { S.projectSettings = await api("GET", `/api/projects/${id}/settings`); renderProjectSettings(); $("#project-settings").hidden = false; }
+  catch (e) { toast(e.message, true); }
+}
+function renderProjectSettings() {
+  const v = S.projectSettings;
+  const name = S.state?.projects.find((p) => p.id === v.project)?.name ?? v.path;
+  $("#ps-title").textContent = `Settings of ${name}`;
+  $("#ps-file").textContent = v.file ? `${v.path}, saved in ${v.file}` : v.path;
+  $("#ps-restart").hidden = !v.restart;
+  const words = (x) => (x === null || x === undefined ? "the default" : x === "" ? "(empty)" : x);
+  $("#ps-body").replaceChildren(...v.settings.map((r) => {
+    const own = r.value !== null;
+    const input = r.choices
+      ? h("select", { class: "setting-value" }, h("option", { value: "", selected: !own }, `as every project: ${words(r.every_project)}`),
+          r.choices.map((c) => h("option", { value: c, selected: r.value === c }, c)))
+      : h("input", { type: "text", class: "setting-value", value: r.value ?? "", placeholder: `as every project: ${words(r.every_project)}`, autocomplete: "off", spellcheck: "false" });
+    // As in Settings: an empty box beside a setting the project does not have is not taken as "empty".
+    const changed = () => (r.choices ? input.value !== (r.value ?? "") : own ? input.value !== r.value : input.value !== "");
+    const save = () => {
+      if (!changed()) return;
+      changeProjectSetting(r.choices && input.value === "" ? { key: r.key, unset: true } : { key: r.key, value: input.value });
+    };
+    const button = h("button", { class: "primary setting-save", type: "button", onclick: save, disabled: true }, "Save");
+    input.addEventListener(r.choices ? "change" : "input", () => (button.disabled = !changed()));
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
+    return h("div", { class: "setting", "data-key": r.key },
+      h("div", {}, h("span", { class: "key" }, r.key), h("span", { class: "dim small" }, r.what)),
+      h("div", { class: "row" },
+        h("span", { class: "mono small" }, own ? words(r.value) : words(r.every_project)),
+        h("span", { class: "pill" }, own ? "this project's own" : "as every project"),
+        r.restart ? h("span", { class: "pill info" }, "used from the next start") : null),
+      h("div", { class: "row" }, input, button,
+        own ? h("button", { class: "setting-unset", type: "button", onclick: () => changeProjectSetting({ key: r.key, unset: true }) }, "Use every project's") : null));
+  }));
+}
+async function changeProjectSetting(body) {
+  try {
+    S.projectSettings = await api("POST", `/api/projects/${S.projectSettings.project}/settings`, body);
+    renderProjectSettings(); toast(S.projectSettings.said ?? "Saved.");
+  } catch (e) { toast(e.message, true); }
+}
+
 // ------------------------------------------------------------------ the side column
 
 async function loadState() {
@@ -169,7 +213,7 @@ async function loadState() {
   const chosen = sel.value;
   sel.replaceChildren(...st.projects.map((p) => h("option", { value: p.id, selected: String(p.id) === chosen }, p.name)));
   $("#task-new").disabled = st.projects.length === 0;
-  editsChoice(st.agent.rules?.edits ?? "ask");
+  editsChoice(editsRuleOf(sel.value));
   renderSide();
   renderCockpit();
   if (S.viewName === "tasks") renderTaskTable();
@@ -267,6 +311,11 @@ function checkPill(c) {
 }
 
 // The task form's choice on file edits, as the person's rules leave it: theirs to make only when the rule is "ask".
+// The rule on edits for a task of this project: its own, when it has one, else the one every project has.
+function editsRuleOf(projectId) {
+  const st = S.state;
+  return st?.projects.find((p) => String(p.id) === String(projectId))?.agent?.rules?.edits ?? st?.agent.rules?.edits ?? "ask";
+}
 function editsChoice(rule) {
   const sel = $("#task-mode");
   if (sel.dataset.rule === rule) return;
@@ -493,8 +542,10 @@ function renderTaskTable() {
       h("td", { class: "dim" }, `T${t.id}`), h("td", {}, t.title), h("td", {}, projectName(t.project_id)), h("td", {}, statePill(t)),
       h("td", {}, t.review ? `${t.review === "approve" ? "approve" : "changes asked"}${t.review_current ? "" : " (out of date)"}` : ""),
       h("td", {}, t.model || "default"), h("td", {}, checkPill(t.check) ?? ""), h("td", { class: "dim" }, ago(t.state_ts)))))));
-  $("#project-table").replaceChildren(st.projects.length ? h("table", { class: "projects" }, h("thead", {}, h("tr", {}, ["project", "folder", "base", "check command"].map((x) => h("th", {}, x)))),
-    h("tbody", {}, st.projects.map((p) => h("tr", { "data-project": p.id }, h("td", {}, p.name), h("td", { class: "mono dim" }, p.path), h("td", { class: "mono" }, p.base_branch), h("td", {}, checkCommandRow(p))))))
+  $("#project-table").replaceChildren(st.projects.length ? h("table", { class: "projects" }, h("thead", {}, h("tr", {}, ["project", "folder", "base", "check command", "its own settings"].map((x) => h("th", {}, x)))),
+    h("tbody", {}, st.projects.map((p) => h("tr", { "data-project": p.id }, h("td", {}, p.name), h("td", { class: "mono dim" }, p.path), h("td", { class: "mono" }, p.base_branch), h("td", {}, checkCommandRow(p)),
+      h("td", {}, h("button", { class: "project-settings-open", type: "button", title: "What this project's agents may reach and do, in place of what every project has", onclick: () => openProjectSettings(p.id) },
+        p.own_settings?.length ? `${p.own_settings.length} of its own` : "as every project"))))))
     : h("p", { class: "empty-note" }, "No project yet."));
 }
 function verifyBanner(ver, id) {
@@ -1072,6 +1123,8 @@ $("#tabs").addEventListener("click", (e) => { const tab = e.target?.dataset?.tab
 $("#consent-accept").addEventListener("click", acceptConsent);
 $("#settings-open").addEventListener("click", openSettings);
 $("#settings-close").addEventListener("click", () => ($("#settings").hidden = true));
+$("#ps-close").addEventListener("click", () => ($("#project-settings").hidden = true));
+$("#task-project").addEventListener("change", () => editsChoice(editsRuleOf($("#task-project").value)));
 $("#consent-later").addEventListener("click", () => ($("#consent").hidden = true));
 $("#consent-open").addEventListener("click", () => loadConsent().then(showConsent).catch((e) => toast(e.message, true)));
 $("#notify-toggle").addEventListener("click", () => toggleNotify().catch((e) => toast(e.message, true)));

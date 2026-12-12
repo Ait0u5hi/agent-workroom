@@ -3,13 +3,15 @@
 //! A change is checked as `workroom config set` checks it, written to the file, and written to the record. It is used
 //! from the next start: the running program keeps the settings it started with, so an agent at work is not changed
 //! under it, and a change that widens what an agent can reach meets "Before you start" again at that start.
+//!
+//! A project's own settings are shown and changed the same way, beside the project. They are in the same file.
 
 use std::sync::Mutex;
 
 use serde_json::{json, Value};
 
 use super::{no, Engine, R};
-use crate::settings::{self, Settings, CHOICES, KEYS, WIDENING};
+use crate::settings::{self, Settings, CHOICES, KEYS, PROJECT_KEYS, WIDENING};
 
 /// Settings the page does not change. The data folder holds the tasks and the record this page shows: changed from
 /// here, the page would come back empty after a restart.
@@ -144,6 +146,113 @@ impl Engine {
             if WIDENING.contains(&key) {
                 said.push("It changes what an agent can reach or run, so \"Before you start\" will ask again then.".into());
             }
+        }
+        view["said"] = json!(said.join(" "));
+        Ok(view)
+    }
+
+    /// A project's own settings: for each one a project can have, the project's value (if it has one), the value
+    /// every project has, and whether a restart would change what its agents run with.
+    pub fn project_settings_view(&self, project_id: i64) -> R<Value> {
+        let project = self.row("projects", project_id)?;
+        let dir = project["path"].as_str().unwrap_or("").to_string();
+        let s = Settings::load().map_err(unusable)?;
+        let every = s.resolve(&self.cfg.flags);
+        let started = self.cfg.project_settings_at_start.get(&dir);
+        let rows: Vec<Value> = PROJECT_KEYS
+            .iter()
+            .map(|key| {
+                let (_, _, what) = KEYS.iter().find(|(k, _, _)| k == key).copied().unwrap_or_default();
+                let own = s.project_value(&dir, key);
+                let at_start = started.and_then(|v| v.iter().find(|(k, _)| k == key)).map(|(_, v)| v.clone());
+                json!({
+                    "key": key,
+                    "what": what,
+                    "value": own,
+                    "every_project": every.iter().find(|r| r.key == *key).and_then(|r| r.value.clone()),
+                    "restart": at_start != own,
+                    "choices": CHOICES.iter().find(|(k, _)| k == key).map(|(_, c)| c.to_vec()),
+                })
+            })
+            .collect();
+        Ok(json!({
+            "project": project_id,
+            "path": dir,
+            "file": s.path.as_ref().map(|p| p.display().to_string()),
+            "restart": rows.iter().any(|r| r["restart"] == true),
+            "settings": rows,
+        }))
+    }
+
+    /// Give a project its own value of a setting, or take it out so the project has the one every project has.
+    /// Checked as the next start would check it, written to the file and to the record.
+    pub fn change_project_setting(
+        &self,
+        project_id: i64,
+        key: &str,
+        value: Option<&str>,
+    ) -> R<Value> {
+        let project = self.row("projects", project_id)?;
+        let dir = project["path"].as_str().unwrap_or("").to_string();
+        // An empty rule is no rule of its own: the project has the one every project has.
+        let value = value.filter(|v| !v.is_empty() || !key.starts_with("rules."));
+        if !PROJECT_KEYS.contains(&key) {
+            return Err(no(
+                400,
+                format!(
+                    "{key} is not a setting a project can have of its own ({})",
+                    PROJECT_KEYS.join(", ")
+                ),
+            ));
+        }
+        if let Some(v) = value {
+            if v.len() > MAX_VALUE || v.chars().any(char::is_control) {
+                return Err(no(
+                    400,
+                    format!("a setting is one line of at most {MAX_VALUE} bytes"),
+                ));
+            }
+        }
+        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let before = Settings::load().map_err(unusable)?;
+        if before.project_value(&dir, key).as_deref() == value {
+            return self.project_settings_view(project_id);
+        }
+        let mut after = before.clone();
+        after.put_project(&dir, key, value);
+        settings::check_all(&after, None).map_err(|why| no(400, format!("not saved: {why}")))?;
+        let file = after
+            .save()
+            .map_err(|why| no(500, format!("not saved: {why}")))?;
+        if let Err(e) = self.rec(
+            "person",
+            if value.is_some() { "settings.project.set" } else { "settings.project.unset" },
+            &format!("project/{project_id}"),
+            json!({"project": dir, "key": key, "value": value, "file": file.display().to_string(), "via": "page"}),
+        ) {
+            let undone = before.save().is_ok();
+            return Err(no(
+                500,
+                format!(
+                    "the change could not be written to the record ({e}), so it {}",
+                    if undone { "was taken back" } else { "is in the file but NOT in the record" }
+                ),
+            ));
+        }
+        let mut view = self.project_settings_view(project_id)?;
+        let mut said = vec![match value {
+            Some(_) => format!("{key} of this project saved to {}.", file.display()),
+            None => format!(
+                "{key} of this project taken out of {}: it has the one every project has.",
+                file.display()
+            ),
+        }];
+        if view["restart"] == true {
+            said.push(
+                "It is used from the next start of Workroom. It changes what an agent can reach or run, so \"Before you \
+                 start\" will ask again then."
+                    .into(),
+            );
         }
         view["said"] = json!(said.join(" "));
         Ok(view)
