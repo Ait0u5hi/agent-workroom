@@ -112,8 +112,7 @@
         <div id="t-check" class="dim small"></div>
         <div class="tabs" id="tabs">
           <button data-tab="session" class="on" type="button">Conversation</button>
-          <button data-tab="changes" type="button">Changes <span id="tab-changes-n" class="dim"></span></button>
-          <button data-tab="review" type="button">Review</button>
+          <button data-tab="changes" type="button">Review &amp; finish <span id="tab-changes-n" class="dim"></span></button>
           <button data-tab="record" type="button">Record</button>
         </div>
         <section id="pane-session" class="pane-chat">
@@ -134,16 +133,49 @@
             </div>
           </div>
         </section>
-        <section id="pane-changes" hidden>
-          <div id="diff-head" class="dim small"></div>
-          <pre id="diff-stat" class="mono"></pre>
-          <div id="diff" class="diff"></div>
-        </section>
-        <section id="pane-review" hidden>
-          <div id="review-body"></div>
-          <div class="followup">
-            <textarea id="sendback-note" placeholder="Add a note for the author (optional)"></textarea>
-            <button id="act-sendback" type="button">Send it back to the author</button>
+        <section id="pane-changes" class="review-screen" hidden>
+          <div class="rv-top">
+            <div class="box rv-summary">
+              <div id="rv-by" class="dim small"></div>
+              <h4>What the agent said last</h4>
+              <div id="rv-said" class="say"></div>
+            </div>
+            <div class="box rv-edited">
+              <div><b id="rv-count"></b> <span id="rv-lines" class="mono small"></span></div>
+              <div id="rv-short" class="mono small"></div>
+            </div>
+          </div>
+          <div class="box finish-bar">
+            <div class="fb-text">
+              <div>Finishing takes <b>the commit you read</b>, not whatever the branch is at later.</div>
+              <div id="diff-head" class="mono small dim"></div>
+            </div>
+            <div class="row">
+              <button id="fin-sendback" type="button">Send back…</button>
+              <button id="fin-update" type="button">Update</button>
+              <button id="fin-anyway" type="button">Finish anyway</button>
+              <button id="fin-merge" class="primary" type="button">Finish</button>
+            </div>
+          </div>
+          <div class="rv-grid">
+            <div class="box rv-files">
+              <h4 class="sec">Changes · <span id="rv-n">0</span></h4>
+              <div id="rv-files"></div>
+            </div>
+            <div class="box rv-diff">
+              <div class="rv-diff-head"><span id="rv-file" class="mono"></span><span id="rv-cut" class="dim small"></span></div>
+              <div id="diff" class="diff numbered"></div>
+            </div>
+            <div class="box rv-review">
+              <h4 class="rv-h">How it was tested</h4>
+              <div id="rv-tested" class="small"></div>
+              <div class="row spaced"><h4 class="rv-h">Second-agent review</h4><span id="rv-verdict" class="pill"></span></div>
+              <div id="review-body"></div>
+              <label class="field spaced">Send back with a note<textarea id="sendback-note" placeholder="What the author should change (optional)"></textarea></label>
+              <button id="act-sendback" class="wide-btn" type="button">Send back</button>
+              <h4 class="rv-h spaced" id="rv-record-title">Record</h4>
+              <div id="rv-record" class="mono small"></div>
+            </div>
           </div>
         </section>
         <section id="pane-record" hidden>

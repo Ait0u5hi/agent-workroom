@@ -281,3 +281,35 @@ table.projects td { vertical-align:middle; }
   #layout { flex-direction:column; }
   #side { width:auto; border-right:0; border-bottom:1px solid var(--line); max-height:45vh; }
 }
+
+/* ------------------------------------------------------------ review and finish */
+#task.reviewing { grid-template-columns:minmax(0, 1fr); }
+#task.reviewing .details { display:none; }
+.review-screen { display:flex; flex-direction:column; gap:14px; }
+.rv-top { display:grid; grid-template-columns:minmax(0, 2fr) minmax(0, 1fr); gap:14px; }
+.rv-summary h4 { margin:10px 0 4px; font-size:14px; }
+.rv-summary .say { max-height:180px; overflow:auto; }
+.rv-edited { display:flex; flex-direction:column; gap:8px; }
+.add { color:var(--ok); } .del { color:var(--bad); }
+.finish-bar { display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; }
+.finish-bar .fb-text { display:flex; flex-direction:column; gap:4px; min-width:0; }
+.rv-grid { display:grid; grid-template-columns:220px minmax(0, 1fr) 290px; gap:14px; align-items:start; }
+.rv-files { padding:10px; }
+.rf { display:flex; gap:8px; width:100%; border:0; background:none; text-align:left; padding:6px 8px; border-radius:6px; font-family:var(--mono); font-size:12px; color:var(--ink); }
+.rf:hover { background:#232323; } .rf.on { background:#2a2a2a; }
+.rf .p { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rv-diff { padding:0; overflow:hidden; }
+.rv-diff-head { display:flex; justify-content:space-between; gap:10px; padding:10px 14px; border-bottom:1px solid var(--line); }
+.rv-diff .diff { border:0; border-radius:0; max-height:70vh; overflow:auto; }
+.diff.numbered div { display:grid; grid-template-columns:40px 40px minmax(0, 1fr); padding:0; }
+.diff.numbered .ln { color:var(--faint); text-align:right; padding-right:10px; user-select:none; }
+.diff.numbered .code { padding-right:12px; white-space:pre; }
+.diff.numbered .file { display:grid; } .diff.numbered .nolines { display:block; padding:6px 12px; }
+.rv-review { display:flex; flex-direction:column; gap:6px; }
+.rv-h { margin:0; font-size:14px; }
+.rv-review .review-text { max-height:300px; overflow:auto; font-size:13px; }
+.rv-review textarea { min-height:64px; }
+.wide-btn { width:100%; margin-top:6px; }
+#rv-record { color:var(--dim); line-height:1.6; }
+@media (max-width: 1200px) { .rv-grid { grid-template-columns:200px minmax(0, 1fr); } .rv-review { grid-column:1 / -1; } }
+@media (max-width: 860px) { .rv-grid, .rv-top { grid-template-columns:minmax(0, 1fr); } }
