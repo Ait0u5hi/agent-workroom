@@ -254,6 +254,7 @@ function showView(name) {
   S.viewName = name;
   for (const v of VIEWS) $(`#view-${v}`, document)?.toggleAttribute("hidden", v !== name);
   $("#task").hidden = name !== "task";
+  $("#main").classList.toggle("full", name === "task");
   for (const b of $$(".nav-item[data-view]")) b.classList.toggle("on", b.dataset.view === name);
   if (name !== "task") { S.open = null; for (const b of $$(".tnav.open")) b.classList.remove("open"); }
   if (name === "record") renderRecordView();
@@ -439,7 +440,7 @@ function renderSandboxView() { $("#sandbox-all").replaceChildren(h("div", { clas
 // ------------------------------------------------------------------ one task
 
 async function openTask(id) {
-  S.open = id; S.looked = null; S.seen = new Set(); S.tab = "session"; asksKey = null;
+  S.open = id; S.looked = null; S.seen = new Set(); S.tab = "session"; asksKey = null; chatLast = null; S.files = null;
   $("#stream").replaceChildren(); $("#asks").replaceChildren(); $("#followup").value = "";
   showView("task");
   $("#t-key").textContent = `T${id}`;
@@ -456,7 +457,8 @@ async function refreshTask() {
   if (S.open !== id) return;
   S.view = v;
   S.roles = Object.fromEntries(v.sessions.map((s) => [s.id, s.role]));
-  if (v.events_cut && !$("#stream .cutnote")) $("#stream").prepend(h("div", { class: "l cutnote" }, "Earlier output of this task is not shown here. The Record tab has every step."));
+  if (v.events_cut && !$("#stream .cutnote")) $("#stream").prepend(h("div", { class: "cutnote" }, "Earlier output of this task is not shown here. The Record tab has every step."));
+  if (!v.events.length && !$("#stream .chat-empty")) $("#stream").append(h("div", { class: "chat-empty" }, "The agent has not started. Start it from the panel on the right: it gets its own branch, a copy of the project and a sandbox."));
   for (const e of v.events) appendEvent(e);
   renderMeta();
   if (S.tab !== "session") renderTab();
@@ -492,10 +494,81 @@ function renderMeta() {
   $("#act-update").textContent = `Update from ${project.base_branch}`;
   $("#act-discard").hidden = running || ["merged", "discarded"].includes(task.state);
   const follow = $("#followup");
-  follow.disabled = !ready; $("#followup-send").disabled = !ready;
-  follow.placeholder = task.state === "new" ? "Start the agent first" : task.state === "merged" ? "This task is finished" : task.state === "discarded" ? "This task is discarded" : running ? "The agent is working…" : "Send a follow-up to the agent (it resumes its conversation)";
+  follow.disabled = !ready && !running; $("#followup-send").disabled = !ready && !running;
+  follow.placeholder = task.state === "new" ? "Start the agent first" : task.state === "merged" ? "This task is finished" : task.state === "discarded" ? "This task is discarded" : running ? "The agent is working. /stop stops it" : "Send a follow-up to the agent (it resumes its conversation)";
   $("#act-sendback").disabled = !ready;
+  $("#chip-model").textContent = task.model || "agent's default model";
+  $("#chip-edits").textContent = rules.edits === "allow" ? "file edits: allowed by your rules" : rules.edits === "deny" ? "file edits: refused by your rules" : task.mode === "accept-edits" ? "file edits: allowed in the sandbox" : "file edits: ask me each time";
   renderAsks(permissions);
+  renderDetails();
+}
+
+// The panel beside the conversation: what the task is, where it stands, what it changed, and the wall around it.
+const kv = (...pairs) => pairs.filter(Boolean).flatMap(([k, v, cls]) => [h("dt", {}, k), h("dd", { class: cls ?? "" }, v)]);
+function parsePatch(patch) {
+  const files = [];
+  let f = null;
+  for (const line of (patch ?? "").split("\n")) {
+    const m = /^diff --git a\/(.*) b\/(.*)$/.exec(line);
+    if (m) { f = { path: m[2], add: 0, del: 0, lines: [] }; files.push(f); continue; }
+    if (!f) continue;
+    f.lines.push(line);
+    if (line.startsWith("+") && !line.startsWith("+++")) f.add++;
+    else if (line.startsWith("-") && !line.startsWith("---")) f.del++;
+  }
+  return files;
+}
+// The diff is read again when the task's branch moves, not on every refresh.
+async function loadFiles() {
+  const id = S.open, head = S.view?.task.head_sha ?? "";
+  if (!id || (S.files && S.files.head === head && S.files.id === id)) return;
+  S.files = { id, head, list: [], pending: true };
+  const d = await api("GET", `/api/tasks/${id}/diff`).catch(() => null);
+  if (S.open !== id) return;
+  S.files = { id, head, list: d ? parsePatch(d.patch) : [], cut: d?.cut, count: d?.files?.length ?? 0 };
+  renderDetails();
+}
+function renderDetails() {
+  const v = S.view;
+  if (!v) return;
+  const { task, project, sessions, turns } = v;
+  const rules = S.state?.agent?.rules ?? {};
+  const now = Date.now() / 1000;
+  const spent = (turns ?? []).reduce((n, t) => n + Math.max(0, (t.ended_ts || (t.state === "running" ? now : t.started_ts)) - t.started_ts), 0);
+  const cost = sessions.reduce((n, s) => n + (s.cost_usd || 0), 0);
+  const mins = Math.round(spent / 60);
+  $("#d-facts").replaceChildren(...kv(
+    ["State", statePill({ ...task, pending: v.permissions.length })],
+    ["Project", project.name],
+    task.branch ? ["Branch", task.branch, "mono small"] : null,
+    ["Base", `${project.base_branch}${task.base_sha ? ` @ ${short(task.base_sha).slice(0, 7)}` : ""}`, "mono small"],
+    ["Model", task.model || "agent's default"],
+    ["File edits", rules.edits === "allow" ? "allowed (your rules)" : rules.edits === "deny" ? "refused (your rules)" : task.mode === "accept-edits" ? "allowed in the sandbox" : "ask me each time"],
+    ["Runtime", `${spent < 60 ? `${Math.round(spent)}s` : `${mins}m`}${cost ? ` · ${money(cost)}` : ""}`]));
+  loadFiles();
+  const files = S.files?.list ?? [];
+  const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
+  const stage = stageOf({ ...task, pending: v.permissions.length, review: v.review?.verdict ?? "", review_current: v.review?.current });
+  const agentWords = { asks: ["waiting on you", "warn"], running: [task.state === "reviewing" ? "reviewing" : "working", "ok"], yours: ["your turn", "warn"], reviewed: ["review done", "ok"], finished: ["finished", ""], new: ["not started", ""], other: [task.state, ""] }[stage];
+  const r = v.review;
+  const denied = v.events.filter((e) => e.kind === "answer" && e.data?.decision === "deny").length;
+  $("#d-status").replaceChildren(...kv(
+    ["agent", agentWords[0], agentWords[1]],
+    ["diff", S.files?.pending ? "…" : files.length ? `+${add} −${del} · ${S.files.count} file${S.files.count === 1 ? "" : "s"}` : "no change yet"],
+    ["review", r ? `${r.verdict === "approve" ? "approve" : r.verdict === "request_changes" ? "changes asked" : "no verdict"}${r.current ? "" : " (out of date)"}` : "not yet", r ? (r.verdict === "approve" && r.current ? "ok" : "warn") : ""],
+    ["denied", String(denied), denied ? "bad" : ""]));
+  $("#tab-changes-n").textContent = S.files?.count ? String(S.files.count) : "";
+  $("#d-files").replaceChildren(...(files.length ? files.slice(0, 12).map((f) => h("div", { class: "f" }, h("span", { class: "p", title: f.path }, f.path), h("span", { class: "add" }, `+${f.add}`), f.del ? h("span", { class: "del" }, `−${f.del}`) : null)) : [h("div", { class: "dim" }, "nothing yet")]),
+    files.length > 12 ? h("div", { class: "dim" }, `and ${files.length - 12} more`) : "");
+  const a = S.state?.agent ?? {};
+  const fence = [...v.events].reverse().find((e) => e.kind === "note" && /^Sandbox ready/.test(e.data?.text ?? ""))?.data?.lines ?? [];
+  const sees = fence.find((l) => /sees/.test(l));
+  const cell = (label, value, cls = "") => h("div", { class: "cell" }, h("div", { class: "l" }, label), h("div", { class: `v ${cls}` }, value));
+  $("#d-wall").replaceChildren(
+    h("div", { class: "cell", title: sees ? local(sees) : "" }, h("div", { class: "l" }, "Sees"), h("div", { class: "v" }, sees ? "its work copy, /usr, the loader's cache" : "a copy of the task's files")),
+    cell("Network", (a.network ?? []).length ? a.network.map((x) => x.replace(/:443$/, "")).join(", ") : "none"),
+    cell("Denied", `${denied} in T${task.id}`, denied ? "bad" : ""),
+    cell("Sandbox", a.sandbox ?? "", "ok"));
 }
 
 // A path inside a session's work copy is shown from the work copy's top: the long folder name in front of it is
@@ -514,38 +587,67 @@ function toolWords(name, input) {
   const text = JSON.stringify(i);
   return text.length > 300 ? `${text.slice(0, 300)}…` : text;
 }
-function lineFor(e) {
-  const d = e.data ?? {};
-  const who = S.roles[e.session_id] === "reviewer" ? h("span", { class: "who" }, "reviewer") : null;
-  const l = (cls, ...kids) => h("div", { class: `l ${cls}`, "data-kind": e.kind }, who, ...kids);
-  switch (e.kind) {
-    case "prompt": return l("prompt", d.role === "reviewer" ? "▶ Workroom to the reviewer: " : d.by === "person" ? "▶ you: " : "▶ ", d.role === "reviewer" ? "review this change (the full request is in the record)" : d.text);
-    case "say": return l("says", d.text);
-    case "think": return l("thinks", d.text);
-    case "tool": return l("tool", `⚙ ${d.name}: ${toolWords(d.name, d.input)}`);
-    case "tool_result": return l(d.is_error ? "refused sub" : "out sub", `↳ ${local(d.text ?? "").split("\n").slice(0, 8).join("\n")}`);
-    case "ask": return l("ask", d.question ? `⏸ the agent asks you: ${toolWords(d.tool, d.input)}` : `⏸ the agent asks to use ${d.tool}: ${toolWords(d.tool, d.input)}`);
-    case "answer": {
-      const by = d.by === "person" ? "you" : "a rule";
-      if (d.decision === "deny") return l("refused", `✘ ${d.tool}: refused by ${by}${d.message ? ` (${d.message})` : ""}`);
-      const answers = Object.values(d.answers ?? {}).join(", ");
-      return l("decided", `✔ ${d.tool}: ${answers ? `answered "${answers}"` : "allowed"} by ${by}${d.decision === "allow_always" ? ", and for the rest of this task" : ""}`);
-    }
-    case "note": return l(d.error ? "refused" : "note", `Workroom: ${d.text}`, /^Sandbox ready/.test(d.text ?? "") ? null : (d.lines ?? []).map((x) => h("div", { class: "sub" }, x)));
-    case "result": return l(d.is_error ? "refused" : "decided", `■ turn ended${d.is_error ? " with an error" : ""}${d.num_turns ? `, ${d.num_turns} steps` : ""}${d.cost_usd ? `, ${money(d.cost_usd)}` : ""}`);
-    case "review": return l(d.verdict === "approve" ? "decided" : "refused", `Review verdict: ${d.verdict === "approve" ? "APPROVE" : d.verdict === "request_changes" ? "CHANGES ASKED" : "none given"}`);
-    case "raw": return l("out", d.text);
-    default: return null;
+// The conversation. Each event goes into the block it belongs to: what you sent, what the agent said and did in one
+// turn (under its name), or what Workroom did to set the session up. Events come one at a time, so the last block is
+// kept and grown while the next event belongs to it. What the agent wrote is put in as text, never as markup.
+let chatLast = null;
+const hm = (ts) => (ts ? new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "");
+const agentName = (role) => (role === "reviewer" ? "Reviewer" : (S.state?.agent?.id ?? "agent").replace(/^./, (c) => c.toUpperCase()));
+const TOOL_VERB = { Read: "read", Write: "write", Edit: "edit", MultiEdit: "edit", NotebookEdit: "edit", Bash: "run", Grep: "grep", Glob: "find", WebFetch: "fetch", WebSearch: "search", Task: "subagent", TodoWrite: "todo" };
+function block(kind, e) {
+  const role = S.roles[e.session_id] ?? "author";
+  if (chatLast && chatLast.kind === kind && (kind !== "agent" || chatLast.session === e.session_id)) return chatLast.body;
+  let el, body;
+  if (kind === "setup") { el = body = h("div", { class: "setup" }, h("div", { class: "head" }, `Workroom · ${hm(e.ts)}`)); }
+  else {
+    const you = kind === "you";
+    const name = you ? "You" : agentName(role);
+    body = h("div", { class: "body" });
+    el = h("div", { class: `msg ${you ? "you" : role === "reviewer" ? "reviewer" : "agent"}` }, h("div", { class: "avatar" }, name[0]),
+      h("div", {}, h("div", { class: "who" }, name, h("span", {}, ` · ${hm(e.ts)}`)), body));
   }
+  $("#stream").append(el);
+  chatLast = { kind, session: e.session_id, body };
+  return body;
+}
+// A line that stands alone ends the block before it.
+function alone(node) { $("#stream").append(node); chatLast = null; }
+function chatEvent(e) {
+  const d = e.data ?? {};
+  const k = e.kind;
+  const into = (kind, node) => block(kind, e).append(node);
+  if (k === "prompt") {
+    if (d.role === "reviewer") return alone(h("div", { class: "event v-normal", "data-kind": k }, "Workroom asked a second agent to review this change (the full request is in the record)."));
+    if (d.by === "person") return into("you", h("div", { class: "say", "data-kind": k }, d.text));
+    return alone(h("div", { class: "event", "data-kind": k }, `Workroom to the agent: ${d.text ?? ""}`));
+  }
+  if (k === "say") return into("agent", h("div", { class: "say", "data-kind": k }, d.text));
+  if (k === "think") return into("agent", h("div", { class: "think v-verbose", "data-kind": k }, d.text));
+  if (k === "tool") return into("agent", h("div", { class: "toolrow v-normal", "data-kind": k }, h("span", { class: "verb" }, TOOL_VERB[d.name] ?? d.name), h("span", { class: "arg" }, toolWords(d.name, d.input))));
+  if (k === "tool_result") return into("agent", h("div", { class: `toolout ${d.is_error ? "v-normal err" : "v-verbose"}`, "data-kind": k }, `↳ ${local(d.text ?? "").split("\n").slice(0, 8).join("\n")}`));
+  if (k === "ask") return into("agent", h("div", { class: "event ask v-normal", "data-kind": k }, d.question ? `asks you: ${toolWords(d.tool, d.input)}` : `asks to use ${d.tool}: ${toolWords(d.tool, d.input)}`));
+  if (k === "answer") {
+    const by = d.by === "person" ? "you" : "a rule";
+    if (d.decision === "deny") return into("agent", h("div", { class: "event bad", "data-kind": k }, `✕ ${d.tool}: refused by ${by}${d.message ? ` (${d.message})` : ""}`));
+    const answers = Object.values(d.answers ?? {}).join(", ");
+    return into("agent", h("div", { class: "event ok", "data-kind": k }, `✓ ${d.tool}: ${answers ? `answered "${answers}"` : "allowed"} by ${by}${d.decision === "allow_always" ? ", and for the rest of this task" : ""}`));
+  }
+  if (k === "note") {
+    const ready = /^Sandbox ready/.test(d.text ?? "");
+    return into("setup", h("div", { "data-kind": k }, h("div", { class: `step ${d.error ? "bad" : ""}` }, d.text),
+      (d.lines ?? []).map((x) => h("div", { class: `sub ${ready ? "v-verbose" : ""}` }, x))));
+  }
+  if (k === "result") return alone(h("div", { class: `turn-end v-normal ${d.is_error ? "bad" : ""}`, "data-kind": k }, `turn ended${d.is_error ? " with an error" : ""}${d.num_turns ? ` · ${d.num_turns} steps` : ""}${d.cost_usd ? ` · ${money(d.cost_usd)}` : ""}`));
+  if (k === "review") return alone(h("div", { class: `event ${d.verdict === "approve" ? "ok" : "bad"}`, "data-kind": k }, `Review verdict: ${d.verdict === "approve" ? "approve" : d.verdict === "request_changes" ? "changes asked" : "none given"}`));
+  if (k === "raw") return into("agent", h("div", { class: "toolout v-verbose", "data-kind": k }, d.text));
 }
 function appendEvent(e) {
   if (S.seen.has(e.id)) return;
   S.seen.add(e.id);
-  const node = lineFor(e);
-  if (!node) return;
   const box = $("#stream");
-  const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
-  box.append(node);
+  const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  $(".chat-empty", box)?.remove();
+  chatEvent(e);
   if (atEnd) box.scrollTop = box.scrollHeight;
 }
 
@@ -562,21 +664,25 @@ async function answer(id, body) { asksKey = null; await act(() => api("POST", `/
 function permissionCard(p) {
   const i = p.input ?? {};
   const lines = [];
-  if (p.tool === "Bash") lines.push(local(i.command ?? ""));
+  if (p.tool === "Bash") lines.push(`$ ${local(i.command ?? "")}`);
   else if (i.file_path) {
     lines.push(local(i.file_path));
     if (typeof i.content === "string") lines.push("", i.content);
     if (typeof i.old_string === "string") lines.push("", "- " + i.old_string, "+ " + (i.new_string ?? ""));
   } else lines.push(JSON.stringify(i, null, 2));
-  const why = h("input", { type: "text", placeholder: "Why not (the agent is told)", class: "perm-why" });
+  const what = p.tool === "Bash" ? "asks to run a command" : ["Write", "Edit", "MultiEdit", "NotebookEdit"].includes(p.tool) ? "asks to change a file" : `asks to use ${p.tool}`;
+  const net = S.state?.agent?.network ?? [];
+  const why = h("input", { type: "text", placeholder: "e.g. run only the tests of one part", class: "perm-why" });
+  const wait = h("span", { class: "wait" }, `waiting ${ago(p.asked_ts)}`);
   return h("div", { class: "ask-card perm", "data-perm": p.id },
-    h("h4", {}, `The agent asks to use ${p.tool}`),
+    h("div", { class: "head" }, h("h4", {}, `${agentName("author")} ${what}`), wait),
     h("pre", {}, lines.join("\n")),
+    h("div", { class: "note" }, `Runs inside the sandbox on the work copy · network: ${net.length ? net.join(", ") : "none"}`),
     h("div", { class: "row" },
       h("button", { class: "primary perm-allow", type: "button", onclick: () => answer(p.id, { decision: "allow" }) }, "Allow once"),
-      h("button", { class: "perm-always", type: "button", onclick: () => answer(p.id, { decision: "allow_always" }) }, `Always allow ${p.tool} in this task`),
-      h("button", { class: "danger perm-deny", type: "button", onclick: () => answer(p.id, { decision: "deny", message: why.value }) }, "Deny"),
-      why));
+      h("button", { class: "perm-always", type: "button", onclick: () => answer(p.id, { decision: "allow_always" }) }, `Always allow ${p.tool} in T${p.task_id}`),
+      h("button", { class: "danger perm-deny", type: "button", onclick: () => answer(p.id, { decision: "deny", message: why.value }) }, "Deny")),
+    h("label", { class: "why" }, "Why not? (sent to the agent with a deny)", why));
 }
 function questionCard(p) {
   const chosen = {}, own = {};
@@ -610,7 +716,7 @@ function questionCard(p) {
 function showTab(tab) {
   S.tab = tab;
   for (const b of $("#tabs").children) b.classList.toggle("on", b.dataset.tab === tab);
-  for (const name of ["session", "changes", "review", "record", "sandbox"]) $(`#pane-${name}`).hidden = name !== tab;
+  for (const name of ["session", "changes", "review", "record"]) $(`#pane-${name}`).hidden = name !== tab;
   if (tab === "session") { const box = $("#stream"); box.scrollTop = box.scrollHeight; } else renderTab();
 }
 async function renderTab() {
@@ -640,10 +746,6 @@ async function renderTab() {
     if (S.open !== id || S.tab !== "record") return;
     $("#record-verify").replaceChildren(verifyBanner(ver, "verify-banner"));
     $("#record-body").replaceChildren(recordTable(rec.entries));
-  } else if (S.tab === "sandbox") {
-    const last = [...(S.view?.events ?? [])].reverse().find((e) => e.kind === "note" && e.data?.lines?.length && /^Sandbox ready/.test(e.data.text ?? ""));
-    $("#sandbox-body").replaceChildren(h("div", { class: "panel" }, sandboxFacts(),
-      last ? h("div", { class: "spaced" }, h("b", {}, "This session's sandbox, as it reports itself:"), h("ul", { class: "plain" }, last.data.lines.map((x) => h("li", {}, x)))) : null));
   }
 }
 
@@ -741,9 +843,30 @@ $("#act-discard").addEventListener("click", async () => {
 $("#record-all").addEventListener("change", () => { if (S.tab === "record") renderTab(); });
 $("#toast").addEventListener("click", () => ($("#toast").hidden = true));
 $("#act-sendback").addEventListener("click", async () => { const r = await taskAct("sendback", { text: $("#sendback-note").value }, "Sent back to the author."); if (r) { $("#sendback-note").value = ""; showTab("session"); } });
-async function sendFollowup() { const text = $("#followup").value; if (!text.trim()) return; const r = await taskAct("prompt", { text }); if (r) $("#followup").value = ""; }
+const SLASH = { stop: "#act-stop", review: "#act-review", finish: "#act-merge", update: "#act-update", start: "#act-start" };
+async function sendFollowup() {
+  const text = $("#followup").value;
+  if (!text.trim()) return;
+  const slash = /^\/(\w+)\s*$/.exec(text.trim());
+  if (slash) {
+    const button = $(SLASH[slash[1]] ?? "#none");
+    if (!button) return toast(`There is no /${slash[1]}. Try /stop, /review, /finish or /update.`, true);
+    if (button.hidden || button.disabled) return toast(`/${slash[1]} cannot be used now.`, true);
+    $("#followup").value = ""; return button.click();
+  }
+  const r = await taskAct("prompt", { text }); if (r) $("#followup").value = "";
+}
 $("#followup-send").addEventListener("click", sendFollowup);
 $("#followup").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) sendFollowup(); });
+// How much of the conversation shows: what was said, or the steps too, or everything (thinking and tool output).
+$("#density").addEventListener("click", (e) => {
+  const d = e.target?.dataset?.density;
+  if (!d) return;
+  for (const b of $$("#density button")) b.classList.toggle("on", b.dataset.density === d);
+  $("#stream").className = `chat ${d}`;
+  try { localStorage.setItem("workroom.density", d); } catch { /* private mode */ }
+});
+try { const d = localStorage.getItem("workroom.density"); if (d) $(`#density [data-density="${d}"]`)?.click(); } catch { /* private mode */ }
 $("#tabs").addEventListener("click", (e) => { const tab = e.target?.dataset?.tab; if (tab) showTab(tab); });
 $("#consent-accept").addEventListener("click", acceptConsent);
 $("#settings-open").addEventListener("click", openSettings);
