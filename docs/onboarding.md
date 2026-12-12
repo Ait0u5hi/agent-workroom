@@ -310,7 +310,7 @@ Steps 1 to 3 come first, in this order. Each later phase needs its own yes befor
 - **Done when:** every current environment variable still works and wins over the file (tests), `config set` refuses
   a value `start` would refuse, and a widening setting asks for consent again.
 
-### 4. First project check, and the copy back leaving build output out (the check built)
+### 4. First project check, and the copy back leaving build output out (built)
 
 - The checks in Screen 4, and the separate fix to the copy back.
 - **Done when:** a task in a Python project with no `.gitignore` commits no `__pycache__` (a test), and the page
@@ -323,8 +323,14 @@ Steps 1 to 3 come first, in this order. Each later phase needs its own yes befor
   off; a warning does not. `POST /api/projects/check` gives the same checks and changes nothing. The checks of the
   folder as a git repository are all in one function (`first_project.rs`, `repository`), apart from the ones that read
   its files. Not built yet: offering to commit a starting `.gitignore` on a branch of its own (the page shows the lines
-  to add instead), the same checks in the terminal, and the copy back leaving build output out, which comes in its own
-  pull request with its test.
+  to add instead), and the same checks in the terminal.
+- **As built (build output):** left out where the task commits, not in the copy back: a task's commit skips new files
+  in `__pycache__`, `node_modules`, `.pytest_cache` and `.mypy_cache` folders at any depth, and in `target` at the top
+  of a project with a `Cargo.toml`, unless the project already tracks a file in that folder. The files stay in the
+  task's worktree, so the agent's next turn still has its caches, but they are in no diff and no merge. The session
+  names the folders this turn's work wrote into ("Not committed, as build output"), and the record holds a
+  `work.left_out` entry. Tests: `worktree` unit tests, and a flow check that a task in a project with no `.gitignore`
+  commits no `__pycache__`.
 
 ### 5. Installed program and service
 
