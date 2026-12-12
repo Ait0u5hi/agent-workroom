@@ -255,7 +255,14 @@ async function createTask() {
 // agent may reach, a first project and a first task. Each step uses what the rest of the page uses (the same
 // endpoints, the same settings file, the same record), so skipping it loses nothing. The page password is not a step
 // yet: the page has no password of its own.
-const STEPS = [["welcome", "Welcome"], ["checks", "Check this machine"], ["consent", "Before you start"], ["network", "Network allow-list"], ["project", "First project"], ["task", "First task"]];
+const STEPS = [["welcome", "Welcome"], ["checks", "Check this machine"], ["rules", "Your rules"], ["network", "Network allow-list"], ["consent", "Before you start"], ["project", "First project"], ["task", "First task"]];
+// Each rule in words, and what each answer means. The words to choose are the settings file's own.
+const RULE_WORDS = {
+  "rules.edits": ["Changing a file", { allow: "goes ahead, inside the task's copy", ask: "asks you first", deny: "is refused" }],
+  "rules.commands": ["Running a command", { allow: "goes ahead, inside the sandbox", ask: "asks you first", deny: "is refused" }],
+  "rules.other_tools": ["Using any other tool", { allow: "goes ahead", ask: "asks you first", deny: "is refused" }],
+  "rules.finish_unreviewed": ["Finishing a change no review approved", { allow: "you may, with a warning", deny: "is refused: a review must approve it first" }],
+};
 const IDEAS = [
   ["Explain this project", "Read-only: a good first run, with no edits to approve.", "Explain how this project is laid out and how its main parts fit together, with file paths. Do not change any file."],
   ["Find one thing that fails", "Runs the project's own checks, then proposes a fix and asks first.", "Find the command this project uses to check itself, run it, and if something fails, propose the smallest fix."],
@@ -284,10 +291,11 @@ async function suFile(key) {
   try { S.settings = await api("GET", "/api/settings"); } catch { return; }
   const v = S.settings;
   $("#su-file-name").textContent = v.file ?? "no settings file";
-  const mark = { network: "agent.egress", task: "" }[key];
+  const mark = { network: "agent.egress", rules: "rules." }[key];
   const rows = v.settings.filter((r) => r.file_value !== null);
-  $("#su-file").replaceChildren(...(rows.length ? rows.map((r) => h("div", { class: r.key === mark ? "mark" : "" }, `${r.key} = ${JSON.stringify(r.file_value)}`)) : [h("div", { class: "dim" }, "# nothing set yet: every setting has its default")]),
-    ...(mark && !rows.some((r) => r.key === mark) ? [h("div", { class: "mark dim" }, `# ${mark}: not in the file, the default`)] : []));
+  const marked = (k) => !!mark && (mark.endsWith(".") ? k.startsWith(mark) : k === mark);
+  $("#su-file").replaceChildren(...(rows.length ? rows.map((r) => h("div", { class: marked(r.key) ? "mark" : "" }, `${r.key} = ${JSON.stringify(r.file_value)}`)) : [h("div", { class: "dim" }, "# nothing set yet: every setting has its default")]),
+    ...(mark && !rows.some((r) => marked(r.key)) ? [h("div", { class: "mark dim" }, `# ${mark.replace(/\.$/, ".*")}: not in the file, the defaults`)] : []));
 }
 const SU = {
   async checks() {
@@ -309,25 +317,50 @@ const SU = {
     const c = S.consent;
     if (!c) return;
     $("#su-consent-intro").textContent = c.intro;
+    $("#su-consent-later").hidden = !S.settings?.restart;
     $("#su-consent").replaceChildren(...(c.accepted ? [h("div", { class: "banner ok" }, "You have accepted this. It is in the record.")] : []),
       ...c.sections.map((p) => h("div", { class: "consent-part" }, h("h4", {}, p.title), h("p", {}, p.text))));
     $("#su-agree").closest("label").hidden = c.accepted;
     $("#su-next").textContent = c.accepted ? "Continue" : "I agree, continue";
   },
+  async rules() {
+    const v = S.settings = await api("GET", "/api/settings");
+    const rows = v.settings.filter((r) => r.key.startsWith("rules.") && r.choices);
+    $("#su-rules").replaceChildren(...rows.map((r) => {
+      const [title, means] = RULE_WORDS[r.key] ?? [r.key, {}];
+      const select = h("select", { "aria-label": title }, h("option", { value: "", selected: !r.file_value }, `the default (${r.value})`),
+        r.choices.map((c) => h("option", { value: c, selected: r.file_value === c }, c)));
+      const said = h("span", { class: "dim small" }, means[select.value || r.value] ?? "");
+      select.addEventListener("change", async () => {
+        said.textContent = means[select.value || r.value] ?? "";
+        try { S.settings = await api("POST", "/api/settings", select.value ? { key: r.key, value: select.value } : { key: r.key, unset: true }); toast(S.settings.said ?? "Saved."); suFile("rules"); SU.rules(); }
+        catch (e) { toast(e.message, true); }
+      });
+      const by = ["environment", "flag"].includes(r.by) && r.file_value !== null ? h("div", { class: "small warn-text" }, `${r.variable ?? "a flag"} wins over the file here.`) : null;
+      return h("div", { class: "su-rule", "data-key": r.key }, h("div", { class: "grow" }, h("b", {}, title), h("div", {}, said), by), select);
+    }), v.restart ? h("div", { class: "banner info spaced" }, "Saved. Rules are used from the next start, and \"Before you start\" asks again with them.") : "",
+      h("div", { class: "dim small spaced" }, "A question an agent asks you is always yours to answer, and a second agent that reviews a change may only read."));
+  },
   async network() {
-    const v = S.settings ?? await api("GET", "/api/settings");
+    const v = S.settings = await api("GET", "/api/settings");
     const r = v.settings.find((x) => x.key === "agent.egress");
     if (!r) return $("#su-network").replaceChildren(h("div", { class: "dim" }, "This setting is not on this version."));
-    const input = h("input", { type: "text", id: "su-egress", class: "grow", value: r.file_value ?? "", placeholder: r.file_value === null ? "not in the file: the default" : "(empty: no network)", autocomplete: "off", spellcheck: "false" });
-    const save = h("button", { class: "primary", type: "button", onclick: async () => {
-      try { S.settings = await api("POST", "/api/settings", { key: "agent.egress", value: input.value }); toast(S.settings.said ?? "Saved."); SU.network(); suFile("network"); }
+    const list = (r.file_value ?? r.value ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    const save = async (next) => {
+      try { S.settings = await api("POST", "/api/settings", { key: "agent.egress", value: next.join(",") }); toast(S.settings.said ?? "Saved."); SU.network(); suFile("network"); }
       catch (e) { toast(e.message, true); }
-    } }, "Save");
+    };
+    const input = h("input", { type: "text", id: "su-egress", class: "grow", placeholder: "host:port, for example registry.npmjs.org:443", autocomplete: "off", spellcheck: "false" });
+    const add = () => { const x = input.value.trim(); if (!x) return; save([...list, /:\d+$/.test(x) ? x : `${x}:443`]); };
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
     const now = S.state?.agent?.network ?? [];
     $("#su-network").replaceChildren(
-      h("div", {}, "Agents reach now: ", h("span", { class: "mono" }, now.length ? now.join(", ") : "nothing")),
-      h("div", { class: "dim small spaced" }, r.what), h("div", { class: "row spaced" }, input, save),
-      r.restart ? h("div", { class: "banner info spaced" }, "Saved. It is used from the next start, and \"Before you start\" asks again if it widens what an agent reaches.") : null);
+      h("div", { class: "row su-hosts" }, ...(list.length ? list.map((x, i) => h("span", { class: "chip host", "data-host": x }, x,
+        h("button", { class: "x", type: "button", title: `Take ${x} off the list`, "aria-label": `Take ${x} off the list`, onclick: () => save(list.filter((_, j) => j !== i)) }, "×"))) : [h("span", { class: "dim" }, "Nothing: agents reach no network at all, not even the model's own service.")])),
+      h("div", { class: "row" }, input, h("button", { class: "primary", id: "su-egress-add", type: "button", onclick: add }, "Add")),
+      h("div", { class: "dim small" }, `Agents reach now: ${now.length ? now.join(", ") : "nothing"}. ${r.file_value === null ? "The list above is the default; adding to it writes it to the file." : ""}`),
+      r.by === "environment" ? h("div", { class: "small warn-text" }, `${r.variable} is set where Workroom runs, and it wins over the file.`) : "",
+      r.restart ? h("div", { class: "banner info" }, "Saved. It is used from the next start, and \"Before you start\" asks again if it widens what an agent reaches.") : "");
   },
   async project() {
     const have = S.state?.projects ?? [];

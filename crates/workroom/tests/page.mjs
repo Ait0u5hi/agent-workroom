@@ -34,7 +34,7 @@ try {
   // Before you start: shown first, built from the settings, and kept until it is accepted.
   // A first run opens the setup steps; skipping them leaves "Before you start" to be read.
   await b.wait("#setup:not([hidden]) [data-step=welcome]:not([hidden])", 10000);
-  ok(/Your agents work, you decide/.test(await b.text("#setup")) && /Step 1 of 6/.test(await b.text("#su-stepno")), "a first run opens the setup steps", await b.text("#setup"));
+  ok(/Your agents work, you decide/.test(await b.text("#setup")) && /Step 1 of 7/.test(await b.text("#su-stepno")), "a first run opens the setup steps", await b.text("#setup"));
   await b.click("#setup-skip");
   await b.wait("#consent:not([hidden])", 10000);
   ok(/no network at all/.test(await b.text("#consent-body")) && /not a virtual machine/.test(await b.text("#consent-body")), "\"Before you start\" is shown first and says what is true here", await b.text("#consent-body"));
@@ -140,9 +140,16 @@ try {
   await b.click("#su-next"); await b.wait(".su-check[data-check=bubblewrap]", 30000);
   ok(/agent program/.test(await b.text("#su-checks")) && !/\bport\b/.test(await b.text("#su-checks")), "setup shows the machine's checks", await b.text("#su-checks"));
   await shot("setup-checks.png");
-  await b.click("#su-next"); await b.until("/You have accepted this/.test(document.querySelector('#su-consent').textContent)", "the consent step");
+  await b.click("#su-next"); await b.wait("#su-rules [data-key='rules.finish_unreviewed'] select", 5000);
+  ok(await b.evaluate("document.querySelectorAll('#su-rules .su-rule').length") === 4 && /Running a command/.test(await b.text("#su-rules")), "setup asks for the person's rules, in words", await b.text("#su-rules"));
+  await b.evaluate(`(() => { const s = document.querySelector("#su-rules [data-key='rules.finish_unreviewed'] select"); s.value = "deny"; s.dispatchEvent(new Event("change")); })()`);
+  await b.until("/finish_unreviewed = \"deny\"/.test(document.querySelector('#su-file').textContent)", "the rule to be saved");
+  ok(/finish_unreviewed = "deny"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "a rule chosen in setup is saved to the settings file");
   await b.click("#su-next"); await b.wait("#su-egress", 5000);
-  ok(/agent\.egress/.test(await b.text("#su-file")), "the network step marks its setting in the file beside it", await b.text("#su-file"));
+  await b.type("#su-egress", "example.org"); await b.click("#su-egress-add"); await b.wait("#su-network [data-host='example.org:443']", 5000);
+  ok(/agent\.egress = "example\.org:443"/.test(await b.text("#su-file")) && /wins over the file/.test(await b.text("#su-network")) && !/\bnull\b/.test(await b.text("#su-network")), "the network step adds a place to the list, and says what wins over the file", await b.text("#su-network"));
+  await shot("setup-network.png");
+  await b.click("#su-next"); await b.until("/You have accepted this/.test(document.querySelector('#su-consent').textContent) && !document.querySelector('#su-consent-later').hidden", "the consent step");
   await b.click("#su-next"); await b.type("#su-path", repo); await b.click("#su-check"); await b.wait("#su-add", 10000);
   ok(/Already a project/.test(await b.text("#su-add")) && await b.evaluate("document.querySelector('#su-add').disabled"), "the project step checks a folder and knows it is already a project");
   await b.click("#su-next"); await b.click(".su-idea"); await b.until("document.querySelector('#su-next').textContent === 'Start the task'", "an idea to fill the prompt");

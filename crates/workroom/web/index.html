@@ -303,13 +303,19 @@
       <section data-step="consent">
         <h1>Before you start</h1>
         <p id="su-consent-intro" class="dim"></p>
+        <div id="su-consent-later" class="banner info" hidden>You changed settings in these steps. They are used from the next start, and this text is shown again then, with them.</div>
         <div id="su-consent" class="box"></div>
         <label class="su-agree"><input id="su-agree" type="checkbox"> I understand what agents can reach and do on this machine.</label>
+      </section>
+      <section data-step="rules">
+        <h1>Your rules</h1>
+        <p class="dim">What an agent may do without asking you. You can change these at any time in Settings; an agent can never change them itself, and every change is written to the record.</p>
+        <div id="su-rules" class="box su-rules"></div>
       </section>
       <section data-step="network">
         <h1>Network allow-list</h1>
         <p class="dim">The only places an agent may reach, through a proxy run for each session. Anything else is refused.</p>
-        <div id="su-network" class="box"></div>
+        <div id="su-network" class="box stack"></div>
       </section>
       <section data-step="project">
         <h1>Your first project</h1>
