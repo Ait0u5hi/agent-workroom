@@ -321,7 +321,7 @@ table.projects td { vertical-align:middle; }
 .mini { display:flex; align-items:center; gap:10px; border:0; background:none; text-align:left; padding:7px 4px; border-radius:6px; font-size:13px; }
 .mini:hover { background:#1f1f1f; } .mini .t { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 @media (max-width: 640px) {
-  #side, .jump, #agent-line, #record-pill, kbd { display:none !important; }
+  #side, .jump, #agent-line, #record-pill, #notify-toggle, kbd { display:none !important; }
   #top { padding:8px 12px; } #top .brand { width:auto; }
   #main { padding:14px 12px 80px; }
   #main.full { padding:0 0 64px; overflow-y:auto; display:block; }
