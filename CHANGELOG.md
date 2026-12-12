@@ -34,6 +34,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   "Before you start" (now version 2) lists your rules instead of fixed lines, and asks again when they change.
 - A Settings panel on the page: every setting with what decided it, changed and saved to the same file, checked as
   `workroom config set` checks it, and written to the record. A change is used from the next start.
+- A task's commits leave out build output (`__pycache__`, `node_modules`, `.pytest_cache`, `.mypy_cache`, and `target`
+  in a Rust project) that the project does not track, and the session says which folders were left out.
 - A first-project check on the page: before a folder is added as a project, Workroom shows what a task's copy will
   hold and what will go wrong in it (uncommitted changes, build output that would be committed, size, missing tools,
   unreachable package registries, `CLAUDE.md`). `POST /api/projects/check`.
