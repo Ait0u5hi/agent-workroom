@@ -7,3 +7,10 @@ version = "0.0.0"
 edition = "2021"
 license = "Apache-2.0"
 publish = false
+
+# The page password's hash is slow on purpose; unoptimised, a test build would take seconds for each one.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
