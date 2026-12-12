@@ -119,6 +119,8 @@ try {
   await b.click("#density [data-density=normal]");
 
   await b.evaluate("document.querySelector('[data-tab=changes]').click()"); await b.until("/<b>hello/.test(document.querySelector('#diff').textContent)", "the diff");
+  ok(/a\.txt/.test(await b.text("#rv-files")) && /Finishing takes/.test(await b.text(".finish-bar")) && await b.evaluate("document.querySelector('#details').offsetParent === null"), "Review & finish lists the files and says what Finish takes", await b.text("#pane-changes"));
+  ok(/check passed/.test(await b.text("#rv-tested")) && /test -f a\.txt/.test(await b.text("#rv-tested")) && /the commit you read/.test(await b.text("#rv-tested")), "Review & finish says how the work was tested: the project's check, on the commit read", await b.text("#rv-tested"));
   await shot("changes.png");
   // The branch moves on after the person looked, without the page being told.
   const worktree = `${base}/data/worktrees/t2`;
@@ -130,7 +132,12 @@ try {
   await b.type("#followup", "/review"); await b.click("#followup-send"); await b.until("!document.querySelector('#act-merge').hidden", "the approval", 40000);
   ok(true, "/review in the follow-up box asks for a review");
   await b.evaluate("document.querySelector('[data-tab=changes]').click()"); await b.until("/later.txt/.test(document.querySelector('#diff').textContent)", "the new diff");
-  await b.click("#act-merge"); await b.until("document.querySelector('#t-state').textContent === 'finished'", "the finish");
+  await b.until("document.querySelector('#rv-verdict').textContent === 'approve' && /^Finish [0-9a-f]{7}$/.test(document.querySelector('#fin-merge').textContent)", "the review screen to show the approval");
+  ok(true, "the review screen shows the verdict, and its Finish names the commit that was read");
+  await b.evaluate("document.querySelector('#rv-files [data-file=\"later.txt\"]').click()");
+  ok(/later/.test(await b.text("#diff")) && !/hello/.test(await b.text("#diff")), "one file's diff is shown on its own", await b.text("#diff"));
+  await shot("review.png");
+  await b.click("#fin-merge"); await b.until("document.querySelector('#t-state').textContent === 'finished'", "the finish");
   ok(fs.existsSync(`${repo}/a.txt`) && fs.existsSync(`${repo}/later.txt`), "looked at again and approved, it is merged");
   await b.evaluate("document.querySelector('[data-tab=record]').click()"); await b.wait("#verify-banner.ok", 10000);
   await shot("record.png");
