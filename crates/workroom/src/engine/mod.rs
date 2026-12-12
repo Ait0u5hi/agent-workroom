@@ -34,6 +34,7 @@ use agent::guards::{has_token, names_sign_in, redact};
 use agent::rules::{self, Decision};
 use agent::wall;
 
+mod check;
 mod recover;
 mod session;
 mod settings_page;
@@ -362,11 +363,21 @@ pub struct Engine {
     starting: Mutex<()>,
     /// Sessions whose turn Workroom has started again once by itself, after the sign-in was lost in it.
     retried: Mutex<HashSet<i64>>,
+    /// Tasks whose check runs now, each with whether another was asked for meanwhile.
+    checking: Mutex<HashMap<i64, bool>>,
 }
 
 impl Engine {
     pub fn open(home: PathBuf, cfg: Config) -> Result<Arc<Engine>, String> {
-        for sub in ["", "sessions", "login", "worktrees", "record", "wall"] {
+        for sub in [
+            "",
+            "sessions",
+            "login",
+            "worktrees",
+            "record",
+            "wall",
+            "checks",
+        ] {
             make_private_dir(&home.join(sub))?;
         }
         write_wall(&home)?;
@@ -382,6 +393,7 @@ impl Engine {
             live: Mutex::new(HashMap::new()),
             starting: Mutex::new(()),
             retried: Mutex::new(HashSet::new()),
+            checking: Mutex::new(HashMap::new()),
         });
         engine.rec(
             "workroom",
@@ -394,6 +406,7 @@ impl Engine {
                 "pid": std::process::id(),
             }),
         )?;
+        engine.forget_running_checks();
         engine.recover();
         Ok(engine)
     }
@@ -522,7 +535,7 @@ impl Engine {
 
     pub fn state(&self) -> R<Value> {
         let agent = &self.cfg.agent;
-        let (projects, mut tasks, pending, sessions, last) = self.db(|c| {
+        let (projects, mut tasks, pending, sessions, last, checks) = self.db(|c| {
             Ok((
                 db::rows(c, "SELECT * FROM projects ORDER BY id", [])?,
                 db::rows(c, "SELECT * FROM tasks WHERE state != 'discarded' ORDER BY id DESC", [])?,
@@ -533,6 +546,11 @@ impl Engine {
                 )?,
                 db::rows(c, "SELECT task_id, role, verdict, cost_usd, state, reviewed_head FROM sessions ORDER BY id", [])?,
                 db::one(c, "SELECT COALESCE(MAX(id), 0) AS id FROM events", [])?,
+                db::rows(
+                    c,
+                    "SELECT task_id, state, head FROM checks WHERE id IN (SELECT MAX(id) FROM checks GROUP BY task_id)",
+                    [],
+                )?,
             ))
         })?;
         for task in tasks.iter_mut() {
@@ -557,6 +575,13 @@ impl Engine {
             task["cost_usd"] = json!(cost);
             task["review"] = last.map_or(json!(""), |s| s["verdict"].clone());
             task["review_current"] = json!(current);
+            // The task's latest check, and whether it ran on the commit the task is at.
+            task["check"] = checks
+                .iter()
+                .find(|c| c["task_id"] == id)
+                .map_or(Value::Null, |c| {
+                    json!({"state": c["state"], "current": c["head"] != "" && c["head"] == task["head_sha"]})
+                });
         }
         Ok(json!({
             "product": "Workroom",
@@ -634,6 +659,7 @@ impl Engine {
             "permissions": perms,
             "rules": self.rules(task_id),
             "review": review,
+            "check": self.last_check(task_id),
             "events_cut": events.len() >= MAX_VIEW_EVENTS,
             "events": Self::parse_events(events),
         }))

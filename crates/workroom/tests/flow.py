@@ -895,7 +895,52 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(status == 409 and "no setting prot" in d.get("error", ""), "a file with a typo is named, with the line to mend", str(d))
         w2.kill(signal.SIGTERM)
 
-    for part in (part19, part20, part21, part1, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
+    def part22():
+        """the project's check: the person sets the command; Workroom runs it in a sandbox of its own after each turn"""
+        repo22 = new_repo(base / "repo22")
+        p22 = h.ok("POST", "/api/projects", {"path": str(repo22)})
+        status, _ = h.call("POST", f"/api/projects/{p22['id']}/check-command", {"command": "x" * 3000})
+        check(status == 400, "a check command that is too long is refused")
+        cmd = f"cat ok.txt && (python3 -c 'import socket; socket.create_connection((\"127.0.0.1\", {port}), 2)' 2>/dev/null && echo NET-REACHED || echo no-net)"
+        got = h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": cmd})
+        check(got.get("check_command") == cmd and any(e["action"] == "project.check_command" for e in h.ok("GET", "/api/record?limit=1000")["entries"]),
+              "the check command is kept on the project and the change is in the record", str(got.get("check_command")))
+        done = lambda v: idle(v) and v.get("check") and v["check"]["state"] != "running" and v["check"]["current"]
+        t = new("Checked", "writenow ok.txt fine\nreviewer: verdict APPROVE", proj=p22)
+        h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, done)
+        c = v["check"]
+        head = git(pathlib.Path(v["task"]["worktree"]), "rev-parse", "HEAD").strip()
+        check(c["state"] == "passed" and c["exit_code"] == 0 and c["head"] == head and "fine" in c["output"] and c["by"] == "workroom",
+              "after the agent's turn Workroom runs the check on the commit the turn left, and it passes", str(c))
+        check("no-net" in c["output"] and "NET-REACHED" not in c["output"], "the check has no network", c["output"][-200:])
+        kinds = [e["data"]["state"] for e in v["events"] if e["kind"] == "check"]
+        check(kinds[:1] == ["running"] and kinds[-1] == "passed", "the task's events show the check start and end", str(kinds))
+        runs = record_of(h, t, "check.run")
+        check(len(runs) == 1 and runs[0]["head"] == head and runs[0]["state"] == "passed" and len(runs[0].get("output_sha256", "")) == 64,
+              "the check is in the record, with its result and a hash of its output", str(runs))
+        check(h.ok("GET", "/api/state")["tasks"] and any(x["id"] == t and x.get("check", {}).get("state") == "passed" for x in h.ok("GET", "/api/state")["tasks"]),
+              "the list of tasks shows each task's last check")
+        h.ok("POST", f"/api/tasks/{t}/review"); v = h.wait(t, idle)
+        rp = [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt" and e["data"].get("role") == "reviewer"]
+        check(rp and "ran the project's check on this commit" in rp[-1] and "passed" in rp[-1] and cmd in rp[-1],
+              "the reviewer is told the check's result on the commit it reviews", (rp or [""])[-1][-400:])
+        h.ok("POST", f"/api/tasks/{t}/check")
+        v = h.wait(t, lambda v: v.get("check") and v["check"]["by"] == "person" and v["check"]["state"] != "running")
+        check(v["check"]["state"] == "passed" and len(record_of(h, t, "check.run")) == 2, "the person can run the check again by hand", str(v["check"]))
+        t2 = new("Checked, failing", "writenow other.txt x", proj=p22)
+        h.ok("POST", f"/api/tasks/{t2}/start"); v = h.wait(t2, done)
+        check(v["check"]["state"] == "failed" and v["check"]["exit_code"] not in (0, None) and v["check"]["why"],
+              "a check that ends with another code fails, and says how", str(v["check"]))
+        h.ok("POST", f"/api/tasks/{t2}/prompt", {"text": "say nothing changed"}); v = h.wait(t2, idle); time.sleep(1.0)
+        check(len(record_of(h, t2, "check.run")) == 1, "a turn that leaves the commit as it was is not checked again")
+        h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": ""})
+        status, d = h.call("POST", f"/api/tasks/{t2}/check")
+        check(status == 409 and "no check command" in d.get("error", ""), "with no command there is no check", str(d))
+        t3 = new("Unchecked", "writenow ok.txt fine", proj=p22)
+        h.ok("POST", f"/api/tasks/{t3}/start"); v = h.wait(t3, idle); time.sleep(1.0)
+        check(v.get("check") is None and not record_of(h, t3, "check.run"), "and no check runs after a turn", str(v.get("check")))
+
+    for part in (part19, part20, part21, part22, part1, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
         try:
             part()
         except Exception as e:

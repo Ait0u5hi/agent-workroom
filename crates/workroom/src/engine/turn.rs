@@ -96,6 +96,9 @@ impl Engine {
                             me.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("The turn could not be started again: {}", e.text), "error": true}));
                             me.set_task(ctx.task_id, "idle", &e.text);
                         }
+                    } else if ctx.role == "author" {
+                        // The project's check, on what this turn committed.
+                        me.check_after_turn(ctx.task_id);
                     }
                 }));
                 if ran.is_err() {

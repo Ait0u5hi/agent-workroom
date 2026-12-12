@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A check command per project, set beside the project on the page. After each turn that moved the task's branch, the
+  program runs it on the new commit in a sandbox of its own (no network, no sign-in, 15 minutes at most), shows the
+  result on the task, tells a reviewer of that commit, and writes it to the record. "Run the check" runs it again.
 - `workroom doctor`: checks the machine, starts a sandboxed program to be sure, and prints the fix for each problem,
   Ubuntu's AppArmor restriction on bubblewrap included. `workroom start` will not start while a check of the machine
   fails.

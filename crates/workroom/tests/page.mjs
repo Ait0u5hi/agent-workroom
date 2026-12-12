@@ -61,6 +61,10 @@ try {
   ok(await b.evaluate("!document.querySelector('#pc-add').disabled") && (await b.evaluate("document.querySelectorAll('#projects .project').length")) === 0, "the check adds nothing; its Add button does", await b.text("#pc-body"));
   await b.evaluate("document.querySelector('#toast').hidden = true"); await shot("first-project.png");
   await b.click("#pc-add"); await b.until("document.querySelector('#project-check').hidden && document.querySelectorAll('#projects .project').length === 1", "the project to be added");
+  // The project's check: the person writes the command beside the project.
+  await b.evaluate("(() => { const i = document.querySelector('#projects .check-command'); i.value = 'test -f a.txt'; i.dispatchEvent(new Event('input')); document.querySelector('#projects .check-save').click(); })()");
+  await b.until("/runs it after each turn/.test(document.querySelector('#toast').textContent)", "the check command to be saved");
+  ok(await b.evaluate("document.querySelector('#projects .check-command').value") === "test -f a.txt", "a check command is set beside the project");
   await b.evaluate("document.querySelector('#record-pill').click()"); await b.until("/Open a task/.test(document.querySelector('#toast').textContent)", "the record button to answer");
   ok(/checks out/.test(await b.text("#toast")), "the record button answers with no task open", await b.text("#toast"));
 
@@ -79,6 +83,8 @@ try {
   await b.until("/the answer was: gamma/.test(document.querySelector('#stream').textContent)", "the answer to reach the agent");
   ok(true, "a question can be answered in the person's own words");
   await b.until("/allowed without asking: Write/.test(document.querySelector('#t-meta').textContent)", "the header to follow");
+  await b.until("/check passed/.test(document.querySelector('#t-check').textContent)", "the check after the turn", 30000);
+  ok(/test -f a\.txt/.test(await b.text("#t-check")) && /check passed/.test(await b.text("#stream")), "after the turn the task shows the check that Workroom ran, and its result", await b.text("#t-check"));
   ok(/<img src=x/.test(await b.text("#stream")) && await b.evaluate("document.querySelectorAll('#stream img, #stream b').length") === 0, "what an agent writes is shown as text, not as markup");
 
   await b.evaluate("document.querySelector('[data-tab=changes]').click()"); await b.until("/<b>hello/.test(document.querySelector('#diff').textContent)", "the diff");
