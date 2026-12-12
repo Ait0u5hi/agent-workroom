@@ -12,7 +12,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
 3. The agent program starts in the sandbox. It sees the work copy and not the worktree or your home folder.
 4. Its network is one socket. A proxy on the other side passes connections to listed places and refuses the rest.
 5. The page shows what the agent says, and you answer what it asks.
-6. The work copy is read back into the worktree, and the program commits it on the task's branch.
+6. The work copy is read back into the worktree, and the program commits it on the task's branch, leaving out build
+   output such as `__pycache__` that the project does not track.
 7. You read the diff, ask a second agent for a review if you want one, and merge it or send it back.
 
 Each step goes into the record.

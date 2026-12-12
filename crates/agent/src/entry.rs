@@ -62,6 +62,8 @@ pub struct AgentEntry {
     pub tools: Vec<PathBuf>,
     /// The person's home folder, for the rules on tool folders.
     pub user_home: Option<PathBuf>,
+    /// The person's standing rules on what an agent may do without asking.
+    pub rules: crate::rules::Rules,
 }
 
 impl AgentEntry {
@@ -312,6 +314,7 @@ pub fn agent_from_lookup(
         extra_ro,
         tools,
         user_home: home_dir.map(Path::to_path_buf),
+        rules: crate::rules::Rules::from_lookup(var)?,
     })
 }
 
@@ -414,6 +417,7 @@ mod tests {
             extra_ro: vec![],
             tools: vec![me.join("node")],
             user_home: Some(me.clone()),
+            rules: crate::rules::Rules::default(),
         };
         let data = me.join(".local/share/workroom");
         assert_eq!(agent.check_tools(&data), Ok(()));
@@ -441,6 +445,7 @@ mod tests {
             extra_ro: vec![],
             tools: vec![],
             user_home: None,
+            rules: crate::rules::Rules::default(),
         };
         assert_eq!(agent.fenced_path(), None);
         agent.tools = vec![base.join("me/node"), base.join("me/plain")];

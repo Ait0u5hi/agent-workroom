@@ -14,7 +14,7 @@ use std::process::ExitCode;
 use toml_edit::{value, DocumentMut, Item, Table};
 
 /// Every setting: its key in the file, the environment variable that wins over it, and what it is.
-pub const KEYS: [(&str, &str, &str); 7] = [
+pub const KEYS: [(&str, &str, &str); 11] = [
     (
         "home",
         "WORKROOM_HOME",
@@ -50,19 +50,60 @@ pub const KEYS: [(&str, &str, &str); 7] = [
         "WORKROOM_AGENT_EXTRA_RO",
         "more read-only binds, SRC=DST,...",
     ),
+    (
+        "rules.edits",
+        "WORKROOM_RULES_EDITS",
+        "when an agent asks to change a file: allow, ask or deny (default ask)",
+    ),
+    (
+        "rules.commands",
+        "WORKROOM_RULES_COMMANDS",
+        "when an agent asks to run a command: allow, ask or deny (default ask)",
+    ),
+    (
+        "rules.other_tools",
+        "WORKROOM_RULES_OTHER_TOOLS",
+        "when an agent asks to use another tool: allow, ask or deny (default ask)",
+    ),
+    (
+        "rules.finish_unreviewed",
+        "WORKROOM_RULES_FINISH_UNREVIEWED",
+        "finishing a task (a merge) that no review approved as it is: allow or deny (default allow)",
+    ),
 ];
 
-/// Settings that change what an agent can reach or run. Setting one shows "Before you start" again.
-pub const WIDENING: [&str; 5] = [
+/// Settings with a few words to choose from, as the page offers them. The empty word is the default.
+pub const CHOICES: [(&str, &[&str]); 4] = [
+    ("rules.edits", &["allow", "ask", "deny"]),
+    ("rules.commands", &["allow", "ask", "deny"]),
+    ("rules.other_tools", &["allow", "ask", "deny"]),
+    ("rules.finish_unreviewed", &["allow", "deny"]),
+];
+
+/// Settings that change what an agent can reach, run or do without asking. Setting one shows "Before you start"
+/// again.
+pub const WIDENING: [&str; 9] = [
     "agent.program",
     "agent.login_file",
     "agent.egress",
     "agent.tools",
     "agent.extra_ro",
+    "rules.edits",
+    "rules.commands",
+    "rules.other_tools",
+    "rules.finish_unreviewed",
 ];
 
 /// Settings whose empty value means the default, not none.
-const EMPTY_IS_DEFAULT: [&str; 3] = ["home", "port", "agent.program"];
+const EMPTY_IS_DEFAULT: [&str; 7] = [
+    "home",
+    "port",
+    "agent.program",
+    "rules.edits",
+    "rules.commands",
+    "rules.other_tools",
+    "rules.finish_unreviewed",
+];
 
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok()
@@ -571,5 +612,17 @@ mod tests {
         for w in WIDENING {
             assert!(env_of_key(w).is_some(), "{w}");
         }
+        for (key, _) in CHOICES {
+            assert!(env_of_key(key).is_some(), "{key}");
+        }
+        // The agent's rules are read by these names.
+        for kind in agent::rules::Kind::ALL {
+            let (key, var) = kind.setting();
+            assert_eq!(env_of_key(key), Some(var));
+        }
+        assert_eq!(
+            env_of_key("rules.finish_unreviewed"),
+            Some(agent::rules::FINISH_UNREVIEWED_VAR)
+        );
     }
 }
