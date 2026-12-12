@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use serde_json::{json, Value};
 
 use super::{no, Engine, R};
-use crate::settings::{self, Settings, KEYS, WIDENING};
+use crate::settings::{self, Settings, CHOICES, KEYS, WIDENING};
 
 /// Settings the page does not change. The data folder holds the tasks and the record this page shows: changed from
 /// here, the page would come back empty after a restart.
@@ -49,6 +49,7 @@ impl Engine {
                     "widening": WIDENING.contains(key),
                     "page_can_change": !TERMINAL_ONLY.contains(key),
                     "restart": started.is_some_and(|x| x.value != r.value),
+                    "choices": CHOICES.iter().find(|(k, _)| k == key).map(|(_, c)| c.to_vec()),
                 })
             })
             .collect();

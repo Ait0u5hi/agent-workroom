@@ -12,9 +12,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
 3. The agent program starts in the sandbox. It sees the work copy and not the worktree or your home folder.
 4. Its network is one socket. A proxy on the other side passes connections to listed places and refuses the rest.
 5. The page shows what the agent says, and you answer what it asks.
-6. The work copy is read back into the worktree, and the program commits it on the task's branch. If you gave the
-   project a check command (`make test`, a linter, anything that ends with 0 when the work is fine), the program runs it
-   on that commit, in a sandbox of its own with no network and no sign-in, and shows you the result.
+6. The work copy is read back into the worktree, and the program commits it on the task's branch, leaving out build
+   output such as `__pycache__` that the project does not track. If you gave the project a check command (`make test`,
+   a linter, anything that ends with 0 when the work is fine), the program runs it on that commit, in a sandbox of its
+   own with no network and no sign-in, and shows you the result.
 7. You read the diff, ask a second agent for a review if you want one, and merge it or send it back.
 
 Each step goes into the record.

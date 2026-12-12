@@ -1,7 +1,7 @@
 //! "Before you start": what Workroom does, in plain words, read and accepted once before any agent starts.
 //!
 //! The text is built from the settings Workroom runs with (the agent program, its network list, the folders it is
-//! shown, the data folder), so what a person accepts is what is true on this machine. Accepting writes one entry to
+//! shown, the data folder, and the person's own rules), so what a person accepts is what is true on this machine. Accepting writes one entry to
 //! the record with the text's version and hash and the facts it was built from. When those facts change (a place on
 //! the network list, a tool folder) or the text's version goes up, the hash changes and the screen asks again,
 //! naming what changed. Withdrawing writes an entry too. Nothing is deleted.
@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use agent::entry::AgentEntry;
+use agent::rules::{Kind, Rules};
 use ledger::json::{Map as LMap, Value as LValue};
 use ledger::{NewEntry, Record};
 use serde_json::{json, Value};
@@ -21,7 +22,7 @@ use store::Store;
 use crate::settings::{self, Settings};
 
 /// Goes up when the text changes in what it says, not for a typo.
-pub const VERSION: u64 = 1;
+pub const VERSION: u64 = 2;
 const SUBJECT: &str = "consent";
 
 /// What the text says about this machine. Each is named, so a change can be shown by name.
@@ -34,6 +35,8 @@ pub struct Facts {
     pub extra_ro: Vec<String>,
     /// The sign-in file that is shown to the agent, when there is one.
     pub sign_in: Option<String>,
+    /// The person's rules, each `name=word`, in a fixed order.
+    pub rules: Vec<String>,
 }
 
 impl Facts {
@@ -64,25 +67,94 @@ impl Facts {
                 .as_ref()
                 .filter(|f| f.exists())
                 .map(|f| f.to_string_lossy().into_owned()),
+            rules: rules_facts(&agent.rules),
         }
     }
 
     pub fn to_json(&self) -> Value {
         json!({
             "program": self.program, "network": self.network, "data": self.data,
-            "tools": self.tools, "extra_ro": self.extra_ro, "sign_in": self.sign_in,
+            "tools": self.tools, "extra_ro": self.extra_ro, "sign_in": self.sign_in, "rules": self.rules,
         })
     }
 }
 
+fn rules_facts(r: &Rules) -> Vec<String> {
+    let mut out: Vec<String> = Kind::ALL
+        .iter()
+        .map(|k| {
+            format!(
+                "{}={}",
+                k.setting().0.trim_start_matches("rules."),
+                r.get(*k).word()
+            )
+        })
+        .collect();
+    out.push(format!(
+        "finish_unreviewed={}",
+        if r.finish_unreviewed { "allow" } else { "deny" }
+    ));
+    out
+}
+
+/// The person's rules, in words.
+fn rules_text(rules: &[String]) -> String {
+    let word = |name: &str| {
+        rules
+            .iter()
+            .find_map(|r| r.strip_prefix(&format!("{name}=")))
+            .unwrap_or("")
+    };
+    let of = |answer: &str| -> Vec<&str> {
+        Kind::ALL
+            .iter()
+            .filter(|k| word(k.setting().0.trim_start_matches("rules.")) == answer)
+            .map(|k| k.words())
+            .collect()
+    };
+    let mut parts = Vec::new();
+    for (answer, lead) in [
+        ("allow", "An agent goes ahead without asking you for:"),
+        ("ask", "It asks you first for:"),
+        ("deny", "It is refused, without asking you, for:"),
+    ] {
+        let kinds = of(answer);
+        if !kinds.is_empty() {
+            parts.push(format!("{lead} {}.", kinds.join(", ")));
+        }
+    }
+    if word("edits") == "ask" {
+        parts.push("When you make a task, you can let it change files without asking.".into());
+    }
+    parts.push(
+        "A question an agent puts to you is always yours to answer, and a second agent that reviews a change may only \
+         read."
+            .into(),
+    );
+    parts.push(if word("finish_unreviewed") == "deny" {
+        "A task is finished (merged, for a git project) only when you press it and a review approved the change as \
+         it is."
+            .into()
+    } else {
+        "A task is finished (merged, for a git project) only when you press it, with or without a review.".into()
+    });
+    parts.push(
+        "These are your rules: change them in Settings or with `workroom config set rules.…`. An agent cannot \
+         change them, since the settings file is outside its sandbox."
+            .into(),
+    );
+    parts.join(" ")
+}
+
 /// The names of the facts, as the page shows a change.
-const FACT_NAMES: [(&str, &str); 6] = [
+const FACT_NAMES: [(&str, &str); 7] = [
     ("program", "the agent program"),
     ("network", "where an agent can connect"),
     ("data", "the data folder"),
     ("tools", "the tool folders an agent is shown"),
     ("extra_ro", "other folders an agent is shown"),
     ("sign_in", "the agent's sign-in"),
+    ("rules", "your rules"),
 ];
 
 fn list(items: &[String], none: &str) -> String {
@@ -146,15 +218,12 @@ pub fn sections(f: &Facts) -> Vec<(&'static str, String)> {
         (
             "What changes on your machine",
             format!(
-                "A data folder at {}. In each project you add: a branch and a worktree for each task. Your checked-out \
-                 branch changes only when you press Merge. Nothing is pushed.",
+                "A data folder at {}. In each project you add: a branch and a worktree for each task. Your own files \
+                 change only when you finish a task. Nothing is pushed.",
                 f.data
             ),
         ),
-        (
-            "What it asks you",
-            "Before the agent uses a tool, a card asks you. You decide; the agent cannot answer for you.".to_string(),
-        ),
+        ("Your rules", rules_text(&f.rules)),
         (
             "What is not proven yet",
             format!(
@@ -413,6 +482,7 @@ mod tests {
             tools: vec![],
             extra_ro: vec![],
             sign_in: Some("/srv/me/.claude/.credentials.json".into()),
+            rules: rules_facts(&Rules::default()),
         }
     }
 
@@ -458,6 +528,7 @@ mod tests {
             extra_ro: vec![],
             tools: vec![],
             user_home: None,
+            rules: agent::rules::Rules::default(),
         };
         let before = Facts::of(&agent, &dir);
         assert_eq!(before.program, "/usr/local/bin/claude");
@@ -476,6 +547,39 @@ mod tests {
         assert_eq!(now.sign_in.as_deref(), login.to_str());
         assert_ne!(hash(&now), hash(&before));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_text_says_the_persons_rules_and_a_change_of_them_asks_again() {
+        let one_line = |f: &Facts| render(f).split_whitespace().collect::<Vec<_>>().join(" ");
+        let text = one_line(&facts());
+        assert!(
+            text.contains("It asks you first for: changing files, running commands, other tools"),
+            "{text}"
+        );
+        assert!(text.contains("with or without a review"), "{text}");
+        assert!(!text.contains("goes ahead"), "{text}");
+        let mut f = facts();
+        f.rules = rules_facts(&Rules {
+            edits: agent::rules::Answer::Allow,
+            commands: agent::rules::Answer::Deny,
+            finish_unreviewed: false,
+            ..Rules::default()
+        });
+        let text = one_line(&f);
+        assert!(
+            text.contains("An agent goes ahead without asking you for: changing files."),
+            "{text}"
+        );
+        assert!(
+            text.contains("It is refused, without asking you, for: running commands."),
+            "{text}"
+        );
+        assert!(
+            text.contains("a review approved the change as it is"),
+            "{text}"
+        );
+        assert_ne!(hash(&f), hash(&facts()));
     }
 
     #[test]

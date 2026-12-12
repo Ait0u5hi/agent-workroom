@@ -45,12 +45,15 @@ try {
   // Settings: seen and changed on the page, saved to the file, used from the next start.
   fs.mkdirSync(`${base}/tools/bin`, { recursive: true });
   await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
-  ok(await b.evaluate("document.querySelectorAll('#settings .setting').length") === 7 && /given with --port/.test(await b.text("#settings-body")), "the Settings panel lists every setting and what decided it", await b.text("#settings-body"));
+  ok(await b.evaluate("document.querySelectorAll('#settings .setting').length") === 11 && /given with --port/.test(await b.text("#settings-body")), "the Settings panel lists every setting and what decided it", await b.text("#settings-body"));
   ok(await b.evaluate("!document.querySelector('[data-key=home] input')"), "the data folder is not changed from the page");
   ok(await b.evaluate(`document.querySelector('[data-key="agent.egress"] .setting-save').disabled === true`), "an empty box beside a setting that is not in the file saves nothing");
   await b.evaluate(`(() => { const i = document.querySelector('[data-key="agent.tools"] input'); i.value = ${JSON.stringify(`${base}/tools`)}; i.dispatchEvent(new Event('input')); document.querySelector('[data-key="agent.tools"] .setting-save').click(); })()`);
   await b.until("!document.querySelector('#settings-restart').hidden", "the setting to be saved");
   ok(fs.readFileSync(`${base}/settings.toml`, "utf8").includes(`${base}/tools`) && /Before you start/.test(await b.text("#toast")), "a saved setting is in the file, and the page says it is used from the next start and asks again", await b.text("#toast"));
+  await b.evaluate(`(() => { const s = document.querySelector('[data-key="rules.commands"] select'); s.value = "deny"; s.dispatchEvent(new Event('change')); document.querySelector('[data-key="rules.commands"] .setting-save').click(); })()`);
+  await b.until("/rules.commands saved/.test(document.querySelector('#toast').textContent)", "the rule to be saved");
+  ok(/commands = "deny"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "a rule is chosen from its words and saved to the file");
   await shot("settings.png");
   await b.click("#settings-close");
 

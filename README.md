@@ -43,6 +43,16 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `agent.egress` | `WORKROOM_AGENT_EGRESS` | Where an agent may connect, `host:port,...` (default `api.anthropic.com:443`) |
 | `agent.tools` | `WORKROOM_AGENT_TOOLS` | Folders of tools an agent may use, `DIR:DIR`, shown read-only |
 | `agent.extra_ro` | `WORKROOM_AGENT_EXTRA_RO` | More read-only folders, `SRC=DST,...` |
+| `rules.edits` | `WORKROOM_RULES_EDITS` | When an agent asks to change a file: `allow`, `ask` or `deny` (default `ask`) |
+| `rules.commands` | `WORKROOM_RULES_COMMANDS` | When it asks to run a command: `allow`, `ask` or `deny` (default `ask`) |
+| `rules.other_tools` | `WORKROOM_RULES_OTHER_TOOLS` | When it asks to use another tool: `allow`, `ask` or `deny` (default `ask`) |
+| `rules.finish_unreviewed` | `WORKROOM_RULES_FINISH_UNREVIEWED` | Merging a task no review approved as it is: `allow` or `deny` (default `allow`) |
+
+The `rules.*` settings are yours: Workroom ships no rules of its own beyond the defaults above, which ask you about
+everything. A rule that refuses a kind of request wins over "always allow" given in a task. Two things are not rules
+and do not change: a question an agent puts to you is yours to answer, and a reviewing agent may only read. An agent
+cannot change your rules, since the settings file is outside its sandbox, and a change of rule shows "Before you start"
+again at the next start.
 
 `config set` checks a value as `start` would and saves nothing it would refuse. A file with a key it does not know is
 refused as a whole, so a typo never leaves a setting at its default without a word.
@@ -55,7 +65,8 @@ next start of Workroom, and one that widens what an agent can reach puts "Before
 
 1. **Add a project:** the absolute path of a git repository on this machine, with at least one commit.
 2. **Make a task and start the agent.** It gets a branch and a worktree of its own, and works on a copy in a sandbox.
-3. **Answer it.** When the agent wants to use a tool or asks something, a card appears under its output.
+3. **Answer it.** When the agent wants to use a tool or asks something, a card appears under its output. Your rules
+   (below) can let a kind of request through or refuse it without asking you.
 4. **Read the diff** in the Changes tab. You can send a follow-up, or have a second agent review the change. The second
    agent may only read. If you gave the project a check command, such as `make test`, the task also shows whether it
    passed on that commit: the program runs it after each turn, in a sandbox with no network, and tells the reviewer.
