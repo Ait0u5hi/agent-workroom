@@ -2,7 +2,7 @@
 //! The lock is `flock` on a file beside the record, `<record>.lock`.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -54,6 +54,44 @@ pub fn now_ts() -> u64 {
         .unwrap_or(0)
 }
 
+/// The last line of a file without its newline, and whether the file's last byte is not a newline. Only the end of
+/// the file is read, a block at a time from the back, so an append costs the same however long the record is.
+/// `None` for an empty file. The same line as splitting the whole file on `\n` and dropping one empty last piece.
+pub fn last_line(path: &Path) -> std::io::Result<(Option<Vec<u8>>, bool)> {
+    let mut f = File::open(path)?;
+    let len = f.metadata()?.len();
+    if len == 0 {
+        return Ok((None, false));
+    }
+    let mut last_byte = [0u8; 1];
+    f.seek(SeekFrom::Start(len - 1))?;
+    f.read_exact(&mut last_byte)?;
+    let unterminated = last_byte[0] != b'\n';
+    // The line ends before the final newline, if there is one.
+    let end = if unterminated { len } else { len - 1 };
+    let mut tail: Vec<u8> = Vec::new();
+    let mut start = end;
+    let mut block = 64 * 1024u64;
+    loop {
+        if let Some(at) = tail.iter().rposition(|b| *b == b'\n') {
+            tail.drain(..=at);
+            break;
+        }
+        if start == 0 {
+            break;
+        }
+        let from = start.saturating_sub(block);
+        let mut chunk = vec![0u8; (start - from) as usize];
+        f.seek(SeekFrom::Start(from))?;
+        f.read_exact(&mut chunk)?;
+        chunk.extend_from_slice(&tail);
+        tail = chunk;
+        start = from;
+        block = block.saturating_mul(2);
+    }
+    Ok((Some(tail), unterminated))
+}
+
 impl Record {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Record { path: path.into() }
@@ -75,20 +113,15 @@ impl Record {
     /// overwritten in the anchor copy. The hash is the file's last line's, else the anchor copy's, else `genesis`.
     /// Appending never repairs or hides a damaged file; `verify` reports it.
     fn head(&self, anchors: &dyn AnchorCopy) -> Result<(u64, String, bool), String> {
-        let bytes = match fs::read(&self.path) {
-            Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        let (last, unterminated) = match last_line(&self.path) {
+            Ok(found) => found,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (None, false),
             Err(e) => return Err(format!("cannot read {}: {e}", self.path.display())),
         };
-        let unterminated = !bytes.is_empty() && bytes.last() != Some(&b'\n');
-        let text = String::from_utf8_lossy(&bytes);
-        let mut lines: Vec<&str> = text.split('\n').collect();
-        if lines.last() == Some(&"") {
-            lines.pop();
-        }
         let mut from_file = None;
-        if let Some(last) = lines.last() {
-            if let Ok(Value::Object(m)) = json::parse(last) {
+        if let Some(last) = last {
+            let last = String::from_utf8_lossy(&last);
+            if let Ok(Value::Object(m)) = json::parse(&last) {
                 if let (Some(Value::Int(seq)), Some(Value::Str(hash))) =
                     (m.get("seq"), m.get("hash"))
                 {
@@ -181,5 +214,61 @@ impl Record {
             .put(seq, &hash)
             .map_err(|e| format!("append failed: anchor copy: {e}"))?;
         Ok(m)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The last line as the whole-file reading had it: split on `\n`, drop one empty last piece.
+    fn by_whole_file(bytes: &[u8]) -> (Option<Vec<u8>>, bool) {
+        let unterminated = !bytes.is_empty() && bytes.last() != Some(&b'\n');
+        let mut lines: Vec<&[u8]> = bytes.split(|b| *b == b'\n').collect();
+        if lines.last() == Some(&&b""[..]) {
+            lines.pop();
+        }
+        (lines.last().map(|l| l.to_vec()), unterminated)
+    }
+
+    #[test]
+    fn the_last_line_read_from_the_end_is_the_one_the_whole_file_gives() {
+        let dir = std::env::temp_dir().join(format!("ledger-last-line-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("r.ndjson");
+        let long = "x".repeat(200_000);
+        let cases: Vec<Vec<u8>> = vec![
+            b"".to_vec(),
+            b"\n".to_vec(),
+            b"\n\n".to_vec(),
+            b"one".to_vec(),
+            b"one\n".to_vec(),
+            b"one\ntwo".to_vec(),
+            b"one\ntwo\n".to_vec(),
+            b"one\ntwo\n\n".to_vec(),
+            format!("one\n{long}\n").into_bytes(),
+            format!("{long}\n{long}").into_bytes(),
+            format!("{long}\nshort\n").into_bytes(),
+            "a\n\u{e9}\u{e9}\n".as_bytes().to_vec(),
+        ];
+        for bytes in cases {
+            fs::write(&path, &bytes).unwrap();
+            assert_eq!(
+                last_line(&path).unwrap(),
+                by_whole_file(&bytes),
+                "{:?}",
+                String::from_utf8_lossy(&bytes[..bytes.len().min(40)])
+            );
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_record_that_is_not_there_has_no_last_line() {
+        let gone = std::env::temp_dir().join("ledger-last-line-no-such-file");
+        assert_eq!(
+            last_line(&gone).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
     }
 }
