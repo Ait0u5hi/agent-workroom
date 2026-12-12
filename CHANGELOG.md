@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A project's own settings: its network list, tool folders, other read-only folders and rules, in place of the ones
+  every project has. They live in the same settings file under `[projects."/path/to/project"]`, are changed with
+  `workroom config project DIR set KEY VALUE` or beside the project in the page's Tasks view, are written to the record,
+  and are used from the next start. A project's check command runs with its tool folders. "Before you start" names each
+  project that has settings of its own; with none, its text is as before and nobody is asked again.
 - Review & finish: a task's change on one screen, as the person reads it before finishing: the files with their line
   counts, one file's diff (or all) with old and new line numbers, the second agent's review with a box to send it
   back, how it was tested (the project's check, and whether it ran on the commit that was read), the task's last
