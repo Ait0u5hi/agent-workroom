@@ -182,6 +182,9 @@ def flow(h, home, repo):
     # 3. a permission request, answered; a question, answered
     p = v["permissions"][0]
     check(p["tool"] == "Write" and p["input"]["file_path"].endswith("hello.txt"), "the agent's request to write is shown with its input")
+    waiting = h.ok("GET", "/api/state")["waiting"]
+    check([(w["permission_id"], w["task_id"], w["tool"]) for w in waiting] == [(p["id"], t1, "Write")] and waiting[0]["what"].endswith("hello.txt")
+          and waiting[0]["title"] and waiting[0]["asked_ts"] > 0, "the state lists what waits on the person, across tasks, with what it is about", str(waiting))
     work = home / "sessions" / f"s{v['sessions'][0]['id']}" / "work"
     check(work.is_dir() and (work / "README.md").exists() and not (work / "hello.txt").exists() and not (wt / "hello.txt").exists(),
           "nothing is written before the answer")

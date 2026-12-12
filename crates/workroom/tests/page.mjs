@@ -77,10 +77,22 @@ try {
   await b.type("#task-title", "Two"); await b.type("#task-prompt", "write a.txt <b>hello</b>\nask Which word?|alpha|beta\nsay <img src=x onerror=alert(1)>\nreviewer: verdict APPROVE"); await b.click("#task-create");
   await b.until("/T2/.test(document.querySelector('#t-title').textContent)", "the second task to open");
   ok(/asks before edits and commands/.test(await b.text("#t-meta")), "a task's header says that it asks", await b.text("#t-meta"));
-  await b.click("#act-start"); await b.click(".perm-always", 30000);
+  // What waits on the person: counted in the tab's title, and a notification when the page is not in view.
+  await b.evaluate(`(() => { window.__notes = []; window.Notification = class { static permission = "default"; static requestPermission() { Notification.permission = "granted"; return Promise.resolve("granted"); } constructor(t, o) { window.__notes.push([t, o?.body ?? ""]); } }; })()`);
+  await b.click("#notify-toggle"); await b.until("document.querySelector('#notify-toggle').textContent === 'notifications on'", "notifications to be on");
+  await b.evaluate("Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })");
+  await b.click("#act-start"); await b.wait(".perm-always", 30000);
+  await b.until("document.title.startsWith('(1) ')", "the title to count the request");
+  await b.until("window.__notes.length > 0", "the notification");
+  const notes = await b.evaluate("window.__notes");
+  ok(/^T2 asks to use Write$/.test(notes[0][0]) && /a\.txt/.test(notes[0][1]), "a request that waits is counted in the tab's title, and is a notification while the page is not in view", JSON.stringify(notes));
+  await b.evaluate("delete document.hidden");
+  await b.click(".perm-always");
   await b.wait(".q-own", 20000); await b.type(".q-own", "gamma"); await shot("question.png"); await b.click(".q-send"); await ready();
   await b.until("/the answer was: gamma/.test(document.querySelector('#stream').textContent)", "the answer to reach the agent");
   ok(true, "a question can be answered in the person's own words");
+  await b.until("document.title === 'Agent Workroom'", "the title to have nothing waiting");
+  ok(true, "with nothing waiting the title is plain again");
   await b.until("/allowed without asking: Write/.test(document.querySelector('#t-meta').textContent)", "the header to follow");
   ok(/<img src=x/.test(await b.text("#stream")) && await b.evaluate("document.querySelectorAll('#stream img, #stream b').length") === 0, "what an agent writes is shown as text, not as markup");
 

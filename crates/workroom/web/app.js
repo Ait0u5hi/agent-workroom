@@ -143,7 +143,62 @@ async function loadState() {
       t.review && t.state !== "merged" && !t.review_current ? h("span", { class: "pill warn" }, "review: out of date") : null,
       t.review === "approve" && t.state !== "merged" && t.review_current ? h("span", { class: "pill ok" }, "review: approve") : null,
       t.review === "request_changes" && t.review_current ? h("span", { class: "pill bad" }, "review: changes asked") : null))) : [h("div", { class: "dim small" }, "No task yet.")]));
+  noticeWaiting(st);
 }
+// ------------------------------------------------------------------ what waits on the person
+
+// The tab's title counts the requests and questions that wait on the person, so a page in another tab still says so.
+// With notifications on, each new one, and each task that becomes ready for the person, is a browser notification
+// too, unless that task is open in a page they are looking at. What was there when the page loaded is not announced.
+const TITLE = document.title;
+const NOTIFY_KEY = "workroom.notify";
+const READY_STATES = new Set(["idle", "reviewed"]);
+const seen = { asks: null, states: null };
+function notifyOn() { return typeof Notification !== "undefined" && Notification.permission === "granted" && localStorage.getItem(NOTIFY_KEY) === "on"; }
+function notify(text, body, taskId, tag) {
+  if (!notifyOn() || (!document.hidden && S.open === taskId)) return;
+  try {
+    const n = new Notification(text, { body, tag });
+    n.onclick = () => { window.focus(); openTask(taskId).catch(() => {}); n.close?.(); };
+  } catch { /* the browser said no */ }
+}
+function noticeWaiting(st) {
+  const waiting = st.waiting ?? [];
+  document.title = waiting.length ? `(${waiting.length}) ${TITLE}` : TITLE;
+  const asks = new Set(waiting.map((w) => w.permission_id));
+  const states = new Map((st.tasks ?? []).map((t) => [t.id, t.state]));
+  if (seen.asks) {
+    for (const w of waiting) {
+      if (seen.asks.has(w.permission_id)) continue;
+      const what = w.tool === "AskUserQuestion" ? "asks you a question" : `asks to use ${w.tool}`;
+      notify(`T${w.task_id} ${what}`, `${w.title}: ${w.what}`, w.task_id, `ask-${w.permission_id}`);
+    }
+    for (const [id, state] of states) {
+      const was = seen.states.get(id);
+      if (was && was !== state && READY_STATES.has(state) && !waiting.some((w) => w.task_id === id)) {
+        const t = st.tasks.find((x) => x.id === id);
+        notify(`T${id} is ready for you`, t?.title ?? "", id, `ready-${id}`);
+      }
+    }
+  }
+  seen.asks = asks; seen.states = states;
+  renderNotifyToggle();
+}
+function renderNotifyToggle() {
+  const b = $("#notify-toggle");
+  if (typeof Notification === "undefined") { b.hidden = true; return; }
+  const blocked = Notification.permission === "denied";
+  b.textContent = blocked ? "notifications blocked" : notifyOn() ? "notifications on" : "notify me";
+  b.className = `pill ${notifyOn() ? "on" : ""}`;
+  b.title = blocked ? "This browser blocks notifications from this page; allow them in its site settings" : notifyOn() ? "Click to stop the notifications" : "A browser notification when an agent waits on you and this page is not in view";
+}
+async function toggleNotify() {
+  if (notifyOn()) { localStorage.setItem(NOTIFY_KEY, "off"); return renderNotifyToggle(); }
+  const answer = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+  if (answer === "granted") localStorage.setItem(NOTIFY_KEY, "on");
+  renderNotifyToggle();
+}
+
 // The task form's choice on file edits, as the person's rules leave it: theirs to make only when the rule is "ask".
 function editsChoice(rule) {
   const sel = $("#task-mode");
@@ -153,6 +208,7 @@ function editsChoice(rule) {
   sel.replaceChildren(...opts.map(([value, text]) => h("option", { value }, text)));
   sel.disabled = rule !== "ask";
 }
+
 let stateTimer;
 function reloadSoon() { clearTimeout(stateTimer); stateTimer = setTimeout(() => loadState().catch(() => {}), 120); }
 
@@ -496,6 +552,7 @@ $("#settings-open").addEventListener("click", openSettings);
 $("#settings-close").addEventListener("click", () => ($("#settings").hidden = true));
 $("#consent-later").addEventListener("click", () => ($("#consent").hidden = true));
 $("#consent-open").addEventListener("click", () => loadConsent().then(showConsent).catch((e) => toast(e.message, true)));
+$("#notify-toggle").addEventListener("click", () => toggleNotify().catch((e) => toast(e.message, true)));
 $("#record-pill").addEventListener("click", async () => { await checkRecord(true); if (S.open) showTab("record"); else toast(`${$("#record-pill").textContent}. Open a task to see its entries in the Record tab.`); });
 
 // A consent that cannot be read stops no one from seeing their tasks: an agent's start asks for it again anyway.
