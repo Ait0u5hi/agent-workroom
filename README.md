@@ -130,6 +130,7 @@ added by hand.
 - [docs/architecture.md](docs/architecture.md): how the parts fit, and what they do and do not protect against
 - [docs/decisions.md](docs/decisions.md): why it is built this way
 - [docs/roadmap.md](docs/roadmap.md): what is next, and what the first version leaves out
+- [docs/first-real-project.md](docs/first-real-project.md): the first milestone on real work, and the steps to it
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to set up a clone and propose a change
 - [docs/publishing.md](docs/publishing.md): how a change becomes public, and how a release is made
 - [AGENTS.md](AGENTS.md): instructions for coding agents that work on this repository
