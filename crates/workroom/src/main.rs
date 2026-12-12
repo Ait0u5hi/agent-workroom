@@ -5,6 +5,7 @@ mod consent;
 mod db;
 mod doctor;
 mod engine;
+mod first_project;
 mod record;
 mod settings;
 mod setup;

@@ -13,6 +13,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - A settings file, `~/.config/workroom/config.toml`, behind the environment variables: `workroom config`.
 - A Settings panel on the page: every setting with what decided it, changed and saved to the same file, checked as
   `workroom config set` checks it, and written to the record. A change is used from the next start.
+- A first-project check on the page: before a folder is added as a project, Workroom shows what a task's copy will
+  hold and what will go wrong in it (uncommitted changes, build output that would be committed, size, missing tools,
+  unreachable package registries, `CLAUDE.md`). `POST /api/projects/check`.
 - `workroom setup`: the checks, the settings and "Before you start", in a terminal.
 - The publishing checks: git hooks, CI, and the written path from a change to a release.
 - The tamper-evident record, and `workroom record` to check one.

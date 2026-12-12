@@ -142,11 +142,36 @@ async function loadState() {
 let stateTimer;
 function reloadSoon() { clearTimeout(stateTimer); stateTimer = setTimeout(() => loadState().catch(() => {}), 120); }
 
-async function addProject() {
+// Adding a project is two steps: the folder is checked first and the checks are shown (what a task's copy will hold,
+// and what will go wrong in it), then the person adds it. A check that fails keeps the Add button off.
+const LEVEL_WORDS = { ok: ["ok", "ok"], warn: ["look at this", "warn"], fail: ["cannot be added", "bad"] };
+async function checkProject() {
   const path = $("#project-path").value.trim();
   if (!path) return toast("Give the folder of a git repository.", true);
+  try { S.checked = await api("POST", "/api/projects/check", { path }); }
+  catch (e) { return toast(e.message, true); }
+  renderProjectCheck();
+  $("#project-check").hidden = false;
+  $("#pc-add").disabled ? $("#pc-back").focus() : $("#pc-add").focus();
+}
+function renderProjectCheck() {
+  const v = S.checked;
+  $("#pc-title").textContent = v.already ? `${v.name} is already a project` : `Add ${v.name} as a project?`;
+  $("#pc-path").textContent = v.path;
+  $("#pc-body").replaceChildren(h("table", { class: "pc-checks" }, h("tbody", {}, ...v.checks.map((c) => {
+    const [word, cls] = LEVEL_WORDS[c.level] ?? [c.level, ""];
+    return h("tr", { "data-check": c.name },
+      h("th", { scope: "row" }, c.name),
+      h("td", {}, c.said, c.fix.length ? h("pre", { class: "pc-fix" }, c.fix.join("\n")) : null),
+      h("td", { class: "pc-level" }, h("span", { class: `pill ${cls}` }, word)));
+  }))));
+  $("#pc-add").disabled = !v.ok || v.already;
+}
+async function addProject() {
+  const path = S.checked?.path;
+  if (!path) return;
   const p = await act(() => api("POST", "/api/projects", { path }), "Project added.");
-  if (p) $("#project-path").value = "";
+  if (p) { $("#project-path").value = ""; $("#project-check").hidden = true; S.checked = null; }
 }
 async function createTask() {
   const body = { project_id: Number($("#task-project").value), title: $("#task-title").value, prompt: $("#task-prompt").value, model: $("#task-model").value, mode: $("#task-mode").value };
@@ -413,8 +438,11 @@ async function checkRecord() {
 }
 
 const taskAct = (path, body, ok) => act(() => api("POST", `/api/tasks/${S.open}/${path}`, body ?? {}), ok);
-$("#project-add").addEventListener("click", addProject);
-$("#project-path").addEventListener("keydown", (e) => { if (e.key === "Enter") addProject(); });
+$("#project-add").addEventListener("click", checkProject);
+$("#project-path").addEventListener("keydown", (e) => { if (e.key === "Enter") checkProject(); });
+$("#pc-add").addEventListener("click", addProject);
+$("#pc-again").addEventListener("click", () => { $("#project-path").value = S.checked?.path ?? $("#project-path").value; checkProject(); });
+$("#pc-back").addEventListener("click", () => ($("#project-check").hidden = true));
 // Letting an agent edit without asking is chosen for one task. The form never carries it over to the next one.
 $("#task-new").addEventListener("click", () => { if ($("#task-form").hidden) $("#task-mode").value = "ask"; $("#task-form").hidden = false; $("#task-title").focus(); });
 $("#task-cancel").addEventListener("click", () => ($("#task-form").hidden = true));

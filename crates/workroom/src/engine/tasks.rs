@@ -2,14 +2,46 @@
 
 use super::*;
 
+/// The folder a person named for a project, by its real path.
+fn project_folder(body: &Value) -> R<PathBuf> {
+    let path = body["path"].as_str().unwrap_or("").trim();
+    if !path.starts_with('/') {
+        return Err(no(400, "give the project's folder as an absolute path"));
+    }
+    let real = std::fs::canonicalize(path)
+        .map_err(|_| no(400, format!("{path} is not a folder on this machine")))?;
+    if !real.is_dir() {
+        return Err(no(400, format!("{path} is not a folder")));
+    }
+    Ok(real)
+}
+
 impl Engine {
+    /// What a folder would be like as a project, before it is one: the first-project checks. Reads, changes nothing.
+    pub fn check_project(&self, body: &Value) -> R<Value> {
+        let real = project_folder(body)?;
+        let agent = &self.cfg.agent;
+        let reach = crate::first_project::Reach {
+            tools: &agent.tools,
+            egress: &agent.egress,
+            host_path: std::env::var_os("PATH"),
+        };
+        let checks = crate::first_project::checks(&real, &reach);
+        let shown = real.to_string_lossy().into_owned();
+        let already =
+            self.db(|c| db::one(c, "SELECT id FROM projects WHERE path = ?1", params![shown]))?;
+        let mut out = crate::doctor::as_json(&checks);
+        out["path"] = json!(shown);
+        out["name"] = json!(real
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "project".into()));
+        out["already"] = json!(already.is_some());
+        Ok(out)
+    }
+
     pub fn add_project(&self, body: &Value) -> R<Value> {
-        let path = body["path"].as_str().unwrap_or("").trim();
-        if !path.starts_with('/') {
-            return Err(no(400, "give the project's folder as an absolute path"));
-        }
-        let real = std::fs::canonicalize(path)
-            .map_err(|_| no(400, format!("{path} is not a folder on this machine")))?;
+        let real = project_folder(body)?;
         let repo = worktree::inspect(&real).map_err(|e| no(400, e))?;
         let name = match body["name"]
             .as_str()
