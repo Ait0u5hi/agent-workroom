@@ -1,0 +1,116 @@
+# The release: a tag vX.Y.Z on main is built here, on GitHub's own machines, for Linux on x86-64 and ARM64, tested,
+# summed, attested and put in a *draft* release. A maintainer installs from the draft on a clean machine, following
+# only the README, and then publishes it (docs/publishing.md). A pull request that changes this file or the Makefile
+# runs the build half, so the workflow is tried before a tag needs it.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  pull_request:
+    paths: [".github/workflows/release.yml", "Makefile"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        # Ubuntu 22.04 on purpose: a program built against its older C library also runs on newer ones.
+        runner: [ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: The tag names the version in Cargo.toml and a commit on main
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="$(make -s -f Makefile --eval 'show: ; @echo $(VERSION)' show)"
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::the tag $TAG does not match the version $version in Cargo.toml"; exit 1
+          fi
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::$TAG is not a commit on main"; exit 1; }
+          grep -q "^## $version\b" CHANGELOG.md \
+            || { echo "::error::CHANGELOG.md has no section '## $version'"; exit 1; }
+      - name: Install the sandbox
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap socat
+          # Newer Ubuntu keeps unprivileged programs from making user namespaces, and bubblewrap needs one.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Test on the machine that builds the release
+        env:
+          CI: "true"
+        run: make rust test-fence test-flow licences
+      - name: Build the archive
+        id: dist
+        run: echo "path=$(make -s dist | tail -n 1)" >> "$GITHUB_OUTPUT"
+      - name: The archive runs on its own
+        env:
+          ARCHIVE: ${{ steps.dist.outputs.path }}
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d)"
+          tar -xzf "$ARCHIVE" -C "$dir"
+          top="$(find "$dir" -mindepth 1 -maxdepth 1 -type d)"
+          "$top/workroom" --version
+          "$top/workroom-fence" describe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: archive-${{ matrix.runner }}
+          path: ${{ steps.dist.outputs.path }}
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          path: dist
+          pattern: archive-*
+          merge-multiple: true
+      - name: Sums and notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -- *.tar.gz > SHA256SUMS && cat SHA256SUMS)
+          # The release notes are the changelog's section for this version.
+          awk -v v="## ${TAG#v}" '$0 ~ "^## " { on = ($1 " " $2 == v) ; next } on' CHANGELOG.md > notes.md
+          test -s notes.md
+      - name: A signed statement of how the archives were built
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: "dist/*.tar.gz"
+      - name: Make the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$TAG" --notes-file notes.md dist/*.tar.gz dist/SHA256SUMS

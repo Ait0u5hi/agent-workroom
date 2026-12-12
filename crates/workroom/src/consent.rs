@@ -310,16 +310,15 @@ pub fn last_word(record_file: &Path) -> Result<Option<Last>, String> {
 /// Where this person stands: accepted the text as it is now, or not, and if they had accepted an earlier one, what
 /// changed since.
 pub fn status(record_file: &Path, f: &Facts) -> Result<Value, String> {
-    let last = last_word(record_file)?;
+    Ok(status_of(last_word(record_file)?.as_ref(), f))
+}
+
+/// `status`, from the last word already read.
+pub fn status_of(last: Option<&Last>, f: &Facts) -> Value {
     let now = hash(f);
-    let accepted = last
-        .as_ref()
-        .is_some_and(|l| l.action == "consent.accept" && l.hash == now);
+    let accepted = last.is_some_and(|l| l.action == "consent.accept" && l.hash == now);
     let mut changed = Vec::new();
-    if let Some(l) = last
-        .as_ref()
-        .filter(|l| l.action == "consent.accept" && !accepted)
-    {
+    if let Some(l) = last.filter(|l| l.action == "consent.accept" && !accepted) {
         if l.version != VERSION {
             changed.push("the text itself".to_string());
         }
@@ -333,20 +332,25 @@ pub fn status(record_file: &Path, f: &Facts) -> Result<Value, String> {
             changed.push("the text itself".to_string());
         }
     }
-    Ok(json!({
+    json!({
         "accepted": accepted,
         "version": VERSION,
         "hash": now,
         "intro": "Agent Workroom runs a coding agent for you, in a sandbox, on copies of your projects. Please read this once.",
         "sections": sections(f).into_iter().map(|(t, b)| json!({"title": t, "text": b})).collect::<Vec<_>>(),
         "changed": changed,
-        "withdrawn": last.as_ref().is_some_and(|l| l.action == "consent.withdraw"),
-        "accepted_at": last.as_ref().filter(|_| accepted).map(|l| l.ts),
-    }))
+        "withdrawn": last.is_some_and(|l| l.action == "consent.withdraw"),
+        "accepted_at": last.filter(|_| accepted).map(|l| l.ts),
+    })
 }
 
 pub fn is_accepted(record_file: &Path, f: &Facts) -> Result<bool, String> {
-    Ok(last_word(record_file)?.is_some_and(|l| l.action == "consent.accept" && l.hash == hash(f)))
+    Ok(accepts(last_word(record_file)?.as_ref(), f))
+}
+
+/// Does this last word accept the text as it reads with these facts?
+pub fn accepts(last: Option<&Last>, f: &Facts) -> bool {
+    last.is_some_and(|l| l.action == "consent.accept" && l.hash == hash(f))
 }
 
 /// The detail of an acceptance entry.
