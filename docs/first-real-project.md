@@ -83,7 +83,7 @@ rules.commands = "ask"
 rules.finish_unreviewed = "deny"
 ```
 
-The check command is set beside the project on the page, for example:
+The check command is set beside the project in the page's Tasks view, for example:
 
 ```
 selene src && stylua --check src
