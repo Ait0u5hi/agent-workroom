@@ -1,21 +1,26 @@
-//! The HTTP API and the page. It listens on 127.0.0.1 only, answers only requests addressed to this machine,
-//! takes changes only as JSON from its own page, and holds no logic of its own (`engine.rs` has it).
+//! The HTTP API and the page. It listens on 127.0.0.1 unless told another address, takes changes only as JSON from
+//! its own page, and holds no logic of its own (`engine.rs` has it).
 //!
-//!   workroom start [--home DIR] [--port N]
+//! A request straight from the user who started it, on this machine and addressed to this machine, is let in as
+//! it always was. Any other request (another machine, another account here, a proxy, another host name) needs the
+//! page password: without one it is refused, and with one it gets the sign-in page until its browser signs in.
+//!
+//!   workroom start [--home DIR] [--host ADDRESS] [--port N]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::RecvTimeoutError;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use crate::doctor;
-use crate::engine::{no, Config, Engine, Refusal, R};
+use crate::engine::{no, now, Config, Engine, Refusal, R};
+use crate::password;
 use crate::settings::{self, Settings};
 use agent::entry;
 
@@ -26,6 +31,9 @@ const MAX_BODY: usize = 2 * 1024 * 1024;
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const APP_JS: &str = include_str!("../web/app.js");
 const STYLE_CSS: &str = include_str!("../web/style.css");
+const SIGNIN_HTML: &str = include_str!("../web/signin.html");
+const SIGNIN_JS: &str = include_str!("../web/signin.js");
+const SIGNIN_CSS: &str = include_str!("../web/signin.css");
 
 struct Request {
     method: String,
@@ -130,12 +138,14 @@ fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
         400 => "Bad Request",
+        401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
         409 => "Conflict",
         413 => "Payload Too Large",
         415 => "Unsupported Media Type",
+        429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
         _ => "Internal Server Error",
     }
@@ -146,10 +156,15 @@ const PAGE_RULES: &str = "default-src 'none'; script-src 'self'; style-src 'self
                           base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 fn respond(stream: &mut TcpStream, status: u16, content_type: &str, body: &[u8]) {
+    respond_with(stream, status, content_type, body, "")
+}
+
+/// A response with more header lines, each ending in CRLF.
+fn respond_with(stream: &mut TcpStream, status: u16, content_type: &str, body: &[u8], more: &str) {
     let head = format!(
         "HTTP/1.1 {status} {}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\
          X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: {PAGE_RULES}\r\n\
-         Connection: close\r\n\r\n",
+         {more}Connection: close\r\n\r\n",
         reason(status),
         body.len()
     );
@@ -167,14 +182,64 @@ fn respond_json(stream: &mut TcpStream, status: u16, body: &Value) {
     );
 }
 
-/// Is this request addressed to this machine, and, if it changes something, does it come from Workroom's own page?
-/// A page on another site can then neither read from this server nor post to it.
-fn admit(req: &Request, port: u16) -> Result<(), (u16, &'static str)> {
-    let names = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
+/// Is this request addressed to this machine's own loopback name, at this port?
+fn addressed_here(req: &Request, port: u16) -> bool {
     let host = req.headers.get("host").map(String::as_str).unwrap_or("");
-    if !names.iter().any(|n| n == host) {
-        return Err((403, "Workroom answers only requests addressed to 127.0.0.1"));
+    [format!("127.0.0.1:{port}"), format!("localhost:{port}")]
+        .iter()
+        .any(|n| n == host)
+}
+
+/// Did a proxy pass this request on? A proxy on this machine may run as this user, and it must not lend its
+/// connection to whoever it serves.
+fn forwarded(req: &Request) -> bool {
+    [
+        "forwarded",
+        "x-forwarded-for",
+        "x-forwarded-host",
+        "x-real-ip",
+    ]
+    .iter()
+    .any(|h| req.headers.contains_key(*h))
+}
+
+/// Who is at the other end of a connection, as far as the kernel says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Peer {
+    /// A program of the user who started Workroom, on this machine.
+    Me,
+    /// Something on this machine that is not shown to be this user: another account, or a connection whose owner
+    /// cannot be found.
+    Here,
+    /// Another machine.
+    Away,
+}
+
+/// Is this request straight from this user's own browser on this machine? Then it needs no sign-in, as before there
+/// was a password. A request through a proxy or addressed to another name is not, even from this user.
+fn own(peer: Peer, req: &Request, port: u16) -> bool {
+    peer == Peer::Me && addressed_here(req, port) && !forwarded(req)
+}
+
+/// Why a request that is not this user's own is refused when there is no page password.
+fn without_password(peer: Peer, req: &Request, port: u16) -> &'static str {
+    match peer {
+        Peer::Me if !addressed_here(req, port) => {
+            "Workroom answers only requests addressed to 127.0.0.1"
+        }
+        Peer::Me => {
+            "a request passed on by a proxy needs a page password: run `workroom password set` on the machine"
+        }
+        Peer::Here => "this Workroom belongs to another user of this machine",
+        Peer::Away => {
+            "this Workroom has no page password, so it answers only its own user on its own machine"
+        }
     }
+}
+
+/// If it changes something, does the request come from Workroom's own page? A page on another site can then not
+/// post to it. Its origin must be the very host it is addressed to.
+fn admit(req: &Request) -> Result<(), (u16, &'static str)> {
     if req.method == "GET" {
         return Ok(());
     }
@@ -189,7 +254,10 @@ fn admit(req: &Request, port: u16) -> Result<(), (u16, &'static str)> {
         return Err((415, "send JSON (content-type: application/json)"));
     }
     if let Some(origin) = req.headers.get("origin") {
-        if !names.iter().any(|n| *origin == format!("http://{n}")) {
+        let host = req.headers.get("host").map(String::as_str).unwrap_or("");
+        if host.is_empty()
+            || (*origin != format!("http://{host}") && *origin != format!("https://{host}"))
+        {
             return Err((403, "changes are taken only from Workroom's own page"));
         }
     }
@@ -351,8 +419,129 @@ fn asset(path: &str) -> Option<(&'static str, &'static str)> {
         "/" | "/index.html" => Some(("text/html; charset=utf-8", INDEX_HTML)),
         "/app.js" => Some(("text/javascript; charset=utf-8", APP_JS)),
         "/style.css" => Some(("text/css; charset=utf-8", STYLE_CSS)),
+        "/signin.js" => Some(("text/javascript; charset=utf-8", SIGNIN_JS)),
+        "/signin.css" => Some(("text/css; charset=utf-8", SIGNIN_CSS)),
         _ => None,
     }
+}
+
+/// The name of the cookie that carries a signed-in browser's session.
+const COOKIE: &str = "workroom_session";
+/// How long a sign-in lasts. Every session also ends when the program stops or the password changes.
+const SESSION_SECS: i64 = 7 * 24 * 3600;
+/// Wrong passwords taken before the page stops checking for a while: in a minute, and in an hour.
+const TRIES_PER_MINUTE: usize = 5;
+const TRIES_PER_HOUR: usize = 30;
+
+struct Session {
+    expires: i64,
+    /// The fingerprint of the password it was made under.
+    under: [u8; 32],
+}
+
+/// The page password's side of the server: who has signed in, and the recent wrong guesses.
+pub(crate) struct Gate {
+    /// The settings file, beside which the password is kept. It is read at each sign-in and each signed-in request,
+    /// so `workroom password set` or `clear` takes effect at once.
+    settings_file: Option<PathBuf>,
+    sessions: Mutex<HashMap<[u8; 32], Session>>,
+    wrong: Mutex<VecDeque<i64>>,
+}
+
+fn session_key(token: &str) -> [u8; 32] {
+    password::fingerprint(token)
+}
+
+fn cookie_of(req: &Request) -> Option<&str> {
+    req.headers.get("cookie")?.split(';').find_map(|pair| {
+        let (name, value) = pair.trim().split_once('=')?;
+        (name == COOKIE).then_some(value)
+    })
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+impl Gate {
+    pub(crate) fn new(settings_file: Option<PathBuf>) -> Gate {
+        Gate {
+            settings_file,
+            sessions: Mutex::new(HashMap::new()),
+            wrong: Mutex::new(VecDeque::new()),
+        }
+    }
+
+    fn password(&self) -> Option<String> {
+        password::stored(self.settings_file.as_deref())
+    }
+
+    /// Has this request's browser signed in under the password that is set now?
+    fn signed_in(&self, req: &Request, hash: &str, at: i64) -> bool {
+        let Some(token) = cookie_of(req) else {
+            return false;
+        };
+        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions
+            .get(&session_key(token))
+            .is_some_and(|s| s.expires > at && s.under == password::fingerprint(hash))
+    }
+
+    /// Check a password. Right: a new session's token. Too many wrong ones lately: refused without a check.
+    fn sign_in(&self, given: &str, hash: &str, at: i64) -> Result<String, (u16, &'static str)> {
+        {
+            let mut wrong = self.wrong.lock().unwrap_or_else(|e| e.into_inner());
+            while wrong.front().is_some_and(|t| *t <= at - 3600) {
+                wrong.pop_front();
+            }
+            let last_minute = wrong.iter().filter(|t| **t > at - 60).count();
+            if last_minute >= TRIES_PER_MINUTE || wrong.len() >= TRIES_PER_HOUR {
+                return Err((429, "too many wrong passwords: wait a minute and try again"));
+            }
+        }
+        if !password::verify(given, hash) {
+            self.wrong
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push_back(at);
+            return Err((401, "that is not the page password"));
+        }
+        let token =
+            hex(&password::random::<32>().map_err(|_| (500, "no random bytes for a session"))?);
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions.retain(|_, s| s.expires > at);
+        sessions.insert(
+            session_key(&token),
+            Session {
+                expires: at + SESSION_SECS,
+                under: password::fingerprint(hash),
+            },
+        );
+        Ok(token)
+    }
+
+    fn sign_out(&self, req: &Request) {
+        if let Some(token) = cookie_of(req) {
+            self.sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&session_key(token));
+        }
+    }
+}
+
+/// The cookie line for a new session, or for ending one (`token` empty). Marked Secure when a proxy in front says the
+/// browser reached it over HTTPS.
+fn session_cookie(req: &Request, token: &str) -> String {
+    let secure = req
+        .headers
+        .get("x-forwarded-proto")
+        .is_some_and(|p| p.eq_ignore_ascii_case("https"));
+    let age = if token.is_empty() { 0 } else { SESSION_SECS };
+    format!(
+        "Set-Cookie: {COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}{}\r\n",
+        if secure { "; Secure" } else { "" }
+    )
 }
 
 /// The user id that owns the other end of a connection made on this machine, read from the kernel's table of TCP
@@ -372,29 +561,40 @@ fn owner_in(table: &str, peer: (Ipv4Addr, u16), here: (Ipv4Addr, u16)) -> Option
     })
 }
 
-/// Only this user's programs may use the page. 127.0.0.1 is reachable by every account on the machine, so the
-/// address alone does not say whose browser is asking. A connection whose owner cannot be found is refused.
-fn same_user(stream: &TcpStream, port: u16) -> bool {
-    let Ok(std::net::SocketAddr::V4(peer)) = stream.peer_addr() else {
-        return false;
+/// Who is at the other end of this connection. On this machine, the kernel's table of sockets names the user that
+/// owns it: 127.0.0.1 is reachable by every account here, so the address alone does not say whose browser asks.
+fn peer_of(stream: &TcpStream) -> Peer {
+    let (Ok(peer), Ok(here)) = (stream.peer_addr(), stream.local_addr()) else {
+        return Peer::Here;
     };
-    let Ok(table) = std::fs::read_to_string("/proc/net/tcp") else {
-        return false;
-    };
-    owner_in(
-        &table,
-        (*peer.ip(), peer.port()),
-        (Ipv4Addr::LOCALHOST, port),
-    ) == Some(rustix::process::getuid().as_raw())
+    match (peer.ip().to_canonical(), here.ip().to_canonical()) {
+        (ip, _) if !ip.is_loopback() => Peer::Away,
+        (IpAddr::V4(p), IpAddr::V4(h)) => {
+            let Ok(table) = std::fs::read_to_string("/proc/net/tcp") else {
+                return Peer::Here;
+            };
+            if owner_in(&table, (p, peer.port()), (h, here.port()))
+                == Some(rustix::process::getuid().as_raw())
+            {
+                Peer::Me
+            } else {
+                Peer::Here
+            }
+        }
+        _ => Peer::Here,
+    }
 }
 
-fn handle(engine: Arc<Engine>, mut stream: TcpStream, port: u16) {
+fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, port: u16) {
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
-    if !same_user(&stream, port) {
+    let peer = peer_of(&stream);
+    // Another account on this machine is refused before it says anything, as it always was, unless a password lets
+    // it sign in.
+    if peer == Peer::Here && gate.password().is_none() {
         return respond_json(
             &mut stream,
             403,
-            &json!({"error": "this Workroom belongs to another user of this machine"}),
+            &json!({"error": without_password(peer, &Request::empty(), port)}),
         );
     }
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
@@ -402,8 +602,37 @@ fn handle(engine: Arc<Engine>, mut stream: TcpStream, port: u16) {
         Ok(req) => req,
         Err((status, why)) => return respond_json(&mut stream, status, &json!({"error": why})),
     };
-    if let Err((status, why)) = admit(&req, port) {
+    if !own(peer, &req, port) {
+        let Some(hash) = gate.password() else {
+            return respond_json(
+                &mut stream,
+                403,
+                &json!({"error": without_password(peer, &req, port)}),
+            );
+        };
+        if !gate.signed_in(&req, &hash, now()) {
+            let from = stream_peer(&stream);
+            return signed_out(&engine, &gate, &req, &mut stream, &hash, &from);
+        }
+    }
+    if let Err((status, why)) = admit(&req) {
         return respond_json(&mut stream, status, &json!({"error": why}));
+    }
+    if req.method == "POST" && req.path == "/api/signout" {
+        gate.sign_out(&req);
+        let _ = engine.rec(
+            "person",
+            "page.sign_out",
+            "page",
+            json!({"from": stream_peer(&stream)}),
+        );
+        return respond_with(
+            &mut stream,
+            200,
+            "application/json; charset=utf-8",
+            b"{\"signed_in\":false}",
+            &session_cookie(&req, ""),
+        );
     }
     if req.method == "GET" && req.path == "/api/events" {
         let _ = stream.set_read_timeout(None);
@@ -428,14 +657,101 @@ fn handle(engine: Arc<Engine>, mut stream: TcpStream, port: u16) {
     }
 }
 
+fn stream_peer(stream: &TcpStream) -> String {
+    stream
+        .peer_addr()
+        .map(|a| a.ip().to_canonical().to_string())
+        .unwrap_or_default()
+}
+
+/// A request that needs the password and has not signed in: the sign-in page and what it needs, the sign-in
+/// itself, and nothing else.
+fn signed_out(
+    engine: &Arc<Engine>,
+    gate: &Gate,
+    req: &Request,
+    stream: &mut TcpStream,
+    hash: &str,
+    from: &str,
+) {
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/" | "/index.html") => respond(
+            stream,
+            200,
+            "text/html; charset=utf-8",
+            SIGNIN_HTML.as_bytes(),
+        ),
+        ("GET", "/signin.js" | "/signin.css") => {
+            if let Some((kind, text)) = asset(&req.path) {
+                respond(stream, 200, kind, text.as_bytes())
+            }
+        }
+        ("POST", "/api/signin") => {
+            if let Err((status, why)) = admit(req) {
+                return respond_json(stream, status, &json!({"error": why}));
+            }
+            let given: Value = serde_json::from_slice(&req.body).unwrap_or_default();
+            match gate.sign_in(given["password"].as_str().unwrap_or(""), hash, now()) {
+                Ok(token) => {
+                    // A sign-in that is not in the record does not count.
+                    if let Err(e) =
+                        engine.rec("person", "page.sign_in", "page", json!({"from": from}))
+                    {
+                        gate.sign_out(&Request::with_cookie(&token));
+                        return respond_json(
+                            stream,
+                            500,
+                            &json!({"error": format!("the sign-in could not be written to the record: {e}")}),
+                        );
+                    }
+                    respond_with(
+                        stream,
+                        200,
+                        "application/json; charset=utf-8",
+                        b"{\"signed_in\":true}",
+                        &session_cookie(req, &token),
+                    )
+                }
+                Err((status, why)) => respond_json(stream, status, &json!({"error": why})),
+            }
+        }
+        (_, path) if path.starts_with("/api/") => {
+            respond_json(stream, 401, &json!({"error": "sign in first"}))
+        }
+        _ => respond(stream, 401, "text/plain; charset=utf-8", b"sign in first\n"),
+    }
+}
+
+impl Request {
+    /// A request with nothing in it, for a refusal made before one is read.
+    fn empty() -> Request {
+        Request {
+            method: String::new(),
+            path: String::new(),
+            query: HashMap::new(),
+            headers: HashMap::new(),
+            body: Vec::new(),
+        }
+    }
+
+    fn with_cookie(token: &str) -> Request {
+        let mut r = Request::empty();
+        r.headers
+            .insert("cookie".into(), format!("{COOKIE}={token}"));
+        r
+    }
+}
+
 struct Args {
     home: Option<String>,
+    host: Option<String>,
     port: Option<u16>,
 }
 
 fn parse_args(args: &[String]) -> Result<Args, String> {
     let mut out = Args {
         home: None,
+        host: None,
         port: None,
     };
     let mut it = args.iter();
@@ -443,6 +759,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         let mut value = |name: &str| it.next().cloned().ok_or(format!("{name} needs a value"));
         match word.as_str() {
             "--home" => out.home = Some(value("--home")?),
+            "--host" => out.host = Some(value("--host")?),
             "--port" => {
                 out.port = Some(
                     value("--port")?
@@ -452,7 +769,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             }
             other => {
                 return Err(format!(
-                    "unknown word {other}; usage: workroom start [--home DIR] [--port N]"
+                    "unknown word {other}; usage: workroom start [--home DIR] [--host ADDRESS] [--port N]"
                 ))
             }
         }
@@ -469,6 +786,7 @@ fn start(args: &[String]) -> Result<(), String> {
     let settings = Settings::load()?;
     let flags: Vec<(&'static str, String)> = [
         args.home.clone().map(|h| ("home", h)),
+        args.host.clone().map(|h| ("host", h)),
         args.port.map(|p| ("port", p.to_string())),
     ]
     .into_iter()
@@ -483,6 +801,9 @@ fn start(args: &[String]) -> Result<(), String> {
     let home =
         std::fs::canonicalize(&home).map_err(|e| format!("cannot use {}: {e}", home.display()))?;
     let port = settings::port(args.port, &settings)?;
+    // Another address than this machine's own needs the page password, with no flag to go without one.
+    let host = settings::host(args.host.clone(), &settings)?;
+    settings::host_allowed(host, &settings)?;
     let exe =
         std::env::current_exe().map_err(|e| format!("cannot find this program's own path: {e}"))?;
     let fence_bin = exe.with_file_name("workroom-fence");
@@ -499,9 +820,11 @@ fn start(args: &[String]) -> Result<(), String> {
         ));
     }
     let agent = entry::agent_from_lookup(user_home.as_deref(), &home, &|name| settings.var(name))?;
-    // The page listens on this machine only: the address is not a setting.
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|e| {
-        format!("cannot listen on 127.0.0.1:{port}: {e} (is another Workroom running? try --port)")
+    let listener = TcpListener::bind((host, port)).map_err(|e| {
+        format!(
+            "cannot listen on {}: {e} (is another Workroom running? try --port)",
+            shown_at(host, port)
+        )
     })?;
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
     let program = agent.program.display().to_string();
@@ -515,24 +838,45 @@ fn start(args: &[String]) -> Result<(), String> {
             settings_at_start,
         },
     )?;
+    // 0.0.0.0 takes 127.0.0.1 as well, so this machine's own browser keeps its usual address.
+    let here = match host {
+        IpAddr::V4(v4) if v4.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
+        _ => host,
+    };
     println!(
-        "Workroom {} is at http://127.0.0.1:{port}/",
-        env!("CARGO_PKG_VERSION")
+        "Workroom {} is at http://{}/",
+        env!("CARGO_PKG_VERSION"),
+        shown_at(here, port)
     );
+    if !host.is_loopback() {
+        println!(
+            "  open to other machines on {}: a browser there signs in with the page password",
+            shown_at(host, port)
+        );
+    }
     println!("  home:  {}", home.display());
     println!("  agent: {program} (in a bubblewrap sandbox)");
     println!("  check the record: {}", engine.verify_command());
     if engine.require_consent().is_err() {
         println!("  before an agent starts: read \"Before you start\" on the page, or run `workroom setup`");
     }
+    let gate = Arc::new(Gate::new(settings.path.clone()));
     for conn in listener.incoming() {
         let Ok(stream) = conn else { continue };
-        let engine = engine.clone();
+        let (engine, gate) = (engine.clone(), gate.clone());
         let _ = std::thread::Builder::new()
             .name("http".into())
-            .spawn(move || handle(engine, stream, port));
+            .spawn(move || handle(engine, gate, stream, port));
     }
     Ok(())
+}
+
+/// An address and port as a browser writes them: an IPv6 address in brackets.
+fn shown_at(host: IpAddr, port: u16) -> String {
+    match host {
+        IpAddr::V6(v6) => format!("[{v6}]:{port}"),
+        IpAddr::V4(v4) => format!("{v4}:{port}"),
+    }
 }
 
 /// `workroom start`: serve the page until the process is ended.
@@ -572,11 +916,7 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let _client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
         let (server_side, _) = listener.accept().unwrap();
-        assert!(same_user(&server_side, port));
-        assert!(
-            !same_user(&server_side, port.wrapping_add(1)),
-            "a connection that is not in the table for this port is refused"
-        );
+        assert_eq!(peer_of(&server_side), Peer::Me);
     }
 
     fn req(method: &str, headers: &[(&str, &str)]) -> Request {
@@ -593,57 +933,181 @@ mod tests {
     }
 
     #[test]
-    fn only_requests_addressed_to_this_machine_are_answered() {
-        assert!(admit(&req("GET", &[("host", "127.0.0.1:7480")]), 7480).is_ok());
-        assert!(admit(&req("GET", &[("host", "localhost:7480")]), 7480).is_ok());
+    fn only_this_users_own_requests_to_this_machine_go_without_a_password() {
+        assert!(own(
+            Peer::Me,
+            &req("GET", &[("host", "127.0.0.1:7480")]),
+            7480
+        ));
+        assert!(own(
+            Peer::Me,
+            &req("GET", &[("host", "localhost:7480")]),
+            7480
+        ));
         for host in ["evil.example:7480", "127.0.0.1:7481", "127.0.0.1", ""] {
+            let r = req("GET", &[("host", host)]);
+            assert!(!own(Peer::Me, &r, 7480), "{host}");
             assert_eq!(
-                admit(&req("GET", &[("host", host)]), 7480).unwrap_err().0,
-                403,
-                "{host}"
+                without_password(Peer::Me, &r, 7480),
+                "Workroom answers only requests addressed to 127.0.0.1"
             );
         }
+        // a proxy on this machine, running as this user, does not lend it its connection
+        for h in [
+            "x-forwarded-for",
+            "forwarded",
+            "x-real-ip",
+            "x-forwarded-host",
+        ] {
+            let r = req("GET", &[("host", "127.0.0.1:7480"), (h, "203.0.113.9")]);
+            assert!(!own(Peer::Me, &r, 7480), "{h}");
+            assert!(without_password(Peer::Me, &r, 7480).contains("workroom password set"));
+        }
+        let r = req("GET", &[("host", "127.0.0.1:7480")]);
+        assert!(
+            !own(Peer::Here, &r, 7480),
+            "another account on this machine"
+        );
+        assert!(!own(Peer::Away, &r, 7480), "another machine");
+        assert!(without_password(Peer::Here, &r, 7480).contains("another user"));
+        assert!(without_password(Peer::Away, &r, 7480).contains("no page password"));
     }
 
     #[test]
     fn a_change_is_taken_only_as_json_from_its_own_page() {
         let host = ("host", "127.0.0.1:7480");
         let json = ("content-type", "application/json");
-        assert!(admit(&req("POST", &[host, json]), 7480).is_ok());
-        assert!(admit(
-            &req("POST", &[host, json, ("origin", "http://127.0.0.1:7480")]),
-            7480
-        )
+        assert!(admit(&req("GET", &[host])).is_ok());
+        assert!(admit(&req("POST", &[host, json])).is_ok());
+        assert!(admit(&req(
+            "POST",
+            &[host, json, ("origin", "http://127.0.0.1:7480")]
+        ))
         .is_ok());
-        assert_eq!(admit(&req("POST", &[host]), 7480).unwrap_err().0, 415);
+        assert_eq!(admit(&req("POST", &[host])).unwrap_err().0, 415);
         assert_eq!(
-            admit(&req("POST", &[host, ("content-type", "text/plain")]), 7480)
+            admit(&req("POST", &[host, ("content-type", "text/plain")]))
                 .unwrap_err()
                 .0,
             415
         );
         assert_eq!(
-            admit(
-                &req("POST", &[host, json, ("origin", "http://evil.example")]),
-                7480
-            )
+            admit(&req(
+                "POST",
+                &[host, json, ("origin", "http://evil.example")]
+            ))
             .unwrap_err()
             .0,
             403
         );
         assert_eq!(
-            admit(
-                &req("POST", &[host, json, ("sec-fetch-site", "cross-site")]),
-                7480
-            )
+            admit(&req(
+                "POST",
+                &[host, json, ("sec-fetch-site", "cross-site")]
+            ))
+            .unwrap_err()
+            .0,
+            403
+        );
+        assert_eq!(admit(&req("DELETE", &[host, json])).unwrap_err().0, 405);
+        // behind a proxy, the page's own origin is the name the browser used
+        let away = ("host", "workroom.example.org");
+        assert!(admit(&req(
+            "POST",
+            &[away, json, ("origin", "https://workroom.example.org")]
+        ))
+        .is_ok());
+        assert!(admit(&req(
+            "POST",
+            &[away, json, ("origin", "http://workroom.example.org")]
+        ))
+        .is_ok());
+        assert_eq!(
+            admit(&req(
+                "POST",
+                &[away, json, ("origin", "https://evil.example")]
+            ))
             .unwrap_err()
             .0,
             403
         );
         assert_eq!(
-            admit(&req("DELETE", &[host, json]), 7480).unwrap_err().0,
-            405
+            admit(&req("POST", &[json, ("origin", "http://")]))
+                .unwrap_err()
+                .0,
+            403,
+            "no host, no origin to match"
         );
+    }
+
+    #[test]
+    fn a_browser_signs_in_with_the_password_and_its_session_ends_when_the_password_changes() {
+        let gate = Gate::new(None);
+        let hash = password::hash("the page password").unwrap();
+        let t0 = 1_000_000;
+        assert_eq!(gate.sign_in("not it", &hash, t0).unwrap_err().0, 401);
+        let token = gate.sign_in("the page password", &hash, t0).unwrap();
+        assert_eq!(token.len(), 64);
+        let mut with = req(
+            "GET",
+            &[("cookie", &format!("theme=dark; {COOKIE}={token}"))],
+        );
+        assert!(gate.signed_in(&with, &hash, t0));
+        assert!(!gate.signed_in(&req("GET", &[]), &hash, t0), "no cookie");
+        with.headers
+            .insert("cookie".into(), format!("{COOKIE}={}", "0".repeat(64)));
+        assert!(!gate.signed_in(&with, &hash, t0), "a made-up token");
+        let with = Request::with_cookie(&token);
+        let other = password::hash("a new page password").unwrap();
+        assert!(
+            !gate.signed_in(&with, &other, t0),
+            "a changed password ends it"
+        );
+        assert!(
+            !gate.signed_in(&with, &hash, t0 + SESSION_SECS),
+            "a session lasts a week"
+        );
+        gate.sign_out(&with);
+        assert!(!gate.signed_in(&with, &hash, t0), "signed out");
+    }
+
+    #[test]
+    fn wrong_passwords_are_checked_only_so_often() {
+        let gate = Gate::new(None);
+        let hash = password::hash("the page password").unwrap();
+        let t0 = 1_000_000;
+        for i in 0..TRIES_PER_MINUTE {
+            assert_eq!(
+                gate.sign_in("guess", &hash, t0 + i as i64).unwrap_err().0,
+                401
+            );
+        }
+        assert_eq!(
+            gate.sign_in("the page password", &hash, t0 + 10)
+                .unwrap_err()
+                .0,
+            429,
+            "not even the right one is checked for now"
+        );
+        assert!(
+            gate.sign_in("the page password", &hash, t0 + 70).is_ok(),
+            "a minute later it is"
+        );
+    }
+
+    #[test]
+    fn a_session_cookie_is_kept_from_scripts_and_other_sites() {
+        let c = session_cookie(&req("POST", &[]), "abc");
+        assert!(
+            c.starts_with(
+                "Set-Cookie: workroom_session=abc; Path=/; HttpOnly; SameSite=Strict; Max-Age="
+            ),
+            "{c}"
+        );
+        assert!(!c.contains("Secure"));
+        let c = session_cookie(&req("POST", &[("x-forwarded-proto", "https")]), "abc");
+        assert!(c.contains("; Secure"), "{c}");
+        assert!(session_cookie(&req("POST", &[]), "").contains("Max-Age=0"));
     }
 
     #[test]

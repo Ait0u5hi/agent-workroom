@@ -277,7 +277,7 @@ the first real usage cost happens, and the page says so once.
 | `workroom start` | As today, but refuses to start when `doctor` finds a blocking failure, and names it | 1 |
 | `workroom service install [--system] / uninstall / status / logs` | A systemd user unit; `--system` for a machine that starts at boot. Uninstall keeps the data | 5 |
 | `workroom password set / clear` | A password for the page | 7 |
-| `workroom start --listen ADDRESS` | Listen on an address other than loopback. Refused without a password | 7 |
+| `workroom start --host ADDRESS` | Listen on an address other than loopback. Refused without a password | 7 |
 
 ## Phases
 
@@ -349,11 +349,14 @@ Steps 1 to 3 come first, in this order. Each later phase needs its own yes befor
 
 ### 7. Password and other machines
 
-- A password for the page, stored hashed in the secrets file, and a session cookie. Without a password, a non-loopback
-  `--listen` is refused at start, as Hermes refuses, with no flag to skip it.
-- The documented way to reach it from another machine stays an SSH tunnel or a private network such as Tailscale.
-  Listening on a public address is not supported.
-- **Done when:** `--listen 0.0.0.0` without a password exits with a message that names `workroom password set` (a
+Built (decisions.md, entry 12), with `--host` in place of `--listen`, the name most of the programs compared use.
+
+- A password for the page, stored hashed in its own file beside the settings, and a session cookie. Without a
+  password, a non-loopback `--host` is refused at start, as Hermes refuses, with no flag to skip it.
+- The documented ways to reach it from another machine are an SSH tunnel, or `--host` with the password behind
+  whatever the person already uses for HTTPS and remote access (a reverse proxy, a load balancer, a VPN). Workroom
+  brings none of its own.
+- **Done when:** `--host 0.0.0.0` without a password exits with a message that names `workroom password set` (a
   test), and with one, a request without the cookie is refused (a test). architecture.md's line about other programs
   is updated in the same pull request.
 

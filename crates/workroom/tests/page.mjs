@@ -45,7 +45,7 @@ try {
   // Settings: seen and changed on the page, saved to the file, used from the next start.
   fs.mkdirSync(`${base}/tools/bin`, { recursive: true });
   await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
-  ok(await b.evaluate("document.querySelectorAll('#settings .setting').length") === 11 && /given with --port/.test(await b.text("#settings-body")), "the Settings panel lists every setting and what decided it", await b.text("#settings-body"));
+  ok(await b.evaluate("document.querySelectorAll('#settings .setting').length") === 12 && /given with --port/.test(await b.text("#settings-body")), "the Settings panel lists every setting and what decided it", await b.text("#settings-body"));
   ok(await b.evaluate("!document.querySelector('[data-key=home] input')"), "the data folder is not changed from the page");
   ok(await b.evaluate(`document.querySelector('[data-key="agent.egress"] .setting-save').disabled === true`), "an empty box beside a setting that is not in the file saves nothing");
   await b.evaluate(`(() => { const i = document.querySelector('[data-key="agent.tools"] input'); i.value = ${JSON.stringify(`${base}/tools`)}; i.dispatchEvent(new Event('input')); document.querySelector('[data-key="agent.tools"] .setting-save').click(); })()`);
@@ -120,6 +120,25 @@ try {
   await b.goto(url); await b.until("/T2/.test(document.querySelector('#t-title').textContent)", "the task to open again");
   ok(true, "a reload opens the same task again");
   ok(b.errors.length === 0, "no script error, and nothing the page's content rules refused", b.errors.join("; "));
+
+  // The sign-in page. A page password is set while the program runs, and the browser asks by another name than
+  // 127.0.0.1 (Chromium sends *.localhost to this machine), so it is not taken as this user's own.
+  execFileSync(path.resolve(bin), ["password", "set"], { input: "a page password for the browser\n", env: { ...process.env, WORKROOM_CONFIG: `${base}/settings.toml` } });
+  const away = url.replace("127.0.0.1", "workroom.localhost");
+  const before = b.errors.length;
+  await b.evaluate(`location.href = ${JSON.stringify(away)}`);
+  await b.until("!!document.querySelector('#signin')", "the sign-in page", 20000);
+  ok(/Page password/.test(await b.text("main")), "a browser that is not this user's own on the machine gets the sign-in page", await b.text("main"));
+  await b.type("#password", "not the password");
+  await b.click("#signin button");
+  await b.until("/not the page password/.test(document.querySelector('#error').textContent)", "the refusal", 20000);
+  ok(true, "a wrong password is refused on the page");
+  await b.type("#password", "a page password for the browser");
+  await b.click("#signin button");
+  await b.until("!!document.querySelector('#project-add')", "the page itself after the sign-in", 30000);
+  await shot("signed-in.png");
+  ok(/T2/.test(await b.text("#side")), "the right one brings the page itself, with its tasks");
+  ok(b.errors.slice(before).every((e) => !/Content Security Policy|Refused/.test(e)), "the sign-in page breaks none of the page's content rules", b.errors.slice(before).join("; "));
 } catch (e) {
   ok(false, "the walk through the page ran to its end", e.message);
 } finally {

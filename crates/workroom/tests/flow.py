@@ -875,10 +875,11 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         w = Workroom(home21, {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(w)
         v = w.ok("GET", "/api/settings")
         rows = {r["key"]: r for r in v["settings"]}
-        check(v["file"] == str(cfg) and len(rows) == 11 and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
+        check(v["file"] == str(cfg) and len(rows) == 12 and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
         check(rows["port"]["by"] == "flag" and rows["port"]["file_value"] == "7999" and rows["agent.program"]["by"] == "environment"
               and rows["agent.tools"]["by"] == "default", "and says what decided each one: a flag, a variable, the file or the default", json.dumps(rows)[:400])
-        check(rows["agent.tools"]["widening"] and not rows["port"]["widening"] and not rows["home"]["page_can_change"], "and which ones widen what an agent reaches")
+        check(rows["agent.tools"]["widening"] and not rows["port"]["widening"] and not rows["home"]["page_can_change"]
+              and not rows["host"]["page_can_change"], "and which ones widen what an agent reaches, and that the data folder and the address are not changed from the page")
         status, d = w.call("POST", "/api/settings", {"key": "agent.tools", "value": str(tools)}, headers={"origin": "http://evil.example"})
         check(status == 403 and "agent.tools" not in cfg.read_text(), "another site cannot change a setting", str(d))
         status, d = w.call("POST", "/api/settings", {"key": "home", "value": str(base / "elsewhere")})
@@ -974,6 +975,87 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check((wt / "pkg/__pycache__/m.cpython-312.pyc").is_file() and any("Not committed, as build output: pkg/__pycache__/" in n for n in notes),
               "it stays in the worktree, and the session says why it was not committed", notes)
 
+    def part25():
+        """the page password and another address to listen on"""
+        import http.client, socket, stat
+        cfg = base / "settings25" / "config.toml"
+        cfg.parent.mkdir()
+        home25 = base / "h25"
+        w = Workroom(home25, {"WORKROOM_CONFIG": str(cfg)})
+        run = lambda *a, stdin=None: subprocess.run([WORKROOM, *a], env=w.env, input=stdin, capture_output=True, text=True, timeout=60)
+        subprocess.run([WORKROOM, "consent", "accept", CONSENT, "--home", str(home25)], env=w.env, check=True, capture_output=True)
+        check("no page password" in run("password", "status").stdout, "with no password set, `password status` says so")
+        r = run("start", "--home", str(home25), "--host", "0.0.0.0", "--port", "0")
+        check(r.returncode != 0 and "workroom password set" in r.stderr, "another address than 127.0.0.1 is refused without a page password, and says how to set one", r.stderr[-300:])
+        r = run("config", "set", "host", "0.0.0.0")
+        check(r.returncode != 0 and not cfg.exists(), "and it is not saved as a setting either", r.stderr[-300:])
+        r = run("password", "set", stdin="short\n")
+        check(r.returncode != 0 and "at least 12" in r.stderr, "a short password is refused", r.stderr)
+        pw = "a page password for the flow"
+        r = run("password", "set", stdin=pw + "\n")
+        pfile = cfg.parent / "page-password"
+        check(r.returncode == 0 and pfile.exists() and stat.S_IMODE(pfile.stat().st_mode) == 0o600
+              and pfile.read_text().startswith("$argon2id$") and pw not in pfile.read_text(),
+              "`password set` keeps a hash beside the settings file, readable by its owner alone", r.stdout + r.stderr)
+        w.proc = subprocess.Popen([WORKROOM, "start", "--home", str(home25), "--host", "0.0.0.0", "--port", "0"], env=w.env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        others.append(w)
+        first, second = w.proc.stdout.readline(), w.proc.stdout.readline()
+        check("is at http://127.0.0.1:" in first and "open to other machines on 0.0.0.0:" in second, "with a password, it listens on every address and says so", first + second)
+        w.url = first.split(" is at ")[1].strip().rstrip("/")
+        port = int(w.url.rsplit(":", 1)[1])
+
+        def raw(method, path, host=None, body=None, cookie=None, extra=None, addr="127.0.0.1"):
+            c = http.client.HTTPConnection(addr, port, timeout=30)
+            h = {"Host": host or f"127.0.0.1:{port}"}
+            if body is not None:
+                h["content-type"] = "application/json"
+            if cookie:
+                h["cookie"] = cookie
+            h.update(extra or {})
+            c.request(method, path, body=None if body is None else json.dumps(body), headers=h)
+            r = c.getresponse()
+            data = r.read().decode(errors="replace")
+            c.close()
+            return r.status, data, r.getheader("Set-Cookie") or ""
+
+        check(raw("GET", "/api/state")[0] == 200, "this user's own browser on this machine still needs no sign-in")
+        away = "workroom.example.test"
+        status, page, _ = raw("GET", "/", host=away)
+        check(status == 200 and "Page password" in page and "/signin.js" in page, "a request addressed to another name gets the sign-in page", page[:200])
+        check(raw("GET", "/api/state", host=away)[0] == 401 and raw("GET", "/app.js", host=away)[0] == 401
+              and raw("GET", "/api/events", host=away)[0] == 401, "and nothing else until it signs in")
+        check(raw("GET", "/api/state", extra={"X-Forwarded-For": "203.0.113.9"})[0] == 401, "a request passed on by a proxy is not taken as this user's own")
+        check(raw("POST", "/api/signin", host=away, body={"password": pw}, extra={"Origin": "https://evil.example"})[0] == 403,
+              "a sign-in from another site's page is refused")
+        status, d, _ = raw("POST", "/api/signin", host=away, body={"password": "not it at all"})
+        check(status == 401 and "not the page password" in d, "a wrong password is refused", d)
+        status, d, cookie = raw("POST", "/api/signin", host=away, body={"password": pw}, extra={"Origin": f"http://{away}"})
+        token = cookie.split(";")[0]
+        check(status == 200 and token.startswith("workroom_session=") and "HttpOnly" in cookie and "SameSite=Strict" in cookie,
+              "the right one signs the browser in with a cookie scripts and other sites do not get", f"{status} {d} {cookie}")
+        status, d, _ = raw("GET", "/api/state", host=away, cookie=token)
+        check(status == 200 and "tasks" in d, "and a signed-in browser uses the page", d[:200])
+        status, d, _ = raw("POST", "/api/projects/check", host=away, cookie=token, body={"path": "/nonexistent"}, extra={"Origin": "https://evil.example"})
+        check(status == 403, "a signed-in browser still takes changes only from the page's own origin", d)
+        check(any(e.get("action") == "page.sign_in" for e in w.ok("GET", "/api/record?limit=1000")["entries"]), "a sign-in is written to the record")
+        try:
+            other = [a for a in socket.gethostbyname_ex(socket.gethostname())[2] if not a.startswith("127.")]
+        except OSError:
+            other = []
+        if other:
+            status, page, _ = raw("GET", "/", host=f"{other[0]}:{port}", addr=other[0])
+            check(status == 200 and "Page password" in page and raw("GET", "/api/state", host=f"{other[0]}:{port}", addr=other[0])[0] == 401,
+                  "a browser at this machine's other address is asked to sign in")
+        status, _, gone = raw("POST", "/api/signout", host=away, cookie=token, body={}, extra={"Origin": f"http://{away}"})
+        check(status == 200 and "Max-Age=0" in gone and raw("GET", "/api/state", host=away, cookie=token)[0] == 401, "signing out ends the session")
+        _, _, cookie = raw("POST", "/api/signin", host=away, body={"password": pw})
+        token = cookie.split(";")[0]
+        r = run("password", "clear")
+        status, d, _ = raw("GET", "/api/state", host=away, cookie=token)
+        check(r.returncode == 0 and status == 403, "clearing the password ends every session at once", f"{r.stdout} {status} {d}")
+        w.kill(signal.SIGTERM)
+
     def part23():
         """the person's rules"""
         home22, repo22 = base / "h22", new_repo(base / "repo22")
@@ -1009,7 +1091,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
                            capture_output=True, text=True, timeout=20)
         check(r.returncode != 0 and "rules.commands is allow, ask or deny" in r.stderr, "a rule that is not a word it knows stops the start", r.stderr[-200:])
 
-    for part in (part19, part20, part21, part23, part24, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
+    for part in (part19, part20, part21, part25, part23, part24, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
         try:
             part()
         except Exception as e:

@@ -6,10 +6,28 @@ Every step goes into a record that shows if anyone changed it.
 
 **Status: early.** It runs on Linux (x86-64 and ARM64), with Claude Code as the agent. The name is a placeholder.
 
+## What it needs
+
+- Linux on x86-64 or ARM64, with `bwrap` (bubblewrap), `socat` and `git`. On Debian or Ubuntu:
+  `sudo apt-get install bubblewrap socat git`; on Fedora: `sudo dnf install bubblewrap socat git`.
+- The `claude` program (Claude Code) on your PATH, signed in. Run `claude` yourself once to sign in. This program starts
+  it as it is and never opens its sign-in file.
+
+`workroom doctor` checks all of that, starts a sandboxed program to be sure, and prints the fix for each problem. On
+Ubuntu 24.04 that includes letting bubblewrap make user namespaces. It never runs `sudo` itself: you run the fix, then
+the check again. `workroom start` will not start while a check of the machine fails.
+
+`workroom setup` is the same check, then your settings, then "Before you start": a short page that says what an agent
+can reach on this machine. No agent starts until it is accepted, in the terminal or on the page, and the acceptance goes
+into the record. It asks again when a setting widens what an agent can reach.
+
 ## Install it
 
-Each release on GitHub has an archive for each architecture, a `SHA256SUMS` file, and a signed statement of how the
-archives were built. For version `X.Y.Z` on x86-64 (`aarch64` for ARM64):
+Look on the [releases page](https://github.com/Ait0u5hi/agent-workroom/releases) first. If it has no release yet, build
+from source (below).
+
+Each release has an archive for each architecture, a `SHA256SUMS` file, and a signed statement of how the archives were
+built. For version `X.Y.Z` on x86-64 (`aarch64` for ARM64):
 
 ```
 curl -LO https://github.com/Ait0u5hi/agent-workroom/releases/download/vX.Y.Z/workroom-X.Y.Z-x86_64-linux.tar.gz
@@ -25,28 +43,58 @@ on your PATH, copy both to `~/.local/bin`. Then `workroom start`, and open the a
 
 ## Or build it from source
 
+You need a Rust toolchain from [rustup](https://rustup.rs); it fetches the version this repository names by itself.
+
 ```
+git clone https://github.com/Ait0u5hi/agent-workroom
+cd agent-workroom
 make run
 ```
 
-It builds on the first run (a Rust toolchain is needed), checks this machine, then prints an address such as
-`http://127.0.0.1:7480/`. Open it in a browser on the same machine. End it with Ctrl-C.
+`make run` builds on the first run (a few minutes), checks this machine, then prints an address such as
+`http://127.0.0.1:7480/`. Open it in a browser on the same machine. End it with Ctrl-C. The programs are in
+`target/release/`, so the commands above are `target/release/workroom doctor` and `target/release/workroom setup` in
+a build from source.
 
-## What it needs
+## Open it from another computer or phone
 
-- Linux with `bwrap` (bubblewrap), `socat` and `git`
-- The `claude` program (Claude Code) on your PATH, signed in. Run `claude` yourself once to sign in. This program starts
-  it as it is and never opens its sign-in file.
+The page listens on 127.0.0.1 and asks for no password there. To use it from elsewhere, pick one:
 
-`workroom doctor` (`target/release/workroom doctor` in a build from source) checks all of that, starts a sandboxed program to be sure, and prints the fix for each
-problem. On Ubuntu 24.04 that includes letting bubblewrap make user namespaces. It never runs `sudo` itself: you run
-the fix, then the check again. `workroom start` will not start while a check of the machine fails.
+**Through SSH**, with nothing to set up. Leave this running and open `http://127.0.0.1:7480/` on the computer you typed
+it on:
 
-`target/release/workroom setup` is the same check, then your settings, then "Before you start": a short page that says
-what an agent can reach on this machine. No agent starts until it is accepted, in the terminal or on the page, and the
-acceptance goes into the record. It asks again when a setting widens what an agent can reach.
+```
+ssh -N -L 7480:127.0.0.1:7480 you@the-machine
+```
 
-### Settings
+Use the same port on both sides: the page answers only requests addressed to its own port on `127.0.0.1` or
+`localhost`, so `-L 9000:127.0.0.1:7480` is refused.
+
+**On the network, with a page password.** Set a password, then start with an address to listen on (`0.0.0.0` is
+every address of the machine):
+
+```
+workroom password set
+workroom start --host 0.0.0.0
+```
+
+A browser anywhere else gets a sign-in page; your own browser on the machine still does not. Without a password,
+`--host` with any address but 127.0.0.1 is refused. `workroom config set host 0.0.0.0` keeps it for every start,
+`workroom password clear` removes the password and signs every browser out, and `workroom password status` says
+whether one is set. The password is kept as a hash in `page-password`, beside the settings file.
+
+The page itself is plain HTTP, so on a network you do not trust, put HTTPS in front of it with what you already use:
+a reverse proxy (Caddy, nginx, a load balancer) or a VPN. Workroom does not bring its own. Behind a proxy:
+
+- Point it at `http://127.0.0.1:7480` and pass the browser's `Host` header on. Every request through it needs a
+  sign-in, even from you: the proxy cannot vouch for who is asking.
+- Send `X-Forwarded-Proto: https` when the browser came over HTTPS, so the session cookie is marked `Secure`.
+- Do not buffer `/api/events`, the page's live stream (nginx: `proxy_buffering off`).
+
+Single sign-on, if you want it, goes in the proxy too (oauth2-proxy, Cloudflare Access and the like), in front of the
+page password.
+
+## Settings
 
 `workroom config set KEY VALUE` writes `~/.config/workroom/config.toml`; `workroom config list` shows every setting and
 where it comes from. An environment variable of the same meaning wins over the file, and a flag wins over both.
@@ -54,7 +102,8 @@ where it comes from. An environment variable of the same meaning wins over the f
 | Setting | Variable | What it is |
 |---|---|---|
 | `home` | `WORKROOM_HOME` | The data folder (default `~/.local/share/workroom`) |
-| `port` | `WORKROOM_PORT` | The page's port on 127.0.0.1 (default 7480) |
+| `host` | `WORKROOM_HOST` | The address the page listens on (default `127.0.0.1`). Any other needs a page password |
+| `port` | `WORKROOM_PORT` | The page's port (default 7480) |
 | `agent.program` | `WORKROOM_AGENT_PROGRAM` | The agent program (default: `claude` on PATH) |
 | `agent.login_file` | `WORKROOM_AGENT_LOGIN_FILE` | Its sign-in file, or `none` |
 | `agent.egress` | `WORKROOM_AGENT_EGRESS` | Where an agent may connect, `host:port,...` (default `api.anthropic.com:443`) |
@@ -103,7 +152,8 @@ folders. Agents can read everything in such a folder.
   packages must already be in the repository.
 - The agent's own sign-in file is inside its sandbox, read-only, because the `claude` program needs it. Settings are
   switched on to keep it from the agent's tools, and **they are not proven**: nothing has tried to get past them.
-- Any program that runs as you can use the page, because it has no sign-in of its own.
+- Any program that runs as you on this machine can use the page without the password. The password guards the other
+  ways in.
 - A project's `CLAUDE.md` is passed to the agent. Its `.claude/settings` files are not used.
 - Nothing is pushed for you, and the commits are not signed.
 

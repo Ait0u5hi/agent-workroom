@@ -12,8 +12,9 @@ use super::{no, Engine, R};
 use crate::settings::{self, Settings, CHOICES, KEYS, WIDENING};
 
 /// Settings the page does not change. The data folder holds the tasks and the record this page shows: changed from
-/// here, the page would come back empty after a restart.
-const TERMINAL_ONLY: [&str; 1] = ["home"];
+/// here, the page would come back empty after a restart. Who may reach the page is decided at the machine, not from
+/// a browser.
+const TERMINAL_ONLY: [&str; 2] = ["home", "host"];
 
 /// The longest value taken from the page.
 const MAX_VALUE: usize = 4096;
@@ -71,7 +72,7 @@ impl Engine {
                 403,
                 format!(
                     "{key} is not changed from the page, which shows what is in it. In a terminal: \
-                     workroom config set {key} DIR, then start Workroom again."
+                     workroom config set {key} VALUE, then start Workroom again."
                 ),
             ));
         }
