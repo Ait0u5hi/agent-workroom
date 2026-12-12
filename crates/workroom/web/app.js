@@ -81,6 +81,7 @@ function statePill(task) {
 }
 const when = (ts) => (ts ? new Date(ts * 1000).toLocaleTimeString() : "");
 const short = (sha) => (sha ?? "").slice(0, 10);
+const seconds = (ms) => `${Math.round((ms ?? 0) / 100) / 10} s`;
 const money = (x) => (x ? `$${Number(x).toFixed(4)}` : "");
 
 // ------------------------------------------------------------------ before you start
@@ -172,7 +173,7 @@ async function loadState() {
   renderSide();
   renderCockpit();
   if (S.viewName === "tasks") renderTaskTable();
-  if (typeof globalThis.noticeWaiting === "function") globalThis.noticeWaiting(st);
+  noticeWaiting(st);
 }
 const projectName = (id) => S.state?.projects.find((p) => p.id === id)?.name ?? "";
 // The left column: where to go, and every task under its project, with a dot for where it stands.
@@ -192,6 +193,79 @@ function taskLink(t) {
   return h("button", { class: `tnav ${t.id === S.open ? "open" : ""}`, type: "button", "data-task": t.id, onclick: () => go(`task-${t.id}`) },
     h("span", { class: `dot ${STAGE_DOT[stageOf(t)]}` }), h("span", { class: "t" }, t.title), h("span", { class: "k" }, `T${t.id}`));
 }
+// ------------------------------------------------------------------ what waits on the person
+
+// The tab's title counts the requests and questions that wait on the person, so a page in another tab still says so.
+// With notifications on, each new one, and each task that becomes ready for the person, is a browser notification
+// too, unless that task is open in a page they are looking at. What was there when the page loaded is not announced.
+const TITLE = document.title;
+const NOTIFY_KEY = "workroom.notify";
+const READY_STATES = new Set(["idle", "reviewed"]);
+const seen = { asks: null, states: null };
+function notifyOn() { return typeof Notification !== "undefined" && Notification.permission === "granted" && localStorage.getItem(NOTIFY_KEY) === "on"; }
+function notify(text, body, taskId, tag) {
+  if (!notifyOn() || (!document.hidden && S.open === taskId)) return;
+  try {
+    const n = new Notification(text, { body, tag });
+    n.onclick = () => { window.focus(); openTask(taskId).catch(() => {}); n.close?.(); };
+  } catch { /* the browser said no */ }
+}
+function noticeWaiting(st) {
+  const waiting = st.waiting ?? [];
+  document.title = waiting.length ? `(${waiting.length}) ${TITLE}` : TITLE;
+  const asks = new Set(waiting.map((w) => w.permission_id));
+  const states = new Map((st.tasks ?? []).map((t) => [t.id, t.state]));
+  if (seen.asks) {
+    for (const w of waiting) {
+      if (seen.asks.has(w.permission_id)) continue;
+      const what = w.tool === "AskUserQuestion" ? "asks you a question" : `asks to use ${w.tool}`;
+      notify(`T${w.task_id} ${what}`, `${w.title}: ${w.what}`, w.task_id, `ask-${w.permission_id}`);
+    }
+    for (const [id, state] of states) {
+      const was = seen.states.get(id);
+      if (was && was !== state && READY_STATES.has(state) && !waiting.some((w) => w.task_id === id)) {
+        const t = st.tasks.find((x) => x.id === id);
+        notify(`T${id} is ready for you`, t?.title ?? "", id, `ready-${id}`);
+      }
+    }
+  }
+  seen.asks = asks; seen.states = states;
+  renderNotifyToggle();
+}
+function renderNotifyToggle() {
+  const b = $("#notify-toggle");
+  if (typeof Notification === "undefined") { b.hidden = true; return; }
+  const blocked = Notification.permission === "denied";
+  b.textContent = blocked ? "notifications blocked" : notifyOn() ? "notifications on" : "notify me";
+  b.className = `chip ${notifyOn() ? "on" : ""}`;
+  b.title = blocked ? "This browser blocks notifications from this page; allow them in its site settings" : notifyOn() ? "Click to stop the notifications" : "A browser notification when an agent waits on you and this page is not in view";
+}
+async function toggleNotify() {
+  if (notifyOn()) { localStorage.setItem(NOTIFY_KEY, "off"); return renderNotifyToggle(); }
+  const answer = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+  if (answer === "granted") localStorage.setItem(NOTIFY_KEY, "on");
+  renderNotifyToggle();
+}
+// ------------------------------------------------------------------ the project's check
+
+// The command Workroom runs on a task's work after each turn of the agent, set per project. Any command that ends
+// with 0 when the work is fine: tests, a linter, a build. Empty means no check.
+function checkCommandRow(p) {
+  const input = h("input", { type: "text", class: "check-command mono", value: p.check_command ?? "", placeholder: "check command, e.g. make test (none)", autocomplete: "off", spellcheck: "false" });
+  const save = h("button", { class: "check-save", type: "button", disabled: true, onclick: async () => {
+    const r = await act(() => api("POST", `/api/projects/${p.id}/check-command`, { command: input.value }), input.value.trim() ? "Saved: Workroom runs it after each turn of the agent." : "Saved: no check.");
+    if (r) { await loadState(); if (S.open) await refreshTask(); }
+  } }, "Save");
+  input.addEventListener("input", () => (save.disabled = input.value.trim() === (p.check_command ?? "")));
+  return h("div", { class: "row check-row", title: "Workroom runs this command itself on a fresh copy of a task's work after each turn of the agent, in a sandbox with no network. A reviewer is told the result." }, input, save);
+}
+const CHECK_WORDS = { running: ["check running", "info"], passed: ["check passed", "ok"], failed: ["check failed", "bad"], error: ["check could not run", "bad"] };
+function checkPill(c) {
+  if (!c) return null;
+  const [text, cls] = CHECK_WORDS[c.state] ?? [`check: ${c.state}`, ""];
+  return h("span", { class: `pill ${c.current || c.state === "running" ? cls : ""}`, title: c.current ? "on the commit the task is at" : "on an earlier commit" }, c.current || c.state === "running" ? text : `${text} (earlier commit)`);
+}
+
 // The task form's choice on file edits, as the person's rules leave it: theirs to make only when the rule is "ask".
 function editsChoice(rule) {
   const sel = $("#task-mode");
@@ -201,6 +275,7 @@ function editsChoice(rule) {
   sel.replaceChildren(...opts.map(([value, text]) => h("option", { value }, text)));
   sel.disabled = rule !== "ask";
 }
+
 let stateTimer;
 function reloadSoon() { clearTimeout(stateTimer); stateTimer = setTimeout(() => loadState().catch(() => {}), 120); }
 
@@ -383,7 +458,15 @@ const ACTION_WORDS = {
   "prompt.send": (d) => (d.role === "reviewer" ? "asked the reviewer" : `prompt: ${String(d.text ?? "").split("\n")[0]}`), "turn.end": (d) => `turn ended${d.state === "failed" ? " with an error" : ""}`,
   "work.commit": (d) => `committed ${short(d.commit).slice(0, 7)}`, "consent.accept": () => "accepted Before you start", "project.add": (d) => `added a project ${d.name ?? ""}`,
   "settings.set": (d) => `set ${d.key ?? "a setting"}`, "settings.unset": (d) => `took ${d.key ?? "a setting"} out of the file`, "workroom.start": () => "Workroom started", "session.sandbox": () => "sandbox up", "session.stop": () => "stopped", "work.problem": (d) => `problem: ${d.what ?? ""}`,
+  "work.takeback": (d) => `brought back ${d.written ?? 0} file${d.written === 1 ? "" : "s"}${d.removed ? `, ${d.removed} removed` : ""}`,
+  "work.left_out": (d) => `left out of the commit as build output: ${(d.build_output ?? []).join(", ")}`,
+  "check.run": (d) => `check ${d.state === "passed" ? "passed" : d.state === "failed" ? "failed" : "could not run"} on ${short(d.head).slice(0, 7)}`,
+  "consent.withdraw": () => "took back Before you start", "workroom.recover": () => "picked up after a restart",
+  "wall.unsure": () => "the wall may be weaker: the account's own settings outrank it", "task.start_failed": (d) => `the start failed: ${d.why ?? ""}`,
+  "session.settings_removed": (d) => `removed a settings file the agent wrote: ${d.file ?? ""}`,
 };
+// An action this page has no words for yet is still read as words, not as a key.
+const actionWords = (e) => (ACTION_WORDS[e.action] ?? (() => e.action.replace(/[._]/g, " ")))(e.detail ?? {});
 let happenedTimer = null, happenedAt = 0;
 function happenedSoon() {
   if (happenedTimer) return;
@@ -395,7 +478,7 @@ function happenedSoon() {
       const task = /^task\/(\d+)$/.exec(e.subject ?? "")?.[1];
       const you = e.actor === "person";
       const who = you ? "you" : task ? `T${task}` : e.actor;
-      const words = local((ACTION_WORDS[e.action] ?? (() => e.action))(e.detail ?? {}));
+      const words = local(actionWords(e));
       return [h("span", { class: "ts" }, when(e.ts)), h("span", { class: `who ${you ? "you" : task ? "task" : ""} ${/problem|refus|deny/.test(e.action) ? "bad" : ""}` }, who),
         h("span", { class: "what", title: words }, you && task ? `${words} · T${task}` : words)];
     }) : [h("span", { class: "empty-note" }, "Nothing yet.")]));
@@ -405,11 +488,14 @@ function happenedSoon() {
 function renderTaskTable() {
   const st = S.state;
   if (!st) return;
-  $("#task-table").replaceChildren(h("table", {}, h("thead", {}, h("tr", {}, ["", "task", "project", "state", "review", "model", "since"].map((x) => h("th", {}, x)))),
+  $("#task-table").replaceChildren(h("table", {}, h("thead", {}, h("tr", {}, ["", "task", "project", "state", "review", "model", "check", "since"].map((x) => h("th", {}, x)))),
     h("tbody", {}, st.tasks.map((t) => h("tr", { class: "click", "data-task": t.id, onclick: () => go(`task-${t.id}`) },
       h("td", { class: "dim" }, `T${t.id}`), h("td", {}, t.title), h("td", {}, projectName(t.project_id)), h("td", {}, statePill(t)),
       h("td", {}, t.review ? `${t.review === "approve" ? "approve" : "changes asked"}${t.review_current ? "" : " (out of date)"}` : ""),
-      h("td", {}, t.model || "default"), h("td", { class: "dim" }, ago(t.state_ts)))))));
+      h("td", {}, t.model || "default"), h("td", {}, checkPill(t.check) ?? ""), h("td", { class: "dim" }, ago(t.state_ts)))))));
+  $("#project-table").replaceChildren(st.projects.length ? h("table", { class: "projects" }, h("thead", {}, h("tr", {}, ["project", "folder", "base", "check command"].map((x) => h("th", {}, x)))),
+    h("tbody", {}, st.projects.map((p) => h("tr", { "data-project": p.id }, h("td", {}, p.name), h("td", { class: "mono dim" }, p.path), h("td", { class: "mono" }, p.base_branch), h("td", {}, checkCommandRow(p))))))
+    : h("p", { class: "empty-note" }, "No project yet."));
 }
 function verifyBanner(ver, id) {
   return h("div", { class: `banner ${ver.ok ? "ok" : "bad"}`, id },
@@ -461,7 +547,9 @@ async function refreshTask() {
   S.view = v;
   S.roles = Object.fromEntries(v.sessions.map((s) => [s.id, s.role]));
   if (v.events_cut && !$("#stream .cutnote")) $("#stream").prepend(h("div", { class: "cutnote" }, "Earlier output of this task is not shown here. The Record tab has every step."));
-  if (!v.events.length && !$("#stream .chat-empty")) $("#stream").append(h("div", { class: "chat-empty" }, "The agent has not started. Start it from the panel on the right: it gets its own branch, a copy of the project and a sandbox."));
+  if (!v.events.some((e) => STREAM_KINDS.has(e.kind)) && !$("#stream .chat-empty")) $("#stream").append(h("div", { class: "chat-empty" },
+    h("p", {}, "The agent has not started. Start the agent, and it gets its own branch, a copy of the project and a sandbox. It will be asked:"),
+    h("div", { class: "say prompt-preview" }, v.task.prompt ?? "")));
   for (const e of v.events) appendEvent(e);
   renderMeta();
   if (S.tab !== "session") renderTab();
@@ -483,6 +571,11 @@ function renderMeta() {
   const cost = sessions.reduce((n, s) => n + (s.cost_usd || 0), 0);
   $("#t-meta").textContent = [project.name, task.branch ? `branch ${task.branch}` : "", task.model ? `model ${task.model}` : "", free.length ? `allowed without asking: ${free.join(", ")}` : "asks before edits and commands", money(cost)].filter(Boolean).join("  ·  ");
   $("#t-note").textContent = task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
+  const check = S.view.check;
+  // The project's check, when it has one: the details column says where to set one.
+  $("#t-check").replaceChildren(...(!project.check_command ? []
+    : !check ? ["Check ", h("span", { class: "mono" }, project.check_command), ": not run yet."]
+    : [checkPill(check), " ", h("span", { class: "mono" }, check.command), ` on ${short(check.head).slice(0, 7)}`, check.state === "running" ? "" : `, ${seconds(check.duration_ms)}`, check.why ? `: ${check.why}` : ""]));
   const running = ["working", "reviewing"].includes(task.state);
   const ready = ["idle", "reviewed"].includes(task.state);
   const review = lastReview();
@@ -494,6 +587,7 @@ function renderMeta() {
   $("#act-merge").textContent = `Finish: merge into ${project.base_branch}`;
   $("#act-anyway").hidden = !ready || approved || rules.finish_unreviewed === "deny";
   $("#act-anyway").textContent = !review ? "Finish without a review" : !review.current ? "Finish anyway (changed since the review)" : "Finish anyway (the review did not approve)";
+  $("#act-check").hidden = !project.check_command || !task.worktree || ["merged", "discarded"].includes(task.state) || check?.state === "running";
   $("#act-update").hidden = !ready;
   $("#act-update").textContent = `Update from ${project.base_branch}`;
   $("#act-discard").hidden = running || ["merged", "discarded"].includes(task.state);
@@ -560,6 +654,8 @@ function renderDetails() {
     ["agent", agentWords[0], agentWords[1]],
     ["diff", S.files?.pending ? "…" : files.length ? `+${add} −${del} · ${S.files.count} file${S.files.count === 1 ? "" : "s"}` : "no change yet"],
     ["review", r ? `${r.verdict === "approve" ? "approve" : r.verdict === "request_changes" ? "changes asked" : "no verdict"}${r.current ? "" : " (out of date)"}` : "not yet", r ? (r.verdict === "approve" && r.current ? "ok" : "warn") : ""],
+    ["check", !project.check_command ? "none set (Tasks, under Projects)" : !v.check ? "not run yet" : `${(CHECK_WORDS[v.check.state] ?? [v.check.state])[0].replace(/^check /, "")}${v.check.current || v.check.state === "running" ? "" : " (earlier commit)"}`,
+      !v.check ? "" : v.check.state === "passed" && v.check.current ? "ok" : v.check.state === "running" ? "" : v.check.state === "passed" ? "warn" : "bad"],
     ["denied", String(denied), denied ? "bad" : ""]));
   $("#tab-changes-n").textContent = S.files?.count ? String(S.files.count) : "";
   $("#d-files").replaceChildren(...(files.length ? files.slice(0, 12).map((f) => h("div", { class: "f" }, h("span", { class: "p", title: f.path }, f.path), h("span", { class: "add" }, `+${f.add}`), f.del ? h("span", { class: "del" }, `−${f.del}`) : null)) : [h("div", { class: "dim" }, "nothing yet")]),
@@ -644,6 +740,14 @@ function chatEvent(e) {
   if (k === "result") return alone(h("div", { class: `turn-end v-normal ${d.is_error ? "bad" : ""}`, "data-kind": k }, `turn ended${d.is_error ? " with an error" : ""}${d.num_turns ? ` · ${d.num_turns} steps` : ""}${d.cost_usd ? ` · ${money(d.cost_usd)}` : ""}`));
   if (k === "review") return alone(h("div", { class: `event ${d.verdict === "approve" ? "ok" : "bad"}`, "data-kind": k }, `Review verdict: ${d.verdict === "approve" ? "approve" : d.verdict === "request_changes" ? "changes asked" : "none given"}`));
   if (k === "raw") return into("agent", h("div", { class: "toolout v-verbose", "data-kind": k }, d.text));
+  // The project's check, run by Workroom itself after the turn: its result always shows, its output when it failed.
+  if (k === "check") {
+    if (d.state === "running") return alone(h("div", { class: "event v-normal", "data-kind": k }, "Workroom runs the check: ", h("span", { class: "mono" }, d.command ?? "")));
+    const passed = d.state === "passed";
+    return alone(h("div", { class: `event ${passed ? "ok" : "bad"}`, "data-kind": k },
+      `${passed ? "✓" : "✕"} check ${passed ? "passed" : d.state === "failed" ? `failed${d.exit_code != null ? ` (exit ${d.exit_code})` : ""}` : "could not run"} on ${short(d.head).slice(0, 7)}${d.why ? `: ${d.why}` : ""} · ${seconds(d.duration_ms)}`,
+      d.output ? h("pre", { class: `toolout ${passed ? "v-verbose" : ""}` }, d.output.split("\n").slice(-12).join("\n")) : null));
+  }
 }
 function appendEvent(e) {
   if (S.seen.has(e.id)) return;
@@ -663,6 +767,10 @@ function renderAsks(perms) {
   if (key === asksKey) return;
   asksKey = key;
   $("#asks").replaceChildren(...perms.map((p) => (p.tool === "AskUserQuestion" ? questionCard(p) : permissionCard(p))));
+  // Where the conversation has no scroll of its own (a narrow window, a phone), a new request is brought into view.
+  const box = $("#stream");
+  if (perms.length && box.scrollHeight <= box.clientHeight + 1) $("#asks").scrollIntoView({ block: "center" });
+  else if (perms.length) box.scrollTop = box.scrollHeight;
 }
 async function answer(id, body) { asksKey = null; await act(() => api("POST", `/api/permissions/${id}/answer`, body)); }
 function permissionCard(p) {
@@ -769,6 +877,13 @@ async function renderReview(id) {
   S.pickFile = pick;
   renderReviewFiles(files);
   renderDiff(files, d.patch);
+  // How it was tested: the project's check, which Workroom runs itself, on the commit read here or an earlier one.
+  const c = S.view.check;
+  $("#rv-tested").replaceChildren(...(!project.check_command ? [h("div", { class: "dim" }, "No check command for this project. Set one in Tasks, under Projects, and Workroom runs it on the work after each turn.")]
+    : !c ? [h("div", { class: "dim" }, "Check "), h("span", { class: "mono" }, project.check_command), h("span", { class: "dim" }, ": not run yet.")]
+    : [h("div", {}, checkPill({ ...c, current: c.head === d.head })), h("div", { class: "mono dim" }, `$ ${c.command}`),
+      h("div", { class: "dim" }, `${c.head === d.head ? "on the commit you read" : `on ${short(c.head).slice(0, 7)}, not the commit you read`}${c.state === "running" ? "" : ` · ${seconds(c.duration_ms)}`}${c.why ? ` · ${c.why}` : ""}`),
+      c.output && c.state !== "passed" ? h("pre", { class: "toolout" }, c.output.split("\n").slice(-12).join("\n")) : ""]));
   // The review, beside the change.
   const running = task.state === "reviewing";
   $("#rv-verdict").className = `pill ${r ? (r.verdict === "approve" && r.current ? "ok" : "bad") : ""}`;
@@ -833,15 +948,15 @@ function detailWords(d) {
 
 // ------------------------------------------------------------------ wiring
 
-const STREAM_KINDS = new Set(["prompt", "say", "think", "tool", "tool_result", "ask", "answer", "note", "result", "review", "raw"]);
+const STREAM_KINDS = new Set(["prompt", "say", "think", "tool", "tool_result", "ask", "answer", "note", "result", "review", "raw", "check"]);
 function onEvent(e) {
   S.lastEvent = Math.max(S.lastEvent, e.id);
   if (e.task_id === S.open && S.open) {
     if (!S.roles[e.session_id] && e.session_id) refreshSoon();
     if (STREAM_KINDS.has(e.kind)) appendEvent(e);
-    if (["ask", "answer", "state", "review", "result", "note"].includes(e.kind)) refreshSoon();
+    if (["ask", "answer", "state", "review", "result", "note", "check"].includes(e.kind)) refreshSoon();
   }
-  if (["state", "ask", "answer"].includes(e.kind)) { reloadSoon(); recordSoon(); }
+  if (["state", "ask", "answer", "check"].includes(e.kind)) { reloadSoon(); recordSoon(); }
   else if (["tool", "say"].includes(e.kind) && ["cockpit", "needs"].includes(S.viewName)) reloadSoon();
 }
 // The count in the top bar follows the record, at most one check every few seconds.
@@ -854,9 +969,16 @@ function connect() {
   es.onmessage = (m) => { try { onEvent(JSON.parse(m.data)); } catch { /* not ours */ } };
   es.onerror = () => { live.textContent = "offline"; live.className = "chip off"; es.close(); setTimeout(() => { loadState().then(() => { refreshSoon(); connect(); }).catch(() => connect()); }, 1500); };
 }
-async function checkRecord() {
+// The server answers again from its last check while the record has not changed; `fresh` checks the whole record
+// anyway (the record button). A page that nobody can see does not ask.
+async function checkRecord(fresh = false) {
+  if (document.hidden && !fresh) return;
   const pill = $("#record-pill");
-  try { const v = await api("GET", "/api/record/verify"); S.verified = v; pill.replaceChildren(icon("link"), v.ok ? `record ${v.entries} · checks out` : "record: DOES NOT CHECK OUT"); pill.className = `chip mono ${v.ok ? "ok" : "bad"}`; }
+  try {
+    const v = await api("GET", `/api/record/verify${fresh ? "?fresh=1" : ""}`);
+    S.verified = v; pill.replaceChildren(icon("link"), v.ok ? `record ${v.entries} · checks out` : "record: DOES NOT CHECK OUT"); pill.className = `chip mono ${v.ok ? "ok" : "bad"}`;
+    pill.title = `The record of every step, and whether it checks out. Last checked ${when(v.checked_ts)}; click to check it all again.`;
+  }
   catch (e) { pill.textContent = "record: cannot be read"; pill.className = "chip mono bad"; }
 }
 
@@ -907,6 +1029,7 @@ $("#act-review").addEventListener("click", () => taskAct("review", {}, "A second
 const merge = (anyway) => taskAct("merge", { anyway, head: S.looked || S.view?.task.head_sha || undefined }, "Merged.");
 $("#act-merge").addEventListener("click", () => merge(false));
 $("#act-anyway").addEventListener("click", () => merge(true));
+$("#act-check").addEventListener("click", () => taskAct("check", {}, "The check runs."));
 $("#act-update").addEventListener("click", () => taskAct("update", {}, "Updating from the base branch."));
 $("#act-discard").addEventListener("click", async () => {
   if (!window.confirm("Discard this task? Its worktree is removed. Its branch stays in the project.")) return;
@@ -950,7 +1073,8 @@ $("#settings-open").addEventListener("click", openSettings);
 $("#settings-close").addEventListener("click", () => ($("#settings").hidden = true));
 $("#consent-later").addEventListener("click", () => ($("#consent").hidden = true));
 $("#consent-open").addEventListener("click", () => loadConsent().then(showConsent).catch((e) => toast(e.message, true)));
-$("#record-pill").addEventListener("click", () => { checkRecord(); go("record"); });
+$("#notify-toggle").addEventListener("click", () => toggleNotify().catch((e) => toast(e.message, true)));
+$("#record-pill").addEventListener("click", () => { checkRecord(true); go("record"); });
 
 // A consent that cannot be read stops no one from seeing their tasks: an agent's start asks for it again anyway.
 await loadConsent().catch((e) => toast(`"Before you start" could not be read: ${e.message}`, true));
@@ -960,5 +1084,6 @@ try {
   route();
 } catch (e) { toast(`The program did not answer: ${e.message}`, true); }
 connect();
-checkRecord();
+checkRecord(true);
 setInterval(checkRecord, 20000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkRecord(); });

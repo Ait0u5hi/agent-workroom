@@ -64,6 +64,11 @@ try {
   ok(await b.evaluate("!document.querySelector('#pc-add').disabled") && (await b.evaluate("document.querySelectorAll('#projects .project').length")) === 0, "the check adds nothing; its Add button does", await b.text("#pc-body"));
   await b.evaluate("document.querySelector('#toast').hidden = true"); await shot("first-project.png");
   await b.click("#pc-add"); await b.until("document.querySelector('#project-check').hidden && document.querySelectorAll('#projects .project').length === 1", "the project to be added");
+  // The project's check: the person writes the command beside the project, in the Tasks view.
+  await b.evaluate("location.hash = 'tasks'"); await b.wait("#project-table .check-command", 5000);
+  await b.evaluate("(() => { const i = document.querySelector('#project-table .check-command'); i.value = 'test -f a.txt'; i.dispatchEvent(new Event('input')); document.querySelector('#project-table .check-save').click(); })()");
+  await b.until("/runs it after each turn/.test(document.querySelector('#toast').textContent)", "the check command to be saved");
+  ok(await b.evaluate("document.querySelector('#project-table .check-command').value") === "test -f a.txt", "a check command is set beside the project");
   await b.evaluate("document.querySelector('#record-pill').click()"); await b.wait("#verify-all-banner", 10000);
   ok(/checks out/.test(await b.text("#verify-all-banner")) && /project\.add/.test(await b.text("#record-all-body")), "the record button opens the whole record and says whether it checks out", await b.text("#view-record"));
 
@@ -77,10 +82,19 @@ try {
   await b.type("#task-title", "Two"); await b.type("#task-prompt", "write a.txt <b>hello</b>\nask Which word?|alpha|beta\nsay <img src=x onerror=alert(1)>\nreviewer: verdict APPROVE"); await b.click("#task-create");
   await b.until("document.querySelector('#t-key').textContent === 'T2' && !document.querySelector('#task').hidden", "the second task to open");
   ok(/asks before edits and commands/.test(await b.text("#t-meta")), "a task's header says that it asks", await b.text("#t-meta"));
+  // What waits on the person: counted in the tab's title, and a notification when the page is not in view.
+  await b.evaluate(`(() => { window.__notes = []; window.Notification = class { static permission = "default"; static requestPermission() { Notification.permission = "granted"; return Promise.resolve("granted"); } constructor(t, o) { window.__notes.push([t, o?.body ?? ""]); } }; })()`);
+  await b.click("#notify-toggle"); await b.until("document.querySelector('#notify-toggle').textContent === 'notifications on'", "notifications to be on");
+  await b.evaluate("Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })");
   await b.click("#act-start");
   // The Cockpit shows what the agent asks, and answers it without opening the task.
   await b.evaluate("location.hash = 'cockpit'");
   await b.wait(".need[data-task='2'] .need-always", 30000);
+  await b.until("document.title.startsWith('(1) ')", "the title to count the request");
+  await b.until("window.__notes.length > 0", "the notification");
+  const notes = await b.evaluate("window.__notes");
+  ok(/^T2 asks to use Write$/.test(notes[0][0]) && /a\.txt/.test(notes[0][1]), "a request that waits is counted in the tab's title, and is a notification while the page is not in view", JSON.stringify(notes));
+  await b.evaluate("delete document.hidden");
   ok(/asks to edit/.test(await b.text(".need[data-task='2']")) && /a\.txt/.test(await b.text(".need[data-task='2']")), "the Cockpit says what a waiting agent asks", await b.text("#needs-cards"));
   ok(/T1/.test(await b.text("[data-col=new]")) && await b.evaluate("document.querySelector('#needs-count').textContent") === "1", "the board and the left column say where each task stands", await b.text("#board"));
   await shot("cockpit.png");
@@ -95,7 +109,11 @@ try {
   await b.wait(".q-own", 20000); await b.type(".q-own", "gamma"); await shot("question.png"); await b.click(".q-send"); await ready();
   await b.until("/the answer was: gamma/.test(document.querySelector('#stream').textContent)", "the answer to reach the agent");
   ok(true, "a question can be answered in the person's own words");
+  await b.until("document.title === 'Agent Workroom'", "the title to have nothing waiting");
+  ok(true, "with nothing waiting the title is plain again");
   await b.until("/allowed without asking: Write/.test(document.querySelector('#t-meta').textContent)", "the header to follow");
+  await b.until("/check passed/.test(document.querySelector('#t-check').textContent)", "the check after the turn", 30000);
+  ok(/test -f a\.txt/.test(await b.text("#t-check")) && /check passed/.test(await b.text("#stream")), "after the turn the task shows the check that Workroom ran, and its result", await b.text("#t-check"));
   ok(/<img src=x/.test(await b.text("#stream")) && await b.evaluate("document.querySelectorAll('#stream img, #stream b').length") === 0, "what an agent writes is shown as text, not as markup");
   // The task as a conversation: what you sent under your name, the agent's steps as rows, and a panel of what it changed.
   ok(/write a\.txt/.test(await b.text("#stream .msg.you")) && await b.evaluate("document.querySelectorAll('#stream .toolrow').length") >= 2, "the conversation shows what you sent and the agent's steps", await b.text("#stream"));
@@ -108,6 +126,7 @@ try {
 
   await b.evaluate("document.querySelector('[data-tab=changes]').click()"); await b.until("/<b>hello/.test(document.querySelector('#diff').textContent)", "the diff");
   ok(/a\.txt/.test(await b.text("#rv-files")) && /Finishing takes/.test(await b.text(".finish-bar")) && await b.evaluate("document.querySelector('#details').offsetParent === null"), "Review & finish lists the files and says what Finish takes", await b.text("#pane-changes"));
+  ok(/check passed/.test(await b.text("#rv-tested")) && /test -f a\.txt/.test(await b.text("#rv-tested")) && /the commit you read/.test(await b.text("#rv-tested")), "Review & finish says how the work was tested: the project's check, on the commit read", await b.text("#rv-tested"));
   await shot("changes.png");
   // The branch moves on after the person looked, without the page being told.
   const worktree = `${base}/data/worktrees/t2`;
