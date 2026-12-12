@@ -116,3 +116,23 @@ file, behind the environment variables of the same meaning.
   reach meets "Before you start" at that start instead of mid-task. The data folder is not changed from the page,
   which would come back empty. Not chosen: settings kept by the page alone, which `workroom config` and a hand-edited
   file would not see.
+
+## 11. Your rules, not ours
+
+What an agent may do without asking is the person's to set: `rules.edits`, `rules.commands` and `rules.other_tools`
+each say allow, ask or deny, and `rules.finish_unreviewed` says whether a task no review approved may be finished. They
+are settings like the others, so the file, the variables, `workroom config` and the Settings panel all reach them.
+"Before you start" lists them in place of fixed lines about what Workroom will and will not do.
+
+- **Why:** Workroom is meant for any kind of work, not only code, and the people using it know what their work needs.
+  A list of things the program refuses on their behalf ("will not merge") reads as the program's judgement, and some of
+  it does not fit work that is not a git repository.
+- **Kept fixed:** what keeps the rules honest, not what they allow. A question an agent puts to the person is theirs to
+  answer. A reviewing agent only reads. An agent cannot change the rules: the settings file is outside its sandbox. A
+  change of rule shows "Before you start" again, whose acceptance in the record holds the rules it was given with.
+  The sandbox, the network list and the record are features, not rules.
+- **The defaults** are what Workroom did before: every request asks, and a task may be merged without a review when
+  the person presses for it. Nobody's setup changes behaviour; the text changes, so it is accepted once more.
+- **Not chosen:** reading files as a rule: the agent program reads its own work copy without asking, so a rule could
+  not hold. Rules per project, and presets ("careful", "hands-off"): later, once the single set has been used.
+- **Would change it:** work that is not a git repository, where "finishing" a task is a step other than a merge.
