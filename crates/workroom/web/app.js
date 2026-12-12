@@ -2,6 +2,29 @@
 // stream. Everything an agent wrote is put on the page as text, never as markup.
 const S = { state: null, open: null, looked: null, view: null, tab: "session", seen: new Set(), lastEvent: 0, roles: {} };
 const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+// Line icons, drawn here so the page needs no image file. Each is one or more SVG path strings on a 24 by 24 grid.
+const ICONS = {
+  logo: ["M12 3v4", "M12 17v4", "M3 12h4", "M17 12h4", "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8"],
+  search: ["M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14", "M20 20l-4-4"],
+  plus: ["M12 5v14", "M5 12h14"],
+  grid: ["M4 4h6v6H4z", "M14 4h6v6h-6z", "M4 14h6v6H4z", "M14 14h6v6h-6z"],
+  inbox: ["M4 13l3-8h10l3 8", "M4 13v6h16v-6h-5l-1 2h-4l-1-2z"],
+  check: ["M4 5h16v14H4z", "M8 12l3 3l5-6"],
+  link: ["M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1", "M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"],
+  shield: ["M12 3l7 3v6c0 4-3 7-7 9c-4-2-7-5-7-9V6z"],
+  gear: ["M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "M12 2v3", "M12 19v3", "M2 12h3", "M19 12h3", "M5 5l2 2", "M17 17l2 2", "M5 19l2-2", "M17 7l2-2"],
+  branch: ["M6 3v12", "M6 15a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "M18 4a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "M18 10c0 5-6 4-12 6"],
+};
+function icon(name) {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("class", "i"); svg.setAttribute("aria-hidden", "true");
+  for (const d of ICONS[name] ?? []) { const path = document.createElementNS(NS, "path"); path.setAttribute("d", d); svg.append(path); }
+  return svg;
+}
+for (const el of $$("[data-icon]")) el.replaceChildren(icon(el.dataset.icon));
 
 function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
@@ -38,7 +61,19 @@ async function act(fn, okText) {
   finally { reloadSoon(); refreshSoon(); }
 }
 
-const STATE_WORDS = { new: ["not started", ""], working: ["agent working", "info"], reviewing: ["under review", "info"], idle: ["ready for you", "warn"], reviewed: ["reviewed", "ok"], merged: ["merged", "ok"], discarded: ["discarded", ""] };
+// Finishing a task ends its work; in a git project it merges the task's branch into the base branch.
+const STATE_WORDS = { new: ["not started", ""], working: ["agent working", "info"], reviewing: ["under review", "info"], idle: ["ready for you", "warn"], reviewed: ["reviewed", "ok"], merged: ["finished", "ok"], discarded: ["discarded", ""] };
+// Where a task stands for the person: what the Cockpit and the left column sort by. A task whose agent asks something
+// waits on the person, whatever its state says.
+function stageOf(t) {
+  if (t.pending > 0) return "asks";
+  if (t.state === "new") return "new";
+  if (["working", "reviewing"].includes(t.state)) return "running";
+  if (t.state === "idle" || t.state === "reviewed") return t.review && t.review_current ? "reviewed" : "yours";
+  if (t.state === "merged") return "finished";
+  return "other";
+}
+const STAGE_DOT = { asks: "warn", yours: "warn", running: "info", reviewed: "ok", finished: "", new: "", other: "" };
 function statePill(task) {
   if (task.pending > 0) return h("span", { class: "pill bad" }, "needs your answer");
   const [word, cls] = STATE_WORDS[task.state] ?? [task.state, ""];
@@ -46,6 +81,7 @@ function statePill(task) {
 }
 const when = (ts) => (ts ? new Date(ts * 1000).toLocaleTimeString() : "");
 const short = (sha) => (sha ?? "").slice(0, 10);
+const seconds = (ms) => `${Math.round((ms ?? 0) / 100) / 10} s`;
 const money = (x) => (x ? `$${Number(x).toFixed(4)}` : "");
 
 // ------------------------------------------------------------------ before you start
@@ -171,26 +207,35 @@ async function changeProjectSetting(body) {
 async function loadState() {
   S.state = await api("GET", "/api/state");
   const st = S.state;
-  $("#agent-line").textContent = `agent: ${st.agent.id}, sandbox: ${st.agent.sandbox}`;
-  $("#projects").replaceChildren(...(st.projects.length ? st.projects.map((p) => h("div", { class: "project", "data-project": p.id },
-    h("div", { class: "name" }, p.name, " ", h("span", { class: "pill" }, p.base_branch),
-      p.own_settings?.length ? h("span", { class: "pill info", title: `Its own: ${p.own_settings.join(", ")}` }, "own settings") : null,
-      " ", h("button", { class: "quiet small project-settings-open", type: "button", title: "What this project's agents may reach and do", onclick: () => openProjectSettings(p.id) }, "settings")),
-    h("div", { class: "path dim small mono" }, p.path), checkCommandRow(p))) : [h("div", { class: "dim small" }, "No project yet.")]));
+  const net = st.agent.network ?? [];
+  $("#agent-line").replaceChildren(icon("shield"), `${st.agent.sandbox} · net: ${net.length ? net.map((x) => x.replace(/:443$/, "")).join(", ") : "none"}`);
   const sel = $("#task-project");
   const chosen = sel.value;
   sel.replaceChildren(...st.projects.map((p) => h("option", { value: p.id, selected: String(p.id) === chosen }, p.name)));
   $("#task-new").disabled = st.projects.length === 0;
   editsChoice(editsRuleOf(sel.value));
-  const name = (id) => st.projects.find((p) => p.id === id)?.name ?? "";
-  $("#tasks").replaceChildren(...(st.tasks.length ? st.tasks.map((t) => h("div", { class: `card ${t.id === S.open ? "open" : ""}`, "data-task": t.id, onclick: () => openTask(t.id) },
-    h("div", {}, h("span", { class: "key" }, `T${t.id}`), t.title),
-    h("div", { class: "meta" }, statePill(t), h("span", { class: "pill" }, name(t.project_id)),
-      t.review && t.state !== "merged" && !t.review_current ? h("span", { class: "pill warn" }, "review: out of date") : null,
-      t.review === "approve" && t.state !== "merged" && t.review_current ? h("span", { class: "pill ok" }, "review: approve") : null,
-      t.review === "request_changes" && t.review_current ? h("span", { class: "pill bad" }, "review: changes asked") : null,
-      checkPill(t.check)))) : [h("div", { class: "dim small" }, "No task yet.")]));
+  renderSide();
+  renderCockpit();
+  if (S.viewName === "tasks") renderTaskTable();
   noticeWaiting(st);
+}
+const projectName = (id) => S.state?.projects.find((p) => p.id === id)?.name ?? "";
+// The left column: where to go, and every task under its project, with a dot for where it stands.
+function renderSide() {
+  const st = S.state;
+  const needs = st.tasks.filter((t) => ["asks", "yours", "reviewed"].includes(stageOf(t)));
+  $("#needs-count").textContent = String(needs.length); $("#needs-count").hidden = !needs.length;
+  $("#tasks-count").textContent = String(st.tasks.length);
+  $("#projects").replaceChildren(...(st.projects.length ? st.projects.map((p) => h("div", { class: "project", "data-project": p.id },
+    h("div", { class: "pname", title: p.path }, icon("branch"), h("span", {}, p.name),
+      h("button", { class: "add", type: "button", title: `New task in ${p.name}`, "aria-label": `New task in ${p.name}`, onclick: () => newTask(p.id) }, "+")),
+    st.tasks.filter((t) => t.project_id === p.id && t.state !== "merged").map(taskLink),
+    st.tasks.filter((t) => t.project_id === p.id && t.state === "merged").slice(0, 3).map(taskLink))) : [h("div", { class: "empty-note" }, "No project yet.")]));
+  $("#jump-list").replaceChildren(...st.tasks.map((t) => h("option", { value: `T${t.id} ${t.title}` })));
+}
+function taskLink(t) {
+  return h("button", { class: `tnav ${t.id === S.open ? "open" : ""}`, type: "button", "data-task": t.id, onclick: () => go(`task-${t.id}`) },
+    h("span", { class: `dot ${STAGE_DOT[stageOf(t)]}` }), h("span", { class: "t" }, t.title), h("span", { class: "k" }, `T${t.id}`));
 }
 // ------------------------------------------------------------------ what waits on the person
 
@@ -206,7 +251,7 @@ function notify(text, body, taskId, tag) {
   if (!notifyOn() || (!document.hidden && S.open === taskId)) return;
   try {
     const n = new Notification(text, { body, tag });
-    n.onclick = () => { window.focus(); openTask(taskId).catch(() => {}); n.close?.(); };
+    n.onclick = () => { window.focus(); go(`task-${taskId}`); n.close?.(); };
   } catch { /* the browser said no */ }
 }
 function noticeWaiting(st) {
@@ -236,7 +281,7 @@ function renderNotifyToggle() {
   if (typeof Notification === "undefined") { b.hidden = true; return; }
   const blocked = Notification.permission === "denied";
   b.textContent = blocked ? "notifications blocked" : notifyOn() ? "notifications on" : "notify me";
-  b.className = `pill ${notifyOn() ? "on" : ""}`;
+  b.className = `chip ${notifyOn() ? "on" : ""}`;
   b.title = blocked ? "This browser blocks notifications from this page; allow them in its site settings" : notifyOn() ? "Click to stop the notifications" : "A browser notification when an agent waits on you and this page is not in view";
 }
 async function toggleNotify() {
@@ -312,24 +357,230 @@ async function addProject() {
   const path = S.checked?.path;
   if (!path) return;
   const p = await act(() => api("POST", "/api/projects", { path }), "Project added.");
-  if (p) { $("#project-path").value = ""; $("#project-check").hidden = true; S.checked = null; }
+  if (p) { $("#project-path").value = ""; $("#project-check").hidden = true; $("#project-dialog").hidden = true; S.checked = null; }
 }
 async function createTask() {
-  const body = { project_id: Number($("#task-project").value), title: $("#task-title").value, prompt: $("#task-prompt").value, model: $("#task-model").value, mode: $("#task-mode").value };
+  const prompt = $("#task-prompt").value;
+  const body = { project_id: Number($("#task-project").value), title: $("#task-title").value.trim() || prompt.trim().split("\n")[0].slice(0, 80), prompt: $("#task-prompt").value, model: $("#task-model").value, mode: $("#task-mode").value };
   const t = await act(() => api("POST", "/api/tasks", body), "Task created.");
   if (!t) return;
-  $("#task-title").value = ""; $("#task-prompt").value = ""; $("#task-form").hidden = true;
+  $("#task-title").value = ""; $("#task-prompt").value = ""; $("#task-dialog").hidden = true;
   await loadState().catch(() => {});
-  openTask(t.id);
+  go(`task-${t.id}`);
 }
+
+// ------------------------------------------------------------------ views and the Cockpit
+
+// One view at a time beside the left column. The address says which (#cockpit, #needs, #task-7), so a reload or the
+// browser's back button lands where the person was.
+const VIEWS = ["cockpit", "needs", "tasks", "record", "sandbox", "task"];
+function showView(name) {
+  S.viewName = name;
+  for (const v of VIEWS) $(`#view-${v}`, document)?.toggleAttribute("hidden", v !== name);
+  $("#task").hidden = name !== "task";
+  $("#main").classList.toggle("full", name === "task");
+  for (const b of $$(".nav-item[data-view]")) b.classList.toggle("on", b.dataset.view === name);
+  if (name !== "task") { S.open = null; for (const b of $$(".tnav.open")) b.classList.remove("open"); }
+  if (name === "record") renderRecordView();
+  if (name === "sandbox") renderSandboxView();
+  if (name === "tasks") renderTaskTable();
+  if (name === "cockpit" || name === "needs") renderCockpit();
+}
+function go(where) { if (location.hash !== `#${where}`) location.hash = where; else route(); }
+function route() {
+  const m = /^#task-(\d+)$/.exec(location.hash);
+  if (m) { const id = Number(m[1]); if (id !== S.open || S.viewName !== "task") openTask(id); return; }
+  const name = location.hash.slice(1);
+  showView(VIEWS.includes(name) && name !== "task" ? name : "cockpit");
+}
+
+const ago = (ts) => {
+  const s = Math.max(0, Math.floor(Date.now() / 1000) - (ts || 0));
+  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
+};
+const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime() / 1000; };
+// The last thing an agent did, in one line.
+function activityWords(a) {
+  if (!a) return "";
+  const d = a.data ?? {};
+  if (a.kind === "tool") return `${d.name ?? "tool"} · ${toolWords(d.name, d.input)}`;
+  if (a.kind === "ask") return `asks · ${toolWords(d.tool, d.input)}`;
+  return String(d.text ?? "").split("\n")[0];
+}
+
+// What each waiting task asks, loaded once per set of open requests: the Cockpit shows the command or the question
+// itself, so it can be answered without opening the task.
+S.asks = {};
+async function loadAsks(tasks) {
+  const want = tasks.filter((t) => t.pending > 0);
+  const stale = want.filter((t) => S.asks[t.id]?.n !== t.pending);
+  if (!stale.length) return false;
+  await Promise.all(stale.map(async (t) => {
+    const v = await api("GET", `/api/tasks/${t.id}`).catch(() => null);
+    if (v) S.asks[t.id] = { n: t.pending, perms: v.permissions };
+  }));
+  return true;
+}
+function askWhat(p) {
+  const i = p.input ?? {};
+  if (p.tool === "AskUserQuestion") return ["has a question", h("div", { class: "what" }, `“${i.questions?.[0]?.question ?? "a question"}”`)];
+  if (p.tool === "Bash") return ["asks to run", h("pre", {}, `$ ${local(i.command ?? "")}`)];
+  if (i.file_path) return [`asks to ${p.tool === "Read" ? "read" : "edit"}`, h("pre", {}, local(i.file_path))];
+  return [`asks to use ${p.tool}`, h("pre", {}, JSON.stringify(i).slice(0, 300))];
+}
+// One card for one task that waits on the person, with the buttons that answer it.
+function needCard(t) {
+  const stage = stageOf(t);
+  const head = (tag, cls = "warn") => h("div", { class: "top" }, h("span", {}, `T${t.id}`), h("span", {}, projectName(t.project_id)), h("span", { class: `pill ${cls} tag` }, tag));
+  const open = (label = "Open", tab) => h("button", { type: "button", onclick: () => { go(`task-${t.id}`); if (tab) setTimeout(() => showTab(tab), 150); } }, label);
+  if (stage === "asks") {
+    const p = S.asks[t.id]?.perms?.[0];
+    if (!p) return h("div", { class: "need", "data-task": t.id }, head("asks you"), h("h3", {}, t.title), h("div", { class: "row" }, open("Answer")));
+    const [tag, what] = askWhat(p);
+    const more = t.pending > 1 ? h("div", { class: "dim small" }, `and ${t.pending - 1} more`) : null;
+    if (p.tool === "AskUserQuestion") return h("div", { class: "need", "data-task": t.id, "data-perm": p.id }, head(tag), h("h3", {}, t.title), what, more, h("div", { class: "row" }, open("Answer")));
+    return h("div", { class: "need", "data-task": t.id, "data-perm": p.id }, head(tag), h("h3", {}, t.title), what, more,
+      h("div", { class: "row" },
+        h("button", { class: "primary need-allow", type: "button", onclick: () => answer(p.id, { decision: "allow" }) }, "Allow once"),
+        h("button", { class: "need-always", type: "button", title: `Allow ${p.tool} for the rest of this task`, onclick: () => answer(p.id, { decision: "allow_always" }) }, `Always in T${t.id}`),
+        open("Deny…")));
+  }
+  if (stage === "reviewed") {
+    const approve = t.review === "approve";
+    return h("div", { class: `need ${approve ? "ready" : "changes"}`, "data-task": t.id },
+      head(approve ? "ready to finish" : "changes asked", approve ? "ok" : "bad"), h("h3", {}, t.title),
+      h("div", { class: "what" }, approve ? `The reviewer approves commit ${short(t.head_sha).slice(0, 7)}.` : "The reviewer asks for changes."),
+      h("div", { class: "row" }, approve ? open("Review & finish", "changes") : open("Read the review", "changes"), approve ? open("Send back", "changes") : null));
+  }
+  return h("div", { class: "need", "data-task": t.id }, head(t.review && !t.review_current ? "changed since review" : "your turn"), h("h3", {}, t.title),
+    h("div", { class: "what" }, activityWords(t.activity) || "The agent's turn ended."),
+    h("div", { class: "row" },
+      h("button", { class: "primary", type: "button", onclick: () => act(() => api("POST", `/api/tasks/${t.id}/review`, {}), "A second agent is reviewing the change.") }, t.review ? "Ask for review again" : "Ask for review"),
+      open("Open")));
+}
+const BOARD = [["new", "Not started", ""], ["needs", "Needs you", "warn"], ["running", "Running", "info"], ["reviewed", "Reviewed", "ok"], ["finished", "Finished today", "dim"]];
+async function renderCockpit() {
+  const st = S.state;
+  if (!st) return;
+  const tasks = st.tasks;
+  const needs = tasks.filter((t) => ["asks", "yours", "reviewed"].includes(stageOf(t)));
+  // Questions first, oldest wait first; then what is ready to finish; then the rest.
+  const order = { asks: 0, reviewed: 1, yours: 2 };
+  needs.sort((a, b) => order[stageOf(a)] - order[stageOf(b)] || (a.state_ts ?? 0) - (b.state_ts ?? 0));
+  const running = tasks.filter((t) => stageOf(t) === "running");
+  const projects = new Set(tasks.map((t) => t.project_id)).size;
+  $("#cockpit-sum").textContent = `${tasks.length} task${tasks.length === 1 ? "" : "s"} across ${projects} project${projects === 1 ? "" : "s"} · ${running.length} running · ${needs.length} need${needs.length === 1 ? "s" : ""} you`;
+  $("#empty").hidden = st.projects.length > 0;
+  $("#cockpit-overview").hidden = $("#board-section").hidden = st.projects.length === 0;
+  if (await loadAsks(needs)) return renderCockpit();
+  $("#needs-n").textContent = String(needs.length);
+  const cards = needs.map(needCard);
+  $("#needs-cards").replaceChildren(...(cards.length ? cards : [h("div", { class: "empty-note" }, "Nothing waits on you.")]));
+  $("#needs-list").replaceChildren(...(needs.length ? needs.map(needCard) : [h("div", { class: "empty-note" }, "Nothing waits on you.")]));
+  $("#running-n").textContent = String(running.length);
+  $("#running").replaceChildren(...(running.length ? running.map((t) => h("div", { class: "run", "data-task": t.id, onclick: () => go(`task-${t.id}`) },
+    h("span", { class: "k" }, `T${t.id}`),
+    h("div", {}, h("div", { class: "t" }, t.title), h("div", { class: "sub" }, [projectName(t.project_id), t.model, t.state === "reviewing" ? "reviewer" : ""].filter(Boolean).join(" · "))),
+    h("div", { class: "act" }, activityWords(t.activity) || "starting…"),
+    h("div", { class: "el" }, ago(t.state_ts)))) : [h("div", { class: "empty-note" }, "No agent is working.")]));
+  const today = startOfToday();
+  const col = { new: [], needs: needs, running, reviewed: [], finished: tasks.filter((t) => t.state === "merged" && (t.state_ts ?? 0) >= today) };
+  col.new = tasks.filter((t) => stageOf(t) === "new");
+  col.needs = needs.filter((t) => stageOf(t) !== "reviewed");
+  col.reviewed = needs.filter((t) => stageOf(t) === "reviewed");
+  $("#board").replaceChildren(...BOARD.map(([key, title, cls]) => h("div", { class: "col", "data-col": key },
+    h("h5", { class: `sec ${cls}` }, `${title} · ${col[key].length}`),
+    col[key].map((t) => h("div", { class: "bcard", "data-task": t.id, onclick: () => go(`task-${t.id}`) }, h("span", { class: "k" }, `T${t.id} · ${projectName(t.project_id)}`), t.title)))));
+  happenedSoon();
+}
+
+// The last few entries of the record, in words. Read at most once every few seconds.
+const ACTION_WORDS = {
+  "task.create": (d) => `new task: ${d.title ?? ""}`, "task.start": () => "started", "task.merge": (d) => `finished into ${d.into ?? "the base"}`,
+  "task.discard": () => "discarded", "task.sendback": () => "sent back to the author", "task.update": () => "updated from the base",
+  "permission.ask": (d) => `asks: ${d.what ?? d.tool ?? ""}`, "permission.answer": (d) => `${d.decision === "deny" ? "denied" : d.decision === "allow_always" ? "always allowed" : "allowed"} ${d.tool ?? ""}`,
+  "permission.rule": (d) => `${d.decision === "deny" ? "refused" : "allowed"} by a rule: ${d.what ?? d.tool ?? ""}`,
+  "review.start": () => "review started", "review.verdict": (d) => `review finished · ${d.verdict === "approve" ? "approve" : d.verdict === "request_changes" ? "changes asked" : "no verdict"}`,
+  "prompt.send": (d) => (d.role === "reviewer" ? "asked the reviewer" : `prompt: ${String(d.text ?? "").split("\n")[0]}`), "turn.end": (d) => `turn ended${d.state === "failed" ? " with an error" : ""}`,
+  "work.commit": (d) => `committed ${short(d.commit).slice(0, 7)}`, "consent.accept": () => "accepted Before you start", "project.add": (d) => `added a project ${d.name ?? ""}`,
+  "settings.set": (d) => `set ${d.key ?? "a setting"}`, "settings.unset": (d) => `took ${d.key ?? "a setting"} out of the file`, "workroom.start": () => "Workroom started", "session.sandbox": () => "sandbox up", "session.stop": () => "stopped", "work.problem": (d) => `problem: ${d.what ?? ""}`,
+  "work.takeback": (d) => `brought back ${d.written ?? 0} file${d.written === 1 ? "" : "s"}${d.removed ? `, ${d.removed} removed` : ""}`,
+  "work.left_out": (d) => `left out of the commit as build output: ${(d.build_output ?? []).join(", ")}`,
+  "check.run": (d) => `check ${d.state === "passed" ? "passed" : d.state === "failed" ? "failed" : "could not run"} on ${short(d.head).slice(0, 7)}`,
+  "consent.withdraw": () => "took back Before you start", "workroom.recover": () => "picked up after a restart",
+  "wall.unsure": () => "the wall may be weaker: the account's own settings outrank it", "task.start_failed": (d) => `the start failed: ${d.why ?? ""}`,
+  "session.settings_removed": (d) => `removed a settings file the agent wrote: ${d.file ?? ""}`,
+};
+// An action this page has no words for yet is still read as words, not as a key.
+const actionWords = (e) => (ACTION_WORDS[e.action] ?? (() => e.action.replace(/[._]/g, " ")))(e.detail ?? {});
+let happenedTimer = null, happenedAt = 0;
+function happenedSoon() {
+  if (happenedTimer) return;
+  happenedTimer = setTimeout(async () => {
+    happenedTimer = null; happenedAt = Date.now();
+    const rec = await api("GET", "/api/record?limit=8").catch(() => null);
+    if (!rec) return;
+    $("#happened").replaceChildren(...(rec.entries.length ? [...rec.entries].reverse().flatMap((e) => {
+      const task = /^task\/(\d+)$/.exec(e.subject ?? "")?.[1];
+      const you = e.actor === "person";
+      const who = you ? "you" : task ? `T${task}` : e.actor;
+      const words = local(actionWords(e));
+      return [h("span", { class: "ts" }, when(e.ts)), h("span", { class: `who ${you ? "you" : task ? "task" : ""} ${/problem|refus|deny/.test(e.action) ? "bad" : ""}` }, who),
+        h("span", { class: "what", title: words }, you && task ? `${words} · T${task}` : words)];
+    }) : [h("span", { class: "empty-note" }, "Nothing yet.")]));
+  }, Math.max(300, 3000 - (Date.now() - happenedAt)));
+}
+
+function renderTaskTable() {
+  const st = S.state;
+  if (!st) return;
+  $("#task-table").replaceChildren(h("table", {}, h("thead", {}, h("tr", {}, ["", "task", "project", "state", "review", "model", "check", "since"].map((x) => h("th", {}, x)))),
+    h("tbody", {}, st.tasks.map((t) => h("tr", { class: "click", "data-task": t.id, onclick: () => go(`task-${t.id}`) },
+      h("td", { class: "dim" }, `T${t.id}`), h("td", {}, t.title), h("td", {}, projectName(t.project_id)), h("td", {}, statePill(t)),
+      h("td", {}, t.review ? `${t.review === "approve" ? "approve" : "changes asked"}${t.review_current ? "" : " (out of date)"}` : ""),
+      h("td", {}, t.model || "default"), h("td", {}, checkPill(t.check) ?? ""), h("td", { class: "dim" }, ago(t.state_ts)))))));
+  $("#project-table").replaceChildren(st.projects.length ? h("table", { class: "projects" }, h("thead", {}, h("tr", {}, ["project", "folder", "base", "check command", "its own settings"].map((x) => h("th", {}, x)))),
+    h("tbody", {}, st.projects.map((p) => h("tr", { "data-project": p.id }, h("td", {}, p.name), h("td", { class: "mono dim" }, p.path), h("td", { class: "mono" }, p.base_branch), h("td", {}, checkCommandRow(p)),
+      h("td", {}, h("button", { class: "project-settings-open", type: "button", title: "What this project's agents may reach and do, in place of what every project has", onclick: () => openProjectSettings(p.id) },
+        p.own_settings?.length ? `${p.own_settings.length} of its own` : "as every project"))))))
+    : h("p", { class: "empty-note" }, "No project yet."));
+}
+function verifyBanner(ver, id) {
+  return h("div", { class: `banner ${ver.ok ? "ok" : "bad"}`, id },
+    ver.ok ? `The record checks out: ${ver.entries} entries, each chained to the one before, all ${ver.anchored} matched against the second copy.` : `The record does NOT check out: ${(ver.problems ?? []).map((p) => p.problem).join("; ")}`,
+    h("div", { class: "small mono" }, ver.command ?? ""));
+}
+function recordTable(entries) {
+  return h("table", {}, h("thead", {}, h("tr", {}, ["#", "time", "who", "what", "detail"].map((x) => h("th", {}, x)))),
+    h("tbody", {}, entries.map((e) => h("tr", { "data-action": e.action }, h("td", {}, e.seq), h("td", {}, when(e.ts)), h("td", {}, e.actor), h("td", {}, e.action),
+      h("td", { class: "detail" }, detailWords(e.detail))))));
+}
+async function renderRecordView() {
+  const [rec, ver] = await Promise.all([api("GET", "/api/record?limit=500"), api("GET", "/api/record/verify")]).catch((e) => [{ entries: [] }, { ok: false, problems: [{ problem: e.message }] }]);
+  if (S.viewName !== "record") return;
+  $("#record-all-verify").replaceChildren(verifyBanner(ver, "verify-all-banner"));
+  $("#record-all-body").replaceChildren(recordTable([...rec.entries].reverse()));
+}
+function sandboxFacts() {
+  const a = S.state?.agent ?? {};
+  const r = a.rules ?? {};
+  return h("dl", { class: "facts" },
+    h("dt", {}, "Agent program"), h("dd", { class: "mono" }, a.program ?? ""),
+    h("dt", {}, "Sandbox"), h("dd", {}, a.sandbox ?? ""),
+    h("dt", {}, "Network"), h("dd", {}, (a.network ?? []).length ? `only ${a.network.join(", ")}, through a proxy run for each session` : "none"),
+    h("dt", {}, "Sign-in"), h("dd", {}, a.sign_in ?? ""),
+    h("dt", {}, "Files"), h("dd", {}, "a copy of the task's worktree with no git metadata; what comes back is checked, then committed on the task's branch"),
+    Object.keys(r).length ? [h("dt", {}, "Your rules"), h("dd", {}, Object.entries(r).map(([k, v]) => `${k.replaceAll("_", " ")}: ${v}`).join(" · "))] : null);
+}
+function renderSandboxView() { $("#sandbox-all").replaceChildren(h("div", { class: "panel" }, sandboxFacts())); }
 
 // ------------------------------------------------------------------ one task
 
 async function openTask(id) {
-  S.open = id; S.looked = null; S.seen = new Set(); S.tab = "session"; asksKey = null;
-  try { localStorage.setItem("workroom.open", String(id)); } catch { /* private mode */ }
+  S.open = id; S.looked = null; S.seen = new Set(); S.tab = "session"; asksKey = null; chatLast = null; S.files = null;
   $("#stream").replaceChildren(); $("#asks").replaceChildren(); $("#followup").value = "";
-  $("#empty").hidden = true; $("#task").hidden = false;
+  showView("task");
+  $("#t-key").textContent = `T${id}`;
   await refreshTask();
   showTab("session");
   reloadSoon();
@@ -343,10 +594,14 @@ async function refreshTask() {
   if (S.open !== id) return;
   S.view = v;
   S.roles = Object.fromEntries(v.sessions.map((s) => [s.id, s.role]));
-  if (v.events_cut && !$("#stream .cutnote")) $("#stream").prepend(h("div", { class: "l cutnote" }, "Earlier output of this task is not shown here. The Record tab has every step."));
+  if (v.events_cut && !$("#stream .cutnote")) $("#stream").prepend(h("div", { class: "cutnote" }, "Earlier output of this task is not shown here. The Record tab has every step."));
+  if (!v.events.some((e) => STREAM_KINDS.has(e.kind)) && !$("#stream .chat-empty")) $("#stream").append(h("div", { class: "chat-empty" },
+    h("p", {}, "The agent has not started. Start the agent, and it gets its own branch, a copy of the project and a sandbox. It will be asked:"),
+    h("div", { class: "say prompt-preview" }, v.task.prompt ?? "")));
   for (const e of v.events) appendEvent(e);
   renderMeta();
   if (S.tab !== "session") renderTab();
+  else renderFinishBar();
 }
 
 // The last finished review, with `current`: whether the task's branch is still at the commit the reviewer saw.
@@ -354,7 +609,8 @@ function lastReview() { return S.view?.review ?? null; }
 
 function renderMeta() {
   const { task, project, sessions, permissions } = S.view;
-  $("#t-title").textContent = `T${task.id}  ${task.title}`;
+  $("#t-title").textContent = task.title;
+  $("#t-key").textContent = `T${task.id}`;
   $("#t-state").replaceWith(Object.assign(statePill({ ...task, pending: permissions.length }), { id: "t-state" }));
   // What passes without a question in this task: the choice made with it, and every "always allow" since.
   const rules = S.state?.agent?.rules ?? {};
@@ -364,9 +620,10 @@ function renderMeta() {
   $("#t-meta").textContent = [project.name, task.branch ? `branch ${task.branch}` : "", task.model ? `model ${task.model}` : "", free.length ? `allowed without asking: ${free.join(", ")}` : "asks before edits and commands", money(cost)].filter(Boolean).join("  ·  ");
   $("#t-note").textContent = task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
   const check = S.view.check;
-  $("#t-check").replaceChildren(...(!project.check_command ? ["No check command for this project: set one beside the project, and Workroom runs it after each turn."]
-    : !check ? [`Check: \`${project.check_command}\`, not run yet.`]
-    : [checkPill(check), ` \`${check.command}\` on ${short(check.head)}`, check.state === "running" ? "" : `, ${Math.round((check.duration_ms ?? 0) / 100) / 10} s`, check.why ? `: ${check.why}` : ""]));
+  // The project's check, when it has one: the details column says where to set one.
+  $("#t-check").replaceChildren(...(!project.check_command ? []
+    : !check ? ["Check ", h("span", { class: "mono" }, project.check_command), ": not run yet."]
+    : [checkPill(check), " ", h("span", { class: "mono" }, check.command), ` on ${short(check.head).slice(0, 7)}`, check.state === "running" ? "" : `, ${seconds(check.duration_ms)}`, check.why ? `: ${check.why}` : ""]));
   const running = ["working", "reviewing"].includes(task.state);
   const ready = ["idle", "reviewed"].includes(task.state);
   const review = lastReview();
@@ -375,18 +632,91 @@ function renderMeta() {
   $("#act-stop").hidden = !running;
   $("#act-review").hidden = !ready;
   $("#act-merge").hidden = !ready || !approved;
-  $("#act-merge").textContent = `Merge into ${project.base_branch}`;
+  $("#act-merge").textContent = `Finish: merge into ${project.base_branch}`;
   $("#act-anyway").hidden = !ready || approved || rules.finish_unreviewed === "deny";
-  $("#act-anyway").textContent = !review ? "Merge without a review" : !review.current ? "Merge anyway (changed since the review)" : "Merge anyway (the review did not approve)";
+  $("#act-anyway").textContent = !review ? "Finish without a review" : !review.current ? "Finish anyway (changed since the review)" : "Finish anyway (the review did not approve)";
   $("#act-check").hidden = !project.check_command || !task.worktree || ["merged", "discarded"].includes(task.state) || check?.state === "running";
   $("#act-update").hidden = !ready;
   $("#act-update").textContent = `Update from ${project.base_branch}`;
   $("#act-discard").hidden = running || ["merged", "discarded"].includes(task.state);
   const follow = $("#followup");
-  follow.disabled = !ready; $("#followup-send").disabled = !ready;
-  follow.placeholder = task.state === "new" ? "Start the agent first" : task.state === "merged" ? "This task is merged" : task.state === "discarded" ? "This task is discarded" : running ? "The agent is working…" : "Send a follow-up to the agent (it resumes its conversation)";
+  follow.disabled = !ready && !running; $("#followup-send").disabled = !ready && !running;
+  follow.placeholder = task.state === "new" ? "Start the agent first" : task.state === "merged" ? "This task is finished" : task.state === "discarded" ? "This task is discarded" : running ? "The agent is working. /stop stops it" : "Send a follow-up to the agent (it resumes its conversation)";
   $("#act-sendback").disabled = !ready;
+  $("#chip-model").textContent = task.model || "agent's default model";
+  $("#chip-edits").textContent = rules.edits === "allow" ? "file edits: allowed by your rules" : rules.edits === "deny" ? "file edits: refused by your rules" : task.mode === "accept-edits" ? "file edits: allowed in the sandbox" : "file edits: ask me each time";
   renderAsks(permissions);
+  renderDetails();
+}
+
+// The panel beside the conversation: what the task is, where it stands, what it changed, and the wall around it.
+const kv = (...pairs) => pairs.filter(Boolean).flatMap(([k, v, cls]) => [h("dt", {}, k), h("dd", { class: cls ?? "" }, v)]);
+function parsePatch(patch) {
+  const files = [];
+  let f = null;
+  for (const line of (patch ?? "").split("\n")) {
+    const m = /^diff --git a\/(.*) b\/(.*)$/.exec(line);
+    if (m) { f = { path: m[2], add: 0, del: 0, lines: [] }; files.push(f); continue; }
+    if (!f) continue;
+    f.lines.push(line);
+    if (line.startsWith("+") && !line.startsWith("+++")) f.add++;
+    else if (line.startsWith("-") && !line.startsWith("---")) f.del++;
+  }
+  return files;
+}
+// The diff is read again when the task's branch moves, not on every refresh.
+async function loadFiles() {
+  const id = S.open, head = S.view?.task.head_sha ?? "";
+  if (!id || (S.files && S.files.head === head && S.files.id === id)) return;
+  S.files = { id, head, list: [], pending: true };
+  const d = await api("GET", `/api/tasks/${id}/diff`).catch(() => null);
+  if (S.open !== id) return;
+  S.files = { id, head, list: d ? parsePatch(d.patch) : [], cut: d?.cut, count: d?.files?.length ?? 0 };
+  renderDetails();
+}
+function renderDetails() {
+  const v = S.view;
+  if (!v) return;
+  const { task, project, sessions, turns } = v;
+  const rules = S.state?.agent?.rules ?? {};
+  const now = Date.now() / 1000;
+  const spent = (turns ?? []).reduce((n, t) => n + Math.max(0, (t.ended_ts || (t.state === "running" ? now : t.started_ts)) - t.started_ts), 0);
+  const cost = sessions.reduce((n, s) => n + (s.cost_usd || 0), 0);
+  const mins = Math.round(spent / 60);
+  $("#d-facts").replaceChildren(...kv(
+    ["State", statePill({ ...task, pending: v.permissions.length })],
+    ["Project", project.name],
+    task.branch ? ["Branch", task.branch, "mono small"] : null,
+    ["Base", `${project.base_branch}${task.base_sha ? ` @ ${short(task.base_sha).slice(0, 7)}` : ""}`, "mono small"],
+    ["Model", task.model || "agent's default"],
+    ["File edits", rules.edits === "allow" ? "allowed (your rules)" : rules.edits === "deny" ? "refused (your rules)" : task.mode === "accept-edits" ? "allowed in the sandbox" : "ask me each time"],
+    ["Runtime", `${spent < 60 ? `${Math.round(spent)}s` : `${mins}m`}${cost ? ` · ${money(cost)}` : ""}`]));
+  loadFiles();
+  const files = S.files?.list ?? [];
+  const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
+  const stage = stageOf({ ...task, pending: v.permissions.length, review: v.review?.verdict ?? "", review_current: v.review?.current });
+  const agentWords = { asks: ["waiting on you", "warn"], running: [task.state === "reviewing" ? "reviewing" : "working", "ok"], yours: ["your turn", "warn"], reviewed: ["review done", "ok"], finished: ["finished", ""], new: ["not started", ""], other: [task.state, ""] }[stage];
+  const r = v.review;
+  const denied = v.events.filter((e) => e.kind === "answer" && e.data?.decision === "deny").length;
+  $("#d-status").replaceChildren(...kv(
+    ["agent", agentWords[0], agentWords[1]],
+    ["diff", S.files?.pending ? "…" : files.length ? `+${add} −${del} · ${S.files.count} file${S.files.count === 1 ? "" : "s"}` : "no change yet"],
+    ["review", r ? `${r.verdict === "approve" ? "approve" : r.verdict === "request_changes" ? "changes asked" : "no verdict"}${r.current ? "" : " (out of date)"}` : "not yet", r ? (r.verdict === "approve" && r.current ? "ok" : "warn") : ""],
+    ["check", !project.check_command ? "none set (Tasks, under Projects)" : !v.check ? "not run yet" : `${(CHECK_WORDS[v.check.state] ?? [v.check.state])[0].replace(/^check /, "")}${v.check.current || v.check.state === "running" ? "" : " (earlier commit)"}`,
+      !v.check ? "" : v.check.state === "passed" && v.check.current ? "ok" : v.check.state === "running" ? "" : v.check.state === "passed" ? "warn" : "bad"],
+    ["denied", String(denied), denied ? "bad" : ""]));
+  $("#tab-changes-n").textContent = S.files?.count ? String(S.files.count) : "";
+  $("#d-files").replaceChildren(...(files.length ? files.slice(0, 12).map((f) => h("div", { class: "f" }, h("span", { class: "p", title: f.path }, f.path), h("span", { class: "add" }, `+${f.add}`), f.del ? h("span", { class: "del" }, `−${f.del}`) : null)) : [h("div", { class: "dim" }, "nothing yet")]),
+    files.length > 12 ? h("div", { class: "dim" }, `and ${files.length - 12} more`) : "");
+  const a = S.state?.agent ?? {};
+  const fence = [...v.events].reverse().find((e) => e.kind === "note" && /^Sandbox ready/.test(e.data?.text ?? ""))?.data?.lines ?? [];
+  const sees = fence.find((l) => /sees/.test(l));
+  const cell = (label, value, cls = "") => h("div", { class: "cell" }, h("div", { class: "l" }, label), h("div", { class: `v ${cls}` }, value));
+  $("#d-wall").replaceChildren(
+    h("div", { class: "cell", title: sees ? local(sees) : "" }, h("div", { class: "l" }, "Sees"), h("div", { class: "v" }, sees ? "its work copy, /usr, the loader's cache" : "a copy of the task's files")),
+    cell("Network", (a.network ?? []).length ? a.network.map((x) => x.replace(/:443$/, "")).join(", ") : "none"),
+    cell("Denied", `${denied} in T${task.id}`, denied ? "bad" : ""),
+    cell("Sandbox", a.sandbox ?? "", "ok"));
 }
 
 // A path inside a session's work copy is shown from the work copy's top: the long folder name in front of it is
@@ -405,41 +735,76 @@ function toolWords(name, input) {
   const text = JSON.stringify(i);
   return text.length > 300 ? `${text.slice(0, 300)}…` : text;
 }
-function lineFor(e) {
+// The conversation. Each event goes into the block it belongs to: what you sent, what the agent said and did in one
+// turn (under its name), or what Workroom did to set the session up. Events come one at a time, so the last block is
+// kept and grown while the next event belongs to it. What the agent wrote is put in as text, never as markup.
+let chatLast = null;
+const hm = (ts) => (ts ? new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "");
+const agentName = (role) => (role === "reviewer" ? "Reviewer" : (S.state?.agent?.id ?? "agent").replace(/^./, (c) => c.toUpperCase()));
+const TOOL_VERB = { Read: "read", Write: "write", Edit: "edit", MultiEdit: "edit", NotebookEdit: "edit", Bash: "run", Grep: "grep", Glob: "find", WebFetch: "fetch", WebSearch: "search", Task: "subagent", TodoWrite: "todo" };
+function block(kind, e) {
+  const role = S.roles[e.session_id] ?? "author";
+  if (chatLast && chatLast.kind === kind && (kind !== "agent" || chatLast.session === e.session_id)) return chatLast.body;
+  let el, body;
+  if (kind === "setup") { el = body = h("div", { class: "setup" }, h("div", { class: "head" }, `Workroom · ${hm(e.ts)}`)); }
+  else {
+    const you = kind === "you";
+    const name = you ? "You" : agentName(role);
+    body = h("div", { class: "body" });
+    el = h("div", { class: `msg ${you ? "you" : role === "reviewer" ? "reviewer" : "agent"}` }, h("div", { class: "avatar" }, name[0]),
+      h("div", {}, h("div", { class: "who" }, name, h("span", {}, ` · ${hm(e.ts)}`)), body));
+  }
+  $("#stream").append(el);
+  chatLast = { kind, session: e.session_id, body };
+  return body;
+}
+// A line that stands alone ends the block before it.
+function alone(node) { $("#stream").append(node); chatLast = null; }
+function chatEvent(e) {
   const d = e.data ?? {};
-  const who = S.roles[e.session_id] === "reviewer" ? h("span", { class: "who" }, "reviewer") : null;
-  const l = (cls, ...kids) => h("div", { class: `l ${cls}`, "data-kind": e.kind }, who, ...kids);
-  switch (e.kind) {
-    case "prompt": return l("prompt", d.role === "reviewer" ? "▶ Workroom to the reviewer: " : d.by === "person" ? "▶ you: " : "▶ ", d.role === "reviewer" ? "review this change (the full request is in the record)" : d.text);
-    case "say": return l("says", d.text);
-    case "think": return l("thinks", d.text);
-    case "tool": return l("tool", `⚙ ${d.name}: ${toolWords(d.name, d.input)}`);
-    case "tool_result": return l(d.is_error ? "refused sub" : "out sub", `↳ ${local(d.text ?? "").split("\n").slice(0, 8).join("\n")}`);
-    case "ask": return l("ask", d.question ? `⏸ the agent asks you: ${toolWords(d.tool, d.input)}` : `⏸ the agent asks to use ${d.tool}: ${toolWords(d.tool, d.input)}`);
-    case "answer": {
-      const by = d.by === "person" ? "you" : "a rule";
-      if (d.decision === "deny") return l("refused", `✘ ${d.tool}: refused by ${by}${d.message ? ` (${d.message})` : ""}`);
-      const answers = Object.values(d.answers ?? {}).join(", ");
-      return l("decided", `✔ ${d.tool}: ${answers ? `answered "${answers}"` : "allowed"} by ${by}${d.decision === "allow_always" ? ", and for the rest of this task" : ""}`);
-    }
-    case "note": return l(d.error ? "refused" : "note", `Workroom: ${d.text}`, /^Sandbox ready/.test(d.text ?? "") ? null : (d.lines ?? []).map((x) => h("div", { class: "sub" }, x)));
-    case "result": return l(d.is_error ? "refused" : "decided", `■ turn ended${d.is_error ? " with an error" : ""}${d.num_turns ? `, ${d.num_turns} steps` : ""}${d.cost_usd ? `, ${money(d.cost_usd)}` : ""}`);
-    case "review": return l(d.verdict === "approve" ? "decided" : "refused", `Review verdict: ${d.verdict === "approve" ? "APPROVE" : d.verdict === "request_changes" ? "CHANGES ASKED" : "none given"}`);
-    case "raw": return l("out", d.text);
-    case "check": return d.state === "running" ? l("note", `Workroom runs the check: ${d.command}`)
-      : l(d.state === "passed" ? "decided" : "refused", `${d.state === "passed" ? "✔" : "✘"} check ${d.state === "passed" ? "passed" : d.state === "failed" ? "failed" : "could not run"} on ${short(d.head)}${d.why ? ` (${d.why})` : ""}, ${Math.round((d.duration_ms ?? 0) / 100) / 10} s`,
-        d.output ? h("div", { class: "sub" }, d.output.split("\n").slice(-12).join("\n")) : null);
-    default: return null;
+  const k = e.kind;
+  const into = (kind, node) => block(kind, e).append(node);
+  if (k === "prompt") {
+    if (d.role === "reviewer") return alone(h("div", { class: "event v-normal", "data-kind": k }, "Workroom asked a second agent to review this change (the full request is in the record)."));
+    if (d.by === "person") return into("you", h("div", { class: "say", "data-kind": k }, d.text));
+    return alone(h("div", { class: "event", "data-kind": k }, `Workroom to the agent: ${d.text ?? ""}`));
+  }
+  if (k === "say") return into("agent", h("div", { class: "say", "data-kind": k }, d.text));
+  if (k === "think") return into("agent", h("div", { class: "think v-verbose", "data-kind": k }, d.text));
+  if (k === "tool") return into("agent", h("div", { class: "toolrow v-normal", "data-kind": k }, h("span", { class: "verb" }, TOOL_VERB[d.name] ?? d.name), h("span", { class: "arg" }, toolWords(d.name, d.input))));
+  if (k === "tool_result") return into("agent", h("div", { class: `toolout ${d.is_error ? "v-normal err" : "v-verbose"}`, "data-kind": k }, `↳ ${local(d.text ?? "").split("\n").slice(0, 8).join("\n")}`));
+  if (k === "ask") return into("agent", h("div", { class: "event ask v-normal", "data-kind": k }, d.question ? `asks you: ${toolWords(d.tool, d.input)}` : `asks to use ${d.tool}: ${toolWords(d.tool, d.input)}`));
+  if (k === "answer") {
+    const by = d.by === "person" ? "you" : "a rule";
+    if (d.decision === "deny") return into("agent", h("div", { class: "event bad", "data-kind": k }, `✕ ${d.tool}: refused by ${by}${d.message ? ` (${d.message})` : ""}`));
+    const answers = Object.values(d.answers ?? {}).join(", ");
+    return into("agent", h("div", { class: "event ok", "data-kind": k }, `✓ ${d.tool}: ${answers ? `answered "${answers}"` : "allowed"} by ${by}${d.decision === "allow_always" ? ", and for the rest of this task" : ""}`));
+  }
+  if (k === "note") {
+    const ready = /^Sandbox ready/.test(d.text ?? "");
+    return into("setup", h("div", { "data-kind": k }, h("div", { class: `step ${d.error ? "bad" : ""}` }, d.text),
+      (d.lines ?? []).map((x) => h("div", { class: `sub ${ready ? "v-verbose" : ""}` }, x))));
+  }
+  if (k === "result") return alone(h("div", { class: `turn-end v-normal ${d.is_error ? "bad" : ""}`, "data-kind": k }, `turn ended${d.is_error ? " with an error" : ""}${d.num_turns ? ` · ${d.num_turns} steps` : ""}${d.cost_usd ? ` · ${money(d.cost_usd)}` : ""}`));
+  if (k === "review") return alone(h("div", { class: `event ${d.verdict === "approve" ? "ok" : "bad"}`, "data-kind": k }, `Review verdict: ${d.verdict === "approve" ? "approve" : d.verdict === "request_changes" ? "changes asked" : "none given"}`));
+  if (k === "raw") return into("agent", h("div", { class: "toolout v-verbose", "data-kind": k }, d.text));
+  // The project's check, run by Workroom itself after the turn: its result always shows, its output when it failed.
+  if (k === "check") {
+    if (d.state === "running") return alone(h("div", { class: "event v-normal", "data-kind": k }, "Workroom runs the check: ", h("span", { class: "mono" }, d.command ?? "")));
+    const passed = d.state === "passed";
+    return alone(h("div", { class: `event ${passed ? "ok" : "bad"}`, "data-kind": k },
+      `${passed ? "✓" : "✕"} check ${passed ? "passed" : d.state === "failed" ? `failed${d.exit_code != null ? ` (exit ${d.exit_code})` : ""}` : "could not run"} on ${short(d.head).slice(0, 7)}${d.why ? `: ${d.why}` : ""} · ${seconds(d.duration_ms)}`,
+      d.output ? h("pre", { class: `toolout ${passed ? "v-verbose" : ""}` }, d.output.split("\n").slice(-12).join("\n")) : null));
   }
 }
 function appendEvent(e) {
   if (S.seen.has(e.id)) return;
   S.seen.add(e.id);
-  const node = lineFor(e);
-  if (!node) return;
+  if (!STREAM_KINDS.has(e.kind)) return;
   const box = $("#stream");
-  const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
-  box.append(node);
+  const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  $(".chat-empty", box)?.remove();
+  chatEvent(e);
   if (atEnd) box.scrollTop = box.scrollHeight;
 }
 
@@ -451,26 +816,34 @@ function renderAsks(perms) {
   if (key === asksKey) return;
   asksKey = key;
   $("#asks").replaceChildren(...perms.map((p) => (p.tool === "AskUserQuestion" ? questionCard(p) : permissionCard(p))));
+  // Where the conversation has no scroll of its own (a narrow window, a phone), a new request is brought into view.
+  const box = $("#stream");
+  if (perms.length && box.scrollHeight <= box.clientHeight + 1) $("#asks").scrollIntoView({ block: "center" });
+  else if (perms.length) box.scrollTop = box.scrollHeight;
 }
 async function answer(id, body) { asksKey = null; await act(() => api("POST", `/api/permissions/${id}/answer`, body)); }
 function permissionCard(p) {
   const i = p.input ?? {};
   const lines = [];
-  if (p.tool === "Bash") lines.push(local(i.command ?? ""));
+  if (p.tool === "Bash") lines.push(`$ ${local(i.command ?? "")}`);
   else if (i.file_path) {
     lines.push(local(i.file_path));
     if (typeof i.content === "string") lines.push("", i.content);
     if (typeof i.old_string === "string") lines.push("", "- " + i.old_string, "+ " + (i.new_string ?? ""));
   } else lines.push(JSON.stringify(i, null, 2));
-  const why = h("input", { type: "text", placeholder: "Why not (the agent is told)", class: "perm-why" });
+  const what = p.tool === "Bash" ? "asks to run a command" : ["Write", "Edit", "MultiEdit", "NotebookEdit"].includes(p.tool) ? "asks to change a file" : `asks to use ${p.tool}`;
+  const net = S.state?.agent?.network ?? [];
+  const why = h("input", { type: "text", placeholder: "e.g. run only the tests of one part", class: "perm-why" });
+  const wait = h("span", { class: "wait" }, `waiting ${ago(p.asked_ts)}`);
   return h("div", { class: "ask-card perm", "data-perm": p.id },
-    h("h4", {}, `The agent asks to use ${p.tool}`),
+    h("div", { class: "head" }, h("h4", {}, `${agentName("author")} ${what}`), wait),
     h("pre", {}, lines.join("\n")),
+    h("div", { class: "note" }, `Runs inside the sandbox on the work copy · network: ${net.length ? net.join(", ") : "none"}`),
     h("div", { class: "row" },
       h("button", { class: "primary perm-allow", type: "button", onclick: () => answer(p.id, { decision: "allow" }) }, "Allow once"),
-      h("button", { class: "perm-always", type: "button", onclick: () => answer(p.id, { decision: "allow_always" }) }, `Always allow ${p.tool} in this task`),
-      h("button", { class: "danger perm-deny", type: "button", onclick: () => answer(p.id, { decision: "deny", message: why.value }) }, "Deny"),
-      why));
+      h("button", { class: "perm-always", type: "button", onclick: () => answer(p.id, { decision: "allow_always" }) }, `Always allow ${p.tool} in T${p.task_id}`),
+      h("button", { class: "danger perm-deny", type: "button", onclick: () => answer(p.id, { decision: "deny", message: why.value }) }, "Deny")),
+    h("label", { class: "why" }, "Why not? (sent to the agent with a deny)", why));
 }
 function questionCard(p) {
   const chosen = {}, own = {};
@@ -504,51 +877,113 @@ function questionCard(p) {
 function showTab(tab) {
   S.tab = tab;
   for (const b of $("#tabs").children) b.classList.toggle("on", b.dataset.tab === tab);
-  for (const name of ["session", "changes", "review", "record", "sandbox"]) $(`#pane-${name}`).hidden = name !== tab;
+  for (const name of ["session", "changes", "record"]) $(`#pane-${name}`).hidden = name !== tab;
+  $("#task").classList.toggle("reviewing", tab === "changes");
   if (tab === "session") { const box = $("#stream"); box.scrollTop = box.scrollHeight; } else renderTab();
 }
 async function renderTab() {
   const id = S.open;
   if (S.tab === "changes") {
-    const d = await api("GET", `/api/tasks/${id}/diff`).catch((e) => ({ error: e.message }));
-    if (S.open !== id || S.tab !== "changes") return;
-    if (d.error) { $("#diff-head").textContent = d.error; return; }
-    $("#diff-head").textContent = d.head ? `Branch ${d.branch}, ${short(d.base)} to ${short(d.head)}: ${d.files.length} file${d.files.length === 1 ? "" : "s"} changed${d.cut ? " (the patch below is cut for length)" : ""}` : "The task has no worktree yet.";
-    S.looked = d.head || null;
-    $("#diff-stat").textContent = d.stat ?? "";
-    const cls = (line) => (line.startsWith("diff --git") ? "file" : line.startsWith("@@") ? "hunk" : line.startsWith("+") && !line.startsWith("+++") ? "add" : line.startsWith("-") && !line.startsWith("---") ? "del" : "");
-    $("#diff").replaceChildren(...(d.patch ? d.patch.split("\n").map((line) => h("div", { class: cls(line) }, line)) : [h("div", { class: "dim" }, "No change on the task's branch yet.")]));
-  } else if (S.tab === "review") {
-    const r = lastReview();
-    const running = S.view.task.state === "reviewing";
-    const body = $("#review-body");
-    if (!r) body.replaceChildren(h("div", { class: "banner info" }, running ? "A second agent is reviewing the change now. Its output is in the Session tab." : "No review yet. A review is a second agent in its own sandbox: it gets the change and may only read."));
-    else body.replaceChildren(...[
-      // Only what is a box goes in: replaceChildren writes a bare null out as the word "null".
-      r.current ? null : h("div", { class: "banner bad", id: "review-stale" }, `This review is of an earlier state of the change (commit ${short(r.head) || "unknown"}). The change has moved on since, so the review does not cover it: review again before you merge.`),
-      h("div", { class: `banner ${r.verdict === "approve" ? "ok" : "bad"}`, id: "review-verdict" }, r.verdict === "approve" ? "The reviewer approves." : r.verdict === "request_changes" ? "The reviewer asks for changes." : "The review ended without a verdict."),
-      h("div", { class: "review-text" }, r.summary || "(the reviewer wrote nothing)")].filter(Boolean));
+    await renderReview(id);
   } else if (S.tab === "record") {
     const all = $("#record-all").checked;
     const [rec, ver] = await Promise.all([api("GET", all ? "/api/record?limit=1000" : `/api/record?task=${id}&limit=400`), api("GET", "/api/record/verify")]).catch((e) => [{ entries: [], total: 0 }, { ok: false, problems: [{ problem: e.message }] }]);
     if (S.open !== id || S.tab !== "record") return;
-    $("#record-verify").replaceChildren(h("div", { class: `banner ${ver.ok ? "ok" : "bad"}`, id: "verify-banner" },
-      ver.ok ? `The record checks out: ${ver.entries} entries, each chained to the one before, all ${ver.anchored} matched against the second copy.` : `The record does NOT check out: ${(ver.problems ?? []).map((p) => p.problem).join("; ")}`,
-      h("div", { class: "small mono" }, ver.command ?? "")));
-    $("#record-body").replaceChildren(h("table", {}, h("thead", {}, h("tr", {}, ["#", "time", "who", "what", "detail"].map((x) => h("th", {}, x)))),
-      h("tbody", {}, rec.entries.map((e) => h("tr", { "data-action": e.action }, h("td", {}, e.seq), h("td", {}, when(e.ts)), h("td", {}, e.actor), h("td", {}, e.action),
-        h("td", { class: "detail" }, detailWords(e.detail)))))));
-  } else if (S.tab === "sandbox") {
-    const a = S.state?.agent ?? {};
-    const last = [...(S.view?.events ?? [])].reverse().find((e) => e.kind === "note" && e.data?.lines?.length && /^Sandbox ready/.test(e.data.text ?? ""));
-    $("#sandbox-body").replaceChildren(h("div", { class: "panel" },
-      h("div", {}, h("b", {}, "Agent program: "), h("span", { class: "mono" }, a.program ?? "")),
-      h("div", {}, h("b", {}, "Sandbox: "), a.sandbox ?? ""),
-      h("div", {}, h("b", {}, "Network: "), (a.network ?? []).length ? `only ${a.network.join(", ")}, through a proxy run for this session` : "none"),
-      h("div", {}, h("b", {}, "Sign-in: "), a.sign_in ?? ""),
-      h("div", {}, h("b", {}, "Files: "), "a copy of the task's worktree with no git metadata; what comes back is checked, and then committed on the task's branch"),
-      last ? h("div", {}, h("b", {}, "This session's sandbox, as it reports itself:"), h("ul", { class: "plain" }, last.data.lines.map((x) => h("li", {}, x)))) : null));
+    $("#record-verify").replaceChildren(verifyBanner(ver, "verify-banner"));
+    $("#record-body").replaceChildren(recordTable(rec.entries));
   }
+}
+
+// ------------------------------------------------------------------ review and finish
+
+// The change as the person reads it before finishing: the files on the left, one file's diff (or all of them) in the
+// middle, the second agent's review on the right, and a bar whose Finish takes the commit read here.
+S.file = null;
+async function renderReview(id) {
+  const [d, rec] = await Promise.all([api("GET", `/api/tasks/${id}/diff`).catch((e) => ({ error: e.message })), api("GET", `/api/record?task=${id}&limit=6`).catch(() => null)]);
+  if (S.open !== id || S.tab !== "changes") return;
+  if (d.error) { $("#diff-head").textContent = d.error; return; }
+  const { task, project } = S.view;
+  // What the person reads is what Finish takes: a finish of any other commit is refused.
+  S.looked = d.head || null;
+  const files = parsePatch(d.patch);
+  S.files = { id, head: task.head_sha ?? "", list: files, cut: d.cut, count: d.files.length };
+  const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
+  $("#diff-head").textContent = d.head ? `${d.branch} @ ${short(d.head).slice(0, 7)} → ${project.base_branch} @ ${short(d.base).slice(0, 7)} · ${d.files.length} file${d.files.length === 1 ? "" : "s"} +${add} −${del}` : "The task has no worktree yet.";
+  $("#rv-count").textContent = `Edited ${d.files.length} file${d.files.length === 1 ? "" : "s"}`;
+  $("#rv-lines").replaceChildren(h("span", { class: "add" }, `+${add}`), " ", h("span", { class: "del" }, `−${del}`));
+  $("#rv-short").replaceChildren(...files.slice(0, 2).map((f) => h("div", {}, `${f.path} +${f.add}${f.del ? ` −${f.del}` : ""}`)), files.length > 2 ? h("div", { class: "dim" }, `+${files.length - 2} more`) : "");
+  const author = S.view.sessions.filter((x) => x.role !== "reviewer").map((x) => x.id);
+  const said = [...S.view.events].reverse().find((e) => e.kind === "say" && author.includes(e.session_id));
+  const spent = (S.view.turns ?? []).reduce((n, t) => n + Math.max(0, (t.ended_ts || t.started_ts) - t.started_ts), 0);
+  const r = lastReview();
+  $("#rv-by").textContent = `Worked for ${spent < 60 ? `${Math.round(spent)}s` : `${Math.round(spent / 60)}m`} · written by the agent${r ? ", checked by the reviewer" : ", not reviewed yet"}`;
+  $("#rv-said").textContent = said?.data?.text ?? "(the agent said nothing)";
+  $("#rv-n").textContent = String(d.files.length);
+  $("#rv-cut").textContent = d.cut ? "the patch is cut for length" : "";
+  if (S.file && !files.some((f) => f.path === S.file)) S.file = null;
+  const pick = (path) => { S.file = path; renderReviewFiles(files); renderDiff(files, d.patch); };
+  S.pickFile = pick;
+  renderReviewFiles(files);
+  renderDiff(files, d.patch);
+  // How it was tested: the project's check, which Workroom runs itself, on the commit read here or an earlier one.
+  const c = S.view.check;
+  $("#rv-tested").replaceChildren(...(!project.check_command ? [h("div", { class: "dim" }, "No check command for this project. Set one in Tasks, under Projects, and Workroom runs it on the work after each turn.")]
+    : !c ? [h("div", { class: "dim" }, "Check "), h("span", { class: "mono" }, project.check_command), h("span", { class: "dim" }, ": not run yet.")]
+    : [h("div", {}, checkPill({ ...c, current: c.head === d.head })), h("div", { class: "mono dim" }, `$ ${c.command}`),
+      h("div", { class: "dim" }, `${c.head === d.head ? "on the commit you read" : `on ${short(c.head).slice(0, 7)}, not the commit you read`}${c.state === "running" ? "" : ` · ${seconds(c.duration_ms)}`}${c.why ? ` · ${c.why}` : ""}`),
+      c.output && c.state !== "passed" ? h("pre", { class: "toolout" }, c.output.split("\n").slice(-12).join("\n")) : ""]));
+  // The review, beside the change.
+  const running = task.state === "reviewing";
+  $("#rv-verdict").className = `pill ${r ? (r.verdict === "approve" && r.current ? "ok" : "bad") : ""}`;
+  $("#rv-verdict").textContent = r ? (r.verdict === "approve" ? "approve" : r.verdict === "request_changes" ? "changes asked" : "no verdict") : running ? "reviewing" : "not yet";
+  if (!r) $("#review-body").replaceChildren(h("div", { class: "dim small" }, running ? "A second agent is reviewing the change now. Its output is in the conversation." : "No review yet. A review is a second agent in its own sandbox: it gets the change and may only read."),
+    running ? "" : h("button", { class: "spaced", type: "button", onclick: () => $("#act-review").click() }, "Ask for review"));
+  else $("#review-body").replaceChildren(...[
+    // Only what is a box goes in: replaceChildren writes a bare null out as the word "null".
+    r.current ? null : h("div", { class: "banner bad", id: "review-stale" }, `This review is of an earlier state of the change (commit ${short(r.head).slice(0, 7) || "unknown"}). The change has moved on since, so the review does not cover it: review again before you finish.`),
+    h("div", { class: "dim small", id: "review-verdict" }, r.verdict === "approve" ? "The reviewer approves." : r.verdict === "request_changes" ? "The reviewer asks for changes." : "The review ended without a verdict."),
+    h("div", { class: "review-text" }, r.summary || "(the reviewer wrote nothing)")].filter(Boolean));
+  $("#act-sendback").textContent = `Send back to T${task.id}`;
+  $("#rv-record-title").textContent = `Record for T${task.id}`;
+  $("#rv-record").replaceChildren(...(rec?.entries ?? []).map((e) => h("div", {}, `#${e.seq} ${e.action}`)),
+    h("div", { class: `spaced ${S.verified?.ok ? "add" : "del"}` }, S.verified ? (S.verified.ok ? "chain checks out" : "the record does NOT check out") : ""));
+  renderFinishBar();
+}
+function renderReviewFiles(files) {
+  const all = h("button", { class: `rf ${S.file ? "" : "on"}`, type: "button", onclick: () => S.pickFile(null) }, h("span", { class: "p" }, "All files"));
+  $("#rv-files").replaceChildren(all, ...files.map((f) => h("button", { class: `rf ${S.file === f.path ? "on" : ""}`, type: "button", title: f.path, "data-file": f.path, onclick: () => S.pickFile(f.path) },
+    h("span", { class: "p" }, f.path), h("span", { class: "add" }, `+${f.add}`), h("span", { class: "del" }, `−${f.del}`))));
+}
+// One file's diff with its line numbers, old and new; or every file, one after another.
+function renderDiff(files, patch) {
+  if (!patch) { $("#rv-file").textContent = ""; return $("#diff").replaceChildren(h("div", { class: "dim nolines" }, "No change on the task's branch yet.")); }
+  const shown = S.file ? files.filter((f) => f.path === S.file) : files;
+  $("#rv-file").textContent = S.file ?? `${files.length} file${files.length === 1 ? "" : "s"}`;
+  const rows = [];
+  for (const f of shown) {
+    if (!S.file) rows.push(h("div", { class: "file" }, h("span", { class: "ln" }), h("span", { class: "ln" }), h("span", { class: "code" }, f.path)));
+    let o = 0, n = 0;
+    for (const line of f.lines) {
+      const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
+      if (hunk) { o = Number(hunk[1]); n = Number(hunk[2]); rows.push(h("div", { class: "hunk" }, h("span", { class: "ln" }), h("span", { class: "ln" }), h("span", { class: "code" }, line))); continue; }
+      if (/^(index |--- |\+\+\+ |new file|deleted file|similarity|rename |old mode|new mode|Binary)/.test(line)) continue;
+      if (line.startsWith("+")) rows.push(h("div", { class: "add" }, h("span", { class: "ln" }), h("span", { class: "ln" }, n++), h("span", { class: "code" }, line)));
+      else if (line.startsWith("-")) rows.push(h("div", { class: "del" }, h("span", { class: "ln" }, o++), h("span", { class: "ln" }), h("span", { class: "code" }, line)));
+      else if (line.startsWith("\\")) rows.push(h("div", { class: "dim" }, h("span", { class: "ln" }), h("span", { class: "ln" }), h("span", { class: "code" }, line)));
+      else if (line !== "" || o) rows.push(h("div", {}, h("span", { class: "ln" }, o++), h("span", { class: "ln" }, n++), h("span", { class: "code" }, line)));
+    }
+  }
+  $("#diff").replaceChildren(...rows);
+}
+// The bar's buttons are the task's own buttons, shown and named the same way.
+function renderFinishBar() {
+  for (const [bar, own] of [["#fin-merge", "#act-merge"], ["#fin-anyway", "#act-anyway"], ["#fin-update", "#act-update"]]) {
+    $(bar).hidden = $(own).hidden; $(bar).textContent = $(own).textContent;
+  }
+  const head = short(S.looked ?? "").slice(0, 7);
+  if (head && !$("#fin-merge").hidden) $("#fin-merge").textContent = `Finish ${head}`;
+  $("#fin-sendback").hidden = $("#act-sendback").disabled;
 }
 
 // A record entry's detail, one `name: value` per line, long values cut (the whole entry is in the record file).
@@ -571,6 +1006,7 @@ function onEvent(e) {
     if (["ask", "answer", "state", "review", "result", "note", "check"].includes(e.kind)) refreshSoon();
   }
   if (["state", "ask", "answer", "check"].includes(e.kind)) { reloadSoon(); recordSoon(); }
+  else if (["tool", "say"].includes(e.kind) && ["cockpit", "needs"].includes(S.viewName)) reloadSoon();
 }
 // The count in the top bar follows the record, at most one check every few seconds.
 let recordTimer = null;
@@ -578,9 +1014,9 @@ function recordSoon() { if (recordTimer) return; recordTimer = setTimeout(() => 
 function connect() {
   const es = new EventSource(`/api/events?after=${S.lastEvent}`);
   const live = $("#live");
-  es.onopen = () => { live.textContent = "live"; live.className = "pill on"; };
+  es.onopen = () => { live.textContent = "live"; live.className = "chip on"; };
   es.onmessage = (m) => { try { onEvent(JSON.parse(m.data)); } catch { /* not ours */ } };
-  es.onerror = () => { live.textContent = "offline"; live.className = "pill off"; es.close(); setTimeout(() => { loadState().then(() => { refreshSoon(); connect(); }).catch(() => connect()); }, 1500); };
+  es.onerror = () => { live.textContent = "offline"; live.className = "chip off"; es.close(); setTimeout(() => { loadState().then(() => { refreshSoon(); connect(); }).catch(() => connect()); }, 1500); };
 }
 // The server answers again from its last check while the record has not changed; `fresh` checks the whole record
 // anyway (the record button). A page that nobody can see does not ask.
@@ -589,21 +1025,50 @@ async function checkRecord(fresh = false) {
   const pill = $("#record-pill");
   try {
     const v = await api("GET", `/api/record/verify${fresh ? "?fresh=1" : ""}`);
-    pill.textContent = v.ok ? `record: ${v.entries} entries, checks out` : "record: DOES NOT CHECK OUT"; pill.className = `pill ${v.ok ? "ok" : "bad"}`;
+    S.verified = v; pill.replaceChildren(icon("link"), v.ok ? `record ${v.entries} · checks out` : "record: DOES NOT CHECK OUT"); pill.className = `chip mono ${v.ok ? "ok" : "bad"}`;
     pill.title = `The record of every step, and whether it checks out. Last checked ${when(v.checked_ts)}; click to check it all again.`;
   }
-  catch (e) { pill.textContent = "record: cannot be read"; pill.className = "pill bad"; }
+  catch (e) { pill.textContent = "record: cannot be read"; pill.className = "chip mono bad"; }
 }
 
 const taskAct = (path, body, ok) => act(() => api("POST", `/api/tasks/${S.open}/${path}`, body ?? {}), ok);
+const openProjectDialog = () => { $("#project-dialog").hidden = false; $("#project-path").focus(); };
+$("#project-new").addEventListener("click", openProjectDialog);
+$("#empty-add").addEventListener("click", openProjectDialog);
+$("#project-cancel").addEventListener("click", () => ($("#project-dialog").hidden = true));
 $("#project-add").addEventListener("click", checkProject);
 $("#project-path").addEventListener("keydown", (e) => { if (e.key === "Enter") checkProject(); });
 $("#pc-add").addEventListener("click", addProject);
 $("#pc-again").addEventListener("click", () => { $("#project-path").value = S.checked?.path ?? $("#project-path").value; checkProject(); });
 $("#pc-back").addEventListener("click", () => ($("#project-check").hidden = true));
 // Letting an agent edit without asking is chosen for one task. The form never carries it over to the next one.
-$("#task-new").addEventListener("click", () => { if ($("#task-form").hidden) $("#task-mode").selectedIndex = 0; $("#task-form").hidden = false; $("#task-title").focus(); });
-$("#task-cancel").addEventListener("click", () => ($("#task-form").hidden = true));
+function newTask(projectId) {
+  if ($("#task-dialog").hidden) $("#task-mode").selectedIndex = 0;
+  if (projectId) $("#task-project").value = String(projectId);
+  $("#task-dialog").hidden = false; $("#task-prompt").focus();
+}
+$("#task-new").addEventListener("click", () => newTask());
+$("#task-cancel").addEventListener("click", () => ($("#task-dialog").hidden = true));
+for (const b of $$("[data-view]")) b.addEventListener("click", () => go(b.dataset.view));
+$("#cockpit-mode").addEventListener("click", (e) => {
+  const mode = e.target?.dataset?.mode;
+  if (!mode) return;
+  for (const b of $("#cockpit-mode").children) b.classList.toggle("on", b.dataset.mode === mode);
+  $("#view-cockpit").classList.toggle("board-only", mode === "board");
+});
+// Jump: a task's number or words from its title.
+$("#jump").addEventListener("change", () => {
+  const q = $("#jump").value.trim().toLowerCase();
+  if (!q) return;
+  const n = Number(/^t?(\d+)/.exec(q)?.[1]);
+  const t = S.state?.tasks.find((x) => x.id === n) ?? S.state?.tasks.find((x) => `t${x.id} ${x.title}`.toLowerCase().includes(q));
+  if (t) { go(`task-${t.id}`); $("#jump").value = ""; $("#jump").blur(); } else toast(`No task matches "${$("#jump").value}".`, true);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "k" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $("#jump").focus(); }
+  if (e.key === "Escape") for (const o of $$(".overlay:not([hidden])")) if (o.id !== "consent") o.hidden = true;
+});
+window.addEventListener("hashchange", route);
 $("#task-create").addEventListener("click", createTask);
 $("#act-start").addEventListener("click", () => taskAct("start", {}, "The agent is starting in its sandbox."));
 $("#act-stop").addEventListener("click", () => taskAct("stop", {}, "Stopped."));
@@ -618,14 +1083,39 @@ $("#act-update").addEventListener("click", () => taskAct("update", {}, "Updating
 $("#act-discard").addEventListener("click", async () => {
   if (!window.confirm("Discard this task? Its worktree is removed. Its branch stays in the project.")) return;
   const r = await taskAct("discard", {}, "Task discarded.");
-  if (r) { S.open = null; S.view = null; try { localStorage.removeItem("workroom.open"); } catch { /* private mode */ } $("#task").hidden = true; $("#empty").hidden = false; }
+  if (r) { S.view = null; go("cockpit"); }
 });
 $("#record-all").addEventListener("change", () => { if (S.tab === "record") renderTab(); });
 $("#toast").addEventListener("click", () => ($("#toast").hidden = true));
+$("#fin-merge").addEventListener("click", () => $("#act-merge").click());
+$("#fin-anyway").addEventListener("click", () => $("#act-anyway").click());
+$("#fin-update").addEventListener("click", () => $("#act-update").click());
+$("#fin-sendback").addEventListener("click", () => { $("#sendback-note").focus(); $("#sendback-note").scrollIntoView({ block: "center" }); });
 $("#act-sendback").addEventListener("click", async () => { const r = await taskAct("sendback", { text: $("#sendback-note").value }, "Sent back to the author."); if (r) { $("#sendback-note").value = ""; showTab("session"); } });
-async function sendFollowup() { const text = $("#followup").value; if (!text.trim()) return; const r = await taskAct("prompt", { text }); if (r) $("#followup").value = ""; }
+const SLASH = { stop: "#act-stop", review: "#act-review", finish: "#act-merge", update: "#act-update", start: "#act-start" };
+async function sendFollowup() {
+  const text = $("#followup").value;
+  if (!text.trim()) return;
+  const slash = /^\/(\w+)\s*$/.exec(text.trim());
+  if (slash) {
+    const button = $(SLASH[slash[1]] ?? "#none");
+    if (!button) return toast(`There is no /${slash[1]}. Try /stop, /review, /finish or /update.`, true);
+    if (button.hidden || button.disabled) return toast(`/${slash[1]} cannot be used now.`, true);
+    $("#followup").value = ""; return button.click();
+  }
+  const r = await taskAct("prompt", { text }); if (r) $("#followup").value = "";
+}
 $("#followup-send").addEventListener("click", sendFollowup);
 $("#followup").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) sendFollowup(); });
+// How much of the conversation shows: what was said, or the steps too, or everything (thinking and tool output).
+$("#density").addEventListener("click", (e) => {
+  const d = e.target?.dataset?.density;
+  if (!d) return;
+  for (const b of $$("#density button")) b.classList.toggle("on", b.dataset.density === d);
+  $("#stream").className = `chat ${d}`;
+  try { localStorage.setItem("workroom.density", d); } catch { /* private mode */ }
+});
+try { const d = localStorage.getItem("workroom.density"); if (d) $(`#density [data-density="${d}"]`)?.click(); } catch { /* private mode */ }
 $("#tabs").addEventListener("click", (e) => { const tab = e.target?.dataset?.tab; if (tab) showTab(tab); });
 $("#consent-accept").addEventListener("click", acceptConsent);
 $("#settings-open").addEventListener("click", openSettings);
@@ -635,15 +1125,14 @@ $("#task-project").addEventListener("change", () => editsChoice(editsRuleOf($("#
 $("#consent-later").addEventListener("click", () => ($("#consent").hidden = true));
 $("#consent-open").addEventListener("click", () => loadConsent().then(showConsent).catch((e) => toast(e.message, true)));
 $("#notify-toggle").addEventListener("click", () => toggleNotify().catch((e) => toast(e.message, true)));
-$("#record-pill").addEventListener("click", async () => { await checkRecord(true); if (S.open) showTab("record"); else toast(`${$("#record-pill").textContent}. Open a task to see its entries in the Record tab.`); });
+$("#record-pill").addEventListener("click", () => { checkRecord(true); go("record"); });
 
 // A consent that cannot be read stops no one from seeing their tasks: an agent's start asks for it again anyway.
 await loadConsent().catch((e) => toast(`"Before you start" could not be read: ${e.message}`, true));
 try {
   await loadState();
   S.lastEvent = S.state.last_event ?? 0;
-  const saved = Number(localStorage.getItem("workroom.open"));
-  if (saved && S.state.tasks.some((t) => t.id === saved)) await openTask(saved);
+  route();
 } catch (e) { toast(`The program did not answer: ${e.message}`, true); }
 connect();
 checkRecord(true);
