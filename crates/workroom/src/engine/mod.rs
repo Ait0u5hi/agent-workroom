@@ -313,10 +313,15 @@ pub struct Config {
     /// This program, shown inside the sandbox for the check before every tool call (`wall.rs`).
     pub program_bin: PathBuf,
     pub agent: AgentEntry,
+    /// The agent of each project that has settings of its own, by the project's folder. A project not named here gets
+    /// `agent`.
+    pub projects: BTreeMap<String, AgentEntry>,
     /// The settings given on the command line (`--home`, `--port`), and every setting as this program started with
     /// it. The Settings panel compares the file with them to say what a restart would change.
     pub flags: Vec<(&'static str, String)>,
     pub settings_at_start: Vec<crate::settings::Resolved>,
+    /// Each project's own settings as this program started with them.
+    pub project_settings_at_start: BTreeMap<String, Vec<(&'static str, String)>>,
 }
 
 struct TurnHandle {
@@ -579,6 +584,24 @@ impl Engine {
         });
     }
 
+    /// The agent for work on the project in `dir`: with the project's own settings, when it has some, else with the
+    /// settings of every project.
+    pub(crate) fn agent_for(&self, dir: &str) -> &AgentEntry {
+        self.cfg.projects.get(dir).unwrap_or(&self.cfg.agent)
+    }
+
+    /// The agent for a task's work. A task whose project cannot be read gets no agent: a project's rules may be
+    /// narrower than the others', so none are guessed.
+    pub(crate) fn agent_of_task(&self, task_id: i64) -> R<&AgentEntry> {
+        let task = self.row("tasks", task_id)?;
+        self.agent_of_project(task["project_id"].as_i64().unwrap_or(0))
+    }
+
+    pub(crate) fn agent_of_project(&self, project_id: i64) -> R<&AgentEntry> {
+        let project = self.row("projects", project_id)?;
+        Ok(self.agent_for(project["path"].as_str().unwrap_or("")))
+    }
+
     fn rules(&self, task_id: i64) -> Vec<String> {
         self.db(|c| {
             db::rows(
@@ -597,7 +620,7 @@ impl Engine {
 
     pub fn state(&self) -> R<Value> {
         let agent = &self.cfg.agent;
-        let (projects, mut tasks, pending, sessions, last, waiting, checks) = self.db(|c| {
+        let (mut projects, mut tasks, pending, sessions, last, waiting, checks) = self.db(|c| {
             Ok((
                 db::rows(c, "SELECT * FROM projects ORDER BY id", [])?,
                 db::rows(c, "SELECT * FROM tasks WHERE state != 'discarded' ORDER BY id DESC", [])?,
@@ -636,6 +659,27 @@ impl Engine {
                 w
             })
             .collect();
+        // What each project's agents run with, where the project has settings of its own.
+        for project in projects.iter_mut() {
+            let dir = project["path"].as_str().unwrap_or("").to_string();
+            let own: Vec<&str> = self
+                .cfg
+                .project_settings_at_start
+                .get(&dir)
+                .map(|v| v.iter().map(|(k, _)| *k).collect())
+                .unwrap_or_default();
+            let a = self.agent_for(&dir);
+            project["own_settings"] = json!(own);
+            project["agent"] = json!({
+                "network": a.egress.iter().map(|(h, p)| format!("{h}:{p}")).collect::<Vec<_>>(),
+                "rules": {
+                    "edits": a.rules.edits.word(),
+                    "commands": a.rules.commands.word(),
+                    "other_tools": a.rules.other_tools.word(),
+                    "finish_unreviewed": if a.rules.finish_unreviewed { "allow" } else { "deny" },
+                },
+            });
+        }
         for task in tasks.iter_mut() {
             let id = task["id"].clone();
             let n = pending
@@ -870,6 +914,7 @@ impl Engine {
 
     fn facts(&self) -> crate::consent::Facts {
         crate::consent::Facts::of(&self.cfg.agent, &self.home)
+            .with_projects(&self.cfg.projects, &self.cfg.project_settings_at_start)
     }
 
     fn record_file(&self) -> PathBuf {

@@ -131,6 +131,16 @@
     <p class="dim small">Every change made here is written to the record. The data folder is changed in a terminal: <code>workroom config set home DIR</code></p>
   </div>
 </div>
+<div id="project-settings" class="overlay" hidden>
+  <div class="panel settings" role="dialog" aria-modal="true" aria-labelledby="ps-title">
+    <div class="row"><h2 id="ps-title">Settings of this project</h2><button id="ps-close" class="quiet" type="button">Close</button></div>
+    <p class="dim small">An agent that works on this project runs with what is set here in place of the setting every project has. What is not set here is as every project has it.</p>
+    <p id="ps-file" class="dim small"></p>
+    <div id="ps-restart" class="banner info" hidden>Saved settings are used from the next start. To use them now, stop Workroom where it runs (Ctrl+C) and run <code>workroom start</code> again.</div>
+    <div id="ps-body"></div>
+    <p class="dim small">Every change made here is written to the record. In a terminal: <code>workroom config project DIR set KEY VALUE</code></p>
+  </div>
+</div>
 <div id="project-check" class="overlay" hidden>
   <div class="panel first-project" role="dialog" aria-modal="true" aria-labelledby="pc-title">
     <h2 id="pc-title">Add this project?</h2>

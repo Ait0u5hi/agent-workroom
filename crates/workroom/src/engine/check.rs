@@ -182,7 +182,9 @@ impl Engine {
             json!({"check": cid, "state": "running", "command": command, "head": head, "by": by}),
         );
         let clock = std::time::Instant::now();
-        let end = self.check_in_sandbox(cid, &worktree, &command);
+        // The project's own tool folders, when it has them: the check runs what the agent ran with.
+        let agent = self.agent_for(project["path"].as_str().unwrap_or(""));
+        let end = self.check_in_sandbox(cid, agent, &worktree, &command);
         let ms = clock.elapsed().as_millis() as i64;
         let output = tail(&redact(&end.output), MAX_CHECK_OUTPUT);
         let _ = self.db(|c| {
@@ -208,14 +210,19 @@ impl Engine {
         );
     }
 
-    fn check_in_sandbox(&self, cid: i64, worktree: &Path, command: &str) -> CheckEnd {
+    fn check_in_sandbox(
+        &self,
+        cid: i64,
+        agent: &AgentEntry,
+        worktree: &Path,
+        command: &str,
+    ) -> CheckEnd {
         let failed = |why: String| CheckEnd {
             state: "error",
             exit_code: None,
             output: String::new(),
             why,
         };
-        let agent = &self.cfg.agent;
         let dir = self.home.join("checks").join(format!("c{cid}"));
         if let Err(e) = make_private_dir(&dir) {
             return failed(e);

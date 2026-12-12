@@ -6,10 +6,21 @@
 //! `~/.config/workroom/config.toml`. It is TOML with plain values only: strings, and a whole number for the port.
 //! It holds no secrets.
 //!
+//! A project can have settings of its own, which an agent working on that project runs with in place of the ones above.
+//! They are in the same file, under the project's folder, and only for what an agent can reach and the rules:
+//!
+//!   [projects."/srv/work/game"]
+//!   agent.egress = "api.anthropic.com:443,apis.roblox.com:443"
+//!   rules.commands = "allow"
+//!
 //!   workroom config path | list | get KEY | set KEY VALUE | unset KEY
+//!   workroom config project DIR list | get KEY | set KEY VALUE | unset KEY
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+use agent::entry::AgentEntry;
 
 use toml_edit::{value, DocumentMut, Item, Table};
 
@@ -94,6 +105,22 @@ pub const WIDENING: [&str; 9] = [
     "rules.finish_unreviewed",
 ];
 
+/// Settings a project can have of its own. Each takes the place of the setting of the same name for an agent that works
+/// on that project. The rest (the data folder, the port, the agent program and its sign-in) are the same for every
+/// project.
+pub const PROJECT_KEYS: [&str; 7] = [
+    "agent.egress",
+    "agent.tools",
+    "agent.extra_ro",
+    "rules.edits",
+    "rules.commands",
+    "rules.other_tools",
+    "rules.finish_unreviewed",
+];
+
+/// The table of the file that holds the projects' own settings, one table per project folder.
+const PROJECTS: &str = "projects";
+
 /// Settings whose empty value means the default, not none.
 const EMPTY_IS_DEFAULT: [&str; 7] = [
     "home",
@@ -170,7 +197,9 @@ fn item_at<'a>(doc: &'a DocumentMut, key: &str) -> Option<&'a Item> {
 fn check_doc(doc: &DocumentMut, path: &Path) -> Result<(), String> {
     let known = |k: &str| KEYS.iter().any(|(key, _, _)| *key == k);
     for (name, item) in doc.iter() {
-        if let Some(table) = item.as_table_like() {
+        if name == PROJECTS {
+            check_projects(item, path)?;
+        } else if let Some(table) = item.as_table_like() {
             for (inner, item) in table.iter() {
                 let key = format!("{name}.{inner}");
                 if !known(&key) {
@@ -194,6 +223,52 @@ fn check_doc(doc: &DocumentMut, path: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// `[projects."DIR"]` tables: each named by an absolute folder, each with only the settings a project can have.
+fn check_projects(item: &Item, path: &Path) -> Result<(), String> {
+    let at = path.display();
+    let projects = item.as_table_like().ok_or(format!(
+        "{at}: {PROJECTS} is a table of project folders, as [{PROJECTS}.\"/path/to/project\"]"
+    ))?;
+    for (dir, item) in projects.iter() {
+        if !dir.starts_with('/') {
+            return Err(format!(
+                "{at}: [{PROJECTS}.\"{dir}\"] must name a project by its absolute folder"
+            ));
+        }
+        let table = item.as_table_like().ok_or(format!(
+            "{at}: [{PROJECTS}.\"{dir}\"] must be a table of settings"
+        ))?;
+        for (group, item) in table.iter() {
+            let inner = item.as_table_like().ok_or(format!(
+                "{at}: {group} in [{PROJECTS}.\"{dir}\"] is not a setting a project can have ({})",
+                PROJECT_KEYS.join(", ")
+            ))?;
+            for (name, item) in inner.iter() {
+                let key = format!("{group}.{name}");
+                if !PROJECT_KEYS.contains(&key.as_str()) {
+                    return Err(format!(
+                        "{at}: {key} in [{PROJECTS}.\"{dir}\"] is not a setting a project can have ({})",
+                        PROJECT_KEYS.join(", ")
+                    ));
+                }
+                if item.as_str().is_none() {
+                    return Err(format!(
+                        "{at}: {key} in [{PROJECTS}.\"{dir}\"] must be a string in quotes"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn project_table<'a>(doc: &'a DocumentMut, dir: &str) -> Option<&'a dyn toml_edit::TableLike> {
+    doc.get(PROJECTS)?
+        .as_table_like()?
+        .get(dir)?
+        .as_table_like()
 }
 
 impl Settings {
@@ -260,6 +335,102 @@ impl Settings {
         match key_of_env(name) {
             Some(key) => self.get(key).map(|(v, _)| v),
             None => env(name),
+        }
+    }
+
+    /// The project folders that have settings of their own, in the file's order.
+    pub fn project_dirs(&self) -> Vec<String> {
+        self.doc
+            .get(PROJECTS)
+            .and_then(Item::as_table_like)
+            .map(|t| t.iter().map(|(k, _)| k.to_string()).collect())
+            .unwrap_or_default()
+    }
+
+    /// A project's own value of a setting, from the file. Empty, for a setting whose empty value means the default,
+    /// is no value of its own.
+    pub fn project_value(&self, dir: &str, key: &str) -> Option<String> {
+        let (group, name) = key.split_once('.')?;
+        project_table(&self.doc, dir)?
+            .get(group)?
+            .as_table_like()?
+            .get(name)
+            .and_then(plain)
+            .filter(|v| !v.is_empty() || !EMPTY_IS_DEFAULT.contains(&key))
+    }
+
+    /// The settings a project has of its own, `(key, value)` in the order of `PROJECT_KEYS`.
+    pub fn project_values(&self, dir: &str) -> Vec<(&'static str, String)> {
+        PROJECT_KEYS
+            .iter()
+            .filter_map(|k| self.project_value(dir, k).map(|v| (*k, v)))
+            .collect()
+    }
+
+    /// Look a setting up by its variable's name for an agent that works on the project in `dir`: the project's own
+    /// value, else what `fallback` finds (the environment, then the file, for [`Settings::var`]).
+    pub fn project_var_with(
+        &self,
+        dir: &str,
+        name: &str,
+        fallback: &dyn Fn(&str) -> Option<String>,
+    ) -> Option<String> {
+        key_of_env(name)
+            .filter(|k| PROJECT_KEYS.contains(k))
+            .and_then(|k| self.project_value(dir, k))
+            .or_else(|| fallback(name))
+    }
+
+    /// [`Settings::project_var_with`], behind the environment and the file.
+    pub fn project_var(&self, dir: &str, name: &str) -> Option<String> {
+        self.project_var_with(dir, name, &|n| self.var(n))
+    }
+
+    /// Change a project's own value of a setting, or take it out. A project left with no settings of its own is taken
+    /// out of the file.
+    pub(crate) fn put_project(&mut self, dir: &str, key: &str, new: Option<&str>) {
+        let Some((group, name)) = key.split_once('.') else {
+            return;
+        };
+        let root = self.doc.as_table_mut();
+        if new.is_some() && !root.contains_key(PROJECTS) {
+            let mut t = Table::new();
+            t.set_implicit(true);
+            root.insert(PROJECTS, Item::Table(t));
+        }
+        let Some(projects) = root.get_mut(PROJECTS).and_then(Item::as_table_like_mut) else {
+            return;
+        };
+        if new.is_some() && !projects.contains_key(dir) {
+            projects.insert(dir, Item::Table(Table::new()));
+        }
+        let Some(project) = projects.get_mut(dir).and_then(Item::as_table_like_mut) else {
+            return;
+        };
+        if new.is_some() && !project.contains_key(group) {
+            // Written as `agent.egress = ...` under the project's header, as the same key reads at the top.
+            let mut t = Table::new();
+            t.set_dotted(true);
+            project.insert(group, Item::Table(t));
+        }
+        if let Some(inner) = project.get_mut(group).and_then(Item::as_table_like_mut) {
+            match new {
+                Some(v) => {
+                    inner.insert(name, value(v));
+                }
+                None => {
+                    inner.remove(name);
+                }
+            }
+            if inner.is_empty() {
+                project.remove(group);
+            }
+        }
+        if project.is_empty() {
+            projects.remove(dir);
+        }
+        if projects.is_empty() {
+            root.remove(PROJECTS);
         }
     }
 
@@ -383,23 +554,49 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
         ));
     }
     let user_home = env("HOME").filter(|s| !s.is_empty()).map(PathBuf::from);
-    agent::entry::agent_from_lookup(
-        user_home.as_deref(),
-        &home,
-        &|name| match key_of_env(name) {
-            Some(key) => pick(key),
-            None => env(name),
-        },
-    )
-    .map(|_| ())
+    let global = |name: &str| match key_of_env(name) {
+        Some(key) => pick(key),
+        None => env(name),
+    };
+    agent::entry::agent_from_lookup(user_home.as_deref(), &home, &global)?;
+    for dir in settings.project_dirs() {
+        agent::entry::agent_from_lookup(user_home.as_deref(), &home, &|name| {
+            settings.project_var_with(&dir, name, &global)
+        })
+        .map_err(|why| format!("in the settings of the project {dir}: {why}"))?;
+    }
+    Ok(())
+}
+
+/// The agent for each project that has settings of its own, as `start` runs it: the project's values in place of the
+/// ones every other project gets.
+pub fn project_agents(
+    settings: &Settings,
+    user_home: Option<&Path>,
+    data: &Path,
+) -> Result<BTreeMap<String, AgentEntry>, String> {
+    let mut out = BTreeMap::new();
+    for dir in settings.project_dirs() {
+        let agent = agent::entry::agent_from_lookup(user_home, data, &|name| {
+            settings.project_var(&dir, name)
+        })
+        .map_err(|why| format!("in the settings of the project {dir}: {why}"))?;
+        out.insert(dir, agent);
+    }
+    Ok(out)
 }
 
 fn usage() -> ExitCode {
     eprintln!("usage: workroom config path | list | get KEY | set KEY VALUE | unset KEY");
+    eprintln!("       workroom config project DIR list | get KEY | set KEY VALUE | unset KEY");
     eprintln!("settings:");
     for (key, var, what) in KEYS {
         eprintln!("  {key:<18} {what}\n  {:<18} (environment: {var})", "");
     }
+    eprintln!(
+        "a project's own settings, used in place of these for its agents: {}",
+        PROJECT_KEYS.join(", ")
+    );
     ExitCode::from(2)
 }
 
@@ -454,6 +651,7 @@ pub fn main(args: &[String]) -> ExitCode {
             }
             None => ExitCode::from(1),
         },
+        ["project", dir, rest @ ..] => project_main(&mut settings, dir, rest),
         ["set", key, v] if known(key) => change(&mut settings, key, Some(v)),
         ["unset", key] if known(key) => change(&mut settings, key, None),
         [_, key, ..] if !known(key) => {
@@ -461,6 +659,94 @@ pub fn main(args: &[String]) -> ExitCode {
             usage()
         }
         _ => usage(),
+    }
+}
+
+/// A project folder as the program keeps it: its real path, when it is there.
+pub fn project_dir(dir: &str) -> Result<String, String> {
+    let path = Path::new(dir);
+    if !path.is_absolute() {
+        return Err(format!(
+            "a project is named by its absolute folder (got {dir})"
+        ));
+    }
+    Ok(std::fs::canonicalize(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .into_owned())
+}
+
+/// `workroom config project DIR ...`.
+fn project_main(settings: &mut Settings, dir: &str, words: &[&str]) -> ExitCode {
+    let dir = match project_dir(dir) {
+        Ok(d) => d,
+        Err(why) => {
+            eprintln!("workroom config: {why}");
+            return ExitCode::from(2);
+        }
+    };
+    let known = |key: &str| PROJECT_KEYS.contains(&key);
+    match words {
+        ["list"] => {
+            for key in PROJECT_KEYS {
+                match settings.project_value(&dir, key) {
+                    Some(v) => println!("{key} = {}", shown(&v)),
+                    None => {
+                        let every = settings.get(key).map(|(v, _)| shown(&v));
+                        println!(
+                            "{key}   (not set: as every project, {})",
+                            every.unwrap_or_else(|| "the default".into())
+                        )
+                    }
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        ["get", key] if known(key) => match settings.project_value(&dir, key) {
+            Some(v) => {
+                println!("{v}");
+                ExitCode::SUCCESS
+            }
+            None => ExitCode::from(1),
+        },
+        ["set", key, v] if known(key) => change_project(settings, &dir, key, Some(v)),
+        ["unset", key] if known(key) => change_project(settings, &dir, key, None),
+        [_, key, ..] if !known(key) => {
+            eprintln!(
+                "workroom config: {key} is not a setting a project can have ({})",
+                PROJECT_KEYS.join(", ")
+            );
+            usage()
+        }
+        _ => usage(),
+    }
+}
+
+fn change_project(settings: &mut Settings, dir: &str, key: &str, new: Option<&str>) -> ExitCode {
+    settings.put_project(dir, key, new);
+    if let Err(why) = check_all(settings, None) {
+        eprintln!("workroom config: not saved: {why}");
+        return ExitCode::FAILURE;
+    }
+    match settings.save() {
+        Ok(path) => {
+            match new {
+                Some(v) => println!(
+                    "{key} = {} for the project {dir}, in {}",
+                    shown(v),
+                    path.display()
+                ),
+                None => println!("{key} of the project {dir} removed from {}", path.display()),
+            }
+            println!(
+                "This changes what an agent can reach or run. \"Before you start\" will ask you again."
+            );
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("workroom config: {why}");
+            ExitCode::FAILURE
+        }
     }
 }
 
@@ -604,6 +890,102 @@ mod tests {
     }
 
     #[test]
+    fn a_project_has_settings_of_its_own_in_place_of_the_others() {
+        let s = from(
+            "[rules]\ncommands = \"deny\"\n[agent]\ntools = \"/opt/node\"\n\n\
+             [projects.\"/srv/game\"]\nagent.egress = \"api.anthropic.com:443,apis.roblox.com:443\"\n\
+             rules.commands = \"allow\"\nrules.edits = \"\"\n",
+        )
+        .unwrap();
+        assert_eq!(s.project_dirs(), vec!["/srv/game".to_string()]);
+        assert_eq!(
+            s.project_values("/srv/game"),
+            vec![
+                (
+                    "agent.egress",
+                    "api.anthropic.com:443,apis.roblox.com:443".to_string()
+                ),
+                ("rules.commands", "allow".to_string()),
+            ],
+            "an empty rule is no rule of its own"
+        );
+        let file = |n: &str| key_of_env(n).and_then(|k| s.file_value(k));
+        let var = |dir: &str, n: &str| s.project_var_with(dir, n, &file);
+        assert_eq!(
+            var("/srv/game", "WORKROOM_RULES_COMMANDS").as_deref(),
+            Some("allow")
+        );
+        assert_eq!(
+            var("/srv/other", "WORKROOM_RULES_COMMANDS").as_deref(),
+            Some("deny")
+        );
+        assert_eq!(
+            var("/srv/game", "WORKROOM_AGENT_TOOLS").as_deref(),
+            Some("/opt/node"),
+            "what a project does not set is as every project has it"
+        );
+        assert_eq!(var("/srv/game", "WORKROOM_RULES_EDITS"), None);
+    }
+
+    #[test]
+    fn a_project_setting_is_written_under_the_project_and_taken_out_with_it() {
+        let mut s = from("# mine\nport = 7500\n").unwrap();
+        s.put_project("/srv/game", "agent.egress", Some("apis.roblox.com:443"));
+        s.put_project("/srv/game", "rules.commands", Some("allow"));
+        let text = s.doc.to_string();
+        assert!(
+            text.contains(
+                "[projects.\"/srv/game\"]\nagent.egress = \"apis.roblox.com:443\"\nrules.commands = \"allow\"\n"
+            ) && !text.contains("[projects]\n")
+                && text.contains("# mine"),
+            "{text}"
+        );
+        let again = from(&text).unwrap();
+        assert_eq!(
+            again
+                .project_value("/srv/game", "rules.commands")
+                .as_deref(),
+            Some("allow")
+        );
+        s.put_project("/srv/game", "agent.egress", None);
+        s.put_project("/srv/game", "rules.commands", None);
+        let text = s.doc.to_string();
+        assert!(
+            !text.contains("projects") && text.contains("port = 7500"),
+            "{text}"
+        );
+        s.put_project("/srv/none", "rules.edits", None);
+        assert!(!s.doc.to_string().contains("projects"));
+    }
+
+    #[test]
+    fn a_project_table_with_a_setting_it_cannot_have_refuses_the_whole_file() {
+        for (text, says) in [
+            (
+                "[projects.\"/srv/g\"]\nagent.program = \"/bin/sh\"\n",
+                "agent.program in",
+            ),
+            ("[projects.\"/srv/g\"]\nhome = \"/x\"\n", "home in"),
+            (
+                "[projects.\"/srv/g\"]\nrules.comands = \"allow\"\n",
+                "rules.comands in",
+            ),
+            (
+                "[projects.\"srv/g\"]\nrules.edits = \"allow\"\n",
+                "absolute folder",
+            ),
+            (
+                "[projects.\"/srv/g\"]\nrules.edits = 1\n",
+                "must be a string",
+            ),
+            ("projects = \"/srv/g\"\n", "table of project folders"),
+        ] {
+            let e = from(text).unwrap_err();
+            assert!(e.contains(says), "{text}: {e}");
+        }
+    }
+
+    #[test]
     fn every_key_has_one_variable() {
         for (key, var, _) in KEYS {
             assert_eq!(env_of_key(key), Some(var));
@@ -611,6 +993,9 @@ mod tests {
         }
         for w in WIDENING {
             assert!(env_of_key(w).is_some(), "{w}");
+        }
+        for k in PROJECT_KEYS {
+            assert!(WIDENING.contains(&k), "a project's own setting widens: {k}");
         }
         for (key, _) in CHOICES {
             assert!(env_of_key(key).is_some(), "{key}");

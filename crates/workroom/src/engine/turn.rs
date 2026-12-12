@@ -184,9 +184,13 @@ impl Engine {
         let mut add = |words: &[&str]| argv.extend(words.iter().map(OsString::from));
         if ctx.role == "reviewer" {
             add(&["--tools", rules::REVIEWER_TOOLS]);
-        } else if ctx.mode == "accept-edits" && self.cfg.agent.rules.edits != rules::Answer::Deny {
+        } else if ctx.mode == "accept-edits"
+            && self
+                .agent_of_task(ctx.task_id)
+                .is_ok_and(|a| a.rules.edits != rules::Answer::Deny)
+        {
             // A task made before the rules refused file edits does not edit without asking now: the request comes
-            // to the rules, which refuse it.
+            // to the rules, which refuse it. The rules are the project's, when it has its own.
             add(&["--permission-mode", "acceptEdits"]);
         }
         if !ctx.model.is_empty() {
@@ -517,12 +521,19 @@ impl Engine {
         if names_sign_in(&input) {
             return auto(false, "This request names the agent's sign-in file. Tools do not read, copy or change it.");
         }
-        match rules::decide(
-            &ctx.role,
-            &tool,
-            &self.rules(task_id),
-            &self.cfg.agent.rules,
-        ) {
+        let agent = match self.agent_of_task(task_id) {
+            Ok(agent) => agent,
+            Err(e) => {
+                return auto(
+                    false,
+                    &format!(
+                        "The project's settings could not be read ({}), so nothing is allowed.",
+                        e.text
+                    ),
+                )
+            }
+        };
+        match rules::decide(&ctx.role, &tool, &self.rules(task_id), &agent.rules) {
             Decision::Allow(why) => auto(true, why),
             Decision::Deny(why) => auto(false, why),
             Decision::Ask => {

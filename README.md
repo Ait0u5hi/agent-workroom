@@ -71,6 +71,21 @@ and do not change: a question an agent puts to you is yours to answer, and a rev
 cannot change your rules, since the settings file is outside its sandbox, and a change of rule shows "Before you start"
 again at the next start.
 
+A project can have its own `agent.egress`, `agent.tools`, `agent.extra_ro` and `rules.*`, used for its agents in place
+of the ones above, whatever decided those. They go in the same file, under the project's folder:
+
+```
+[projects."/srv/work/game"]
+agent.egress = "api.anthropic.com:443,apis.roblox.com:443"
+agent.tools = "/opt/rokit/bin"
+rules.commands = "allow"
+```
+
+`workroom config project DIR set KEY VALUE` writes them, `workroom config project DIR list` shows them beside what every
+project has, and the **settings** button beside a project on the page does both. What a project does not set is as every
+project has it. The agent program, its sign-in, the data folder and the port are the same for every project. "Before you
+start" names each project that has settings of its own.
+
 `config set` checks a value as `start` would and saves nothing it would refuse. A file with a key it does not know is
 refused as a whole, so a typo never leaves a setting at its default without a word.
 

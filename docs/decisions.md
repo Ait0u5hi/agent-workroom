@@ -134,5 +134,14 @@ are settings like the others, so the file, the variables, `workroom config` and 
 - **The defaults** are what Workroom did before: every request asks, and a task may be merged without a review when
   the person presses for it. Nobody's setup changes behaviour; the text changes, so it is accepted once more.
 - **Not chosen:** reading files as a rule: the agent program reads its own work copy without asking, so a rule could
-  not hold. Rules per project, and presets ("careful", "hands-off"): later, once the single set has been used.
+  not hold. Presets ("careful", "hands-off"): later, once the rules have been used.
+- **Per project, since:** one set of rules and reach did not fit two kinds of work on one machine, such as a game that
+  needs its platform's API and a library that needs nothing. A project can have its own network list, tool folders,
+  other read-only folders and rules (`[projects."DIR"]` in the same file), each in place of the setting every project
+  has. They are settings like the others: kept outside the sandbox, checked as `start` checks them, written to the
+  record when the page changes them, used from the next start, and named in "Before you start", which asks again when
+  they change. A project is named by its folder, not by an id in the data folder, so the file means the same to a
+  person reading it and survives a new data folder. The agent program, its sign-in, the data folder and the port stay
+  the same for every project: they are this machine's, not the work's. The project table is where a later per-project
+  setting goes too, such as the tool servers (MCP) an agent of that project may use, which today it may not.
 - **Would change it:** work that is not a git repository, where "finishing" a task is a step other than a merge.
