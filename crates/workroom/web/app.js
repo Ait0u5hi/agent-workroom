@@ -748,6 +748,7 @@ function chatEvent(e) {
 function appendEvent(e) {
   if (S.seen.has(e.id)) return;
   S.seen.add(e.id);
+  if (!STREAM_KINDS.has(e.kind)) return;
   const box = $("#stream");
   const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   $(".chat-empty", box)?.remove();
