@@ -76,6 +76,19 @@ try {
   await b.evaluate("document.querySelector('#record-pill').click()"); await b.wait("#verify-all-banner", 10000);
   ok(/checks out/.test(await b.text("#verify-all-banner")) && /project\.add/.test(await b.text("#record-all-body")), "the record button opens the whole record and says whether it checks out", await b.text("#view-record"));
 
+  // A project's own settings: beside the project, saved under it in the same file, used from the next start.
+  await b.evaluate("location.hash = 'tasks'"); await b.wait("#project-table .project-settings-open", 5000);
+  await b.click("#project-table .project-settings-open"); await b.wait("#project-settings:not([hidden]) .setting", 5000);
+  ok(await b.evaluate("document.querySelectorAll('#project-settings .setting').length") === 7 && /as every project: deny/.test(await b.text("#ps-body")),
+    "a project's settings list what it may set and, where it sets nothing, what every project has", await b.text("#ps-body"));
+  await b.evaluate(`(() => { const s = document.querySelector('#ps-body [data-key="rules.commands"] select'); s.value = "allow"; s.dispatchEvent(new Event('change')); document.querySelector('#ps-body [data-key="rules.commands"] .setting-save').click(); })()`);
+  await b.until("/rules.commands of this project saved/.test(document.querySelector('#toast').textContent)", "the project's rule to be saved");
+  const file = fs.readFileSync(`${base}/settings.toml`, "utf8");
+  ok(file.includes(`[projects."${repo}"]`) && /rules\.commands = "allow"/.test(file) && /commands = "deny"/.test(file) && /this project's own/.test(await b.text("#ps-body")),
+    "a project's own rule is saved under the project, beside the rule every project has", file);
+  await shot("project-settings.png");
+  await b.click("#ps-close");
+
   await b.click("#task-new", 10000); await b.type("#task-title", "One"); await b.type("#task-prompt", "say hello"); await b.type("#task-mode", "accept-edits"); await b.click("#task-create");
   await b.until("/allowed without asking: file edits/.test(document.querySelector('#t-meta').textContent)", "the task to open");
   await b.click("#task-new");
