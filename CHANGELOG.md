@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Setup on the page: a first run opens seven steps (welcome, the machine's checks, your rules, the network an agent
+  may reach, "Before you start", a first project, a first task with ideas to start from), with the settings file
+  shown beside them. Rules are chosen in words; the network is a list to add places to and take them off. Settings
+  can open the steps again. `GET /api/doctor` gives the machine's checks to the page, as `workroom doctor --json`
+  does. The page password is not a step yet.
 - The page on a phone: it opens on Needs you, with big buttons to answer each request, what is running below, and a
   tab bar (Needs you, Cockpit, Tasks, Record) instead of the left column.
 - Review & finish: a task's change on one screen, as the person reads it before finishing: the files with their line
