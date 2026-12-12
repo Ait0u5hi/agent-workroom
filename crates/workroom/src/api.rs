@@ -220,6 +220,9 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "state"]) => engine.state(),
         ("POST", ["api", "projects"]) => engine.add_project(&body),
         ("POST", ["api", "projects", "check"]) => engine.check_project(&body),
+        ("POST", ["api", "projects", id, "check-command"]) => {
+            engine.set_check_command(id_of(id)?, &body)
+        }
         ("POST", ["api", "tasks"]) => engine.create_task(&body),
         ("GET", ["api", "tasks", id]) => engine.task_view(id_of(id)?),
         ("GET", ["api", "tasks", id, "diff"]) => engine.diff(id_of(id)?),
@@ -239,6 +242,7 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ),
         ("POST", ["api", "tasks", id, "update"]) => engine.update(id_of(id)?),
         ("POST", ["api", "tasks", id, "discard"]) => engine.discard(id_of(id)?),
+        ("POST", ["api", "tasks", id, "check"]) => engine.run_check(id_of(id)?),
         ("POST", ["api", "permissions", id, "answer"]) => engine.answer(id_of(id)?, &body),
         ("GET", ["api", "record"]) => {
             let task = req.query.get("task").and_then(|t| t.parse().ok());
@@ -249,7 +253,9 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
                 .unwrap_or(500);
             engine.record_entries(task, limit)
         }
-        ("GET", ["api", "record", "verify"]) => engine.verify(),
+        ("GET", ["api", "record", "verify"]) => {
+            engine.verify(req.query.get("fresh").is_some_and(|v| v == "1"))
+        }
         ("GET", ["api", "consent"]) => engine.consent_view(),
         ("POST", ["api", "consent"]) => engine.accept_consent(body["hash"].as_str().unwrap_or("")),
         ("GET", ["api", "settings"]) => engine.settings_view(),

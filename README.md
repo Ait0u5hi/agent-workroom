@@ -4,24 +4,41 @@ Run coding agents from a page in your browser, on your own machine. Each task ge
 you watch the agent, answer what it asks, read the diff, have a second agent review it, and merge it or send it back.
 Every step goes into a record that shows if anyone changed it.
 
-**Status: early.** It runs from source on Linux, with Claude Code as the agent. There is no release yet, and the name is a
-placeholder.
+**Status: early.** It runs on Linux (x86-64 and ARM64), with Claude Code as the agent. The name is a placeholder.
 
-## Start it
+## Install it
+
+Each release on GitHub has an archive for each architecture, a `SHA256SUMS` file, and a signed statement of how the
+archives were built. For version `X.Y.Z` on x86-64 (`aarch64` for ARM64):
+
+```
+curl -LO https://github.com/Ait0u5hi/agent-workroom/releases/download/vX.Y.Z/workroom-X.Y.Z-x86_64-linux.tar.gz
+curl -LO https://github.com/Ait0u5hi/agent-workroom/releases/download/vX.Y.Z/SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+gh attestation verify workroom-X.Y.Z-x86_64-linux.tar.gz --repo Ait0u5hi/agent-workroom   # optional, needs gh
+tar -xzf workroom-X.Y.Z-x86_64-linux.tar.gz
+workroom-X.Y.Z-x86_64-linux/workroom setup
+```
+
+Keep `workroom` and `workroom-fence` in the same folder: the first starts the second from beside itself. To put them
+on your PATH, copy both to `~/.local/bin`. Then `workroom start`, and open the address it prints.
+
+## Or build it from source
 
 ```
 make run
 ```
 
-It builds on the first run, checks this machine, then prints an address such as `http://127.0.0.1:7480/`. Open it in a
-browser on the same machine. End it with Ctrl-C. You need:
+It builds on the first run (a Rust toolchain is needed), checks this machine, then prints an address such as
+`http://127.0.0.1:7480/`. Open it in a browser on the same machine. End it with Ctrl-C.
+
+## What it needs
 
 - Linux with `bwrap` (bubblewrap), `socat` and `git`
-- A Rust toolchain
 - The `claude` program (Claude Code) on your PATH, signed in. Run `claude` yourself once to sign in. This program starts
   it as it is and never opens its sign-in file.
 
-`target/release/workroom doctor` checks all of that, starts a sandboxed program to be sure, and prints the fix for each
+`workroom doctor` (`target/release/workroom doctor` in a build from source) checks all of that, starts a sandboxed program to be sure, and prints the fix for each
 problem. On Ubuntu 24.04 that includes letting bubblewrap make user namespaces. It never runs `sudo` itself: you run
 the fix, then the check again. `workroom start` will not start while a check of the machine fails.
 
@@ -68,7 +85,8 @@ next start of Workroom, and one that widens what an agent can reach puts "Before
 3. **Answer it.** When the agent wants to use a tool or asks something, a card appears under its output. Your rules
    (below) can let a kind of request through or refuse it without asking you.
 4. **Read the diff** in the Changes tab. You can send a follow-up, or have a second agent review the change. The second
-   agent may only read.
+   agent may only read. If you gave the project a check command, such as `make test`, the task also shows whether it
+   passed on that commit: the program runs it after each turn, in a sandbox with no network, and tells the reviewer.
 5. **Merge it or send it back.** The merge is a local `git merge` into the branch that is checked out in your project
    folder. If the branch conflicts, "Update from" brings the base branch in and the agent resolves it.
 

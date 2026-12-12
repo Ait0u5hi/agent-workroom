@@ -30,6 +30,10 @@ CREATE TABLE IF NOT EXISTS permissions (id INTEGER PRIMARY KEY, session_id INTEG
   answer TEXT NOT NULL DEFAULT '', asked_ts INTEGER NOT NULL, answered_ts INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS rules (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, tool TEXT NOT NULL,
   created_ts INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS checks (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, head TEXT NOT NULL, command TEXT NOT NULL,
+  by TEXT NOT NULL DEFAULT 'workroom', state TEXT NOT NULL, exit_code INTEGER, output TEXT NOT NULL DEFAULT '', why TEXT NOT NULL DEFAULT '',
+  started_ts INTEGER NOT NULL, ended_ts INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS checks_task ON checks (task_id, id);
 ";
 
 fn err(e: rusqlite::Error) -> String {
@@ -56,6 +60,8 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("sessions", "work_pending"),
         // the commit the task's branch is at, as Workroom last left it
         ("tasks", "head_sha"),
+        // the command Workroom runs to check a task's work, set by the person; empty is none
+        ("projects", "check_command"),
     ] {
         let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?
             .iter()
