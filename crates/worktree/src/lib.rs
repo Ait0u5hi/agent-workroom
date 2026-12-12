@@ -340,10 +340,77 @@ pub fn in_progress(dir: &Path) -> Option<&'static str> {
 /// Commit everything that changed in the worktree. Returns the new commit, or nothing when nothing changed.
 /// When a merge is in progress there, the commit concludes it.
 pub fn commit_all(worktree: &Path, message: &str, author: &str) -> Result<Option<String>, String> {
+    commit_work(worktree, message, author).map(|c| c.commit)
+}
+
+/// Folders that build tools write and nobody means to commit. A task leaves them out of its commits even where the
+/// project's ignore rules do not, unless the project already tracks something in them. `target` is the build
+/// folder of a Rust project only, so it counts only at the top of one (a `Cargo.toml` beside it).
+pub const BUILD_OUTPUT: [&str; 5] = [
+    "__pycache__",
+    "node_modules",
+    ".pytest_cache",
+    ".mypy_cache",
+    "target",
+];
+
+/// The build-output folder a path is in, as the path of that folder, or None.
+fn build_folder(path: &str, rust: bool) -> Option<String> {
+    let parts: Vec<&str> = path.split('/').collect();
+    // The last part is the file itself: only the folders above it count.
+    for (i, part) in parts[..parts.len().saturating_sub(1)].iter().enumerate() {
+        let counts = match *part {
+            "target" => rust && i == 0,
+            p => BUILD_OUTPUT.contains(&p),
+        };
+        if counts {
+            return Some(parts[..=i].join("/"));
+        }
+    }
+    None
+}
+
+/// What [`commit_work`] did: the commit, when there was anything to commit, and the build-output folders it left
+/// out of it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Committed {
+    pub commit: Option<String>,
+    pub left_out: Vec<String>,
+}
+
+/// Commit everything in the worktree but build output (see [`BUILD_OUTPUT`]). What is left out stays in the
+/// worktree, not committed, so it is in no diff and no merge.
+pub fn commit_work(worktree: &Path, message: &str, author: &str) -> Result<Committed, String> {
     git(worktree, &["add", "-A"])?;
+    let added = git(
+        worktree,
+        &["diff", "--cached", "--name-only", "--diff-filter=A", "-z"],
+    )?;
+    let rust = worktree.join("Cargo.toml").is_file();
+    let folders: std::collections::BTreeSet<String> = added
+        .split('\0')
+        .filter_map(|p| build_folder(p, rust))
+        .collect();
+    let mut left_out = Vec::new();
+    for folder in folders {
+        // A folder the project tracks something in is the project's own, whatever its name.
+        let tracked = git(
+            worktree,
+            &["ls-tree", "-r", "--name-only", "-z", "HEAD", "--", &folder],
+        )?;
+        if tracked.is_empty() {
+            git(worktree, &["reset", "-q", "--", &folder])?;
+            left_out.push(folder);
+        }
+    }
     let (code, _, err) = run(worktree, &["diff", "--cached", "--quiet"])?;
     match code {
-        0 if merge_head(worktree).is_none() => return Ok(None),
+        0 if merge_head(worktree).is_none() => {
+            return Ok(Committed {
+                commit: None,
+                left_out,
+            })
+        }
         0 | 1 => {}
         _ => return Err(format!("git diff failed: {}", err.trim())),
     }
@@ -362,7 +429,11 @@ pub fn commit_all(worktree: &Path, message: &str, author: &str) -> Result<Option
             message,
         ],
     )?;
-    one_line(worktree, &["rev-parse", "HEAD"]).map(Some)
+    let commit = one_line(worktree, &["rev-parse", "HEAD"])?;
+    Ok(Committed {
+        commit: Some(commit),
+        left_out,
+    })
 }
 
 pub fn head(worktree: &Path) -> Result<String, String> {
@@ -937,5 +1008,85 @@ mod tests {
         assert!(ignores(&dir, "__pycache__/m.pyc"));
         assert!(ignores(&dir, "pkg/__pycache__/m.pyc"));
         assert!(!ignores(&dir, "target/debug/x"));
+    }
+
+    #[test]
+    fn build_output_is_left_out_of_a_commit_unless_the_project_tracks_it() {
+        let (_temp, dir, _wt) = Temp::repo("build");
+        std::fs::create_dir_all(dir.join("pkg/__pycache__")).unwrap();
+        std::fs::write(dir.join("pkg/m.py"), "x = 1\n").unwrap();
+        std::fs::write(dir.join("pkg/__pycache__/m.cpython-312.pyc"), "bytes").unwrap();
+        std::fs::create_dir_all(dir.join("node_modules/left")).unwrap();
+        std::fs::write(dir.join("node_modules/left/index.js"), "x").unwrap();
+        // Not a Rust project: a top folder named target is the project's own.
+        std::fs::create_dir_all(dir.join("target")).unwrap();
+        std::fs::write(dir.join("target/notes.txt"), "kept").unwrap();
+        let done = commit_work(&dir, "work", "agent").unwrap();
+        assert_eq!(done.left_out, vec!["node_modules", "pkg/__pycache__"]);
+        let files = git(&dir, &["ls-tree", "-r", "--name-only", "HEAD"]).unwrap();
+        assert!(
+            files.contains("pkg/m.py") && files.contains("target/notes.txt"),
+            "{files}"
+        );
+        assert!(
+            !files.contains("__pycache__") && !files.contains("node_modules"),
+            "{files}"
+        );
+        // What was left out is still in the worktree.
+        assert!(dir.join("pkg/__pycache__/m.cpython-312.pyc").is_file());
+
+        // In a Rust project the top target folder is build output.
+        std::fs::write(dir.join("Cargo.toml"), "[package]\n").unwrap();
+        std::fs::create_dir_all(dir.join("target/debug")).unwrap();
+        std::fs::write(dir.join("target/debug/app"), "bin").unwrap();
+        let done = commit_work(&dir, "rust", "agent").unwrap();
+        // target/ already holds a tracked file, so it is the project's own and stays.
+        assert!(
+            done.left_out.iter().all(|f| f != "target"),
+            "{:?}",
+            done.left_out
+        );
+        assert!(git(&dir, &["ls-tree", "-r", "--name-only", "HEAD"])
+            .unwrap()
+            .contains("target/debug/app"));
+    }
+
+    #[test]
+    fn a_tracked_build_folder_is_the_projects_own_and_is_committed() {
+        let (_temp, dir, _wt) = Temp::repo("tracked");
+        std::fs::create_dir_all(dir.join("node_modules")).unwrap();
+        std::fs::write(dir.join("node_modules/vendored.js"), "one").unwrap();
+        // The person vendors it on purpose, with git of their own.
+        git(&dir, &["add", "-A"]).unwrap();
+        git(
+            &dir,
+            &[
+                "-c",
+                "user.name=p",
+                "-c",
+                "user.email=p@example.invalid",
+                "commit",
+                "-q",
+                "-m",
+                "vendor",
+            ],
+        )
+        .unwrap();
+        std::fs::write(dir.join("node_modules/more.js"), "two").unwrap();
+        let done = commit_work(&dir, "more", "agent").unwrap();
+        assert!(done.left_out.is_empty() && done.commit.is_some());
+        assert!(git(&dir, &["ls-tree", "-r", "--name-only", "HEAD"])
+            .unwrap()
+            .contains("node_modules/more.js"));
+        // Nothing but build output: no commit, and the folder is named.
+        std::fs::create_dir_all(dir.join("__pycache__")).unwrap();
+        std::fs::write(dir.join("__pycache__/x.pyc"), "b").unwrap();
+        assert_eq!(
+            commit_work(&dir, "only cache", "agent").unwrap(),
+            Committed {
+                commit: None,
+                left_out: vec!["__pycache__".into()]
+            }
+        );
     }
 }

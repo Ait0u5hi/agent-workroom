@@ -181,7 +181,9 @@ impl Engine {
         let mut add = |words: &[&str]| argv.extend(words.iter().map(OsString::from));
         if ctx.role == "reviewer" {
             add(&["--tools", rules::REVIEWER_TOOLS]);
-        } else if ctx.mode == "accept-edits" {
+        } else if ctx.mode == "accept-edits" && self.cfg.agent.rules.edits != rules::Answer::Deny {
+            // A task made before the rules refused file edits does not edit without asking now: the request comes
+            // to the rules, which refuse it.
             add(&["--permission-mode", "acceptEdits"]);
         }
         if !ctx.model.is_empty() {
@@ -510,7 +512,12 @@ impl Engine {
         if names_sign_in(&input) {
             return auto(false, "This request names the agent's sign-in file. Tools do not read, copy or change it.");
         }
-        match rules::decide(&ctx.role, &tool, &self.rules(task_id)) {
+        match rules::decide(
+            &ctx.role,
+            &tool,
+            &self.rules(task_id),
+            &self.cfg.agent.rules,
+        ) {
             Decision::Allow(why) => auto(true, why),
             Decision::Deny(why) => auto(false, why),
             Decision::Ask => {
@@ -746,7 +753,11 @@ impl Engine {
                     ctx.turn_no,
                     subject_line(&ctx.prompt, 72)
                 );
-                match worktree::commit_all(&ctx.worktree, &message, &self.cfg.agent.id) {
+                let done = worktree::commit_work(&ctx.worktree, &message, &self.cfg.agent.id);
+                if let Ok(c) = &done {
+                    self.left_out_build_output(task_id, sid, ctx.turn_id, &c.left_out, &brought);
+                }
+                match done.map(|c| c.commit) {
                     Ok(Some(sha)) => {
                         self.emit(task_id, sid, "note", json!({"text": format!("Committed on the task's branch: {}.", &sha[..sha.len().min(10)])}));
                         self.note(
@@ -986,6 +997,44 @@ impl Engine {
             ));
         }
         worktree::commit_all(wt, &format!("T{task_id}: {what}"), &self.cfg.agent.id)
+    }
+}
+
+impl Engine {
+    /// Say which build-output folders were left out of a turn's commit: those this turn's work wrote into. A folder
+    /// left out before and not written again is not named again.
+    fn left_out_build_output(
+        &self,
+        task_id: i64,
+        sid: i64,
+        turn_id: i64,
+        folders: &[String],
+        brought: &[String],
+    ) {
+        let named: Vec<&String> = folders
+            .iter()
+            .filter(|f| brought.iter().any(|b| b.starts_with(&format!("{f}/"))))
+            .collect();
+        if named.is_empty() {
+            return;
+        }
+        let list = named
+            .iter()
+            .map(|f| format!("{f}/"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.emit(
+            task_id,
+            sid,
+            "note",
+            json!({"text": format!("Not committed, as build output: {list}. The files stay in the task's worktree. Add them to the project's .gitignore to make this the project's own rule.")}),
+        );
+        self.note(
+            task_id,
+            "workroom",
+            "work.left_out",
+            json!({"session": sid, "turn": turn_id, "build_output": named}),
+        );
     }
 }
 
