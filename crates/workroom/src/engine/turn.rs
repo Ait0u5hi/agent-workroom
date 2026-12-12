@@ -116,7 +116,7 @@ impl Engine {
     /// state the person can go on from.
     pub(super) fn abandon_turn(&self, live: &Arc<Live>, ctx: &TurnCtx, why: &str) {
         if let Some(h) = lock(&live.turn).take() {
-            let _ = lock(&h.child).kill();
+            end_program(&h.child);
             if let Some(unit) = &h.unit {
                 kill_unit(unit);
             }
@@ -252,6 +252,8 @@ impl Engine {
                 Ok(())
             });
         }
+        // Its own process group, so that a stop ends whatever it started even while the sandbox is being set up.
+        run.command.process_group(0);
         let mut child = match run.command.spawn() {
             Ok(child) => child,
             Err(e) => {
@@ -280,7 +282,7 @@ impl Engine {
         });
         // A stop that came while the program was being started found nothing to end. It is ended now.
         if live.stop_asked.load(Ordering::SeqCst) {
-            let _ = lock(&child).kill();
+            end_program(&child);
             if let Some(unit) = &unit {
                 kill_unit(unit);
             }
@@ -320,7 +322,7 @@ impl Engine {
                         end.error = Some(
                             "the agent sent a line longer than 16 MiB; the turn was ended".into(),
                         );
-                        let _ = lock(&child).kill();
+                        end_program(&child);
                         break;
                     }
                     Ok(_) => {
@@ -466,7 +468,7 @@ impl Engine {
                             }
                         }
                         live.lingered.store(true, Ordering::SeqCst);
-                        let _ = lock(&child).kill();
+                        end_program(&child);
                         if let Some(unit) = &unit {
                             kill_unit(unit);
                         }

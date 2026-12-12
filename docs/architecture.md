@@ -49,7 +49,7 @@ prints, and any file it has touched.
 | Add work after you read the diff | A merge takes the commit you read, not whatever the branch is at by then |
 | Write its reviewer's instructions | A reviewer gets the project's `CLAUDE.md` as it was before the change |
 | Say its work passes when it does not | Your check command is run by the program, not the agent, on the commit you will read, and a reviewer is shown that result |
-| Keep running | It ends when its launcher ends, and stopping a session ends what is left in its scopes |
+| Keep running | It ends when its launcher ends, and stopping a session ends what is left in its scopes and its process group |
 
 ## What this does not protect against
 
