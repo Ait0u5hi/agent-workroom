@@ -207,7 +207,7 @@ function notify(text, body, taskId, tag) {
   if (!notifyOn() || (!document.hidden && S.open === taskId)) return;
   try {
     const n = new Notification(text, { body, tag });
-    n.onclick = () => { window.focus(); openTask(taskId).catch(() => {}); n.close?.(); };
+    n.onclick = () => { window.focus(); go(`task-${taskId}`); n.close?.(); };
   } catch { /* the browser said no */ }
 }
 function noticeWaiting(st) {
