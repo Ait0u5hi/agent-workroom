@@ -82,3 +82,5 @@ button.quiet { margin-left:auto; }
 .pc-checks th { width:120px; color:var(--dim); font-weight:600; }
 .pc-checks td.pc-level { text-align:right; width:1%; white-space:nowrap; }
 .pc-fix { margin:6px 0 0; padding:6px 8px; background:var(--soft); border-radius:6px; }
+.check-row { margin-top:5px; gap:5px; flex-wrap:nowrap; } .check-row .check-command { flex:1; min-width:0; font-size:11.5px; padding:2px 5px; } .check-row button { font-size:11px; padding:2px 7px; }
+#t-check { margin-top:3px; } #t-check .pill { margin-right:4px; }

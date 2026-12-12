@@ -34,6 +34,7 @@ use agent::guards::{has_token, names_sign_in, redact};
 use agent::rules::{self, Decision};
 use agent::wall;
 
+mod check;
 mod recover;
 mod session;
 mod settings_page;
@@ -176,6 +177,21 @@ fn kill_unit(unit: &str) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
+}
+
+/// End the agent's program and everything started under it. The program leads a process group of its own (see
+/// `drive`), so a sandbox that bubblewrap was still setting up when the stop came, and that its "die with the
+/// parent" does not cover yet, ends too: where there is no systemd scope, nothing else would end it. The group is
+/// ended only while the program has not been waited for, since until then its number cannot be given to another
+/// process.
+pub(super) fn end_program(child: &Mutex<Child>) {
+    let mut child = lock(child);
+    if let Ok(None) = child.try_wait() {
+        if let Some(pid) = rustix::process::Pid::from_raw(child.id() as i32) {
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        }
+    }
+    let _ = child.kill();
 }
 
 /// Take a scope that has ended out of systemd's list. A scope whose program was ended while the scope was still
@@ -362,11 +378,66 @@ pub struct Engine {
     starting: Mutex<()>,
     /// Sessions whose turn Workroom has started again once by itself, after the sign-in was lost in it.
     retried: Mutex<HashSet<i64>>,
+    /// The last check of the whole record, and the record and its anchor copy's database as they were when it ran.
+    verified: Mutex<Option<((Seen, Seen), Value)>>,
+    /// The record's last word about consent, and the record file as it was when it was read.
+    consent_word: Mutex<Option<(Seen, Option<crate::consent::Last>)>>,
+    /// Tasks whose check runs now, each with whether another was asked for meanwhile.
+    checking: Mutex<HashMap<i64, bool>>,
+}
+
+/// What a set of files looked like: which file each is, its size and its modification and status-change times.
+/// Any write to a file changes its status-change time, and its owner cannot set that time back, so an answer worked
+/// out from these files still holds while `Seen` is the same. A file that is not there is `None`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Seen(Vec<Option<[i64; 7]>>);
+
+impl Seen {
+    /// The same without the status-change time, for SQLite's files: a reader that opens the database changes that
+    /// time on its write-ahead log without writing to it. A write still moves the modification time.
+    pub(crate) fn written(paths: &[PathBuf]) -> Seen {
+        let mut s = Seen::of(paths);
+        for m in s.0.iter_mut().flatten() {
+            m[5] = 0;
+            m[6] = 0;
+        }
+        s
+    }
+
+    pub(crate) fn of(paths: &[PathBuf]) -> Seen {
+        use std::os::unix::fs::MetadataExt;
+        Seen(
+            paths
+                .iter()
+                .map(|p| {
+                    std::fs::symlink_metadata(p).ok().map(|m| {
+                        [
+                            m.dev() as i64,
+                            m.ino() as i64,
+                            m.size() as i64,
+                            m.mtime(),
+                            m.mtime_nsec(),
+                            m.ctime(),
+                            m.ctime_nsec(),
+                        ]
+                    })
+                })
+                .collect(),
+        )
+    }
 }
 
 impl Engine {
     pub fn open(home: PathBuf, cfg: Config) -> Result<Arc<Engine>, String> {
-        for sub in ["", "sessions", "login", "worktrees", "record", "wall"] {
+        for sub in [
+            "",
+            "sessions",
+            "login",
+            "worktrees",
+            "record",
+            "wall",
+            "checks",
+        ] {
             make_private_dir(&home.join(sub))?;
         }
         write_wall(&home)?;
@@ -382,6 +453,9 @@ impl Engine {
             live: Mutex::new(HashMap::new()),
             starting: Mutex::new(()),
             retried: Mutex::new(HashSet::new()),
+            verified: Mutex::new(None),
+            consent_word: Mutex::new(None),
+            checking: Mutex::new(HashMap::new()),
         });
         engine.rec(
             "workroom",
@@ -394,6 +468,7 @@ impl Engine {
                 "pid": std::process::id(),
             }),
         )?;
+        engine.forget_running_checks();
         engine.recover();
         Ok(engine)
     }
@@ -522,7 +597,7 @@ impl Engine {
 
     pub fn state(&self) -> R<Value> {
         let agent = &self.cfg.agent;
-        let (projects, mut tasks, pending, sessions, last) = self.db(|c| {
+        let (projects, mut tasks, pending, sessions, last, waiting, checks) = self.db(|c| {
             Ok((
                 db::rows(c, "SELECT * FROM projects ORDER BY id", [])?,
                 db::rows(c, "SELECT * FROM tasks WHERE state != 'discarded' ORDER BY id DESC", [])?,
@@ -533,8 +608,34 @@ impl Engine {
                 )?,
                 db::rows(c, "SELECT task_id, role, verdict, cost_usd, state, reviewed_head FROM sessions ORDER BY id", [])?,
                 db::one(c, "SELECT COALESCE(MAX(id), 0) AS id FROM events", [])?,
+                db::rows(
+                    c,
+                    "SELECT p.id AS permission_id, p.task_id, p.tool, p.input, p.asked_ts, t.title FROM permissions p \
+                     JOIN tasks t ON t.id = p.task_id WHERE p.state = 'pending' AND t.state != 'discarded' ORDER BY p.id",
+                    [],
+                )?,
+                db::rows(
+                    c,
+                    "SELECT task_id, state, head FROM checks WHERE id IN (SELECT MAX(id) FROM checks GROUP BY task_id)",
+                    [],
+                )?,
             ))
         })?;
+        // Every request and question that waits on the person, oldest first, with one line on what it is about.
+        let waiting: Vec<Value> = waiting
+            .into_iter()
+            .map(|mut w| {
+                let input = w["input"]
+                    .as_str()
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                    .unwrap_or(Value::Null);
+                w["what"] = json!(summarize(w["tool"].as_str().unwrap_or(""), &input));
+                if let Some(o) = w.as_object_mut() {
+                    o.remove("input");
+                }
+                w
+            })
+            .collect();
         for task in tasks.iter_mut() {
             let id = task["id"].clone();
             let n = pending
@@ -557,6 +658,13 @@ impl Engine {
             task["cost_usd"] = json!(cost);
             task["review"] = last.map_or(json!(""), |s| s["verdict"].clone());
             task["review_current"] = json!(current);
+            // The task's latest check, and whether it ran on the commit the task is at.
+            task["check"] = checks
+                .iter()
+                .find(|c| c["task_id"] == id)
+                .map_or(Value::Null, |c| {
+                    json!({"state": c["state"], "current": c["head"] != "" && c["head"] == task["head_sha"]})
+                });
         }
         Ok(json!({
             "product": "Workroom",
@@ -578,6 +686,7 @@ impl Engine {
             "projects": projects,
             "tasks": tasks,
             "last_event": last.map_or(json!(0), |l| l["id"].clone()),
+            "waiting": waiting,
         }))
     }
 
@@ -640,6 +749,7 @@ impl Engine {
             "permissions": perms,
             "rules": self.rules(task_id),
             "review": review,
+            "check": self.last_check(task_id),
             "events_cut": events.len() >= MAX_VIEW_EVENTS,
             "events": Self::parse_events(events),
         }))
@@ -705,7 +815,24 @@ impl Engine {
 
     /// "Before you start", as it reads with the settings this program runs with, and whether it is accepted.
     pub fn consent_view(&self) -> R<Value> {
-        crate::consent::status(&self.record_file(), &self.facts()).map_err(|e| no(500, e))
+        let last = self.consent_word().map_err(|e| no(500, e))?;
+        Ok(crate::consent::status_of(last.as_ref(), &self.facts()))
+    }
+
+    /// The record's last word about consent. The record is read again only when it changed since the last reading:
+    /// it is asked before every start of an agent, and it can be changed from a terminal while this program runs.
+    fn consent_word(&self) -> Result<Option<crate::consent::Last>, String> {
+        let file = self.record_file();
+        let mut cached = lock(&self.consent_word);
+        let seen = Seen::of(std::slice::from_ref(&file));
+        if let Some((was, last)) = cached.as_ref() {
+            if *was == seen {
+                return Ok(last.clone());
+            }
+        }
+        let last = crate::consent::last_word(&file)?;
+        *cached = Some((seen, last.clone()));
+        Ok(last)
     }
 
     /// Accept the text the page showed. `hash` is that text's: a text that changed meanwhile is not accepted.
@@ -734,9 +861,9 @@ impl Engine {
 
     /// No agent starts before "Before you start" is accepted as it reads now.
     pub(crate) fn require_consent(&self) -> R<()> {
-        match crate::consent::is_accepted(&self.record_file(), &self.facts()) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(no(409, crate::consent::REFUSAL)),
+        match self.consent_word() {
+            Ok(last) if crate::consent::accepts(last.as_ref(), &self.facts()) => Ok(()),
+            Ok(_) => Err(no(409, crate::consent::REFUSAL)),
             Err(e) => Err(no(500, e)),
         }
     }
@@ -749,22 +876,38 @@ impl Engine {
         self.home.join("record").join("ledger.ndjson")
     }
 
-    /// The same check as `workroom record verify`: the chain against itself and against the anchor copy.
-    pub fn verify(&self) -> R<Value> {
-        let file = self.home.join("record").join("ledger.ndjson");
+    /// The same check as `workroom record verify`: the chain against itself and against the anchor copy. The page
+    /// asks often; while neither the record nor the database that holds its anchor copy has changed, the last answer
+    /// is given again (`checked_ts` says when the check ran). `fresh` runs the check whatever.
+    pub fn verify(&self, fresh: bool) -> R<Value> {
+        let file = self.record_file();
+        let db = self.home.join("workroom.db");
         let _lock = ledger::record::read_lock(&file);
-        let anchors = Store::open_read_only(&self.home.join("workroom.db"))
+        let seen = (
+            Seen::of(std::slice::from_ref(&file)),
+            Seen::written(&[db.clone(), self.home.join("workroom.db-wal")]),
+        );
+        let mut cached = lock(&self.verified);
+        if let Some((was, answer)) = cached.as_ref().filter(|_| !fresh) {
+            if *was == seen {
+                return Ok(answer.clone());
+            }
+        }
+        let anchors = Store::open_read_only(&db)
             .and_then(|s| s.anchors())
             .map_err(|e| no(500, e))?;
         let r = ledger::report::verify(&file, Some(&anchors)).map_err(|e| no(500, e))?;
-        Ok(json!({
+        let answer = json!({
             "ok": r.ok,
             "entries": r.entries,
             "anchored": r.anchored,
             "head": r.head,
             "problems": r.problems.iter().map(|p| json!({"line": p.line, "seq": p.seq, "problem": p.problem})).collect::<Vec<_>>(),
             "command": self.verify_command(),
-        }))
+            "checked_ts": now(),
+        });
+        *cached = Some((seen, answer.clone()));
+        Ok(answer)
     }
 
     /// The command that checks this record, as a person can paste it: this program by its path, since `workroom` is
