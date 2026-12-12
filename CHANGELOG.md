@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Faster record: an entry is added by reading only the end of the record, so adding one costs the same however long
+  the record is. The page's repeated record check is answered from the last check while nothing changed, and it is not
+  asked while the page is hidden; the record button still checks the whole record.
 - Stop ends a sandbox that was still being set up when it was pressed, also on a machine without a systemd user session.
 - `workroom doctor`: checks the machine, starts a sandboxed program to be sure, and prints the fix for each problem,
   Ubuntu's AppArmor restriction on bubblewrap included. `workroom start` will not start while a check of the machine

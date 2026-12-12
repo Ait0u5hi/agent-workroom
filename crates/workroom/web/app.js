@@ -431,9 +431,16 @@ function connect() {
   es.onmessage = (m) => { try { onEvent(JSON.parse(m.data)); } catch { /* not ours */ } };
   es.onerror = () => { live.textContent = "offline"; live.className = "pill off"; es.close(); setTimeout(() => { loadState().then(() => { refreshSoon(); connect(); }).catch(() => connect()); }, 1500); };
 }
-async function checkRecord() {
+// The server answers again from its last check while the record has not changed; `fresh` checks the whole record
+// anyway (the record button). A page that nobody can see does not ask.
+async function checkRecord(fresh = false) {
+  if (document.hidden && !fresh) return;
   const pill = $("#record-pill");
-  try { const v = await api("GET", "/api/record/verify"); pill.textContent = v.ok ? `record: ${v.entries} entries, checks out` : "record: DOES NOT CHECK OUT"; pill.className = `pill ${v.ok ? "ok" : "bad"}`; }
+  try {
+    const v = await api("GET", `/api/record/verify${fresh ? "?fresh=1" : ""}`);
+    pill.textContent = v.ok ? `record: ${v.entries} entries, checks out` : "record: DOES NOT CHECK OUT"; pill.className = `pill ${v.ok ? "ok" : "bad"}`;
+    pill.title = `The record of every step, and whether it checks out. Last checked ${when(v.checked_ts)}; click to check it all again.`;
+  }
   catch (e) { pill.textContent = "record: cannot be read"; pill.className = "pill bad"; }
 }
 
@@ -473,7 +480,7 @@ $("#settings-open").addEventListener("click", openSettings);
 $("#settings-close").addEventListener("click", () => ($("#settings").hidden = true));
 $("#consent-later").addEventListener("click", () => ($("#consent").hidden = true));
 $("#consent-open").addEventListener("click", () => loadConsent().then(showConsent).catch((e) => toast(e.message, true)));
-$("#record-pill").addEventListener("click", async () => { await checkRecord(); if (S.open) showTab("record"); else toast(`${$("#record-pill").textContent}. Open a task to see its entries in the Record tab.`); });
+$("#record-pill").addEventListener("click", async () => { await checkRecord(true); if (S.open) showTab("record"); else toast(`${$("#record-pill").textContent}. Open a task to see its entries in the Record tab.`); });
 
 // A consent that cannot be read stops no one from seeing their tasks: an agent's start asks for it again anyway.
 await loadConsent().catch((e) => toast(`"Before you start" could not be read: ${e.message}`, true));
@@ -484,5 +491,6 @@ try {
   if (saved && S.state.tasks.some((t) => t.id === saved)) await openTask(saved);
 } catch (e) { toast(`The program did not answer: ${e.message}`, true); }
 connect();
-checkRecord();
+checkRecord(true);
 setInterval(checkRecord, 20000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkRecord(); });
