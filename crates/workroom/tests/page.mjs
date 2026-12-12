@@ -109,6 +109,14 @@ try {
   await b.until("/check passed/.test(document.querySelector('#t-check').textContent)", "the check after the turn", 30000);
   ok(/test -f a\.txt/.test(await b.text("#t-check")) && /check passed/.test(await b.text("#stream")), "after the turn the task shows the check that Workroom ran, and its result", await b.text("#t-check"));
   ok(/<img src=x/.test(await b.text("#stream")) && await b.evaluate("document.querySelectorAll('#stream img, #stream b').length") === 0, "what an agent writes is shown as text, not as markup");
+  // The task as a conversation: what you sent under your name, the agent's steps as rows, and a panel of what it changed.
+  ok(/write a\.txt/.test(await b.text("#stream .msg.you")) && await b.evaluate("document.querySelectorAll('#stream .toolrow').length") >= 2, "the conversation shows what you sent and the agent's steps", await b.text("#stream"));
+  await b.until("/a\\.txt/.test(document.querySelector('#d-files').textContent)", "the details panel to list the changed file");
+  ok(/not yet/.test(await b.text("#d-status")) && /Write/.test(await b.text("#t-meta")), "the details panel says what changed and that there is no review yet", await b.text("#details"));
+  await shot("task.png");
+  await b.click("#density [data-density=summary]");
+  ok(await b.evaluate("document.querySelector('#stream .toolrow').offsetParent === null") && /<img src=x/.test(await b.text("#stream")), "Summary hides the steps and keeps what was said");
+  await b.click("#density [data-density=normal]");
 
   await b.evaluate("document.querySelector('[data-tab=changes]').click()"); await b.until("/<b>hello/.test(document.querySelector('#diff').textContent)", "the diff");
   await shot("changes.png");
@@ -119,7 +127,8 @@ try {
   await b.click("#act-anyway"); await b.until("/not the one you were looking at/.test(document.querySelector('#toast').textContent)", "the refusal");
   ok(!fs.existsSync(`${repo}/a.txt`), "a merge is refused when the change moved on after the person looked at it");
 
-  await b.click("#act-review"); await b.until("!document.querySelector('#act-merge').hidden", "the approval", 40000);
+  await b.type("#followup", "/review"); await b.click("#followup-send"); await b.until("!document.querySelector('#act-merge').hidden", "the approval", 40000);
+  ok(true, "/review in the follow-up box asks for a review");
   await b.evaluate("document.querySelector('[data-tab=changes]').click()"); await b.until("/later.txt/.test(document.querySelector('#diff').textContent)", "the new diff");
   await b.click("#act-merge"); await b.until("document.querySelector('#t-state').textContent === 'finished'", "the finish");
   ok(fs.existsSync(`${repo}/a.txt`) && fs.existsSync(`${repo}/later.txt`), "looked at again and approved, it is merged");
