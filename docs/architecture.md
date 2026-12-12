@@ -46,7 +46,7 @@ prints, and any file it has touched.
 | Overwrite what you changed meanwhile | A file that changed on your side is left alone and named in the report |
 | Add work after you read the diff | A merge takes the commit you read, not whatever the branch is at by then |
 | Write its reviewer's instructions | A reviewer gets the project's `CLAUDE.md` as it was before the change |
-| Keep running | It ends when its launcher ends, and stopping a session ends what is left in its scopes |
+| Keep running | It ends when its launcher ends, and stopping a session ends what is left in its scopes and its process group |
 
 ## What this does not protect against
 
