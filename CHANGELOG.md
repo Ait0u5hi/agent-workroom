@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The page on a phone: it opens on Needs you, with big buttons to answer each request, what is running below, and a
+  tab bar (Needs you, Cockpit, Tasks, Record) instead of the left column.
 - A project's own settings: its network list, tool folders, other read-only folders and rules, in place of the ones
   every project has. They live in the same settings file under `[projects."/path/to/project"]`, are changed with
   `workroom config project DIR set KEY VALUE` or beside the project in the page's Tasks view, are written to the record,
