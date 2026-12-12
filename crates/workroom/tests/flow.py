@@ -899,7 +899,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(status == 409 and "no setting prot" in d.get("error", ""), "a file with a typo is named, with the line to mend", str(d))
         w2.kill(signal.SIGTERM)
 
-    def part22():
+    def part23():
         """the person's rules"""
         home22, repo22 = base / "h22", new_repo(base / "repo22")
         rules = {"WORKROOM_RULES_EDITS": "allow", "WORKROOM_RULES_COMMANDS": "deny", "WORKROOM_RULES_FINISH_UNREVIEWED": "deny"}
@@ -934,7 +934,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
                            capture_output=True, text=True, timeout=20)
         check(r.returncode != 0 and "rules.commands is allow, ask or deny" in r.stderr, "a rule that is not a word it knows stops the start", r.stderr[-200:])
 
-    for part in (part19, part20, part21, part22, part1, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
+    for part in (part19, part20, part21, part23, part1, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
         try:
             part()
         except Exception as e:
