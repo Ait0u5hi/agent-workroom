@@ -3,56 +3,101 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>Agent Workroom</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header>
-  <div class="brand">Agent Workroom <span>your coding agents work, you decide</span></div>
-  <span id="agent-line" class="head-note"></span>
-  <button id="settings-open" class="pill" type="button" title="The settings file: see and change it">settings</button>
-  <button id="record-pill" class="pill" type="button" title="The record of every step, and whether it checks out">record</button>
-  <span id="live" class="pill off" title="live connection to the program">offline</span>
+<header id="top">
+  <div class="brand"><span class="logo" data-icon="logo"></span>Workroom</div>
+  <label class="jump"><span data-icon="search"></span><input id="jump" type="search" list="jump-list" placeholder="Jump to a task" autocomplete="off" spellcheck="false" aria-label="Jump to a task"><kbd>Ctrl K</kbd></label>
+  <datalist id="jump-list"></datalist>
+  <span class="grow"></span>
+  <span id="agent-line" class="chip mono" title="Where agents run, and where they may reach"></span>
+  <button id="record-pill" class="chip mono" type="button" title="The record of every step, and whether it checks out">record</button>
+  <span id="live" class="chip off" title="live connection to the program">offline</span>
 </header>
 <div id="layout">
-  <aside id="side">
-    <section>
-      <h3>Projects</h3>
-      <div id="projects"></div>
-      <div class="stack">
-        <input id="project-path" type="text" placeholder="/absolute/path/to/a/git/repository" autocomplete="off" spellcheck="false">
-        <button id="project-add" class="primary" type="button">Add project</button>
-      </div>
-    </section>
-    <section>
-      <h3>Tasks <button id="task-new" type="button">New task</button></h3>
-      <div id="task-form" class="stack" hidden>
-        <select id="task-project"></select>
-        <input id="task-title" type="text" placeholder="Title" autocomplete="off">
-        <textarea id="task-prompt" placeholder="What should the agent do?"></textarea>
-        <div class="row">
-          <label>Model <select id="task-model">
-            <option value="">agent's default</option><option value="haiku">haiku</option><option value="sonnet">sonnet</option><option value="opus">opus</option>
-          </select></label>
-          <label>File edits <select id="task-mode">
-            <option value="ask">ask me each time</option><option value="accept-edits">allow in the sandbox</option>
-          </select></label>
-        </div>
-        <div class="row">
-          <button id="task-create" class="primary" type="button">Create task</button>
-          <button id="task-cancel" type="button">Cancel</button>
-        </div>
-      </div>
-      <div id="tasks"></div>
-    </section>
-  </aside>
+  <nav id="side" aria-label="Workroom">
+    <button id="task-new" class="primary wide" type="button"><span data-icon="plus"></span>New task</button>
+    <div class="nav">
+      <button class="nav-item" data-view="cockpit" type="button"><span data-icon="grid"></span>Cockpit</button>
+      <button class="nav-item" data-view="needs" type="button"><span data-icon="inbox"></span>Needs you<span id="needs-count" class="count warn" hidden></span></button>
+      <button class="nav-item" data-view="tasks" type="button"><span data-icon="check"></span>Tasks<span id="tasks-count" class="count"></span></button>
+      <button class="nav-item" data-view="record" type="button"><span data-icon="link"></span>Record</button>
+      <button class="nav-item" data-view="sandbox" type="button"><span data-icon="shield"></span>Sandbox</button>
+      <button id="settings-open" class="nav-item" type="button" title="The settings file: see and change it"><span data-icon="gear"></span>Settings</button>
+    </div>
+    <h3>Tasks by project</h3>
+    <div id="projects"></div>
+    <button id="project-new" class="nav-item quiet-item" type="button"><span data-icon="plus"></span>Add project</button>
+  </nav>
   <main id="main">
     <div id="consent-banner" class="banner bad" hidden>No agent starts until you read "Before you start". <button id="consent-open" type="button">Read it</button></div>
-    <div id="empty" class="panel">
-      <h2>Nothing open</h2>
-      <p>Add a project (a git repository on this machine), make a task in it, and start the agent. Each task gets a git worktree and a branch of its own. The agent runs in a sandbox: it sees a copy of the worktree, and reaches the network only where the Sandbox tab says.</p>
-    </div>
-    <div id="task" hidden>
+
+    <section id="view-cockpit" class="view">
+      <div class="view-head">
+        <div><h1>Cockpit</h1><p id="cockpit-sum" class="dim"></p></div>
+        <div class="seg" id="cockpit-mode" role="tablist">
+          <button data-mode="overview" class="on" type="button">Overview</button>
+          <button data-mode="board" type="button">Board</button>
+        </div>
+      </div>
+      <div id="empty" class="panel welcome" hidden>
+        <h2>Your agents work, you decide</h2>
+        <p class="dim">Add a project, make a task in it, and start the agent. Each task gets a git worktree and a branch of its own. The agent runs in a sandbox: it sees a copy of the worktree, and reaches the network only where the Sandbox page says.</p>
+        <div class="tiles">
+          <div class="tile"><b>Agents work behind a wall</b><span class="dim">Each task runs in a sandbox on a copy of your project. Its only network is a proxy you control.</span></div>
+          <div class="tile"><b>You decide</b><span class="dim">Permission asks, questions and finishing come to you. Your rules say what passes without asking.</span></div>
+          <div class="tile"><b>Every step is recorded</b><span class="dim">A hash-chained record you can check at any time.</span></div>
+        </div>
+        <button id="empty-add" class="primary" type="button">Add your first project</button>
+      </div>
+      <div id="cockpit-overview">
+        <div id="needs-section">
+          <h4 class="sec warn">Needs you · <span id="needs-n">0</span></h4>
+          <div id="needs-cards" class="needs-cards"></div>
+        </div>
+        <div class="split">
+          <div class="box">
+            <h4 class="sec info">Running now · <span id="running-n">0</span></h4>
+            <div id="running"></div>
+          </div>
+          <div class="box">
+            <h4 class="sec">What just happened</h4>
+            <div id="happened" class="happened"></div>
+          </div>
+        </div>
+      </div>
+      <div id="board-section">
+        <h4 class="sec">All work · board view</h4>
+        <div id="board" class="board"></div>
+      </div>
+    </section>
+
+    <section id="view-needs" class="view" hidden>
+      <div class="view-head"><div><h1>Needs you</h1><p class="dim">Every agent that waits on you, oldest first.</p></div></div>
+      <div id="needs-list" class="needs-cards column"></div>
+    </section>
+
+    <section id="view-tasks" class="view" hidden>
+      <div class="view-head"><div><h1>Tasks</h1><p class="dim">Every task that is not discarded.</p></div></div>
+      <div id="task-table"></div>
+    </section>
+
+    <section id="view-record" class="view" hidden>
+      <div class="view-head"><div><h1>Record</h1><p class="dim">Every step, each entry chained to the one before.</p></div></div>
+      <div id="record-all-verify"></div>
+      <div id="record-all-body"></div>
+    </section>
+
+    <section id="view-sandbox" class="view" hidden>
+      <div class="view-head"><div><h1>Sandbox</h1><p class="dim">Where agents run and what they can reach. Changed in Settings.</p></div></div>
+      <div id="sandbox-all"></div>
+    </section>
+
+    <div id="task" class="view" hidden>
+      <div class="crumbs"><button class="link" data-view="cockpit" type="button">Cockpit</button> / <span id="t-key"></span></div>
       <div class="row">
         <h2 id="t-title"></h2>
         <span id="t-state" class="pill"></span>
@@ -62,9 +107,9 @@
       <div class="row actions">
         <button id="act-start" class="primary" type="button">Start the agent</button>
         <button id="act-stop" class="danger" type="button">Stop</button>
-        <button id="act-review" type="button">Have a second agent review it</button>
-        <button id="act-merge" class="ok" type="button">Merge</button>
-        <button id="act-anyway" type="button">Merge anyway</button>
+        <button id="act-review" type="button">Ask for review</button>
+        <button id="act-merge" class="primary" type="button">Finish</button>
+        <button id="act-anyway" type="button">Finish anyway</button>
         <button id="act-update" type="button" title="Merge the base branch into this task's branch. Where both changed the same lines, the agent is asked to resolve it.">Update from the base branch</button>
         <button id="act-discard" class="danger quiet" type="button" title="Give this task up: its worktree is removed, its branch stays in the project.">Discard</button>
       </div>
@@ -105,6 +150,42 @@
       </section>
     </div>
   </main>
+</div>
+<div id="task-dialog" class="overlay" hidden>
+  <div class="panel narrow" role="dialog" aria-modal="true" aria-labelledby="task-dialog-title">
+    <div class="row"><h2 id="task-dialog-title">New task</h2></div>
+    <p class="dim small">A task is a prompt plus a project. You watch it, answer what it asks, then read the change.</p>
+    <div id="task-form" class="stack">
+      <label class="field">What should the agent do?<textarea id="task-prompt" placeholder="Describe the work"></textarea></label>
+      <label class="field">Title<input id="task-title" type="text" placeholder="A few words for the list" autocomplete="off"></label>
+      <div class="row chips">
+        <label class="chip-select" title="Project"><span data-icon="branch"></span><select id="task-project" aria-label="Project"></select></label>
+        <label class="chip-select" title="Model">model <select id="task-model" aria-label="Model">
+          <option value="">agent's default</option><option value="haiku">haiku</option><option value="sonnet">sonnet</option><option value="opus">opus</option>
+        </select></label>
+        <label class="chip-select" title="File edits"><span data-icon="shield"></span>file edits <select id="task-mode" aria-label="File edits">
+          <option value="ask">ask me each time</option><option value="accept-edits">allow in the sandbox</option>
+        </select></label>
+      </div>
+      <div class="row spaced">
+        <button id="task-create" class="primary" type="button">Create task</button>
+        <button id="task-cancel" type="button">Cancel</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="project-dialog" class="overlay" hidden>
+  <div class="panel narrow" role="dialog" aria-modal="true" aria-labelledby="project-dialog-title">
+    <h2 id="project-dialog-title">Add a project</h2>
+    <p class="dim small">A project is a git repository on this machine. Workroom checks the folder first and changes nothing in it.</p>
+    <div class="stack">
+      <input id="project-path" type="text" placeholder="/absolute/path/to/a/git/repository" autocomplete="off" spellcheck="false">
+      <div class="row">
+        <button id="project-add" class="primary" type="button">Check this folder</button>
+        <button id="project-cancel" type="button">Cancel</button>
+      </div>
+    </div>
+  </div>
 </div>
 <div id="consent" class="overlay" hidden>
   <div class="panel consent" role="dialog" aria-modal="true" aria-labelledby="consent-title">

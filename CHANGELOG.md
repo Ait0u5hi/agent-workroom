@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The page has a new shell: a dark theme, a left column (Cockpit, Needs you, Tasks, Record, Sandbox, Settings, and
+  every task under its project) and a Cockpit home: what each waiting agent asks, answered in place, what is running
+  and what it did last, the last steps from the record, and a board. Finishing a task is called "Finish" on the page.
+  `GET /api/state` now gives each task `state_ts` and `activity`.
 - `workroom doctor`: checks the machine, starts a sandboxed program to be sure, and prints the fix for each problem,
   Ubuntu's AppArmor restriction on bubblewrap included. `workroom start` will not start while a check of the machine
   fails.

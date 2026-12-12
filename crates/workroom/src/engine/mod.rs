@@ -535,6 +535,37 @@ impl Engine {
                 db::one(c, "SELECT COALESCE(MAX(id), 0) AS id FROM events", [])?,
             ))
         })?;
+        // For the Cockpit: when each task came to its state, and the last thing its agent did, cut short. One look back
+        // along each task's events, newest first, so a long task costs no more than a short one.
+        let ids: Vec<i64> = tasks
+            .iter()
+            .map(|t| t["id"].as_i64().unwrap_or(0))
+            .collect();
+        let lately = self.db(|c| {
+            ids.iter()
+                .map(|id| {
+                    let since = db::one(
+                        c,
+                        "SELECT ts FROM events WHERE task_id = ?1 AND kind = 'state' ORDER BY id DESC LIMIT 1",
+                        params![id],
+                    )?;
+                    let act = db::one(
+                        c,
+                        "SELECT ts, kind, data FROM events WHERE task_id = ?1 AND kind IN ('tool', 'say', 'ask') \
+                         ORDER BY id DESC LIMIT 1",
+                        params![id],
+                    )?;
+                    Ok((since, act))
+                })
+                .collect::<Result<Vec<_>, String>>()
+        })?;
+        for (task, (since, act)) in tasks.iter_mut().zip(lately) {
+            task["state_ts"] = since.map_or(task["created_ts"].clone(), |s| s["ts"].clone());
+            task["activity"] = act.map_or(Value::Null, |a| {
+                let data = a["data"].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok());
+                json!({"ts": a["ts"], "kind": a["kind"], "data": clip_value(&data.unwrap_or(Value::Null), 200)})
+            });
+        }
         for task in tasks.iter_mut() {
             let id = task["id"].clone();
             let n = pending

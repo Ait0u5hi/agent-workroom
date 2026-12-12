@@ -64,8 +64,8 @@ try {
   ok(await b.evaluate("!document.querySelector('#pc-add').disabled") && (await b.evaluate("document.querySelectorAll('#projects .project').length")) === 0, "the check adds nothing; its Add button does", await b.text("#pc-body"));
   await b.evaluate("document.querySelector('#toast').hidden = true"); await shot("first-project.png");
   await b.click("#pc-add"); await b.until("document.querySelector('#project-check').hidden && document.querySelectorAll('#projects .project').length === 1", "the project to be added");
-  await b.evaluate("document.querySelector('#record-pill').click()"); await b.until("/Open a task/.test(document.querySelector('#toast').textContent)", "the record button to answer");
-  ok(/checks out/.test(await b.text("#toast")), "the record button answers with no task open", await b.text("#toast"));
+  await b.evaluate("document.querySelector('#record-pill').click()"); await b.wait("#verify-all-banner", 10000);
+  ok(/checks out/.test(await b.text("#verify-all-banner")) && /project\.add/.test(await b.text("#record-all-body")), "the record button opens the whole record and says whether it checks out", await b.text("#view-record"));
 
   await b.click("#task-new", 10000); await b.type("#task-title", "One"); await b.type("#task-prompt", "say hello"); await b.type("#task-mode", "accept-edits"); await b.click("#task-create");
   await b.until("/allowed without asking: file edits/.test(document.querySelector('#t-meta').textContent)", "the task to open");
@@ -75,9 +75,17 @@ try {
   ok(await mode() === "ask", "and not after Cancel either");
 
   await b.type("#task-title", "Two"); await b.type("#task-prompt", "write a.txt <b>hello</b>\nask Which word?|alpha|beta\nsay <img src=x onerror=alert(1)>\nreviewer: verdict APPROVE"); await b.click("#task-create");
-  await b.until("/T2/.test(document.querySelector('#t-title').textContent)", "the second task to open");
+  await b.until("document.querySelector('#t-key').textContent === 'T2' && !document.querySelector('#task').hidden", "the second task to open");
   ok(/asks before edits and commands/.test(await b.text("#t-meta")), "a task's header says that it asks", await b.text("#t-meta"));
-  await b.click("#act-start"); await b.click(".perm-always", 30000);
+  await b.click("#act-start");
+  // The Cockpit shows what the agent asks, and answers it without opening the task.
+  await b.evaluate("location.hash = 'cockpit'");
+  await b.wait(".need[data-task='2'] .need-always", 30000);
+  ok(/asks to edit/.test(await b.text(".need[data-task='2']")) && /a\.txt/.test(await b.text(".need[data-task='2']")), "the Cockpit says what a waiting agent asks", await b.text("#needs-cards"));
+  ok(/T1/.test(await b.text("[data-col=new]")) && await b.evaluate("document.querySelector('#needs-count').textContent") === "1", "the board and the left column say where each task stands", await b.text("#board"));
+  await shot("cockpit.png");
+  await b.click(".need[data-task='2'] .need-always");
+  await b.evaluate("location.hash = 'task-2'"); await b.until("!document.querySelector('#task').hidden", "the task to open from the address");
   await b.wait(".q-own", 20000); await b.type(".q-own", "gamma"); await shot("question.png"); await b.click(".q-send"); await ready();
   await b.until("/the answer was: gamma/.test(document.querySelector('#stream').textContent)", "the answer to reach the agent");
   ok(true, "a question can be answered in the person's own words");
@@ -95,11 +103,11 @@ try {
 
   await b.click("#act-review"); await b.until("!document.querySelector('#act-merge').hidden", "the approval", 40000);
   await b.evaluate("document.querySelector('[data-tab=changes]').click()"); await b.until("/later.txt/.test(document.querySelector('#diff').textContent)", "the new diff");
-  await b.click("#act-merge"); await b.until("document.querySelector('#t-state').textContent === 'merged'", "the merge");
+  await b.click("#act-merge"); await b.until("document.querySelector('#t-state').textContent === 'finished'", "the finish");
   ok(fs.existsSync(`${repo}/a.txt`) && fs.existsSync(`${repo}/later.txt`), "looked at again and approved, it is merged");
   await b.evaluate("document.querySelector('[data-tab=record]').click()"); await b.wait("#verify-banner.ok", 10000);
   await shot("record.png");
-  await b.goto(url); await b.until("/T2/.test(document.querySelector('#t-title').textContent)", "the task to open again");
+  await b.evaluate("location.reload()"); await sleep(500); await b.until("document.readyState === 'complete' && document.querySelector('#t-key').textContent === 'T2' && !document.querySelector('#task').hidden", "the task to open again");
   ok(true, "a reload opens the same task again");
   ok(b.errors.length === 0, "no script error, and nothing the page's content rules refused", b.errors.join("; "));
 } catch (e) {
