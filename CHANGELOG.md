@@ -8,6 +8,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   beside the settings file, and `workroom start --host ADDRESS` (setting `host`, `WORKROOM_HOST`) listens on another
   address than 127.0.0.1 only once a password is set. A browser that is not your own on the machine signs in on a
   sign-in page and gets a session cookie; sign-ins go in the record. `POST /api/signin`, `POST /api/signout`.
+- A task on the page is a conversation: what you sent under your name, what the agent said with its steps as rows,
+  Workroom's setup steps in a box, and the agent's requests as cards with a reason box for a deny. Summary, Normal and
+  Verbose say how much shows. A panel beside it shows the task's facts, where it stands, the files changed so far,
+  the wall around the agent, and the task's buttons. `/stop`, `/review`, `/finish` and `/update` work in the
+  follow-up box.
 - The page has a new shell: a dark theme, a left column (Cockpit, Needs you, Tasks, Record, Sandbox, Settings, and
   every task under its project) and a Cockpit home: what each waiting agent asks, answered in place, what is running
   and what it did last, the last steps from the record, and a board. Finishing a task is called "Finish" on the page.
