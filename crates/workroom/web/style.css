@@ -41,7 +41,8 @@ svg.i { width:16px; height:16px; flex:none; stroke:currentColor; fill:none; stro
 #top .brand { display:flex; align-items:center; gap:9px; font-weight:700; font-size:16px; width:200px; }
 #top .logo svg { width:20px; height:20px; color:var(--info); }
 .jump { display:flex; align-items:center; gap:8px; border:1px solid var(--line2); background:var(--panel); border-radius:8px; padding:0 10px; width:min(400px, 36vw); color:var(--dim); }
-.jump input { border:0; background:none; padding:7px 0; flex:1; }
+.jump input { border:0; background:none; padding:7px 0; flex:1; min-width:0; width:100%; }
+#top > .chip { flex:none; }
 .jump input:focus-visible { outline:none; }
 .jump:focus-within { border-color:var(--accent); }
 kbd { font-size:11px; color:var(--faint); }
@@ -204,7 +205,7 @@ table.projects td { vertical-align:middle; }
 @media (max-width: 860px) {
   #side { width:190px; }
   .board { grid-template-columns:repeat(2, minmax(0, 1fr)); } .tiles { grid-template-columns:1fr; }
-  .jump { width:auto; flex:1; } #top .brand { width:auto; } kbd { display:none; }
+  .jump { width:auto; flex:1; min-width:90px; } #top .brand { width:auto; } kbd { display:none; } #top { gap:8px; }
 }
 @media (max-width: 640px) {
   #layout { flex-direction:column; }
