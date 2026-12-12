@@ -6,10 +6,28 @@ Every step goes into a record that shows if anyone changed it.
 
 **Status: early.** It runs on Linux (x86-64 and ARM64), with Claude Code as the agent. The name is a placeholder.
 
+## What it needs
+
+- Linux on x86-64 or ARM64, with `bwrap` (bubblewrap), `socat` and `git`. On Debian or Ubuntu:
+  `sudo apt-get install bubblewrap socat git`; on Fedora: `sudo dnf install bubblewrap socat git`.
+- The `claude` program (Claude Code) on your PATH, signed in. Run `claude` yourself once to sign in. This program starts
+  it as it is and never opens its sign-in file.
+
+`workroom doctor` checks all of that, starts a sandboxed program to be sure, and prints the fix for each problem. On
+Ubuntu 24.04 that includes letting bubblewrap make user namespaces. It never runs `sudo` itself: you run the fix, then
+the check again. `workroom start` will not start while a check of the machine fails.
+
+`workroom setup` is the same check, then your settings, then "Before you start": a short page that says what an agent
+can reach on this machine. No agent starts until it is accepted, in the terminal or on the page, and the acceptance goes
+into the record. It asks again when a setting widens what an agent can reach.
+
 ## Install it
 
-Each release on GitHub has an archive for each architecture, a `SHA256SUMS` file, and a signed statement of how the
-archives were built. For version `X.Y.Z` on x86-64 (`aarch64` for ARM64):
+Look on the [releases page](https://github.com/Ait0u5hi/agent-workroom/releases) first. If it has no release yet, build
+from source (below).
+
+Each release has an archive for each architecture, a `SHA256SUMS` file, and a signed statement of how the archives were
+built. For version `X.Y.Z` on x86-64 (`aarch64` for ARM64):
 
 ```
 curl -LO https://github.com/Ait0u5hi/agent-workroom/releases/download/vX.Y.Z/workroom-X.Y.Z-x86_64-linux.tar.gz
@@ -25,28 +43,38 @@ on your PATH, copy both to `~/.local/bin`. Then `workroom start`, and open the a
 
 ## Or build it from source
 
+You need a Rust toolchain from [rustup](https://rustup.rs); it fetches the version this repository names by itself.
+
 ```
+git clone https://github.com/Ait0u5hi/agent-workroom
+cd agent-workroom
 make run
 ```
 
-It builds on the first run (a Rust toolchain is needed), checks this machine, then prints an address such as
-`http://127.0.0.1:7480/`. Open it in a browser on the same machine. End it with Ctrl-C.
+`make run` builds on the first run (a few minutes), checks this machine, then prints an address such as
+`http://127.0.0.1:7480/`. Open it in a browser on the same machine. End it with Ctrl-C. The programs are in
+`target/release/`, so the commands above are `target/release/workroom doctor` and `target/release/workroom setup` in
+a build from source.
 
-## What it needs
+## Open it from another computer or phone
 
-- Linux with `bwrap` (bubblewrap), `socat` and `git`
-- The `claude` program (Claude Code) on your PATH, signed in. Run `claude` yourself once to sign in. This program starts
-  it as it is and never opens its sign-in file.
+The page listens on 127.0.0.1 only and has no password yet, so it does not open to your network. To use it from another
+computer, go through SSH, which signs you in to the machine first:
 
-`workroom doctor` (`target/release/workroom doctor` in a build from source) checks all of that, starts a sandboxed program to be sure, and prints the fix for each
-problem. On Ubuntu 24.04 that includes letting bubblewrap make user namespaces. It never runs `sudo` itself: you run
-the fix, then the check again. `workroom start` will not start while a check of the machine fails.
+```
+ssh -N -L 7480:127.0.0.1:7480 you@the-machine
+```
 
-`target/release/workroom setup` is the same check, then your settings, then "Before you start": a short page that says
-what an agent can reach on this machine. No agent starts until it is accepted, in the terminal or on the page, and the
-acceptance goes into the record. It asks again when a setting widens what an agent can reach.
+Leave that running and open `http://127.0.0.1:7480/` on the computer you typed it on. Use the same port on both sides:
+the page answers only requests addressed to its own port on `127.0.0.1` or `localhost`, so `-L 9000:127.0.0.1:7480`
+is refused. On a phone, an SSH app that can forward a local port may do the same.
 
-### Settings
+A reverse proxy, Tailscale Serve, or a public tunnel such as Cloudflare Tunnel or ngrok does not work for now, on purpose: the page
+answers only its own address and only programs of the user who started it, and without a password a public address
+would hand your machine to anyone who has it. A password for the page, after which it may listen on
+another address, is planned in [onboarding.md](docs/onboarding.md#7-password-and-other-machines).
+
+## Settings
 
 `workroom config set KEY VALUE` writes `~/.config/workroom/config.toml`; `workroom config list` shows every setting and
 where it comes from. An environment variable of the same meaning wins over the file, and a flag wins over both.
