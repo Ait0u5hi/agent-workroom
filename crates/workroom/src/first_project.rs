@@ -175,7 +175,7 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
                 "build output",
                 Level::Warn,
                 format!(
-                    "A task commits every file the agent leaves, and the ignore rules do not leave out {}",
+                    "The ignore rules do not leave out {}. A task leaves it out of its commits anyway, but your own commits and tools do not",
                     shown(&missing)
                 ),
                 fix,
