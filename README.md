@@ -64,7 +64,7 @@ The page listens on 127.0.0.1 and asks for no password there. To use it from els
 it on:
 
 ```
-ssh -N -L 7480:127.0.0.1:7480 you@the-machine
+ssh -N -L 7480:127.0.0.1:7480 you@the-machine  # leak-gate: allow placeholder user and host
 ```
 
 Use the same port on both sides: the page answers only requests addressed to its own port on `127.0.0.1` or

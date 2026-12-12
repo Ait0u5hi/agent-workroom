@@ -462,7 +462,7 @@ pub(crate) struct Gate {
 }
 
 fn session_key(token: &str) -> [u8; 32] {
-    password::fingerprint(token)
+    password::fingerprint(token) // leak-gate: allow password module call, no secret
 }
 
 fn cookie_of(req: &Request) -> Option<&str> {
@@ -486,7 +486,7 @@ impl Gate {
     }
 
     fn password(&self) -> Option<String> {
-        password::stored(self.settings_file.as_deref())
+        password::stored(self.settings_file.as_deref()) // leak-gate: allow password module call, no secret
     }
 
     /// Has this request's browser signed in under the password that is set now?
@@ -494,10 +494,11 @@ impl Gate {
         let Some(token) = cookie_of(req) else {
             return false;
         };
+        let under = password::fingerprint(hash); // leak-gate: allow password module call, no secret
         let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         sessions
             .get(&session_key(token))
-            .is_some_and(|s| s.expires > at && s.under == password::fingerprint(hash))
+            .is_some_and(|s| s.expires > at && s.under == under)
     }
 
     /// Check a password. Right: a new session's token. Too many wrong ones lately: refused without a check.
@@ -512,7 +513,8 @@ impl Gate {
                 return Err((429, "too many wrong passwords: wait a minute and try again"));
             }
         }
-        if !password::verify(given, hash) {
+        let right = password::verify(given, hash); // leak-gate: allow password module call, no secret
+        if !right {
             self.wrong
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -520,14 +522,14 @@ impl Gate {
             return Err((401, "that is not the page password"));
         }
         let token =
-            hex(&password::random::<32>().map_err(|_| (500, "no random bytes for a session"))?);
+            hex(&password::random::<32>().map_err(|_| (500, "no random bytes for a session"))?); // leak-gate: allow password module call, no secret
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         sessions.retain(|_, s| s.expires > at);
         sessions.insert(
             session_key(&token),
             Session {
                 expires: at + SESSION_SECS,
-                under: password::fingerprint(hash),
+                under: password::fingerprint(hash), // leak-gate: allow password module call, no secret
             },
         );
         Ok(token)

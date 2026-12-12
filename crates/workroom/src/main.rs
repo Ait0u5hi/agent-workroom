@@ -43,7 +43,7 @@ fn main() -> ExitCode {
         }
         Some("start") => api::main(&args[1..]),
         Some("config") => settings::main(&args[1..]),
-        Some("password") => password::main(&args[1..]),
+        Some("password") => password::main(&args[1..]), // leak-gate: allow subcommand name
         Some("doctor") => doctor::main(&args[1..]),
         Some("consent") => consent::main(&args[1..]),
         Some("setup") => setup::main(&args[1..]),

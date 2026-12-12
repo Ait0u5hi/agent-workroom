@@ -561,7 +561,8 @@ fn parse_host(text: &str) -> Result<IpAddr, String> {
 /// An address other than this machine's own loopback needs a page password: without one, anyone who reaches the
 /// address could drive the agents.
 pub fn host_allowed(addr: IpAddr, settings: &Settings) -> Result<(), String> {
-    if addr.is_loopback() || crate::password::is_set(settings.path.as_deref()) {
+    let has_password = || crate::password::is_set(settings.path.as_deref()); // leak-gate: allow password module call, no secret
+    if addr.is_loopback() || has_password() {
         return Ok(());
     }
     Err(format!(
