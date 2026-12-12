@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The page has a new shell: a dark theme, a left column (Cockpit, Needs you, Tasks, Record, Sandbox, Settings, and
+  every task under its project) and a Cockpit home: what each waiting agent asks, answered in place, what is running
+  and what it did last, the last steps from the record, and a board. Finishing a task is called "Finish" on the page.
+  `GET /api/state` now gives each task `state_ts` and `activity`. A project's check command is set in the Tasks view,
+  under Projects; "notify me" sits in the top bar.
 - README: the system packages to install, building from a fresh clone, and how to open the page from another computer
   through an SSH tunnel (same port on both sides).
 - The release workflow: a tag `vX.Y.Z` on `main` builds and tests archives for Linux on x86-64 and ARM64, with
