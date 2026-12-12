@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A project's own settings: its network list, tool folders, other read-only folders and rules, in place of the ones
+  every project has. They live in the same settings file under `[projects."/path/to/project"]`, are changed with
+  `workroom config project DIR set KEY VALUE` or the project's "settings" button on the page, are written to the record,
+  and are used from the next start. A project's check command runs with its tool folders. "Before you start" names each
+  project that has settings of its own; with none, its text is as before and nobody is asked again.
 - The release workflow: a tag `vX.Y.Z` on `main` builds and tests archives for Linux on x86-64 and ARM64, with
   `SHA256SUMS` and build provenance, into a draft release. `make dist` makes the same archive locally. The README says
   how to install one.

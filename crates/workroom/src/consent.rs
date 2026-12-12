@@ -8,6 +8,7 @@
 //!
 //!   workroom consent show | accept VERSION | withdraw   [--home DIR]
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -37,6 +38,8 @@ pub struct Facts {
     pub sign_in: Option<String>,
     /// The person's rules, each `name=word`, in a fixed order.
     pub rules: Vec<String>,
+    /// Each project that has settings of its own, with them, in words.
+    pub projects: Vec<String>,
 }
 
 impl Facts {
@@ -68,13 +71,34 @@ impl Facts {
                 .filter(|f| f.exists())
                 .map(|f| f.to_string_lossy().into_owned()),
             rules: rules_facts(&agent.rules),
+            projects: vec![],
         }
+    }
+
+    /// With the projects that have settings of their own: `own` holds the keys each one sets, and `agents` the agent
+    /// it runs with.
+    pub fn with_projects(
+        mut self,
+        agents: &BTreeMap<String, AgentEntry>,
+        own: &BTreeMap<String, Vec<(&'static str, String)>>,
+    ) -> Facts {
+        self.projects = own
+            .iter()
+            .filter(|(_, keys)| !keys.is_empty())
+            .filter_map(|(dir, keys)| {
+                let agent = agents.get(dir)?;
+                let keys: Vec<&str> = keys.iter().map(|(k, _)| *k).collect();
+                Some(project_line(dir, &keys, agent))
+            })
+            .collect();
+        self
     }
 
     pub fn to_json(&self) -> Value {
         json!({
             "program": self.program, "network": self.network, "data": self.data,
             "tools": self.tools, "extra_ro": self.extra_ro, "sign_in": self.sign_in, "rules": self.rules,
+            "projects": self.projects,
         })
     }
 }
@@ -95,6 +119,63 @@ fn rules_facts(r: &Rules) -> Vec<String> {
         if r.finish_unreviewed { "allow" } else { "deny" }
     ));
     out
+}
+
+/// What a project sets of its own, in words: only the settings it has, each as the agent runs with it.
+fn project_line(dir: &str, keys: &[&str], agent: &AgentEntry) -> String {
+    let joined = |items: Vec<String>| items.join(", ");
+    let mut parts = Vec::new();
+    for key in keys {
+        let part = match *key {
+            "agent.egress" if agent.egress.is_empty() => "no network at all".to_string(),
+            "agent.egress" => format!(
+                "connects only to {}",
+                joined(
+                    agent
+                        .egress
+                        .iter()
+                        .map(|(h, p)| format!("{h}:{p}"))
+                        .collect()
+                )
+            ),
+            "agent.tools" if agent.tools.is_empty() => "no tool folders".to_string(),
+            "agent.tools" => format!(
+                "tool folders, read-only: {}",
+                joined(
+                    agent
+                        .tools
+                        .iter()
+                        .map(|t| t.to_string_lossy().into_owned())
+                        .collect()
+                )
+            ),
+            "agent.extra_ro" if agent.extra_ro.is_empty() => "no other folders".to_string(),
+            "agent.extra_ro" => format!(
+                "other folders, read-only: {}",
+                joined(
+                    agent
+                        .extra_ro
+                        .iter()
+                        .map(|(s, d)| format!("{s} as {d}"))
+                        .collect()
+                )
+            ),
+            "rules.finish_unreviewed" => format!(
+                "finishing a task no review approved: {}",
+                if agent.rules.finish_unreviewed {
+                    "allow"
+                } else {
+                    "deny"
+                }
+            ),
+            other => match Kind::ALL.iter().find(|k| k.setting().0 == other) {
+                Some(k) => format!("{}: {}", k.words(), agent.rules.get(*k).word()),
+                None => continue,
+            },
+        };
+        parts.push(part);
+    }
+    format!("{dir}: {}", parts.join("; "))
 }
 
 /// The person's rules, in words.
@@ -147,7 +228,7 @@ fn rules_text(rules: &[String]) -> String {
 }
 
 /// The names of the facts, as the page shows a change.
-const FACT_NAMES: [(&str, &str); 7] = [
+const FACT_NAMES: [(&str, &str); 8] = [
     ("program", "the agent program"),
     ("network", "where an agent can connect"),
     ("data", "the data folder"),
@@ -155,6 +236,7 @@ const FACT_NAMES: [(&str, &str); 7] = [
     ("extra_ro", "other folders an agent is shown"),
     ("sign_in", "the agent's sign-in"),
     ("rules", "your rules"),
+    ("projects", "the settings of a project"),
 ];
 
 fn list(items: &[String], none: &str) -> String {
@@ -198,7 +280,7 @@ pub fn sections(f: &Facts) -> Vec<(&'static str, String)> {
         ),
         None => "No sign-in file of the agent program was found, so none is shown to the agent.".to_string(),
     };
-    vec![
+    let mut out = vec![
         (
             "What runs",
             format!(
@@ -224,6 +306,18 @@ pub fn sections(f: &Facts) -> Vec<(&'static str, String)> {
             ),
         ),
         ("Your rules", rules_text(&f.rules)),
+    ];
+    // Only when there are some: a text with no such project reads, and hashes, as it did before projects had settings.
+    if !f.projects.is_empty() {
+        out.push((
+            "Projects with settings of their own",
+            format!(
+                "An agent that works on one of these projects runs with what is set here in place of what is above. {}.",
+                f.projects.join(". ")
+            ),
+        ));
+    }
+    out.push(
         (
             "What is not proven yet",
             format!(
@@ -231,7 +325,8 @@ pub fn sections(f: &Facts) -> Vec<(&'static str, String)> {
                  use the page, which has no password yet."
             ),
         ),
-    ]
+    );
+    out
 }
 
 /// The hash of the text as shown: its version and every paragraph.
@@ -324,7 +419,12 @@ pub fn status_of(last: Option<&Last>, f: &Facts) -> Value {
         }
         let current = f.to_json();
         for (key, name) in FACT_NAMES {
-            if l.facts.get(key).is_some() && l.facts[key] != current[key] {
+            // An acceptance from before projects had settings of their own was of none.
+            let then = match l.facts.get(key) {
+                None if key == "projects" => Some(json!([])),
+                then => then.cloned(),
+            };
+            if then.is_some_and(|then| then != current[key]) {
                 changed.push(name.to_string());
             }
         }
@@ -398,7 +498,16 @@ pub fn facts_here(home: Option<String>) -> Result<(PathBuf, Facts), String> {
     let user_home = std::env::var_os("HOME").map(PathBuf::from);
     let agent =
         agent::entry::agent_from_lookup(user_home.as_deref(), &home, &|name| settings.var(name))?;
-    let facts = Facts::of(&agent, &home);
+    let projects = settings::project_agents(&settings, user_home.as_deref(), &home)?;
+    let own = settings
+        .project_dirs()
+        .into_iter()
+        .map(|dir| {
+            let values = settings.project_values(&dir);
+            (dir, values)
+        })
+        .collect();
+    let facts = Facts::of(&agent, &home).with_projects(&projects, &own);
     Ok((home, facts))
 }
 
@@ -478,6 +587,10 @@ pub fn main(args: &[String]) -> ExitCode {
 mod tests {
     use super::*;
 
+    /// The hash of `facts()`'s text as the build before projects had settings of their own made it.
+    const TEXT_BEFORE_PROJECTS: &str =
+        "3000c5b8858963380ffa56e5b7027bfffdae7b3bbb946e203b13648aa0a94c78";
+
     fn facts() -> Facts {
         Facts {
             program: "/usr/local/bin/claude".into(),
@@ -487,6 +600,7 @@ mod tests {
             extra_ro: vec![],
             sign_in: Some("/srv/me/.claude/.credentials.json".into()),
             rules: rules_facts(&Rules::default()),
+            projects: vec![],
         }
     }
 
@@ -584,6 +698,79 @@ mod tests {
             "{text}"
         );
         assert_ne!(hash(&f), hash(&facts()));
+    }
+
+    #[test]
+    fn a_project_with_settings_of_its_own_is_named_with_them_and_none_reads_as_before() {
+        // Nobody is asked again for a text that says the same as before.
+        assert_eq!(hash(&facts()), TEXT_BEFORE_PROJECTS);
+        assert!(!render(&facts()).contains("settings of their own"));
+        let mut game = AgentEntry {
+            id: "claude".into(),
+            program: "/usr/local/bin/claude".into(),
+            program_named: "/usr/local/bin/claude".into(),
+            login_file: None,
+            egress: vec![
+                ("api.anthropic.com".into(), 443),
+                ("apis.roblox.com".into(), 443),
+            ],
+            extra_ro: vec![],
+            tools: vec!["/opt/rokit".into()],
+            user_home: None,
+            rules: Rules {
+                commands: agent::rules::Answer::Allow,
+                ..Rules::default()
+            },
+        };
+        let own = || {
+            BTreeMap::from([(
+                "/srv/game".to_string(),
+                ["agent.egress", "agent.tools", "rules.commands"]
+                    .iter()
+                    .map(|k| (*k, String::new()))
+                    .collect::<Vec<_>>(),
+            )])
+        };
+        let agents = BTreeMap::from([("/srv/game".to_string(), game.clone())]);
+        let f = facts().with_projects(&agents, &own());
+        let text = render(&f).split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            text.contains("Projects with settings of their own.")
+                && text.contains(
+                    "/srv/game: connects only to api.anthropic.com:443, apis.roblox.com:443; tool folders, \
+                     read-only: /opt/rokit; running commands: allow."
+                ),
+            "{text}"
+        );
+        assert!(
+            !text.contains("changing files: ask"),
+            "only what the project sets is named: {text}"
+        );
+        assert_ne!(hash(&f), hash(&facts()));
+        game.egress.pop();
+        let narrower =
+            facts().with_projects(&BTreeMap::from([("/srv/game".to_string(), game)]), &own());
+        assert_ne!(
+            hash(&narrower),
+            hash(&f),
+            "a change of a project's settings asks again"
+        );
+        let last = Last {
+            action: "consent.accept".into(),
+            ts: 1,
+            hash: hash(&facts()),
+            version: VERSION,
+            facts: {
+                // As an acceptance from before projects had settings wrote its facts.
+                let mut v = facts().to_json();
+                v.as_object_mut().unwrap().remove("projects");
+                v
+            },
+        };
+        let s = status_of(Some(&last), &f);
+        assert_eq!(s["accepted"], false);
+        assert_eq!(s["changed"], json!(["the settings of a project"]));
+        assert_eq!(status_of(Some(&last), &facts())["accepted"], true);
     }
 
     #[test]

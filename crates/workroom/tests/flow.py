@@ -1009,7 +1009,93 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
                            capture_output=True, text=True, timeout=20)
         check(r.returncode != 0 and "rules.commands is allow, ask or deny" in r.stderr, "a rule that is not a word it knows stops the start", r.stderr[-200:])
 
-    for part in (part19, part20, part21, part23, part24, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
+    def part25():
+        """a project's own settings"""
+        cfg = base / "settings25" / "config.toml"
+        cfg.parent.mkdir()
+        home25 = base / "h25"
+        game, other = new_repo(base / "game25"), new_repo(base / "other25")
+        senv = dict(Workroom(home25).env, WORKROOM_CONFIG=str(cfg))
+        conf = lambda *a: subprocess.run([WORKROOM, "config", *a], env=senv, capture_output=True, text=True, timeout=30)
+        r = conf("project", str(game), "set", "rules.commands", "allow")
+        text = cfg.read_text() if cfg.exists() else ""
+        check(r.returncode == 0 and f'[projects."{game}"]' in text and 'rules.commands = "allow"' in text and "ask you again" in r.stdout,
+              "a project's own setting is saved under the project in the settings file, and it says it asks again", r.stdout + r.stderr + text)
+        check(conf("project", str(game), "set", "agent.egress", "127.0.0.1:9").returncode == 0, "a project can have its own network list")
+        tools = base / "tools25"
+        (tools / "bin").mkdir(parents=True)
+        (tools / "bin" / "hello25").write_text("#!/bin/sh\necho hello from the project tools\n")
+        (tools / "bin" / "hello25").chmod(0o755)
+        check(conf("project", str(game), "set", "agent.tools", str(tools)).returncode == 0, "and its own tool folders")
+        r = conf("project", str(game), "set", "agent.program", "/bin/sh")
+        check(r.returncode != 0 and "not a setting a project can have" in r.stderr and "/bin/sh" not in cfg.read_text(),
+              "a setting a project cannot have of its own is refused", r.stderr)
+        r = conf("project", str(game), "set", "rules.edits", "sometimes")
+        check(r.returncode != 0 and "sometimes" not in cfg.read_text(), "a value the next start would refuse is not saved", r.stderr)
+        r = conf("project", str(game), "list")
+        check("rules.commands = allow" in r.stdout and "rules.edits   (not set: as every project" in r.stdout,
+              "`config project DIR list` says what the project sets and what it has as every project", r.stdout)
+        w = Workroom(home25, {"WORKROOM_CONFIG": str(cfg)}, accept=False).start(); others.append(w)
+        c = w.ok("GET", "/api/consent")
+        text = " ".join(x["text"] for x in c["sections"])
+        check(f"{game}: connects only to 127.0.0.1:9; tool folders, read-only: {tools}; running commands: allow" in text,
+              "\"Before you start\" names the project and what it has of its own", text[-500:])
+        w.ok("POST", "/api/consent", {"hash": c["hash"]})
+        pg = w.ok("POST", "/api/projects", {"path": str(game)})["id"]
+        po = w.ok("POST", "/api/projects", {"path": str(other)})["id"]
+        st = {p["id"]: p for p in w.ok("GET", "/api/state")["projects"]}
+        check(st[pg]["own_settings"] == ["agent.egress", "agent.tools", "rules.commands"] and st[pg]["agent"]["rules"]["commands"] == "allow"
+              and st[po]["own_settings"] == [] and st[po]["agent"]["rules"]["commands"] == "ask" and st[po]["agent"]["network"] == [],
+              "the page is told each project's own settings and what its agents run with", json.dumps(st)[:500])
+        prompt = "bash echo ran > b.txt\nsay done"
+        tg = w.ok("POST", "/api/tasks", {"project_id": pg, "title": "Game", "prompt": prompt})["id"]
+        w.ok("POST", f"/api/tasks/{tg}/start"); v = w.wait(tg, idle)
+        answers = {(e["data"]["tool"], e["data"]["decision"], e["data"]["by"]) for e in v["events"] if e["kind"] == "answer"}
+        notes = [e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"]
+        check(("Bash", "allow", "rule") in answers and not v["permissions"] and (pathlib.Path(v["task"]["worktree"]) / "b.txt").exists(),
+              "in the project with its own rule, a command goes ahead without asking", str(answers))
+        check(any("Network: only 127.0.0.1:9" in n for n in notes), "and its sandbox has the project's network list, over the one every project has", str(notes)[-400:])
+        w.ok("POST", f"/api/projects/{pg}/check-command", {"command": "hello25"})
+        w.ok("POST", f"/api/tasks/{tg}/check")
+        v = w.wait(tg, lambda v: v.get("check") and v["check"]["by"] == "person" and v["check"]["state"] != "running")
+        check(v["check"]["state"] == "passed" and "hello from the project tools" in v["check"].get("output", ""),
+              "the project's check runs with the project's own tool folders", json.dumps(v["check"])[:400])
+        to = w.ok("POST", "/api/tasks", {"project_id": po, "title": "Other", "prompt": prompt})["id"]
+        w.ok("POST", f"/api/tasks/{to}/start"); v = w.wait(to, lambda v: v["permissions"])
+        notes = [e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"]
+        check(v["permissions"][0]["tool"] == "Bash" and any("Network: none" in n for n in notes),
+              "in another project the same command asks, and there is no network", str(notes)[-400:])
+        w.ok("POST", f"/api/tasks/{to}/stop")
+        v = w.ok("GET", f"/api/projects/{po}/settings")
+        rows = {r["key"]: r for r in v["settings"]}
+        check(v["path"] == str(other) and len(rows) == 7 and rows["rules.commands"]["value"] is None and rows["rules.commands"]["every_project"] is None
+              and not v["restart"], "the page lists the settings a project can have, none of them its own yet", json.dumps(v)[:400])
+        status, d = w.call("POST", f"/api/projects/{po}/settings", {"key": "agent.program", "value": "/bin/sh"})
+        check(status == 400 and "/bin/sh" not in cfg.read_text(), "the page refuses a setting a project cannot have", str(d))
+        status, d = w.call("POST", f"/api/projects/{po}/settings", {"key": "rules.edits", "value": "deny"}, headers={"origin": "http://evil.example"})
+        check(status == 403 and str(other) not in cfg.read_text(), "another site cannot change a project's settings", str(d))
+        v = w.ok("POST", f"/api/projects/{po}/settings", {"key": "rules.edits", "value": "deny"})
+        rows = {r["key"]: r for r in v["settings"]}
+        check(rows["rules.edits"]["value"] == "deny" and rows["rules.edits"]["restart"] and "next start" in v.get("said", "")
+              and f'[projects."{other}"]' in cfg.read_text(), "the page saves a project's own setting to the file, used from the next start", v.get("said", ""))
+        mine = [e for e in w.ok("GET", "/api/record?limit=1000")["entries"] if e["action"] == "settings.project.set"]
+        check(len(mine) == 1 and mine[0]["detail"].get("project") == str(other) and mine[0]["detail"].get("key") == "rules.edits",
+              "the change is in the record", str(mine))
+        w.kill(signal.SIGTERM)
+        w2 = Workroom(home25, {"WORKROOM_CONFIG": str(cfg)}, accept=False).start(); others.append(w2)
+        c = w2.ok("GET", "/api/consent")
+        check(c["accepted"] is False and "the settings of a project" in c["changed"],
+              "at the next start, \"Before you start\" asks again and names a project's settings", str(c["changed"]))
+        w2.ok("POST", "/api/consent", {"hash": c["hash"]})
+        status, d = w2.call("POST", "/api/tasks", {"project_id": po, "title": "E", "prompt": "say x", "mode": "accept-edits"})
+        check(status == 400 and "rules.edits" in d.get("error", ""), "a project's own rule refuses what a task asks for in that project", str(d))
+        check(w2.call("POST", "/api/tasks", {"project_id": pg, "title": "E", "prompt": "say x", "mode": "accept-edits"})[0] == 200,
+              "and not in another project")
+        w2.ok("POST", f"/api/projects/{po}/settings", {"key": "rules.edits", "unset": True})
+        check(str(other) not in cfg.read_text() and str(game) in cfg.read_text(), "a project left with no settings of its own is taken out of the file", cfg.read_text())
+        w2.kill(signal.SIGTERM)
+
+    for part in (part19, part20, part21, part23, part24, part25, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
         try:
             part()
         except Exception as e:
