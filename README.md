@@ -4,24 +4,41 @@ Run coding agents from a page in your browser, on your own machine. Each task ge
 you watch the agent, answer what it asks, read the diff, have a second agent review it, and merge it or send it back.
 Every step goes into a record that shows if anyone changed it.
 
-**Status: early.** It runs from source on Linux, with Claude Code as the agent. There is no release yet, and the name is a
-placeholder.
+**Status: early.** It runs on Linux (x86-64 and ARM64), with Claude Code as the agent. The name is a placeholder.
 
-## Start it
+## Install it
+
+Each release on GitHub has an archive for each architecture, a `SHA256SUMS` file, and a signed statement of how the
+archives were built. For version `X.Y.Z` on x86-64 (`aarch64` for ARM64):
+
+```
+curl -LO https://github.com/Ait0u5hi/agent-workroom/releases/download/vX.Y.Z/workroom-X.Y.Z-x86_64-linux.tar.gz
+curl -LO https://github.com/Ait0u5hi/agent-workroom/releases/download/vX.Y.Z/SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+gh attestation verify workroom-X.Y.Z-x86_64-linux.tar.gz --repo Ait0u5hi/agent-workroom   # optional, needs gh
+tar -xzf workroom-X.Y.Z-x86_64-linux.tar.gz
+workroom-X.Y.Z-x86_64-linux/workroom setup
+```
+
+Keep `workroom` and `workroom-fence` in the same folder: the first starts the second from beside itself. To put them
+on your PATH, copy both to `~/.local/bin`. Then `workroom start`, and open the address it prints.
+
+## Or build it from source
 
 ```
 make run
 ```
 
-It builds on the first run, checks this machine, then prints an address such as `http://127.0.0.1:7480/`. Open it in a
-browser on the same machine. End it with Ctrl-C. You need:
+It builds on the first run (a Rust toolchain is needed), checks this machine, then prints an address such as
+`http://127.0.0.1:7480/`. Open it in a browser on the same machine. End it with Ctrl-C.
+
+## What it needs
 
 - Linux with `bwrap` (bubblewrap), `socat` and `git`
-- A Rust toolchain
 - The `claude` program (Claude Code) on your PATH, signed in. Run `claude` yourself once to sign in. This program starts
   it as it is and never opens its sign-in file.
 
-`target/release/workroom doctor` checks all of that, starts a sandboxed program to be sure, and prints the fix for each
+`workroom doctor` (`target/release/workroom doctor` in a build from source) checks all of that, starts a sandboxed program to be sure, and prints the fix for each
 problem. On Ubuntu 24.04 that includes letting bubblewrap make user namespaces. It never runs `sudo` itself: you run
 the fix, then the check again. `workroom start` will not start while a check of the machine fails.
 

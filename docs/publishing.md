@@ -41,13 +41,21 @@ copyleft-licensed code comes in.
 
 ## Releases
 
-This is the design. The release workflow arrives together with the first program that can be released.
+`.github/workflows/release.yml` does steps 3 and 4's first half; `make dist` makes the same archive on any machine, for
+trying it.
 
-1. A pull request sets the version and moves the "Unreleased" notes in `CHANGELOG.md` under it.
+1. A pull request sets the version in `Cargo.toml` and moves the "Unreleased" notes in `CHANGELOG.md` under a heading
+   `## X.Y.Z`.
 2. After the merge, a maintainer pushes the tag `vX.Y.Z` on `main`.
-3. CI builds that tag on GitHub's own machines, for Linux on x86-64 and ARM64. It runs the tests, writes the SHA-256
-   sums and a signed statement of how the files were built, and makes a *draft* release.
+3. CI builds that tag on GitHub's own machines, for Linux on x86-64 and ARM64 (on Ubuntu 22.04, so the programs also run
+   on systems with an older C library). It refuses a tag that does not match the version, is not on `main`, or has no
+   changelog section. On each machine it runs the Rust tests, the sandbox test and the flow test, builds the archive and
+   starts both programs from it. Then it writes `SHA256SUMS`, a signed statement of how the archives were built (GitHub's
+   build provenance), and makes a *draft* release with the changelog section as its notes.
 4. A maintainer installs from the draft on a clean machine, following only the README, and then publishes it.
+
+A pull request that changes the workflow or the `Makefile` runs the build half, without a release, so the workflow is
+tried before a tag needs it.
 
 No release is built on a personal machine, and no publishing key is stored on one. A published version is never
 changed: a bad one is marked as such and followed by a new one.

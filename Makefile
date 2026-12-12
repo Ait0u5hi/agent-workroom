@@ -4,7 +4,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := ci
 PYTHON ?= python3
 
-.PHONY: setup ci hooks public test-checks rust test-fence test-flow test-page licences pr run
+.PHONY: setup ci hooks public test-checks rust test-fence test-flow test-page licences pr run dist
 
 # Turn the git hooks on for this clone. A contributor needs nothing else. A maintainer passes the list of private
 # names and the leak gate:  make setup PRIVATE_NAMES_FILE=/path/to/list LEAK_GATE=/path/to/gate
@@ -69,6 +69,21 @@ test-page:
 run:
 	cargo build --locked --release --workspace
 	target/release/workroom start
+
+# The release archive for this machine's architecture, as the release workflow makes it: the two programs side by side
+# (workroom finds workroom-fence beside itself), the licence, the notices, the README and the changelog, in one folder.
+# The same commit gives the same archive: the files' times are the commit's, and owners, modes and order are fixed.
+#   make dist          writes dist/workroom-VERSION-ARCH-linux.tar.gz and prints its path
+VERSION = $(shell sed -n 's/^version = "\(.*\)"$$/\1/p' Cargo.toml | head -n 1)
+ARCH = $(shell uname -m)
+DIST = workroom-$(VERSION)-$(ARCH)-linux
+dist:
+	cargo build --locked --release --workspace
+	mkdir -p dist
+	tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@$$(git log -1 --format=%ct) \
+	  --mode='u+rwX,go+rX,go-w' --transform 's,^,$(DIST)/,' -czf dist/$(DIST).tar.gz \
+	  -C target/release workroom workroom-fence -C ../.. LICENSE NOTICE README.md CHANGELOG.md
+	@echo dist/$(DIST).tar.gz
 
 # Every dependency has a licence this project can ship with.
 licences:
