@@ -895,7 +895,20 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(status == 409 and "no setting prot" in d.get("error", ""), "a file with a typo is named, with the line to mend", str(d))
         w2.kill(signal.SIGTERM)
 
-    for part in (part19, part20, part21, part1, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
+    def part22():
+        """build output the agent leaves is not committed, and the session says so"""
+        t = new("Build output", "writenow pkg/m.py x = 1\nwritenow pkg/__pycache__/m.cpython-312.pyc bytes\nsay done")
+        h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle)
+        files = subprocess.run(["git", "-C", str(repo), "ls-tree", "-r", "--name-only", v["task"]["branch"]], capture_output=True, text=True).stdout
+        check("pkg/m.py" in files and "__pycache__" not in files,
+              "a task in a project with no .gitignore commits the agent's work but not its __pycache__", files)
+        wt = pathlib.Path(v["task"]["worktree"])
+        notes = [e["data"]["text"] for e in v["events"] if e["kind"] == "note"]
+        check((wt / "pkg/__pycache__/m.cpython-312.pyc").is_file() and any("Not committed, as build output: pkg/__pycache__/" in n for n in notes),
+              "it stays in the worktree, and the session says why it was not committed", notes)
+
+
+    for part in (part19, part20, part21, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
         try:
             part()
         except Exception as e:
