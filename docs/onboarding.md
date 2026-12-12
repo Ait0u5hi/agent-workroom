@@ -307,11 +307,21 @@ Steps 1 to 3 come first, in this order. Each later phase needs its own yes befor
 - **Done when:** every current environment variable still works and wins over the file (tests), `config set` refuses
   a value `start` would refuse, and a widening setting asks for consent again.
 
-### 4. First project check, and the copy back leaving build output out
+### 4. First project check, and the copy back leaving build output out (the check built)
 
 - The checks in Screen 4, and the separate fix to the copy back.
 - **Done when:** a task in a Python project with no `.gitignore` commits no `__pycache__` (a test), and the page
   explains why.
+- **As built (the check):** "Add project" on the page checks the folder first and shows the result before anything
+  is added: the repository and its branch, what is not committed, build output the ignore rules miss for the kinds of
+  project it sees (Python, Node.js, Rust, Go, Ruby), the size of a task's copy, whether the agent has the program each
+  kind needs (in `/usr/bin` or a tool folder, and where it is on this machine when it does not), whether its commands
+  can reach the package registries, and whether a `CLAUDE.md` is committed. A check that fails keeps the Add button
+  off; a warning does not. `POST /api/projects/check` gives the same checks and changes nothing. The checks of the
+  folder as a git repository are all in one function (`first_project.rs`, `repository`), apart from the ones that read
+  its files. Not built yet: offering to commit a starting `.gitignore` on a branch of its own (the page shows the lines
+  to add instead), the same checks in the terminal, and the copy back leaving build output out, which comes in its own
+  pull request with its test.
 
 ### 5. Installed program and service
 

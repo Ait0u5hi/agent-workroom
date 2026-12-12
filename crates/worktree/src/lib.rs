@@ -152,6 +152,58 @@ pub fn inspect(path: &Path) -> Result<Repo, String> {
     Ok(Repo { branch, head })
 }
 
+/// How many paths in the folder differ from its last commit: changed, staged, or not tracked (and not ignored). A
+/// task starts from the last commit, so none of these are in its copy.
+pub fn uncommitted(dir: &Path) -> Result<usize, String> {
+    let out = git(
+        dir,
+        &["status", "--porcelain=v1", "-z", "--untracked-files=normal"],
+    )?;
+    // In -z form a rename or copy entry is followed by its old name as an entry of its own.
+    let mut n = 0;
+    let mut entries = out.split('\0').filter(|e| !e.is_empty());
+    while let Some(e) = entries.next() {
+        n += 1;
+        if matches!(e.as_bytes().first(), Some(b'R' | b'C')) {
+            entries.next();
+        }
+    }
+    Ok(n)
+}
+
+/// The files a task's copy starts with, the ones in the commit at HEAD: how many, and their size in bytes.
+pub fn committed_size(dir: &Path) -> Result<(u64, u64), String> {
+    let out = git(dir, &["ls-tree", "-r", "-l", "-z", "HEAD"])?;
+    let (mut files, mut bytes) = (0, 0);
+    for entry in out.split('\0').filter(|e| !e.is_empty()) {
+        // "<mode> <type> <object> <size>\t<name>"; a submodule's size is "-".
+        let head = entry.split('\t').next().unwrap_or("");
+        let mut words = head.split_whitespace();
+        if words.nth(1) != Some("blob") {
+            continue;
+        }
+        files += 1;
+        bytes += words
+            .nth(1)
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+    }
+    Ok((files, bytes))
+}
+
+/// Whether the repository's ignore rules (its `.gitignore` files and `.git/info/exclude`) leave `path` out of a
+/// commit. The path need not exist.
+/// `check-ignore` refuses literal pathspecs, so this call goes without them: it is asked only about names this program
+/// chose, never one an agent wrote.
+pub fn ignores(dir: &Path, path: &str) -> bool {
+    command(dir, &["check-ignore", "-q", "--no-index", "--", path])
+        .env_remove("GIT_LITERAL_PATHSPECS")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.code() == Some(0))
+}
+
 /// A new worktree on a new branch, from the base branch's commit. Returns the commit it starts from.
 pub fn worktree_add(
     repo: &Path,
@@ -868,5 +920,22 @@ mod tests {
         assert!(inspect(&temp.0)
             .unwrap_err()
             .contains("not a git repository"));
+    }
+
+    #[test]
+    fn what_a_first_project_check_reads_uncommitted_size_and_ignores() {
+        let (_temp, dir, _wt) = Temp::repo("first");
+        assert_eq!(committed_size(&dir).unwrap(), (1, 4));
+        assert_eq!(uncommitted(&dir).unwrap(), 0);
+        std::fs::write(dir.join("a.txt"), "changed\n").unwrap();
+        std::fs::write(dir.join("new.txt"), "x").unwrap();
+        assert_eq!(uncommitted(&dir).unwrap(), 2);
+        // What is not committed is not counted in the size: the copy starts from the commit.
+        assert_eq!(committed_size(&dir).unwrap(), (1, 4));
+        assert!(!ignores(&dir, "__pycache__/m.pyc"));
+        std::fs::write(dir.join(".gitignore"), "__pycache__/\n").unwrap();
+        assert!(ignores(&dir, "__pycache__/m.pyc"));
+        assert!(ignores(&dir, "pkg/__pycache__/m.pyc"));
+        assert!(!ignores(&dir, "target/debug/x"));
     }
 }

@@ -128,6 +128,19 @@
     <p class="dim small">Every change made here is written to the record. The data folder is changed in a terminal: <code>workroom config set home DIR</code></p>
   </div>
 </div>
+<div id="project-check" class="overlay" hidden>
+  <div class="panel first-project" role="dialog" aria-modal="true" aria-labelledby="pc-title">
+    <h2 id="pc-title">Add this project?</h2>
+    <p class="dim">Workroom checked the folder before it becomes a project, and changed nothing in it.</p>
+    <div id="pc-path" class="mono pc-path"></div>
+    <div id="pc-body"></div>
+    <div class="row spaced">
+      <button id="pc-back" type="button">Back</button>
+      <button id="pc-add" class="primary" type="button">Add project</button>
+      <button id="pc-again" type="button">Check again</button>
+    </div>
+  </div>
+</div>
 <div id="toast" hidden></div>
 <script type="module" src="/app.js"></script>
 </body>

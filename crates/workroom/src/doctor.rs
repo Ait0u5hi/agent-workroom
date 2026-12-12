@@ -63,7 +63,12 @@ pub struct Check {
     pub fix: Vec<String>,
 }
 
-fn check(name: &'static str, level: Level, said: impl Into<String>, fix: Vec<String>) -> Check {
+pub(crate) fn check(
+    name: &'static str,
+    level: Level,
+    said: impl Into<String>,
+    fix: Vec<String>,
+) -> Check {
     Check {
         name,
         level,

@@ -155,7 +155,14 @@ def flow(h, home, repo):
     # 1. a project and a task
     status, _ = h.call("POST", "/api/projects", {"path": str(home)})
     check(status == 400, "a folder that is no git repository is refused as a project")
+    seen = h.ok("POST", "/api/projects/check", {"path": str(home)})
+    check(not seen["ok"] and seen["checks"][0]["name"] == "repository" and seen["checks"][0]["level"] == "fail",
+          "the first-project check says why a folder cannot be a project", seen)
+    seen = h.ok("POST", "/api/projects/check", {"path": str(repo)})
+    check(seen["ok"] and not seen["already"] and seen["path"] == str(repo.resolve())
+          and not h.ok("GET", "/api/state")["projects"], "a git repository passes the check, and checking adds nothing", seen)
     project = h.ok("POST", "/api/projects", {"path": str(repo)})
+    check(h.ok("POST", "/api/projects/check", {"path": str(repo)})["already"], "checked again, it is already a project")
     check(project["base_branch"] == "main", "the project is added with its checked-out branch as the base")
     prompt = "write hello.txt hi\nask Which word?|alpha|beta\nsay first turn done\nreviewer: verdict REQUEST_CHANGES"
     task = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Say hello", "prompt": prompt})

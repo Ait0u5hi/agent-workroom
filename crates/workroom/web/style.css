@@ -77,3 +77,8 @@ button.quiet { margin-left:auto; }
 .setting .key { font-weight:600; font-family:ui-monospace, Menlo, Consolas, monospace; margin-right:8px; }
 .setting .row { margin-top:6px; } .setting input { flex:1; min-width:220px; }
 #settings-open { cursor:pointer; }
+.panel.first-project { max-width:780px; width:100%; }
+.pc-path { margin:10px 0; padding:8px 10px; background:var(--soft); border-radius:6px; overflow-wrap:anywhere; }
+.pc-checks th { width:120px; color:var(--dim); font-weight:600; }
+.pc-checks td.pc-level { text-align:right; width:1%; white-space:nowrap; }
+.pc-fix { margin:6px 0 0; padding:6px 8px; background:var(--soft); border-radius:6px; }

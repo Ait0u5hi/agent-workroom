@@ -15,7 +15,7 @@ const [bin, pictures] = process.argv.slice(2);
 const base = fs.mkdtempSync("/var/tmp/workroom-page-");
 const repo = `${base}/repo`; fs.mkdirSync(repo);
 const g = (...a) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a]).toString();
-g("init", "-q", "-b", "main"); fs.writeFileSync(`${repo}/README.md`, "# x\n"); g("add", "-A"); g("commit", "-q", "-m", "first");
+g("init", "-q", "-b", "main"); fs.writeFileSync(`${repo}/README.md`, "# x\n"); fs.writeFileSync(`${repo}/app.py`, "print(1)\n"); g("add", "-A"); g("commit", "-q", "-m", "first");
 const server = spawn(path.resolve(bin), ["start", "--home", `${base}/data`, "--port", "0"], { env: { ...process.env, WORKROOM_AGENT_PROGRAM: path.join(import.meta.dirname, "fake_claude.py"), WORKROOM_AGENT_LOGIN_FILE: "none", WORKROOM_AGENT_EGRESS: "", WORKROOM_CONFIG: `${base}/settings.toml` } });
 let out = "", checks = 0, bad = 0;
 server.stdout.on("data", (d) => (out += d)); server.stderr.on("data", (d) => (out += d));
@@ -54,7 +54,13 @@ try {
   await shot("settings.png");
   await b.click("#settings-close");
 
+  // A project is checked before it is added: what a task's copy holds, and what would go wrong in it.
   await b.type("#project-path", repo); await b.click("#project-add");
+  await b.wait("#project-check:not([hidden]) [data-check=repository]", 10000);
+  ok(/__pycache__/.test(await b.text("[data-check='build output']")) && /look at this/.test(await b.text("[data-check='build output']")), "the first-project check says that Python build output would be committed", await b.text("#pc-body"));
+  ok(await b.evaluate("!document.querySelector('#pc-add').disabled") && (await b.evaluate("document.querySelectorAll('#projects .project').length")) === 0, "the check adds nothing; its Add button does", await b.text("#pc-body"));
+  await b.evaluate("document.querySelector('#toast').hidden = true"); await shot("first-project.png");
+  await b.click("#pc-add"); await b.until("document.querySelector('#project-check').hidden && document.querySelectorAll('#projects .project').length === 1", "the project to be added");
   await b.evaluate("document.querySelector('#record-pill').click()"); await b.until("/Open a task/.test(document.querySelector('#toast').textContent)", "the record button to answer");
   ok(/checks out/.test(await b.text("#toast")), "the record button answers with no task open", await b.text("#toast"));
 
