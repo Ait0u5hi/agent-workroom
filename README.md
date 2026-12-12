@@ -110,7 +110,7 @@ rules.commands = "allow"
 ```
 
 `workroom config project DIR set KEY VALUE` writes them, `workroom config project DIR list` shows them beside what every
-project has, and the **settings** button beside a project on the page does both. What a project does not set is as every
+project has, and the project's row under Projects, in the page's Tasks view, does both. What a project does not set is as every
 project has it. The agent program, its sign-in, the data folder and the port are the same for every project. "Before you
 start" names each project that has settings of its own.
 
