@@ -265,7 +265,7 @@ impl Engine {
         // Where the program does not exist yet, nothing is stopped here: the turn's thread ends it as soon as it
         // has started it. Stopping a scope that is only now being made is what must not be waited on.
         if let Some((child, unit)) = handle {
-            let _ = lock(&child).kill();
+            end_program(&child);
             if let Some(unit) = &unit {
                 kill_unit(unit);
             }

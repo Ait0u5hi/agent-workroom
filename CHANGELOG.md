@@ -4,6 +4,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Stop ends a sandbox that was still being set up when it was pressed, also on a machine without a systemd user session.
 - `workroom doctor`: checks the machine, starts a sandboxed program to be sure, and prints the fix for each problem,
   Ubuntu's AppArmor restriction on bubblewrap included. `workroom start` will not start while a check of the machine
   fails.

@@ -178,6 +178,21 @@ fn kill_unit(unit: &str) {
         .status();
 }
 
+/// End the agent's program and everything started under it. The program leads a process group of its own (see
+/// `drive`), so a sandbox that bubblewrap was still setting up when the stop came, and that its "die with the
+/// parent" does not cover yet, ends too: where there is no systemd scope, nothing else would end it. The group is
+/// ended only while the program has not been waited for, since until then its number cannot be given to another
+/// process.
+pub(super) fn end_program(child: &Mutex<Child>) {
+    let mut child = lock(child);
+    if let Ok(None) = child.try_wait() {
+        if let Some(pid) = rustix::process::Pid::from_raw(child.id() as i32) {
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        }
+    }
+    let _ = child.kill();
+}
+
 /// Take a scope that has ended out of systemd's list. A scope whose program was ended while the scope was still
 /// being made is kept there as "failed" until someone clears it; Workroom clears its own.
 fn forget_unit(unit: &str) {
