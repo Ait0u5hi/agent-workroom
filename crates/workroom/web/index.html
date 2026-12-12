@@ -60,12 +60,14 @@
         <span id="t-meta" class="dim small"></span>
       </div>
       <div id="t-note" class="dim small"></div>
+      <div id="t-check" class="dim small"></div>
       <div class="row actions">
         <button id="act-start" class="primary" type="button">Start the agent</button>
         <button id="act-stop" class="danger" type="button">Stop</button>
         <button id="act-review" type="button">Have a second agent review it</button>
         <button id="act-merge" class="ok" type="button">Merge</button>
         <button id="act-anyway" type="button">Merge anyway</button>
+        <button id="act-check" type="button" title="Run the project's check command on this task's work now, in a sandbox of its own">Run the check</button>
         <button id="act-update" type="button" title="Merge the base branch into this task's branch. Where both changed the same lines, the agent is asked to resolve it.">Update from the base branch</button>
         <button id="act-discard" class="danger quiet" type="button" title="Give this task up: its worktree is removed, its branch stays in the project.">Discard</button>
       </div>

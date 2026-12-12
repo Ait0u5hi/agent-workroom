@@ -34,6 +34,7 @@ use agent::guards::{has_token, names_sign_in, redact};
 use agent::rules::{self, Decision};
 use agent::wall;
 
+mod check;
 mod recover;
 mod session;
 mod settings_page;
@@ -381,6 +382,8 @@ pub struct Engine {
     verified: Mutex<Option<((Seen, Seen), Value)>>,
     /// The record's last word about consent, and the record file as it was when it was read.
     consent_word: Mutex<Option<(Seen, Option<crate::consent::Last>)>>,
+    /// Tasks whose check runs now, each with whether another was asked for meanwhile.
+    checking: Mutex<HashMap<i64, bool>>,
 }
 
 /// What a set of files looked like: which file each is, its size and its modification and status-change times.
@@ -426,7 +429,15 @@ impl Seen {
 
 impl Engine {
     pub fn open(home: PathBuf, cfg: Config) -> Result<Arc<Engine>, String> {
-        for sub in ["", "sessions", "login", "worktrees", "record", "wall"] {
+        for sub in [
+            "",
+            "sessions",
+            "login",
+            "worktrees",
+            "record",
+            "wall",
+            "checks",
+        ] {
             make_private_dir(&home.join(sub))?;
         }
         write_wall(&home)?;
@@ -444,6 +455,7 @@ impl Engine {
             retried: Mutex::new(HashSet::new()),
             verified: Mutex::new(None),
             consent_word: Mutex::new(None),
+            checking: Mutex::new(HashMap::new()),
         });
         engine.rec(
             "workroom",
@@ -456,6 +468,7 @@ impl Engine {
                 "pid": std::process::id(),
             }),
         )?;
+        engine.forget_running_checks();
         engine.recover();
         Ok(engine)
     }
@@ -584,7 +597,7 @@ impl Engine {
 
     pub fn state(&self) -> R<Value> {
         let agent = &self.cfg.agent;
-        let (projects, mut tasks, pending, sessions, last, waiting) = self.db(|c| {
+        let (projects, mut tasks, pending, sessions, last, waiting, checks) = self.db(|c| {
             Ok((
                 db::rows(c, "SELECT * FROM projects ORDER BY id", [])?,
                 db::rows(c, "SELECT * FROM tasks WHERE state != 'discarded' ORDER BY id DESC", [])?,
@@ -599,6 +612,11 @@ impl Engine {
                     c,
                     "SELECT p.id AS permission_id, p.task_id, p.tool, p.input, p.asked_ts, t.title FROM permissions p \
                      JOIN tasks t ON t.id = p.task_id WHERE p.state = 'pending' AND t.state != 'discarded' ORDER BY p.id",
+                    [],
+                )?,
+                db::rows(
+                    c,
+                    "SELECT task_id, state, head FROM checks WHERE id IN (SELECT MAX(id) FROM checks GROUP BY task_id)",
                     [],
                 )?,
             ))
@@ -640,6 +658,13 @@ impl Engine {
             task["cost_usd"] = json!(cost);
             task["review"] = last.map_or(json!(""), |s| s["verdict"].clone());
             task["review_current"] = json!(current);
+            // The task's latest check, and whether it ran on the commit the task is at.
+            task["check"] = checks
+                .iter()
+                .find(|c| c["task_id"] == id)
+                .map_or(Value::Null, |c| {
+                    json!({"state": c["state"], "current": c["head"] != "" && c["head"] == task["head_sha"]})
+                });
         }
         Ok(json!({
             "product": "Workroom",
@@ -724,6 +749,7 @@ impl Engine {
             "permissions": perms,
             "rules": self.rules(task_id),
             "review": review,
+            "check": self.last_check(task_id),
             "events_cut": events.len() >= MAX_VIEW_EVENTS,
             "events": Self::parse_events(events),
         }))

@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A check command per project, set beside the project on the page. After each turn that moved the task's branch, the
+  program runs it on the new commit in a sandbox of its own (no network, no sign-in, 15 minutes at most), shows the
+  result on the task, tells a reviewer of that commit, and writes it to the record. "Run the check" runs it again.
 - What waits on you: the tab's title counts the requests and questions that wait on you, and "notify me" in the header
   turns on a browser notification for each new one and for each task that becomes ready for you, while the page is not in
   view. `GET /api/state` lists them under `waiting`.

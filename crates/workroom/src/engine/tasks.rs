@@ -334,7 +334,7 @@ impl Engine {
             "You are the reviewer of a change that another agent made. You did not write it. Review only: change nothing and run nothing.\n\n\
              Task: {}\n\nWhat the person asked of the author, in order, with the answers the person gave to the author's questions:\n{}\n\
              Your working folder holds the result. The change against the base commit ({}) is below{}.\n\n```diff\n{}```\n\n\
-             Check that the change does everything the person asked, later requests included, and that nothing is broken, unsafe or missing. Read files where the diff is not enough.\n\
+             Check that the change does everything the person asked, later requests included, and that nothing is broken, unsafe or missing. Read files where the diff is not enough.{}\n\
              Reply with a short list of findings (or say there are none), and end with exactly one line, alone:\n\
              VERDICT: APPROVE\nor\nVERDICT: REQUEST_CHANGES",
             task["title"].as_str().unwrap_or(""),
@@ -342,6 +342,7 @@ impl Engine {
             &base[..base.len().min(10)],
             if d.cut { " (cut for length; read the files for the rest)" } else { "" },
             d.patch,
+            self.check_for_reviewer(task_id, &head),
         );
         self.rec(
             "person",

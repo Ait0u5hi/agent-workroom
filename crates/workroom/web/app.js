@@ -130,7 +130,7 @@ async function loadState() {
   $("#agent-line").textContent = `agent: ${st.agent.id}, sandbox: ${st.agent.sandbox}`;
   $("#projects").replaceChildren(...(st.projects.length ? st.projects.map((p) => h("div", { class: "project", "data-project": p.id },
     h("div", { class: "name" }, p.name, " ", h("span", { class: "pill" }, p.base_branch)),
-    h("div", { class: "path dim small mono" }, p.path))) : [h("div", { class: "dim small" }, "No project yet.")]));
+    h("div", { class: "path dim small mono" }, p.path), checkCommandRow(p))) : [h("div", { class: "dim small" }, "No project yet.")]));
   const sel = $("#task-project");
   const chosen = sel.value;
   sel.replaceChildren(...st.projects.map((p) => h("option", { value: p.id, selected: String(p.id) === chosen }, p.name)));
@@ -142,7 +142,8 @@ async function loadState() {
     h("div", { class: "meta" }, statePill(t), h("span", { class: "pill" }, name(t.project_id)),
       t.review && t.state !== "merged" && !t.review_current ? h("span", { class: "pill warn" }, "review: out of date") : null,
       t.review === "approve" && t.state !== "merged" && t.review_current ? h("span", { class: "pill ok" }, "review: approve") : null,
-      t.review === "request_changes" && t.review_current ? h("span", { class: "pill bad" }, "review: changes asked") : null))) : [h("div", { class: "dim small" }, "No task yet.")]));
+      t.review === "request_changes" && t.review_current ? h("span", { class: "pill bad" }, "review: changes asked") : null,
+      checkPill(t.check)))) : [h("div", { class: "dim small" }, "No task yet.")]));
   noticeWaiting(st);
 }
 // ------------------------------------------------------------------ what waits on the person
@@ -197,6 +198,25 @@ async function toggleNotify() {
   const answer = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
   if (answer === "granted") localStorage.setItem(NOTIFY_KEY, "on");
   renderNotifyToggle();
+}
+// ------------------------------------------------------------------ the project's check
+
+// The command Workroom runs on a task's work after each turn of the agent, set per project. Any command that ends
+// with 0 when the work is fine: tests, a linter, a build. Empty means no check.
+function checkCommandRow(p) {
+  const input = h("input", { type: "text", class: "check-command mono", value: p.check_command ?? "", placeholder: "check command, e.g. make test (none)", autocomplete: "off", spellcheck: "false" });
+  const save = h("button", { class: "check-save", type: "button", disabled: true, onclick: async () => {
+    const r = await act(() => api("POST", `/api/projects/${p.id}/check-command`, { command: input.value }), input.value.trim() ? "Saved: Workroom runs it after each turn of the agent." : "Saved: no check.");
+    if (r) { await loadState(); if (S.open) await refreshTask(); }
+  } }, "Save");
+  input.addEventListener("input", () => (save.disabled = input.value.trim() === (p.check_command ?? "")));
+  return h("div", { class: "row check-row", title: "Workroom runs this command itself on a fresh copy of a task's work after each turn of the agent, in a sandbox with no network. A reviewer is told the result." }, input, save);
+}
+const CHECK_WORDS = { running: ["check running", "info"], passed: ["check passed", "ok"], failed: ["check failed", "bad"], error: ["check could not run", "bad"] };
+function checkPill(c) {
+  if (!c) return null;
+  const [text, cls] = CHECK_WORDS[c.state] ?? [`check: ${c.state}`, ""];
+  return h("span", { class: `pill ${c.current || c.state === "running" ? cls : ""}`, title: c.current ? "on the commit the task is at" : "on an earlier commit" }, c.current || c.state === "running" ? text : `${text} (earlier commit)`);
 }
 
 // The task form's choice on file edits, as the person's rules leave it: theirs to make only when the rule is "ask".
@@ -292,6 +312,10 @@ function renderMeta() {
   const cost = sessions.reduce((n, s) => n + (s.cost_usd || 0), 0);
   $("#t-meta").textContent = [project.name, task.branch ? `branch ${task.branch}` : "", task.model ? `model ${task.model}` : "", free.length ? `allowed without asking: ${free.join(", ")}` : "asks before edits and commands", money(cost)].filter(Boolean).join("  ·  ");
   $("#t-note").textContent = task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
+  const check = S.view.check;
+  $("#t-check").replaceChildren(...(!project.check_command ? ["No check command for this project: set one beside the project, and Workroom runs it after each turn."]
+    : !check ? [`Check: \`${project.check_command}\`, not run yet.`]
+    : [checkPill(check), ` \`${check.command}\` on ${short(check.head)}`, check.state === "running" ? "" : `, ${Math.round((check.duration_ms ?? 0) / 100) / 10} s`, check.why ? `: ${check.why}` : ""]));
   const running = ["working", "reviewing"].includes(task.state);
   const ready = ["idle", "reviewed"].includes(task.state);
   const review = lastReview();
@@ -303,6 +327,7 @@ function renderMeta() {
   $("#act-merge").textContent = `Merge into ${project.base_branch}`;
   $("#act-anyway").hidden = !ready || approved || rules.finish_unreviewed === "deny";
   $("#act-anyway").textContent = !review ? "Merge without a review" : !review.current ? "Merge anyway (changed since the review)" : "Merge anyway (the review did not approve)";
+  $("#act-check").hidden = !project.check_command || !task.worktree || ["merged", "discarded"].includes(task.state) || check?.state === "running";
   $("#act-update").hidden = !ready;
   $("#act-update").textContent = `Update from ${project.base_branch}`;
   $("#act-discard").hidden = running || ["merged", "discarded"].includes(task.state);
@@ -350,6 +375,9 @@ function lineFor(e) {
     case "result": return l(d.is_error ? "refused" : "decided", `■ turn ended${d.is_error ? " with an error" : ""}${d.num_turns ? `, ${d.num_turns} steps` : ""}${d.cost_usd ? `, ${money(d.cost_usd)}` : ""}`);
     case "review": return l(d.verdict === "approve" ? "decided" : "refused", `Review verdict: ${d.verdict === "approve" ? "APPROVE" : d.verdict === "request_changes" ? "CHANGES ASKED" : "none given"}`);
     case "raw": return l("out", d.text);
+    case "check": return d.state === "running" ? l("note", `Workroom runs the check: ${d.command}`)
+      : l(d.state === "passed" ? "decided" : "refused", `${d.state === "passed" ? "✔" : "✘"} check ${d.state === "passed" ? "passed" : d.state === "failed" ? "failed" : "could not run"} on ${short(d.head)}${d.why ? ` (${d.why})` : ""}, ${Math.round((d.duration_ms ?? 0) / 100) / 10} s`,
+        d.output ? h("div", { class: "sub" }, d.output.split("\n").slice(-12).join("\n")) : null);
     default: return null;
   }
 }
@@ -483,15 +511,15 @@ function detailWords(d) {
 
 // ------------------------------------------------------------------ wiring
 
-const STREAM_KINDS = new Set(["prompt", "say", "think", "tool", "tool_result", "ask", "answer", "note", "result", "review", "raw"]);
+const STREAM_KINDS = new Set(["prompt", "say", "think", "tool", "tool_result", "ask", "answer", "note", "result", "review", "raw", "check"]);
 function onEvent(e) {
   S.lastEvent = Math.max(S.lastEvent, e.id);
   if (e.task_id === S.open && S.open) {
     if (!S.roles[e.session_id] && e.session_id) refreshSoon();
     if (STREAM_KINDS.has(e.kind)) appendEvent(e);
-    if (["ask", "answer", "state", "review", "result", "note"].includes(e.kind)) refreshSoon();
+    if (["ask", "answer", "state", "review", "result", "note", "check"].includes(e.kind)) refreshSoon();
   }
-  if (["state", "ask", "answer"].includes(e.kind)) { reloadSoon(); recordSoon(); }
+  if (["state", "ask", "answer", "check"].includes(e.kind)) { reloadSoon(); recordSoon(); }
 }
 // The count in the top bar follows the record, at most one check every few seconds.
 let recordTimer = null;
@@ -534,6 +562,7 @@ $("#act-review").addEventListener("click", () => taskAct("review", {}, "A second
 const merge = (anyway) => taskAct("merge", { anyway, head: S.looked || S.view?.task.head_sha || undefined }, "Merged.");
 $("#act-merge").addEventListener("click", () => merge(false));
 $("#act-anyway").addEventListener("click", () => merge(true));
+$("#act-check").addEventListener("click", () => taskAct("check", {}, "The check runs."));
 $("#act-update").addEventListener("click", () => taskAct("update", {}, "Updating from the base branch."));
 $("#act-discard").addEventListener("click", async () => {
   if (!window.confirm("Discard this task? Its worktree is removed. Its branch stays in the project.")) return;
