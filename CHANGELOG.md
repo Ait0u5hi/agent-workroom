@@ -9,6 +9,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   `workroom config project DIR set KEY VALUE` or beside the project in the page's Tasks view, are written to the record,
   and are used from the next start. A project's check command runs with its tool folders. "Before you start" names each
   project that has settings of its own; with none, its text is as before and nobody is asked again.
+- Review & finish: a task's change on one screen, as the person reads it before finishing: the files with their line
+  counts, one file's diff (or all) with old and new line numbers, the second agent's review with a box to send it
+  back, how it was tested (the project's check, and whether it ran on the commit that was read), the task's last
+  record entries, and a bar whose Finish names the commit that was read.
 - A task on the page is a conversation: what you sent under your name, what the agent said with its steps as rows,
   Workroom's setup steps in a box, and the agent's requests as cards with a reason box for a deny. Summary, Normal and
   Verbose say how much shows. A panel beside it shows the task's facts, where it stands, the files changed so far,
