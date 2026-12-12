@@ -326,7 +326,7 @@ function needCard(t) {
     return h("div", { class: `need ${approve ? "ready" : "changes"}`, "data-task": t.id },
       head(approve ? "ready to finish" : "changes asked", approve ? "ok" : "bad"), h("h3", {}, t.title),
       h("div", { class: "what" }, approve ? `The reviewer approves commit ${short(t.head_sha).slice(0, 7)}.` : "The reviewer asks for changes."),
-      h("div", { class: "row" }, approve ? open("Review & finish", "review") : open("Read the review", "review"), approve ? open("Send back", "review") : null));
+      h("div", { class: "row" }, approve ? open("Review & finish", "changes") : open("Read the review", "changes"), approve ? open("Send back", "changes") : null));
   }
   return h("div", { class: "need", "data-task": t.id }, head(t.review && !t.review_current ? "changed since review" : "your turn"), h("h3", {}, t.title),
     h("div", { class: "what" }, activityWords(t.activity) || "The agent's turn ended."),
@@ -462,6 +462,7 @@ async function refreshTask() {
   for (const e of v.events) appendEvent(e);
   renderMeta();
   if (S.tab !== "session") renderTab();
+  else renderFinishBar();
 }
 
 // The last finished review, with `current`: whether the task's branch is still at the commit the reviewer saw.
@@ -716,30 +717,14 @@ function questionCard(p) {
 function showTab(tab) {
   S.tab = tab;
   for (const b of $("#tabs").children) b.classList.toggle("on", b.dataset.tab === tab);
-  for (const name of ["session", "changes", "review", "record"]) $(`#pane-${name}`).hidden = name !== tab;
+  for (const name of ["session", "changes", "record"]) $(`#pane-${name}`).hidden = name !== tab;
+  $("#task").classList.toggle("reviewing", tab === "changes");
   if (tab === "session") { const box = $("#stream"); box.scrollTop = box.scrollHeight; } else renderTab();
 }
 async function renderTab() {
   const id = S.open;
   if (S.tab === "changes") {
-    const d = await api("GET", `/api/tasks/${id}/diff`).catch((e) => ({ error: e.message }));
-    if (S.open !== id || S.tab !== "changes") return;
-    if (d.error) { $("#diff-head").textContent = d.error; return; }
-    $("#diff-head").textContent = d.head ? `Branch ${d.branch}, ${short(d.base)} to ${short(d.head)}: ${d.files.length} file${d.files.length === 1 ? "" : "s"} changed${d.cut ? " (the patch below is cut for length)" : ""}` : "The task has no worktree yet.";
-    S.looked = d.head || null;
-    $("#diff-stat").textContent = d.stat ?? "";
-    const cls = (line) => (line.startsWith("diff --git") ? "file" : line.startsWith("@@") ? "hunk" : line.startsWith("+") && !line.startsWith("+++") ? "add" : line.startsWith("-") && !line.startsWith("---") ? "del" : "");
-    $("#diff").replaceChildren(...(d.patch ? d.patch.split("\n").map((line) => h("div", { class: cls(line) }, line)) : [h("div", { class: "dim" }, "No change on the task's branch yet.")]));
-  } else if (S.tab === "review") {
-    const r = lastReview();
-    const running = S.view.task.state === "reviewing";
-    const body = $("#review-body");
-    if (!r) body.replaceChildren(h("div", { class: "banner info" }, running ? "A second agent is reviewing the change now. Its output is in the Session tab." : "No review yet. A review is a second agent in its own sandbox: it gets the change and may only read."));
-    else body.replaceChildren(...[
-      // Only what is a box goes in: replaceChildren writes a bare null out as the word "null".
-      r.current ? null : h("div", { class: "banner bad", id: "review-stale" }, `This review is of an earlier state of the change (commit ${short(r.head) || "unknown"}). The change has moved on since, so the review does not cover it: review again before you finish.`),
-      h("div", { class: `banner ${r.verdict === "approve" ? "ok" : "bad"}`, id: "review-verdict" }, r.verdict === "approve" ? "The reviewer approves." : r.verdict === "request_changes" ? "The reviewer asks for changes." : "The review ended without a verdict."),
-      h("div", { class: "review-text" }, r.summary || "(the reviewer wrote nothing)")].filter(Boolean));
+    await renderReview(id);
   } else if (S.tab === "record") {
     const all = $("#record-all").checked;
     const [rec, ver] = await Promise.all([api("GET", all ? "/api/record?limit=1000" : `/api/record?task=${id}&limit=400`), api("GET", "/api/record/verify")]).catch((e) => [{ entries: [], total: 0 }, { ok: false, problems: [{ problem: e.message }] }]);
@@ -747,6 +732,91 @@ async function renderTab() {
     $("#record-verify").replaceChildren(verifyBanner(ver, "verify-banner"));
     $("#record-body").replaceChildren(recordTable(rec.entries));
   }
+}
+
+// ------------------------------------------------------------------ review and finish
+
+// The change as the person reads it before finishing: the files on the left, one file's diff (or all of them) in the
+// middle, the second agent's review on the right, and a bar whose Finish takes the commit read here.
+S.file = null;
+async function renderReview(id) {
+  const [d, rec] = await Promise.all([api("GET", `/api/tasks/${id}/diff`).catch((e) => ({ error: e.message })), api("GET", `/api/record?task=${id}&limit=6`).catch(() => null)]);
+  if (S.open !== id || S.tab !== "changes") return;
+  if (d.error) { $("#diff-head").textContent = d.error; return; }
+  const { task, project } = S.view;
+  // What the person reads is what Finish takes: a finish of any other commit is refused.
+  S.looked = d.head || null;
+  const files = parsePatch(d.patch);
+  S.files = { id, head: task.head_sha ?? "", list: files, cut: d.cut, count: d.files.length };
+  const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
+  $("#diff-head").textContent = d.head ? `${d.branch} @ ${short(d.head).slice(0, 7)} → ${project.base_branch} @ ${short(d.base).slice(0, 7)} · ${d.files.length} file${d.files.length === 1 ? "" : "s"} +${add} −${del}` : "The task has no worktree yet.";
+  $("#rv-count").textContent = `Edited ${d.files.length} file${d.files.length === 1 ? "" : "s"}`;
+  $("#rv-lines").replaceChildren(h("span", { class: "add" }, `+${add}`), " ", h("span", { class: "del" }, `−${del}`));
+  $("#rv-short").replaceChildren(...files.slice(0, 2).map((f) => h("div", {}, `${f.path} +${f.add}${f.del ? ` −${f.del}` : ""}`)), files.length > 2 ? h("div", { class: "dim" }, `+${files.length - 2} more`) : "");
+  const author = S.view.sessions.filter((x) => x.role !== "reviewer").map((x) => x.id);
+  const said = [...S.view.events].reverse().find((e) => e.kind === "say" && author.includes(e.session_id));
+  const spent = (S.view.turns ?? []).reduce((n, t) => n + Math.max(0, (t.ended_ts || t.started_ts) - t.started_ts), 0);
+  const r = lastReview();
+  $("#rv-by").textContent = `Worked for ${spent < 60 ? `${Math.round(spent)}s` : `${Math.round(spent / 60)}m`} · written by the agent${r ? ", checked by the reviewer" : ", not reviewed yet"}`;
+  $("#rv-said").textContent = said?.data?.text ?? "(the agent said nothing)";
+  $("#rv-n").textContent = String(d.files.length);
+  $("#rv-cut").textContent = d.cut ? "the patch is cut for length" : "";
+  if (S.file && !files.some((f) => f.path === S.file)) S.file = null;
+  const pick = (path) => { S.file = path; renderReviewFiles(files); renderDiff(files, d.patch); };
+  S.pickFile = pick;
+  renderReviewFiles(files);
+  renderDiff(files, d.patch);
+  // The review, beside the change.
+  const running = task.state === "reviewing";
+  $("#rv-verdict").className = `pill ${r ? (r.verdict === "approve" && r.current ? "ok" : "bad") : ""}`;
+  $("#rv-verdict").textContent = r ? (r.verdict === "approve" ? "approve" : r.verdict === "request_changes" ? "changes asked" : "no verdict") : running ? "reviewing" : "not yet";
+  if (!r) $("#review-body").replaceChildren(h("div", { class: "dim small" }, running ? "A second agent is reviewing the change now. Its output is in the conversation." : "No review yet. A review is a second agent in its own sandbox: it gets the change and may only read."),
+    running ? "" : h("button", { class: "spaced", type: "button", onclick: () => $("#act-review").click() }, "Ask for review"));
+  else $("#review-body").replaceChildren(...[
+    // Only what is a box goes in: replaceChildren writes a bare null out as the word "null".
+    r.current ? null : h("div", { class: "banner bad", id: "review-stale" }, `This review is of an earlier state of the change (commit ${short(r.head).slice(0, 7) || "unknown"}). The change has moved on since, so the review does not cover it: review again before you finish.`),
+    h("div", { class: "dim small", id: "review-verdict" }, r.verdict === "approve" ? "The reviewer approves." : r.verdict === "request_changes" ? "The reviewer asks for changes." : "The review ended without a verdict."),
+    h("div", { class: "review-text" }, r.summary || "(the reviewer wrote nothing)")].filter(Boolean));
+  $("#act-sendback").textContent = `Send back to T${task.id}`;
+  $("#rv-record-title").textContent = `Record for T${task.id}`;
+  $("#rv-record").replaceChildren(...(rec?.entries ?? []).map((e) => h("div", {}, `#${e.seq} ${e.action}`)),
+    h("div", { class: `spaced ${S.verified?.ok ? "add" : "del"}` }, S.verified ? (S.verified.ok ? "chain checks out" : "the record does NOT check out") : ""));
+  renderFinishBar();
+}
+function renderReviewFiles(files) {
+  const all = h("button", { class: `rf ${S.file ? "" : "on"}`, type: "button", onclick: () => S.pickFile(null) }, h("span", { class: "p" }, "All files"));
+  $("#rv-files").replaceChildren(all, ...files.map((f) => h("button", { class: `rf ${S.file === f.path ? "on" : ""}`, type: "button", title: f.path, "data-file": f.path, onclick: () => S.pickFile(f.path) },
+    h("span", { class: "p" }, f.path), h("span", { class: "add" }, `+${f.add}`), h("span", { class: "del" }, `−${f.del}`))));
+}
+// One file's diff with its line numbers, old and new; or every file, one after another.
+function renderDiff(files, patch) {
+  if (!patch) { $("#rv-file").textContent = ""; return $("#diff").replaceChildren(h("div", { class: "dim nolines" }, "No change on the task's branch yet.")); }
+  const shown = S.file ? files.filter((f) => f.path === S.file) : files;
+  $("#rv-file").textContent = S.file ?? `${files.length} file${files.length === 1 ? "" : "s"}`;
+  const rows = [];
+  for (const f of shown) {
+    if (!S.file) rows.push(h("div", { class: "file" }, h("span", { class: "ln" }), h("span", { class: "ln" }), h("span", { class: "code" }, f.path)));
+    let o = 0, n = 0;
+    for (const line of f.lines) {
+      const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
+      if (hunk) { o = Number(hunk[1]); n = Number(hunk[2]); rows.push(h("div", { class: "hunk" }, h("span", { class: "ln" }), h("span", { class: "ln" }), h("span", { class: "code" }, line))); continue; }
+      if (/^(index |--- |\+\+\+ |new file|deleted file|similarity|rename |old mode|new mode|Binary)/.test(line)) continue;
+      if (line.startsWith("+")) rows.push(h("div", { class: "add" }, h("span", { class: "ln" }), h("span", { class: "ln" }, n++), h("span", { class: "code" }, line)));
+      else if (line.startsWith("-")) rows.push(h("div", { class: "del" }, h("span", { class: "ln" }, o++), h("span", { class: "ln" }), h("span", { class: "code" }, line)));
+      else if (line.startsWith("\\")) rows.push(h("div", { class: "dim" }, h("span", { class: "ln" }), h("span", { class: "ln" }), h("span", { class: "code" }, line)));
+      else if (line !== "" || o) rows.push(h("div", {}, h("span", { class: "ln" }, o++), h("span", { class: "ln" }, n++), h("span", { class: "code" }, line)));
+    }
+  }
+  $("#diff").replaceChildren(...rows);
+}
+// The bar's buttons are the task's own buttons, shown and named the same way.
+function renderFinishBar() {
+  for (const [bar, own] of [["#fin-merge", "#act-merge"], ["#fin-anyway", "#act-anyway"], ["#fin-update", "#act-update"]]) {
+    $(bar).hidden = $(own).hidden; $(bar).textContent = $(own).textContent;
+  }
+  const head = short(S.looked ?? "").slice(0, 7);
+  if (head && !$("#fin-merge").hidden) $("#fin-merge").textContent = `Finish ${head}`;
+  $("#fin-sendback").hidden = $("#act-sendback").disabled;
 }
 
 // A record entry's detail, one `name: value` per line, long values cut (the whole entry is in the record file).
@@ -783,7 +853,7 @@ function connect() {
 }
 async function checkRecord() {
   const pill = $("#record-pill");
-  try { const v = await api("GET", "/api/record/verify"); pill.replaceChildren(icon("link"), v.ok ? `record ${v.entries} · checks out` : "record: DOES NOT CHECK OUT"); pill.className = `chip mono ${v.ok ? "ok" : "bad"}`; }
+  try { const v = await api("GET", "/api/record/verify"); S.verified = v; pill.replaceChildren(icon("link"), v.ok ? `record ${v.entries} · checks out` : "record: DOES NOT CHECK OUT"); pill.className = `chip mono ${v.ok ? "ok" : "bad"}`; }
   catch (e) { pill.textContent = "record: cannot be read"; pill.className = "chip mono bad"; }
 }
 
@@ -842,6 +912,10 @@ $("#act-discard").addEventListener("click", async () => {
 });
 $("#record-all").addEventListener("change", () => { if (S.tab === "record") renderTab(); });
 $("#toast").addEventListener("click", () => ($("#toast").hidden = true));
+$("#fin-merge").addEventListener("click", () => $("#act-merge").click());
+$("#fin-anyway").addEventListener("click", () => $("#act-anyway").click());
+$("#fin-update").addEventListener("click", () => $("#act-update").click());
+$("#fin-sendback").addEventListener("click", () => { $("#sendback-note").focus(); $("#sendback-note").scrollIntoView({ block: "center" }); });
 $("#act-sendback").addEventListener("click", async () => { const r = await taskAct("sendback", { text: $("#sendback-note").value }, "Sent back to the author."); if (r) { $("#sendback-note").value = ""; showTab("session"); } });
 const SLASH = { stop: "#act-stop", review: "#act-review", finish: "#act-merge", update: "#act-update", start: "#act-start" };
 async function sendFollowup() {
