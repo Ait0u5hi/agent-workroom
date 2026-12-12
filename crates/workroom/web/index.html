@@ -51,7 +51,7 @@
           <div class="tile"><b>You decide</b><span class="dim">Permission asks, questions and finishing come to you. Your rules say what passes without asking.</span></div>
           <div class="tile"><b>Every step is recorded</b><span class="dim">A hash-chained record you can check at any time.</span></div>
         </div>
-        <button id="empty-add" class="primary" type="button">Add your first project</button>
+        <div class="row"><button id="empty-add" class="primary" type="button">Add your first project</button><button id="empty-setup" type="button">Go through setup</button></div>
       </div>
       <div id="cockpit-overview">
         <div id="needs-section">
@@ -259,6 +259,7 @@
 <div id="settings" class="overlay" hidden>
   <div class="panel settings" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <div class="row"><h2 id="settings-title">Settings</h2><button id="settings-close" class="quiet" type="button">Close</button></div>
+    <p class="small"><button id="setup-open" class="link" type="button">Run the setup steps again</button></p>
     <p id="settings-file" class="dim small"></p>
     <div id="settings-restart" class="banner info" hidden>Saved settings are used from the next start. To use them now, stop Workroom where it runs (Ctrl+C) and run <code>workroom start</code> again.</div>
     <div id="settings-body"></div>
@@ -276,6 +277,72 @@
       <button id="pc-add" class="primary" type="button">Add project</button>
       <button id="pc-again" type="button">Check again</button>
     </div>
+  </div>
+</div>
+<div id="setup" class="setup-screen" hidden>
+  <div class="su-top"><div class="brand"><span class="logo" data-icon="logo"></span>Workroom <span class="dim">· setup</span></div><span id="su-stepno" class="dim small"></span></div>
+  <div class="su-progress"><div id="su-bar"></div></div>
+  <div class="su-body">
+    <ol id="su-steps" class="su-steps"></ol>
+    <div class="su-main">
+      <section data-step="welcome">
+        <h1>Your agents work, you decide</h1>
+        <p class="dim">Setup takes a few minutes. Everything stays on this machine.</p>
+        <div class="tiles">
+          <div class="tile"><b>Agents work behind a wall</b><span class="dim">Each task runs in a sandbox on a copy of your project. Its only network is a proxy you control.</span></div>
+          <div class="tile"><b>You decide</b><span class="dim">Requests, questions and finishing come to you. Your rules say what passes without asking.</span></div>
+          <div class="tile"><b>Every step is recorded</b><span class="dim">A hash-chained record you can check at any time.</span></div>
+        </div>
+        <div class="box su-terminal"><div><b>Prefer the terminal?</b><div class="dim small">The same steps, the same settings file.</div></div><code>$ workroom setup</code></div>
+      </section>
+      <section data-step="checks">
+        <h1>Check this machine</h1>
+        <p class="dim">Checked just now, and again each time Workroom starts. Nothing is changed.</p>
+        <div id="su-checks" class="box su-checks"></div>
+      </section>
+      <section data-step="consent">
+        <h1>Before you start</h1>
+        <p id="su-consent-intro" class="dim"></p>
+        <div id="su-consent" class="box"></div>
+        <label class="su-agree"><input id="su-agree" type="checkbox"> I understand what agents can reach and do on this machine.</label>
+      </section>
+      <section data-step="network">
+        <h1>Network allow-list</h1>
+        <p class="dim">The only places an agent may reach, through a proxy run for each session. Anything else is refused.</p>
+        <div id="su-network" class="box"></div>
+      </section>
+      <section data-step="project">
+        <h1>Your first project</h1>
+        <p class="dim">A project is a git repository on this machine. Workroom checks the folder first and changes nothing in it.</p>
+        <div class="row"><input id="su-path" type="text" class="grow" placeholder="/absolute/path/to/a/git/repository" autocomplete="off" spellcheck="false"><button id="su-check" type="button">Check this folder</button></div>
+        <div id="su-project" class="spaced"></div>
+      </section>
+      <section data-step="task">
+        <h1>Start your first task</h1>
+        <p class="dim">A task is a prompt plus a project. You watch it, answer what it asks, then read the change.</p>
+        <div class="box stack">
+          <label class="field">What should the agent do?<textarea id="su-prompt" placeholder="Describe the work"></textarea></label>
+          <div class="row chips">
+            <label class="chip-select"><span data-icon="branch"></span><select id="su-task-project" aria-label="Project"></select></label>
+            <label class="chip-select">model <select id="su-model" aria-label="Model"><option value="">agent's default</option><option value="haiku">haiku</option><option value="sonnet">sonnet</option><option value="opus">opus</option></select></label>
+            <label class="chip-select"><span data-icon="shield"></span>file edits <select id="su-mode" aria-label="File edits"></select></label>
+          </div>
+        </div>
+        <h4 class="sec spaced">Or start from an idea</h4>
+        <div id="su-ideas" class="su-ideas"></div>
+      </section>
+      <div class="row su-nav">
+        <button id="su-back" type="button">Back</button>
+        <button id="su-next" class="primary" type="button">Start setup</button>
+        <span class="grow"></span>
+        <button id="setup-skip" class="link" type="button">Skip setup and use the page</button>
+      </div>
+    </div>
+    <aside class="box su-file">
+      <div class="row"><b id="su-file-name" class="mono small"></b><span class="grow"></span><span class="dim small">live</span></div>
+      <pre id="su-file" class="mono small"></pre>
+      <p class="dim small">Settings saved here go to this file, the same one <code>workroom setup</code> and <code>workroom config</code> write.</p>
+    </aside>
   </div>
 </div>
 <div id="toast" hidden></div>

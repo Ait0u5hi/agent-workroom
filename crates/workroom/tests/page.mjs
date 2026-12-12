@@ -32,6 +32,10 @@ try {
 
   await b.goto(url);
   // Before you start: shown first, built from the settings, and kept until it is accepted.
+  // A first run opens the setup steps; skipping them leaves "Before you start" to be read.
+  await b.wait("#setup:not([hidden]) [data-step=welcome]:not([hidden])", 10000);
+  ok(/Your agents work, you decide/.test(await b.text("#setup")) && /Step 1 of 6/.test(await b.text("#su-stepno")), "a first run opens the setup steps", await b.text("#setup"));
+  await b.click("#setup-skip");
   await b.wait("#consent:not([hidden])", 10000);
   ok(/no network at all/.test(await b.text("#consent-body")) && /not a virtual machine/.test(await b.text("#consent-body")), "\"Before you start\" is shown first and says what is true here", await b.text("#consent-body"));
   await shot("before-you-start.png");
@@ -130,6 +134,20 @@ try {
   await shot("record.png");
   await b.evaluate("location.reload()"); await sleep(500); await b.until("document.readyState === 'complete' && document.querySelector('#t-key').textContent === 'T2' && !document.querySelector('#task').hidden", "the task to open again");
   ok(true, "a reload opens the same task again");
+
+  // The setup steps again, from Settings, on a machine that is set up: each step says what is true now.
+  await b.click("#settings-open"); await b.click("#setup-open"); await b.wait("#setup:not([hidden])", 5000);
+  await b.click("#su-next"); await b.wait(".su-check[data-check=bubblewrap]", 30000);
+  ok(/agent program/.test(await b.text("#su-checks")) && !/\bport\b/.test(await b.text("#su-checks")), "setup shows the machine's checks", await b.text("#su-checks"));
+  await shot("setup-checks.png");
+  await b.click("#su-next"); await b.until("/You have accepted this/.test(document.querySelector('#su-consent').textContent)", "the consent step");
+  await b.click("#su-next"); await b.wait("#su-egress", 5000);
+  ok(/agent\.egress/.test(await b.text("#su-file")), "the network step marks its setting in the file beside it", await b.text("#su-file"));
+  await b.click("#su-next"); await b.type("#su-path", repo); await b.click("#su-check"); await b.wait("#su-add", 10000);
+  ok(/Already a project/.test(await b.text("#su-add")) && await b.evaluate("document.querySelector('#su-add').disabled"), "the project step checks a folder and knows it is already a project");
+  await b.click("#su-next"); await b.click(".su-idea"); await b.until("document.querySelector('#su-next').textContent === 'Start the task'", "an idea to fill the prompt");
+  await b.click("#su-next"); await b.until("document.querySelector('#t-key').textContent === 'T3' && /^Explain/.test(document.querySelector('#t-title').textContent)", "the first task to open");
+  ok(await b.evaluate("document.querySelector('#setup').hidden"), "the last step makes the task and opens it");
   ok(b.errors.length === 0, "no script error, and nothing the page's content rules refused", b.errors.join("; "));
 } catch (e) {
   ok(false, "the walk through the page ran to its end", e.message);

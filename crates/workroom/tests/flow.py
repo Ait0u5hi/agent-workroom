@@ -855,6 +855,10 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         (tools / "bin").mkdir(parents=True)
         home21 = base / "h21"
         w = Workroom(home21, {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(w)
+        d = w.ok("GET", "/api/doctor")
+        names = [c["name"] for c in d["checks"]]
+        check("bubblewrap" in names and "agent program" in names and "port" not in names and all(c["level"] in ("ok", "warn", "fail") for c in d["checks"]),
+              "the page's setup gets the machine's checks, without the port this program listens on", json.dumps(d)[:400])
         v = w.ok("GET", "/api/settings")
         rows = {r["key"]: r for r in v["settings"]}
         check(v["file"] == str(cfg) and len(rows) == 11 and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])

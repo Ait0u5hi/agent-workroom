@@ -31,6 +31,20 @@ fn unusable(why: String) -> super::Refusal {
 impl Engine {
     /// Every setting: its value now and what decided it, what the file says, whether the page may change it, and
     /// whether a restart would change what this program runs with.
+    /// The machine's checks, as `workroom doctor --json` gives them, for the page's setup. The port is left out: this
+    /// program is the one listening on it. Reads only; changes nothing.
+    pub fn doctor_view(&self) -> R<Value> {
+        let s = Settings::load().map_err(unusable)?;
+        let mut checks =
+            crate::doctor::machine(&self.cfg.fence_bin, &crate::doctor::Places::system());
+        checks.extend(
+            crate::doctor::configured(&s, Some(&self.home), None)
+                .into_iter()
+                .filter(|c| c.name != "port"),
+        );
+        Ok(crate::doctor::as_json(&checks))
+    }
+
     pub fn settings_view(&self) -> R<Value> {
         let s = Settings::load().map_err(unusable)?;
         let now = s.resolve(&self.cfg.flags);

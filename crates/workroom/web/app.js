@@ -87,10 +87,10 @@ const money = (x) => (x ? `$${Number(x).toFixed(4)}` : "");
 
 // What Workroom does, in plain words, read once before any agent starts. The server builds the text from the settings it
 // runs with and refuses to start an agent until this text, as it reads now, is accepted.
-async function loadConsent() {
+async function loadConsent(show = true) {
   S.consent = await api("GET", "/api/consent");
   $("#consent-banner").hidden = S.consent.accepted;
-  if (!S.consent.accepted) showConsent();
+  if (!S.consent.accepted) { if (show && $("#setup").hidden) showConsent(); }
   else $("#consent").hidden = true;
 }
 function showConsent() {
@@ -192,13 +192,14 @@ function taskLink(t) {
   return h("button", { class: `tnav ${t.id === S.open ? "open" : ""}`, type: "button", "data-task": t.id, onclick: () => go(`task-${t.id}`) },
     h("span", { class: `dot ${STAGE_DOT[stageOf(t)]}` }), h("span", { class: "t" }, t.title), h("span", { class: "k" }, `T${t.id}`));
 }
+const editsOptions = (rule) => (rule === "allow" ? [["accept-edits", "allowed by your rules"]] : rule === "deny" ? [["ask", "refused by your rules"]] : [["ask", "ask me each time"], ["accept-edits", "allow in the sandbox"]])
+  .map(([value, text]) => h("option", { value }, text));
 // The task form's choice on file edits, as the person's rules leave it: theirs to make only when the rule is "ask".
 function editsChoice(rule) {
   const sel = $("#task-mode");
   if (sel.dataset.rule === rule) return;
   sel.dataset.rule = rule;
-  const opts = rule === "allow" ? [["accept-edits", "allowed by your rules"]] : rule === "deny" ? [["ask", "refused by your rules"]] : [["ask", "ask me each time"], ["accept-edits", "allow in the sandbox"]];
-  sel.replaceChildren(...opts.map(([value, text]) => h("option", { value }, text)));
+  sel.replaceChildren(...editsOptions(rule));
   sel.disabled = rule !== "ask";
 }
 let stateTimer;
@@ -216,17 +217,20 @@ async function checkProject() {
   $("#project-check").hidden = false;
   $("#pc-add").disabled ? $("#pc-back").focus() : $("#pc-add").focus();
 }
-function renderProjectCheck() {
-  const v = S.checked;
-  $("#pc-title").textContent = v.already ? `${v.name} is already a project` : `Add ${v.name} as a project?`;
-  $("#pc-path").textContent = v.path;
-  $("#pc-body").replaceChildren(h("table", { class: "pc-checks" }, h("tbody", {}, ...v.checks.map((c) => {
+function checksTable(v) {
+  return h("table", { class: "pc-checks" }, h("tbody", {}, ...v.checks.map((c) => {
     const [word, cls] = LEVEL_WORDS[c.level] ?? [c.level, ""];
     return h("tr", { "data-check": c.name },
       h("th", { scope: "row" }, c.name),
       h("td", {}, c.said, c.fix.length ? h("pre", { class: "pc-fix" }, c.fix.join("\n")) : null),
       h("td", { class: "pc-level" }, h("span", { class: `pill ${cls}` }, word)));
-  }))));
+  })));
+}
+function renderProjectCheck() {
+  const v = S.checked;
+  $("#pc-title").textContent = v.already ? `${v.name} is already a project` : `Add ${v.name} as a project?`;
+  $("#pc-path").textContent = v.path;
+  $("#pc-body").replaceChildren(checksTable(v));
   $("#pc-add").disabled = !v.ok || v.already;
 }
 async function addProject() {
@@ -244,6 +248,141 @@ async function createTask() {
   await loadState().catch(() => {});
   go(`task-${t.id}`);
 }
+
+// ------------------------------------------------------------------ setup
+
+// The first run on the page, in steps: what Workroom is, the machine's checks, "Before you start", the network an
+// agent may reach, a first project and a first task. Each step uses what the rest of the page uses (the same
+// endpoints, the same settings file, the same record), so skipping it loses nothing. The page password is not a step
+// yet: the page has no password of its own.
+const STEPS = [["welcome", "Welcome"], ["checks", "Check this machine"], ["consent", "Before you start"], ["network", "Network allow-list"], ["project", "First project"], ["task", "First task"]];
+const IDEAS = [
+  ["Explain this project", "Read-only: a good first run, with no edits to approve.", "Explain how this project is laid out and how its main parts fit together, with file paths. Do not change any file."],
+  ["Find one thing that fails", "Runs the project's own checks, then proposes a fix and asks first.", "Find the command this project uses to check itself, run it, and if something fails, propose the smallest fix."],
+  ["Improve the README", "A small change, and an easy first review.", "Read the README and add one short section a new reader is missing. Keep the change small."],
+];
+const setupDone = () => { try { return localStorage.getItem("workroom.setup") === "done"; } catch { return false; } };
+function openSetup(at = 0) { $("#settings").hidden = true; $("#consent").hidden = true; $("#setup").hidden = false; suGo(at); }
+function closeSetup() {
+  $("#setup").hidden = true;
+  try { localStorage.setItem("workroom.setup", "done"); } catch { /* private mode */ }
+}
+async function suGo(i) {
+  S.su = i;
+  const [key] = STEPS[i];
+  $("#su-steps").replaceChildren(...STEPS.map(([k, words], n) => h("li", { class: n < i ? "done" : n === i ? "on" : "", "data-step": k }, h("span", { class: "n" }, n < i ? "✓" : String(n + 1)), words)));
+  for (const sec of $$("#setup section[data-step]")) sec.hidden = sec.dataset.step !== key;
+  $("#su-stepno").textContent = `Step ${i + 1} of ${STEPS.length}`;
+  $("#su-bar").style.width = `${Math.round(((i + 1) / STEPS.length) * 100)}%`;
+  $("#su-back").hidden = i === 0;
+  $("#su-next").textContent = i === 0 ? "Start setup" : "Continue";
+  await (SU[key] ?? (() => {}))();
+  await suFile(key);
+}
+// The settings file as it reads now, beside every step. The setting a step changes is marked.
+async function suFile(key) {
+  try { S.settings = await api("GET", "/api/settings"); } catch { return; }
+  const v = S.settings;
+  $("#su-file-name").textContent = v.file ?? "no settings file";
+  const mark = { network: "agent.egress", task: "" }[key];
+  const rows = v.settings.filter((r) => r.file_value !== null);
+  $("#su-file").replaceChildren(...(rows.length ? rows.map((r) => h("div", { class: r.key === mark ? "mark" : "" }, `${r.key} = ${JSON.stringify(r.file_value)}`)) : [h("div", { class: "dim" }, "# nothing set yet: every setting has its default")]),
+    ...(mark && !rows.some((r) => r.key === mark) ? [h("div", { class: "mark dim" }, `# ${mark}: not in the file, the default`)] : []));
+}
+const SU = {
+  async checks() {
+    $("#su-checks").replaceChildren(h("div", { class: "dim" }, "Checking…"));
+    const d = await api("GET", "/api/doctor").catch((e) => ({ error: e.message }));
+    if (d.error) return $("#su-checks").replaceChildren(h("div", { class: "banner bad" }, d.error));
+    const mark = { ok: ["✓", "ok"], warn: ["!", "warn"], fail: ["✕", "bad"] };
+    $("#su-checks").replaceChildren(...d.checks.map((c) => {
+      const [sign, cls] = mark[c.level] ?? ["?", ""];
+      const fix = c.fix.length ? h("pre", { class: "pc-fix", hidden: true }, c.fix.join("\n")) : null;
+      return h("div", { class: "su-check", "data-check": c.name }, h("span", { class: `sign ${cls}` }, sign),
+        h("div", { class: "grow" }, h("div", {}, h("b", {}, c.name)), h("div", { class: "dim small" }, c.said), fix),
+        fix ? h("button", { type: "button", onclick: () => (fix.hidden = !fix.hidden) }, "How to fix") : null);
+    }), h("div", { class: "row spaced" }, h("span", { class: `pill ${d.ok ? "ok" : "bad"}` }, d.ok ? "nothing blocks agents" : "something blocks agents: see the fixes"),
+      h("button", { type: "button", onclick: () => SU.checks() }, "Check again")));
+  },
+  async consent() {
+    await loadConsent(false).catch((e) => toast(e.message, true));
+    const c = S.consent;
+    if (!c) return;
+    $("#su-consent-intro").textContent = c.intro;
+    $("#su-consent").replaceChildren(...(c.accepted ? [h("div", { class: "banner ok" }, "You have accepted this. It is in the record.")] : []),
+      ...c.sections.map((p) => h("div", { class: "consent-part" }, h("h4", {}, p.title), h("p", {}, p.text))));
+    $("#su-agree").closest("label").hidden = c.accepted;
+    $("#su-next").textContent = c.accepted ? "Continue" : "I agree, continue";
+  },
+  async network() {
+    const v = S.settings ?? await api("GET", "/api/settings");
+    const r = v.settings.find((x) => x.key === "agent.egress");
+    if (!r) return $("#su-network").replaceChildren(h("div", { class: "dim" }, "This setting is not on this version."));
+    const input = h("input", { type: "text", id: "su-egress", class: "grow", value: r.file_value ?? "", placeholder: r.file_value === null ? "not in the file: the default" : "(empty: no network)", autocomplete: "off", spellcheck: "false" });
+    const save = h("button", { class: "primary", type: "button", onclick: async () => {
+      try { S.settings = await api("POST", "/api/settings", { key: "agent.egress", value: input.value }); toast(S.settings.said ?? "Saved."); SU.network(); suFile("network"); }
+      catch (e) { toast(e.message, true); }
+    } }, "Save");
+    const now = S.state?.agent?.network ?? [];
+    $("#su-network").replaceChildren(
+      h("div", {}, "Agents reach now: ", h("span", { class: "mono" }, now.length ? now.join(", ") : "nothing")),
+      h("div", { class: "dim small spaced" }, r.what), h("div", { class: "row spaced" }, input, save),
+      r.restart ? h("div", { class: "banner info spaced" }, "Saved. It is used from the next start, and \"Before you start\" asks again if it widens what an agent reaches.") : null);
+  },
+  async project() {
+    const have = S.state?.projects ?? [];
+    $("#su-project").replaceChildren(have.length ? h("div", { class: "banner ok" }, `Already added: ${have.map((p) => p.name).join(", ")}. You can add another or continue.`) : "");
+  },
+  async task() {
+    const st = S.state;
+    $("#su-task-project").replaceChildren(...(st?.projects ?? []).map((p) => h("option", { value: p.id }, p.name)));
+    $("#su-mode").replaceChildren(...editsOptions(st?.agent?.rules?.edits ?? "ask"));
+    $("#su-mode").disabled = (st?.agent?.rules?.edits ?? "ask") !== "ask";
+    $("#su-ideas").replaceChildren(...IDEAS.map(([title, what, prompt]) => h("button", { class: "box su-idea", type: "button", onclick: () => { $("#su-prompt").value = prompt; suTaskLabel(); } }, h("b", {}, title), h("span", { class: "dim small" }, what))));
+    suTaskLabel();
+  },
+};
+function suTaskLabel() {
+  const has = S.state?.projects?.length;
+  $("#su-next").textContent = !has ? "Open the cockpit" : $("#su-prompt").value.trim() ? "Start the task" : "Open the cockpit";
+}
+async function suCheckProject() {
+  const path = $("#su-path").value.trim();
+  if (!path) return toast("Give the folder of a git repository.", true);
+  let v;
+  try { v = await api("POST", "/api/projects/check", { path }); } catch (e) { return toast(e.message, true); }
+  const add = h("button", { class: "primary", id: "su-add", type: "button", disabled: !v.ok || v.already, onclick: async () => {
+    const p = await act(() => api("POST", "/api/projects", { path: v.path }), "Project added.");
+    if (p) { await loadState().catch(() => {}); $("#su-path").value = ""; SU.project(); }
+  } }, v.already ? "Already a project" : "Add project");
+  $("#su-project").replaceChildren(h("div", { class: "pc-path mono" }, v.path), checksTable(v), h("div", { class: "row spaced" }, add));
+}
+async function suNext() {
+  const [key] = STEPS[S.su];
+  if (key === "consent" && S.consent && !S.consent.accepted) {
+    if (!$("#su-agree").checked) return toast("Tick the box to say you have read it, or skip setup for now.", true);
+    const r = await act(() => api("POST", "/api/consent", { hash: S.consent.hash }), "Accepted. It is in the record.");
+    if (!r) return SU.consent();
+    S.consent = r; $("#consent-banner").hidden = true; checkRecord();
+  }
+  if (key === "task") {
+    const prompt = $("#su-prompt").value.trim();
+    closeSetup();
+    if (!prompt || !S.state?.projects?.length) return go("cockpit");
+    const t = await act(() => api("POST", "/api/tasks", { project_id: Number($("#su-task-project").value), title: prompt.split("\n")[0].slice(0, 80), prompt, model: $("#su-model").value, mode: $("#su-mode").value }), "Task created. Start it from the panel on the right.");
+    if (t) { await loadState().catch(() => {}); go(`task-${t.id}`); }
+    return;
+  }
+  suGo(S.su + 1);
+}
+$("#su-next").addEventListener("click", suNext);
+$("#su-back").addEventListener("click", () => suGo(Math.max(0, S.su - 1)));
+$("#su-check").addEventListener("click", suCheckProject);
+$("#su-path").addEventListener("keydown", (e) => { if (e.key === "Enter") suCheckProject(); });
+$("#su-prompt").addEventListener("input", suTaskLabel);
+$("#setup-skip").addEventListener("click", () => { closeSetup(); if (S.consent && !S.consent.accepted) showConsent(); });
+$("#setup-open").addEventListener("click", () => openSetup());
+$("#empty-setup").addEventListener("click", () => openSetup());
 
 // ------------------------------------------------------------------ views and the Cockpit
 
@@ -895,7 +1034,7 @@ $("#jump").addEventListener("change", () => {
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "k" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $("#jump").focus(); }
-  if (e.key === "Escape") for (const o of $$(".overlay:not([hidden])")) if (o.id !== "consent") o.hidden = true;
+  if (e.key === "Escape") for (const o of $$(".overlay:not([hidden])")) if (o.id !== "consent" && o.id !== "setup") o.hidden = true;
 });
 window.addEventListener("hashchange", route);
 $("#task-create").addEventListener("click", createTask);
@@ -953,12 +1092,15 @@ $("#consent-open").addEventListener("click", () => loadConsent().then(showConsen
 $("#record-pill").addEventListener("click", () => { checkRecord(); go("record"); });
 
 // A consent that cannot be read stops no one from seeing their tasks: an agent's start asks for it again anyway.
-await loadConsent().catch((e) => toast(`"Before you start" could not be read: ${e.message}`, true));
+await loadConsent(false).catch((e) => toast(`"Before you start" could not be read: ${e.message}`, true));
 try {
   await loadState();
   S.lastEvent = S.state.last_event ?? 0;
   route();
 } catch (e) { toast(`The program did not answer: ${e.message}`, true); }
+// A first run (no project yet, setup not done or skipped in this browser) opens the setup steps.
+if (S.state && !S.state.projects.length && !setupDone()) openSetup();
+else if (S.consent && !S.consent.accepted) showConsent();
 connect();
 checkRecord();
 setInterval(checkRecord, 20000);
