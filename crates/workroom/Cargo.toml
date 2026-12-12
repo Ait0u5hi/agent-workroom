@@ -12,7 +12,9 @@ fence = { path = "../fence" }
 ledger = { path = "../ledger" }
 proxy = { path = "../proxy" }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
-rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
+rustix = { version = "1.1.6", default-features = false, features = ["std", "process", "fs"] }
 serde_json = "1.0.154"
+sha2 = "0.11.3"
 store = { path = "../store" }
+toml_edit = "0.25.21"
 worktree = { path = "../worktree" }

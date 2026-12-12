@@ -13,6 +13,8 @@ There are no dates. The order is what the next piece needs.
 
 ## Next
 
+- **A first run that checks and explains**, designed in [onboarding.md](onboarding.md): `workroom doctor`, a consent
+  screen, and a settings file first.
 - **The release workflow** described in [publishing.md](publishing.md), and a first release.
 
 ## Later

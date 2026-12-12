@@ -68,3 +68,7 @@ button.quiet { margin-left:auto; }
 #toast.bad { cursor:pointer; }
 .stream .cutnote { color:#8b98a9; font-style:italic; }
 .spaced { margin-top:8px; }
+.overlay { position:fixed; inset:0; background:rgba(16,24,40,.55); display:flex; align-items:flex-start; justify-content:center; overflow-y:auto; padding:40px 16px; z-index:8; }
+.panel.consent { max-width:720px; width:100%; }
+.consent-part h4 { margin:14px 0 2px; font-size:14px; } .consent-part p { margin:0; }
+#consent-banner button { margin-left:8px; }

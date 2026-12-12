@@ -27,13 +27,19 @@ def check(ok, what, detail=""):
 
 
 class Workroom:
-    def __init__(self, home, extra_env=None):
-        self.home, self.proc, self.url = home, None, None
+    def __init__(self, home, extra_env=None, accept=True):
+        self.home, self.proc, self.url, self.accept = home, None, None, accept
         self.env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "LANG")}
-        self.env.update(WORKROOM_AGENT_PROGRAM=FAKE, WORKROOM_AGENT_LOGIN_FILE="none", WORKROOM_AGENT_EGRESS="")
+        # A settings file of the person who runs the checks is not read: each run names one that is not there.
+        self.env.update(WORKROOM_AGENT_PROGRAM=FAKE, WORKROOM_AGENT_LOGIN_FILE="none", WORKROOM_AGENT_EGRESS="",
+                        WORKROOM_CONFIG=str(pathlib.Path(home).parent / "no-settings.toml"))
         self.env.update(extra_env or {})
 
     def start(self):
+        # "Before you start" is read and accepted as a person would in a terminal, for the settings of this start.
+        if self.accept:
+            subprocess.run([WORKROOM, "consent", "accept", "1", "--home", str(self.home)], env=self.env, check=True,
+                           capture_output=True, text=True)
         self.proc = subprocess.Popen([WORKROOM, "start", "--home", str(self.home), "--port", "0"], env=self.env,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         line = self.proc.stdout.readline()
@@ -742,7 +748,94 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               and any("was not committed" in e["data"].get("text", "") for e in h9.task(t)["events"] if e["kind"] == "note"),
               "after a kill in an unresolved conflict nothing is committed, and the work is there")
 
-    for part in (part1, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
+    def part19():
+        """before you start: no agent starts before it is accepted, and a wider reach asks again"""
+        home0, repo0 = base / "h0", new_repo(base / "repo0")
+        h0 = Workroom(home0, accept=False).start(); others.append(h0)
+        pid = h0.ok("POST", "/api/projects", {"path": str(repo0)})["id"]
+        t = h0.ok("POST", "/api/tasks", {"project_id": pid, "title": "Early", "prompt": "say hello"})["id"]
+        status, said = h0.call("POST", f"/api/tasks/{t}/start")
+        check(status == 409 and "Before you start" in said.get("error", ""), "no agent starts before \"Before you start\" is accepted", str(said))
+        check(not (home0 / "worktrees" / f"t{t}").exists(), "and nothing was made for it in the project")
+        c = h0.ok("GET", "/api/consent")
+        check(c["accepted"] is False and c["version"] == 1 and any("api.anthropic.com" in x["text"] or "no network" in x["text"] for x in c["sections"]),
+              "the page is given the text, built from the settings this program runs with", str(c)[:300])
+        status, said = h0.call("POST", "/api/consent", {"hash": "0" * 64})
+        check(status == 409 and h0.ok("GET", "/api/consent")["accepted"] is False, "a text other than the one shown now is not accepted", str(said))
+        check(h0.ok("POST", "/api/consent", {"hash": c["hash"]})["accepted"] is True, "the text that was shown is accepted")
+        h0.ok("POST", f"/api/tasks/{t}/start"); h0.wait(t, idle)
+        check(True, "and then the agent starts")
+        took = [e for e in h0.ok("GET", "/api/record?limit=100000")["entries"] if e["action"] == "consent.accept"]
+        check(len(took) == 1 and took[0]["detail"]["via"] == "page" and took[0]["detail"]["hash"] == c["hash"], "the acceptance is in the record, with the hash of the text", str(took))
+        h0.kill(signal.SIGTERM)
+        wider = Workroom(home0, {"WORKROOM_AGENT_EGRESS": "127.0.0.1:9"}, accept=False).start(); others.append(wider)
+        c2 = wider.ok("GET", "/api/consent")
+        check(c2["accepted"] is False and "where an agent can connect" in c2["changed"], "a wider network list asks again, and says what changed", str(c2["changed"]))
+        status, _ = wider.call("POST", f"/api/tasks/{t}/prompt", {"text": "say again"})
+        check(status == 409, "and a follow-up waits for it too")
+        wider.kill(signal.SIGTERM)
+        r = subprocess.run([WORKROOM, "consent", "withdraw", "--home", str(home0)], env=h0.env, capture_output=True, text=True)
+        again = Workroom(home0, accept=False).start(); others.append(again)
+        check(r.returncode == 0 and again.ok("GET", "/api/consent")["withdrawn"] is True, "withdrawn in a terminal, the page asks again", r.stderr[-200:])
+        status, _ = again.call("POST", f"/api/tasks/{t}/prompt", {"text": "say again"})
+        check(status == 409, "and no agent starts")
+        # Review and update are refused before they do anything: no review in the record, no merge in the worktree.
+        wt0 = pathlib.Path(again.task(t)["task"]["worktree"])
+        head0 = git(wt0, "rev-parse", "HEAD")
+        (repo0 / "moved.txt").write_text("main moves on\n"); git(repo0, "add", "-A"); git(repo0, "commit", "-q", "-m", "main moves on")
+        status, said = again.call("POST", f"/api/tasks/{t}/update")
+        check(status == 409 and "Before you start" in said.get("error", "") and git(wt0, "rev-parse", "HEAD") == head0
+              and not (wt0 / "moved.txt").exists(), "an update waits for it too, and merges nothing first", str(said))
+        status, said = again.call("POST", f"/api/tasks/{t}/review")
+        reviews = [e for e in again.ok("GET", "/api/record?limit=100000")["entries"] if e["action"] == "review.start"]
+        check(status == 409 and "Before you start" in said.get("error", "") and not reviews,
+              "a review waits for it too, and the record says no review started", str(said))
+        again.kill(signal.SIGTERM)
+        r = subprocess.run([WORKROOM, "consent", "accept", "2", "--home", str(home0)], env=h0.env, capture_output=True, text=True)
+        check(r.returncode != 0 and "version 1" in r.stderr, "a script can accept only the version that is current", r.stderr[-200:])
+        r = subprocess.run([WORKROOM, "record", "verify", "--home", str(home0)], capture_output=True, text=True)
+        check(r.returncode == 0, "the record checks out after all of it", r.stdout[-300:])
+
+    def part20():
+        """the checks and the settings file"""
+        env = Workroom(base / "h20").env
+        r = subprocess.run([WORKROOM, "doctor", "--json", "--home", str(base / "h20")], env=env, capture_output=True, text=True, timeout=120)
+        d = json.loads(r.stdout or "{}")
+        names = {c["name"]: c["level"] for c in d.get("checks", [])}
+        check(r.returncode == 0 and d.get("ok") is True and names.get("sandbox") == "ok", "`workroom doctor` passes here and has started a sandboxed program", r.stdout[-400:] + r.stderr[-200:])
+        r = subprocess.run([WORKROOM, "doctor", "--home", str(base / "h20")], env=dict(env, WORKROOM_AGENT_PROGRAM="/nonexistent/claude"), capture_output=True, text=True, timeout=120)
+        check(r.returncode != 0 and "FAIL  agent program" in r.stdout and "install.sh" in r.stdout, "a missing agent program is a failure with the way to install it", r.stdout[-400:])
+        r = subprocess.run([WORKROOM, "doctor", "--home", str(base / "h20"), "--port", "80800"], env=env, capture_output=True, text=True, timeout=120)
+        check(r.returncode == 2 and "port number" in r.stderr and "7480" not in r.stdout, "a port that is not one is refused, not swapped for the usual one", r.stdout[-200:] + r.stderr[-200:])
+        r = subprocess.run([WORKROOM, "doctor", "--home", str(base / "h20")], env=dict(env, WORKROOM_AGENT_LOGIN_FILE=str(base / "no-such-login.json")),
+                           capture_output=True, text=True, timeout=120)
+        check("warn  sign-in" in r.stdout and "is not there" in r.stdout, "a sign-in file that is named and missing is a warning, not \"is there\"", r.stdout[-400:])
+        cfg = base / "settings" / "config.toml"
+        senv = dict(env, WORKROOM_CONFIG=str(cfg))
+        for k in ("WORKROOM_AGENT_EGRESS", "WORKROOM_AGENT_LOGIN_FILE"):
+            senv.pop(k)
+        conf = lambda *a: subprocess.run([WORKROOM, "config", *a], env=senv, capture_output=True, text=True, timeout=30)
+        r = conf("set", "agent.egress", "")
+        check(r.returncode == 0 and cfg.exists() and "ask you again" in r.stdout, "a setting is saved to the file, and one that widens what an agent reaches says it asks again", r.stdout + r.stderr)
+        check(conf("get", "agent.egress").stdout == "\n", "and read back as it was set (empty: no network)")
+        r = conf("set", "port", "seventy")
+        check(r.returncode != 0 and "not a port number" in r.stderr and "seventy" not in cfg.read_text(), "a value `start` would refuse is not saved", r.stderr)
+        r = conf("set", "agent.program", "/nonexistent/claude")
+        check(r.returncode != 0 and "/nonexistent" not in cfg.read_text(), "nor an agent program that is not there", r.stderr)
+        check(conf("set", "prot", "1").returncode != 0, "a key that does not exist is refused")
+        r = subprocess.run([WORKROOM, "config", "get", "agent.egress"], env=dict(senv, WORKROOM_AGENT_EGRESS="127.0.0.1:9"), capture_output=True, text=True)
+        check(r.stdout == "127.0.0.1:9\n", "an environment variable wins over the file", r.stdout)
+        home20 = base / "h20"
+        conf("set", "agent.login_file", "none")
+        h20 = Workroom(home20, {"WORKROOM_CONFIG": str(cfg)}); h20.env.pop("WORKROOM_AGENT_EGRESS"); h20.env.pop("WORKROOM_AGENT_LOGIN_FILE")
+        h20.start(); others.append(h20)
+        check(h20.ok("GET", "/api/state")["agent"]["network"] == [], "`start` takes the setting from the file", str(h20.ok("GET", "/api/state")["agent"]))
+        h20.kill(signal.SIGTERM)
+        cfg.write_text(cfg.read_text() + "\n[agnet]\negress = \"x:1\"\n")
+        r = subprocess.run([WORKROOM, "start", "--home", str(home20), "--port", "0"], env=senv, capture_output=True, text=True, timeout=20)
+        check(r.returncode != 0 and "no setting agnet.egress" in r.stderr, "a typo in the file stops `start` with the line to mend, and no setting is quietly left at its default", r.stderr[-200:])
+
+    for part in (part19, part20, part1, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
         try:
             part()
         except Exception as e:

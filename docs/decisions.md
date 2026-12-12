@@ -92,3 +92,22 @@ a check by this program before every tool call. Text shaped like a sign-in token
 - **Not chosen:** a relay that holds the sign-in outside the sandbox, which the terms in entry 6 do not allow for a
   subscription. A second sandbox for the tools alone, which is a stronger wall but means replacing the program's tools.
 - **Would change it:** a test that gets past it. None has been tried with the real program, so it counts as not proven.
+
+## 10. A first run that checks, tells, and asks once
+
+`workroom doctor` checks the machine and starts a sandboxed program to be sure. "Before you start" says what an agent
+can reach, built from the settings the program runs with, and no agent starts until it is accepted. Settings live in a
+file, behind the environment variables of the same meaning.
+
+- **Why:** a sandbox that cannot start used to show up as a failed task, and nothing said what an agent could reach.
+  The programs compared in [onboarding.md](onboarding.md) either check and print fixes, or fail closed; none says
+  plainly what its agent can reach.
+- **Not chosen:** running fixes with `sudo` for the person, which only one of the programs compared does, for one
+  package. Falling back to running agents without the sandbox when it cannot start, which one of them does by default.
+  A "yes to everything" flag for the consent step: a script must name the text's version. A settings format of our own,
+  which a person would have to learn: TOML is read with `toml_edit`, which keeps comments when a value is changed.
+  Naming the agent program by its real path in the text: Claude Code's own install keeps each version in a file of
+  its own, so every update would ask again. The text names the program as it was found or set, so a link moved to
+  another program is not asked about.
+- **Would change it:** a setting that holds a secret, which goes in a file of its own, or several people on one
+  machine, where an acceptance is one person's.

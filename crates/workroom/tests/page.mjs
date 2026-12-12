@@ -16,7 +16,7 @@ const base = fs.mkdtempSync("/var/tmp/workroom-page-");
 const repo = `${base}/repo`; fs.mkdirSync(repo);
 const g = (...a) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a]).toString();
 g("init", "-q", "-b", "main"); fs.writeFileSync(`${repo}/README.md`, "# x\n"); g("add", "-A"); g("commit", "-q", "-m", "first");
-const server = spawn(path.resolve(bin), ["start", "--home", `${base}/data`, "--port", "0"], { env: { ...process.env, WORKROOM_AGENT_PROGRAM: path.join(import.meta.dirname, "fake_claude.py"), WORKROOM_AGENT_LOGIN_FILE: "none", WORKROOM_AGENT_EGRESS: "" } });
+const server = spawn(path.resolve(bin), ["start", "--home", `${base}/data`, "--port", "0"], { env: { ...process.env, WORKROOM_AGENT_PROGRAM: path.join(import.meta.dirname, "fake_claude.py"), WORKROOM_AGENT_LOGIN_FILE: "none", WORKROOM_AGENT_EGRESS: "", WORKROOM_CONFIG: `${base}/no-settings.toml` } });
 let out = "", checks = 0, bad = 0;
 server.stdout.on("data", (d) => (out += d)); server.stderr.on("data", (d) => (out += d));
 const ok = (c, what, detail = "") => { checks++; console.log(`${c ? "ok    " : "FAILED"} ${what} ${c ? "" : `[${detail}]`}`); if (!c) bad++; };
@@ -31,6 +31,17 @@ try {
   const mode = () => b.evaluate("document.querySelector('#task-mode').value");
 
   await b.goto(url);
+  // Before you start: shown first, built from the settings, and kept until it is accepted.
+  await b.wait("#consent:not([hidden])", 10000);
+  ok(/no network at all/.test(await b.text("#consent-body")) && /not a virtual machine/.test(await b.text("#consent-body")), "\"Before you start\" is shown first and says what is true here", await b.text("#consent-body"));
+  await shot("before-you-start.png");
+  await b.click("#consent-later");
+  ok(await b.evaluate("!document.querySelector('#consent-banner').hidden"), "put off, the page says that no agent starts until it is read");
+  await b.click("#consent-open"); await b.wait("#consent:not([hidden])", 5000);
+  await b.click("#consent-accept"); await b.until("document.querySelector('#consent').hidden && document.querySelector('#consent-banner').hidden", "the acceptance");
+  await b.goto(url); await b.wait("#project-path", 5000); await sleep(300);
+  ok(await b.evaluate("document.querySelector('#consent').hidden"), "accepted once, it is not asked again");
+
   await b.type("#project-path", repo); await b.click("#project-add");
   await b.evaluate("document.querySelector('#record-pill').click()"); await b.until("/Open a task/.test(document.querySelector('#toast').textContent)", "the record button to answer");
   ok(/checks out/.test(await b.text("#toast")), "the record button answers with no task open", await b.text("#toast"));

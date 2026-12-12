@@ -88,6 +88,7 @@ impl Engine {
     /// Make the task's worktree and branch, and start the agent on it. A start that failed part-way (the sandbox
     /// could not be made, say) left the worktree and the session behind: pressing Start again uses them.
     pub fn start_task(self: &Arc<Self>, task_id: i64) -> R<Value> {
+        self.require_consent()?;
         let task = self.row("tasks", task_id)?;
         if task["state"] != "new" {
             return Err(no(
@@ -257,6 +258,8 @@ impl Engine {
     // ------------------------------------------------------------------ review, send back, merge
 
     pub fn review(self: &Arc<Self>, task_id: i64) -> R<Value> {
+        // Before the record says a review started: no review runs without consent.
+        self.require_consent()?;
         let task = self.row("tasks", task_id)?;
         let state = task["state"].as_str().unwrap_or("");
         if !["idle", "reviewed"].contains(&state) {
@@ -398,6 +401,7 @@ impl Engine {
 
     /// Send the last review's findings, and a note from the person, back to the author.
     pub fn send_back(self: &Arc<Self>, task_id: i64, note: &str) -> R<Value> {
+        self.require_consent()?;
         let task = self.row("tasks", task_id)?;
         if task["state"] == "merged" {
             return Err(no(409, "this task is merged"));
@@ -557,6 +561,9 @@ impl Engine {
     /// Bring the base branch into the task's branch, in the task's worktree. Where both changed the same lines
     /// the author is asked to resolve it, and the commit at the end of that turn concludes the merge.
     pub fn update(self: &Arc<Self>, task_id: i64) -> R<Value> {
+        // Before the merge: an update with conflicts starts the author, and a refusal after the merge would leave
+        // the worktree in a merge nobody concludes.
+        self.require_consent()?;
         let conflicts = {
             let _one_at_a_time = lock(&self.starting);
             let task = self.row("tasks", task_id)?;

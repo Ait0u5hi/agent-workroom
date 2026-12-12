@@ -78,7 +78,6 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
 
 fn home(a: &Args) -> Result<PathBuf, String> {
     crate::home_folder(a.home.clone())
-        .ok_or_else(|| "no home folder: give --home DIR or set WORKROOM_HOME".into())
 }
 
 /// Run `workroom record ARGS` with `stdin` as standard input.

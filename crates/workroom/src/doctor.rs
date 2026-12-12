@@ -1,0 +1,834 @@
+//! `workroom doctor`: what this machine needs for Workroom, checked one by one, with the fix for each failure.
+//! It changes nothing and runs nothing as another user: a fix that needs `sudo` is printed for a person to run.
+//!
+//!   workroom doctor [--json] [--home DIR] [--port N]
+//!
+//! `workroom start` runs the checks of the machine (the ones that do not depend on settings) and will not start
+//! while one of them fails.
+
+use std::io::Read;
+use std::net::{Ipv4Addr, TcpListener};
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::time::{Duration, Instant};
+
+use fence::bwrap::{Caps, DEFAULT_BWRAP, SYSTEMD_RUN};
+use fence::session::{Outcome, Session, Start, SYSTEMCTL};
+use fence::Backend;
+use serde_json::{json, Value};
+
+use crate::settings::{self, Settings};
+
+/// The programs and files the checks look at. Always the system's own: the fence runs these by their paths and
+/// never looks on PATH. A test names stand-ins.
+pub struct Places {
+    pub git: PathBuf,
+    pub bwrap: PathBuf,
+    /// Inside the sandbox only the system's own `/usr` is shown, so this is the one the bridge to the proxy uses.
+    pub socat: PathBuf,
+    pub systemctl: PathBuf,
+    pub systemd_run: PathBuf,
+    pub userns_switch: PathBuf,
+}
+
+impl Places {
+    pub fn system() -> Places {
+        Places {
+            git: "/usr/bin/git".into(),
+            bwrap: DEFAULT_BWRAP.into(),
+            socat: "/usr/bin/socat".into(),
+            systemctl: SYSTEMCTL.into(),
+            systemd_run: SYSTEMD_RUN.into(),
+            userns_switch: "/proc/sys/kernel/apparmor_restrict_unprivileged_userns".into(),
+        }
+    }
+}
+/// Below this much free space in the data folder, a task's copy may not fit.
+const LOW_SPACE: u64 = 2 << 30;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Ok,
+    Warn,
+    Fail,
+}
+
+#[derive(Debug, Clone)]
+pub struct Check {
+    pub name: &'static str,
+    pub level: Level,
+    pub said: String,
+    /// Lines to show under a warning or failure: commands to run and why.
+    pub fix: Vec<String>,
+}
+
+fn check(name: &'static str, level: Level, said: impl Into<String>, fix: Vec<String>) -> Check {
+    Check {
+        name,
+        level,
+        said: said.into(),
+        fix,
+    }
+}
+
+/// Run a program with no input and read the first line it prints, waiting at most `wait`.
+fn first_line(program: &Path, args: &[&str], wait: Duration) -> Result<String, String> {
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    // The pipes are read while the program runs: one that prints more than a pipe holds would otherwise wait for
+    // a reader and be reported as not answering.
+    let read = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_string(&mut text);
+            }
+            text
+        })
+    };
+    let stdout = read(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let stderr = read(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let started = Instant::now();
+    let status = loop {
+        if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
+            break s;
+        }
+        if started.elapsed() > wait {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "it did not answer within {} seconds",
+                wait.as_secs()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let mut out = stdout.join().unwrap_or_default();
+    out.push_str(&stderr.join().unwrap_or_default());
+    let line = out
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if status.success() {
+        Ok(line)
+    } else {
+        Err(if line.is_empty() {
+            format!("it ended with {status}")
+        } else {
+            line
+        })
+    }
+}
+
+/// Which package tool this Linux uses, from `/etc/os-release`.
+fn package_tool() -> Option<&'static str> {
+    let text = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let field = |name: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(&format!("{name}=")))
+            .map(|v| v.trim_matches('"').to_string())
+            .unwrap_or_default()
+    };
+    let ids = format!("{} {}", field("ID"), field("ID_LIKE"));
+    let has = |w: &str| ids.split_whitespace().any(|x| x == w);
+    if has("debian") || has("ubuntu") {
+        Some("sudo apt-get install")
+    } else if has("fedora") || has("rhel") || has("centos") {
+        Some("sudo dnf install")
+    } else if has("arch") {
+        Some("sudo pacman -S")
+    } else if has("suse") || has("opensuse") {
+        Some("sudo zypper install")
+    } else if has("alpine") {
+        Some("sudo apk add")
+    } else {
+        None
+    }
+}
+
+fn install_line(package: &str) -> String {
+    match package_tool() {
+        Some(tool) => format!("{tool} {package}"),
+        None => format!("install the package `{package}` with your system's package manager"),
+    }
+}
+
+/// The AppArmor profile that lets only the system's bubblewrap make user namespaces. Ubuntu documents this way of
+/// lifting its restriction for one program; it lasts across reboots.
+pub const BWRAP_PROFILE: &str = "abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+  include if exists <local/bwrap>
+}
+";
+
+/// Is Ubuntu's restriction on unprivileged user namespaces switched on?
+fn userns_restricted(switch: &Path) -> bool {
+    std::fs::read_to_string(switch).is_ok_and(|t| t.trim() == "1")
+}
+
+/// The fixes for a bubblewrap that cannot make a user namespace while the restriction is on: the narrow one first.
+fn apparmor_fix() -> Vec<String> {
+    let mut lines = vec![
+        "Ubuntu's AppArmor restriction on user namespaces is on, and bubblewrap needs one."
+            .to_string(),
+        "The narrow fix lets only /usr/bin/bwrap make them, and lasts across reboots:".to_string(),
+        "  sudo tee /etc/apparmor.d/bwrap > /dev/null <<'EOF'".to_string(),
+    ];
+    lines.extend(BWRAP_PROFILE.lines().map(|l| format!("  {l}")));
+    lines.push("  EOF".to_string());
+    lines.push("  sudo systemctl reload apparmor".to_string());
+    lines.push("The broad fix lets every program make them, until the next reboot:".to_string());
+    lines.push("  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0".to_string());
+    lines.push(
+        "More: https://ubuntu.com/blog/ubuntu-23-10-restricted-unprivileged-user-namespaces"
+            .to_string(),
+    );
+    lines
+}
+
+/// Start a fenced `true`, with no network, as a task's agent would be started, and say how it ended.
+fn sandbox_trial(fence_bin: &Path, bwrap: &Path) -> Result<(), String> {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    // Not under /tmp: the sandbox puts an empty /tmp of its own.
+    let base = std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && !p.starts_with("/tmp"))
+        .unwrap_or_else(|| PathBuf::from("/var/tmp"));
+    let dir = base.join(format!("workroom-doctor-{}-{n}", std::process::id()));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dir)
+        .map_err(|e| {
+            format!(
+                "cannot make a folder for the trial in {}: {e}",
+                base.display()
+            )
+        })?;
+    let dir = std::fs::canonicalize(&dir).map_err(|e| e.to_string())?;
+    let result = (|| {
+        let mut start = Start::new(Backend::Bwrap, "doctor", &dir, fence_bin);
+        start.bwrap = Some(bwrap.to_path_buf());
+        let mut session = Session::start(start).map_err(|e| e.to_string())?;
+        let mut run = session
+            .command(&["/usr/bin/true".into()], crate::engine::now())
+            .map_err(|e| e.to_string())?;
+        let out = run
+            .command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| format!("the fence program could not be started: {e}"))?;
+        let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let outcome = session.outcome(&run, out.status);
+        let _ = session.discard();
+        match outcome {
+            Outcome::Program(0) => Ok(()),
+            Outcome::Program(code) => Err(format!("the fenced program ended with {code}: {said}")),
+            Outcome::Fence(why) => Err(if said.is_empty() {
+                why
+            } else {
+                format!("{why}: {said}")
+            }),
+            Outcome::Killed(sig) => Err(format!("the sandbox was ended by signal {sig}")),
+            Outcome::Unrecorded(code) => Err(format!("the sandbox ended with {code}: {said}")),
+        }
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}
+
+/// The checks of the machine: what every agent needs, whatever the settings. `fence_bin` is the sandbox program.
+pub fn machine(fence_bin: &Path, at: &Places) -> Vec<Check> {
+    let mut out = Vec::new();
+    out.push(if cfg!(target_os = "linux") {
+        let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+        check(
+            "linux",
+            Level::Ok,
+            format!("Linux, kernel {}", kernel.trim()),
+            vec![],
+        )
+    } else {
+        check(
+            "linux",
+            Level::Fail,
+            "this is not Linux: the sandbox is built on Linux namespaces",
+            vec![],
+        )
+    });
+    out.push(
+        match first_line(&at.git, &["--version"], Duration::from_secs(10)) {
+            Ok(v) => check("git", Level::Ok, v, vec![]),
+            Err(e) => check(
+                "git",
+                Level::Fail,
+                format!("{} cannot be run: {e}", at.git.display()),
+                vec![install_line("git")],
+            ),
+        },
+    );
+    let bwrap = at.bwrap.as_path();
+    let have_bwrap = match Caps::read(bwrap, &[]) {
+        Ok(caps) => {
+            let version =
+                first_line(bwrap, &["--version"], Duration::from_secs(10)).unwrap_or_default();
+            out.push(if caps.disable_userns {
+                check("bubblewrap", Level::Ok, version, vec![])
+            } else {
+                check(
+                    "bubblewrap",
+                    Level::Warn,
+                    format!("{version}: it cannot keep a sandboxed program from making user namespaces of its own (0.8.0 and later can)"),
+                    vec!["A known gap, not a stop. A newer bubblewrap closes it.".into()],
+                )
+            });
+            true
+        }
+        Err(_) if !bwrap.exists() => {
+            out.push(check(
+                "bubblewrap",
+                Level::Fail,
+                format!(
+                    "bubblewrap is not installed ({} is missing)",
+                    bwrap.display()
+                ),
+                vec![install_line("bubblewrap")],
+            ));
+            false
+        }
+        Err(e) => {
+            out.push(check(
+                "bubblewrap",
+                Level::Fail,
+                e.to_string(),
+                vec![install_line("bubblewrap")],
+            ));
+            false
+        }
+    };
+    out.push(if !fence_bin.is_file() {
+        check(
+            "sandbox",
+            Level::Fail,
+            format!("the sandbox program is missing: {}", fence_bin.display()),
+            vec!["Build the whole workspace: cargo build --workspace".into()],
+        )
+    } else if !have_bwrap {
+        check(
+            "sandbox",
+            Level::Fail,
+            "not tried: bubblewrap is needed first",
+            vec![],
+        )
+    } else {
+        match sandbox_trial(fence_bin, bwrap) {
+            Ok(()) => check(
+                "sandbox",
+                Level::Ok,
+                "a sandboxed program started and ended",
+                vec![],
+            ),
+            Err(why) => check(
+                "sandbox",
+                Level::Fail,
+                format!("a sandboxed program could not start: {why}"),
+                if userns_restricted(&at.userns_switch) {
+                    apparmor_fix()
+                } else {
+                    vec![]
+                },
+            ),
+        }
+    });
+    out.push(if at.socat.is_file() {
+        let v = Command::new(&at.socat)
+            .arg("-V")
+            .stdin(Stdio::null())
+            .output()
+            .ok()
+            .and_then(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .find_map(|l| l.split_once("socat version").map(|(_, v)| v))
+                    .map(|v| format!("socat {}", v.split(" on ").next().unwrap_or("").trim()))
+            })
+            .unwrap_or_else(|| "socat".into());
+        check("socat", Level::Ok, v, vec![])
+    } else {
+        check(
+            "socat",
+            Level::Fail,
+            format!(
+                "socat is not installed ({} is missing): an agent's one way to the network needs it",
+                at.socat.display()
+            ),
+            vec![install_line("socat")],
+        )
+    });
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").is_some();
+    out.push(if !runtime || !at.systemd_run.exists() {
+        check(
+            "systemd",
+            Level::Warn,
+            "no systemd user session: agents run without a scope of their own, so no memory or process limit holds them",
+            vec!["Log in through a session that starts systemd's user manager (a desktop or an SSH login).".into()],
+        )
+    } else {
+        match first_line(&at.systemctl, &["--user", "is-system-running"], Duration::from_secs(10)) {
+            Ok(state) => check("systemd", Level::Ok, format!("systemd user manager: {state}"), vec![]),
+            // `degraded` and others end with a non-zero code but still answer.
+            Err(state) if ["degraded", "starting", "maintenance"].contains(&state.as_str()) => {
+                check("systemd", Level::Ok, format!("systemd user manager: {state}"), vec![])
+            }
+            Err(e) => check(
+                "systemd",
+                Level::Fail,
+                format!("XDG_RUNTIME_DIR is set but the systemd user manager does not answer ({e}): agents would be started in scopes that cannot be made"),
+                vec![
+                    "Log in again so the user manager starts, or keep it running:".into(),
+                    "  sudo loginctl enable-linger $USER".into(),
+                ],
+            ),
+        }
+    });
+    out
+}
+
+fn free_bytes(dir: &Path) -> Option<u64> {
+    let mut at = dir;
+    while !at.exists() {
+        at = at.parent()?;
+    }
+    rustix::fs::statvfs(at)
+        .ok()
+        .map(|s| s.f_bavail.saturating_mul(s.f_frsize))
+}
+
+fn gigabytes(n: u64) -> String {
+    format!("{:.1} GB", n as f64 / (1u64 << 30) as f64)
+}
+
+/// The checks that depend on the settings: the agent program, its sign-in, the data folder and the port.
+pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -> Vec<Check> {
+    let mut out = Vec::new();
+    let user_home = std::env::var_os("HOME").map(PathBuf::from);
+    let shown_home = home
+        .map(Path::to_path_buf)
+        .or_else(|| settings::home_folder(None, settings));
+    match &shown_home {
+        None => out.push(check(
+            "data folder",
+            Level::Fail,
+            "no data folder: set HOME, WORKROOM_HOME, or home in the settings file",
+            vec![],
+        )),
+        Some(dir) => {
+            let mut at = dir.as_path();
+            while !at.exists() {
+                match at.parent() {
+                    Some(p) => at = p,
+                    None => break,
+                }
+            }
+            let writable = rustix::fs::access(at, rustix::fs::Access::WRITE_OK).is_ok();
+            let space = free_bytes(dir);
+            let made = if dir.exists() { "" } else { " (will be made)" };
+            out.push(match (writable, space) {
+                (false, _) => check(
+                    "data folder",
+                    Level::Fail,
+                    format!("{} cannot be written by this user", at.display()),
+                    vec!["Pick another: workroom config set home /some/folder".into()],
+                ),
+                (true, Some(n)) if n < LOW_SPACE => check(
+                    "data folder",
+                    Level::Warn,
+                    format!(
+                        "{}{made}: only {} free; each task copies its project",
+                        dir.display(),
+                        gigabytes(n)
+                    ),
+                    vec![],
+                ),
+                (true, Some(n)) => check(
+                    "data folder",
+                    Level::Ok,
+                    format!("{}{made}, {} free", dir.display(), gigabytes(n)),
+                    vec![],
+                ),
+                (true, None) => check(
+                    "data folder",
+                    Level::Ok,
+                    format!("{}{made}", dir.display()),
+                    vec![],
+                ),
+            });
+        }
+    }
+    let data = shown_home.unwrap_or_else(|| PathBuf::from("/nonexistent"));
+    match agent::entry::agent_from_lookup(user_home.as_deref(), &data, &|name| settings.var(name)) {
+        Err(why) => out.push(check(
+            "agent program",
+            Level::Fail,
+            why,
+            vec![
+                "Install Claude Code (https://code.claude.com/docs/en/quickstart):".into(),
+                "  curl -fsSL https://claude.ai/install.sh | bash".into(),
+            ],
+        )),
+        Ok(agent) => {
+            out.push(
+                match first_line(&agent.program, &["--version"], Duration::from_secs(20)) {
+                    Ok(v) => check(
+                        "agent program",
+                        Level::Ok,
+                        format!(
+                            "{} ({})",
+                            agent.program.display(),
+                            if v.is_empty() { "no version said" } else { &v }
+                        ),
+                        vec![],
+                    ),
+                    Err(e) => check(
+                        "agent program",
+                        Level::Fail,
+                        format!("{} does not answer --version: {e}", agent.program.display()),
+                        vec![],
+                    ),
+                },
+            );
+            out.push(match &agent.login_file {
+                Some(f) if !f.exists() => check(
+                    "sign-in",
+                    Level::Warn,
+                    format!("the sign-in file {} is not there, so none is shown to the agent", f.display()),
+                    vec![
+                        "Check the setting agent.login_file, or run `claude` once and sign in.".into(),
+                    ],
+                ),
+                Some(f) => check(
+                    "sign-in",
+                    Level::Ok,
+                    format!("the agent program's sign-in file is there ({}); Workroom does not open it", f.display()),
+                    vec![],
+                ),
+                None => check(
+                    "sign-in",
+                    Level::Warn,
+                    "no sign-in file for the agent program was found",
+                    vec![
+                        "Run `claude` once and sign in. Workroom never asks for your sign-in and never reads it.".into(),
+                        "If the agent signs in another way, this is not a problem.".into(),
+                    ],
+                ),
+            });
+        }
+    }
+    match settings::port(port, settings) {
+        Err(why) => out.push(check("port", Level::Fail, why, vec![])),
+        Ok(p) => out.push(match TcpListener::bind((Ipv4Addr::LOCALHOST, p)) {
+            Ok(_) => check("port", Level::Ok, format!("127.0.0.1:{p} is free"), vec![]),
+            Err(e) => check(
+                "port",
+                Level::Warn,
+                format!("127.0.0.1:{p} is taken ({e}); a Workroom may be running there already"),
+                vec![format!(
+                    "Pick another: workroom start --port N, or workroom config set port N"
+                )],
+            ),
+        }),
+    }
+    out
+}
+
+pub fn blocking(checks: &[Check]) -> usize {
+    checks.iter().filter(|c| c.level == Level::Fail).count()
+}
+
+/// The checks as lines for a terminal.
+pub fn render(checks: &[Check]) -> String {
+    let mut text = String::new();
+    for c in checks {
+        let word = match c.level {
+            Level::Ok => "ok  ",
+            Level::Warn => "warn",
+            Level::Fail => "FAIL",
+        };
+        text.push_str(&format!("  {word}  {:<14} {}\n", c.name, c.said));
+        for line in &c.fix {
+            text.push_str(&format!("          {line}\n"));
+        }
+    }
+    text
+}
+
+pub fn as_json(checks: &[Check]) -> Value {
+    json!({
+        "ok": blocking(checks) == 0,
+        "checks": checks.iter().map(|c| json!({
+            "name": c.name,
+            "level": match c.level { Level::Ok => "ok", Level::Warn => "warn", Level::Fail => "fail" },
+            "said": c.said,
+            "fix": c.fix,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+/// The sandbox program, beside this one.
+pub fn fence_bin() -> Result<PathBuf, String> {
+    let exe =
+        std::env::current_exe().map_err(|e| format!("cannot find this program's own path: {e}"))?;
+    Ok(exe.with_file_name("workroom-fence"))
+}
+
+/// Every check, for `doctor` and `setup`.
+pub fn all(
+    settings: &Settings,
+    home: Option<&Path>,
+    port: Option<u16>,
+) -> Result<Vec<Check>, String> {
+    let mut checks = machine(&fence_bin()?, &Places::system());
+    checks.extend(configured(settings, home, port));
+    Ok(checks)
+}
+
+/// `workroom doctor`.
+pub fn main(args: &[String]) -> ExitCode {
+    let (mut json_out, mut home, mut port) = (false, None, None);
+    let usage = || {
+        eprintln!("usage: workroom doctor [--json] [--home DIR] [--port N]");
+        ExitCode::from(2)
+    };
+    let mut it = args.iter();
+    while let Some(w) = it.next() {
+        match w.as_str() {
+            "--json" => json_out = true,
+            "--home" => match it.next() {
+                Some(d) => home = Some(PathBuf::from(d)),
+                None => return usage(),
+            },
+            "--port" => match it.next().map(|p| p.parse::<u16>()) {
+                Some(Ok(p)) => port = Some(p),
+                Some(Err(_)) => {
+                    eprintln!("workroom doctor: --port takes a port number, 0 to 65535");
+                    return ExitCode::from(2);
+                }
+                None => return usage(),
+            },
+            _ => return usage(),
+        }
+    }
+    let checks = Settings::load().and_then(|s| all(&s, home.as_deref(), port));
+    let checks = match checks {
+        Ok(c) => c,
+        Err(why) => {
+            eprintln!("workroom doctor: {why}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let n = blocking(&checks);
+    if json_out {
+        println!("{:#}", as_json(&checks));
+    } else {
+        println!("workroom doctor\n");
+        print!("{}", render(&checks));
+        println!();
+        match n {
+            0 => println!("Nothing blocks Workroom on this machine."),
+            1 => println!("1 problem blocks Workroom. Fix it and run `workroom doctor` again."),
+            n => println!("{n} problems block Workroom. Fix them and run `workroom doctor` again."),
+        }
+    }
+    if n == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_narrow_fix_comes_first_and_names_the_system_bubblewrap() {
+        let fix = apparmor_fix().join("\n");
+        let narrow = fix.find("/etc/apparmor.d/bwrap").unwrap();
+        let broad = fix.find("sysctl").unwrap();
+        assert!(narrow < broad, "{fix}");
+        assert!(fix.contains("profile bwrap /usr/bin/bwrap"), "{fix}");
+        assert!(
+            !fix.contains("sudo -n"),
+            "the program never runs sudo itself: {fix}"
+        );
+    }
+
+    #[test]
+    fn a_failure_is_shown_with_its_fix_and_counted() {
+        let checks = vec![
+            check("git", Level::Ok, "git version 2.43.0", vec![]),
+            check(
+                "socat",
+                Level::Fail,
+                "socat is not installed",
+                vec!["sudo apt-get install socat".into()],
+            ),
+            check("systemd", Level::Warn, "no systemd user session", vec![]),
+        ];
+        assert_eq!(blocking(&checks), 1);
+        let text = render(&checks);
+        assert!(text.contains("FAIL  socat"), "{text}");
+        assert!(
+            text.contains("          sudo apt-get install socat"),
+            "{text}"
+        );
+        assert!(text.contains("warn  systemd"), "{text}");
+        let j = as_json(&checks);
+        assert_eq!(j["ok"], false);
+        assert_eq!(j["checks"][1]["level"], "fail");
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "workroom-doctor-test-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn script(path: &Path, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(path, format!("#!/bin/sh\n{body}")).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    fn find<'a>(checks: &'a [Check], name: &str) -> &'a Check {
+        checks.iter().find(|c| c.name == name).unwrap()
+    }
+
+    #[test]
+    fn a_machine_without_bubblewrap_socat_or_git_is_told_what_to_install() {
+        let dir = scratch("missing");
+        let at = Places {
+            git: dir.join("git"),
+            bwrap: dir.join("bwrap"),
+            socat: dir.join("socat"),
+            ..Places::system()
+        };
+        let checks = machine(&dir.join("workroom-fence"), &at);
+        for name in ["git", "bubblewrap", "socat", "sandbox"] {
+            assert_eq!(
+                find(&checks, name).level,
+                Level::Fail,
+                "{name}: {}",
+                render(&checks)
+            );
+        }
+        let text = render(&checks);
+        assert!(text.contains("bubblewrap is not installed"), "{text}");
+        assert!(
+            text.contains("bubblewrap") && text.contains("socat") && text.contains("git"),
+            "{text}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_bubblewrap_that_cannot_make_a_namespace_under_the_restriction_gets_the_apparmor_fix() {
+        let dir = scratch("userns");
+        // It offers every option the profile needs, then fails as Ubuntu's restriction makes it fail.
+        let help: String = fence::bwrap::NEEDED
+            .iter()
+            .map(|o| format!("{o}\n"))
+            .collect();
+        script(
+            &dir.join("bwrap"),
+            &format!(
+                "case \"$1\" in --help) printf '%s' '{help}'; exit 0;; --version) echo 'bubblewrap 0.9.0'; exit 0;; esac\n\
+                 echo 'bwrap: setting up uid map: Permission denied' >&2; exit 1\n"
+            ),
+        );
+        std::fs::write(dir.join("switch"), "1\n").unwrap();
+        let at = Places {
+            bwrap: dir.join("bwrap"),
+            userns_switch: dir.join("switch"),
+            ..Places::system()
+        };
+        let fence = fence_bin_for_tests();
+        let checks = machine(&fence, &at);
+        let sandbox = find(&checks, "sandbox");
+        if fence.is_file() {
+            assert_eq!(sandbox.level, Level::Fail, "{}", render(&checks));
+            assert!(sandbox.said.contains("uid map"), "{}", sandbox.said);
+            assert!(
+                sandbox.fix.join("\n").contains("/etc/apparmor.d/bwrap"),
+                "{:?}",
+                sandbox.fix
+            );
+        }
+        // Without the restriction the failure is told, with no AppArmor advice.
+        std::fs::write(dir.join("switch"), "0\n").unwrap();
+        let checks = machine(&fence, &at);
+        assert!(find(&checks, "sandbox").fix.is_empty() || !fence.is_file());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The sandbox program cargo built beside the test binary, when it is there.
+    fn fence_bin_for_tests() -> PathBuf {
+        let exe = std::env::current_exe().unwrap();
+        exe.parent()
+            .and_then(Path::parent)
+            .map(|d| d.join("workroom-fence"))
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_program_that_is_not_there_is_a_failure_with_words() {
+        let e = first_line(
+            Path::new("/nonexistent/program"),
+            &[],
+            Duration::from_secs(1),
+        )
+        .unwrap_err();
+        assert!(!e.is_empty());
+        let e = first_line(
+            Path::new("/bin/sh"),
+            &["-c", "echo nope >&2; exit 3"],
+            Duration::from_secs(5),
+        )
+        .unwrap_err();
+        assert_eq!(e, "nope");
+        let e = first_line(
+            Path::new("/bin/sh"),
+            &["-c", "sleep 5"],
+            Duration::from_millis(200),
+        )
+        .unwrap_err();
+        assert!(e.contains("did not answer"), "{e}");
+    }
+}
