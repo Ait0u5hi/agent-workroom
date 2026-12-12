@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- README: the system packages to install, building from a fresh clone, and how to open the page from another computer
+  through an SSH tunnel (same port on both sides).
 - The release workflow: a tag `vX.Y.Z` on `main` builds and tests archives for Linux on x86-64 and ARM64, with
   `SHA256SUMS` and build provenance, into a draft release. `make dist` makes the same archive locally. The README says
   how to install one.
