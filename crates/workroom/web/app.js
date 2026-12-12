@@ -74,6 +74,50 @@ async function acceptConsent() {
   else await loadConsent().catch(() => {});
 }
 
+// ------------------------------------------------------------------ settings
+
+// The settings file, as the server reads it now. A change is checked and saved by the server, and used from the next start.
+const BY_WORDS = { flag: (r) => `given with --${r.key} when Workroom started`, environment: (r) => `from ${r.variable}`, file: () => "from the settings file", default: () => "not set: the default" };
+async function loadSettings() {
+  S.settings = await api("GET", "/api/settings");
+  renderSettings();
+}
+function renderSettings() {
+  const v = S.settings;
+  $("#settings-file").textContent = v.file ? `Saved in ${v.file}` : "There is no place for a settings file: set HOME or WORKROOM_CONFIG.";
+  $("#settings-restart").hidden = !v.restart;
+  $("#settings-body").replaceChildren(...v.settings.map((r) => {
+    const shown = r.value === null ? "" : r.value === "" ? "(empty)" : r.value;
+    const input = h("input", { type: "text", class: "setting-value", value: r.file_value ?? "", placeholder: r.file_value === null ? "not in the file" : "(empty)", autocomplete: "off", spellcheck: "false" });
+    // Save is offered once the box says something else than the file: an empty box next to a setting that is not in
+    // the file is not taken as "empty" (no network, no sign-in), which would be a change nobody typed.
+    const changed = () => input.value !== (r.file_value ?? "");
+    const save = () => { if (changed()) changeSetting({ key: r.key, value: input.value }); };
+    const button = h("button", { class: "primary setting-save", type: "button", onclick: save, disabled: true }, "Save");
+    input.addEventListener("input", () => (button.disabled = !changed()));
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
+    const hidden = ["environment", "flag"].includes(r.by) && r.file_value !== null;
+    return h("div", { class: "setting", "data-key": r.key },
+      h("div", {}, h("span", { class: "key" }, r.key), h("span", { class: "dim small" }, r.what)),
+      h("div", { class: "row" },
+        h("span", { class: "mono small" }, shown), h("span", { class: "pill" }, BY_WORDS[r.by]?.(r) ?? r.by),
+        r.widening ? h("span", { class: "pill warn", title: "Changing it shows \"Before you start\" again at the next start" }, "changes what an agent can reach") : null,
+        r.restart ? h("span", { class: "pill info" }, "used from the next start") : null),
+      hidden ? h("div", { class: "dim small" }, `The file says "${r.file_value}", but ${r.by === "flag" ? `--${r.key}` : r.variable} wins over it.`) : null,
+      r.page_can_change ? h("div", { class: "row" }, input,
+        button,
+        r.file_value !== null ? h("button", { class: "setting-unset", type: "button", onclick: () => changeSetting({ key: r.key, unset: true }) }, "Take out of the file") : null) : null);
+  }));
+}
+async function changeSetting(body) {
+  try { S.settings = await api("POST", "/api/settings", body); renderSettings(); toast(S.settings.said ?? "Saved."); }
+  catch (e) { toast(e.message, true); }
+}
+async function openSettings() {
+  try { await loadSettings(); $("#settings").hidden = false; $("#settings-body input")?.focus(); }
+  catch (e) { toast(e.message, true); }
+}
+
 // ------------------------------------------------------------------ the side column
 
 async function loadState() {
@@ -397,6 +441,8 @@ $("#followup-send").addEventListener("click", sendFollowup);
 $("#followup").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) sendFollowup(); });
 $("#tabs").addEventListener("click", (e) => { const tab = e.target?.dataset?.tab; if (tab) showTab(tab); });
 $("#consent-accept").addEventListener("click", acceptConsent);
+$("#settings-open").addEventListener("click", openSettings);
+$("#settings-close").addEventListener("click", () => ($("#settings").hidden = true));
 $("#consent-later").addEventListener("click", () => ($("#consent").hidden = true));
 $("#consent-open").addEventListener("click", () => loadConsent().then(showConsent).catch((e) => toast(e.message, true)));
 $("#record-pill").addEventListener("click", async () => { await checkRecord(); if (S.open) showTab("record"); else toast(`${$("#record-pill").textContent}. Open a task to see its entries in the Record tab.`); });

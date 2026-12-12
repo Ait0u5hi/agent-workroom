@@ -11,6 +11,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   it is accepted, the acceptance is in the record, and it is asked again when a setting widens what an agent reaches.
   `workroom consent show | accept VERSION | withdraw`.
 - A settings file, `~/.config/workroom/config.toml`, behind the environment variables: `workroom config`.
+- A Settings panel on the page: every setting with what decided it, changed and saved to the same file, checked as
+  `workroom config set` checks it, and written to the record. A change is used from the next start.
 - `workroom setup`: the checks, the settings and "Before you start", in a terminal.
 - The publishing checks: git hooks, CI, and the written path from a change to a release.
 - The tamper-evident record, and `workroom record` to check one.

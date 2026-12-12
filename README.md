@@ -47,6 +47,10 @@ where it comes from. An environment variable of the same meaning wins over the f
 `config set` checks a value as `start` would and saves nothing it would refuse. A file with a key it does not know is
 refused as a whole, so a typo never leaves a setting at its default without a word.
 
+The **settings** button on the page shows the same list and changes the same file, with the same checks; each change
+made there is written to the record. The data folder is changed in a terminal only. A saved setting is used from the
+next start of Workroom, and one that widens what an agent can reach puts "Before you start" back at that start.
+
 ## Use it
 
 1. **Add a project:** the absolute path of a git repository on this machine, with at least one commit.

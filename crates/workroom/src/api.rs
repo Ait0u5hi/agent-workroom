@@ -251,6 +251,18 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "record", "verify"]) => engine.verify(),
         ("GET", ["api", "consent"]) => engine.consent_view(),
         ("POST", ["api", "consent"]) => engine.accept_consent(body["hash"].as_str().unwrap_or("")),
+        ("GET", ["api", "settings"]) => engine.settings_view(),
+        ("POST", ["api", "settings"]) => {
+            let key = body["key"].as_str().unwrap_or("");
+            match (&body["value"], body["unset"].as_bool().unwrap_or(false)) {
+                (Value::String(v), false) => engine.change_setting(key, Some(v)),
+                (Value::Null, true) => engine.change_setting(key, None),
+                _ => Err(no(
+                    400,
+                    "send {\"key\": K, \"value\": \"...\"} to set a setting, or {\"key\": K, \"unset\": true} to take it out of the file",
+                )),
+            }
+        }
         _ => Err(no(
             404,
             format!("no such endpoint: {} {}", req.method, req.path),
@@ -448,6 +460,14 @@ fn env(name: &str) -> Option<String> {
 fn start(args: &[String]) -> Result<(), String> {
     let args = parse_args(args)?;
     let settings = Settings::load()?;
+    let flags: Vec<(&'static str, String)> = [
+        args.home.clone().map(|h| ("home", h)),
+        args.port.map(|p| ("port", p.to_string())),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let settings_at_start = settings.resolve(&flags);
     let user_home = env("HOME").map(PathBuf::from);
     let home = settings::home_folder(args.home, &settings).ok_or(
         "no home folder: give --home DIR, set WORKROOM_HOME, or set home in the settings file",
@@ -484,6 +504,8 @@ fn start(args: &[String]) -> Result<(), String> {
             fence_bin,
             program_bin: exe,
             agent,
+            flags,
+            settings_at_start,
         },
     )?;
     println!(

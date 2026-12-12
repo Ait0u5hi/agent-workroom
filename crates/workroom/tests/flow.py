@@ -835,7 +835,60 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         r = subprocess.run([WORKROOM, "start", "--home", str(home20), "--port", "0"], env=senv, capture_output=True, text=True, timeout=20)
         check(r.returncode != 0 and "no setting agnet.egress" in r.stderr, "a typo in the file stops `start` with the line to mend, and no setting is quietly left at its default", r.stderr[-200:])
 
-    for part in (part19, part20, part1, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
+    def part21():
+        """the Settings panel"""
+        cfg = base / "settings21" / "config.toml"
+        cfg.parent.mkdir()
+        cfg.write_text("# kept\nport = 7999\n")
+        tools = base / "tools21"
+        (tools / "bin").mkdir(parents=True)
+        home21 = base / "h21"
+        w = Workroom(home21, {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(w)
+        v = w.ok("GET", "/api/settings")
+        rows = {r["key"]: r for r in v["settings"]}
+        check(v["file"] == str(cfg) and len(rows) == 7 and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
+        check(rows["port"]["by"] == "flag" and rows["port"]["file_value"] == "7999" and rows["agent.program"]["by"] == "environment"
+              and rows["agent.tools"]["by"] == "default", "and says what decided each one: a flag, a variable, the file or the default", json.dumps(rows)[:400])
+        check(rows["agent.tools"]["widening"] and not rows["port"]["widening"] and not rows["home"]["page_can_change"], "and which ones widen what an agent reaches")
+        status, d = w.call("POST", "/api/settings", {"key": "agent.tools", "value": str(tools)}, headers={"origin": "http://evil.example"})
+        check(status == 403 and "agent.tools" not in cfg.read_text(), "another site cannot change a setting", str(d))
+        status, d = w.call("POST", "/api/settings", {"key": "home", "value": str(base / "elsewhere")})
+        check(status == 403 and "home" not in cfg.read_text().replace("# kept", ""), "the data folder is not changed from the page", str(d))
+        status, d = w.call("POST", "/api/settings", {"key": "agent.program", "value": "/nonexistent/claude"})
+        check(status == 400 and "not saved" in d.get("error", "") and "/nonexistent" not in cfg.read_text(), "a value the next start would refuse is not saved", str(d))
+        status, d = w.call("POST", "/api/settings", {"key": "agent.egress", "value": "a\nb"})
+        check(status == 400 and "egress" not in cfg.read_text(), "a value of more than one line is refused", str(d))
+        check(w.call("POST", "/api/settings", {"key": "prot", "value": "1"})[0] == 400, "a key that does not exist is refused")
+        check(w.call("POST", "/api/settings", {"key": "agent.tools"})[0] == 400, "a change that says neither a value nor unset is refused")
+        before = w.ok("GET", "/api/state")["agent"]
+        v = w.ok("POST", "/api/settings", {"key": "agent.tools", "value": str(tools)})
+        rows = {r["key"]: r for r in v["settings"]}
+        text = cfg.read_text()
+        check(f'tools = "{tools}"' in text and "# kept" in text, "a setting is saved to the file, which keeps the rest", text)
+        check(v["restart"] and rows["agent.tools"]["restart"] and "next start" in v.get("said", "") and "Before you start" in v.get("said", ""),
+              "the page says it is used from the next start, and that it will ask again then", v.get("said", ""))
+        check(w.ok("GET", "/api/state")["agent"] == before, "the running program keeps what it started with")
+        entries = w.ok("GET", "/api/record?limit=1000")["entries"]
+        mine = [e for e in entries if e["action"] == "settings.set"]
+        check(len(mine) == 1 and mine[0]["actor"] == "person" and mine[0]["detail"].get("key") == "agent.tools" and mine[0]["detail"].get("via") == "page",
+              "the change is in the record", str(mine))
+        w.ok("POST", "/api/settings", {"key": "agent.tools", "value": str(tools)})
+        check(len([e for e in w.ok("GET", "/api/record?limit=1000")["entries"] if e["action"] == "settings.set"]) == 1, "saving the same value again writes nothing")
+        v = w.ok("POST", "/api/settings", {"key": "port", "value": "7998"})
+        check({r["key"]: r for r in v["settings"]}["port"]["restart"] is False and "--port was given" in v.get("said", ""), "a value a flag wins over is saved, and the page says the flag wins", v.get("said", ""))
+        w.kill(signal.SIGTERM)
+        w2 = Workroom(home21, {"WORKROOM_CONFIG": str(cfg)}, accept=False).start(); others.append(w2)
+        c = w2.ok("GET", "/api/consent")
+        check(c["accepted"] is False and any("tool" in x for x in c.get("changed", [])), "at the next start, \"Before you start\" asks again and names what changed", str(c.get("changed")))
+        check(w2.ok("GET", "/api/settings")["restart"] is False, "and the panel no longer asks for a restart")
+        v = w2.ok("POST", "/api/settings", {"key": "agent.tools", "unset": True})
+        check("tools" not in cfg.read_text() and {r["key"]: r for r in v["settings"]}["agent.tools"]["by"] == "default", "a setting can be taken out of the file", cfg.read_text())
+        cfg.write_text("prot = 1\n" + cfg.read_text())
+        status, d = w2.call("GET", "/api/settings")
+        check(status == 409 and "no setting prot" in d.get("error", ""), "a file with a typo is named, with the line to mend", str(d))
+        w2.kill(signal.SIGTERM)
+
+    for part in (part19, part20, part21, part1, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
         try:
             part()
         except Exception as e:
