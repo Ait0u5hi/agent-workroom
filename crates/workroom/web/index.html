@@ -10,6 +10,7 @@
 <header>
   <div class="brand">Agent Workroom <span>your coding agents work, you decide</span></div>
   <span id="agent-line" class="head-note"></span>
+  <button id="settings-open" class="pill" type="button" title="The settings file: see and change it">settings</button>
   <button id="record-pill" class="pill" type="button" title="The record of every step, and whether it checks out">record</button>
   <span id="live" class="pill off" title="live connection to the program">offline</span>
 </header>
@@ -116,6 +117,15 @@
       <button id="consent-later" type="button">Not now</button>
     </div>
     <p class="dim small">Accepting is written to the record. To take it back: <code>workroom consent withdraw</code></p>
+  </div>
+</div>
+<div id="settings" class="overlay" hidden>
+  <div class="panel settings" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="row"><h2 id="settings-title">Settings</h2><button id="settings-close" class="quiet" type="button">Close</button></div>
+    <p id="settings-file" class="dim small"></p>
+    <div id="settings-restart" class="banner info" hidden>Saved settings are used from the next start. To use them now, stop Workroom where it runs (Ctrl+C) and run <code>workroom start</code> again.</div>
+    <div id="settings-body"></div>
+    <p class="dim small">Every change made here is written to the record. The data folder is changed in a terminal: <code>workroom config set home DIR</code></p>
   </div>
 </div>
 <div id="toast" hidden></div>

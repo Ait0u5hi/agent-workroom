@@ -36,6 +36,7 @@ use agent::wall;
 
 mod recover;
 mod session;
+mod settings_page;
 mod tasks;
 mod turn;
 use proxy::Proxy;
@@ -296,6 +297,10 @@ pub struct Config {
     /// This program, shown inside the sandbox for the check before every tool call (`wall.rs`).
     pub program_bin: PathBuf,
     pub agent: AgentEntry,
+    /// The settings given on the command line (`--home`, `--port`), and every setting as this program started with
+    /// it. The Settings panel compares the file with them to say what a restart would change.
+    pub flags: Vec<(&'static str, String)>,
+    pub settings_at_start: Vec<crate::settings::Resolved>,
 }
 
 struct TurnHandle {

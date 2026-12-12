@@ -302,7 +302,8 @@ Steps 1 to 3 come first, in this order. Each later phase needs its own yes befor
 
 ### 3. Settings file (built)
 
-- `config.toml`, the precedence order, `workroom config`, and `setup` writing it.
+- `config.toml`, the precedence order, `workroom config`, and `setup` writing it. Since added: a Settings panel on the
+  page that shows each setting with what decided it and changes the same file, used from the next start.
 - **Done when:** every current environment variable still works and wins over the file (tests), `config set` refuses
   a value `start` would refuse, and a widening setting asks for consent again.
 

@@ -111,3 +111,8 @@ file, behind the environment variables of the same meaning.
   another program is not asked about.
 - **Would change it:** a setting that holds a secret, which goes in a file of its own, or several people on one
   machine, where an acceptance is one person's.
+- **The page's Settings panel** writes the same file with the same checks, and puts each change in the record. A
+  change is used from the next start, not at once: an agent at work keeps the settings it started with, and a wider
+  reach meets "Before you start" at that start instead of mid-task. The data folder is not changed from the page,
+  which would come back empty. Not chosen: settings kept by the page alone, which `workroom config` and a hand-edited
+  file would not see.

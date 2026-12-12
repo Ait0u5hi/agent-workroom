@@ -16,7 +16,7 @@ const base = fs.mkdtempSync("/var/tmp/workroom-page-");
 const repo = `${base}/repo`; fs.mkdirSync(repo);
 const g = (...a) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a]).toString();
 g("init", "-q", "-b", "main"); fs.writeFileSync(`${repo}/README.md`, "# x\n"); g("add", "-A"); g("commit", "-q", "-m", "first");
-const server = spawn(path.resolve(bin), ["start", "--home", `${base}/data`, "--port", "0"], { env: { ...process.env, WORKROOM_AGENT_PROGRAM: path.join(import.meta.dirname, "fake_claude.py"), WORKROOM_AGENT_LOGIN_FILE: "none", WORKROOM_AGENT_EGRESS: "", WORKROOM_CONFIG: `${base}/no-settings.toml` } });
+const server = spawn(path.resolve(bin), ["start", "--home", `${base}/data`, "--port", "0"], { env: { ...process.env, WORKROOM_AGENT_PROGRAM: path.join(import.meta.dirname, "fake_claude.py"), WORKROOM_AGENT_LOGIN_FILE: "none", WORKROOM_AGENT_EGRESS: "", WORKROOM_CONFIG: `${base}/settings.toml` } });
 let out = "", checks = 0, bad = 0;
 server.stdout.on("data", (d) => (out += d)); server.stderr.on("data", (d) => (out += d));
 const ok = (c, what, detail = "") => { checks++; console.log(`${c ? "ok    " : "FAILED"} ${what} ${c ? "" : `[${detail}]`}`); if (!c) bad++; };
@@ -41,6 +41,18 @@ try {
   await b.click("#consent-accept"); await b.until("document.querySelector('#consent').hidden && document.querySelector('#consent-banner').hidden", "the acceptance");
   await b.goto(url); await b.wait("#project-path", 5000); await sleep(300);
   ok(await b.evaluate("document.querySelector('#consent').hidden"), "accepted once, it is not asked again");
+
+  // Settings: seen and changed on the page, saved to the file, used from the next start.
+  fs.mkdirSync(`${base}/tools/bin`, { recursive: true });
+  await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
+  ok(await b.evaluate("document.querySelectorAll('#settings .setting').length") === 7 && /given with --port/.test(await b.text("#settings-body")), "the Settings panel lists every setting and what decided it", await b.text("#settings-body"));
+  ok(await b.evaluate("!document.querySelector('[data-key=home] input')"), "the data folder is not changed from the page");
+  ok(await b.evaluate(`document.querySelector('[data-key="agent.egress"] .setting-save').disabled === true`), "an empty box beside a setting that is not in the file saves nothing");
+  await b.evaluate(`(() => { const i = document.querySelector('[data-key="agent.tools"] input'); i.value = ${JSON.stringify(`${base}/tools`)}; i.dispatchEvent(new Event('input')); document.querySelector('[data-key="agent.tools"] .setting-save').click(); })()`);
+  await b.until("!document.querySelector('#settings-restart').hidden", "the setting to be saved");
+  ok(fs.readFileSync(`${base}/settings.toml`, "utf8").includes(`${base}/tools`) && /Before you start/.test(await b.text("#toast")), "a saved setting is in the file, and the page says it is used from the next start and asks again", await b.text("#toast"));
+  await shot("settings.png");
+  await b.click("#settings-close");
 
   await b.type("#project-path", repo); await b.click("#project-add");
   await b.evaluate("document.querySelector('#record-pill').click()"); await b.until("/Open a task/.test(document.querySelector('#toast').textContent)", "the record button to answer");

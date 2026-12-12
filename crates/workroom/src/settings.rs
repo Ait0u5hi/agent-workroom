@@ -92,8 +92,17 @@ pub enum Source {
     File,
 }
 
+/// What a setting is, and what decided it: a flag given to the program, its environment variable, the file, or
+/// nothing (the default).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved {
+    pub key: &'static str,
+    pub value: Option<String>,
+    pub by: &'static str,
+}
+
 /// The settings file as read, and the environment in front of it.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Settings {
     pub path: Option<PathBuf>,
     doc: DocumentMut,
@@ -185,6 +194,24 @@ impl Settings {
             return Some((v, Source::Environment));
         }
         self.file_value(key).map(|v| (v, Source::File))
+    }
+
+    /// Every setting in the order of `KEYS`, with what decided it. `flags` are the settings given on the command line
+    /// (`--home`, `--port`), which win over everything else.
+    pub fn resolve(&self, flags: &[(&'static str, String)]) -> Vec<Resolved> {
+        KEYS.iter()
+            .map(|(key, _, _)| {
+                let (value, by) = match flags.iter().find(|(k, _)| k == key) {
+                    Some((_, v)) => (Some(v.clone()), "flag"),
+                    None => match self.get(key) {
+                        Some((v, Source::Environment)) => (Some(v), "environment"),
+                        Some((v, Source::File)) => (Some(v), "file"),
+                        None => (None, "default"),
+                    },
+                };
+                Resolved { key, value, by }
+            })
+            .collect()
     }
 
     /// Look a setting up by its environment variable's name, as the agent's rules do.
@@ -508,6 +535,31 @@ mod tests {
         s.put("agent.egress", None);
         assert_eq!(s.file_value("agent.egress"), None, "{}", s.doc);
         assert_eq!(s.file_value("agent.tools").as_deref(), Some("/opt/node"));
+    }
+
+    #[test]
+    fn a_flag_wins_and_every_setting_says_what_decided_it() {
+        let s = from("port = 7500\n[agent]\ntools = \"/opt/node\"\n").unwrap();
+        let r = s.resolve(&[("home", "/srv/w".into())]);
+        assert_eq!(r.len(), KEYS.len());
+        let at = |k: &str| r.iter().find(|x| x.key == k).unwrap().clone();
+        assert_eq!(
+            (at("home").value.as_deref(), at("home").by),
+            (Some("/srv/w"), "flag")
+        );
+        // WORKROOM_PORT and WORKROOM_AGENT_TOOLS are not set by the test runner.
+        if std::env::var_os("WORKROOM_PORT").is_none() {
+            assert_eq!(
+                (at("port").value.as_deref(), at("port").by),
+                (Some("7500"), "file")
+            );
+        }
+        if std::env::var_os("WORKROOM_AGENT_EXTRA_RO").is_none() {
+            assert_eq!(
+                (at("agent.extra_ro").value, at("agent.extra_ro").by),
+                (None, "default")
+            );
+        }
     }
 
     #[test]
