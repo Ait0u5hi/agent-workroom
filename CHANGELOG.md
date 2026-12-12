@@ -4,6 +4,26 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A page password, and a way to listen on the network: `workroom password set | clear | status` keeps an Argon2id hash
+  beside the settings file, and `workroom start --host ADDRESS` (setting `host`, `WORKROOM_HOST`) listens on another
+  address than 127.0.0.1 only once a password is set. A browser that is not your own on the machine signs in on a
+  sign-in page and gets a session cookie; sign-ins go in the record. `POST /api/signin`, `POST /api/signout`.
+- Setup on the page: a first run opens seven steps (welcome, the machine's checks, your rules, the network an agent
+  may reach, "Before you start", a first project, a first task with ideas to start from), with the settings file
+  shown beside them. Rules are chosen in words; the network is a list to add places to and take them off. Settings
+  can open the steps again. `GET /api/doctor` gives the machine's checks to the page, as `workroom doctor --json`
+  does. The page password is not a step yet.
+- The page on a phone: it opens on Needs you, with big buttons to answer each request, what is running below, and a
+  tab bar (Needs you, Cockpit, Tasks, Record) instead of the left column.
+- A project's own settings: its network list, tool folders, other read-only folders and rules, in place of the ones
+  every project has. They live in the same settings file under `[projects."/path/to/project"]`, are changed with
+  `workroom config project DIR set KEY VALUE` or beside the project in the page's Tasks view, are written to the record,
+  and are used from the next start. A project's check command runs with its tool folders. "Before you start" names each
+  project that has settings of its own; with none, its text is as before and nobody is asked again.
+- Review & finish: a task's change on one screen, as the person reads it before finishing: the files with their line
+  counts, one file's diff (or all) with old and new line numbers, the second agent's review with a box to send it
+  back, how it was tested (the project's check, and whether it ran on the commit that was read), the task's last
+  record entries, and a bar whose Finish names the commit that was read.
 - A task on the page is a conversation: what you sent under your name, what the agent said with its steps as rows,
   Workroom's setup steps in a box, and the agent's requests as cards with a reason box for a deny. Summary, Normal and
   Verbose say how much shows. A panel beside it shows the task's facts, where it stands, the files changed so far,

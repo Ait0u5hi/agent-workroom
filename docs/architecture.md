@@ -30,7 +30,7 @@ Each step goes into the record.
 | `crates/proxy` | The one way out to the network: tunnels to listed places, and a count of what passed and what was refused |
 | `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge |
 | `crates/agent` | The agent program: how it is shown in the sandbox, what it may do without asking, and the wall around its sign-in |
-| `crates/workroom` | The command line, and `workroom start`: tasks, sessions, reviews, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config` |
+| `crates/workroom` | The command line, and `workroom start`: tasks, sessions, reviews, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config`, and the page password, `password` |
 
 The top of each source file says what it promises and what it does not.
 
@@ -60,8 +60,13 @@ prints, and any file it has touched.
   read-only. The wall is meant to keep the agent's tools from it (`workroom wall-settings` prints it). It is built from
   the agent program's own features, and no test with the real program has tried to get past it. Do not count on it yet.
 - **Anything you give the agent.** It can read what it is shown and send it to any place on its network list.
-- **Other programs you run.** `workroom start` answers on 127.0.0.1 and refuses other accounts and other sites' pages. Any
-  program that runs as you can use it, because it has no sign-in of its own.
+- **Other programs you run.** `workroom start` answers on 127.0.0.1 and refuses other sites' pages. Any program that
+  runs as you on this machine can use it without a password: the password guards every other way in (another account
+  here, a proxy, another machine), not this one.
+- **The network, when the page listens on it.** With `--host` and a page password, the page is plain HTTP: the password
+  and the session cookie cross the network as they are. Put HTTPS in front of it (a reverse proxy, a VPN) on any
+  network you do not trust. Sign-ins are written to the record; sessions live in memory and end when the program
+  stops or the password changes.
 - **Someone with your account.** They can rewrite the record and its second copy together. The record shows changes made
   to one of them, not a careful change to both.
 - **Filters and merge drivers in the repository's own `.git/config`.** Those run, and an agent's `.gitattributes` file can

@@ -5,7 +5,8 @@ the pull request that changes the code.
 
 ## 1. The first version runs on your machine, for one person
 
-There is no server, account or telemetry. The page listens on 127.0.0.1 only.
+There is no server, account or telemetry. The page listens on 127.0.0.1 unless it is told another address, which
+needs a page password (entry 12).
 
 - **Why:** the agent programs, their sign-ins and the code are already there, and nothing has to be sent elsewhere.
 - **Not chosen for now:** a hosted service, which would hold other people's code and credentials.
@@ -134,5 +135,41 @@ are settings like the others, so the file, the variables, `workroom config` and 
 - **The defaults** are what Workroom did before: every request asks, and a task may be merged without a review when
   the person presses for it. Nobody's setup changes behaviour; the text changes, so it is accepted once more.
 - **Not chosen:** reading files as a rule: the agent program reads its own work copy without asking, so a rule could
-  not hold. Rules per project, and presets ("careful", "hands-off"): later, once the single set has been used.
+  not hold. Presets ("careful", "hands-off"): later, once the rules have been used.
+- **Per project, since:** one set of rules and reach did not fit two kinds of work on one machine, such as a game that
+  needs its platform's API and a library that needs nothing. A project can have its own network list, tool folders,
+  other read-only folders and rules (`[projects."DIR"]` in the same file), each in place of the setting every project
+  has. They are settings like the others: kept outside the sandbox, checked as `start` checks them, written to the
+  record when the page changes them, used from the next start, and named in "Before you start", which asks again when
+  they change. A project is named by its folder, not by an id in the data folder, so the file means the same to a
+  person reading it and survives a new data folder. The agent program, its sign-in, the data folder and the port stay
+  the same for every project: they are this machine's, not the work's. The project table is where a later per-project
+  setting goes too, such as the tool servers (MCP) an agent of that project may use, which today it may not.
 - **Would change it:** work that is not a git repository, where "finishing" a task is a step other than a merge.
+
+## 12. Reached from elsewhere: an address, a password, and nothing more
+
+The page listens on 127.0.0.1 and needs no sign-in there, as before. `--host ADDRESS` (the setting `host`,
+`WORKROOM_HOST`) makes it listen on another address, and it refuses to start that way until `workroom password set` has
+stored a page password. A browser that is not this user's own on this machine (another machine, another account here,
+a proxy, a request addressed to another name) gets a sign-in page, and a session cookie once it signs in. HTTPS, single
+sign-on and how a phone reaches the machine are left to what the person already uses in front of it: a reverse proxy,
+a load balancer, a VPN.
+
+- **Why:** the programs compared (Hermes Agent, Paperclip, Kandev, OpenHands, agent-swarm, code-server, Coder, Open
+  WebUI) all start on localhost, and the ones that open to a network ask for a password or key first; Hermes refuses
+  to start without one, with no flag to skip it. None embeds a web server, a certificate service or a particular VPN.
+  Workroom is meant to fit whatever network a person or a company already has, not bring one.
+- **The password:** an Argon2id hash in `page-password` beside the settings file, mode 600, outside every agent's
+  sandbox. Sessions are random tokens kept in memory for a week at most; a changed or cleared password ends them all.
+  Wrong passwords: 5 a minute and 30 an hour, then the page stops checking for a while. The cookie is `HttpOnly` and
+  `SameSite=Strict`, and `Secure` when a proxy says the browser came over HTTPS. Changes still come only from the
+  page's own origin.
+- **A proxy is not trusted** to say who is asking: a request that carries a forwarding header, or names a host other
+  than 127.0.0.1 or localhost, needs a sign-in even when the proxy runs as this user.
+- **Not chosen:** an embedded reverse proxy such as Caddy, which is a second program in another language and whose
+  automatic certificates need a public domain and open ports, which a home machine rarely has. A built-in tunnel or
+  VPN (Tailscale, Cloudflare Tunnel), which would pick one network for everyone. A flag that listens on the network
+  without a password. Accounts for several people: one password, one person, as in entry 1.
+- **Would change it:** a team on one Workroom, which needs accounts and single sign-on; a release as a container
+  image, which needs the password set from the environment.

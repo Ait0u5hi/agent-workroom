@@ -88,10 +88,10 @@ const money = (x) => (x ? `$${Number(x).toFixed(4)}` : "");
 
 // What Workroom does, in plain words, read once before any agent starts. The server builds the text from the settings it
 // runs with and refuses to start an agent until this text, as it reads now, is accepted.
-async function loadConsent() {
+async function loadConsent(show = true) {
   S.consent = await api("GET", "/api/consent");
   $("#consent-banner").hidden = S.consent.accepted;
-  if (!S.consent.accepted) showConsent();
+  if (!S.consent.accepted) { if (show && $("#setup").hidden) showConsent(); }
   else $("#consent").hidden = true;
 }
 function showConsent() {
@@ -158,6 +158,50 @@ async function openSettings() {
   catch (e) { toast(e.message, true); }
 }
 
+// A project's own settings: each one a project can have, with its own value or the one every project has.
+async function openProjectSettings(id) {
+  try { S.projectSettings = await api("GET", `/api/projects/${id}/settings`); renderProjectSettings(); $("#project-settings").hidden = false; }
+  catch (e) { toast(e.message, true); }
+}
+function renderProjectSettings() {
+  const v = S.projectSettings;
+  const name = S.state?.projects.find((p) => p.id === v.project)?.name ?? v.path;
+  $("#ps-title").textContent = `Settings of ${name}`;
+  $("#ps-file").textContent = v.file ? `${v.path}, saved in ${v.file}` : v.path;
+  $("#ps-restart").hidden = !v.restart;
+  const words = (x) => (x === null || x === undefined ? "the default" : x === "" ? "(empty)" : x);
+  $("#ps-body").replaceChildren(...v.settings.map((r) => {
+    const own = r.value !== null;
+    const input = r.choices
+      ? h("select", { class: "setting-value" }, h("option", { value: "", selected: !own }, `as every project: ${words(r.every_project)}`),
+          r.choices.map((c) => h("option", { value: c, selected: r.value === c }, c)))
+      : h("input", { type: "text", class: "setting-value", value: r.value ?? "", placeholder: `as every project: ${words(r.every_project)}`, autocomplete: "off", spellcheck: "false" });
+    // As in Settings: an empty box beside a setting the project does not have is not taken as "empty".
+    const changed = () => (r.choices ? input.value !== (r.value ?? "") : own ? input.value !== r.value : input.value !== "");
+    const save = () => {
+      if (!changed()) return;
+      changeProjectSetting(r.choices && input.value === "" ? { key: r.key, unset: true } : { key: r.key, value: input.value });
+    };
+    const button = h("button", { class: "primary setting-save", type: "button", onclick: save, disabled: true }, "Save");
+    input.addEventListener(r.choices ? "change" : "input", () => (button.disabled = !changed()));
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
+    return h("div", { class: "setting", "data-key": r.key },
+      h("div", {}, h("span", { class: "key" }, r.key), h("span", { class: "dim small" }, r.what)),
+      h("div", { class: "row" },
+        h("span", { class: "mono small" }, own ? words(r.value) : words(r.every_project)),
+        h("span", { class: "pill" }, own ? "this project's own" : "as every project"),
+        r.restart ? h("span", { class: "pill info" }, "used from the next start") : null),
+      h("div", { class: "row" }, input, button,
+        own ? h("button", { class: "setting-unset", type: "button", onclick: () => changeProjectSetting({ key: r.key, unset: true }) }, "Use every project's") : null));
+  }));
+}
+async function changeProjectSetting(body) {
+  try {
+    S.projectSettings = await api("POST", `/api/projects/${S.projectSettings.project}/settings`, body);
+    renderProjectSettings(); toast(S.projectSettings.said ?? "Saved.");
+  } catch (e) { toast(e.message, true); }
+}
+
 // ------------------------------------------------------------------ the side column
 
 async function loadState() {
@@ -169,7 +213,7 @@ async function loadState() {
   const chosen = sel.value;
   sel.replaceChildren(...st.projects.map((p) => h("option", { value: p.id, selected: String(p.id) === chosen }, p.name)));
   $("#task-new").disabled = st.projects.length === 0;
-  editsChoice(st.agent.rules?.edits ?? "ask");
+  editsChoice(editsRuleOf(sel.value));
   renderSide();
   renderCockpit();
   if (S.viewName === "tasks") renderTaskTable();
@@ -180,7 +224,7 @@ const projectName = (id) => S.state?.projects.find((p) => p.id === id)?.name ?? 
 function renderSide() {
   const st = S.state;
   const needs = st.tasks.filter((t) => ["asks", "yours", "reviewed"].includes(stageOf(t)));
-  $("#needs-count").textContent = String(needs.length); $("#needs-count").hidden = !needs.length;
+  for (const c of ["#needs-count", "#tab-needs-n", "#needs-h-n"]) { $(c).textContent = String(needs.length); $(c).hidden = !needs.length; }
   $("#tasks-count").textContent = String(st.tasks.length);
   $("#projects").replaceChildren(...(st.projects.length ? st.projects.map((p) => h("div", { class: "project", "data-project": p.id },
     h("div", { class: "pname", title: p.path }, icon("branch"), h("span", {}, p.name),
@@ -193,6 +237,8 @@ function taskLink(t) {
   return h("button", { class: `tnav ${t.id === S.open ? "open" : ""}`, type: "button", "data-task": t.id, onclick: () => go(`task-${t.id}`) },
     h("span", { class: `dot ${STAGE_DOT[stageOf(t)]}` }), h("span", { class: "t" }, t.title), h("span", { class: "k" }, `T${t.id}`));
 }
+const editsOptions = (rule) => (rule === "allow" ? [["accept-edits", "allowed by your rules"]] : rule === "deny" ? [["ask", "refused by your rules"]] : [["ask", "ask me each time"], ["accept-edits", "allow in the sandbox"]])
+  .map(([value, text]) => h("option", { value }, text));
 // ------------------------------------------------------------------ what waits on the person
 
 // The tab's title counts the requests and questions that wait on the person, so a page in another tab still says so.
@@ -267,12 +313,16 @@ function checkPill(c) {
 }
 
 // The task form's choice on file edits, as the person's rules leave it: theirs to make only when the rule is "ask".
+// The rule on edits for a task of this project: its own, when it has one, else the one every project has.
+function editsRuleOf(projectId) {
+  const st = S.state;
+  return st?.projects.find((p) => String(p.id) === String(projectId))?.agent?.rules?.edits ?? st?.agent.rules?.edits ?? "ask";
+}
 function editsChoice(rule) {
   const sel = $("#task-mode");
   if (sel.dataset.rule === rule) return;
   sel.dataset.rule = rule;
-  const opts = rule === "allow" ? [["accept-edits", "allowed by your rules"]] : rule === "deny" ? [["ask", "refused by your rules"]] : [["ask", "ask me each time"], ["accept-edits", "allow in the sandbox"]];
-  sel.replaceChildren(...opts.map(([value, text]) => h("option", { value }, text)));
+  sel.replaceChildren(...editsOptions(rule));
   sel.disabled = rule !== "ask";
 }
 
@@ -291,17 +341,20 @@ async function checkProject() {
   $("#project-check").hidden = false;
   $("#pc-add").disabled ? $("#pc-back").focus() : $("#pc-add").focus();
 }
-function renderProjectCheck() {
-  const v = S.checked;
-  $("#pc-title").textContent = v.already ? `${v.name} is already a project` : `Add ${v.name} as a project?`;
-  $("#pc-path").textContent = v.path;
-  $("#pc-body").replaceChildren(h("table", { class: "pc-checks" }, h("tbody", {}, ...v.checks.map((c) => {
+function checksTable(v) {
+  return h("table", { class: "pc-checks" }, h("tbody", {}, ...v.checks.map((c) => {
     const [word, cls] = LEVEL_WORDS[c.level] ?? [c.level, ""];
     return h("tr", { "data-check": c.name },
       h("th", { scope: "row" }, c.name),
       h("td", {}, c.said, c.fix.length ? h("pre", { class: "pc-fix" }, c.fix.join("\n")) : null),
       h("td", { class: "pc-level" }, h("span", { class: `pill ${cls}` }, word)));
-  }))));
+  })));
+}
+function renderProjectCheck() {
+  const v = S.checked;
+  $("#pc-title").textContent = v.already ? `${v.name} is already a project` : `Add ${v.name} as a project?`;
+  $("#pc-path").textContent = v.path;
+  $("#pc-body").replaceChildren(checksTable(v));
   $("#pc-add").disabled = !v.ok || v.already;
 }
 async function addProject() {
@@ -320,6 +373,174 @@ async function createTask() {
   go(`task-${t.id}`);
 }
 
+// ------------------------------------------------------------------ setup
+
+// The first run on the page, in steps: what Workroom is, the machine's checks, "Before you start", the network an
+// agent may reach, a first project and a first task. Each step uses what the rest of the page uses (the same
+// endpoints, the same settings file, the same record), so skipping it loses nothing. The page password is not a step
+// yet: the page has no password of its own.
+const STEPS = [["welcome", "Welcome"], ["checks", "Check this machine"], ["rules", "Your rules"], ["network", "Network allow-list"], ["consent", "Before you start"], ["project", "First project"], ["task", "First task"]];
+// Each rule in words, and what each answer means. The words to choose are the settings file's own.
+const RULE_WORDS = {
+  "rules.edits": ["Changing a file", { allow: "goes ahead, inside the task's copy", ask: "asks you first", deny: "is refused" }],
+  "rules.commands": ["Running a command", { allow: "goes ahead, inside the sandbox", ask: "asks you first", deny: "is refused" }],
+  "rules.other_tools": ["Using any other tool", { allow: "goes ahead", ask: "asks you first", deny: "is refused" }],
+  "rules.finish_unreviewed": ["Finishing a change no review approved", { allow: "you may, with a warning", deny: "is refused: a review must approve it first" }],
+};
+const IDEAS = [
+  ["Explain this project", "Read-only: a good first run, with no edits to approve.", "Explain how this project is laid out and how its main parts fit together, with file paths. Do not change any file."],
+  ["Find one thing that fails", "Runs the project's own checks, then proposes a fix and asks first.", "Find the command this project uses to check itself, run it, and if something fails, propose the smallest fix."],
+  ["Improve the README", "A small change, and an easy first review.", "Read the README and add one short section a new reader is missing. Keep the change small."],
+];
+const setupDone = () => { try { return localStorage.getItem("workroom.setup") === "done"; } catch { return false; } };
+function openSetup(at = 0) { $("#settings").hidden = true; $("#consent").hidden = true; $("#setup").hidden = false; suGo(at); }
+function closeSetup() {
+  $("#setup").hidden = true;
+  try { localStorage.setItem("workroom.setup", "done"); } catch { /* private mode */ }
+}
+async function suGo(i) {
+  S.su = i;
+  const [key] = STEPS[i];
+  $("#su-steps").replaceChildren(...STEPS.map(([k, words], n) => h("li", { class: n < i ? "done" : n === i ? "on" : "", "data-step": k }, h("span", { class: "n" }, n < i ? "✓" : String(n + 1)), words)));
+  for (const sec of $$("#setup section[data-step]")) sec.hidden = sec.dataset.step !== key;
+  $("#su-stepno").textContent = `Step ${i + 1} of ${STEPS.length}`;
+  $("#su-bar").style.width = `${Math.round(((i + 1) / STEPS.length) * 100)}%`;
+  $("#su-back").hidden = i === 0;
+  $("#su-next").textContent = i === 0 ? "Start setup" : "Continue";
+  await (SU[key] ?? (() => {}))();
+  await suFile(key);
+}
+// The settings file as it reads now, beside every step. The setting a step changes is marked.
+async function suFile(key) {
+  try { S.settings = await api("GET", "/api/settings"); } catch { return; }
+  const v = S.settings;
+  $("#su-file-name").textContent = v.file ?? "no settings file";
+  const mark = { network: "agent.egress", rules: "rules." }[key];
+  const rows = v.settings.filter((r) => r.file_value !== null);
+  const marked = (k) => !!mark && (mark.endsWith(".") ? k.startsWith(mark) : k === mark);
+  $("#su-file").replaceChildren(...(rows.length ? rows.map((r) => h("div", { class: marked(r.key) ? "mark" : "" }, `${r.key} = ${JSON.stringify(r.file_value)}`)) : [h("div", { class: "dim" }, "# nothing set yet: every setting has its default")]),
+    ...(mark && !rows.some((r) => marked(r.key)) ? [h("div", { class: "mark dim" }, `# ${mark.replace(/\.$/, ".*")}: not in the file, the defaults`)] : []));
+}
+const SU = {
+  async checks() {
+    $("#su-checks").replaceChildren(h("div", { class: "dim" }, "Checking…"));
+    const d = await api("GET", "/api/doctor").catch((e) => ({ error: e.message }));
+    if (d.error) return $("#su-checks").replaceChildren(h("div", { class: "banner bad" }, d.error));
+    const mark = { ok: ["✓", "ok"], warn: ["!", "warn"], fail: ["✕", "bad"] };
+    $("#su-checks").replaceChildren(...d.checks.map((c) => {
+      const [sign, cls] = mark[c.level] ?? ["?", ""];
+      const fix = c.fix.length ? h("pre", { class: "pc-fix", hidden: true }, c.fix.join("\n")) : null;
+      return h("div", { class: "su-check", "data-check": c.name }, h("span", { class: `sign ${cls}` }, sign),
+        h("div", { class: "grow" }, h("div", {}, h("b", {}, c.name)), h("div", { class: "dim small" }, c.said), fix),
+        fix ? h("button", { type: "button", onclick: () => (fix.hidden = !fix.hidden) }, "How to fix") : null);
+    }), h("div", { class: "row spaced" }, h("span", { class: `pill ${d.ok ? "ok" : "bad"}` }, d.ok ? "nothing blocks agents" : "something blocks agents: see the fixes"),
+      h("button", { type: "button", onclick: () => SU.checks() }, "Check again")));
+  },
+  async consent() {
+    await loadConsent(false).catch((e) => toast(e.message, true));
+    const c = S.consent;
+    if (!c) return;
+    $("#su-consent-intro").textContent = c.intro;
+    $("#su-consent-later").hidden = !S.settings?.restart;
+    $("#su-consent").replaceChildren(...(c.accepted ? [h("div", { class: "banner ok" }, "You have accepted this. It is in the record.")] : []),
+      ...c.sections.map((p) => h("div", { class: "consent-part" }, h("h4", {}, p.title), h("p", {}, p.text))));
+    $("#su-agree").closest("label").hidden = c.accepted;
+    $("#su-next").textContent = c.accepted ? "Continue" : "I agree, continue";
+  },
+  async rules() {
+    const v = S.settings = await api("GET", "/api/settings");
+    const rows = v.settings.filter((r) => r.key.startsWith("rules.") && r.choices);
+    $("#su-rules").replaceChildren(...rows.map((r) => {
+      const [title, means] = RULE_WORDS[r.key] ?? [r.key, {}];
+      const select = h("select", { "aria-label": title }, h("option", { value: "", selected: !r.file_value }, `the default (${r.value})`),
+        r.choices.map((c) => h("option", { value: c, selected: r.file_value === c }, c)));
+      const said = h("span", { class: "dim small" }, means[select.value || r.value] ?? "");
+      select.addEventListener("change", async () => {
+        said.textContent = means[select.value || r.value] ?? "";
+        try { S.settings = await api("POST", "/api/settings", select.value ? { key: r.key, value: select.value } : { key: r.key, unset: true }); toast(S.settings.said ?? "Saved."); suFile("rules"); SU.rules(); }
+        catch (e) { toast(e.message, true); }
+      });
+      const by = ["environment", "flag"].includes(r.by) && r.file_value !== null ? h("div", { class: "small warn-text" }, `${r.variable ?? "a flag"} wins over the file here.`) : null;
+      return h("div", { class: "su-rule", "data-key": r.key }, h("div", { class: "grow" }, h("b", {}, title), h("div", {}, said), by), select);
+    }), v.restart ? h("div", { class: "banner info spaced" }, "Saved. Rules are used from the next start, and \"Before you start\" asks again with them.") : "",
+      h("div", { class: "dim small spaced" }, "A question an agent asks you is always yours to answer, and a second agent that reviews a change may only read."));
+  },
+  async network() {
+    const v = S.settings = await api("GET", "/api/settings");
+    const r = v.settings.find((x) => x.key === "agent.egress");
+    if (!r) return $("#su-network").replaceChildren(h("div", { class: "dim" }, "This setting is not on this version."));
+    const list = (r.file_value ?? r.value ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    const save = async (next) => {
+      try { S.settings = await api("POST", "/api/settings", { key: "agent.egress", value: next.join(",") }); toast(S.settings.said ?? "Saved."); SU.network(); suFile("network"); }
+      catch (e) { toast(e.message, true); }
+    };
+    const input = h("input", { type: "text", id: "su-egress", class: "grow", placeholder: "host:port, for example registry.npmjs.org:443", autocomplete: "off", spellcheck: "false" });
+    const add = () => { const x = input.value.trim(); if (!x) return; save([...list, /:\d+$/.test(x) ? x : `${x}:443`]); };
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
+    const now = S.state?.agent?.network ?? [];
+    $("#su-network").replaceChildren(
+      h("div", { class: "row su-hosts" }, ...(list.length ? list.map((x, i) => h("span", { class: "chip host", "data-host": x }, x,
+        h("button", { class: "x", type: "button", title: `Take ${x} off the list`, "aria-label": `Take ${x} off the list`, onclick: () => save(list.filter((_, j) => j !== i)) }, "×"))) : [h("span", { class: "dim" }, "Nothing: agents reach no network at all, not even the model's own service.")])),
+      h("div", { class: "row" }, input, h("button", { class: "primary", id: "su-egress-add", type: "button", onclick: add }, "Add")),
+      h("div", { class: "dim small" }, `Agents reach now: ${now.length ? now.join(", ") : "nothing"}. ${r.file_value === null ? "The list above is the default; adding to it writes it to the file." : ""}`),
+      r.by === "environment" ? h("div", { class: "small warn-text" }, `${r.variable} is set where Workroom runs, and it wins over the file.`) : "",
+      r.restart ? h("div", { class: "banner info" }, "Saved. It is used from the next start, and \"Before you start\" asks again if it widens what an agent reaches.") : "");
+  },
+  async project() {
+    const have = S.state?.projects ?? [];
+    $("#su-project").replaceChildren(have.length ? h("div", { class: "banner ok" }, `Already added: ${have.map((p) => p.name).join(", ")}. You can add another or continue.`) : "");
+  },
+  async task() {
+    const st = S.state;
+    $("#su-task-project").replaceChildren(...(st?.projects ?? []).map((p) => h("option", { value: p.id }, p.name)));
+    $("#su-mode").replaceChildren(...editsOptions(st?.agent?.rules?.edits ?? "ask"));
+    $("#su-mode").disabled = (st?.agent?.rules?.edits ?? "ask") !== "ask";
+    $("#su-ideas").replaceChildren(...IDEAS.map(([title, what, prompt]) => h("button", { class: "box su-idea", type: "button", onclick: () => { $("#su-prompt").value = prompt; suTaskLabel(); } }, h("b", {}, title), h("span", { class: "dim small" }, what))));
+    suTaskLabel();
+  },
+};
+function suTaskLabel() {
+  const has = S.state?.projects?.length;
+  $("#su-next").textContent = !has ? "Open the cockpit" : $("#su-prompt").value.trim() ? "Start the task" : "Open the cockpit";
+}
+async function suCheckProject() {
+  const path = $("#su-path").value.trim();
+  if (!path) return toast("Give the folder of a git repository.", true);
+  let v;
+  try { v = await api("POST", "/api/projects/check", { path }); } catch (e) { return toast(e.message, true); }
+  const add = h("button", { class: "primary", id: "su-add", type: "button", disabled: !v.ok || v.already, onclick: async () => {
+    const p = await act(() => api("POST", "/api/projects", { path: v.path }), "Project added.");
+    if (p) { await loadState().catch(() => {}); $("#su-path").value = ""; SU.project(); }
+  } }, v.already ? "Already a project" : "Add project");
+  $("#su-project").replaceChildren(h("div", { class: "pc-path mono" }, v.path), checksTable(v), h("div", { class: "row spaced" }, add));
+}
+async function suNext() {
+  const [key] = STEPS[S.su];
+  if (key === "consent" && S.consent && !S.consent.accepted) {
+    if (!$("#su-agree").checked) return toast("Tick the box to say you have read it, or skip setup for now.", true);
+    const r = await act(() => api("POST", "/api/consent", { hash: S.consent.hash }), "Accepted. It is in the record.");
+    if (!r) return SU.consent();
+    S.consent = r; $("#consent-banner").hidden = true; checkRecord();
+  }
+  if (key === "task") {
+    const prompt = $("#su-prompt").value.trim();
+    closeSetup();
+    if (!prompt || !S.state?.projects?.length) return go("cockpit");
+    const t = await act(() => api("POST", "/api/tasks", { project_id: Number($("#su-task-project").value), title: prompt.split("\n")[0].slice(0, 80), prompt, model: $("#su-model").value, mode: $("#su-mode").value }), "Task created. Start it from the panel on the right.");
+    if (t) { await loadState().catch(() => {}); go(`task-${t.id}`); }
+    return;
+  }
+  suGo(S.su + 1);
+}
+$("#su-next").addEventListener("click", suNext);
+$("#su-back").addEventListener("click", () => suGo(Math.max(0, S.su - 1)));
+$("#su-check").addEventListener("click", suCheckProject);
+$("#su-path").addEventListener("keydown", (e) => { if (e.key === "Enter") suCheckProject(); });
+$("#su-prompt").addEventListener("input", suTaskLabel);
+$("#setup-skip").addEventListener("click", () => { closeSetup(); if (S.consent && !S.consent.accepted) showConsent(); });
+$("#setup-open").addEventListener("click", () => openSetup());
+$("#empty-setup").addEventListener("click", () => openSetup());
+
 // ------------------------------------------------------------------ views and the Cockpit
 
 // One view at a time beside the left column. The address says which (#cockpit, #needs, #task-7), so a reload or the
@@ -330,7 +551,7 @@ function showView(name) {
   for (const v of VIEWS) $(`#view-${v}`, document)?.toggleAttribute("hidden", v !== name);
   $("#task").hidden = name !== "task";
   $("#main").classList.toggle("full", name === "task");
-  for (const b of $$(".nav-item[data-view]")) b.classList.toggle("on", b.dataset.view === name);
+  for (const b of $$(".nav-item[data-view], #tabbar [data-view]")) b.classList.toggle("on", b.dataset.view === name);
   if (name !== "task") { S.open = null; for (const b of $$(".tnav.open")) b.classList.remove("open"); }
   if (name === "record") renderRecordView();
   if (name === "sandbox") renderSandboxView();
@@ -342,7 +563,8 @@ function route() {
   const m = /^#task-(\d+)$/.exec(location.hash);
   if (m) { const id = Number(m[1]); if (id !== S.open || S.viewName !== "task") openTask(id); return; }
   const name = location.hash.slice(1);
-  showView(VIEWS.includes(name) && name !== "task" ? name : "cockpit");
+  const home = matchMedia("(max-width: 640px)").matches ? "needs" : "cockpit";
+  showView(VIEWS.includes(name) && name !== "task" ? name : home);
 }
 
 const ago = (ts) => {
@@ -382,7 +604,7 @@ function askWhat(p) {
 // One card for one task that waits on the person, with the buttons that answer it.
 function needCard(t) {
   const stage = stageOf(t);
-  const head = (tag, cls = "warn") => h("div", { class: "top" }, h("span", {}, `T${t.id}`), h("span", {}, projectName(t.project_id)), h("span", { class: `pill ${cls} tag` }, tag));
+  const head = (tag, cls = "warn") => h("div", { class: "top" }, h("span", {}, `T${t.id}`), h("span", {}, projectName(t.project_id)), h("span", { class: `pill ${cls} tag` }, tag), h("span", { class: "age" }, ago(t.state_ts)));
   const open = (label = "Open", tab) => h("button", { type: "button", onclick: () => { go(`task-${t.id}`); if (tab) setTimeout(() => showTab(tab), 150); } }, label);
   if (stage === "asks") {
     const p = S.asks[t.id]?.perms?.[0];
@@ -401,7 +623,7 @@ function needCard(t) {
     return h("div", { class: `need ${approve ? "ready" : "changes"}`, "data-task": t.id },
       head(approve ? "ready to finish" : "changes asked", approve ? "ok" : "bad"), h("h3", {}, t.title),
       h("div", { class: "what" }, approve ? `The reviewer approves commit ${short(t.head_sha).slice(0, 7)}.` : "The reviewer asks for changes."),
-      h("div", { class: "row" }, approve ? open("Review & finish", "review") : open("Read the review", "review"), approve ? open("Send back", "review") : null));
+      h("div", { class: "row" }, approve ? open("Review & finish", "changes") : open("Read the review", "changes"), approve ? open("Send back", "changes") : null));
   }
   return h("div", { class: "need", "data-task": t.id }, head(t.review && !t.review_current ? "changed since review" : "your turn"), h("h3", {}, t.title),
     h("div", { class: "what" }, activityWords(t.activity) || "The agent's turn ended."),
@@ -428,7 +650,9 @@ async function renderCockpit() {
   const cards = needs.map(needCard);
   $("#needs-cards").replaceChildren(...(cards.length ? cards : [h("div", { class: "empty-note" }, "Nothing waits on you.")]));
   $("#needs-list").replaceChildren(...(needs.length ? needs.map(needCard) : [h("div", { class: "empty-note" }, "Nothing waits on you.")]));
-  $("#running-n").textContent = String(running.length);
+  $("#running-n").textContent = $("#needs-running-n").textContent = String(running.length);
+  $("#needs-running").replaceChildren(...(running.length ? running.map((t) => h("button", { class: "mini", type: "button", "data-task": t.id, onclick: () => go(`task-${t.id}`) },
+    h("span", { class: "dot info" }), h("span", { class: "t" }, `T${t.id} ${t.title}`), h("span", { class: "dim" }, ago(t.state_ts)))) : [h("div", { class: "empty-note" }, "No agent is working.")]));
   $("#running").replaceChildren(...(running.length ? running.map((t) => h("div", { class: "run", "data-task": t.id, onclick: () => go(`task-${t.id}`) },
     h("span", { class: "k" }, `T${t.id}`),
     h("div", {}, h("div", { class: "t" }, t.title), h("div", { class: "sub" }, [projectName(t.project_id), t.model, t.state === "reviewing" ? "reviewer" : ""].filter(Boolean).join(" · "))),
@@ -490,8 +714,10 @@ function renderTaskTable() {
       h("td", { class: "dim" }, `T${t.id}`), h("td", {}, t.title), h("td", {}, projectName(t.project_id)), h("td", {}, statePill(t)),
       h("td", {}, t.review ? `${t.review === "approve" ? "approve" : "changes asked"}${t.review_current ? "" : " (out of date)"}` : ""),
       h("td", {}, t.model || "default"), h("td", {}, checkPill(t.check) ?? ""), h("td", { class: "dim" }, ago(t.state_ts)))))));
-  $("#project-table").replaceChildren(st.projects.length ? h("table", { class: "projects" }, h("thead", {}, h("tr", {}, ["project", "folder", "base", "check command"].map((x) => h("th", {}, x)))),
-    h("tbody", {}, st.projects.map((p) => h("tr", { "data-project": p.id }, h("td", {}, p.name), h("td", { class: "mono dim" }, p.path), h("td", { class: "mono" }, p.base_branch), h("td", {}, checkCommandRow(p))))))
+  $("#project-table").replaceChildren(st.projects.length ? h("table", { class: "projects" }, h("thead", {}, h("tr", {}, ["project", "folder", "base", "check command", "its own settings"].map((x) => h("th", {}, x)))),
+    h("tbody", {}, st.projects.map((p) => h("tr", { "data-project": p.id }, h("td", {}, p.name), h("td", { class: "mono dim" }, p.path), h("td", { class: "mono" }, p.base_branch), h("td", {}, checkCommandRow(p)),
+      h("td", {}, h("button", { class: "project-settings-open", type: "button", title: "What this project's agents may reach and do, in place of what every project has", onclick: () => openProjectSettings(p.id) },
+        p.own_settings?.length ? `${p.own_settings.length} of its own` : "as every project"))))))
     : h("p", { class: "empty-note" }, "No project yet."));
 }
 function verifyBanner(ver, id) {
@@ -550,6 +776,7 @@ async function refreshTask() {
   for (const e of v.events) appendEvent(e);
   renderMeta();
   if (S.tab !== "session") renderTab();
+  else renderFinishBar();
 }
 
 // The last finished review, with `current`: whether the task's branch is still at the commit the reviewer saw.
@@ -825,30 +1052,14 @@ function questionCard(p) {
 function showTab(tab) {
   S.tab = tab;
   for (const b of $("#tabs").children) b.classList.toggle("on", b.dataset.tab === tab);
-  for (const name of ["session", "changes", "review", "record"]) $(`#pane-${name}`).hidden = name !== tab;
+  for (const name of ["session", "changes", "record"]) $(`#pane-${name}`).hidden = name !== tab;
+  $("#task").classList.toggle("reviewing", tab === "changes");
   if (tab === "session") { const box = $("#stream"); box.scrollTop = box.scrollHeight; } else renderTab();
 }
 async function renderTab() {
   const id = S.open;
   if (S.tab === "changes") {
-    const d = await api("GET", `/api/tasks/${id}/diff`).catch((e) => ({ error: e.message }));
-    if (S.open !== id || S.tab !== "changes") return;
-    if (d.error) { $("#diff-head").textContent = d.error; return; }
-    $("#diff-head").textContent = d.head ? `Branch ${d.branch}, ${short(d.base)} to ${short(d.head)}: ${d.files.length} file${d.files.length === 1 ? "" : "s"} changed${d.cut ? " (the patch below is cut for length)" : ""}` : "The task has no worktree yet.";
-    S.looked = d.head || null;
-    $("#diff-stat").textContent = d.stat ?? "";
-    const cls = (line) => (line.startsWith("diff --git") ? "file" : line.startsWith("@@") ? "hunk" : line.startsWith("+") && !line.startsWith("+++") ? "add" : line.startsWith("-") && !line.startsWith("---") ? "del" : "");
-    $("#diff").replaceChildren(...(d.patch ? d.patch.split("\n").map((line) => h("div", { class: cls(line) }, line)) : [h("div", { class: "dim" }, "No change on the task's branch yet.")]));
-  } else if (S.tab === "review") {
-    const r = lastReview();
-    const running = S.view.task.state === "reviewing";
-    const body = $("#review-body");
-    if (!r) body.replaceChildren(h("div", { class: "banner info" }, running ? "A second agent is reviewing the change now. Its output is in the Session tab." : "No review yet. A review is a second agent in its own sandbox: it gets the change and may only read."));
-    else body.replaceChildren(...[
-      // Only what is a box goes in: replaceChildren writes a bare null out as the word "null".
-      r.current ? null : h("div", { class: "banner bad", id: "review-stale" }, `This review is of an earlier state of the change (commit ${short(r.head) || "unknown"}). The change has moved on since, so the review does not cover it: review again before you finish.`),
-      h("div", { class: `banner ${r.verdict === "approve" ? "ok" : "bad"}`, id: "review-verdict" }, r.verdict === "approve" ? "The reviewer approves." : r.verdict === "request_changes" ? "The reviewer asks for changes." : "The review ended without a verdict."),
-      h("div", { class: "review-text" }, r.summary || "(the reviewer wrote nothing)")].filter(Boolean));
+    await renderReview(id);
   } else if (S.tab === "record") {
     const all = $("#record-all").checked;
     const [rec, ver] = await Promise.all([api("GET", all ? "/api/record?limit=1000" : `/api/record?task=${id}&limit=400`), api("GET", "/api/record/verify")]).catch((e) => [{ entries: [], total: 0 }, { ok: false, problems: [{ problem: e.message }] }]);
@@ -856,6 +1067,98 @@ async function renderTab() {
     $("#record-verify").replaceChildren(verifyBanner(ver, "verify-banner"));
     $("#record-body").replaceChildren(recordTable(rec.entries));
   }
+}
+
+// ------------------------------------------------------------------ review and finish
+
+// The change as the person reads it before finishing: the files on the left, one file's diff (or all of them) in the
+// middle, the second agent's review on the right, and a bar whose Finish takes the commit read here.
+S.file = null;
+async function renderReview(id) {
+  const [d, rec] = await Promise.all([api("GET", `/api/tasks/${id}/diff`).catch((e) => ({ error: e.message })), api("GET", `/api/record?task=${id}&limit=6`).catch(() => null)]);
+  if (S.open !== id || S.tab !== "changes") return;
+  if (d.error) { $("#diff-head").textContent = d.error; return; }
+  const { task, project } = S.view;
+  // What the person reads is what Finish takes: a finish of any other commit is refused.
+  S.looked = d.head || null;
+  const files = parsePatch(d.patch);
+  S.files = { id, head: task.head_sha ?? "", list: files, cut: d.cut, count: d.files.length };
+  const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
+  $("#diff-head").textContent = d.head ? `${d.branch} @ ${short(d.head).slice(0, 7)} → ${project.base_branch} @ ${short(d.base).slice(0, 7)} · ${d.files.length} file${d.files.length === 1 ? "" : "s"} +${add} −${del}` : "The task has no worktree yet.";
+  $("#rv-count").textContent = `Edited ${d.files.length} file${d.files.length === 1 ? "" : "s"}`;
+  $("#rv-lines").replaceChildren(h("span", { class: "add" }, `+${add}`), " ", h("span", { class: "del" }, `−${del}`));
+  $("#rv-short").replaceChildren(...files.slice(0, 2).map((f) => h("div", {}, `${f.path} +${f.add}${f.del ? ` −${f.del}` : ""}`)), files.length > 2 ? h("div", { class: "dim" }, `+${files.length - 2} more`) : "");
+  const author = S.view.sessions.filter((x) => x.role !== "reviewer").map((x) => x.id);
+  const said = [...S.view.events].reverse().find((e) => e.kind === "say" && author.includes(e.session_id));
+  const spent = (S.view.turns ?? []).reduce((n, t) => n + Math.max(0, (t.ended_ts || t.started_ts) - t.started_ts), 0);
+  const r = lastReview();
+  $("#rv-by").textContent = `Worked for ${spent < 60 ? `${Math.round(spent)}s` : `${Math.round(spent / 60)}m`} · written by the agent${r ? ", checked by the reviewer" : ", not reviewed yet"}`;
+  $("#rv-said").textContent = said?.data?.text ?? "(the agent said nothing)";
+  $("#rv-n").textContent = String(d.files.length);
+  $("#rv-cut").textContent = d.cut ? "the patch is cut for length" : "";
+  if (S.file && !files.some((f) => f.path === S.file)) S.file = null;
+  const pick = (path) => { S.file = path; renderReviewFiles(files); renderDiff(files, d.patch); };
+  S.pickFile = pick;
+  renderReviewFiles(files);
+  renderDiff(files, d.patch);
+  // How it was tested: the project's check, which Workroom runs itself, on the commit read here or an earlier one.
+  const c = S.view.check;
+  $("#rv-tested").replaceChildren(...(!project.check_command ? [h("div", { class: "dim" }, "No check command for this project. Set one in Tasks, under Projects, and Workroom runs it on the work after each turn.")]
+    : !c ? [h("div", { class: "dim" }, "Check "), h("span", { class: "mono" }, project.check_command), h("span", { class: "dim" }, ": not run yet.")]
+    : [h("div", {}, checkPill({ ...c, current: c.head === d.head })), h("div", { class: "mono dim" }, `$ ${c.command}`),
+      h("div", { class: "dim" }, `${c.head === d.head ? "on the commit you read" : `on ${short(c.head).slice(0, 7)}, not the commit you read`}${c.state === "running" ? "" : ` · ${seconds(c.duration_ms)}`}${c.why ? ` · ${c.why}` : ""}`),
+      c.output && c.state !== "passed" ? h("pre", { class: "toolout" }, c.output.split("\n").slice(-12).join("\n")) : ""]));
+  // The review, beside the change.
+  const running = task.state === "reviewing";
+  $("#rv-verdict").className = `pill ${r ? (r.verdict === "approve" && r.current ? "ok" : "bad") : ""}`;
+  $("#rv-verdict").textContent = r ? (r.verdict === "approve" ? "approve" : r.verdict === "request_changes" ? "changes asked" : "no verdict") : running ? "reviewing" : "not yet";
+  if (!r) $("#review-body").replaceChildren(h("div", { class: "dim small" }, running ? "A second agent is reviewing the change now. Its output is in the conversation." : "No review yet. A review is a second agent in its own sandbox: it gets the change and may only read."),
+    running ? "" : h("button", { class: "spaced", type: "button", onclick: () => $("#act-review").click() }, "Ask for review"));
+  else $("#review-body").replaceChildren(...[
+    // Only what is a box goes in: replaceChildren writes a bare null out as the word "null".
+    r.current ? null : h("div", { class: "banner bad", id: "review-stale" }, `This review is of an earlier state of the change (commit ${short(r.head).slice(0, 7) || "unknown"}). The change has moved on since, so the review does not cover it: review again before you finish.`),
+    h("div", { class: "dim small", id: "review-verdict" }, r.verdict === "approve" ? "The reviewer approves." : r.verdict === "request_changes" ? "The reviewer asks for changes." : "The review ended without a verdict."),
+    h("div", { class: "review-text" }, r.summary || "(the reviewer wrote nothing)")].filter(Boolean));
+  $("#act-sendback").textContent = `Send back to T${task.id}`;
+  $("#rv-record-title").textContent = `Record for T${task.id}`;
+  $("#rv-record").replaceChildren(...(rec?.entries ?? []).map((e) => h("div", {}, `#${e.seq} ${e.action}`)),
+    h("div", { class: `spaced ${S.verified?.ok ? "add" : "del"}` }, S.verified ? (S.verified.ok ? "chain checks out" : "the record does NOT check out") : ""));
+  renderFinishBar();
+}
+function renderReviewFiles(files) {
+  const all = h("button", { class: `rf ${S.file ? "" : "on"}`, type: "button", onclick: () => S.pickFile(null) }, h("span", { class: "p" }, "All files"));
+  $("#rv-files").replaceChildren(all, ...files.map((f) => h("button", { class: `rf ${S.file === f.path ? "on" : ""}`, type: "button", title: f.path, "data-file": f.path, onclick: () => S.pickFile(f.path) },
+    h("span", { class: "p" }, f.path), h("span", { class: "add" }, `+${f.add}`), h("span", { class: "del" }, `−${f.del}`))));
+}
+// One file's diff with its line numbers, old and new; or every file, one after another.
+function renderDiff(files, patch) {
+  if (!patch) { $("#rv-file").textContent = ""; return $("#diff").replaceChildren(h("div", { class: "dim nolines" }, "No change on the task's branch yet.")); }
+  const shown = S.file ? files.filter((f) => f.path === S.file) : files;
+  $("#rv-file").textContent = S.file ?? `${files.length} file${files.length === 1 ? "" : "s"}`;
+  const rows = [];
+  for (const f of shown) {
+    if (!S.file) rows.push(h("div", { class: "file" }, h("span", { class: "ln" }), h("span", { class: "ln" }), h("span", { class: "code" }, f.path)));
+    let o = 0, n = 0;
+    for (const line of f.lines) {
+      const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
+      if (hunk) { o = Number(hunk[1]); n = Number(hunk[2]); rows.push(h("div", { class: "hunk" }, h("span", { class: "ln" }), h("span", { class: "ln" }), h("span", { class: "code" }, line))); continue; }
+      if (/^(index |--- |\+\+\+ |new file|deleted file|similarity|rename |old mode|new mode|Binary)/.test(line)) continue;
+      if (line.startsWith("+")) rows.push(h("div", { class: "add" }, h("span", { class: "ln" }), h("span", { class: "ln" }, n++), h("span", { class: "code" }, line)));
+      else if (line.startsWith("-")) rows.push(h("div", { class: "del" }, h("span", { class: "ln" }, o++), h("span", { class: "ln" }), h("span", { class: "code" }, line)));
+      else if (line.startsWith("\\")) rows.push(h("div", { class: "dim" }, h("span", { class: "ln" }), h("span", { class: "ln" }), h("span", { class: "code" }, line)));
+      else if (line !== "" || o) rows.push(h("div", {}, h("span", { class: "ln" }, o++), h("span", { class: "ln" }, n++), h("span", { class: "code" }, line)));
+    }
+  }
+  $("#diff").replaceChildren(...rows);
+}
+// The bar's buttons are the task's own buttons, shown and named the same way.
+function renderFinishBar() {
+  for (const [bar, own] of [["#fin-merge", "#act-merge"], ["#fin-anyway", "#act-anyway"], ["#fin-update", "#act-update"]]) {
+    $(bar).hidden = $(own).hidden; $(bar).textContent = $(own).textContent;
+  }
+  const head = short(S.looked ?? "").slice(0, 7);
+  if (head && !$("#fin-merge").hidden) $("#fin-merge").textContent = `Finish ${head}`;
+  $("#fin-sendback").hidden = $("#act-sendback").disabled;
 }
 
 // A record entry's detail, one `name: value` per line, long values cut (the whole entry is in the record file).
@@ -897,7 +1200,7 @@ async function checkRecord(fresh = false) {
   const pill = $("#record-pill");
   try {
     const v = await api("GET", `/api/record/verify${fresh ? "?fresh=1" : ""}`);
-    pill.replaceChildren(icon("link"), v.ok ? `record ${v.entries} · checks out` : "record: DOES NOT CHECK OUT"); pill.className = `chip mono ${v.ok ? "ok" : "bad"}`;
+    S.verified = v; pill.replaceChildren(icon("link"), v.ok ? `record ${v.entries} · checks out` : "record: DOES NOT CHECK OUT"); pill.className = `chip mono ${v.ok ? "ok" : "bad"}`;
     pill.title = `The record of every step, and whether it checks out. Last checked ${when(v.checked_ts)}; click to check it all again.`;
   }
   catch (e) { pill.textContent = "record: cannot be read"; pill.className = "chip mono bad"; }
@@ -938,7 +1241,7 @@ $("#jump").addEventListener("change", () => {
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "k" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $("#jump").focus(); }
-  if (e.key === "Escape") for (const o of $$(".overlay:not([hidden])")) if (o.id !== "consent") o.hidden = true;
+  if (e.key === "Escape") for (const o of $$(".overlay:not([hidden])")) if (o.id !== "consent" && o.id !== "setup") o.hidden = true;
 });
 window.addEventListener("hashchange", route);
 $("#task-create").addEventListener("click", createTask);
@@ -959,6 +1262,10 @@ $("#act-discard").addEventListener("click", async () => {
 });
 $("#record-all").addEventListener("change", () => { if (S.tab === "record") renderTab(); });
 $("#toast").addEventListener("click", () => ($("#toast").hidden = true));
+$("#fin-merge").addEventListener("click", () => $("#act-merge").click());
+$("#fin-anyway").addEventListener("click", () => $("#act-anyway").click());
+$("#fin-update").addEventListener("click", () => $("#act-update").click());
+$("#fin-sendback").addEventListener("click", () => { $("#sendback-note").focus(); $("#sendback-note").scrollIntoView({ block: "center" }); });
 $("#act-sendback").addEventListener("click", async () => { const r = await taskAct("sendback", { text: $("#sendback-note").value }, "Sent back to the author."); if (r) { $("#sendback-note").value = ""; showTab("session"); } });
 const SLASH = { stop: "#act-stop", review: "#act-review", finish: "#act-merge", update: "#act-update", start: "#act-start" };
 async function sendFollowup() {
@@ -988,18 +1295,23 @@ $("#tabs").addEventListener("click", (e) => { const tab = e.target?.dataset?.tab
 $("#consent-accept").addEventListener("click", acceptConsent);
 $("#settings-open").addEventListener("click", openSettings);
 $("#settings-close").addEventListener("click", () => ($("#settings").hidden = true));
+$("#ps-close").addEventListener("click", () => ($("#project-settings").hidden = true));
+$("#task-project").addEventListener("change", () => editsChoice(editsRuleOf($("#task-project").value)));
 $("#consent-later").addEventListener("click", () => ($("#consent").hidden = true));
 $("#consent-open").addEventListener("click", () => loadConsent().then(showConsent).catch((e) => toast(e.message, true)));
 $("#notify-toggle").addEventListener("click", () => toggleNotify().catch((e) => toast(e.message, true)));
 $("#record-pill").addEventListener("click", () => { checkRecord(true); go("record"); });
 
 // A consent that cannot be read stops no one from seeing their tasks: an agent's start asks for it again anyway.
-await loadConsent().catch((e) => toast(`"Before you start" could not be read: ${e.message}`, true));
+await loadConsent(false).catch((e) => toast(`"Before you start" could not be read: ${e.message}`, true));
 try {
   await loadState();
   S.lastEvent = S.state.last_event ?? 0;
   route();
 } catch (e) { toast(`The program did not answer: ${e.message}`, true); }
+// A first run (no project yet, setup not done or skipped in this browser) opens the setup steps.
+if (S.state && !S.state.projects.length && !setupDone()) openSetup();
+else if (S.consent && !S.consent.accepted) showConsent();
 connect();
 checkRecord(true);
 setInterval(checkRecord, 20000);

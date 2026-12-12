@@ -6,6 +6,7 @@ mod db;
 mod doctor;
 mod engine;
 mod first_project;
+mod password;
 mod record;
 mod settings;
 mod setup;
@@ -42,6 +43,7 @@ fn main() -> ExitCode {
         }
         Some("start") => api::main(&args[1..]),
         Some("config") => settings::main(&args[1..]),
+        Some("password") => password::main(&args[1..]),
         Some("doctor") => doctor::main(&args[1..]),
         Some("consent") => consent::main(&args[1..]),
         Some("setup") => setup::main(&args[1..]),
@@ -56,7 +58,7 @@ fn main() -> ExitCode {
         Some("wall-settings") => wall_settings(&args[1..]),
         _ => {
             eprintln!(
-                "usage: workroom --version | setup | start | doctor | consent COMMAND | config COMMAND | record COMMAND | wall-settings [--home DIR]"
+                "usage: workroom --version | setup | start | doctor | consent COMMAND | config COMMAND | password COMMAND | record COMMAND | wall-settings [--home DIR]"
             );
             ExitCode::from(2)
         }

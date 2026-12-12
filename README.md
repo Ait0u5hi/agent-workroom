@@ -58,21 +58,41 @@ a build from source.
 
 ## Open it from another computer or phone
 
-The page listens on 127.0.0.1 only and has no password yet, so it does not open to your network. To use it from another
-computer, go through SSH, which signs you in to the machine first:
+The page listens on 127.0.0.1 and asks for no password there. To use it from elsewhere, pick one:
+
+**Through SSH**, with nothing to set up. Leave this running and open `http://127.0.0.1:7480/` on the computer you typed
+it on:
 
 ```
 ssh -N -L 7480:127.0.0.1:7480 you@the-machine
 ```
 
-Leave that running and open `http://127.0.0.1:7480/` on the computer you typed it on. Use the same port on both sides:
-the page answers only requests addressed to its own port on `127.0.0.1` or `localhost`, so `-L 9000:127.0.0.1:7480`
-is refused. On a phone, an SSH app that can forward a local port may do the same.
+Use the same port on both sides: the page answers only requests addressed to its own port on `127.0.0.1` or
+`localhost`, so `-L 9000:127.0.0.1:7480` is refused.
 
-A reverse proxy, Tailscale Serve, or a public tunnel such as Cloudflare Tunnel or ngrok does not work for now, on purpose: the page
-answers only its own address and only programs of the user who started it, and without a password a public address
-would hand your machine to anyone who has it. A password for the page, after which it may listen on
-another address, is planned in [onboarding.md](docs/onboarding.md#7-password-and-other-machines).
+**On the network, with a page password.** Set a password, then start with an address to listen on (`0.0.0.0` is
+every address of the machine):
+
+```
+workroom password set
+workroom start --host 0.0.0.0
+```
+
+A browser anywhere else gets a sign-in page; your own browser on the machine still does not. Without a password,
+`--host` with any address but 127.0.0.1 is refused. `workroom config set host 0.0.0.0` keeps it for every start,
+`workroom password clear` removes the password and signs every browser out, and `workroom password status` says
+whether one is set. The password is kept as a hash in `page-password`, beside the settings file.
+
+The page itself is plain HTTP, so on a network you do not trust, put HTTPS in front of it with what you already use:
+a reverse proxy (Caddy, nginx, a load balancer) or a VPN. Workroom does not bring its own. Behind a proxy:
+
+- Point it at `http://127.0.0.1:7480` and pass the browser's `Host` header on. Every request through it needs a
+  sign-in, even from you: the proxy cannot vouch for who is asking.
+- Send `X-Forwarded-Proto: https` when the browser came over HTTPS, so the session cookie is marked `Secure`.
+- Do not buffer `/api/events`, the page's live stream (nginx: `proxy_buffering off`).
+
+Single sign-on, if you want it, goes in the proxy too (oauth2-proxy, Cloudflare Access and the like), in front of the
+page password.
 
 ## Settings
 
@@ -82,7 +102,8 @@ where it comes from. An environment variable of the same meaning wins over the f
 | Setting | Variable | What it is |
 |---|---|---|
 | `home` | `WORKROOM_HOME` | The data folder (default `~/.local/share/workroom`) |
-| `port` | `WORKROOM_PORT` | The page's port on 127.0.0.1 (default 7480) |
+| `host` | `WORKROOM_HOST` | The address the page listens on (default `127.0.0.1`). Any other needs a page password |
+| `port` | `WORKROOM_PORT` | The page's port (default 7480) |
 | `agent.program` | `WORKROOM_AGENT_PROGRAM` | The agent program (default: `claude` on PATH) |
 | `agent.login_file` | `WORKROOM_AGENT_LOGIN_FILE` | Its sign-in file, or `none` |
 | `agent.egress` | `WORKROOM_AGENT_EGRESS` | Where an agent may connect, `host:port,...` (default `api.anthropic.com:443`) |
@@ -98,6 +119,21 @@ everything. A rule that refuses a kind of request wins over "always allow" given
 and do not change: a question an agent puts to you is yours to answer, and a reviewing agent may only read. An agent
 cannot change your rules, since the settings file is outside its sandbox, and a change of rule shows "Before you start"
 again at the next start.
+
+A project can have its own `agent.egress`, `agent.tools`, `agent.extra_ro` and `rules.*`, used for its agents in place
+of the ones above, whatever decided those. They go in the same file, under the project's folder:
+
+```
+[projects."/srv/work/game"]
+agent.egress = "api.anthropic.com:443,apis.roblox.com:443"
+agent.tools = "/opt/rokit/bin"
+rules.commands = "allow"
+```
+
+`workroom config project DIR set KEY VALUE` writes them, `workroom config project DIR list` shows them beside what every
+project has, and the project's row under Projects, in the page's Tasks view, does both. What a project does not set is as every
+project has it. The agent program, its sign-in, the data folder and the port are the same for every project. "Before you
+start" names each project that has settings of its own.
 
 `config set` checks a value as `start` would and saves nothing it would refuse. A file with a key it does not know is
 refused as a whole, so a typo never leaves a setting at its default without a word.
@@ -131,7 +167,8 @@ folders. Agents can read everything in such a folder.
   packages must already be in the repository.
 - The agent's own sign-in file is inside its sandbox, read-only, because the `claude` program needs it. Settings are
   switched on to keep it from the agent's tools, and **they are not proven**: nothing has tried to get past them.
-- Any program that runs as you can use the page, because it has no sign-in of its own.
+- Any program that runs as you on this machine can use the page without the password. The password guards the other
+  ways in.
 - A project's `CLAUDE.md` is passed to the agent. Its `.claude/settings` files are not used.
 - Nothing is pushed for you, and the commits are not signed.
 
@@ -143,6 +180,7 @@ added by hand.
 - [docs/architecture.md](docs/architecture.md): how the parts fit, and what they do and do not protect against
 - [docs/decisions.md](docs/decisions.md): why it is built this way
 - [docs/roadmap.md](docs/roadmap.md): what is next, and what the first version leaves out
+- [docs/first-real-project.md](docs/first-real-project.md): the first milestone on real work, and the steps to it
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to set up a clone and propose a change
 - [docs/publishing.md](docs/publishing.md): how a change becomes public, and how a release is made
 - [AGENTS.md](AGENTS.md): instructions for coding agents that work on this repository

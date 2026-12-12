@@ -32,6 +32,10 @@ try {
 
   await b.goto(url);
   // Before you start: shown first, built from the settings, and kept until it is accepted.
+  // A first run opens the setup steps; skipping them leaves "Before you start" to be read.
+  await b.wait("#setup:not([hidden]) [data-step=welcome]:not([hidden])", 10000);
+  ok(/Your agents work, you decide/.test(await b.text("#setup")) && /Step 1 of 7/.test(await b.text("#su-stepno")), "a first run opens the setup steps", await b.text("#setup"));
+  await b.click("#setup-skip");
   await b.wait("#consent:not([hidden])", 10000);
   ok(/no network at all/.test(await b.text("#consent-body")) && /not a virtual machine/.test(await b.text("#consent-body")), "\"Before you start\" is shown first and says what is true here", await b.text("#consent-body"));
   await shot("before-you-start.png");
@@ -45,7 +49,7 @@ try {
   // Settings: seen and changed on the page, saved to the file, used from the next start.
   fs.mkdirSync(`${base}/tools/bin`, { recursive: true });
   await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
-  ok(await b.evaluate("document.querySelectorAll('#settings .setting').length") === 11 && /given with --port/.test(await b.text("#settings-body")), "the Settings panel lists every setting and what decided it", await b.text("#settings-body"));
+  ok(await b.evaluate("document.querySelectorAll('#settings .setting').length") === 12 && /given with --port/.test(await b.text("#settings-body")), "the Settings panel lists every setting and what decided it", await b.text("#settings-body"));
   ok(await b.evaluate("!document.querySelector('[data-key=home] input')"), "the data folder is not changed from the page");
   ok(await b.evaluate(`document.querySelector('[data-key="agent.egress"] .setting-save').disabled === true`), "an empty box beside a setting that is not in the file saves nothing");
   await b.evaluate(`(() => { const i = document.querySelector('[data-key="agent.tools"] input'); i.value = ${JSON.stringify(`${base}/tools`)}; i.dispatchEvent(new Event('input')); document.querySelector('[data-key="agent.tools"] .setting-save').click(); })()`);
@@ -71,6 +75,19 @@ try {
   ok(await b.evaluate("document.querySelector('#project-table .check-command').value") === "test -f a.txt", "a check command is set beside the project");
   await b.evaluate("document.querySelector('#record-pill').click()"); await b.wait("#verify-all-banner", 10000);
   ok(/checks out/.test(await b.text("#verify-all-banner")) && /project\.add/.test(await b.text("#record-all-body")), "the record button opens the whole record and says whether it checks out", await b.text("#view-record"));
+
+  // A project's own settings: beside the project, saved under it in the same file, used from the next start.
+  await b.evaluate("location.hash = 'tasks'"); await b.wait("#project-table .project-settings-open", 5000);
+  await b.click("#project-table .project-settings-open"); await b.wait("#project-settings:not([hidden]) .setting", 5000);
+  ok(await b.evaluate("document.querySelectorAll('#project-settings .setting').length") === 7 && /as every project: deny/.test(await b.text("#ps-body")),
+    "a project's settings list what it may set and, where it sets nothing, what every project has", await b.text("#ps-body"));
+  await b.evaluate(`(() => { const s = document.querySelector('#ps-body [data-key="rules.commands"] select'); s.value = "allow"; s.dispatchEvent(new Event('change')); document.querySelector('#ps-body [data-key="rules.commands"] .setting-save').click(); })()`);
+  await b.until("/rules.commands of this project saved/.test(document.querySelector('#toast').textContent)", "the project's rule to be saved");
+  const file = fs.readFileSync(`${base}/settings.toml`, "utf8");
+  ok(file.includes(`[projects."${repo}"]`) && /rules\.commands = "allow"/.test(file) && /commands = "deny"/.test(file) && /this project's own/.test(await b.text("#ps-body")),
+    "a project's own rule is saved under the project, beside the rule every project has", file);
+  await shot("project-settings.png");
+  await b.click("#ps-close");
 
   await b.click("#task-new", 10000); await b.type("#task-title", "One"); await b.type("#task-prompt", "say hello"); await b.type("#task-mode", "accept-edits"); await b.click("#task-create");
   await b.until("/allowed without asking: file edits/.test(document.querySelector('#t-meta').textContent)", "the task to open");
@@ -98,6 +115,12 @@ try {
   ok(/asks to edit/.test(await b.text(".need[data-task='2']")) && /a\.txt/.test(await b.text(".need[data-task='2']")), "the Cockpit says what a waiting agent asks", await b.text("#needs-cards"));
   ok(/T1/.test(await b.text("[data-col=new]")) && await b.evaluate("document.querySelector('#needs-count').textContent") === "1", "the board and the left column say where each task stands", await b.text("#board"));
   await shot("cockpit.png");
+  // On a phone the page opens on what needs you, with a tab bar instead of the left column.
+  await b.viewport(390, 844); await b.evaluate("location.hash = 'needs'");
+  await b.wait("#needs-list .need[data-task='2'] .need-allow", 10000);
+  ok(await b.evaluate("getComputedStyle(document.querySelector('#tabbar')).display === 'grid'") && !(await b.visible("#side")) && /1/.test(await b.text("#tab-needs-n")), "on a phone, a tab bar replaces the left column and counts what needs you");
+  await shot("phone.png");
+  await b.viewport(); await b.evaluate("location.hash = 'cockpit'"); await b.wait(".need[data-task='2'] .need-always", 10000);
   await b.click(".need[data-task='2'] .need-always");
   await b.evaluate("location.hash = 'task-2'"); await b.until("!document.querySelector('#task').hidden", "the task to open from the address");
   await b.wait(".q-own", 20000); await b.type(".q-own", "gamma"); await shot("question.png"); await b.click(".q-send"); await ready();
@@ -119,6 +142,8 @@ try {
   await b.click("#density [data-density=normal]");
 
   await b.evaluate("document.querySelector('[data-tab=changes]').click()"); await b.until("/<b>hello/.test(document.querySelector('#diff').textContent)", "the diff");
+  ok(/a\.txt/.test(await b.text("#rv-files")) && /Finishing takes/.test(await b.text(".finish-bar")) && await b.evaluate("document.querySelector('#details').offsetParent === null"), "Review & finish lists the files and says what Finish takes", await b.text("#pane-changes"));
+  ok(/check passed/.test(await b.text("#rv-tested")) && /test -f a\.txt/.test(await b.text("#rv-tested")) && /the commit you read/.test(await b.text("#rv-tested")), "Review & finish says how the work was tested: the project's check, on the commit read", await b.text("#rv-tested"));
   await shot("changes.png");
   // The branch moves on after the person looked, without the page being told.
   const worktree = `${base}/data/worktrees/t2`;
@@ -130,13 +155,58 @@ try {
   await b.type("#followup", "/review"); await b.click("#followup-send"); await b.until("!document.querySelector('#act-merge').hidden", "the approval", 40000);
   ok(true, "/review in the follow-up box asks for a review");
   await b.evaluate("document.querySelector('[data-tab=changes]').click()"); await b.until("/later.txt/.test(document.querySelector('#diff').textContent)", "the new diff");
-  await b.click("#act-merge"); await b.until("document.querySelector('#t-state').textContent === 'finished'", "the finish");
+  await b.until("document.querySelector('#rv-verdict').textContent === 'approve' && /^Finish [0-9a-f]{7}$/.test(document.querySelector('#fin-merge').textContent)", "the review screen to show the approval");
+  ok(true, "the review screen shows the verdict, and its Finish names the commit that was read");
+  await b.evaluate("document.querySelector('#rv-files [data-file=\"later.txt\"]').click()");
+  ok(/later/.test(await b.text("#diff")) && !/hello/.test(await b.text("#diff")), "one file's diff is shown on its own", await b.text("#diff"));
+  await shot("review.png");
+  await b.click("#fin-merge"); await b.until("document.querySelector('#t-state').textContent === 'finished'", "the finish");
   ok(fs.existsSync(`${repo}/a.txt`) && fs.existsSync(`${repo}/later.txt`), "looked at again and approved, it is merged");
   await b.evaluate("document.querySelector('[data-tab=record]').click()"); await b.wait("#verify-banner.ok", 10000);
   await shot("record.png");
   await b.evaluate("location.reload()"); await sleep(500); await b.until("document.readyState === 'complete' && document.querySelector('#t-key').textContent === 'T2' && !document.querySelector('#task').hidden", "the task to open again");
   ok(true, "a reload opens the same task again");
+
+  // The setup steps again, from Settings, on a machine that is set up: each step says what is true now.
+  await b.click("#settings-open"); await b.click("#setup-open"); await b.wait("#setup:not([hidden])", 5000);
+  await b.click("#su-next"); await b.wait(".su-check[data-check=bubblewrap]", 30000);
+  ok(/agent program/.test(await b.text("#su-checks")) && !/\bport\b/.test(await b.text("#su-checks")), "setup shows the machine's checks", await b.text("#su-checks"));
+  await shot("setup-checks.png");
+  await b.click("#su-next"); await b.wait("#su-rules [data-key='rules.finish_unreviewed'] select", 5000);
+  ok(await b.evaluate("document.querySelectorAll('#su-rules .su-rule').length") === 4 && /Running a command/.test(await b.text("#su-rules")), "setup asks for the person's rules, in words", await b.text("#su-rules"));
+  await b.evaluate(`(() => { const s = document.querySelector("#su-rules [data-key='rules.finish_unreviewed'] select"); s.value = "deny"; s.dispatchEvent(new Event("change")); })()`);
+  await b.until("/finish_unreviewed = \"deny\"/.test(document.querySelector('#su-file').textContent)", "the rule to be saved");
+  ok(/finish_unreviewed = "deny"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "a rule chosen in setup is saved to the settings file");
+  await b.click("#su-next"); await b.wait("#su-egress", 5000);
+  await b.type("#su-egress", "example.org"); await b.click("#su-egress-add"); await b.wait("#su-network [data-host='example.org:443']", 5000);
+  ok(/agent\.egress = "example\.org:443"/.test(await b.text("#su-file")) && /wins over the file/.test(await b.text("#su-network")) && !/\bnull\b/.test(await b.text("#su-network")), "the network step adds a place to the list, and says what wins over the file", await b.text("#su-network"));
+  await shot("setup-network.png");
+  await b.click("#su-next"); await b.until("/You have accepted this/.test(document.querySelector('#su-consent').textContent) && !document.querySelector('#su-consent-later').hidden", "the consent step");
+  await b.click("#su-next"); await b.type("#su-path", repo); await b.click("#su-check"); await b.wait("#su-add", 10000);
+  ok(/Already a project/.test(await b.text("#su-add")) && await b.evaluate("document.querySelector('#su-add').disabled"), "the project step checks a folder and knows it is already a project");
+  await b.click("#su-next"); await b.click(".su-idea"); await b.until("document.querySelector('#su-next').textContent === 'Start the task'", "an idea to fill the prompt");
+  await b.click("#su-next"); await b.until("document.querySelector('#t-key').textContent === 'T3' && /^Explain/.test(document.querySelector('#t-title').textContent)", "the first task to open");
+  ok(await b.evaluate("document.querySelector('#setup').hidden"), "the last step makes the task and opens it");
   ok(b.errors.length === 0, "no script error, and nothing the page's content rules refused", b.errors.join("; "));
+
+  // The sign-in page. A page password is set while the program runs, and the browser asks by another name than
+  // 127.0.0.1 (Chromium sends *.localhost to this machine), so it is not taken as this user's own.
+  execFileSync(path.resolve(bin), ["password", "set"], { input: "a page password for the browser\n", env: { ...process.env, WORKROOM_CONFIG: `${base}/settings.toml` } });
+  const away = url.replace("127.0.0.1", "workroom.localhost");
+  const before = b.errors.length;
+  await b.evaluate(`location.href = ${JSON.stringify(away)}`);
+  await b.until("!!document.querySelector('#signin')", "the sign-in page", 20000);
+  ok(/Page password/.test(await b.text("main")), "a browser that is not this user's own on the machine gets the sign-in page", await b.text("main"));
+  await b.type("#password", "not the password");
+  await b.click("#signin button");
+  await b.until("/not the page password/.test(document.querySelector('#error').textContent)", "the refusal", 20000);
+  ok(true, "a wrong password is refused on the page");
+  await b.type("#password", "a page password for the browser");
+  await b.click("#signin button");
+  await b.until("!!document.querySelector('#project-add')", "the page itself after the sign-in", 30000);
+  await shot("signed-in.png");
+  ok(/T2/.test(await b.text("#side")), "the right one brings the page itself, with its tasks");
+  ok(b.errors.slice(before).every((e) => !/Content Security Policy|Refused/.test(e)), "the sign-in page breaks none of the page's content rules", b.errors.slice(before).join("; "));
 } catch (e) {
   ok(false, "the walk through the page ran to its end", e.message);
 } finally {
