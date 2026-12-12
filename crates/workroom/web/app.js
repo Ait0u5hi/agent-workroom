@@ -180,7 +180,7 @@ const projectName = (id) => S.state?.projects.find((p) => p.id === id)?.name ?? 
 function renderSide() {
   const st = S.state;
   const needs = st.tasks.filter((t) => ["asks", "yours", "reviewed"].includes(stageOf(t)));
-  $("#needs-count").textContent = String(needs.length); $("#needs-count").hidden = !needs.length;
+  for (const c of ["#needs-count", "#tab-needs-n", "#needs-h-n"]) { $(c).textContent = String(needs.length); $(c).hidden = !needs.length; }
   $("#tasks-count").textContent = String(st.tasks.length);
   $("#projects").replaceChildren(...(st.projects.length ? st.projects.map((p) => h("div", { class: "project", "data-project": p.id },
     h("div", { class: "pname", title: p.path }, icon("branch"), h("span", {}, p.name),
@@ -330,7 +330,7 @@ function showView(name) {
   for (const v of VIEWS) $(`#view-${v}`, document)?.toggleAttribute("hidden", v !== name);
   $("#task").hidden = name !== "task";
   $("#main").classList.toggle("full", name === "task");
-  for (const b of $$(".nav-item[data-view]")) b.classList.toggle("on", b.dataset.view === name);
+  for (const b of $$(".nav-item[data-view], #tabbar [data-view]")) b.classList.toggle("on", b.dataset.view === name);
   if (name !== "task") { S.open = null; for (const b of $$(".tnav.open")) b.classList.remove("open"); }
   if (name === "record") renderRecordView();
   if (name === "sandbox") renderSandboxView();
@@ -342,7 +342,8 @@ function route() {
   const m = /^#task-(\d+)$/.exec(location.hash);
   if (m) { const id = Number(m[1]); if (id !== S.open || S.viewName !== "task") openTask(id); return; }
   const name = location.hash.slice(1);
-  showView(VIEWS.includes(name) && name !== "task" ? name : "cockpit");
+  const home = matchMedia("(max-width: 640px)").matches ? "needs" : "cockpit";
+  showView(VIEWS.includes(name) && name !== "task" ? name : home);
 }
 
 const ago = (ts) => {
@@ -382,7 +383,7 @@ function askWhat(p) {
 // One card for one task that waits on the person, with the buttons that answer it.
 function needCard(t) {
   const stage = stageOf(t);
-  const head = (tag, cls = "warn") => h("div", { class: "top" }, h("span", {}, `T${t.id}`), h("span", {}, projectName(t.project_id)), h("span", { class: `pill ${cls} tag` }, tag));
+  const head = (tag, cls = "warn") => h("div", { class: "top" }, h("span", {}, `T${t.id}`), h("span", {}, projectName(t.project_id)), h("span", { class: `pill ${cls} tag` }, tag), h("span", { class: "age" }, ago(t.state_ts)));
   const open = (label = "Open", tab) => h("button", { type: "button", onclick: () => { go(`task-${t.id}`); if (tab) setTimeout(() => showTab(tab), 150); } }, label);
   if (stage === "asks") {
     const p = S.asks[t.id]?.perms?.[0];
@@ -428,7 +429,9 @@ async function renderCockpit() {
   const cards = needs.map(needCard);
   $("#needs-cards").replaceChildren(...(cards.length ? cards : [h("div", { class: "empty-note" }, "Nothing waits on you.")]));
   $("#needs-list").replaceChildren(...(needs.length ? needs.map(needCard) : [h("div", { class: "empty-note" }, "Nothing waits on you.")]));
-  $("#running-n").textContent = String(running.length);
+  $("#running-n").textContent = $("#needs-running-n").textContent = String(running.length);
+  $("#needs-running").replaceChildren(...(running.length ? running.map((t) => h("button", { class: "mini", type: "button", "data-task": t.id, onclick: () => go(`task-${t.id}`) },
+    h("span", { class: "dot info" }), h("span", { class: "t" }, `T${t.id} ${t.title}`), h("span", { class: "dim" }, ago(t.state_ts)))) : [h("div", { class: "empty-note" }, "No agent is working.")]));
   $("#running").replaceChildren(...(running.length ? running.map((t) => h("div", { class: "run", "data-task": t.id, onclick: () => go(`task-${t.id}`) },
     h("span", { class: "k" }, `T${t.id}`),
     h("div", {}, h("div", { class: "t" }, t.title), h("div", { class: "sub" }, [projectName(t.project_id), t.model, t.state === "reviewing" ? "reviewer" : ""].filter(Boolean).join(" · "))),

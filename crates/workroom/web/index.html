@@ -77,8 +77,10 @@
     </section>
 
     <section id="view-needs" class="view" hidden>
-      <div class="view-head"><div><h1>Needs you</h1><p class="dim">Every agent that waits on you, oldest first.</p></div></div>
+      <div class="view-head"><div><h1>Needs you <span id="needs-h-n" class="count warn"></span></h1><p class="dim">Every agent that waits on you, oldest first.</p></div></div>
       <div id="needs-list" class="needs-cards column"></div>
+      <h4 class="sec info spaced">Running · <span id="needs-running-n">0</span></h4>
+      <div id="needs-running" class="mini-list"></div>
     </section>
 
     <section id="view-tasks" class="view" hidden>
@@ -207,6 +209,12 @@
     </div>
   </main>
 </div>
+<nav id="tabbar" aria-label="Workroom on a phone">
+  <button data-view="needs" type="button"><span data-icon="inbox"></span>Needs you<span id="tab-needs-n" class="count warn" hidden></span></button>
+  <button data-view="cockpit" type="button"><span data-icon="grid"></span>Cockpit</button>
+  <button data-view="tasks" type="button"><span data-icon="check"></span>Tasks</button>
+  <button data-view="record" type="button"><span data-icon="link"></span>Record</button>
+</nav>
 <div id="task-dialog" class="overlay" hidden>
   <div class="panel narrow" role="dialog" aria-modal="true" aria-labelledby="task-dialog-title">
     <div class="row"><h2 id="task-dialog-title">New task</h2></div>

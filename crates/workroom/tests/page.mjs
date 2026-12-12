@@ -98,6 +98,12 @@ try {
   ok(/asks to edit/.test(await b.text(".need[data-task='2']")) && /a\.txt/.test(await b.text(".need[data-task='2']")), "the Cockpit says what a waiting agent asks", await b.text("#needs-cards"));
   ok(/T1/.test(await b.text("[data-col=new]")) && await b.evaluate("document.querySelector('#needs-count').textContent") === "1", "the board and the left column say where each task stands", await b.text("#board"));
   await shot("cockpit.png");
+  // On a phone the page opens on what needs you, with a tab bar instead of the left column.
+  await b.viewport(390, 844); await b.evaluate("location.hash = 'needs'");
+  await b.wait("#needs-list .need[data-task='2'] .need-allow", 10000);
+  ok(await b.evaluate("getComputedStyle(document.querySelector('#tabbar')).display === 'grid'") && !(await b.visible("#side")) && /1/.test(await b.text("#tab-needs-n")), "on a phone, a tab bar replaces the left column and counts what needs you");
+  await shot("phone.png");
+  await b.viewport(); await b.evaluate("location.hash = 'cockpit'"); await b.wait(".need[data-task='2'] .need-always", 10000);
   await b.click(".need[data-task='2'] .need-always");
   await b.evaluate("location.hash = 'task-2'"); await b.until("!document.querySelector('#task').hidden", "the task to open from the address");
   await b.wait(".q-own", 20000); await b.type(".q-own", "gamma"); await shot("question.png"); await b.click(".q-send"); await ready();
