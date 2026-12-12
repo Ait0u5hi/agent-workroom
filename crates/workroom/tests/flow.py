@@ -26,6 +26,10 @@ def check(ok, what, detail=""):
     return ok
 
 
+# The version of "Before you start" this program shows, as a script that accepts it must name it.
+CONSENT = "2"
+
+
 class Workroom:
     def __init__(self, home, extra_env=None, accept=True):
         self.home, self.proc, self.url, self.accept = home, None, None, accept
@@ -38,7 +42,7 @@ class Workroom:
     def start(self):
         # "Before you start" is read and accepted as a person would in a terminal, for the settings of this start.
         if self.accept:
-            subprocess.run([WORKROOM, "consent", "accept", "1", "--home", str(self.home)], env=self.env, check=True,
+            subprocess.run([WORKROOM, "consent", "accept", CONSENT, "--home", str(self.home)], env=self.env, check=True,
                            capture_output=True, text=True)
         self.proc = subprocess.Popen([WORKROOM, "start", "--home", str(self.home), "--port", "0"], env=self.env,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -765,7 +769,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(status == 409 and "Before you start" in said.get("error", ""), "no agent starts before \"Before you start\" is accepted", str(said))
         check(not (home0 / "worktrees" / f"t{t}").exists(), "and nothing was made for it in the project")
         c = h0.ok("GET", "/api/consent")
-        check(c["accepted"] is False and c["version"] == 1 and any("api.anthropic.com" in x["text"] or "no network" in x["text"] for x in c["sections"]),
+        check(c["accepted"] is False and c["version"] == int(CONSENT) and any("api.anthropic.com" in x["text"] or "no network" in x["text"] for x in c["sections"]),
               "the page is given the text, built from the settings this program runs with", str(c)[:300])
         status, said = h0.call("POST", "/api/consent", {"hash": "0" * 64})
         check(status == 409 and h0.ok("GET", "/api/consent")["accepted"] is False, "a text other than the one shown now is not accepted", str(said))
@@ -798,8 +802,8 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(status == 409 and "Before you start" in said.get("error", "") and not reviews,
               "a review waits for it too, and the record says no review started", str(said))
         again.kill(signal.SIGTERM)
-        r = subprocess.run([WORKROOM, "consent", "accept", "2", "--home", str(home0)], env=h0.env, capture_output=True, text=True)
-        check(r.returncode != 0 and "version 1" in r.stderr, "a script can accept only the version that is current", r.stderr[-200:])
+        r = subprocess.run([WORKROOM, "consent", "accept", str(int(CONSENT) + 1), "--home", str(home0)], env=h0.env, capture_output=True, text=True)
+        check(r.returncode != 0 and f"version {CONSENT}" in r.stderr, "a script can accept only the version that is current", r.stderr[-200:])
         r = subprocess.run([WORKROOM, "record", "verify", "--home", str(home0)], capture_output=True, text=True)
         check(r.returncode == 0, "the record checks out after all of it", r.stdout[-300:])
 
@@ -853,7 +857,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         w = Workroom(home21, {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(w)
         v = w.ok("GET", "/api/settings")
         rows = {r["key"]: r for r in v["settings"]}
-        check(v["file"] == str(cfg) and len(rows) == 7 and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
+        check(v["file"] == str(cfg) and len(rows) == 11 and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
         check(rows["port"]["by"] == "flag" and rows["port"]["file_value"] == "7999" and rows["agent.program"]["by"] == "environment"
               and rows["agent.tools"]["by"] == "default", "and says what decided each one: a flag, a variable, the file or the default", json.dumps(rows)[:400])
         check(rows["agent.tools"]["widening"] and not rows["port"]["widening"] and not rows["home"]["page_can_change"], "and which ones widen what an agent reaches")
@@ -907,8 +911,42 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check((wt / "pkg/__pycache__/m.cpython-312.pyc").is_file() and any("Not committed, as build output: pkg/__pycache__/" in n for n in notes),
               "it stays in the worktree, and the session says why it was not committed", notes)
 
+    def part23():
+        """the person's rules"""
+        home22, repo22 = base / "h22", new_repo(base / "repo22")
+        rules = {"WORKROOM_RULES_EDITS": "allow", "WORKROOM_RULES_COMMANDS": "deny", "WORKROOM_RULES_FINISH_UNREVIEWED": "deny"}
+        w = Workroom(home22, rules, accept=False).start(); others.append(w)
+        c = w.ok("GET", "/api/consent")
+        text = " ".join(x["text"] for x in c["sections"])
+        check("goes ahead without asking you for: changing files" in text and "refused, without asking you, for: running commands" in text
+              and "a review approved the change" in text, "\"Before you start\" says the person's rules", text[-600:])
+        w.ok("POST", "/api/consent", {"hash": c["hash"]})
+        check(w.ok("GET", "/api/state")["agent"]["rules"] == {"edits": "allow", "commands": "deny", "other_tools": "ask", "finish_unreviewed": "deny"},
+              "the page is told the rules")
+        pid = w.ok("POST", "/api/projects", {"path": str(repo22)})["id"]
+        t = w.ok("POST", "/api/tasks", {"project_id": pid, "title": "Rules", "prompt": "write a.txt hello\nbash echo ran > b.txt\nsay done"})["id"]
+        w.ok("POST", f"/api/tasks/{t}/start"); v = w.wait(t, idle)
+        answers = {(e["data"]["tool"], e["data"]["decision"], e["data"]["by"]) for e in v["events"] if e["kind"] == "answer"}
+        wt = pathlib.Path(v["task"]["worktree"])
+        check(("Write", "allow", "rule") in answers and ("Bash", "deny", "rule") in answers and not v["permissions"]
+              and not record_of(w, t, "permission.ask"), "an allowed kind goes ahead and a refused kind is refused, and neither asks", str(answers))
+        check((wt / "a.txt").exists() and not (wt / "b.txt").exists(), "so the file is written and the command does not run")
+        status, d = w.call("POST", f"/api/tasks/{t}/merge", {"anyway": True})
+        check(status == 409 and "rules.finish_unreviewed" in d.get("error", "") and not (repo22 / "a.txt").exists(),
+              "a task no review approved is not finished, even when asked to anyway", str(d))
+        w.kill(signal.SIGTERM)
+        no_edits = Workroom(home22, {"WORKROOM_RULES_EDITS": "deny"}, accept=False).start(); others.append(no_edits)
+        c = no_edits.ok("GET", "/api/consent")
+        check(c["accepted"] is False and "your rules" in c["changed"], "changed rules ask again, and say so", str(c["changed"]))
+        no_edits.ok("POST", "/api/consent", {"hash": c["hash"]})
+        status, d = no_edits.call("POST", "/api/tasks", {"project_id": pid, "title": "Edits", "prompt": "say x", "mode": "accept-edits"})
+        check(status == 400 and "rules.edits" in d.get("error", ""), "a task cannot let an agent edit when the rules refuse edits", str(d))
+        no_edits.kill(signal.SIGTERM)
+        r = subprocess.run([WORKROOM, "start", "--home", str(home22), "--port", "0"], env=dict(w.env, WORKROOM_RULES_COMMANDS="sometimes"),
+                           capture_output=True, text=True, timeout=20)
+        check(r.returncode != 0 and "rules.commands is allow, ask or deny" in r.stderr, "a rule that is not a word it knows stops the start", r.stderr[-200:])
 
-    for part in (part19, part20, part21, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
+    for part in (part19, part20, part21, part23, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
         try:
             part()
         except Exception as e:

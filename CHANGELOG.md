@@ -11,6 +11,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   it is accepted, the acceptance is in the record, and it is asked again when a setting widens what an agent reaches.
   `workroom consent show | accept VERSION | withdraw`.
 - A settings file, `~/.config/workroom/config.toml`, behind the environment variables: `workroom config`.
+- Your rules: `rules.edits`, `rules.commands`, `rules.other_tools` (allow, ask or deny) and
+  `rules.finish_unreviewed`, in the settings file and the Settings panel. The defaults are what Workroom did before.
+  "Before you start" (now version 2) lists your rules instead of fixed lines, and asks again when they change.
 - A Settings panel on the page: every setting with what decided it, changed and saved to the same file, checked as
   `workroom config set` checks it, and written to the record. A change is used from the next start.
 - A task's commits leave out build output (`__pycache__`, `node_modules`, `.pytest_cache`, `.mypy_cache`, and `target`
