@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A page password, and a way to listen on the network: `workroom password set | clear | status` keeps an Argon2id hash
+  beside the settings file, and `workroom start --host ADDRESS` (setting `host`, `WORKROOM_HOST`) listens on another
+  address than 127.0.0.1 only once a password is set. A browser that is not your own on the machine signs in on a
+  sign-in page and gets a session cookie; sign-ins go in the record. `POST /api/signin`, `POST /api/signout`.
 - Setup on the page: a first run opens seven steps (welcome, the machine's checks, your rules, the network an agent
   may reach, "Before you start", a first project, a first task with ideas to start from), with the settings file
   shown beside them. Rules are chosen in words; the network is a list to add places to and take them off. Settings

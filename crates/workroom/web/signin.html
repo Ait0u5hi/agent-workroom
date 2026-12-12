@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · Agent Workroom</title>
+<link rel="stylesheet" href="/signin.css">
+</head>
+<body>
+<main>
+  <h1>Agent Workroom</h1>
+  <p>This page can be reached from other machines, so it asks for its password.</p>
+  <form id="signin">
+    <label for="password">Page password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+    <button type="submit">Sign in</button>
+    <p id="error" role="alert"></p>
+  </form>
+  <p class="note">Forgot it? On the machine that runs Workroom: <code>workroom password set</code>.</p>
+</main>
+<script src="/signin.js"></script>
+</body>
+</html>

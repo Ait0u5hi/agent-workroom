@@ -4,7 +4,7 @@
 //!
 //! The file is `$WORKROOM_CONFIG`, else `$XDG_CONFIG_HOME/workroom/config.toml`, else
 //! `~/.config/workroom/config.toml`. It is TOML with plain values only: strings, and a whole number for the port.
-//! It holds no secrets.
+//! It holds no secrets: the page's password is kept apart (`password.rs`).
 //!
 //! A project can have settings of its own, which an agent working on that project runs with in place of the ones above.
 //! They are in the same file, under the project's folder, and only for what an agent can reach and the rules:
@@ -17,6 +17,7 @@
 //!   workroom config project DIR list | get KEY | set KEY VALUE | unset KEY
 
 use std::collections::BTreeMap;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -25,16 +26,21 @@ use agent::entry::AgentEntry;
 use toml_edit::{value, DocumentMut, Item, Table};
 
 /// Every setting: its key in the file, the environment variable that wins over it, and what it is.
-pub const KEYS: [(&str, &str, &str); 11] = [
+pub const KEYS: [(&str, &str, &str); 12] = [
     (
         "home",
         "WORKROOM_HOME",
         "the data folder (default ~/.local/share/workroom)",
     ),
     (
+        "host",
+        "WORKROOM_HOST",
+        "the address the page listens on (default 127.0.0.1); any other needs a page password",
+    ),
+    (
         "port",
         "WORKROOM_PORT",
-        "the port of the page on 127.0.0.1 (default 7480)",
+        "the port of the page (default 7480)",
     ),
     (
         "agent.program",
@@ -122,8 +128,9 @@ pub const PROJECT_KEYS: [&str; 7] = [
 const PROJECTS: &str = "projects";
 
 /// Settings whose empty value means the default, not none.
-const EMPTY_IS_DEFAULT: [&str; 7] = [
+const EMPTY_IS_DEFAULT: [&str; 8] = [
     "home",
+    "host",
     "port",
     "agent.program",
     "rules.edits",
@@ -527,6 +534,42 @@ pub fn port(given: Option<u16>, settings: &Settings) -> Result<u16, String> {
     }
 }
 
+/// The address the page listens on: `--host`, else the setting, else 127.0.0.1. It is an IP address of this machine
+/// (`0.0.0.0` for all of them); a name is not looked up.
+pub fn host(given: Option<String>, settings: &Settings) -> Result<IpAddr, String> {
+    let (text, from) = match given {
+        Some(h) => (h, "--host"),
+        None => match settings.get("host").filter(|(v, _)| !v.is_empty()) {
+            Some((v, Source::Environment)) => (v, "WORKROOM_HOST"),
+            Some((v, Source::File)) => (v, "the setting host"),
+            None => return Ok(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        },
+    };
+    parse_host(&text).map_err(|why| format!("{from}: {why}"))
+}
+
+fn parse_host(text: &str) -> Result<IpAddr, String> {
+    let bare = text.trim_start_matches('[').trim_end_matches(']');
+    match bare {
+        "localhost" => Ok(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        _ => bare.parse().map_err(|_| {
+            format!("{text} is not an IP address of this machine (such as 127.0.0.1, 0.0.0.0 or 192.0.2.20)")
+        }),
+    }
+}
+
+/// An address other than this machine's own loopback needs a page password: without one, anyone who reaches the
+/// address could drive the agents.
+pub fn host_allowed(addr: IpAddr, settings: &Settings) -> Result<(), String> {
+    if addr.is_loopback() || crate::password::is_set(settings.path.as_deref()) {
+        return Ok(());
+    }
+    Err(format!(
+        "listening on {addr} lets other machines reach the page, so it needs a page password first: \
+         run `workroom password set`, then start again"
+    ))
+}
+
 /// Would the program start with these settings? The same checks `start` makes, without starting anything. The
 /// value of `file_key`, when given, is taken from the file even where the environment has one: it is the value
 /// being saved.
@@ -538,6 +581,12 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
             settings.get(key).map(|(v, _)| v)
         }
     };
+    if let Some(h) = pick("host").filter(|h| !h.is_empty()) {
+        host_allowed(
+            parse_host(&h).map_err(|why| format!("host: {why}"))?,
+            settings,
+        )?;
+    }
     if let Some(p) = pick("port").filter(|p| !p.is_empty()) {
         p.parse::<u16>()
             .map_err(|_| format!("port is not a port number: {p}"))?;
@@ -887,6 +936,27 @@ mod tests {
                 (None, "default")
             );
         }
+    }
+
+    #[test]
+    fn host_is_an_address_and_a_non_local_one_needs_a_password() {
+        let s = from("").unwrap();
+        assert_eq!(parse_host("0.0.0.0").unwrap().to_string(), "0.0.0.0");
+        assert_eq!(parse_host("[::]").unwrap().to_string(), "::");
+        assert_eq!(parse_host("localhost").unwrap().to_string(), "127.0.0.1");
+        assert!(parse_host("example.org").is_err());
+        assert_eq!(
+            host(Some("192.0.2.20".into()), &s).unwrap().to_string(),
+            "192.0.2.20"
+        );
+        if std::env::var_os("WORKROOM_HOST").is_none() {
+            assert!(host(None, &s).unwrap().is_loopback());
+        }
+        // `from` keeps no file beside it, so no password is set for these settings.
+        assert!(host_allowed("127.0.0.1".parse().unwrap(), &s).is_ok());
+        assert!(host_allowed("::1".parse().unwrap(), &s).is_ok());
+        let why = host_allowed("0.0.0.0".parse().unwrap(), &s).unwrap_err();
+        assert!(why.contains("workroom password set"), "{why}");
     }
 
     #[test]
