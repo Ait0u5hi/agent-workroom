@@ -249,7 +249,9 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
                 .unwrap_or(500);
             engine.record_entries(task, limit)
         }
-        ("GET", ["api", "record", "verify"]) => engine.verify(),
+        ("GET", ["api", "record", "verify"]) => {
+            engine.verify(req.query.get("fresh").is_some_and(|v| v == "1"))
+        }
         ("GET", ["api", "consent"]) => engine.consent_view(),
         ("POST", ["api", "consent"]) => engine.accept_consent(body["hash"].as_str().unwrap_or("")),
         ("GET", ["api", "settings"]) => engine.settings_view(),

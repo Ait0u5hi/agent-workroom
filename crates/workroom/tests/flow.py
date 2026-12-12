@@ -345,6 +345,21 @@ def flow(h, home, repo):
     check(not h.ok("GET", "/api/record/verify")["ok"], "an edited record line is caught by the check")
     ledger.write_text(text)
     check(h.ok("GET", "/api/record/verify")["ok"], "and the untouched record checks out again")
+    # asked again with nothing changed, the last check's answer is given again; an edit of the same size whose
+    # modification time is put back is still caught, since its status-change time moved
+    first = h.ok("GET", "/api/record/verify")
+    time.sleep(1.1)
+    again = h.ok("GET", "/api/record/verify")
+    fresh = h.ok("GET", "/api/record/verify?fresh=1")
+    check(again["checked_ts"] == first["checked_ts"] and fresh["checked_ts"] > first["checked_ts"] and fresh["ok"],
+          "the page's repeated record check is answered from the last one while nothing changed, and `fresh` checks again", f"{first} {again} {fresh}")
+    st = ledger.stat()
+    ledger.write_text(text.replace('"decision":"deny"', '"decision":"DENY"', 1))
+    os.utime(ledger, ns=(st.st_atime_ns, st.st_mtime_ns))
+    check(ledger.stat().st_size == st.st_size and not h.ok("GET", "/api/record/verify")["ok"],
+          "an edit of the same size with its time put back is caught too")
+    ledger.write_text(text)
+    check(h.ok("GET", "/api/record/verify")["ok"], "and the record checks out once it is put back")
 
     # the page's own guard: only this machine, only JSON from its own page
     status, _ = h.call("GET", "/api/state", headers={"Host": "evil.example"})
