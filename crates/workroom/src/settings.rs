@@ -53,12 +53,16 @@ pub const KEYS: [(&str, &str, &str); 7] = [
 ];
 
 /// Settings that change what an agent can reach or run. Setting one shows "Before you start" again.
-pub const WIDENING: [&str; 4] = [
+pub const WIDENING: [&str; 5] = [
     "agent.program",
+    "agent.login_file",
     "agent.egress",
     "agent.tools",
     "agent.extra_ro",
 ];
+
+/// Settings whose empty value means the default, not none.
+const EMPTY_IS_DEFAULT: [&str; 3] = ["home", "port", "agent.program"];
 
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok()
@@ -171,9 +175,13 @@ impl Settings {
     }
 
     /// A value and where it came from: the environment first, then the file. An environment variable that is
-    /// set and empty counts as set.
+    /// set and empty counts as set where empty means none (no network, no sign-in file, no folders), and as unset
+    /// where empty would only mean the default (`home`, `port`, `agent.program`), so the file's value is used.
     pub fn get(&self, key: &str) -> Option<(String, Source)> {
-        if let Some(v) = env_of_key(key).and_then(env) {
+        if let Some(v) = env_of_key(key)
+            .and_then(env)
+            .filter(|v| !v.is_empty() || !EMPTY_IS_DEFAULT.contains(&key))
+        {
             return Some((v, Source::Environment));
         }
         self.file_value(key).map(|v| (v, Source::File))
@@ -203,13 +211,23 @@ impl Settings {
                 self.doc[name] = item();
             }
             Some(t) => {
-                if !self.doc.contains_table(t) {
-                    if new.is_none() {
-                        return;
+                // `[agent]` and `agent = { ... }` are both a table of settings; either is changed in place.
+                match self.doc.get_mut(t).and_then(Item::as_table_like_mut) {
+                    Some(table) => match new {
+                        Some(_) => {
+                            table.insert(name, item());
+                        }
+                        None => {
+                            table.remove(name);
+                        }
+                    },
+                    None if new.is_none() => {}
+                    None => {
+                        let mut table = Table::new();
+                        table.insert(name, item());
+                        self.doc[t] = Item::Table(table);
                     }
-                    self.doc[t] = Item::Table(Table::new());
                 }
-                self.doc[t][name] = item();
             }
         }
     }
@@ -220,11 +238,13 @@ impl Settings {
             .path
             .clone()
             .ok_or("no place for the settings file: set HOME or WORKROOM_CONFIG")?;
+        // A settings file that is a link (into a folder of dotfiles) stays one: the file it leads to is written.
+        let path = std::fs::canonicalize(&path).unwrap_or(path);
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
         }
-        let new = path.with_extension("toml.new");
+        let new = path.with_extension(format!("toml.{}.new", std::process::id()));
         std::fs::write(&new, self.doc.to_string())
             .and_then(|_| std::fs::rename(&new, &path))
             .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
@@ -389,7 +409,9 @@ fn change(settings: &mut Settings, key: &str, new: Option<&str>) -> ExitCode {
                 Some(v) => println!("{key} = {} in {}", shown(v), path.display()),
                 None => println!("{key} removed from {}", path.display()),
             }
-            if let Some(var) = env_of_key(key).filter(|v| env(v).is_some()) {
+            if let Some(var) = env_of_key(key)
+                .filter(|_| matches!(settings.get(key), Some((_, Source::Environment))))
+            {
                 println!("note: {var} is set in this environment, and it wins over the file");
             }
             if WIDENING.contains(&key) {
@@ -467,6 +489,25 @@ mod tests {
         assert_eq!(s.file_value("agent.egress"), None);
         s.put("agent.tools", None);
         assert_eq!(s.file_value("agent.tools"), None);
+    }
+
+    #[test]
+    fn a_table_written_inline_is_changed_in_place() {
+        let mut s = from("agent = { egress = \"\", tools = \"/opt/node\" }\n").unwrap();
+        s.put("agent.program", Some("/usr/bin/claude"));
+        assert_eq!(
+            s.file_value("agent.egress").as_deref(),
+            Some(""),
+            "{}",
+            s.doc
+        );
+        assert_eq!(
+            s.file_value("agent.program").as_deref(),
+            Some("/usr/bin/claude")
+        );
+        s.put("agent.egress", None);
+        assert_eq!(s.file_value("agent.egress"), None, "{}", s.doc);
+        assert_eq!(s.file_value("agent.tools").as_deref(), Some("/opt/node"));
     }
 
     #[test]

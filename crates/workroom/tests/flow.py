@@ -779,6 +779,17 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(r.returncode == 0 and again.ok("GET", "/api/consent")["withdrawn"] is True, "withdrawn in a terminal, the page asks again", r.stderr[-200:])
         status, _ = again.call("POST", f"/api/tasks/{t}/prompt", {"text": "say again"})
         check(status == 409, "and no agent starts")
+        # Review and update are refused before they do anything: no review in the record, no merge in the worktree.
+        wt0 = pathlib.Path(again.task(t)["task"]["worktree"])
+        head0 = git(wt0, "rev-parse", "HEAD")
+        (repo0 / "moved.txt").write_text("main moves on\n"); git(repo0, "add", "-A"); git(repo0, "commit", "-q", "-m", "main moves on")
+        status, said = again.call("POST", f"/api/tasks/{t}/update")
+        check(status == 409 and "Before you start" in said.get("error", "") and git(wt0, "rev-parse", "HEAD") == head0
+              and not (wt0 / "moved.txt").exists(), "an update waits for it too, and merges nothing first", str(said))
+        status, said = again.call("POST", f"/api/tasks/{t}/review")
+        reviews = [e for e in again.ok("GET", "/api/record?limit=100000")["entries"] if e["action"] == "review.start"]
+        check(status == 409 and "Before you start" in said.get("error", "") and not reviews,
+              "a review waits for it too, and the record says no review started", str(said))
         again.kill(signal.SIGTERM)
         r = subprocess.run([WORKROOM, "consent", "accept", "2", "--home", str(home0)], env=h0.env, capture_output=True, text=True)
         check(r.returncode != 0 and "version 1" in r.stderr, "a script can accept only the version that is current", r.stderr[-200:])
@@ -794,6 +805,11 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(r.returncode == 0 and d.get("ok") is True and names.get("sandbox") == "ok", "`workroom doctor` passes here and has started a sandboxed program", r.stdout[-400:] + r.stderr[-200:])
         r = subprocess.run([WORKROOM, "doctor", "--home", str(base / "h20")], env=dict(env, WORKROOM_AGENT_PROGRAM="/nonexistent/claude"), capture_output=True, text=True, timeout=120)
         check(r.returncode != 0 and "FAIL  agent program" in r.stdout and "install.sh" in r.stdout, "a missing agent program is a failure with the way to install it", r.stdout[-400:])
+        r = subprocess.run([WORKROOM, "doctor", "--home", str(base / "h20"), "--port", "80800"], env=env, capture_output=True, text=True, timeout=120)
+        check(r.returncode == 2 and "port number" in r.stderr and "7480" not in r.stdout, "a port that is not one is refused, not swapped for the usual one", r.stdout[-200:] + r.stderr[-200:])
+        r = subprocess.run([WORKROOM, "doctor", "--home", str(base / "h20")], env=dict(env, WORKROOM_AGENT_LOGIN_FILE=str(base / "no-such-login.json")),
+                           capture_output=True, text=True, timeout=120)
+        check("warn  sign-in" in r.stdout and "is not there" in r.stdout, "a sign-in file that is named and missing is a warning, not \"is there\"", r.stdout[-400:])
         cfg = base / "settings" / "config.toml"
         senv = dict(env, WORKROOM_CONFIG=str(cfg))
         for k in ("WORKROOM_AGENT_EGRESS", "WORKROOM_AGENT_LOGIN_FILE"):

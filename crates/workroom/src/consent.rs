@@ -32,13 +32,16 @@ pub struct Facts {
     pub data: String,
     pub tools: Vec<String>,
     pub extra_ro: Vec<String>,
-    pub sign_in: bool,
+    /// The sign-in file that is shown to the agent, when there is one.
+    pub sign_in: Option<String>,
 }
 
 impl Facts {
     pub fn of(agent: &AgentEntry, data: &Path) -> Facts {
         Facts {
-            program: agent.program.to_string_lossy().into_owned(),
+            // As named, not by its real path: claude's own install keeps each version in its own file, and an
+            // update must not ask again.
+            program: agent.program_named.to_string_lossy().into_owned(),
             network: agent
                 .egress
                 .iter()
@@ -55,7 +58,12 @@ impl Facts {
                 .iter()
                 .map(|(s, d)| format!("{s} as {d}"))
                 .collect(),
-            sign_in: agent.login_file.is_some(),
+            // Bound into the sandbox only when it is there, as the engine does.
+            sign_in: agent
+                .login_file
+                .as_ref()
+                .filter(|f| f.exists())
+                .map(|f| f.to_string_lossy().into_owned()),
         }
     }
 
@@ -111,11 +119,12 @@ pub fn sections(f: &Facts) -> Vec<(&'static str, String)> {
             list(&f.extra_ro, "")
         ));
     }
-    let sign_in = if f.sign_in {
-        "The agent's sign-in file is inside its sandbox, read-only, because the program needs it. Settings keep the \
-         agent's tools away from it, and no one has yet tried to get past them."
-    } else {
-        "No sign-in file of the agent program was found, so none is shown to the agent."
+    let sign_in = match &f.sign_in {
+        Some(file) => format!(
+            "The agent's sign-in file ({file}) is inside its sandbox, read-only, because the program needs it. \
+             Settings keep the agent's tools away from it, and no one has yet tried to get past them."
+        ),
+        None => "No sign-in file of the agent program was found, so none is shown to the agent.".to_string(),
     };
     vec![
         (
@@ -403,7 +412,7 @@ mod tests {
             data: "/srv/workroom".into(),
             tools: vec![],
             extra_ro: vec![],
-            sign_in: true,
+            sign_in: Some("/srv/me/.claude/.credentials.json".into()),
         }
     }
 
@@ -420,8 +429,13 @@ mod tests {
         let text = render(&facts());
         assert!(text.contains("/usr/local/bin/claude"), "{text}");
         assert!(text.contains("Only api.anthropic.com:443"), "{text}");
+        let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            text.contains("no one has yet tried to get past them"),
+            one_line.contains("no one has yet tried to get past them"),
+            "{text}"
+        );
+        assert!(
+            one_line.contains("(/srv/me/.claude/.credentials.json)"),
             "{text}"
         );
         let mut f = facts();
@@ -429,6 +443,39 @@ mod tests {
         assert!(render(&f).contains("no network at all"));
         f.tools.push("/opt/node".into());
         assert!(render(&f).contains("/opt/node"));
+    }
+
+    #[test]
+    fn the_program_is_named_as_found_and_the_sign_in_only_when_it_is_there() {
+        let dir = scratch("facts");
+        let login = dir.join("credentials.json");
+        let mut agent = AgentEntry {
+            id: "claude".into(),
+            program: "/opt/claude/versions/2.1.300".into(),
+            program_named: "/usr/local/bin/claude".into(),
+            login_file: Some(login.clone()),
+            egress: vec![],
+            extra_ro: vec![],
+            tools: vec![],
+            user_home: None,
+        };
+        let before = Facts::of(&agent, &dir);
+        assert_eq!(before.program, "/usr/local/bin/claude");
+        assert_eq!(
+            before.sign_in, None,
+            "a sign-in file that is not there is not shown"
+        );
+        agent.program = "/opt/claude/versions/2.1.301".into();
+        assert_eq!(
+            hash(&Facts::of(&agent, &dir)),
+            hash(&before),
+            "an update does not ask again"
+        );
+        std::fs::write(&login, "{}").unwrap();
+        let now = Facts::of(&agent, &dir);
+        assert_eq!(now.sign_in.as_deref(), login.to_str());
+        assert_ne!(hash(&now), hash(&before));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -440,6 +487,13 @@ mod tests {
         let mut g = facts();
         g.tools.push("/opt/node".into());
         assert_ne!(hash(&g), before);
+        let mut k = facts();
+        k.sign_in = Some("/srv/me/.ssh/id_ed25519".into());
+        assert_ne!(
+            hash(&k),
+            before,
+            "another file shown as the sign-in asks again"
+        );
         assert_eq!(hash(&facts()), before, "the same facts give the same hash");
     }
 

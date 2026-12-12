@@ -48,6 +48,10 @@ pub struct AgentEntry {
     pub id: String,
     /// The program on the host, by its real path. It is bound read-only into the fence.
     pub program: PathBuf,
+    /// The program as it was named: the path given, or where it was found on PATH, with links not resolved. A
+    /// program that updates itself (claude's own install) keeps this path while its real path changes, so
+    /// "Before you start" names this one.
+    pub program_named: PathBuf,
     /// The agent's own sign-in file on the host, bound read-only into the fence. This program never opens it.
     pub login_file: Option<PathBuf>,
     /// The only places the fenced agent may reach on the network, each `host:port`. Empty: no network at all.
@@ -229,6 +233,18 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
         .and_then(|p| std::fs::canonicalize(p).ok())
 }
 
+/// Where a program is, as named: the path given, made absolute, or the first match on PATH. Links are not
+/// resolved.
+pub fn program_as_named(name: &str) -> Option<PathBuf> {
+    if name.contains('/') {
+        return std::path::absolute(name).ok();
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|p| p.is_file())
+}
+
 /// The agent entry from the environment, with the defaults for the normal `claude` program.
 ///   WORKROOM_AGENT_PROGRAM     the program (default: `claude` found on PATH)
 ///   WORKROOM_AGENT_LOGIN_FILE  its sign-in file, or `none` (default: ~/.claude/.credentials.json when it is there)
@@ -248,12 +264,15 @@ pub fn agent_from_lookup(
     data: &Path,
     var: &dyn Fn(&str) -> Option<String>,
 ) -> Result<AgentEntry, String> {
-    let program = match var("WORKROOM_AGENT_PROGRAM").filter(|s| !s.is_empty()) {
-        Some(p) => find_program(&p).ok_or(format!("the agent program {p} was not found"))?,
+    let named = var("WORKROOM_AGENT_PROGRAM").filter(|s| !s.is_empty());
+    let program = match &named {
+        Some(p) => find_program(p).ok_or(format!("the agent program {p} was not found"))?,
         None => find_program("claude").ok_or(
             "no `claude` program was found on PATH; install Claude Code or set WORKROOM_AGENT_PROGRAM",
         )?,
     };
+    let program_named =
+        program_as_named(named.as_deref().unwrap_or("claude")).unwrap_or_else(|| program.clone());
     let login_file = match var("WORKROOM_AGENT_LOGIN_FILE") {
         Some(s) if s == "none" || s.is_empty() => None,
         Some(s) => Some(PathBuf::from(s)),
@@ -287,6 +306,7 @@ pub fn agent_from_lookup(
     Ok(AgentEntry {
         id: "claude".into(),
         program,
+        program_named,
         login_file,
         egress,
         extra_ro,
@@ -388,6 +408,7 @@ mod tests {
         let agent = AgentEntry {
             id: "claude".into(),
             program: "/x/claude".into(),
+            program_named: "/x/claude".into(),
             login_file: None,
             egress: vec![],
             extra_ro: vec![],
@@ -414,6 +435,7 @@ mod tests {
         let mut agent = AgentEntry {
             id: "claude".into(),
             program: "/x/claude".into(),
+            program_named: "/x/claude".into(),
             login_file: None,
             egress: vec![],
             extra_ro: vec![],

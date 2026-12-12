@@ -401,8 +401,9 @@ $("#consent-later").addEventListener("click", () => ($("#consent").hidden = true
 $("#consent-open").addEventListener("click", () => loadConsent().then(showConsent).catch((e) => toast(e.message, true)));
 $("#record-pill").addEventListener("click", async () => { await checkRecord(); if (S.open) showTab("record"); else toast(`${$("#record-pill").textContent}. Open a task to see its entries in the Record tab.`); });
 
+// A consent that cannot be read stops no one from seeing their tasks: an agent's start asks for it again anyway.
+await loadConsent().catch((e) => toast(`"Before you start" could not be read: ${e.message}`, true));
 try {
-  await loadConsent();
   await loadState();
   S.lastEvent = S.state.last_event ?? 0;
   const saved = Number(localStorage.getItem("workroom.open"));

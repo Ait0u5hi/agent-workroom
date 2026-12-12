@@ -106,5 +106,8 @@ file, behind the environment variables of the same meaning.
   package. Falling back to running agents without the sandbox when it cannot start, which one of them does by default.
   A "yes to everything" flag for the consent step: a script must name the text's version. A settings format of our own,
   which a person would have to learn: TOML is read with `toml_edit`, which keeps comments when a value is changed.
+  Naming the agent program by its real path in the text: Claude Code's own install keeps each version in a file of
+  its own, so every update would ask again. The text names the program as it was found or set, so a link moved to
+  another program is not asked about.
 - **Would change it:** a setting that holds a secret, which goes in a file of its own, or several people on one
   machine, where an acceptance is one person's.

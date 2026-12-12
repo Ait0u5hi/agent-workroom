@@ -81,6 +81,29 @@ fn first_line(program: &Path, args: &[&str], wait: Duration) -> Result<String, S
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
+    // The pipes are read while the program runs: one that prints more than a pipe holds would otherwise wait for
+    // a reader and be reported as not answering.
+    let read = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_string(&mut text);
+            }
+            text
+        })
+    };
+    let stdout = read(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let stderr = read(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
     let started = Instant::now();
     let status = loop {
         if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
@@ -96,13 +119,8 @@ fn first_line(program: &Path, args: &[&str], wait: Duration) -> Result<String, S
         }
         std::thread::sleep(Duration::from_millis(20));
     };
-    let mut out = String::new();
-    if let Some(mut o) = child.stdout.take() {
-        let _ = o.read_to_string(&mut out);
-    }
-    if let Some(mut e) = child.stderr.take() {
-        let _ = e.read_to_string(&mut out);
-    }
+    let mut out = stdout.join().unwrap_or_default();
+    out.push_str(&stderr.join().unwrap_or_default());
     let line = out
         .lines()
         .find(|l| !l.trim().is_empty())
@@ -503,6 +521,14 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
                 },
             );
             out.push(match &agent.login_file {
+                Some(f) if !f.exists() => check(
+                    "sign-in",
+                    Level::Warn,
+                    format!("the sign-in file {} is not there, so none is shown to the agent", f.display()),
+                    vec![
+                        "Check the setting agent.login_file, or run `claude` once and sign in.".into(),
+                    ],
+                ),
                 Some(f) => check(
                     "sign-in",
                     Level::Ok,
@@ -592,16 +618,27 @@ pub fn all(
 /// `workroom doctor`.
 pub fn main(args: &[String]) -> ExitCode {
     let (mut json_out, mut home, mut port) = (false, None, None);
+    let usage = || {
+        eprintln!("usage: workroom doctor [--json] [--home DIR] [--port N]");
+        ExitCode::from(2)
+    };
     let mut it = args.iter();
     while let Some(w) = it.next() {
         match w.as_str() {
             "--json" => json_out = true,
-            "--home" => home = it.next().map(PathBuf::from),
-            "--port" => port = it.next().and_then(|p| p.parse().ok()),
-            _ => {
-                eprintln!("usage: workroom doctor [--json] [--home DIR] [--port N]");
-                return ExitCode::from(2);
-            }
+            "--home" => match it.next() {
+                Some(d) => home = Some(PathBuf::from(d)),
+                None => return usage(),
+            },
+            "--port" => match it.next().map(|p| p.parse::<u16>()) {
+                Some(Ok(p)) => port = Some(p),
+                Some(Err(_)) => {
+                    eprintln!("workroom doctor: --port takes a port number, 0 to 65535");
+                    return ExitCode::from(2);
+                }
+                None => return usage(),
+            },
+            _ => return usage(),
         }
     }
     let checks = Settings::load().and_then(|s| all(&s, home.as_deref(), port));
