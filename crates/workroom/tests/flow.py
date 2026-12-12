@@ -895,10 +895,10 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(status == 409 and "no setting prot" in d.get("error", ""), "a file with a typo is named, with the line to mend", str(d))
         w2.kill(signal.SIGTERM)
 
-    def part22():
+    def part24():
         """the project's check: the person sets the command; Workroom runs it in a sandbox of its own after each turn"""
-        repo22 = new_repo(base / "repo22")
-        p22 = h.ok("POST", "/api/projects", {"path": str(repo22)})
+        repo24 = new_repo(base / "repo24")
+        p22 = h.ok("POST", "/api/projects", {"path": str(repo24)})
         status, _ = h.call("POST", f"/api/projects/{p22['id']}/check-command", {"command": "x" * 3000})
         check(status == 400, "a check command that is too long is refused")
         cmd = f"cat ok.txt && (python3 -c 'import socket; socket.create_connection((\"127.0.0.1\", {port}), 2)' 2>/dev/null && echo NET-REACHED || echo no-net)"
@@ -940,7 +940,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         h.ok("POST", f"/api/tasks/{t3}/start"); v = h.wait(t3, idle); time.sleep(1.0)
         check(v.get("check") is None and not record_of(h, t3, "check.run"), "and no check runs after a turn", str(v.get("check")))
 
-    for part in (part19, part20, part21, part22, part1, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
+    for part in (part19, part20, part21, part24, part1, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
         try:
             part()
         except Exception as e:
