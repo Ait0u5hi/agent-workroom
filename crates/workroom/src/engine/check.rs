@@ -194,19 +194,20 @@ impl Engine {
                 params![end.state, end.exit_code, output, end.why, now(), ms, cid],
             )
         });
-        self.emit(
-            task_id,
-            0,
-            "check",
-            json!({"check": cid, "state": end.state, "command": command, "head": head, "exit_code": end.exit_code,
-                   "duration_ms": ms, "why": end.why, "output": tail(&output, 4000)}),
-        );
+        // Kept and recorded before the closing event, so whoever acts on the event finds both.
         self.note(
             task_id,
             "workroom",
             "check.run",
             json!({"check": cid, "by": by, "command": command, "head": head, "state": end.state, "exit_code": end.exit_code,
                    "duration_ms": ms, "why": clip(&end.why, 600), "output_sha256": ledger_sha(&output)}),
+        );
+        self.emit(
+            task_id,
+            0,
+            "check",
+            json!({"check": cid, "state": end.state, "command": command, "head": head, "exit_code": end.exit_code,
+                   "duration_ms": ms, "why": end.why, "output": tail(&output, 4000)}),
         );
     }
 

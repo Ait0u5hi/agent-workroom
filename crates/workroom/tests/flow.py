@@ -932,7 +932,9 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         got = h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": cmd})
         check(got.get("check_command") == cmd and any(e["action"] == "project.check_command" for e in h.ok("GET", "/api/record?limit=1000")["entries"]),
               "the check command is kept on the project and the change is in the record", str(got.get("check_command")))
-        done = lambda v: idle(v) and v.get("check") and v["check"]["state"] != "running" and v["check"]["current"]
+        # The closing event is sent last, after the row and the record entry: wait for it.
+        ended = lambda v: [e["data"]["state"] for e in v["events"] if e["kind"] == "check"][-1:] not in ([], ["running"])
+        done = lambda v: idle(v) and v.get("check") and v["check"]["state"] != "running" and v["check"]["current"] and ended(v)
         t = new("Checked", "writenow ok.txt fine\nreviewer: verdict APPROVE", proj=p22)
         h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, done)
         c = v["check"]
@@ -952,7 +954,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(rp and "ran the project's check on this commit" in rp[-1] and "passed" in rp[-1] and cmd in rp[-1],
               "the reviewer is told the check's result on the commit it reviews", (rp or [""])[-1][-400:])
         h.ok("POST", f"/api/tasks/{t}/check")
-        v = h.wait(t, lambda v: v.get("check") and v["check"]["by"] == "person" and v["check"]["state"] != "running")
+        v = h.wait(t, lambda v: v.get("check") and v["check"]["by"] == "person" and v["check"]["state"] != "running" and ended(v))
         check(v["check"]["state"] == "passed" and len(record_of(h, t, "check.run")) == 2, "the person can run the check again by hand", str(v["check"]))
         t2 = new("Checked, failing", "writenow other.txt x", proj=p22)
         h.ok("POST", f"/api/tasks/{t2}/start"); v = h.wait(t2, done)
