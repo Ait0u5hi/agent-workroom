@@ -72,6 +72,8 @@ export async function openBrowser(profileParent) {
     async type(css, text) { await until(`!!document.querySelector(${q(css)})`, css); await evaluate(`(() => { const el = document.querySelector(${q(css)}); el.focus(); el.value = ${JSON.stringify(text)}; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); })()`); },
     text: (css) => evaluate(`[...document.querySelectorAll(${q(css)})].map((e) => e.innerText.trim()).join('\\n')`),
     async shot(file) { fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true }); const r = await send("Page.captureScreenshot", { format: "png" }); fs.writeFileSync(file, Buffer.from(r.data, "base64")); return file; },
+    // A narrower window, as a phone has; with no size, the window as it was opened.
+    async viewport(width, height) { await send(width ? "Emulation.setDeviceMetricsOverride" : "Emulation.clearDeviceMetricsOverride", width ? { width, height, deviceScaleFactor: 1, mobile: true } : {}); await sleep(200); },
     async close() { try { await Promise.race([send("Browser.close"), sleep(1000)]); } catch { /* closing */ } ws.close(); cleanup(); },
   };
 }

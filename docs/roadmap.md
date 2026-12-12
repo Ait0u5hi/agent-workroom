@@ -13,6 +13,8 @@ There are no dates. The order is what the next piece needs.
 
 ## Next
 
+- **The first real project**, in [first-real-project.md](first-real-project.md): one feature of a game, driven through
+  Workroom from the task to the person's own push.
 - **A first run that checks and explains**, designed in [onboarding.md](onboarding.md): `workroom doctor`, a consent
   screen, and a settings file first.
 - **A first release**, made by the release workflow described in [publishing.md](publishing.md).
