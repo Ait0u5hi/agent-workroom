@@ -219,6 +219,30 @@ ul.plain { margin:4px 0; padding-left:18px; }
 .check-row { gap:5px; flex-wrap:nowrap; } .check-row .check-command { flex:1; min-width:160px; font-size:11.5px; padding:4px 7px; } .check-row button { font-size:11.5px; padding:4px 9px; }
 #t-check { margin-top:3px; } #t-check .pill { margin-right:4px; }
 table.projects td { vertical-align:middle; }
+/* Finding a project's folder: found repositories, browsing, a clone, a new folder. */
+.panel.add-project { max-width:760px; }
+.picker { margin:12px 0 4px; }
+.picker.box { padding:4px 14px 14px; }
+.picker-tabs { margin:0 0 12px; overflow-x:auto; }
+.picker-tabs button { white-space:nowrap; }
+.picker-pane { display:flex; flex-direction:column; gap:10px; }
+.ap-list { display:flex; flex-direction:column; gap:2px; max-height:min(46vh, 420px); overflow-y:auto; border:1px solid var(--line); border-radius:9px; padding:4px; background:var(--panel2); }
+.ap-item { display:flex; align-items:center; gap:12px; width:100%; border:0; background:none; text-align:left; padding:8px 10px; border-radius:7px; }
+.ap-item:hover:not(:disabled) { background:#2a2a2a; }
+.ap-item:disabled { opacity:.6; }
+.ap-main { display:flex; flex-direction:column; gap:1px; flex:1; min-width:0; }
+.ap-main b { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ap-sub { font-size:11.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ap-pills { display:flex; align-items:center; gap:6px; flex:none; }
+.ap-pills .pill svg.i { width:12px; height:12px; }
+.ap-status { min-height:1.2em; }
+.ap-foot label { display:flex; align-items:center; gap:6px; }
+.ap-two { align-items:flex-start; } .ap-two .field { flex:1; min-width:200px; align-items:stretch; }
+.ap-typed { margin-top:14px; }
+@media (max-width: 640px) {
+  .ap-item { flex-wrap:wrap; } .ap-pills { width:100%; } .ap-list { max-height:52vh; }
+  .wide-only { display:none; } .picker-tabs button { padding:8px 9px; } .picker-pane [data-role=filter] { flex-basis:100%; }
+}
 
 @media (max-width: 1100px) { .board { grid-template-columns:repeat(3, minmax(0, 1fr)); } .split { grid-template-columns:minmax(0, 1fr); } #agent-line { display:none; } }
 /* A narrower window keeps the side column, only narrower; a phone's width puts it on top. */

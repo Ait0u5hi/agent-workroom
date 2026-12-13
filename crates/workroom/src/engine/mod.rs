@@ -34,6 +34,7 @@ use agent::guards::{has_token, names_sign_in, redact};
 use agent::rules::{self, Decision};
 use agent::wall;
 
+mod adding;
 mod check;
 mod recover;
 mod session;

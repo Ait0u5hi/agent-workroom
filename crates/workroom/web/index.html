@@ -240,16 +240,16 @@
   </div>
 </div>
 <div id="project-dialog" class="overlay" hidden>
-  <div class="panel narrow" role="dialog" aria-modal="true" aria-labelledby="project-dialog-title">
+  <div class="panel add-project" role="dialog" aria-modal="true" aria-labelledby="project-dialog-title">
     <h2 id="project-dialog-title">Add a project</h2>
-    <p class="dim small">A project is a git repository on this machine. Workroom checks the folder first and changes nothing in it.</p>
-    <div class="stack">
-      <input id="project-path" type="text" placeholder="/absolute/path/to/a/git/repository" autocomplete="off" spellcheck="false">
-      <div class="row">
-        <button id="project-add" class="primary" type="button">Check this folder</button>
-        <button id="project-cancel" type="button">Cancel</button>
-      </div>
+    <p class="dim small">A project is a folder on this machine that agents work in: a program, a book, research, a design, any work that is files. Workroom checks the folder first and tells you what adding it will do.</p>
+    <div id="project-picker" class="picker"></div>
+    <label class="field ap-typed" for="project-path">Or type a folder's path</label>
+    <div class="row">
+      <input id="project-path" class="grow mono" type="text" placeholder="/absolute/path/to/a/folder" autocomplete="off" spellcheck="false">
+      <button id="project-add" type="button">Check this folder</button>
     </div>
+    <div class="row spaced"><button id="project-cancel" class="quiet" type="button">Cancel</button></div>
   </div>
 </div>
 <div id="consent" class="overlay" hidden>
@@ -338,8 +338,10 @@
       </section>
       <section data-step="project">
         <h1>Your first project</h1>
-        <p class="dim">A project is a git repository on this machine. Workroom checks the folder first and changes nothing in it.</p>
-        <div class="row"><input id="su-path" type="text" class="grow" placeholder="/absolute/path/to/a/git/repository" autocomplete="off" spellcheck="false"><button id="su-check" type="button">Check this folder</button></div>
+        <p class="dim">A project is a folder on this machine that agents work in: a program, a book, research, a design, any work that is files. Pick one Workroom found, browse to one, clone one, or start a new one. Workroom checks it first.</p>
+        <div id="su-picker" class="picker box"></div>
+        <label class="field ap-typed" for="su-path">Or type a folder's path</label>
+        <div class="row"><input id="su-path" type="text" class="grow mono" placeholder="/absolute/path/to/a/folder" autocomplete="off" spellcheck="false"><button id="su-check" type="button">Check this folder</button></div>
         <div id="su-project" class="spaced"></div>
       </section>
       <section data-step="task">

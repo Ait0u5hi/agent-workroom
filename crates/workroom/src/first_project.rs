@@ -3,7 +3,8 @@
 //!
 //! The checks of the folder alone (the tools and packages its files call for) are apart from the checks of it as a git
 //! repository (the commit a task starts from, what is not committed, what the ignore rules leave out), which are all in
-//! `repository`. A project that is not a git repository would need a second version of that one function.
+//! `repository`. A folder git does not track yet gets `untracked` in its place: what a first commit of it would take,
+//! since adding it starts tracking it (each task's copy is made with git, whatever the work is).
 
 use std::path::{Path, PathBuf};
 
@@ -77,10 +78,14 @@ pub struct Reach<'a> {
     pub host_path: Option<std::ffi::OsString>,
 }
 
-/// Every check of `dir`, the repository's first.
-pub fn checks(dir: &Path, reach: &Reach) -> Vec<Check> {
+/// Every check of `dir`, the repository's first. `track` says whether Workroom would start tracking it, were it no
+/// repository yet, and why not.
+pub fn checks(dir: &Path, reach: &Reach, track: &Result<(), String>) -> Vec<Check> {
     let kinds = kinds(dir);
-    let mut out = repository(dir, &kinds);
+    let mut out = match worktree::inspect(dir) {
+        Err(e) => untracked(dir, e, track),
+        Ok(_) => repository(dir, &kinds),
+    };
     out.extend(tools(&kinds, reach));
     out.extend(packages(dir, &kinds, reach));
     out
@@ -111,6 +116,59 @@ fn list(words: &[String]) -> String {
         [one] => one.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
+}
+
+/// A folder that is not a repository with a commit. Adding it can start tracking it, so say what a first commit would
+/// hold: every file but build output, secrets included unless they are moved out or ignored first.
+fn untracked(dir: &Path, why: String, track: &Result<(), String>) -> Vec<Check> {
+    if let Err(not) = track {
+        let fix = if not.contains("already") {
+            vec![]
+        } else {
+            vec![format!(
+                "Workroom does not start tracking this folder: {not}."
+            )]
+        };
+        return vec![check("repository", Level::Fail, why, fix)];
+    }
+    let mut out = vec![check(
+        "repository",
+        Level::Warn,
+        "not tracked with git yet. Workroom makes each task's copy with git, so adding this folder starts tracking it: git init here and a first commit of the files as they are. Nothing leaves this machine",
+        vec![],
+    )];
+    let c = crate::folders::contents(dir, 200_000, std::time::Duration::from_secs(3));
+    let counted = format!(
+        "{}{} {}, {}",
+        if c.cut { "more than " } else { "" },
+        c.files,
+        if c.files == 1 { "file" } else { "files" },
+        size(c.bytes)
+    );
+    out.push(check(
+        "files",
+        if c.bytes > LARGE || c.cut {
+            Level::Warn
+        } else {
+            Level::Ok
+        },
+        format!("{counted} go into the first commit, and each task copies them once. Build output such as node_modules/ is left out"),
+        vec![],
+    ));
+    if !c.secrets.is_empty() {
+        let mut fix = vec![
+            "Move them out, or list them in a .gitignore here, before you add the folder:"
+                .to_string(),
+        ];
+        fix.extend(c.secrets.iter().cloned());
+        out.push(check(
+            "secrets",
+            Level::Warn,
+            "these names usually hold a password, key or token. The first commit would take them, and every task's copy would have them",
+            fix,
+        ));
+    }
+    out
 }
 
 /// The checks that read `dir` as a git repository. Each task is a branch and a worktree from the commit checked out,
@@ -400,14 +458,14 @@ mod tests {
     #[test]
     fn a_python_project_without_a_gitignore_is_told_its_build_output_would_be_committed() {
         let t = repo("py", &[("app.py", "print(1)\n")]);
-        let checks = checks(&t.0, &nothing());
+        let checks = checks(&t.0, &nothing(), &Ok(()));
         let out = find(&checks, "build output").expect("a Python project gets the check");
         assert_eq!(out.level, Level::Warn);
         assert!(out.said.contains("__pycache__/"), "{}", out.said);
         assert!(out.fix.iter().any(|l| l == "__pycache__/"));
         // Ignored, it passes.
         std::fs::write(t.0.join(".gitignore"), "__pycache__/\n").unwrap();
-        let checks = super::checks(&t.0, &nothing());
+        let checks = super::checks(&t.0, &nothing(), &Ok(()));
         assert_eq!(find(&checks, "build output").unwrap().level, Level::Ok);
         // The new .gitignore is not committed yet, and that is said too.
         let unc = find(&checks, "uncommitted").unwrap();
@@ -420,7 +478,7 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_that_is_not_a_repository_fails_and_nothing_of_git_is_asked_after() {
+    fn a_plain_folder_is_offered_tracking_with_what_its_first_commit_would_take() {
         let dir = std::env::temp_dir().join(format!(
             "workroom-first-project-plain-{}",
             std::process::id()
@@ -428,10 +486,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let t = Temp(dir);
-        let checks = checks(&t.0, &nothing());
-        assert_eq!(find(&checks, "repository").unwrap().level, Level::Fail);
+        std::fs::write(t.0.join("chapter1.md"), "It was a dark night.\n").unwrap();
+        std::fs::write(t.0.join(".env"), "KEY=1\n").unwrap();
+        let checks = checks(&t.0, &nothing(), &Ok(()));
+        let repo = find(&checks, "repository").unwrap();
+        assert_eq!(repo.level, Level::Warn);
+        assert!(repo.said.contains("starts tracking"), "{}", repo.said);
+        let files = find(&checks, "files").unwrap();
+        assert!(files.said.starts_with("2 files"), "{}", files.said);
+        assert_eq!(find(&checks, "secrets").unwrap().fix[1], ".env");
+        // Nothing of git is asked of it yet.
         assert!(find(&checks, "uncommitted").is_none());
         assert!(find(&checks, "size").is_none());
+        assert!(!t.0.join(".git").exists(), "checking changes nothing");
+        // Where Workroom will not start tracking, it cannot be added, and the reason is the fix.
+        let refused = super::checks(&t.0, &nothing(), &Err("it is your home folder".into()));
+        let repo = find(&refused, "repository").unwrap();
+        assert_eq!(repo.level, Level::Fail);
+        assert!(repo.fix[0].contains("home folder"), "{:?}", repo.fix);
+        assert!(find(&refused, "files").is_none());
     }
 
     #[test]
@@ -440,7 +513,7 @@ mod tests {
             "size",
             &[("README", "hello\n"), ("CLAUDE.md", "one\ntwo\n")],
         );
-        let checks = checks(&t.0, &nothing());
+        let checks = checks(&t.0, &nothing(), &Ok(()));
         let size = find(&checks, "size").unwrap();
         assert!(size.said.starts_with("2 files, 1 KB"), "{}", size.said);
         let md = find(&checks, "CLAUDE.md").unwrap();
@@ -463,7 +536,7 @@ mod tests {
             egress: &[],
             host_path: Some(host.clone().into_os_string()),
         };
-        let checks = checks(&t.0, &reach);
+        let checks = checks(&t.0, &reach, &Ok(()));
         let tool = find(&checks, "tools").unwrap();
         if Path::new("/usr/bin/cargo").is_file() {
             assert_eq!(tool.level, Level::Ok);
@@ -479,7 +552,9 @@ mod tests {
             host_path: None,
         };
         assert_eq!(
-            find(&super::checks(&t.0, &reach), "tools").unwrap().level,
+            find(&super::checks(&t.0, &reach, &Ok(())), "tools")
+                .unwrap()
+                .level,
             Level::Ok
         );
     }
@@ -493,7 +568,9 @@ mod tests {
             egress: &only_model,
             host_path: None,
         };
-        let p = find(&checks(&t.0, &reach), "packages").unwrap().clone();
+        let p = find(&checks(&t.0, &reach, &Ok(())), "packages")
+            .unwrap()
+            .clone();
         assert_eq!(p.level, Level::Warn);
         assert!(
             p.said.contains("reach only api.anthropic.com:443"),
@@ -511,7 +588,9 @@ mod tests {
             host_path: None,
         };
         assert_eq!(
-            find(&checks(&t.0, &reach), "packages").unwrap().level,
+            find(&checks(&t.0, &reach, &Ok(())), "packages")
+                .unwrap()
+                .level,
             Level::Ok
         );
     }

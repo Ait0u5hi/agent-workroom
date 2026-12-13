@@ -4,6 +4,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Adding a project, made easier: the Add a project dialog and the setup step list the git repositories found under
+  your home folder (newest first, with a filter and "look in"), let you click through folders, clone a repository from
+  an `https://`, `ssh://` or `user@host:path` address with this machine's own git sign-in, or make a new empty folder.
+  A folder git does not track can be added too: the check says adding it starts tracking it with git and names files
+  that look like secrets, and the button reads "Start tracking and add". `POST /api/projects/scan`, `POST /api/folders`,
+  `POST /api/projects/clone`, `POST /api/projects/new-folder`, and `start_tracking` on `POST /api/projects`;
+  `project.clone`, `project.new_folder` and `project.track` in the record.
 - "Before you start" reads as a summary instead of a wall of text: what agents can and can't do side by side, your
   rules with their answers, and a short "Good to know"; the paths, the network list with ports and each project's own
   settings are folded under "Show details". The line about the page password is true again now that the page has one.
