@@ -10,6 +10,12 @@
 //!   workroom record hash [--entry]
 //!                          an entry (one JSON object) on standard input: print its hash, or with --entry the
 //!                          entry with that hash put in, as one canonical line
+//!   workroom record decide [--home DIR] --actor WHO --area AREA --option A --option B [...] --choice A
+//!                          --reason TEXT --tier 1|2|3 --reversible yes|no [--reverses SEQ]
+//!                          append one decision entry (`ledger::decision`); print it
+//!   workroom record decisions [--home DIR] [--json]
+//!                          the weekly count of picks and reversals per area; exit 3 when the chain does not
+//!                          verify, so a damaged record is never counted
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -48,6 +54,14 @@ struct Args {
     infile: Option<String>,
     json: bool,
     entry: bool,
+    actor: Option<String>,
+    area: Option<String>,
+    options: Vec<String>,
+    choice: Option<String>,
+    reason: Option<String>,
+    tier: Option<String>,
+    reversible: Option<String>,
+    reverses: Option<String>,
 }
 
 fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -58,6 +72,14 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         infile: None,
         json: false,
         entry: false,
+        actor: None,
+        area: None,
+        options: Vec::new(),
+        choice: None,
+        reason: None,
+        tier: None,
+        reversible: None,
+        reverses: None,
     };
     let mut it = args.iter();
     while let Some(w) = it.next() {
@@ -68,6 +90,14 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             "--in" => a.infile = Some(value("--in")?),
             "--json" => a.json = true,
             "--entry" => a.entry = true,
+            "--actor" => a.actor = Some(value("--actor")?),
+            "--area" => a.area = Some(value("--area")?),
+            "--option" => a.options.push(value("--option")?),
+            "--choice" => a.choice = Some(value("--choice")?),
+            "--reason" => a.reason = Some(value("--reason")?),
+            "--tier" => a.tier = Some(value("--tier")?),
+            "--reversible" => a.reversible = Some(value("--reversible")?),
+            "--reverses" => a.reverses = Some(value("--reverses")?),
             s if s.starts_with('-') => return Err(format!("unknown option {s}")),
             s if a.sub.is_none() => a.sub = Some(s.to_string()),
             s => return Err(format!("unexpected word {s}")),
@@ -91,8 +121,10 @@ pub fn run(args: &[String], stdin: &mut dyn Read) -> Out {
         Some("verify-chain") => verify_chain(&a),
         Some("verify") => verify(&a),
         Some("hash") => hash(&a, stdin),
+        Some("decide") => decide(&a),
+        Some("decisions") => decisions(&a),
         Some(s) => fail(2, format!("workroom record: unknown command {s}")),
-        None => fail(2, "usage: workroom record rehash --in FILE | [--ledger FILE] verify-chain | verify [--home DIR] [--json] | hash [--entry]".into()),
+        None => fail(2, "usage: workroom record rehash --in FILE | [--ledger FILE] verify-chain | verify [--home DIR] [--json] | hash [--entry] | decide ... | decisions [--json]".into()),
     }
 }
 
@@ -227,5 +259,126 @@ fn hash(a: &Args, stdin: &mut dyn Read) -> Out {
     match chain::line(&m) {
         Ok(l) => ok(l + "\n"),
         Err(e) => fail(1, format!("workroom record hash: {e}")),
+    }
+}
+
+fn read_record(path: &std::path::Path) -> Result<String, String> {
+    match std::fs::read_to_string(path) {
+        Ok(t) => Ok(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(format!("cannot read {}: {e}", path.display())),
+    }
+}
+
+fn decide(a: &Args) -> Out {
+    use ledger::decision::{self, Decision};
+    let need = |v: &Option<String>, name: &str| {
+        v.clone()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or(format!("workroom record decide: {name} is needed"))
+    };
+    let parsed = (|| -> Result<(String, Decision), String> {
+        let actor = need(&a.actor, "--actor")?;
+        let tier = need(&a.tier, "--tier")?;
+        // Only the words 1, 2 and 3; anything else reaches the decision's own check as 0 and is refused there,
+        // with the same exit and wording as `--tier 5`.
+        let tier = match tier.as_str() {
+            "1" => 1,
+            "2" => 2,
+            "3" => 3,
+            _ => 0,
+        };
+        let reversible = match need(&a.reversible, "--reversible")?.as_str() {
+            "yes" => true,
+            "no" => false,
+            _ => return Err("workroom record decide: --reversible must be yes or no".into()),
+        };
+        let reverses = match &a.reverses {
+            None => None,
+            Some(s) => Some(s.parse::<u64>().map_err(|_| {
+                "workroom record decide: --reverses must be an entry number".to_string()
+            })?),
+        };
+        Ok((
+            actor,
+            Decision {
+                area: need(&a.area, "--area")?,
+                options: a.options.clone(),
+                choice: need(&a.choice, "--choice")?,
+                reason: need(&a.reason, "--reason")?,
+                tier,
+                reversible,
+                reverses,
+            },
+        ))
+    })();
+    let (actor, d) = match parsed {
+        Ok(x) => x,
+        Err(e) => return fail(2, e),
+    };
+    let home = match home(a) {
+        Ok(h) => h,
+        Err(e) => return fail(2, format!("workroom record decide: {e}")),
+    };
+    let file = home.join("record").join("ledger.ndjson");
+    // The reversal check reads the record as it stands; an entry written between that read and the append can only
+    // add to it, never remove the entry a reversal names.
+    let detail = match read_record(&file).and_then(|t| decision::detail(&d, &t)) {
+        Ok(m) => m,
+        Err(e) => return fail(1, format!("workroom record decide: {e}")),
+    };
+    let mut store = match Store::open(&home.join("workroom.db")) {
+        Ok(s) => s,
+        Err(e) => return fail(1, format!("workroom record decide: {e}")),
+    };
+    let subject = decision::subject(d.area.trim());
+    let entry = ledger::NewEntry {
+        org: "local",
+        actor: &actor,
+        action: decision::ACTION,
+        subject: &subject,
+        detail,
+    };
+    match ledger::Record::new(&file).append(entry, &mut store) {
+        Ok(m) => match chain::line(&m) {
+            Ok(l) => ok(l + "\n"),
+            Err(e) => fail(
+                1,
+                format!("workroom record decide: recorded, but cannot show it: {e}"),
+            ),
+        },
+        Err(e) => fail(1, format!("workroom record decide: NOT RECORDED: {e}")),
+    }
+}
+
+fn decisions(a: &Args) -> Out {
+    use ledger::decision;
+    let home = match home(a) {
+        Ok(h) => h,
+        Err(e) => return fail(2, format!("workroom record decisions: {e}")),
+    };
+    let file = home.join("record").join("ledger.ndjson");
+    let _lock = ledger::record::read_lock(&file);
+    let text = match read_record(&file) {
+        Ok(t) => t,
+        Err(e) => return fail(1, format!("workroom record decisions: {e}")),
+    };
+    if let Err(e) = chain::verify_chain(&text) {
+        return fail(
+            3,
+            format!("workroom record decisions: the record does not verify ({e}); nothing counted. Run `workroom record verify`."),
+        );
+    }
+    let rows = match decision::weekly(&text) {
+        Ok(r) => r,
+        Err(e) => return fail(1, format!("workroom record decisions: {e}")),
+    };
+    if a.json {
+        match decision::weekly_json(&rows) {
+            Ok(t) => ok(t),
+            Err(e) => fail(1, format!("workroom record decisions: {e}")),
+        }
+    } else {
+        ok(decision::weekly_text(&rows))
     }
 }

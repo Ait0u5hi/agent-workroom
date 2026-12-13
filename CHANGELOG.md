@@ -11,6 +11,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   binary one is left alone: compiling a program whose tests hold made-up tokens put that text in its build output.
 - A follow-up turn costs what it added. Claude Code reports a resumed conversation's cost from its start, and
   Workroom added that whole figure again for every turn after the first.
+- Decision entries: `workroom record decide` writes a pick made during a task (area, the options weighed, the choice,
+  the reason, a tier, whether it can be undone, and which earlier pick it reverses) into the same chained record as
+  every other entry, and refuses a bad one before writing anything. `workroom record decisions [--json]` counts picks,
+  reversals and tiers per area per week, and counts nothing when the record does not verify.
 - Each release also carries `sbom.cdx.json`, a CycloneDX list of the Rust crates the archives are built from, with a
   signed statement binding it to the archives (`gh attestation verify ... --predicate-type https://cyclonedx.org/bom`).
 - "Always allow" is finer and lasts longer. On a command it holds for the words the command starts with (`cargo test`,
