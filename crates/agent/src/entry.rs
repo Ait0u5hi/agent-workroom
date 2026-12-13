@@ -336,7 +336,7 @@ pub fn copilot_native(program: &Path) -> Option<PathBuf> {
 }
 
 /// Where a tool folder's programs are: its `bin`, or the folder itself when it has none.
-fn programs_of(folder: &Path) -> PathBuf {
+pub fn programs_of(folder: &Path) -> PathBuf {
     Some(folder.join("bin"))
         .filter(|b| b.is_dir())
         .unwrap_or_else(|| folder.to_path_buf())

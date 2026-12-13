@@ -293,10 +293,11 @@ fn size(bytes: u64) -> String {
     }
 }
 
-/// Whether the agent can run `program`: in the system's `/usr/bin`, or in one of the tool folders shown to it.
+/// Whether the agent can run `program`: in the system's `/usr/bin`, or where one of the tool folders shown to it keeps
+/// its programs (its `bin`, or the folder itself when it has none: the same places the agent's PATH holds).
 fn reachable(program: &str, tools: &[PathBuf]) -> Option<PathBuf> {
     std::iter::once(PathBuf::from("/usr/bin"))
-        .chain(tools.iter().cloned())
+        .chain(tools.iter().map(|t| agent::entry::programs_of(t)))
         .find(|d| d.join(program).is_file())
 }
 
@@ -557,6 +558,43 @@ mod tests {
                 .level,
             Level::Ok
         );
+    }
+
+    #[test]
+    fn a_program_in_the_bin_of_a_tool_folder_is_reachable() {
+        let t = repo("tools-bin", &[("README", "x\n")]);
+        let folder = t.0.join("toolchain");
+        std::fs::create_dir_all(folder.join("bin")).unwrap();
+        let program = "workroom-test-only-tool";
+        std::fs::write(folder.join("bin").join(program), "").unwrap();
+        let found =
+            reachable(program, std::slice::from_ref(&folder)).expect("found in the folder's bin");
+        assert_eq!(found, std::fs::canonicalize(folder.join("bin")).unwrap());
+        // A folder without a bin keeps its programs at its top, as before.
+        let flat = t.0.join("flat");
+        std::fs::create_dir_all(&flat).unwrap();
+        std::fs::write(flat.join(program), "").unwrap();
+        assert!(reachable(program, &[flat]).is_some());
+    }
+
+    #[test]
+    fn a_tool_in_the_bin_of_a_tool_folder_is_not_reported_missing() {
+        let t = repo(
+            "tools-bin-check",
+            &[("Cargo.toml", "[package]\nname = \"x\"\n")],
+        );
+        let folder = t.0.join("toolchain");
+        std::fs::create_dir_all(folder.join("bin")).unwrap();
+        std::fs::write(folder.join("bin/cargo"), "").unwrap();
+        let tools = [folder.clone()];
+        let reach = Reach {
+            tools: &tools,
+            egress: &[],
+            host_path: None,
+        };
+        let checks = checks(&t.0, &reach, &Ok(()));
+        let tool = find(&checks, "tools").unwrap();
+        assert_eq!(tool.level, Level::Ok, "{}", tool.said);
     }
 
     #[test]
