@@ -1444,6 +1444,12 @@ def acp_flow(base, others):
         w.ok("POST", f"/api/tasks/{t2}/start")
         w.wait(t2, idle)
         check(record_of(w, t2, "turn.end")[-1]["state"] == "done", "an answer that only starts like one is still an answer")
+        t3 = w.ok("POST", "/api/tasks", {"project_id": pid, "title": "Silent", "prompt": "silent"})["id"]
+        w.ok("POST", f"/api/tasks/{t3}/start")
+        w.wait(t3, idle)
+        end3 = record_of(w, t3, "turn.end")[-1]
+        check(end3["state"] == "failed" and "ended its turn without a reply" in end3["outcome"] and record_of(w, t3, "agent.no_reply"),
+              "an agent that ends its turn without a word fails the turn instead of showing it as finished", str(end3)[:400])
         w.kill(signal.SIGTERM)
 
     def script():
