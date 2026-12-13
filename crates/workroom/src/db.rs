@@ -62,6 +62,8 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("tasks", "head_sha"),
         // the command Workroom runs to check a task's work, set by the person; empty is none
         ("projects", "check_command"),
+        // what the agent's conversation said it had cost so far, at the end of its last turn; empty is unknown
+        ("sessions", "agent_cost"),
     ] {
         let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?
             .iter()

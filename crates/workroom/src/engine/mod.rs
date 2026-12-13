@@ -380,6 +380,8 @@ struct TurnCtx {
     role: String,
     prompt: String,
     resume: String,
+    /// What the resumed conversation had cost before this turn, by its own count (0 for a new one).
+    cost_before: f64,
     model: String,
     mode: String,
     worktree: PathBuf,

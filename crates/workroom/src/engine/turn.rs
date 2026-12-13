@@ -56,6 +56,14 @@ impl Engine {
             role: role.clone(),
             prompt: text.to_string(),
             resume: s["agent_session"].as_str().unwrap_or("").to_string(),
+            cost_before: if s["agent_session"].as_str().unwrap_or("").is_empty() {
+                0.0
+            } else {
+                s["agent_cost"]
+                    .as_str()
+                    .and_then(|c| c.parse().ok())
+                    .unwrap_or(0.0)
+            },
             model: task["model"].as_str().unwrap_or("").to_string(),
             mode: task["mode"].as_str().unwrap_or("ask").to_string(),
             worktree: PathBuf::from(task["worktree"].as_str().unwrap_or("")),
@@ -511,7 +519,8 @@ impl Engine {
                     "result",
                     json!({
                         "subtype": v["subtype"], "is_error": v["is_error"], "text": clip(v["result"].as_str().unwrap_or(""), 20000),
-                        "cost_usd": v["total_cost_usd"], "num_turns": v["num_turns"], "duration_ms": v["duration_ms"],
+                        "cost_usd": v["total_cost_usd"].as_f64().map(|t| turn_cost(t, ctx.cost_before)),
+                        "num_turns": v["num_turns"], "duration_ms": v["duration_ms"],
                     }),
                 );
                 end.result = Some(v);
@@ -716,9 +725,9 @@ impl Engine {
             }
             ("failed", why)
         };
-        let cost = result
-            .and_then(|r| r["total_cost_usd"].as_f64())
-            .unwrap_or(0.0);
+        // Claude Code counts a resumed conversation's cost from its start, so the turn's own is what was added.
+        let total = result.and_then(|r| r["total_cost_usd"].as_f64());
+        let cost = total.map_or(0.0, |t| turn_cost(t, ctx.cost_before));
         // The sign-in was lost in this turn: once, Workroom starts the turn again by itself.
         let sign_in_lost = state == "failed" && SIGN_IN_LOST.iter().any(|w| outcome.contains(w));
         let retry = sign_in_lost && lock(&self.retried).insert(sid);
@@ -976,8 +985,11 @@ impl Engine {
                 "UPDATE sessions SET state = ?1, cost_usd = cost_usd + ?2 WHERE id = ?3",
                 params![session_state, cost, sid],
             )?;
+            if let Some(total) = total {
+                db::exec(c, "UPDATE sessions SET agent_cost = ?1 WHERE id = ?2", params![total.to_string(), sid])?;
+            }
             if lost {
-                db::exec(c, "UPDATE sessions SET agent_session = '' WHERE id = ?1", params![sid])?;
+                db::exec(c, "UPDATE sessions SET agent_session = '', agent_cost = '' WHERE id = ?1", params![sid])?;
             }
             Ok(())
         });
@@ -1137,6 +1149,17 @@ impl Engine {
     }
 }
 
+/// What one turn cost, from the total its result reports. A resumed Claude Code conversation reports what it has cost
+/// since it began, so what it had cost before the turn is taken off. A total below that is a conversation that started
+/// counting again, and is the turn's own.
+fn turn_cost(total: f64, before: f64) -> f64 {
+    if before > 0.0 && total >= before {
+        total - before
+    } else {
+        total
+    }
+}
+
 /// While a merge is in progress: the files that still have both sides marked.
 fn still_marked(wt: &Path) -> Result<Vec<String>, String> {
     if worktree::merge_head(wt).is_none() {
@@ -1146,4 +1169,18 @@ fn still_marked(wt: &Path) -> Result<Vec<String>, String> {
         .into_iter()
         .filter(|f| has_conflict_markers(&wt.join(f)))
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::turn_cost;
+
+    #[test]
+    fn a_resumed_conversation_is_charged_only_what_the_turn_added() {
+        // Seen in a real run: the first turn reported 0.33, the resumed second 0.40 in all.
+        assert!((turn_cost(0.40, 0.33) - 0.07).abs() < 1e-9);
+        assert!((turn_cost(0.33, 0.0) - 0.33).abs() < 1e-9);
+        // A total below what came before is a conversation that counts from nothing again.
+        assert!((turn_cost(0.05, 0.33) - 0.05).abs() < 1e-9);
+    }
 }

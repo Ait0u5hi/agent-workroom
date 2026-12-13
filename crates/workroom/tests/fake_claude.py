@@ -159,7 +159,9 @@ for raw in prompt.split("\n"):
         last = f"Findings: none worth holding the change.\n\nVERDICT: {rest.strip()}"; say(last)
     else:
         steps -= 1
-out({"type": "result", "subtype": "success", "is_error": False, "result": last, "session_id": sid, "total_cost_usd": 0.001,
+# Like the real program, a resumed conversation reports what it has cost since it began: 0.001 a turn here.
+out({"type": "result", "subtype": "success", "is_error": False, "result": last, "session_id": sid,
+     "total_cost_usd": round(0.001 * state["turns"], 6),
      "num_turns": max(steps, 1), "duration_ms": 1})
 if linger:
     time.sleep(linger)

@@ -215,6 +215,8 @@ def flow(h, home, repo):
     h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "deny", "message": "no shell today"})
     v = h.wait(t1, idle)
     check("turn 2 of this conversation (resumed)" in says(v), "the follow-up continued the agent's own conversation")
+    costs = [e["data"]["cost_usd"] for e in v["events"] if e["kind"] == "result"]
+    check(costs == [0.001, 0.001], "each turn is charged what it added, not the resumed conversation's total", str(costs))
     check("not allowed to run it: no shell today" in says(v), "a denial and its reason reached the agent")
     h.ok("POST", f"/api/tasks/{t1}/prompt", {"text": "write third.txt three"})
     v = h.wait(t1, idle)
