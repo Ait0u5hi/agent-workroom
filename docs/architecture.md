@@ -67,6 +67,12 @@ prints, and any file it has touched.
   and the session cookie cross the network as they are. Put HTTPS in front of it (a reverse proxy, a VPN) on any
   network you do not trust. Sign-ins are written to the record; sessions live in memory and end when the program
   stops or the password changes.
+- **The setup link, before there is a password.** `--host` with no password set starts anyway and prints a one-time
+  link with a random code (128 bits) in the terminal; until the code is used, a browser elsewhere gets only the page
+  that chooses the password, and nothing else. Whoever reads that terminal, or its log when Workroom runs as a
+  service, can choose the password; anyone else is refused, with wrong codes limited as wrong passwords are. The code
+  is never written to the record, sits after `#` so a browser does not send it in the address, and is gone once used
+  or when the program stops. Over plain HTTP the code crosses the network once, as the password does.
 - **Someone with your account.** They can rewrite the record and its second copy together. The record shows changes made
   to one of them, not a careful change to both.
 - **Filters and merge drivers in the repository's own `.git/config`.** Those run, and an agent's `.gitattributes` file can

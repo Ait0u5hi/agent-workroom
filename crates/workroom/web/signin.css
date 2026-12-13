@@ -13,3 +13,4 @@ button:disabled { opacity:.6; cursor:default; }
 #error { color:var(--bad); min-height:1.45em; margin:0; }
 .note { font-size:13px; margin:16px 0 0; }
 code { font-family:ui-monospace, Menlo, Consolas, monospace; font-size:12.5px; }
+[hidden] { display:none !important; }

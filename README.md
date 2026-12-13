@@ -70,18 +70,26 @@ ssh -N -L 7480:127.0.0.1:7480 you@the-machine  # leak-gate: allow placeholder us
 Use the same port on both sides: the page answers only requests addressed to its own port on `127.0.0.1` or
 `localhost`, so `-L 9000:127.0.0.1:7480` is refused.
 
-**On the network, with a page password.** Set a password, then start with an address to listen on (`0.0.0.0` is
-every address of the machine):
+**On the network, with a page password.** Start with an address to listen on (`0.0.0.0` is every address of the
+machine):
 
 ```
-workroom password set
 workroom start --host 0.0.0.0
 ```
 
-A browser anywhere else gets a sign-in page; your own browser on the machine still does not. Without a password,
-`--host` with any address but 127.0.0.1 is refused. `workroom config set host 0.0.0.0` keeps it for every start,
-`workroom password clear` removes the password and signs every browser out, and `workroom password status` says
-whether one is set. The password is kept as a hash in `page-password`, beside the settings file.
+The first time, there is no password yet, so it prints a one-time setup link:
+
+```
+  no page password yet: open this link once, in the browser you will use, to choose one
+  (it works until it is used or Workroom stops; only this terminal shows it):
+  http://192.0.2.20:7480/#setup=3f9c...
+```
+
+Open it on your phone or laptop, choose a password, and that browser is signed in. Every other browser then gets a
+sign-in page; your own browser on the machine still does not. `workroom password set` chooses or changes it from the
+terminal instead, `workroom password clear` removes it and signs every browser out, and `workroom password status` says
+whether one is set. `workroom config set host 0.0.0.0` keeps the address for every start. The password is kept as a
+hash in `page-password`, beside the settings file.
 
 The page itself is plain HTTP, so on a network you do not trust, put HTTPS in front of it with what you already use:
 a reverse proxy (Caddy, nginx, a load balancer) or a VPN. Workroom does not bring its own. Behind a proxy:
@@ -102,7 +110,7 @@ where it comes from. An environment variable of the same meaning wins over the f
 | Setting | Variable | What it is |
 |---|---|---|
 | `home` | `WORKROOM_HOME` | The data folder (default `~/.local/share/workroom`) |
-| `host` | `WORKROOM_HOST` | The address the page listens on (default `127.0.0.1`). Any other needs a page password |
+| `host` | `WORKROOM_HOST` | The address the page listens on (default `127.0.0.1`). On any other, other browsers need a page password |
 | `port` | `WORKROOM_PORT` | The page's port (default 7480) |
 | `agent.program` | `WORKROOM_AGENT_PROGRAM` | The agent program (default: `claude` on PATH) |
 | `agent.login_file` | `WORKROOM_AGENT_LOGIN_FILE` | Its sign-in file, or `none` |

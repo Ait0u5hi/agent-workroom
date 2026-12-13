@@ -35,7 +35,7 @@ pub const KEYS: [(&str, &str, &str); 12] = [
     (
         "host",
         "WORKROOM_HOST",
-        "the address the page listens on (default 127.0.0.1); any other needs a page password",
+        "the address the page listens on (default 127.0.0.1); any other asks browsers for a page password",
     ),
     (
         "port",
@@ -558,19 +558,6 @@ fn parse_host(text: &str) -> Result<IpAddr, String> {
     }
 }
 
-/// An address other than this machine's own loopback needs a page password: without one, anyone who reaches the
-/// address could drive the agents.
-pub fn host_allowed(addr: IpAddr, settings: &Settings) -> Result<(), String> {
-    let has_password = || crate::password::is_set(settings.path.as_deref()); // leak-gate: allow password module call, no secret
-    if addr.is_loopback() || has_password() {
-        return Ok(());
-    }
-    Err(format!(
-        "listening on {addr} lets other machines reach the page, so it needs a page password first: \
-         run `workroom password set`, then start again"
-    ))
-}
-
 /// Would the program start with these settings? The same checks `start` makes, without starting anything. The
 /// value of `file_key`, when given, is taken from the file even where the environment has one: it is the value
 /// being saved.
@@ -583,10 +570,7 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
         }
     };
     if let Some(h) = pick("host").filter(|h| !h.is_empty()) {
-        host_allowed(
-            parse_host(&h).map_err(|why| format!("host: {why}"))?,
-            settings,
-        )?;
+        parse_host(&h).map_err(|why| format!("host: {why}"))?;
     }
     if let Some(p) = pick("port").filter(|p| !p.is_empty()) {
         p.parse::<u16>()
@@ -940,7 +924,7 @@ mod tests {
     }
 
     #[test]
-    fn host_is_an_address_and_a_non_local_one_needs_a_password() {
+    fn host_is_an_address() {
         let s = from("").unwrap();
         assert_eq!(parse_host("0.0.0.0").unwrap().to_string(), "0.0.0.0");
         assert_eq!(parse_host("[::]").unwrap().to_string(), "::");
@@ -953,11 +937,6 @@ mod tests {
         if std::env::var_os("WORKROOM_HOST").is_none() {
             assert!(host(None, &s).unwrap().is_loopback());
         }
-        // `from` keeps no file beside it, so no password is set for these settings.
-        assert!(host_allowed("127.0.0.1".parse().unwrap(), &s).is_ok());
-        assert!(host_allowed("::1".parse().unwrap(), &s).is_ok());
-        let why = host_allowed("0.0.0.0".parse().unwrap(), &s).unwrap_err();
-        assert!(why.contains("workroom password set"), "{why}");
     }
 
     #[test]

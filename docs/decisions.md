@@ -5,8 +5,8 @@ the pull request that changes the code.
 
 ## 1. The first version runs on your machine, for one person
 
-There is no server, account or telemetry. The page listens on 127.0.0.1 unless it is told another address, which
-needs a page password (entry 12).
+There is no server, account or telemetry. The page listens on 127.0.0.1 unless it is told another address, where
+every other browser needs a page password (entry 12).
 
 - **Why:** the agent programs, their sign-ins and the code are already there, and nothing has to be sent elsewhere.
 - **Not chosen for now:** a hosted service, which would hold other people's code and credentials.
@@ -150,8 +150,9 @@ are settings like the others, so the file, the variables, `workroom config` and 
 ## 12. Reached from elsewhere: an address, a password, and nothing more
 
 The page listens on 127.0.0.1 and needs no sign-in there, as before. `--host ADDRESS` (the setting `host`,
-`WORKROOM_HOST`) makes it listen on another address, and it refuses to start that way until `workroom password set` has
-stored a page password. A browser that is not this user's own on this machine (another machine, another account here,
+`WORKROOM_HOST`) makes it listen on another address. With no page password set yet, that start prints a one-time setup
+link, and the browser that opens it chooses the password; `workroom password set` does the same from the terminal. A
+browser that is not this user's own on this machine (another machine, another account here,
 a proxy, a request addressed to another name) gets a sign-in page, and a session cookie once it signs in. HTTPS, single
 sign-on and how a phone reaches the machine are left to what the person already uses in front of it: a reverse proxy,
 a load balancer, a VPN.
@@ -165,6 +166,13 @@ a load balancer, a VPN.
   Wrong passwords: 5 a minute and 30 an hour, then the page stops checking for a while. The cookie is `HttpOnly` and
   `SameSite=Strict`, and `Secure` when a proxy says the browser came over HTTPS. Changes still come only from the
   page's own origin.
+- **The first password is chosen in the browser, from a link only the terminal shows**, as Jupyter's token link and
+  Paperclip's board-claim link work. Compared (December 2026): Home Assistant, n8n, Open WebUI and Portainer let the
+  first visitor make the admin account, which is easiest but lets whoever arrives first take the instance (Open WebUI
+  lists it as an accepted risk; Portainer shuts down after 5 minutes without one). Hermes and Workroom before this
+  asked for a command first; code-server writes a random password to its config file; OpenHands takes a key from the
+  environment. The link is as easy as a first-visit page and safe on a network, because the code is in the terminal
+  alone: one use, gone at the stop, never in the record.
 - **A proxy is not trusted** to say who is asking: a request that carries a forwarding header, or names a host other
   than 127.0.0.1 or localhost, needs a sign-in even when the proxy runs as this user.
 - **Not chosen:** an embedded reverse proxy such as Caddy, which is a second program in another language and whose
@@ -172,4 +180,4 @@ a load balancer, a VPN.
   VPN (Tailscale, Cloudflare Tunnel), which would pick one network for everyone. A flag that listens on the network
   without a password. Accounts for several people: one password, one person, as in entry 1.
 - **Would change it:** a team on one Workroom, which needs accounts and single sign-on; a release as a container
-  image, which needs the password set from the environment.
+  image, which needs the password set from the environment (as Open WebUI's `WEBUI_ADMIN_PASSWORD` and n8n's owner variables do).

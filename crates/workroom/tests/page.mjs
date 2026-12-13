@@ -20,7 +20,7 @@ const server = spawn(path.resolve(bin), ["start", "--home", `${base}/data`, "--p
 let out = "", checks = 0, bad = 0;
 server.stdout.on("data", (d) => (out += d)); server.stderr.on("data", (d) => (out += d));
 const ok = (c, what, detail = "") => { checks++; console.log(`${c ? "ok    " : "FAILED"} ${what} ${c ? "" : `[${detail}]`}`); if (!c) bad++; };
-let b;
+let b, second;
 try {
   for (let i = 0; i < 100 && !/is at (\S+)/.test(out); i++) await sleep(100);
   const url = out.match(/is at (\S+)/)?.[1];
@@ -207,10 +207,40 @@ try {
   await shot("signed-in.png");
   ok(/T2/.test(await b.text("#side")), "the right one brings the page itself, with its tasks");
   ok(b.errors.slice(before).every((e) => !/Content Security Policy|Refused/.test(e)), "the sign-in page breaks none of the page's content rules", b.errors.slice(before).join("; "));
+
+  // The one-time setup link. A second Workroom listens on every address with no password: it prints a link, and the
+  // browser that opens it chooses the password.
+  let out2 = "";
+  second = spawn(path.resolve(bin), ["start", "--home", `${base}/data2`, "--host", "0.0.0.0", "--port", "0"], { env: { ...process.env, WORKROOM_AGENT_PROGRAM: path.join(import.meta.dirname, "fake_claude.py"), WORKROOM_AGENT_LOGIN_FILE: "none", WORKROOM_AGENT_EGRESS: "", WORKROOM_CONFIG: `${base}/settings2/settings.toml` } });
+  second.stdout.on("data", (d) => (out2 += d)); second.stderr.on("data", (d) => (out2 += d));
+  for (let i = 0; i < 100 && !/#setup=[0-9a-f]+/.test(out2); i++) await sleep(100);
+  const link = out2.match(/http:\/\/\S+#setup=[0-9a-f]+/)?.[0];
+  ok(!!link, "with no password, a start on every address prints a setup link", out2);
+  const port2 = out2.match(/is at http:\/\/127\.0\.0\.1:(\d+)/)[1];
+  const away2 = `http://workroom.localhost:${port2}/`;
+  const before2 = b.errors.length;
+  await b.evaluate(`location.href = ${JSON.stringify(away2)}`);
+  await b.until("!!document.querySelector('#waiting-part') && !document.querySelector('#waiting-part').hidden", "the page that waits for the link", 20000);
+  ok(/setup link/.test(await b.text("#waiting-part")), "without the link, a browser elsewhere is told where the link is", await b.text("main"));
+  await b.evaluate(`location.href = ${JSON.stringify(away2 + link.slice(link.indexOf("#")))}; location.reload()`);
+  await b.until("!!document.querySelector('#setup-part') && !document.querySelector('#setup-part').hidden", "the page that chooses the password", 20000);
+  await shot("choose-password.png");
+  await b.type("#new-password", "a password chosen in the browser");
+  await b.type("#again", "a different one, by mistake");
+  await b.click("#setup button");
+  await b.until("/differ/.test(document.querySelector('#setup-error').textContent)", "the mismatch", 10000);
+  ok(true, "two passwords that differ are caught on the page");
+  await b.evaluate("document.querySelector('#again').value = ''");
+  await b.type("#again", "a password chosen in the browser");
+  await b.click("#setup button");
+  await b.until("!!document.querySelector('#project-add')", "the page itself after choosing", 30000);
+  ok(fs.existsSync(`${base}/settings2/page-password`) && !(await b.evaluate("location.href")).includes("setup="),
+    "the password is kept, the browser is signed in, and the link leaves the address bar", await b.evaluate("location.href"));
+  ok(b.errors.slice(before2).every((e) => !/Content Security Policy|Refused/.test(e)), "choosing the password breaks none of the page's content rules", b.errors.slice(before2).join("; "));
 } catch (e) {
   ok(false, "the walk through the page ran to its end", e.message);
 } finally {
-  await b?.close(); server.kill("SIGTERM"); await sleep(500); fs.rmSync(base, { recursive: true, force: true });
+  await b?.close(); server.kill("SIGTERM"); second?.kill("SIGTERM"); await sleep(500); fs.rmSync(base, { recursive: true, force: true });
 }
 console.log(`page: ${checks - bad} of ${checks} checks held`);
 process.exit(bad ? 1 : 0);

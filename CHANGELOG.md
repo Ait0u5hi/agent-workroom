@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Choose the page password in the browser: `workroom start --host ADDRESS` with no password set no longer refuses to
+  start. It prints a one-time setup link (`http://ADDRESS:PORT/#setup=CODE`); the browser that opens it chooses the
+  password and is signed in, and the link is used up. Until then a browser elsewhere gets only that page.
+  `POST /api/setup`, `GET /api/signin` (whether a password is set); `page.password_chosen` in the record.
 - A page password, and a way to listen on the network: `workroom password set | clear | status` keeps an Argon2id hash
   beside the settings file, and `workroom start --host ADDRESS` (setting `host`, `WORKROOM_HOST`) listens on another
   address than 127.0.0.1 only once a password is set. A browser that is not your own on the machine signs in on a

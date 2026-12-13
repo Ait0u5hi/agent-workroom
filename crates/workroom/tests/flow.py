@@ -983,7 +983,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
 
     def part27():
         """the page password and another address to listen on"""
-        import http.client, socket, stat
+        import functools, http.client, socket, stat
         cfg = base / "settings27" / "config.toml"
         cfg.parent.mkdir()
         home27 = base / "h27"
@@ -991,27 +991,12 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         run = lambda *a, stdin=None: subprocess.run([WORKROOM, *a], env=w.env, input=stdin, capture_output=True, text=True, timeout=60)
         subprocess.run([WORKROOM, "consent", "accept", CONSENT, "--home", str(home27)], env=w.env, check=True, capture_output=True)
         check("no page password" in run("password", "status").stdout, "with no password set, `password status` says so")
-        r = run("start", "--home", str(home27), "--host", "0.0.0.0", "--port", "0")
-        check(r.returncode != 0 and "workroom password set" in r.stderr, "another address than 127.0.0.1 is refused without a page password, and says how to set one", r.stderr[-300:])
         r = run("config", "set", "host", "0.0.0.0")
-        check(r.returncode != 0 and not cfg.exists(), "and it is not saved as a setting either", r.stderr[-300:])
-        r = run("password", "set", stdin="short\n")
-        check(r.returncode != 0 and "at least 12" in r.stderr, "a short password is refused", r.stderr)
-        pw = "a page password for the flow"
-        r = run("password", "set", stdin=pw + "\n")
+        check(r.returncode == 0 and "0.0.0.0" in cfg.read_text(), "another address can be saved as a setting without a password", r.stdout + r.stderr)
+        check(run("config", "unset", "host").returncode == 0, "and unset again")
         pfile = cfg.parent / "page-password"
-        check(r.returncode == 0 and pfile.exists() and stat.S_IMODE(pfile.stat().st_mode) == 0o600
-              and pfile.read_text().startswith("$argon2id$") and pw not in pfile.read_text(),
-              "`password set` keeps a hash beside the settings file, readable by its owner alone", r.stdout + r.stderr)
-        w.proc = subprocess.Popen([WORKROOM, "start", "--home", str(home27), "--host", "0.0.0.0", "--port", "0"], env=w.env,
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        others.append(w)
-        first, second = w.proc.stdout.readline(), w.proc.stdout.readline()
-        check("is at http://127.0.0.1:" in first and "open to other machines on 0.0.0.0:" in second, "with a password, it listens on every address and says so", first + second)
-        w.url = first.split(" is at ")[1].strip().rstrip("/")
-        port = int(w.url.rsplit(":", 1)[1])
 
-        def raw(method, path, host=None, body=None, cookie=None, extra=None, addr="127.0.0.1"):
+        def raw(port, method, path, host=None, body=None, cookie=None, extra=None, addr="127.0.0.1"):
             c = http.client.HTTPConnection(addr, port, timeout=30)
             h = {"Host": host or f"127.0.0.1:{port}"}
             if body is not None:
@@ -1024,6 +1009,60 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
             data = r.read().decode(errors="replace")
             c.close()
             return r.status, data, r.getheader("Set-Cookie") or ""
+
+        # With no password, another address starts anyway and prints a one-time link to choose one.
+        s = subprocess.Popen([WORKROOM, "start", "--home", str(home27), "--host", "0.0.0.0", "--port", "0"], env=w.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        w.proc = s
+        others.append(w)
+        lines = [s.stdout.readline() for _ in range(5)]
+        link = next((l.strip() for l in lines if "/#setup=" in l), "")
+        check("is at http://127.0.0.1:" in lines[0] and "no page password yet" in "".join(lines) and link.startswith("http://"),
+              "without a password, another address starts and prints a one-time setup link", "".join(lines))
+        w.url = lines[0].split(" is at ")[1].strip().rstrip("/")
+        port = int(w.url.rsplit(":", 1)[1])
+        code = link.split("#setup=")[1] if link else ""
+        away = "workroom.example.test"
+        check(raw(port, "GET", "/api/state")[0] == 200, "this user's own browser here still needs nothing")
+        status, page, _ = raw(port, "GET", "/", host=away)
+        check(status == 200 and "New page password" in page, "a browser elsewhere gets the page that chooses the password", page[:200])
+        check(json.loads(raw(port, "GET", "/api/signin", host=away)[1]) == {"password_set": False}, "and is told none is set yet")
+        status, d, _ = raw(port, "GET", "/api/state", host=away)
+        check(status == 401 and "setup link" in d, "and nothing else", d)
+        status, d, _ = raw(port, "POST", "/api/setup", host=away, body={"code": "0" * 32, "password": "a page password from the link"})
+        check(status == 403 and not pfile.exists(), "a made-up code chooses nothing", d)
+        check(raw(port, "POST", "/api/setup", host=away, body={"code": code, "password": "a page password from the link"},
+                  extra={"Origin": "https://evil.example"})[0] == 403 and not pfile.exists(), "nor does another site's page with the right one")
+        status, d, _ = raw(port, "POST", "/api/setup", host=away, body={"code": code, "password": "short"})
+        check(status == 400 and "at least 12" in d and not pfile.exists(), "a short password is refused", d)
+        status, d, cookie = raw(port, "POST", "/api/setup", host=away, body={"code": code, "password": "a page password from the link"})
+        token = cookie.split(";")[0]
+        check(status == 200 and token.startswith("workroom_session=") and pfile.exists() and stat.S_IMODE(pfile.stat().st_mode) == 0o600,
+              "the right code keeps the password, readable by its owner alone, and signs that browser in", f"{status} {d} {cookie}")
+        check(raw(port, "GET", "/api/state", host=away, cookie=token)[0] == 200, "so it uses the page at once")
+        status, d, _ = raw(port, "POST", "/api/setup", host=away, body={"code": code, "password": "a second password, later"})
+        check(status == 409, "the link works once", d)
+        check(raw(port, "GET", "/api/state", host=away)[0] == 401 and json.loads(raw(port, "GET", "/api/signin", host=away)[1]) == {"password_set": True},
+              "and every other browser now signs in with the password")
+        check(any(e.get("action") == "page.password_chosen" and code not in json.dumps(e) for e in w.ok("GET", "/api/record?limit=1000")["entries"]),
+              "the choice is written to the record, and the code is not")
+        w.kill(signal.SIGTERM)
+        check(run("password", "clear").returncode == 0 and not pfile.exists(), "`password clear` removes it")
+        r = run("password", "set", stdin="short\n")
+        check(r.returncode != 0 and "at least 12" in r.stderr, "a short password is refused", r.stderr)
+        pw = "a page password for the flow"
+        r = run("password", "set", stdin=pw + "\n")
+        check(r.returncode == 0 and pfile.exists() and stat.S_IMODE(pfile.stat().st_mode) == 0o600
+              and pfile.read_text().startswith("$argon2id$") and pw not in pfile.read_text(),
+              "`password set` keeps a hash beside the settings file, readable by its owner alone", r.stdout + r.stderr)
+        w.proc = subprocess.Popen([WORKROOM, "start", "--home", str(home27), "--host", "0.0.0.0", "--port", "0"], env=w.env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        first, second, third = w.proc.stdout.readline(), w.proc.stdout.readline(), w.proc.stdout.readline()
+        check("is at http://127.0.0.1:" in first and "open to other machines on 0.0.0.0:" in second and "setup" not in third,
+              "with a password, it listens on every address and says so, with no setup link", first + second + third)
+        w.url = first.split(" is at ")[1].strip().rstrip("/")
+        port = int(w.url.rsplit(":", 1)[1])
+        raw = functools.partial(raw, port)
 
         check(raw("GET", "/api/state")[0] == 200, "this user's own browser on this machine still needs no sign-in")
         away = "workroom.example.test"

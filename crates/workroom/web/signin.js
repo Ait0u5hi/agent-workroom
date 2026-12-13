@@ -1,27 +1,66 @@
-// The sign-in page: the password goes to /api/signin, and a right one brings the page itself.
+// The sign-in page. With a page password set, the password goes to /api/signin and a right one brings the page
+// itself. With none set yet, the one-time setup link (#setup=CODE, which the browser never sends to a server) lets
+// this browser choose it at /api/setup.
 "use strict";
-const form = document.getElementById("signin");
-const error = document.getElementById("error");
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
+
+const code = (location.hash.match(/^#setup=([0-9a-f]+)$/) || [])[1] || "";
+
+async function post(path, body, error, button) {
   error.textContent = "";
-  const button = form.querySelector("button");
   button.disabled = true;
   try {
-    const r = await fetch("/api/signin", {
+    const r = await fetch(path, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ password: document.getElementById("password").value }),
+      body: JSON.stringify(body),
     });
     if (r.ok) {
+      // The code is used up: keep it out of the address bar and the history.
+      history.replaceState(null, "", "/");
       location.reload();
       return;
     }
-    const body = await r.json().catch(() => ({}));
-    error.textContent = body.error || `sign-in failed (${r.status})`;
+    const answer = await r.json().catch(() => ({}));
+    error.textContent = answer.error || `failed (${r.status})`;
   } catch (e) {
     error.textContent = `cannot reach Workroom: ${e.message}`;
   } finally {
     button.disabled = false;
   }
+}
+
+const signin = document.getElementById("signin");
+signin.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const typed = document.getElementById("password").value;
+  post("/api/signin", { password: typed }, // leak-gate: allow form field name, no secret
+    document.getElementById("error"), signin.querySelector("button"));
 });
+
+const setup = document.getElementById("setup");
+setup.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const error = document.getElementById("setup-error");
+  const password = document.getElementById("new-password").value; // leak-gate: allow form field, no secret
+  if (password !== document.getElementById("again").value) {
+    error.textContent = "the two passwords differ";
+    return;
+  }
+  post("/api/setup", { code, password }, error, setup.querySelector("button"));
+});
+
+function show(part) {
+  for (const id of ["signin-part", "setup-part", "waiting-part"]) {
+    document.getElementById(id).hidden = id !== part;
+  }
+  const first = document.querySelector(`#${part} input`);
+  if (first) first.focus();
+}
+
+fetch("/api/signin")
+  .then((r) => r.json())
+  .then((state) => {
+    if (state.password_set) show("signin-part");
+    else show(code ? "setup-part" : "waiting-part");
+  })
+  .catch(() => {});
