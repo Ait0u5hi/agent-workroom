@@ -4,6 +4,18 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Settings in sections (General, Agent, Network, Rules, Advanced), each setting with a plain label, a line of help and
+  its key beneath. Rules are Allow / Ask / Deny buttons, places and folders are lists to add to and take from, and a
+  change saves at once with "Saved" on its row; a refused value is said on its row. Project settings show what they
+  inherit, with a way back to it. One bar gathers what waits for a restart, with a **Restart Workroom** button:
+  `POST /api/restart` starts the program again in place (refused while an agent or a check works), and
+  `workroom.restart` goes in the record.
+- Lists to choose from (model, file edits, project, setup's rules) are the browser's own select with
+  `appearance: base-select`: drawn in the page's colours, a check by the chosen one and a line of help under each
+  choice, and no raw values. Browsers without it (Firefox today) show their plain list of the short names.
+- Messages from the program are a strip at the bottom that pushes the page up instead of covering it: one line that
+  goes after 4 seconds, and errors that stay, whole, with a close button. Dialogs end above it. Saving a setting or
+  making a task no longer shows one.
 - Other agents: `agent.kind` chooses the agent program, for every project or for one: `claude` (the default),
   `antigravity` (Google's Antigravity CLI, `agy acp`), `copilot` (GitHub Copilot CLI, `copilot --acp --stdio`) or `acp`
   (any program that speaks the Agent Client Protocol itself, with `agent.program` and `agent.args`). Each kind brings its

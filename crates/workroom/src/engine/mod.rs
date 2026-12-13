@@ -39,6 +39,7 @@ mod acp;
 mod adding;
 mod check;
 mod recover;
+mod restart;
 mod session;
 mod settings_page;
 mod tasks;

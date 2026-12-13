@@ -225,12 +225,8 @@
       <label class="field">Title<input id="task-title" type="text" placeholder="A few words for the list" autocomplete="off"></label>
       <div class="row chips">
         <label class="chip-select" title="Project"><span data-icon="branch"></span><select id="task-project" aria-label="Project"></select></label>
-        <label class="chip-select" title="Model">model <select id="task-model" aria-label="Model">
-          <option value="">agent's default</option><option value="haiku">haiku</option><option value="sonnet">sonnet</option><option value="opus">opus</option>
-        </select></label>
-        <label class="chip-select" title="File edits"><span data-icon="shield"></span>file edits <select id="task-mode" aria-label="File edits">
-          <option value="ask">ask me each time</option><option value="accept-edits">allow in the sandbox</option>
-        </select></label>
+        <label class="chip-select" title="Model">Model <select id="task-model" aria-label="Model"></select></label>
+        <label class="chip-select" title="File edits"><span data-icon="shield"></span>File edits <select id="task-mode" aria-label="File edits"></select></label>
       </div>
       <div class="row spaced">
         <button id="task-create" class="primary" type="button">Create task</button>
@@ -267,22 +263,21 @@
 </div>
 <div id="settings" class="overlay" hidden>
   <div class="panel settings" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-    <div class="row"><h2 id="settings-title">Settings</h2><button id="settings-close" class="quiet" type="button">Close</button></div>
-    <p class="small"><button id="setup-open" class="link" type="button">Run the setup steps again</button></p>
-    <p id="settings-file" class="dim small"></p>
-    <div id="settings-restart" class="banner info" hidden>Saved settings are used from the next start. To use them now, stop Workroom where it runs (Ctrl+C) and run <code>workroom start</code> again.</div>
-    <div id="settings-body"></div>
-    <p class="dim small">Every change made here is written to the record. The data folder is changed in a terminal: <code>workroom config set home DIR</code></p>
+    <div class="settings-head"><h2 id="settings-title">Settings</h2><span class="grow"></span><button id="setup-open" class="link" type="button">Run setup again</button><button id="settings-close" class="primary" type="button">Done</button></div>
+    <div id="settings-restart" class="restart-bar" hidden><span class="rb-text"></span><button class="rb-go primary" type="button">Restart Workroom</button></div>
+    <div class="settings-grid">
+      <nav id="settings-nav" class="settings-nav" aria-label="Sections of the settings"></nav>
+      <div id="settings-body" class="settings-body"></div>
+    </div>
   </div>
 </div>
 <div id="project-settings" class="overlay" hidden>
-  <div class="panel settings" role="dialog" aria-modal="true" aria-labelledby="ps-title">
-    <div class="row"><h2 id="ps-title">Settings of this project</h2><button id="ps-close" class="quiet" type="button">Close</button></div>
-    <p class="dim small">An agent that works on this project runs with what is set here in place of the setting every project has. What is not set here is as every project has it.</p>
+  <div class="panel settings narrow-settings" role="dialog" aria-modal="true" aria-labelledby="ps-title">
+    <div class="settings-head"><h2 id="ps-title">Settings of this project</h2><span class="grow"></span><button id="ps-close" class="primary" type="button">Done</button></div>
+    <p class="dim small">An agent that works on this project runs with what is set here. What this project does not set, it takes from every project's settings.</p>
+    <div id="ps-restart" class="restart-bar" hidden><span class="rb-text"></span><button class="rb-go primary" type="button">Restart Workroom</button></div>
+    <div id="ps-body" class="settings-body"></div>
     <p id="ps-file" class="dim small"></p>
-    <div id="ps-restart" class="banner info" hidden>Saved settings are used from the next start. To use them now, stop Workroom where it runs (Ctrl+C) and run <code>workroom start</code> again.</div>
-    <div id="ps-body"></div>
-    <p class="dim small">Every change made here is written to the record. In a terminal: <code>workroom config project DIR set KEY VALUE</code></p>
   </div>
 </div>
 <div id="project-check" class="overlay" hidden>
@@ -351,8 +346,8 @@
           <label class="field">What should the agent do?<textarea id="su-prompt" placeholder="Describe the work"></textarea></label>
           <div class="row chips">
             <label class="chip-select"><span data-icon="branch"></span><select id="su-task-project" aria-label="Project"></select></label>
-            <label class="chip-select">model <select id="su-model" aria-label="Model"><option value="">agent's default</option><option value="haiku">haiku</option><option value="sonnet">sonnet</option><option value="opus">opus</option></select></label>
-            <label class="chip-select"><span data-icon="shield"></span>file edits <select id="su-mode" aria-label="File edits"></select></label>
+            <label class="chip-select">Model <select id="su-model" aria-label="Model"></select></label>
+            <label class="chip-select"><span data-icon="shield"></span>File edits <select id="su-mode" aria-label="File edits"></select></label>
           </div>
         </div>
         <h4 class="sec spaced">Or start from an idea</h4>
@@ -372,7 +367,7 @@
     </aside>
   </div>
 </div>
-<div id="toast" hidden></div>
+<div id="toast" hidden><span id="toast-text"></span><button id="toast-act" class="link" type="button" hidden></button><button id="toast-close" class="x" type="button" aria-label="Close">×</button></div>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

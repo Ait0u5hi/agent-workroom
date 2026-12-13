@@ -117,6 +117,12 @@ file, behind the environment variables of the same meaning.
   reach meets "Before you start" at that start instead of mid-task. The data folder is not changed from the page,
   which would come back empty. Not chosen: settings kept by the page alone, which `workroom config` and a hand-edited
   file would not see.
+- **Restart from the page** (Settings' restart bar): the program starts itself again in the same process (`exec`),
+  with the same command line and environment, which is what Ctrl+C and `workroom start` in its terminal would do. It
+  is refused while an agent or a check is at work, since it would end it, and when the saved settings would stop the
+  start; idle sandboxes are ended first, and the restart is written to the record. A start on any free port comes back
+  on the port it had. Signed-in browsers elsewhere sign in again, as after any stop. Not chosen: applying settings to
+  the running program, which would change an agent's reach under it.
 
 ## 11. Your rules, not ours
 
