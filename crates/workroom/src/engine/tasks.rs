@@ -27,7 +27,8 @@ impl Engine {
             egress: &agent.egress,
             host_path: std::env::var_os("PATH"),
         };
-        let checks = crate::first_project::checks(&real, &reach);
+        let track = self.may_track(&real);
+        let checks = crate::first_project::checks(&real, &reach, &track);
         let shown = real.to_string_lossy().into_owned();
         let already =
             self.db(|c| db::one(c, "SELECT id FROM projects WHERE path = ?1", params![shown]))?;
@@ -38,12 +39,40 @@ impl Engine {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "project".into()));
         out["already"] = json!(already.is_some());
+        // Adding it starts tracking it with git: the page says so on its button.
+        out["track"] = json!(worktree::inspect(&real).is_err() && track.is_ok());
         Ok(out)
     }
 
+    /// Add a folder as a project. A folder git does not track yet is refused, unless the request says
+    /// `start_tracking`: then it is made a repository first (`git init` and a first commit of its files), and that is
+    /// written to the record before the project is.
     pub fn add_project(&self, body: &Value) -> R<Value> {
         let real = project_folder(body)?;
-        let repo = worktree::inspect(&real).map_err(|e| no(400, e))?;
+        let repo = match worktree::inspect(&real) {
+            Ok(r) => r,
+            Err(e) if body["start_tracking"].as_bool() != Some(true) => {
+                return Err(no(400, e));
+            }
+            Err(e) => {
+                self.may_track(&real).map_err(|not| {
+                    no(
+                        400,
+                        format!("{e}, and Workroom does not start tracking it: {not}"),
+                    )
+                })?;
+                let r = worktree::start_tracking(&real, "Start tracking with Workroom")
+                    .map_err(|e| no(500, e))?;
+                self.rec(
+                    "person",
+                    "project.track",
+                    "page",
+                    json!({"path": real.to_string_lossy(), "branch": r.branch, "head": r.head}),
+                )
+                .map_err(|e| no(500, e))?;
+                r
+            }
+        };
         let name = match body["name"]
             .as_str()
             .map(str::trim)
@@ -167,6 +196,7 @@ impl Engine {
             let base_sha =
                 worktree::worktree_add(repo, &worktree, &branch, base).map_err(|e| no(409, e))?;
             let shown = worktree.to_string_lossy().into_owned();
+            let agent_id = self.agent_id(task_id);
             let sid = self.db(|c| {
                 db::exec(
                     c,
@@ -176,7 +206,7 @@ impl Engine {
                 db::insert(
                     c,
                     "INSERT INTO sessions (task_id, role, agent, state, created_ts) VALUES (?1, 'author', ?2, 'idle', ?3)",
-                    params![task_id, self.cfg.agent.id, now()],
+                    params![task_id, agent_id, now()],
                 )
             })?;
             self.rec(
@@ -325,12 +355,13 @@ impl Engine {
             ));
         }
         let head = worktree::head(wt).map_err(|e| no(500, e))?;
+        let agent_id = self.agent_id(task_id);
         let sid = self.db(|c| {
             db::exec(c, "UPDATE tasks SET head_sha = ?1 WHERE id = ?2", params![head, task_id])?;
             db::insert(
                 c,
                 "INSERT INTO sessions (task_id, role, agent, state, reviewed_head, created_ts) VALUES (?1, 'reviewer', ?2, 'idle', ?3, ?4)",
-                params![task_id, self.cfg.agent.id, head, now()],
+                params![task_id, agent_id, head, now()],
             )
         })?;
         let prompt = format!(

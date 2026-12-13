@@ -148,36 +148,35 @@ What is checked, in this order, and why each is blocking or not:
 ### Screen 2: before you start (consent)
 
 Shown in the terminal by `workroom setup`, or as the first screen of the page if it was not given there. Nothing that
-starts an agent works until it is accepted. The text is short, in the same voice as the README, and each line links to
-where it is explained.
+starts an agent works until it is accepted. It reads as a summary a person can take in at a glance, built from the
+settings this program runs with; the paths and per-project settings it rests on are folded under "Show details" on
+the page (and printed at the end in the terminal). With the default settings (version 3 of the text):
 
 > **Before you start**
 >
-> Agent Workroom runs Claude Code for you, in a sandbox, on copies of your projects. Please read this once.
+> Workroom runs an AI agent for you, in a sandbox, on a copy of your project. Here is what that means on this machine.
+> You only need to read this once.
 >
-> **What runs.** The `claude` program found at `/usr/local/bin/claude`, unmodified, signed in as you. What it does
-> counts against your Claude plan or API account, under Anthropic's terms.
+> | Agents can | Agents can't |
+> | --- | --- |
+> | Work on a copy of a project you add, never on the original | See your home folder, your keys or your other projects |
+> | Use your Claude sign-in: their work counts against your Claude plan or API account | Reach the network from a command they run |
+> | Connect to api.anthropic.com, and nowhere else | Change your project's own files: that happens only when you finish a task |
+> | | Push or send your work anywhere |
+> | | Change your rules, or answer a question for you |
 >
-> **What an agent can see.** A copy of the project you give it, the system's `/usr`, and the tool folders you name.
-> Not your home folder, your keys, or your other projects.
+> **Your rules.** Change files: asks you first. Run commands: asks you first. Use other tools: asks you first. Finish
+> a task: only when you press Finish. You can change these in Settings at any time; agents can't.
 >
-> **Where it can connect.** Only `api.anthropic.com`. Its commands have no network at all.
+> **Good to know.** The sandbox shares this machine's kernel: a strong fence, not a virtual machine. Agents can read
+> your Claude sign-in file, which the agent program needs; their tools are kept away from it, but nobody has yet
+> tested that by trying to get past it. What an agent reads and writes goes to its model's provider; Workroom itself
+> sends nothing. Any program running as you on this machine can use the page; other devices need the page password.
 >
-> **What leaves this machine.** What the agent reads and writes goes to Anthropic, as with any Claude Code session.
-> Agent Workroom itself sends nothing anywhere: no account, no telemetry.
+> ▸ Show details (the agent program's path, the sign-in file, the network list with ports, the data folder, tool
+> and other folders, and each project with settings of its own)
 >
-> **What changes on your machine.** A data folder at `~/.local/share/workroom`. In each project you add: a branch and a
-> worktree per task. Your own files change only when you finish a task. Nothing is pushed.
->
-> **Your rules.** It asks you first for: changing files, running commands, other tools. A question an agent puts to
-> you is always yours to answer. A task is finished only when you press it. (Built from the person's own rules since
-> version 2 of the text; this is what the defaults say.)
->
-> **What is not proven yet.** The agent's sign-in file is inside its sandbox, read-only, because the program needs it.
-> Settings keep the agent's tools away from it, and no one has yet tried to get past them. The sandbox shares your
-> kernel; it is not a virtual machine. Any program running as you can use the page, which has no password yet.
->
-> [ I understand. Continue ] [ Not now ]
+> [ I understand, continue ] [ Not now ]
 
 How it is kept:
 

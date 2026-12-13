@@ -30,16 +30,14 @@ impl Engine {
         let role = s["role"].as_str().unwrap_or("author").to_string();
         // Before every turn: the settings' folder is bound by its path each time the program starts.
         write_wall(&self.home).map_err(|e| no(500, e))?;
-        self.cfg
-            .agent
-            .check_tools(&self.home)
-            .map_err(|e| no(409, e))?;
+        let agent = self.agent_of_task(task_id)?.clone();
+        agent.check_tools(&self.home).map_err(|e| no(409, e))?;
         let live = self.live_for(sid, &task)?;
         live.stop_asked.store(false, Ordering::SeqCst);
         live.lingered.store(false, Ordering::SeqCst);
         let login = self.home.join("login").join(format!("s{sid}"));
-        self.keep_login_link(&login);
-        self.drop_agent_settings(&login, task_id, sid);
+        self.keep_login_link(&login, &agent);
+        self.drop_agent_settings(&login, &agent, task_id, sid);
         let (turn_id, turn_no) = self.db(|c| {
             let id = db::insert(
                 c,
@@ -166,7 +164,29 @@ impl Engine {
     /// program when the thread that started it is gone, so a killed Workroom leaves nothing running.
     pub(super) fn drive(&self, live: &Arc<Live>, ctx: &TurnCtx) -> TurnEnd {
         let mut end = TurnEnd::default();
-        let agent = &self.cfg.agent;
+        // The project's agent: a project can run another program than the rest.
+        let agent = match self.agent_of_task(ctx.task_id) {
+            Ok(agent) => agent.clone(),
+            Err(e) => {
+                end.error = Some(format!(
+                    "the project's settings could not be read: {}",
+                    e.text
+                ));
+                return end;
+            }
+        };
+        let acp = agent.protocol() == Protocol::Acp;
+        let argv = if acp {
+            self.acp_argv(live, &agent, ctx, &mut end)
+        } else {
+            self.claude_argv(&agent, ctx)
+        };
+        self.run_agent(live, ctx, argv, acp, end)
+    }
+
+    /// Claude Code's words: its headless stream, Workroom's note and the project's instructions, and settings from
+    /// nowhere but its user settings.
+    fn claude_argv(&self, agent: &AgentEntry, ctx: &TurnCtx) -> Vec<OsString> {
         let mut argv: Vec<OsString> = [
             agent.fenced_program().as_str(),
             "-p",
@@ -206,19 +226,7 @@ impl Engine {
         } else {
             AUTHOR_NOTE.to_string()
         };
-        // A reviewer gets the file as it was before the change: the author could otherwise write its reviewer's
-        // instructions.
-        let notes = if ctx.role == "reviewer" {
-            worktree::file_at(&ctx.worktree, &ctx.base_sha, "CLAUDE.md", MAX_PROJECT_NOTES)
-        } else {
-            let file = ctx.worktree.join("CLAUDE.md");
-            std::fs::symlink_metadata(&file)
-                .is_ok_and(|m| m.is_file())
-                .then(|| std::fs::read(&file).ok())
-                .flatten()
-                .map(|b| String::from_utf8_lossy(&b[..b.len().min(MAX_PROJECT_NOTES)]).into_owned())
-        };
-        if let Some(text) = notes.filter(|t| !t.trim().is_empty()) {
+        if let Some(text) = self.project_notes(ctx).filter(|t| !t.trim().is_empty()) {
             system.push_str(
                 "\n\nThe project's own instructions (its CLAUDE.md), which you follow:\n\n",
             );
@@ -229,7 +237,36 @@ impl Engine {
         // tool may do is decided in Workroom's page and nowhere else.
         add(&["--setting-sources", "user"]);
         add(&["--strict-mcp-config"]);
+        argv
+    }
 
+    /// The project's CLAUDE.md. A reviewer gets the file as it was before the change: the author could otherwise write
+    /// its reviewer's instructions.
+    pub(super) fn project_notes(&self, ctx: &TurnCtx) -> Option<String> {
+        if ctx.role == "reviewer" {
+            worktree::file_at(&ctx.worktree, &ctx.base_sha, "CLAUDE.md", MAX_PROJECT_NOTES)
+        } else {
+            let file = ctx.worktree.join("CLAUDE.md");
+            std::fs::symlink_metadata(&file)
+                .is_ok_and(|m| m.is_file())
+                .then(|| std::fs::read(&file).ok())
+                .flatten()
+                .map(|b| String::from_utf8_lossy(&b[..b.len().min(MAX_PROJECT_NOTES)]).into_owned())
+        }
+    }
+
+    /// Start the program behind the fence and read what it sends until it ends.
+    fn run_agent(
+        &self,
+        live: &Arc<Live>,
+        ctx: &TurnCtx,
+        argv: Vec<OsString>,
+        acp: bool,
+        mut end: TurnEnd,
+    ) -> TurnEnd {
+        if end.error.is_some() {
+            return end;
+        }
         if live.stop_asked.load(Ordering::SeqCst) {
             end.error = Some("stopped before the agent's program was started".into());
             return end;
@@ -308,7 +345,11 @@ impl Engine {
                 }
             }
         });
-        let first = json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": ctx.prompt}]}});
+        let first = if acp {
+            self.acp_first()
+        } else {
+            json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": ctx.prompt}]}})
+        };
         if let Err(e) = self.send(live, ctx, &first) {
             end.error = Some(e);
         }
@@ -331,7 +372,12 @@ impl Engine {
                     }
                     Ok(_) => {
                         let line = String::from_utf8_lossy(&buf);
-                        self.on_line(live, ctx, line.trim_end_matches(['\n', '\r']), &mut end);
+                        let line = line.trim_end_matches(['\n', '\r']);
+                        if acp {
+                            self.on_acp_line(live, ctx, line, &mut end);
+                        } else {
+                            self.on_line(live, ctx, line, &mut end);
+                        }
                     }
                 }
             }
@@ -388,7 +434,7 @@ impl Engine {
                     task_id,
                     sid,
                     "note",
-                    json!({"text": format!("Agent started: {} {}, model {}, {how}.", self.cfg.agent.id,
+                    json!({"text": format!("Agent started: {} {}, model {}, {how}.", self.agent_id(task_id),
                         v["claude_code_version"].as_str().unwrap_or(""), v["model"].as_str().unwrap_or("?"))}),
                 );
             }
@@ -454,34 +500,39 @@ impl Engine {
                     }),
                 );
                 end.result = Some(v);
-                // The turn is over: closing its input lets the program end. One that stays anyway is ended after
-                // a grace period, so a turn always ends.
-                let handle = lock(&live.turn)
-                    .as_ref()
-                    .map(|h| (h.stdin.clone(), h.child.clone(), h.unit.clone()));
-                if let Some((stdin, child, unit)) = handle {
-                    if let Ok(mut pipe) = stdin.try_lock() {
-                        *pipe = None;
-                    }
-                    let live = live.clone();
-                    std::thread::spawn(move || {
-                        for _ in 0..(RESULT_GRACE_MS / 50) {
-                            std::thread::sleep(Duration::from_millis(50));
-                            if !matches!(lock(&child).try_wait(), Ok(None)) {
-                                return;
-                            }
-                        }
-                        live.lingered.store(true, Ordering::SeqCst);
-                        end_program(&child);
-                        if let Some(unit) = &unit {
-                            kill_unit(unit);
-                        }
-                        lock(&live.fence).stop();
-                    });
-                }
+                self.close_after_result(live);
             }
             _ => {}
         }
+    }
+
+    /// The turn is over: closing the program's input lets it end. One that stays anyway is ended after a grace
+    /// period, so a turn always ends.
+    pub(super) fn close_after_result(&self, live: &Arc<Live>) {
+        let handle = lock(&live.turn)
+            .as_ref()
+            .map(|h| (h.stdin.clone(), h.child.clone(), h.unit.clone()));
+        let Some((stdin, child, unit)) = handle else {
+            return;
+        };
+        if let Ok(mut pipe) = stdin.try_lock() {
+            *pipe = None;
+        }
+        let live = live.clone();
+        std::thread::spawn(move || {
+            for _ in 0..(RESULT_GRACE_MS / 50) {
+                std::thread::sleep(Duration::from_millis(50));
+                if !matches!(lock(&child).try_wait(), Ok(None)) {
+                    return;
+                }
+            }
+            live.lingered.store(true, Ordering::SeqCst);
+            end_program(&child);
+            if let Some(unit) = &unit {
+                kill_unit(unit);
+            }
+            lock(&live.fence).stop();
+        });
     }
 
     /// The agent asks to use a tool. A rule or the role answers at once; otherwise a person is asked in the page.
@@ -549,8 +600,13 @@ impl Engine {
                     return auto(false, "Workroom could not store the request, so it was refused.");
                 };
                 if let Some(h) = lock(&live.turn).as_mut() {
-                    h.pending
-                        .insert(perm_id, (request_id.clone(), input.clone()));
+                    h.pending.insert(
+                        perm_id,
+                        Pending::Claude {
+                            request_id: request_id.clone(),
+                            input: input.clone(),
+                        },
+                    );
                 }
                 self.emit(
                     task_id,
@@ -561,7 +617,7 @@ impl Engine {
                 );
                 self.note(
                     task_id,
-                    &format!("agent:{}", self.cfg.agent.id),
+                    &format!("agent:{}", self.agent_id(task_id)),
                     "permission.ask",
                     json!({"session": sid, "permission": perm_id, "tool": tool, "what": summarize(&tool, &input)}),
                 );
@@ -695,14 +751,24 @@ impl Engine {
                     );
                     let _ = self.db(|c| db::exec(c, "UPDATE sessions SET work_pending = '' WHERE id = ?1 AND work_pending != ''", params![sid]));
                     brought = rep.written.clone();
+                    let kind = self
+                        .agent_of_task(task_id)
+                        .map(|a| a.kind)
+                        .unwrap_or(AgentKind::Claude);
                     let settings: Vec<&String> = rep
                         .written
                         .iter()
-                        .filter(|p| p.starts_with(".claude/settings"))
+                        .filter(|p| kind.project_settings().iter().any(|s| p.starts_with(s)))
                         .collect();
                     if !settings.is_empty() {
-                        self.emit(task_id, sid, "note", json!({"text": format!("The agent wrote Claude settings files into the work ({}). Workroom's sessions do not load them, but your own claude in this repository would. Look at them in the diff.",
-                            settings.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(", ")), "error": true}));
+                        let text = if kind == AgentKind::Claude {
+                            format!("The agent wrote Claude settings files into the work ({}). Workroom's sessions do not load them, but your own claude in this repository would. Look at them in the diff.",
+                                settings.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(", "))
+                        } else {
+                            format!("The agent wrote settings files of {} into the work ({}). The program reads such files from its working folder, so they can change what it does in this task's next turns, and in your own runs of it in this repository. Look at them in the diff.",
+                                kind.name(), settings.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(", "))
+                        };
+                        self.emit(task_id, sid, "note", json!({"text": text, "error": true}));
                     }
                 }
                 Err(e) => {
@@ -769,7 +835,7 @@ impl Engine {
                     ctx.turn_no,
                     subject_line(&ctx.prompt, 72)
                 );
-                let done = worktree::commit_work(&ctx.worktree, &message, &self.cfg.agent.id);
+                let done = worktree::commit_work(&ctx.worktree, &message, &self.agent_id(task_id));
                 if let Ok(c) = &done {
                     self.left_out_build_output(task_id, sid, ctx.turn_id, &c.left_out, &brought);
                 }
@@ -819,7 +885,9 @@ impl Engine {
                 });
             }
         }
-        self.keep_login_link(&self.home.join("login").join(format!("s{sid}")));
+        if let Ok(agent) = self.agent_of_task(task_id) {
+            self.keep_login_link(&self.home.join("login").join(format!("s{sid}")), agent);
+        }
         if let Some(text) = &problem {
             if state == "done" {
                 state = "failed";
@@ -855,7 +923,7 @@ impl Engine {
             );
             self.note(
                 task_id,
-                &format!("agent:{}", self.cfg.agent.id),
+                &format!("agent:{}", self.agent_id(task_id)),
                 "review.verdict",
                 json!({"session": sid, "verdict": verdict, "text": clip(&text, 4000)}),
             );
@@ -1012,7 +1080,7 @@ impl Engine {
                 marked.join(", ")
             ));
         }
-        worktree::commit_all(wt, &format!("T{task_id}: {what}"), &self.cfg.agent.id)
+        worktree::commit_all(wt, &format!("T{task_id}: {what}"), &self.agent_id(task_id))
     }
 }
 

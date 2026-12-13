@@ -31,9 +31,12 @@ use store::Store;
 use crate::db;
 use agent::entry::{self, AgentEntry};
 use agent::guards::{has_token, names_sign_in, redact};
+use agent::kinds::{AgentKind, Protocol};
 use agent::rules::{self, Decision};
 use agent::wall;
 
+mod acp;
+mod adding;
 mod check;
 mod recover;
 mod restart;
@@ -71,6 +74,13 @@ worktree with no git metadata in it: do not run git. When your turn ends Workroo
 the task's branch and shows the person the diff. The network is closed except for your own model. Work only inside \
 the working folder. A person answers your permission requests and questions in Workroom's page; when you need a decision \
 from them, ask with the AskUserQuestion tool.";
+/// The same for an agent spoken to over the Agent Client Protocol, which asks the person through its permission
+/// requests and has no question tool of Workroom's.
+const AUTHOR_NOTE_ACP: &str = "You are running inside Workroom, in a sandbox. Your working folder is a copy of the \
+task's git worktree with no git metadata in it: do not run git. When your turn ends Workroom brings your files back, \
+commits them on the task's branch and shows the person the diff. The network is closed except for your own model. Work \
+only inside the working folder. A person answers your permission requests in Workroom's page; when you need a decision \
+from them, say so in your reply and end your turn.";
 const REVIEWER_NOTE: &str = "You are running inside Workroom as the reviewer of another agent's change, in a sandbox of \
 your own. Your working folder is a copy of the task's git worktree with no git metadata in it. You can read files and \
 nothing else: you cannot change files or run commands, and nothing you write comes back.";
@@ -332,8 +342,17 @@ struct TurnHandle {
     child: Arc<Mutex<Child>>,
     /// The systemd scope the program runs in, when there is one.
     unit: Option<String>,
-    /// Permission requests a person has not answered yet: our id, the agent's request id, the full input.
-    pending: HashMap<i64, (String, Value)>,
+    /// Permission requests a person has not answered yet, by our id.
+    pending: HashMap<i64, Pending>,
+}
+
+/// A request of the agent's that waits for a person, with what is needed to answer it.
+#[derive(Clone)]
+enum Pending {
+    /// Claude Code's: its request id and the full input.
+    Claude { request_id: String, input: Value },
+    /// An ACP agent's: the JSON-RPC id of its request and the options it offered.
+    Acp { id: Value, options: Vec<Value> },
 }
 
 /// A session's fence and what runs in it now. It lives as long as this Workroom process: after a restart the next
@@ -372,6 +391,8 @@ struct TurnEnd {
     error: Option<String>,
     said: String,
     init_seen: bool,
+    /// Where an ACP agent's turn stands.
+    acp: acp::AcpTurn,
 }
 
 pub struct Engine {
@@ -598,6 +619,13 @@ impl Engine {
         self.agent_of_project(task["project_id"].as_i64().unwrap_or(0))
     }
 
+    /// The name of the agent that works on a task, as sessions, the record and commits name it.
+    pub(crate) fn agent_id(&self, task_id: i64) -> String {
+        self.agent_of_task(task_id)
+            .map(|a| a.id.clone())
+            .unwrap_or_else(|_| self.cfg.agent.id.clone())
+    }
+
     pub(crate) fn agent_of_project(&self, project_id: i64) -> R<&AgentEntry> {
         let project = self.row("projects", project_id)?;
         Ok(self.agent_for(project["path"].as_str().unwrap_or("")))
@@ -669,7 +697,12 @@ impl Engine {
                 })
                 .collect::<Result<Vec<_>, String>>()
         })?;
+        let ended = self.last_author_turns()?;
         for (task, (since, act)) in tasks.iter_mut().zip(lately) {
+            task["last_turn"] = ended
+                .get(&task["id"].as_i64().unwrap_or(0))
+                .cloned()
+                .unwrap_or(Value::Null);
             task["state_ts"] = since.map_or(task["created_ts"].clone(), |s| s["ts"].clone());
             task["activity"] = act.map_or(Value::Null, |a| {
                 let data = a["data"].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok());
@@ -778,8 +811,38 @@ impl Engine {
             .collect()
     }
 
+    /// How the last turn of each task's author ended: `state` (`done`, `failed`, `stopped`) and `outcome`, the words
+    /// that say why. A failed turn leaves the task waiting on the person, as a finished one does, but with nothing new to
+    /// finish or review: the page tells the two apart by this. A turn still running is left out.
+    fn last_author_turns(&self) -> R<HashMap<i64, Value>> {
+        let rows = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT s.task_id, t.state, t.outcome, t.ended_ts FROM turns t JOIN sessions s ON s.id = t.session_id \
+                 WHERE t.id IN (SELECT MAX(t2.id) FROM turns t2 JOIN sessions s2 ON s2.id = t2.session_id \
+                 WHERE s2.role = 'author' GROUP BY s2.task_id) AND t.state != 'running'",
+                [],
+            )
+        })?;
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                let id = r["task_id"].as_i64().unwrap_or(0);
+                let outcome = clip(r["outcome"].as_str().unwrap_or(""), 600);
+                (
+                    id,
+                    json!({"state": r["state"], "outcome": outcome, "ended_ts": r["ended_ts"]}),
+                )
+            })
+            .collect())
+    }
+
     pub fn task_view(&self, task_id: i64) -> R<Value> {
-        let task = self.row("tasks", task_id)?;
+        let mut task = self.row("tasks", task_id)?;
+        task["last_turn"] = self
+            .last_author_turns()?
+            .remove(&task_id)
+            .unwrap_or(Value::Null);
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let (sessions, turns, mut perms, events) = self.db(|c| {
             Ok((

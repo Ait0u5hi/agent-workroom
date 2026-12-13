@@ -187,3 +187,53 @@ a load balancer, a VPN.
   without a password. Accounts for several people: one password, one person, as in entry 1.
 - **Would change it:** a team on one Workroom, which needs accounts and single sign-on; a release as a container
   image, which needs the password set from the environment (as Open WebUI's `WEBUI_ADMIN_PASSWORD` and n8n's owner variables do).
+
+## 13. Any folder can be a project, and finding it is the program's job
+
+A project used to be the typed path of a git repository with a commit. Now the Add a project dialog (and the setup
+step) offers four more ways in: the git repositories found under the home folder, newest first; clicking through
+folders; a clone from an `https://`, `ssh://` or `user@host:path` address; and a new empty folder. A folder git does
+not track can be added too: the check says that adding it starts tracking it (`git init` and a first commit of its
+files, build output left out through `.git/info/exclude`) and names files that look like secrets, and the button
+says "Start tracking and add". Each way ends in the same first-project check; nothing is a project before its Add
+button.
+
+- **Why:** Workroom is meant for any work that is files (entry 11), and people should not have to know a path or
+  run `git init` first. Compared (December 2026, from their documentation and pages): Vibe Kanban offers recent
+  repositories, a folder browser that marks git repositories, and a new repository; Conductor offers a local
+  repository, a GitHub repository, and a quick start; Zenflow offers a blank repository, a GitHub clone, a folder
+  on the computer, and suggested recent folders. Kandev's local path, remote and scan are known from using it, not
+  from its code (AGPL).
+- **Git stays the way a task's copy is kept apart**, not something the person has to bring: a folder of chapters
+  gets the same branch, copy, diff and finish as a program. What finishing means for work that is not code is still
+  entry 11's open question.
+- **A clone uses the person's own git sign-in** (their settings, SSH keys and agent, credential helper, proxy). It is
+  the second place, after the merge's author name, where Workroom reads their git settings; it still runs no hook,
+  asks nothing, takes no submodule, and speaks only HTTPS and SSH whatever the settings rewrite the address to. A
+  token written into an address is taken out before it is shown or recorded.
+- **Not tracked:** the top of the file system, the home folder itself, and any folder that holds Workroom's data or
+  is inside it. A new folder is not made inside a repository.
+- **Not chosen:** a scan of the whole disk (slow, and mostly other programs' files): the home folder, four folders
+  down, skipping hidden and tool folders, for five seconds at most, with "look in" to point it elsewhere. Signing in
+  to GitHub or another host from the page: a clone works with whatever git already reaches, and accounts are a later
+  change. Excluding secret-looking files by itself: the person is told and decides.
+- **Would change it:** people whose work lives somewhere a scan of the home folder does not reach (a second disk, a
+  network share), which would want a saved list of places to look.
+
+## 14. Other agents through the Agent Client Protocol, version 1
+
+Antigravity CLI, Copilot CLI and any other program that speaks the [Agent Client Protocol](https://agentclientprotocol.com)
+itself are started unmodified in their ACP mode, signed in to the person's own account, behind the same fence as
+Claude Code (`agent.kind`, [agents.md](agents.md)). Their events are turned into Claude Code's event shapes, and their
+permission requests go to the same rules, by the kind of tool call.
+
+- **Why:** each maker's own ACP mode is the interface it supports for other programs to drive it: Antigravity's terms
+  name "wrapping it with a third-party user interface (e.g., via agent client protocol)" as allowed, and GitHub's
+  documentation names ACP for third-party tools. One protocol covers every such agent.
+- **Version 1:** version 2 is still a preview. Antigravity CLI 1.5 and Copilot CLI 1.0 both answer version 1.
+- **Not chosen:** Gemini CLI, whose terms warn that use from third-party software may cost the account. Driving a
+  program's headless print mode (`agy -p`), which has no way to answer a permission request. An ACP adapter around
+  Claude Code, which is an Agent SDK program and so would need an API key under Anthropic's terms. Offering the agent
+  Workroom's file system or terminal over ACP: its own tools already work in the sandbox.
+- **Would change it:** a stable version 2, which marks where a message ends and carries a question to the person; a
+  wall for these programs' sign-ins; or a change in their makers' terms.

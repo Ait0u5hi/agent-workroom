@@ -14,6 +14,7 @@ import json, os, pathlib, shutil, signal, subprocess, sys, tempfile, time, urlli
 
 WORKROOM = str(pathlib.Path(sys.argv[1]).resolve())
 FAKE = str(pathlib.Path(__file__).resolve().parent / "fake_claude.py")
+FAKE_ACP = str(pathlib.Path(__file__).resolve().parent / "fake_acp.py")
 checks, failed = 0, []
 
 
@@ -27,7 +28,7 @@ def check(ok, what, detail=""):
 
 
 # The version of "Before you start" this program shows, as a script that accepts it must name it.
-CONSENT = "2"
+CONSENT = "3"
 
 
 class Workroom:
@@ -138,7 +139,9 @@ def main():
     try:
         h.start()
         flow(h, home, repo)
+        adding(h, base, home, repo)
         harder(base, others)
+        acp_flow(base, others)
     finally:
         for one in [h] + others:
             if one.proc and one.proc.poll() is None:
@@ -374,6 +377,59 @@ def flow(h, home, repo):
         check("Agent Workroom" in page and "script-src 'self'" in r.headers.get("Content-Security-Policy", ""), "the page is served with its content rules")
 
 
+def adding(h, base, home, repo):
+    # Finding a project's folder without typing it, and making one: a scan, a listing, a clone, a new folder, and a
+    # folder git does not track yet. Reads change nothing; each change is in the record.
+    scan = h.ok("POST", "/api/projects/scan", {"root": str(base)})
+    found = {f["path"]: f for f in scan["found"]}
+    check(str(repo) in found and found[str(repo)]["project"] and found[str(repo)]["branch"] == "main" and not scan["cut"],
+          "a scan finds the repository under a folder, with its branch, and knows it is a project", scan)
+    listing = h.ok("POST", "/api/folders", {"path": str(base)})
+    check(any(e["name"] == "repo" and e["git"] and e["project"] for e in listing["entries"]) and listing["parent"] == str(base.parent),
+          "a listing of a folder marks git repositories and projects", listing)
+    status, d = h.call("POST", "/api/folders", {"path": "relative/folder"})
+    check(status == 400, "a listing takes an absolute folder only", d)
+    for url in ["/etc", "file:///etc", "ext::sh -c id", "--upload-pack=id", "http://example.com/r.git", "git@host:-oProxyCommand=id"]:
+        status, d = h.call("POST", "/api/projects/clone", {"url": url, "into": str(base)})
+        check(status == 400 and "not a repository address" in d.get("error", ""), f"a clone of {url!r} is refused before git runs", d)
+    status, d = h.call("POST", "/api/projects/clone", {"url": "https://example.com/team/repo.git", "into": str(base)})
+    check(status == 409 and "there already" in d.get("error", ""), "a clone never goes into a folder that is there already", d)
+
+    plain = base / "plain"
+    plain.mkdir()
+    (plain / "notes.md").write_text("words\n")
+    (plain / "node_modules").mkdir()
+    (plain / "node_modules" / "big.js").write_text("x\n")
+    seen = h.ok("POST", "/api/projects/check", {"path": str(plain)})
+    check(seen["ok"] and seen["track"] and seen["checks"][0]["level"] == "warn" and not (plain / ".git").exists(),
+          "a folder git does not track passes the check, offered tracking, and checking changes nothing", seen)
+    status, d = h.call("POST", "/api/projects", {"path": str(plain)})
+    check(status == 400 and not (plain / ".git").exists(), "without start_tracking, such a folder is refused and left alone", d)
+    p = h.ok("POST", "/api/projects", {"path": str(plain), "start_tracking": True})
+    tracked = git(plain, "ls-files").split()
+    check(p["base_branch"] == "main" and tracked == ["notes.md"], "with start_tracking it is tracked, its build output left out, and added", tracked)
+    seen = h.ok("POST", "/api/projects/check", {"path": str(home)})
+    check(not seen["ok"] and not seen["track"], "Workroom's own data folder is never offered tracking", seen)
+    status, d = h.call("POST", "/api/projects", {"path": str(home), "start_tracking": True})
+    check(status == 400 and "own data" in d.get("error", "") and not (home / ".git").exists(), "nor tracked when asked", d)
+    status, d = h.call("POST", "/api/projects", {"path": str(base), "start_tracking": True})
+    check(status == 400 and not (base / ".git").exists(), "nor is a folder that holds Workroom's data", d)
+
+    made = h.ok("POST", "/api/projects/new-folder", {"parent": str(base), "name": "field notes"})
+    check((pathlib.Path(made["path"]) / ".git").is_dir() and made["branch"] == "main", "a new folder is made and tracked from the start", made)
+    for bad in ["../out", ".hidden", "a/b", ""]:
+        status, d = h.call("POST", "/api/projects/new-folder", {"parent": str(base), "name": bad})
+        check(status == 400, f"a new folder named {bad!r} is refused", d)
+    status, d = h.call("POST", "/api/projects/new-folder", {"parent": str(repo), "name": "inner"})
+    check(status == 400 and not (repo / "inner").exists(), "a new folder is not made inside a repository", d)
+    status, d = h.call("POST", "/api/projects/new-folder", {"parent": str(home), "name": "x"})
+    check(status == 400 and not (home / "x").exists(), "nor inside Workroom's own data", d)
+    status, d = h.call("POST", "/api/projects/new-folder", {"parent": str(base), "name": "other"}, headers={"origin": "http://evil.example"})
+    check(status == 403 and not (base / "other").exists(), "a new folder is made only from Workroom's own page", d)
+    rec = (home / "record" / "ledger.ndjson").read_text()
+    check('"project.track"' in rec and '"project.new_folder"' in rec, "starting to track and making a folder are in the record")
+
+
 def new_repo(path):
     path.mkdir()
     git(path, "init", "-q", "-b", "main")
@@ -550,11 +606,18 @@ def harder(base, others):
               and any(e["kind"] == "note" and "starts the turn again" in e["data"]["text"] for e in v["events"])
               and [x["started_again"] for x in record_of(h, t, "turn.end")] == [True, False],
               "a turn that lost its sign-in is started again by Workroom and then finishes", str(v["turns"]))
+        ok_turn = v["task"]["last_turn"]
+        t_done = t
         t = new("Sign-in gone", "authfail always")
         h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, lambda v: idle(v) and len(v["turns"]) >= 2)
         time.sleep(1.0); v = h.task(t)
         check([x["state"] for x in v["turns"]] == ["failed", "failed"] and any(e["kind"] == "note" and "Run `claude` yourself" in e["data"]["text"] for e in v["events"]),
               "when the sign-in stays lost Workroom tries once more and then says what to do, and does not go on trying", str(v["turns"]))
+        listed = {x["id"]: x.get("last_turn") for x in h.ok("GET", "/api/state")["tasks"]}
+        check(ok_turn["state"] == "done" and v["task"]["last_turn"]["state"] == "failed" and "authenticate" in v["task"]["last_turn"]["outcome"]
+              and listed[t_done]["state"] == "done" and listed[t]["state"] == "failed" and v["task"]["state"] == "idle",
+              "a task and the task list say how the author's last turn ended, so a failed turn is not shown as one that finished",
+              f"{ok_turn} {v['task'].get('last_turn')} {listed.get(t)}")
 
     def part10():
         """work that cannot be brought out of the sandbox is not lost, and the turn does not say 'finished'"""
@@ -787,7 +850,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(status == 409 and "Before you start" in said.get("error", ""), "no agent starts before \"Before you start\" is accepted", str(said))
         check(not (home0 / "worktrees" / f"t{t}").exists(), "and nothing was made for it in the project")
         c = h0.ok("GET", "/api/consent")
-        check(c["accepted"] is False and c["version"] == int(CONSENT) and any("api.anthropic.com" in x["text"] or "no network" in x["text"] for x in c["sections"]),
+        check(c["accepted"] is False and c["version"] == int(CONSENT) and ("api.anthropic.com" in json.dumps(c["text"]) or "no network" in json.dumps(c["text"])),
               "the page is given the text, built from the settings this program runs with", str(c)[:300])
         status, said = h0.call("POST", "/api/consent", {"hash": "0" * 64})
         check(status == 409 and h0.ok("GET", "/api/consent")["accepted"] is False, "a text other than the one shown now is not accepted", str(said))
@@ -879,7 +942,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               "the page's setup gets the machine's checks, without the port this program listens on", json.dumps(d)[:400])
         v = w.ok("GET", "/api/settings")
         rows = {r["key"]: r for r in v["settings"]}
-        check(v["file"] == str(cfg) and len(rows) == 12 and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
+        check(v["file"] == str(cfg) and len(rows) == 14 and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
         check(rows["port"]["by"] == "flag" and rows["port"]["file_value"] == "7999" and rows["agent.program"]["by"] == "environment"
               and rows["agent.tools"]["by"] == "default", "and says what decided each one: a flag, a variable, the file or the default", json.dumps(rows)[:400])
         check(rows["agent.tools"]["widening"] and not rows["port"]["widening"] and not rows["home"]["page_can_change"]
@@ -1107,9 +1170,9 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         rules = {"WORKROOM_RULES_EDITS": "allow", "WORKROOM_RULES_COMMANDS": "deny", "WORKROOM_RULES_FINISH_UNREVIEWED": "deny"}
         w = Workroom(home22, rules, accept=False).start(); others.append(w)
         c = w.ok("GET", "/api/consent")
-        text = " ".join(x["text"] for x in c["sections"])
-        check("goes ahead without asking you for: changing files" in text and "refused, without asking you, for: running commands" in text
-              and "a review approved the change" in text, "\"Before you start\" says the person's rules", text[-600:])
+        rows = {r["label"]: r["value"] for r in c["text"]["rules"]}
+        check(rows.get("Change files") == "Goes ahead" and rows.get("Run commands") == "Refused"
+              and "after a review approved it" in rows.get("Finish a task", ""), "\"Before you start\" says the person's rules", str(rows))
         w.ok("POST", "/api/consent", {"hash": c["hash"]})
         check(w.ok("GET", "/api/state")["agent"]["rules"] == {"edits": "allow", "commands": "deny", "other_tools": "ask", "finish_unreviewed": "deny"},
               "the page is told the rules")
@@ -1164,8 +1227,9 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               "`config project DIR list` says what the project sets and what it has as every project", r.stdout)
         w = Workroom(home25, {"WORKROOM_CONFIG": str(cfg)}, accept=False).start(); others.append(w)
         c = w.ok("GET", "/api/consent")
-        text = " ".join(x["text"] for x in c["sections"])
-        check(f"{game}: connects only to 127.0.0.1:9; tool folders, read-only: {tools}; running commands: allow" in text,
+        text = json.dumps(c["text"])
+        check(f'"{game}", "connects only to 127.0.0.1:9", "tool folders, read-only: {tools}", "running commands: allow"' in text
+              and game.name in c["text"]["projects"],
               "\"Before you start\" names the project and what it has of its own", text[-500:])
         w.ok("POST", "/api/consent", {"hash": c["hash"]})
         pg = w.ok("POST", "/api/projects", {"path": str(game)})["id"]
@@ -1195,7 +1259,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         w.ok("POST", f"/api/tasks/{to}/stop")
         v = w.ok("GET", f"/api/projects/{po}/settings")
         rows = {r["key"]: r for r in v["settings"]}
-        check(v["path"] == str(other) and len(rows) == 7 and rows["rules.commands"]["value"] is None and rows["rules.commands"]["every_project"] is None
+        check(v["path"] == str(other) and len(rows) == 8 and rows["rules.commands"]["value"] is None and rows["rules.commands"]["every_project"] is None
               and not v["restart"], "the page lists the settings a project can have, none of them its own yet", json.dumps(v)[:400])
         status, d = w.call("POST", f"/api/projects/{po}/settings", {"key": "agent.program", "value": "/bin/sh"})
         check(status == 400 and "/bin/sh" not in cfg.read_text(), "the page refuses a setting a project cannot have", str(d))
@@ -1260,6 +1324,147 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
             part()
         except Exception as e:
             check(False, f"a part of the later checks could not run to its end: {(part.__doc__ or part.__name__)}", f"{type(e).__name__}: {str(e)[:300]}")
+
+
+def acp_flow(base, others):
+    """An agent that speaks the Agent Client Protocol (the stand-in fake_acp.py), in the real sandbox: as the agent every
+    project gets, and as one project's own."""
+    def part(fn):
+        try:
+            fn()
+        except Exception as e:
+            check(False, f"a part of the ACP checks could not run to its end: {fn.__doc__}", f"{type(e).__name__}: {str(e)[:300]}")
+
+    token = base / "agy-sign-in"
+    token.write_text("not a real sign-in\n")
+    rel = ".gemini/antigravity-cli/antigravity-oauth-token"
+    home, repo = base / "h-acp", new_repo(base / "repo-acp")
+    env = {"WORKROOM_AGENT_KIND": "antigravity", "WORKROOM_AGENT_PROGRAM": FAKE_ACP, "WORKROOM_AGENT_ARGS": f"acp --sign-in {rel}",
+           "WORKROOM_AGENT_LOGIN_FILE": str(token), "WORKROOM_AGENT_EGRESS": ""}
+    h = Workroom(home, env).start(); others.append(h)
+    project = h.ok("POST", "/api/projects", {"path": str(repo)})
+
+    def one():
+        """a task, a follow-up, a review"""
+        prompt = "plan look|write\nthink pondering\nwrite hello.txt hi\nbash echo ran\nsignin\nargv\nenv HOME\nexists /etc/ssl/certs\nexists /etc/ssl/private\nreviewer: write sneaky.txt x\nreviewer: verdict APPROVE"
+        t = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "ACP", "prompt": prompt})["id"]
+        h.ok("POST", f"/api/tasks/{t}/start")
+        v = h.wait(t, lambda v: v["permissions"])
+        p = v["permissions"][0]
+        wt = pathlib.Path(v["task"]["worktree"])
+        check(p["tool"] == "acp:edit" and p["input"]["path"].endswith("hello.txt") and not (wt / "hello.txt").exists(),
+              "an ACP agent's request to edit is asked about by its kind, with its input, before anything is written", str(p))
+        h.ok("POST", f"/api/permissions/{p['id']}/answer", {"decision": "allow"})
+        v = h.wait(t, lambda v: v["permissions"] and v["permissions"][0]["tool"] == "acp:execute")
+        h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "deny"})
+        v = h.wait(t, idle)
+        said = "\n".join(says(v)).splitlines()
+        notes = [e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"]
+        check((wt / "hello.txt").read_text() == "hi\n" and git(wt, "status", "--porcelain") == "" and "wrote hello.txt" in said
+              and "not allowed to run it" in said, "the allowed edit came back and was committed; the refused command did not run", str(said))
+        check("turn 1 of this conversation" in said and any("Stand-in ACP agent 0.1" in n and "Agent Client Protocol" in n for n in notes),
+              "the agent's words are shown whole, and the page says which agent started", str(notes)[:400])
+        check(any(e["kind"] == "think" and "pondering" in e["data"]["text"] for e in v["events"])
+              and any("The agent's plan:" in n for n in notes), "its thoughts and plan are shown")
+        sid = v["sessions"][0]["id"]
+        login = home / "login" / f"s{sid}"
+        check(f"HOME={login}" in said, "its home folder is the session's own folder, kept for the next turn", str(said))
+        check(any(x.startswith("sign-in readable at") and x.endswith("-> /run/workroom-login/credentials.json") for x in said),
+              "its sign-in file is shown read-only through a link where the program looks for it", str(said))
+        argv = next((x for x in said if x.startswith("args: ")), "")
+        check(("exists: /etc/ssl/certs yes" in said or not os.path.isdir("/etc/ssl/certs")) and "exists: /etc/ssl/private no" in said,
+              "the system's certificate list is shown to an ACP agent, and nothing else of /etc/ssl", str(said))
+        check('"terminal": false' in argv and '"readTextFile": false' in argv and '"interactive": true' in argv and "acp --sign-in" in argv,
+              "it is started in its ACP mode and offered no file system and no terminal", argv)
+        check(any("wall: none for Antigravity CLI" in l for e in v["events"] if e["kind"] == "note" for l in e["data"].get("lines", [])),
+              "the sandbox's description says that no wall keeps its sign-in from its tools")
+        check(record_of(h, t, "agent.acp") and record_of(h, t, "agent.acp")[0]["agent"] == "Stand-in ACP agent", "the record names the ACP agent")
+        # a follow-up loads the same conversation; what the agent sends again while loading is not shown as new
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "write second.txt two\nbash mkdir -p $HOME/.gemini/antigravity-cli && echo '{}' > $HOME/.gemini/antigravity-cli/settings.json"})
+        v = h.wait(t, lambda v: v["permissions"])
+        h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "allow_always"})
+        v = h.wait(t, lambda v: v["permissions"] and v["permissions"][0]["tool"] == "acp:execute")
+        h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "allow"})
+        v = h.wait(t, idle)
+        planted = login / ".gemini/antigravity-cli/settings.json"
+        text = "\n".join(says(v))
+        check("turn 2 of this conversation (loaded)" in text and "an earlier answer, sent again" not in text and planted.exists(),
+              "a follow-up continues the agent's own conversation, and its replay is not shown again", str(says(v))[-300:])
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "write third.txt three"})
+        v = h.wait(t, idle)
+        check((wt / "third.txt").exists() and any(e["kind"] == "answer" and e["data"]["by"] == "rule" and e["data"]["tool"] == "acp:edit" for e in v["events"]),
+              "an edit allowed for the rest of the task is not asked about again")
+        check(not planted.exists() and any("settings file the agent had written" in n for n in (e["data"].get("text", "") for e in v["events"] if e["kind"] == "note")),
+              "a settings file the agent wrote for itself in its home folder is removed before the next turn")
+        h.ok("POST", f"/api/tasks/{t}/review")
+        v = h.wait(t, idle)
+        rev = [x for x in v["sessions"] if x["role"] == "reviewer"][-1]
+        check(rev["verdict"] == "approve" and not (wt / "sneaky.txt").exists()
+              and any(e["kind"] == "answer" and e["data"]["decision"] == "deny" and e["data"]["tool"] == "acp:edit" for e in v["events"]),
+              "an ACP reviewer's verdict is read, and its request to write is refused by rule", str(rev))
+
+    def two():
+        """an agent that is not signed in"""
+        home2, repo2 = base / "h-acp2", new_repo(base / "repo-acp2")
+        w = Workroom(home2, {**env, "WORKROOM_AGENT_LOGIN_FILE": "none"}).start(); others.append(w)
+        pid = w.ok("POST", "/api/projects", {"path": str(repo2)})["id"]
+        t = w.ok("POST", "/api/tasks", {"project_id": pid, "title": "No sign-in", "prompt": "say hi"})["id"]
+        w.ok("POST", f"/api/tasks/{t}/start")
+        v = w.wait(t, idle)
+        turn = record_of(w, t, "turn.end")[-1]
+        check(turn["state"] == "failed" and "not signed in" in turn["outcome"] and "Authentication required" in turn["outcome"],
+              "an agent that is not signed in fails the turn with words to act on", str(turn))
+        w.kill(signal.SIGTERM)
+
+    def script():
+        """a program that is a script whose runner the sandbox does not show"""
+        launcher = base / "acp-launcher.js"
+        launcher.write_text("#!/usr/bin/env nodexyz-not-there\n")
+        launcher.chmod(0o755)
+        home4, repo4 = base / "h-acp4", new_repo(base / "repo-acp4")
+        w = Workroom(home4, {**env, "WORKROOM_AGENT_PROGRAM": str(launcher)}).start(); others.append(w)
+        pid = w.ok("POST", "/api/projects", {"path": str(repo4)})["id"]
+        t = w.ok("POST", "/api/tasks", {"project_id": pid, "title": "Script", "prompt": "say hi"})["id"]
+        status, said = w.call("POST", f"/api/tasks/{t}/start")
+        v = w.wait(t, idle) if status == 200 else w.task(t)
+        told = json.dumps(said) + json.dumps(v["events"]) + json.dumps(record_of(w, t, "turn.end"))
+        check("`nodexyz-not-there`" in told and "own executable" in told,
+              "a program that is a script whose runner the sandbox does not show is refused with words to act on", told[-600:])
+        w.kill(signal.SIGTERM)
+
+    def three():
+        """a project runs another kind of agent than the rest"""
+        bin_dir = base / "acp-bin"; bin_dir.mkdir()
+        (bin_dir / "copilot").symlink_to(FAKE_ACP)
+        fake_home = base / "acp-home"; fake_home.mkdir()
+        home3, mine, rest = base / "h-acp3", new_repo(base / "repo-mine"), new_repo(base / "repo-rest")
+        cfg = base / "acp-settings.toml"
+        cfg.write_text(f'[projects."{mine}"]\nagent.kind = "copilot"\nagent.egress = ""\n')
+        w = Workroom(home3, {"WORKROOM_CONFIG": str(cfg), "HOME": str(fake_home), "PATH": f"{bin_dir}:{os.environ['PATH']}"}).start()
+        others.append(w)
+        pm = w.ok("POST", "/api/projects", {"path": str(mine)})["id"]
+        pr = w.ok("POST", "/api/projects", {"path": str(rest)})["id"]
+        tm = w.ok("POST", "/api/tasks", {"project_id": pm, "title": "Mine", "prompt": "argv\nwritenow m.txt m"})["id"]
+        tr = w.ok("POST", "/api/tasks", {"project_id": pr, "title": "Rest", "prompt": "argv\nwritenow r.txt r"})["id"]
+        for t in (tm, tr):
+            w.ok("POST", f"/api/tasks/{t}/start")
+        vm, vr = w.wait(tm, idle), w.wait(tr, idle)
+        am = next((x for x in "\n".join(says(vm)).splitlines() if x.startswith("args: ")), "")
+        ar = next((x for x in says(vr) if x.startswith("args: ")), "")
+        check("--acp --stdio --no-auto-update" in am and (pathlib.Path(vm["task"]["worktree"]) / "m.txt").exists(),
+              "the project that names Copilot runs it, with Copilot's own words, found on PATH", am)
+        check("--output-format stream-json" in ar and (pathlib.Path(vr["task"]["worktree"]) / "r.txt").exists(),
+              "the other project still runs Claude Code", ar)
+        check([x["agent"] for x in vm["sessions"]] == ["copilot"] and [x["agent"] for x in vr["sessions"]] == ["claude"],
+              "each session names the agent it ran")
+        c = w.ok("GET", "/api/consent")
+        text = json.dumps(c)
+        check("runs GitHub Copilot CLI" in text, "\"Before you start\" names the project's agent", text[:600])
+        w.kill(signal.SIGTERM)
+
+    for fn in (one, two, script, three):
+        part(fn)
+    h.kill(signal.SIGTERM)
 
 
 if __name__ == "__main__":

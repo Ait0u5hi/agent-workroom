@@ -199,6 +199,7 @@
           <button id="act-start" class="primary" type="button">Start the agent</button>
           <button id="act-merge" class="primary" type="button">Finish</button>
           <button id="act-anyway" type="button">Finish anyway</button>
+          <button id="act-retry" class="primary" type="button" title="Send the failed turn's prompt again: the agent resumes its conversation" hidden>Retry the turn</button>
           <button id="act-stop" type="button">Stop</button>
           <button id="act-check" type="button" title="Run the project's check command on this task's work now, in a sandbox of its own">Run the check</button>
           <button id="act-update" type="button" title="Merge the base branch into this task's branch. Where both changed the same lines, the agent is asked to resolve it.">Update from the base branch</button>
@@ -235,16 +236,16 @@
   </div>
 </div>
 <div id="project-dialog" class="overlay" hidden>
-  <div class="panel narrow" role="dialog" aria-modal="true" aria-labelledby="project-dialog-title">
+  <div class="panel add-project" role="dialog" aria-modal="true" aria-labelledby="project-dialog-title">
     <h2 id="project-dialog-title">Add a project</h2>
-    <p class="dim small">A project is a git repository on this machine. Workroom checks the folder first and changes nothing in it.</p>
-    <div class="stack">
-      <input id="project-path" type="text" placeholder="/absolute/path/to/a/git/repository" autocomplete="off" spellcheck="false">
-      <div class="row">
-        <button id="project-add" class="primary" type="button">Check this folder</button>
-        <button id="project-cancel" type="button">Cancel</button>
-      </div>
+    <p class="dim small">A project is a folder on this machine that agents work in: a program, a book, research, a design, any work that is files. Workroom checks the folder first and tells you what adding it will do.</p>
+    <div id="project-picker" class="picker"></div>
+    <label class="field ap-typed" for="project-path">Or type a folder's path</label>
+    <div class="row">
+      <input id="project-path" class="grow mono" type="text" placeholder="/absolute/path/to/a/folder" autocomplete="off" spellcheck="false">
+      <button id="project-add" type="button">Check this folder</button>
     </div>
+    <div class="row spaced"><button id="project-cancel" class="quiet" type="button">Cancel</button></div>
   </div>
 </div>
 <div id="consent" class="overlay" hidden>
@@ -254,10 +255,10 @@
     <div id="consent-changed" class="banner info" hidden></div>
     <div id="consent-body"></div>
     <div class="row spaced">
-      <button id="consent-accept" class="primary" type="button">I understand. Continue</button>
+      <button id="consent-accept" class="primary" type="button">I understand, continue</button>
       <button id="consent-later" type="button">Not now</button>
     </div>
-    <p class="dim small">Accepting is written to the record. To take it back: <code>workroom consent withdraw</code></p>
+    <p class="dim small">Accepting is written to the record. You can take it back at any time with <code>workroom consent withdraw</code>.</p>
   </div>
 </div>
 <div id="settings" class="overlay" hidden>
@@ -317,7 +318,7 @@
         <h1>Before you start</h1>
         <p id="su-consent-intro" class="dim"></p>
         <div id="su-consent-later" class="banner info" hidden>You changed settings in these steps. They are used from the next start, and this text is shown again then, with them.</div>
-        <div id="su-consent" class="box"></div>
+        <div id="su-consent"></div>
         <label class="su-agree"><input id="su-agree" type="checkbox"> I understand what agents can reach and do on this machine.</label>
       </section>
       <section data-step="rules">
@@ -332,8 +333,10 @@
       </section>
       <section data-step="project">
         <h1>Your first project</h1>
-        <p class="dim">A project is a git repository on this machine. Workroom checks the folder first and changes nothing in it.</p>
-        <div class="row"><input id="su-path" type="text" class="grow" placeholder="/absolute/path/to/a/git/repository" autocomplete="off" spellcheck="false"><button id="su-check" type="button">Check this folder</button></div>
+        <p class="dim">A project is a folder on this machine that agents work in: a program, a book, research, a design, any work that is files. Pick one Workroom found, browse to one, clone one, or start a new one. Workroom checks it first.</p>
+        <div id="su-picker" class="picker box"></div>
+        <label class="field ap-typed" for="su-path">Or type a folder's path</label>
+        <div class="row"><input id="su-path" type="text" class="grow mono" placeholder="/absolute/path/to/a/folder" autocomplete="off" spellcheck="false"><button id="su-check" type="button">Check this folder</button></div>
         <div id="su-project" class="spaced"></div>
       </section>
       <section data-step="task">

@@ -9,7 +9,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    accepted "Before you start", which says what an agent can reach. Both are in [onboarding.md](onboarding.md).
 1. You describe a task for one of your git repositories. It gets a branch and a git worktree.
 2. The worktree's files are copied into an empty work copy, without git metadata.
-3. The agent program starts in the sandbox. It sees the work copy and not the worktree or your home folder.
+3. The agent program starts in the sandbox. It sees the work copy and not the worktree or your home folder. It is
+   Claude Code, driven through its own command-line stream, or another program that speaks the Agent Client Protocol
+   itself, such as Antigravity CLI or Copilot CLI ([agents.md](agents.md)).
 4. Its network is one socket. A proxy on the other side passes connections to listed places and refuses the rest.
 5. The page shows what the agent says, and you answer what it asks.
 6. The work copy is read back into the worktree, and the program commits it on the task's branch, leaving out build
@@ -29,7 +31,7 @@ Each step goes into the record.
 | `crates/fence` | The sandbox, files in and out, and the environment an agent starts with. Its program is `workroom-fence` |
 | `crates/proxy` | The one way out to the network: tunnels to listed places, and a count of what passed and what was refused |
 | `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge |
-| `crates/agent` | The agent program: how it is shown in the sandbox, what it may do without asking, and the wall around its sign-in |
+| `crates/agent` | The agent program: which kinds there are and what each needs, how it is shown in the sandbox, what it may do without asking, and the wall around Claude Code's sign-in |
 | `crates/workroom` | The command line, and `workroom start`: tasks, sessions, reviews, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config`, and the page password, `password` |
 
 The top of each source file says what it promises and what it does not.
@@ -56,6 +58,11 @@ prints, and any file it has touched.
 - **A kernel fault.** The sandbox shares your kernel. It is not a virtual machine.
 - **An old bubblewrap.** Before 0.8.0, a sandboxed program can make user namespaces of its own, which exposes more of the
   kernel. `workroom-fence describe` says what your version offers.
+- **An agent other than Claude Code, after its own sign-in.** No wall is built for Antigravity CLI, Copilot CLI or another
+  ACP agent: a command it runs can read its sign-in file and send it to a place on its network list, and its commands
+  reach that list too. It also reads settings and hooks from its work copy, so what it wrote there can change what it
+  does without asking in the task's next turns, inside the sandbox. A tool call it makes without asking is shown as it
+  is reported, not before. [agents.md](agents.md) says what differs.
 - **An agent after its own sign-in.** The agent program needs its sign-in file, so the file is inside the sandbox,
   read-only. The wall is meant to keep the agent's tools from it (`workroom wall-settings` prints it). It is built from
   the agent program's own features, and no test with the real program has tried to get past it. Do not count on it yet.
@@ -76,7 +83,8 @@ prints, and any file it has touched.
 - **Someone with your account.** They can rewrite the record and its second copy together. The record shows changes made
   to one of them, not a careful change to both.
 - **Filters and merge drivers in the repository's own `.git/config`.** Those run, and an agent's `.gitattributes` file can
-  choose which files they run on. Your global git settings and the repository's hooks are not used.
+  choose which files they run on. Your global git settings and the repository's hooks are not used, with two
+  exceptions you ask for: a merge carries your git name, and a clone uses your git sign-in (it runs no hook either).
 - **What "Before you start" cannot do.** It makes sure a person was told what an agent can reach before one runs, and
   keeps when they accepted. It is not a boundary: anyone who can run this program as you can accept it.
 - **A weak check.** A passed check says that your command ended with 0 on that commit, and no more. The command runs code

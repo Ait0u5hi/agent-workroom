@@ -30,22 +30,30 @@ impl Engine {
         let (line, stdin) = {
             let mut turn = lock(&live.turn);
             let h = turn.as_mut().ok_or_else(gone)?;
-            let (request_id, mut input) = h.pending.get(&perm_id).cloned().ok_or_else(gone)?;
-            let response = if decision == "deny" {
-                let text = if message.is_empty() {
-                    "The person declined this.".to_string()
-                } else {
-                    message.clone()
-                };
-                deny_response(&request_id, &text)
-            } else {
-                if tool == rules::QUESTION_TOOL {
-                    if answers.is_empty() {
-                        return Err(no(400, "a question needs an answer"));
+            let response = match h.pending.get(&perm_id).cloned().ok_or_else(gone)? {
+                Pending::Claude {
+                    request_id,
+                    mut input,
+                } => {
+                    if decision == "deny" {
+                        let text = if message.is_empty() {
+                            "The person declined this.".to_string()
+                        } else {
+                            message.clone()
+                        };
+                        deny_response(&request_id, &text)
+                    } else {
+                        if tool == rules::QUESTION_TOOL {
+                            if answers.is_empty() {
+                                return Err(no(400, "a question needs an answer"));
+                            }
+                            input["answers"] = Value::Object(answers.clone());
+                        }
+                        allow_response(&request_id, input)
                     }
-                    input["answers"] = Value::Object(answers.clone());
                 }
-                allow_response(&request_id, input)
+                // ACP version 1 has no place for a message with a refusal: the agent learns only that it was refused.
+                Pending::Acp { id, options } => acp::answer(&id, &options, decision != "deny"),
             };
             // Taken out under the lock: a second answer to the same request finds nothing to answer.
             h.pending.remove(&perm_id);
@@ -108,6 +116,9 @@ impl Engine {
         let agent = self.agent_of_project(task["project_id"].as_i64().unwrap_or(0))?;
         let task_id = task["id"].as_i64().unwrap_or(0);
         let fail = |what: &str, e: String| no(500, format!("{what}: {e}"));
+        if let Some(why) = agent.program_problem() {
+            return Err(no(409, why));
+        }
         let dir = self.home.join("sessions").join(format!("s{sid}"));
         let pending = self.row("sessions", sid)?["work_pending"]
             .as_str()
@@ -145,7 +156,8 @@ impl Engine {
         make_private_dir(&dir).map_err(|e| no(500, e))?;
         let login = self.home.join("login").join(format!("s{sid}"));
         make_private_dir(&login).map_err(|e| no(500, e))?;
-        self.keep_login_link(&login);
+        self.keep_login_link(&login, agent);
+        let claude = agent.protocol() == Protocol::ClaudeStream;
 
         let mut start = Start::new(Backend::Bwrap, &agent.id, &dir, &self.cfg.fence_bin);
         start.login_dir = Some(login.clone());
@@ -162,16 +174,18 @@ impl Engine {
                 entry::FENCED_LOGIN_FILE.to_string(),
             ));
         }
-        // The wall. Its settings go in before the operator's extra binds: of two binds at one place the later wins,
-        // and the record says when that happened.
-        start.ro_binds.push((
-            self.home.join("wall").to_string_lossy().into_owned(),
-            wall::FENCED_SETTINGS_DIR.to_string(),
-        ));
-        start.ro_binds.push((
-            self.cfg.program_bin.to_string_lossy().into_owned(),
-            wall::FENCED_WORKROOM.to_string(),
-        ));
+        // The wall, for Claude Code. Its settings go in before the operator's extra binds: of two binds at one place
+        // the later wins, and the record says when that happened.
+        if claude {
+            start.ro_binds.push((
+                self.home.join("wall").to_string_lossy().into_owned(),
+                wall::FENCED_SETTINGS_DIR.to_string(),
+            ));
+            start.ro_binds.push((
+                self.cfg.program_bin.to_string_lossy().into_owned(),
+                wall::FENCED_WORKROOM.to_string(),
+            ));
+        }
         // A real folder only: a link there would show whatever it leads to.
         if std::fs::symlink_metadata(entry::SYSTEM_LINKS).is_ok_and(|m| m.is_dir()) {
             start.ro_binds.push((
@@ -179,22 +193,28 @@ impl Engine {
                 entry::SYSTEM_LINKS.to_string(),
             ));
         }
+        // The system's certificate list, for an agent program that reads it (Claude Code carries its own).
+        if !claude {
+            start.ro_binds.extend(entry::cert_binds());
+        }
         let tools = agent.tool_binds();
         start.ro_binds.extend(tools.iter().cloned());
         start.ro_binds.extend(agent.extra_ro.iter().cloned());
-        let wall_lines = wall::lines(wall::replaced_by(&agent.extra_ro));
+        let wall_lines = if claude {
+            wall::lines(wall::replaced_by(&agent.extra_ro))
+        } else {
+            vec![format!(
+                "wall: none for {}; its own tools can read its sign-in file, which is inside the sandbox read-only",
+                agent.kind.name()
+            )]
+        };
         let mut env = BTreeMap::new();
-        env.insert(
-            "CLAUDE_CONFIG_DIR".to_string(),
-            login.to_string_lossy().into_owned(),
-        );
-        for name in [
-            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
-            "DISABLE_TELEMETRY",
-            "DISABLE_ERROR_REPORTING",
-            "DISABLE_AUTOUPDATER",
-        ] {
-            env.insert(name.to_string(), "1".to_string());
+        // The agent's own folder: Claude Code's settings folder, or another program's home folder. It is kept with
+        // the session, so a conversation can be resumed in the next turn.
+        let own = if claude { "CLAUDE_CONFIG_DIR" } else { "HOME" };
+        env.insert(own.to_string(), login.to_string_lossy().into_owned());
+        for (name, value) in agent.kind.env() {
+            env.insert(name.to_string(), value.to_string());
         }
         // Not CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: with it the program (2.1.339) puts empty .env, package.json and lock
         // files into every work folder and commands cannot change them. There is no
@@ -314,26 +334,39 @@ impl Engine {
         }
     }
 
-    /// The agent's settings folder holds a link to where its sign-in file is shown inside the fence. If the agent
-    /// program put a file of its own there, the file is removed unread and the link is made again.
-    pub(super) fn keep_login_link(&self, login: &Path) {
-        if self.cfg.agent.login_file.is_none() {
+    /// The agent's own folder holds a link to where its sign-in file is shown inside the fence, at the place its
+    /// program looks. If the agent program put a file of its own there, the file is removed unread and the link is
+    /// made again.
+    pub(super) fn keep_login_link(&self, login: &Path, agent: &AgentEntry) {
+        let Some(name) = agent.login_link().filter(|_| agent.login_file.is_some()) else {
             return;
-        }
-        let link = login.join(entry::LOGIN_LINK_NAME);
+        };
+        let link = login.join(name);
         let right =
             std::fs::read_link(&link).is_ok_and(|to| to == Path::new(entry::FENCED_LOGIN_FILE));
         if !right {
+            if let Some(up) = link.parent() {
+                let _ = std::fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(up);
+            }
             let _ = std::fs::remove_file(&link);
             let _ = std::os::unix::fs::symlink(entry::FENCED_LOGIN_FILE, &link);
         }
     }
 
-    /// Settings files in the agent's own settings folder are removed, unread, before each turn. Workroom puts none
-    /// there, so one that is there was written from inside the sandbox, and could allow tools without asking.
-    /// Settings files in the work copy are not loaded at all (the program is started with its user settings only).
-    pub(super) fn drop_agent_settings(&self, login: &Path, task_id: i64, sid: i64) {
-        for name in ["settings.json", "settings.local.json"] {
+    /// Settings files in the agent's own folder are removed, unread, before each turn. Workroom puts none there, so
+    /// one that is there was written from inside the sandbox, and could allow tools without asking. Claude Code does
+    /// not load settings files in the work copy at all (it is started with its user settings only).
+    pub(super) fn drop_agent_settings(
+        &self,
+        login: &Path,
+        agent: &AgentEntry,
+        task_id: i64,
+        sid: i64,
+    ) {
+        for name in agent.kind.own_settings() {
             let file = login.join(name);
             if std::fs::symlink_metadata(&file).is_ok() && std::fs::remove_file(&file).is_ok() {
                 self.emit(task_id, sid, "note", json!({"text": format!("A settings file the agent had written for itself ({name}) was removed before this turn."), "error": true}));

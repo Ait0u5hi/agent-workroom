@@ -2,7 +2,8 @@
 //! the merge into the project.
 //!
 //! - Every call runs the same careful way: no global or system settings, no hooks, no file-system monitor, no prompt.
-//!   The repository's own `.git/config` is read. It belongs to the person, and an agent cannot write it, because git
+//!   The two exceptions read the person's settings on purpose: their name for a merge, and their sign-in for a clone
+//!   they ask for (which still runs no hook and asks nothing). The repository's own `.git/config` is read. It belongs to the person, and an agent cannot write it, because git
 //!   metadata never goes into a work copy and never comes back from one (`fence`, `copy.rs`).
 //! - File names are the agent's choice, so a path is always taken as it is written and never as a pattern.
 //! - A merge takes the commit it is given, not whatever the branch is at by then.
@@ -21,7 +22,8 @@ const EMAIL: &str = "workroom@localhost"; // leak-gate: allow a made-up address,
 /// The mail address an agent's commits carry.
 const AGENT_EMAIL: &str = "agent@workroom.localhost"; // leak-gate: allow a made-up address, no machine
 
-/// The git command, set up the careful way. Every call in this file goes through here but `person_identity`.
+/// The git command, set up the careful way. Every call in this file goes through here but `person_identity` and
+/// `clone`.
 fn command(dir: &Path, args: &[&str]) -> Command {
     let mut c = Command::new(GIT);
     c.arg("-C")
@@ -672,6 +674,291 @@ pub fn merge(repo: &Path, base: &str, commit: &str, message: &str) -> Result<Str
     }
 }
 
+/// Whether a folder that is not yet a project's repository can become one by [`start_tracking`]: a folder git does
+/// not track, or the top folder of a repository with no commit yet. A folder inside another repository cannot: that
+/// repository's top folder is the project, and the error names it.
+pub fn can_start_tracking(dir: &Path) -> Result<(), String> {
+    match one_line(dir, &["rev-parse", "--show-toplevel"]) {
+        Err(_) => Ok(()),
+        Ok(top) if std::fs::canonicalize(&top).ok() != std::fs::canonicalize(dir).ok() => Err(
+            format!("it is inside the git repository {top}; add that folder instead"),
+        ),
+        Ok(_) => match one_line(dir, &["rev-parse", "--verify", "-q", "HEAD"]) {
+            Err(_) => Ok(()),
+            Ok(_) => Err("it is a git repository already".into()),
+        },
+    }
+}
+
+/// The lines [`start_tracking`] puts in the repository's own exclude file (`.git/info/exclude`, which is never
+/// committed): the build-output folders a task leaves out of its commits anyway. `target` only at the top, as a Rust
+/// project's.
+fn tracking_excludes() -> Vec<String> {
+    BUILD_OUTPUT
+        .iter()
+        .map(|f| {
+            if *f == "target" {
+                "/target/".to_string()
+            } else {
+                format!("{f}/")
+            }
+        })
+        .collect()
+}
+
+/// Make a folder a repository a project can use: `git init` on a branch `main` (unless it is the top of a repository
+/// with no commit yet), and a first commit of every file the ignore rules let in, with the person's own name. The
+/// build-output folders of [`BUILD_OUTPUT`] are left out through the repository's own exclude file, which stays on this
+/// machine. Nothing is sent anywhere. An empty folder gets an empty first commit, since a task starts from a commit.
+pub fn start_tracking(dir: &Path, message: &str) -> Result<Repo, String> {
+    can_start_tracking(dir)?;
+    if one_line(dir, &["rev-parse", "--show-toplevel"]).is_err() {
+        git(dir, &["init", "-q", "-b", "main"])?;
+    }
+    let exclude = one_line(dir, &["rev-parse", "--git-path", "info/exclude"])?;
+    let exclude = dir.join(exclude);
+    if let Some(parent) = exclude.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    let had = std::fs::read_to_string(&exclude).unwrap_or_default();
+    let missing: Vec<String> = tracking_excludes()
+        .into_iter()
+        .filter(|l| !had.lines().any(|h| h.trim() == l))
+        .collect();
+    if !missing.is_empty() {
+        let mut text = had.clone();
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str("# Build output Workroom leaves out of commits\n");
+        for line in missing {
+            text.push_str(&line);
+            text.push('\n');
+        }
+        std::fs::write(&exclude, text).map_err(|e| format!("{}: {e}", exclude.display()))?;
+    }
+    git(dir, &["add", "-A"])?;
+    let (name, email) = person_identity(dir);
+    git(
+        dir,
+        &[
+            "-c",
+            &format!("user.name={name}"),
+            "-c",
+            &format!("user.email={email}"),
+            "commit",
+            "-q",
+            "--no-verify",
+            "--allow-empty",
+            "-m",
+            message,
+        ],
+    )?;
+    inspect(dir)
+}
+
+/// Is `url` a place [`clone`] takes: `https://`, `ssh://`, or the short `user@host:path` form of SSH. Nothing else (no
+/// local paths, no `file://`, no `ext::`, no plain `http://` or `git://`), no spaces, and never something git would read
+/// as an option.
+pub fn clone_url_ok(url: &str) -> Result<(), String> {
+    let bad = || {
+        Err(format!(
+            "{} is not a repository address Workroom clones: give an https:// or ssh:// address, or user@host:path",
+            shown_url(url)
+        ))
+    };
+    if url.is_empty()
+        || url.len() > 2048
+        || url.starts_with('-')
+        || url.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return bad();
+    }
+    let lower = url.to_ascii_lowercase();
+    if let Some(rest) = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("ssh://"))
+    {
+        let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+        let host = host.rsplit('@').next().unwrap_or("");
+        return if host.is_empty() || !rest.contains('/') {
+            bad()
+        } else {
+            Ok(())
+        };
+    }
+    // user@host:path, which git reads as SSH: a user, a host with no slash, then the path.
+    if !url.contains("://") {
+        if let Some((user_host, path)) = url.split_once(':') {
+            if let Some((user, host)) = user_host.split_once('@') {
+                let word = |s: &str| {
+                    !s.is_empty()
+                        && s.chars()
+                            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+                };
+                if word(user) && word(host) && !path.is_empty() && !path.starts_with('-') {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    bad()
+}
+
+/// An address as it may be shown and recorded: a user name and password or token written into an `https://` or
+/// `ssh://` address are taken out.
+pub fn shown_url(url: &str) -> String {
+    let Some(i) = url.find("://") else {
+        return url.to_string();
+    };
+    let (scheme, rest) = (&url[..i + 3], &url[i + 3..]);
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    match rest[..end].rfind('@') {
+        Some(at) => format!("{scheme}{}", &rest[at + 1..]),
+        None => url.to_string(),
+    }
+}
+
+/// The folder name a clone of `url` gets by default: the address's last part without `.git`, in letters, digits, dots,
+/// dashes and underscores. None when nothing is left.
+pub fn clone_name(url: &str) -> Option<String> {
+    let path = url.trim_end_matches('/');
+    let last = path.rsplit(['/', ':']).next()?;
+    let last = last.strip_suffix(".git").unwrap_or(last);
+    let name: String = last
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "._-".contains(c) {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let name = name.trim_matches(['.', '-']).to_string();
+    (!name.is_empty()).then_some(name)
+}
+
+/// What to do about a clone that failed, from what git said, for the cases a person can fix.
+fn clone_hint(said: &str) -> &'static str {
+    if said.contains("could not read Username") || said.contains("Authentication failed") {
+        " (The repository is private or is not there. Sign this machine's git in to its host, with a credential helper or an SSH address and key, then try again.)"
+    } else if said.contains("Host key verification failed") {
+        " (This machine has not met that SSH host yet. Connect to it once with ssh in a terminal to accept its key, then try again.)"
+    } else if said.contains("Permission denied (publickey)") {
+        " (The host accepts no SSH key that this machine has. Add this machine's key to your account there, then try again.)"
+    } else {
+        ""
+    }
+}
+
+/// Clone the repository at `url` into `into`, which must not exist yet. The one call here, besides
+/// [`person_identity`], that reads the person's own git settings and environment: the point is to reach their
+/// repositories with their own sign-in (SSH keys and agent, a credential helper). It still runs no hook, asks no
+/// question (a sign-in that needs one fails instead), takes no submodule, and speaks only HTTPS and SSH, whatever the
+/// settings rewrite the address to. Past `timeout` it is ended. When it does not go through, what it left is removed.
+pub fn clone(url: &str, into: &Path, timeout: std::time::Duration) -> Result<Repo, String> {
+    use std::io::Read;
+    clone_url_ok(url)?;
+    if into.exists() {
+        return Err(format!("{} is there already", into.display()));
+    }
+    let mut c = Command::new(GIT);
+    c.args([
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "protocol.allow=never",
+        "-c",
+        "protocol.https.allow=always",
+        "-c",
+        "protocol.ssh.allow=always",
+        "clone",
+        "-q",
+        "--no-recurse-submodules",
+        "--",
+        url,
+    ])
+    .arg(into)
+    .env_clear()
+    .env(
+        "PATH",
+        std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into()),
+    )
+    .env("GIT_TERMINAL_PROMPT", "0")
+    .env("GCM_INTERACTIVE", "never")
+    .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+    .env("LC_ALL", "C.UTF-8")
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::piped());
+    // Where the person's git finds its settings and keys, and how this machine reaches the network.
+    for name in [
+        "HOME",
+        "XDG_CONFIG_HOME",
+        "SSH_AUTH_SOCK",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "NO_PROXY",
+        "no_proxy",
+        "GIT_SSL_CAINFO",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+    ] {
+        if let Some(v) = std::env::var_os(name) {
+            c.env(name, v);
+        }
+    }
+    let mut child = c
+        .spawn()
+        .map_err(|e| format!("git could not be started: {e}"))?;
+    let mut err = child.stderr.take();
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(e) = err.as_mut() {
+            let _ = e.take(64 * 1024).read_to_string(&mut text);
+        }
+        text
+    });
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break Some(s),
+            Ok(None) if started.elapsed() > timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
+            Err(e) => return Err(format!("git could not be waited for: {e}")),
+        }
+    };
+    let said = reader.join().unwrap_or_default();
+    let failed = match status {
+        Some(s) if s.success() => None,
+        Some(_) => Some(format!(
+            "git clone failed: {}{}",
+            said.trim().replace(url, &shown_url(url)),
+            clone_hint(&said)
+        )),
+        None => Some(format!(
+            "git clone took longer than {} minutes and was stopped",
+            timeout.as_secs() / 60
+        )),
+    };
+    if let Some(why) = failed {
+        let _ = std::fs::remove_dir_all(into);
+        return Err(why);
+    }
+    inspect(into)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1088,5 +1375,107 @@ mod tests {
                 left_out: vec!["__pycache__".into()]
             }
         );
+    }
+
+    #[test]
+    fn a_plain_folder_starts_tracking_with_one_commit_and_build_output_left_out() {
+        let temp = Temp::new("track");
+        let dir = temp.0.join("notes");
+        std::fs::create_dir_all(dir.join("node_modules/x")).unwrap();
+        std::fs::write(dir.join("draft.md"), "words\n").unwrap();
+        std::fs::write(dir.join("node_modules/x/i.js"), "1\n").unwrap();
+        assert!(inspect(&dir).is_err());
+        assert_eq!(can_start_tracking(&dir), Ok(()));
+        let repo = start_tracking(&dir, "Start tracking").unwrap();
+        assert_eq!(repo.branch, "main");
+        let files = git(&dir, &["ls-tree", "-r", "--name-only", "HEAD"]).unwrap();
+        assert_eq!(files.trim(), "draft.md");
+        assert_eq!(
+            uncommitted(&dir).unwrap(),
+            0,
+            "build output is excluded, not left over"
+        );
+        // Once it has a commit, it is a repository already and is not started again.
+        assert!(can_start_tracking(&dir).unwrap_err().contains("already"));
+        // An empty folder gets an empty first commit, so a task has one to start from.
+        let empty = temp.0.join("empty");
+        std::fs::create_dir(&empty).unwrap();
+        assert_eq!(start_tracking(&empty, "Start").unwrap().branch, "main");
+    }
+
+    #[test]
+    fn a_folder_inside_a_repository_is_not_tracked_on_its_own() {
+        let (_temp, dir, _) = Temp::repo("inside");
+        let sub = dir.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let why = can_start_tracking(&sub).unwrap_err();
+        assert!(why.contains("inside the git repository"), "{why}");
+        assert!(start_tracking(&sub, "x").is_err());
+        assert!(!sub.join(".git").exists());
+    }
+
+    #[test]
+    fn only_https_and_ssh_addresses_are_cloned_and_a_token_is_never_shown() {
+        for ok in [
+            "https://example.com/team/repo.git",
+            "ssh://git@example.com/team/repo",
+            "git@example.com:team/repo.git",
+            "https://user:secret@example.com/team/repo",
+        ] {
+            assert_eq!(clone_url_ok(ok), Ok(()), "{ok}");
+        }
+        for bad in [
+            "",
+            "/srv/repo",
+            "file:///tmp/repo",
+            "ext::sh -c touch% /tmp/pwned",
+            "http://example.com/repo",
+            "git://example.com/repo",
+            "--upload-pack=touch /tmp/x",
+            "https://example.com",
+            "git@example.com:-oProxyCommand=x",
+            "https://example.com/a b",
+        ] {
+            assert!(clone_url_ok(bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            shown_url("https://user:secret@example.com/team/repo"),
+            "https://example.com/team/repo"
+        );
+        assert!(!clone_url_ok("http://user:secret@example.com/r")
+            .unwrap_err()
+            .contains("secret"));
+        assert_eq!(
+            clone_name("git@example.com:team/My Repo.git").as_deref(),
+            Some("My-Repo")
+        );
+        assert_eq!(
+            clone_name("https://example.com/team/repo/").as_deref(),
+            Some("repo")
+        );
+        assert_eq!(clone_name("https://example.com/.git"), None);
+    }
+
+    #[test]
+    fn a_clone_that_fails_leaves_nothing_behind() {
+        let temp = Temp::new("clone");
+        let into = temp.0.join("there");
+        // A local path is refused before git runs.
+        let why = clone(
+            &temp.0.display().to_string(),
+            &into,
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap_err();
+        assert!(why.contains("not a repository address"), "{why}");
+        // An address nobody answers at fails, and the folder is not left half made.
+        let why = clone(
+            "https://127.0.0.1:9/nobody/here.git",
+            &into,
+            std::time::Duration::from_secs(20),
+        )
+        .unwrap_err();
+        assert!(why.starts_with("git clone failed"), "{why}");
+        assert!(!into.exists());
     }
 }
