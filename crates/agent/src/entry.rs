@@ -69,6 +69,11 @@ const NEEDED_FROM_THE_SYSTEM: [&str; 5] = ["bash", "bwrap", "sh", "sleep", "soca
 /// has read its sign-in by then; no tool call can come before the prompt, so none of the agent's tools or commands
 /// finds the file in the sandbox.
 ///
+/// Claude Code is shown its sign-in the same way, but for the whole turn, behind its wall (`wall.rs`). Because a folder
+/// is shown and not the file itself, a sign-in that another of the person's Claude sessions renews while the turn runs
+/// (a new file in the old one's place) is shown in its place at once ([`SignInShown::refresh`]): the program finds the
+/// new one when its old one stops working, instead of losing the turn.
+///
 /// A hard link needs the sign-in file and the folder on one file system. Where they are not, [`SignInShown::try_new`]
 /// says no, and the file is shown for the whole turn as before.
 #[derive(Debug, Clone)]
@@ -128,6 +133,33 @@ impl SignInShown {
                 "the sign-in file's second name cannot be removed from Workroom's data folder: {e}"
             )),
         }
+    }
+
+    /// While a turn runs: when the person's sign-in file is another file than the one shown (a program of theirs
+    /// renewed the sign-in and wrote a new file in its place), the new one is shown instead, in one step: a second
+    /// name is made beside it and renamed over the shown one, so the program never finds the name missing. The file
+    /// is not opened. Returns whether it was shown anew.
+    pub fn refresh(&self) -> Result<bool, String> {
+        use std::os::unix::fs::MetadataExt;
+        let now = std::fs::symlink_metadata(&self.file)
+            .map_err(|e| format!("the sign-in file cannot be found: {e}"))?;
+        if !now.is_file() {
+            return Err("the sign-in is not a plain file any more".into());
+        }
+        if let Ok(shown) = std::fs::symlink_metadata(self.name()) {
+            if shown.dev() == now.dev() && shown.ino() == now.ino() {
+                return Ok(false);
+            }
+        }
+        let next = self.dir.join(format!("{SHOWN_LOGIN_NAME}.next"));
+        let _ = std::fs::remove_file(&next);
+        std::fs::hard_link(&self.file, &next)
+            .and_then(|()| std::fs::rename(&next, self.name()))
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&next);
+                format!("the renewed sign-in cannot be shown to the agent: {e}")
+            })?;
+        Ok(true)
     }
 
     /// Is the sign-in shown in the folder now?
@@ -576,6 +608,42 @@ mod tests {
             "a folder is not a sign-in"
         );
         assert!(Path::new(FENCED_LOGIN_FILE) == Path::new(FENCED_LOGIN_DIR).join(SHOWN_LOGIN_NAME));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_sign_in_renewed_while_shown_is_shown_in_its_place() {
+        let base = std::env::temp_dir().join(format!("workroom-renewed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("shown")).unwrap();
+        let file = base.join("token");
+        std::fs::write(&file, "old").unwrap();
+        let shown = SignInShown::try_new(&file, &base.join("shown")).unwrap();
+        shown.show().unwrap();
+        let name = base.join("shown").join(SHOWN_LOGIN_NAME);
+        assert!(!shown.refresh().unwrap(), "the same file is left as it is");
+        // Renewed the way programs write it: a new file renamed over the old one.
+        std::fs::write(base.join("token.tmp"), "new").unwrap();
+        std::fs::rename(base.join("token.tmp"), &file).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&name).unwrap(),
+            "old",
+            "a second name keeps the old file"
+        );
+        assert!(shown.refresh().unwrap());
+        assert_eq!(std::fs::read_to_string(&name).unwrap(), "new");
+        assert!(!shown.refresh().unwrap());
+        let names: Vec<_> = std::fs::read_dir(base.join("shown"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(
+            names,
+            [std::ffi::OsString::from(SHOWN_LOGIN_NAME)],
+            "no other name is left in the folder"
+        );
+        shown.take_out().unwrap();
         let _ = std::fs::remove_dir_all(&base);
     }
 

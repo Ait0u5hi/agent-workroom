@@ -141,6 +141,7 @@ def main():
         flow(h, home, repo)
         adding(h, base, home, repo)
         harder(base, others)
+        renewal(base, others)
         acp_flow(base, others)
     finally:
         for one in [h] + others:
@@ -215,6 +216,8 @@ def flow(h, home, repo):
     h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "deny", "message": "no shell today"})
     v = h.wait(t1, idle)
     check("turn 2 of this conversation (resumed)" in says(v), "the follow-up continued the agent's own conversation")
+    costs = [e["data"]["cost_usd"] for e in v["events"] if e["kind"] == "result"]
+    check(costs == [0.001, 0.001], "each turn is charged what it added, not the resumed conversation's total", str(costs))
     check("not allowed to run it: no shell today" in says(v), "a denial and its reason reached the agent")
     h.ok("POST", f"/api/tasks/{t1}/prompt", {"text": "write third.txt three"})
     v = h.wait(t1, idle)
@@ -492,7 +495,7 @@ def harder(base, others):
 
     def part3():
         """the sign-in: a request that names the file is refused by rule; a token the agent prints or writes is kept nowhere"""
-        t = new("Sign-in", "bash cat /run/workroom-login/credentials.json\nleak leak.txt")
+        t = new("Sign-in", "bash cat /run/workroom-login/credentials.json\nleak leak.txt\nleak node_modules/x/notes.txt\nleakbin node_modules/x/blob.bin")
         h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle)
         token = "sk-ant-" + "oat01-" + "Zz9_" * 10
         wt = pathlib.Path(v["task"]["worktree"])
@@ -504,6 +507,11 @@ def harder(base, others):
         check(not (wt / "leak.txt").exists() and "leak.txt" not in git(wt, "ls-files") and v["turns"][-1]["state"] == "failed"
               and "sign-in token" in v["turns"][-1]["outcome"] and record_of(h, t, "work.problem")[0]["files"] == ["leak.txt"],
               "a file that holds a token is not kept and not committed, and the turn says so", str(v["turns"][-1]))
+        removed = record_of(h, t, "work.token_removed")
+        check(not (wt / "node_modules/x/notes.txt").exists() and removed and removed[0]["files"] == ["node_modules/x/notes.txt"]
+              and (wt / "node_modules/x/blob.bin").exists() and "node_modules" not in git(wt, "ls-files"),
+              "build output is not committed: its text files with a token are removed and said, its binary files are left alone",
+              str(removed))
 
 
     def part4():
@@ -1423,6 +1431,33 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
             part()
         except Exception as e:
             check(False, f"a part of the later checks could not run to its end: {(part.__doc__ or part.__name__)}", f"{type(e).__name__}: {str(e)[:300]}")
+
+
+def renewal(base, others):
+    """Claude Code's sign-in, renewed by another of the person's sessions while a turn runs, reaches the agent."""
+    try:
+        login = base / "claude-sign-in.json"
+        login.write_text("first sign-in\n")
+        home, repo = base / "h-renew", new_repo(base / "repo-renew")
+        h = Workroom(home, {"WORKROOM_AGENT_LOGIN_FILE": str(login)}).start(); others.append(h)
+        project = h.ok("POST", "/api/projects", {"path": str(repo)})
+        t = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Renewed", "prompt": "signinwait 15 renewed\nwritenow ok.txt ok"})["id"]
+        h.ok("POST", f"/api/tasks/{t}/start")
+        h.wait(t, lambda v: any(e["kind"] == "note" and e["data"]["text"].startswith("Agent started") for e in v["events"]))
+        time.sleep(1.5)
+        # Renewed as programs write it: a new file put in the old one's place.
+        (base / "claude-sign-in.new").write_text("renewed sign-in\n")
+        os.replace(base / "claude-sign-in.new", login)
+        v = h.wait(t, idle)
+        check("sign-in read: renewed sign-in" in says(v) and [x["state"] for x in v["turns"]] == ["done"]
+              and record_of(h, t, "agent.sign_in_renewed"),
+              "a sign-in renewed elsewhere during a turn is shown to the agent in the same turn, and the turn goes on", str(says(v))[-300:])
+        shown = home / "sign-in"
+        check(not any(p.is_file() for p in shown.rglob("*")) and login.read_text() == "renewed sign-in\n",
+              "after the turn no name of the sign-in is left in Workroom's folder, and the person's file is as they left it")
+        h.kill(signal.SIGTERM)
+    except Exception as e:
+        check(False, "the sign-in renewal checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")
 
 
 def acp_flow(base, others):

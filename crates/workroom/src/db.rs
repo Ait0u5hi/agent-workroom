@@ -68,6 +68,8 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("tasks", "head_sha"),
         // the command Workroom runs to check a task's work, set by the person; empty is none
         ("projects", "check_command"),
+        // what the agent's conversation said it had cost so far, at the end of its last turn; empty is unknown
+        ("sessions", "agent_cost"),
         // for a command tool: the words a command must start with for an "always allow" to cover it; empty is all
         ("rules", "prefix"),
         // the areas the person sorts this project's decisions by, separated by commas; empty is none

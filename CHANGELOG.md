@@ -9,6 +9,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   (tier 2, made and reported), which `workroom record decisions` counts. The new Decisions page shows the count of
   each area, every decision that may not be undone easily, and a random few of the rest, for a period and project you
   pick. A project names its own areas in its settings; with none, agents use their own words.
+- A Claude turn keeps going when another Claude session renews the sign-in. The sign-in is shown to the agent through
+  a folder of Workroom's, and a renewed one replaces it at once, instead of the turn failing and starting again.
+- Build output no longer sets off the sign-in token alarm. Only files that would be committed fail a turn when they hold
+  something shaped like a token. A text file that is ignored or build output is removed with a plain note, and a
+  binary one is left alone: compiling a program whose tests hold made-up tokens put that text in its build output.
+- A follow-up turn costs what it added. Claude Code reports a resumed conversation's cost from its start, and
+  Workroom added that whole figure again for every turn after the first.
 - Decision entries: `workroom record decide` writes a pick made during a task (area, the options weighed, the choice,
   the reason, a tier, whether it can be undone, and which earlier pick it reverses) into the same chained record as
   every other entry, and refuses a bad one before writing anything. `workroom record decisions [--json]` counts picks,

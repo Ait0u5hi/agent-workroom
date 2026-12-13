@@ -56,6 +56,14 @@ impl Engine {
             role: role.clone(),
             prompt: text.to_string(),
             resume: s["agent_session"].as_str().unwrap_or("").to_string(),
+            cost_before: if s["agent_session"].as_str().unwrap_or("").is_empty() {
+                0.0
+            } else {
+                s["agent_cost"]
+                    .as_str()
+                    .and_then(|c| c.parse().ok())
+                    .unwrap_or(0.0)
+            },
             model: task["model"].as_str().unwrap_or("").to_string(),
             mode: task["mode"].as_str().unwrap_or("ask").to_string(),
             worktree: PathBuf::from(task["worktree"].as_str().unwrap_or("")),
@@ -272,8 +280,8 @@ impl Engine {
             end.error = Some("stopped before the agent's program was started".into());
             return end;
         }
-        // The sign-in of an agent other than Claude Code is shown from here until its conversation is open.
-        if let Some(shown) = live.sign_in.as_ref().filter(|_| acp) {
+        // The sign-in is shown from here: an ACP agent's until its conversation is open, Claude Code's for the turn.
+        if let Some(shown) = live.sign_in.as_ref() {
             if let Err(why) = shown.show() {
                 self.emit(
                     ctx.task_id,
@@ -359,6 +367,29 @@ impl Engine {
                 }
             }
         });
+        // While Claude Code runs, a sign-in that another Claude session renews is shown in place of the old one, whose
+        // token stops working then. Looked at twice a second.
+        let watching = Arc::new(AtomicBool::new(true));
+        let renewed = Arc::new(AtomicUsize::new(0));
+        let watcher = (!acp && live.sign_in.is_some()).then(|| {
+            let (live, watching, renewed) = (live.clone(), watching.clone(), renewed.clone());
+            std::thread::spawn(move || {
+                let mut said = false;
+                while watching.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(500));
+                    match live.sign_in.as_ref().map(|s| s.refresh()) {
+                        Some(Ok(true)) => {
+                            renewed.fetch_add(1, Ordering::SeqCst);
+                        }
+                        Some(Err(why)) if !said => {
+                            said = true;
+                            eprintln!("workroom: {why}");
+                        }
+                        _ => {}
+                    }
+                }
+            })
+        });
         let first = if acp {
             self.acp_first()
         } else {
@@ -404,6 +435,20 @@ impl Engine {
             }
         };
         let _ = errors.join();
+        watching.store(false, Ordering::SeqCst);
+        if let Some(watcher) = watcher {
+            let _ = watcher.join();
+        }
+        let times = renewed.load(Ordering::SeqCst);
+        if times > 0 {
+            self.emit(ctx.task_id, ctx.sid, "note", json!({"text": "Another Claude session renewed the sign-in during this turn. The agent was shown the new one."}));
+            self.note(
+                ctx.task_id,
+                "workroom",
+                "agent.sign_in_renewed",
+                json!({"session": ctx.sid, "turn": ctx.turn_id, "times": times}),
+            );
+        }
         self.take_sign_in_out(live, ctx);
         end.stderr = redact(&lock(&tail)).into_owned();
         if let Some(status) = status {
@@ -512,7 +557,8 @@ impl Engine {
                     "result",
                     json!({
                         "subtype": v["subtype"], "is_error": v["is_error"], "text": clip(v["result"].as_str().unwrap_or(""), 20000),
-                        "cost_usd": v["total_cost_usd"], "num_turns": v["num_turns"], "duration_ms": v["duration_ms"],
+                        "cost_usd": v["total_cost_usd"].as_f64().map(|t| turn_cost(t, ctx.cost_before)),
+                        "num_turns": v["num_turns"], "duration_ms": v["duration_ms"],
                     }),
                 );
                 end.result = Some(v);
@@ -724,9 +770,9 @@ impl Engine {
             }
             ("failed", why)
         };
-        let cost = result
-            .and_then(|r| r["total_cost_usd"].as_f64())
-            .unwrap_or(0.0);
+        // Claude Code counts a resumed conversation's cost from its start, so the turn's own is what was added.
+        let total = result.and_then(|r| r["total_cost_usd"].as_f64());
+        let cost = total.map_or(0.0, |t| turn_cost(t, ctx.cost_before));
         // The sign-in was lost in this turn: once, Workroom starts the turn again by itself.
         let sign_in_lost = state == "failed" && SIGN_IN_LOST.iter().any(|w| outcome.contains(w));
         let retry = sign_in_lost && lock(&self.retried).insert(sid);
@@ -984,8 +1030,11 @@ impl Engine {
                 "UPDATE sessions SET state = ?1, cost_usd = cost_usd + ?2 WHERE id = ?3",
                 params![session_state, cost, sid],
             )?;
+            if let Some(total) = total {
+                db::exec(c, "UPDATE sessions SET agent_cost = ?1 WHERE id = ?2", params![total.to_string(), sid])?;
+            }
             if lost {
-                db::exec(c, "UPDATE sessions SET agent_session = '' WHERE id = ?1", params![sid])?;
+                db::exec(c, "UPDATE sessions SET agent_session = '', agent_cost = '' WHERE id = ?1", params![sid])?;
             }
             Ok(())
         });
@@ -1042,7 +1091,13 @@ impl Engine {
     }
 
     /// Put back every file with new content that holds something shaped like a sign-in token. `also` are files to look
-    /// at that git may ignore. Gives what to say when there were any. An error means that one may still be there.
+    /// at that git may ignore. Gives what to say when a file that would be committed was one. An error means that one
+    /// may still be there.
+    ///
+    /// A file that is not committed (git ignores it, or it is build output) is removed when its text holds a token
+    /// shape, and that is told but does not fail the turn. A binary one that is not committed is not looked at: build
+    /// tools copy the text of the sources into what they make, and a program whose sources hold token-shaped test
+    /// text (Workroom's own) would have its build output called a leak. The sources themselves are looked at.
     pub(super) fn drop_tokens(
         &self,
         task_id: i64,
@@ -1050,17 +1105,49 @@ impl Engine {
         wt: &Path,
         also: &[String],
     ) -> Result<Option<String>, String> {
-        let mut files = worktree::changed(wt)?;
-        files.extend(also.iter().cloned());
-        files.sort();
-        files.dedup();
-        let mut found = Vec::new();
-        for path in files {
-            let file = wt.join(&path);
+        let mut seen = std::collections::BTreeMap::new();
+        let mut committed = worktree::changed(wt)?;
+        committed.retain(|p| worktree::build_output_of(wt, p, &mut seen).is_none());
+        let mut others: Vec<String> = also
+            .iter()
+            .filter(|p| !committed.contains(p))
+            .cloned()
+            .collect();
+        others.sort();
+        others.dedup();
+        let holds_token = |path: &str, text_only: bool| {
+            let file = wt.join(path);
             let small =
                 std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= (8 << 20));
-            if small && std::fs::read(&file).is_ok_and(|b| has_token(&String::from_utf8_lossy(&b)))
-            {
+            small
+                && std::fs::read(&file).is_ok_and(|b| {
+                    !(text_only && b.contains(&0)) && has_token(&String::from_utf8_lossy(&b))
+                })
+        };
+        let mut removed = Vec::new();
+        for path in others {
+            if holds_token(&path, true) {
+                worktree::restore_path(wt, &path)?;
+                removed.push(path);
+            }
+        }
+        if !removed.is_empty() {
+            self.emit(
+                task_id,
+                sid,
+                "note",
+                json!({"text": format!("Removed from the worktree, as they held what looks like a sign-in token: {}. They were not going to be committed (ignored or build output).", removed.join(", "))}),
+            );
+            self.note(
+                task_id,
+                "workroom",
+                "work.token_removed",
+                json!({"session": sid, "files": removed}),
+            );
+        }
+        let mut found = Vec::new();
+        for path in committed {
+            if holds_token(&path, false) {
                 worktree::restore_path(wt, &path)?;
                 found.push(path);
             }
@@ -1145,6 +1232,17 @@ impl Engine {
     }
 }
 
+/// What one turn cost, from the total its result reports. A resumed Claude Code conversation reports what it has cost
+/// since it began, so what it had cost before the turn is taken off. A total below that is a conversation that started
+/// counting again, and is the turn's own.
+fn turn_cost(total: f64, before: f64) -> f64 {
+    if before > 0.0 && total >= before {
+        total - before
+    } else {
+        total
+    }
+}
+
 /// While a merge is in progress: the files that still have both sides marked.
 fn still_marked(wt: &Path) -> Result<Vec<String>, String> {
     if worktree::merge_head(wt).is_none() {
@@ -1154,4 +1252,18 @@ fn still_marked(wt: &Path) -> Result<Vec<String>, String> {
         .into_iter()
         .filter(|f| has_conflict_markers(&wt.join(f)))
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::turn_cost;
+
+    #[test]
+    fn a_resumed_conversation_is_charged_only_what_the_turn_added() {
+        // Seen in a real run: the first turn reported 0.33, the resumed second 0.40 in all.
+        assert!((turn_cost(0.40, 0.33) - 0.07).abs() < 1e-9);
+        assert!((turn_cost(0.33, 0.0) - 0.33).abs() < 1e-9);
+        // A total below what came before is a conversation that counts from nothing again.
+        assert!((turn_cost(0.05, 0.33) - 0.05).abs() < 1e-9);
+    }
 }
