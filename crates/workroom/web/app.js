@@ -1135,7 +1135,7 @@ const ACTION_WORDS = {
   "task.discard": () => "discarded", "task.sendback": () => "sent back to the author", "task.update": () => "updated from the base",
   "permission.ask": (d) => (d.tool === "AskUserQuestion" ? `asks: ${d.what ?? "a question"}` : `asks to use ${d.tool ?? "a tool"}${d.what ? `: ${d.what}` : ""}`),
   "permission.answer": (d) => (d.tool === "AskUserQuestion" ? (d.decision === "deny" ? "declined a question" : "answered a question") : `${d.decision === "deny" ? "denied" : d.decision === "allow_always" ? "always allowed" : "allowed"} ${d.prefix ? `commands that start with "${d.prefix}"` : d.tool ?? ""}${d.scope === "project" ? " in this project" : ""}`),
-  decision: (d) => `decided (${d.area}): ${d.choice}${d.reversible === false ? ", which may not be undone easily" : ""}`,
+  decision: (d) => `decided (${d.area}): ${d.choice}${(d.options ?? []).length > 1 ? ` over ${d.options.filter((o) => o !== d.choice).join(", ")}` : ""}${d.reversible === false ? ", which may not be undone easily" : ""}${d.reverses ? `, reversing entry ${d.reverses}` : ""}`,
   "project.decision_areas": (d) => (d.areas ? `set the decision areas of project ${d.project} to ${d.areas}` : `cleared the decision areas of project ${d.project}`),
   "project.rule_removed": (d) => `took back "always allow" ${d.prefix ? `on commands that start with "${d.prefix}"` : `on ${d.tool}`} in project ${d.project}`,
   "permission.rule": (d) => `${d.decision === "deny" ? "refused" : "allowed"} by a rule: ${d.what ?? d.tool ?? ""}`,
@@ -1495,14 +1495,16 @@ function chatEvent(e) {
   }
 }
 const DECISION_LINE = /^[\s>*`-]*DECISION:/;
-// One decision: its area, the choice and the reason, marked when it may not be undone easily (or the agent did not say).
+// One decision: its area, the choice over the other options and the reason, marked when it may not be undone easily.
 function decisionRow(d, cls, task) {
   const oneWay = d.reversible !== true && d.reversible !== 1;
+  const others = (d.options ?? []).filter((o) => o !== d.choice);
   return h("div", { class: cls, "data-kind": "decision" },
     h("span", { class: "pill info dec-area" }, d.area ?? ""), " ",
     h("span", { class: "dec-choice" }, d.choice ?? ""),
+    others.length ? h("span", { class: "dim dec-over" }, ` over ${others.join(", ")}`) : null,
     d.reason ? h("span", { class: "dim" }, ` · ${d.reason}`) : null,
-    oneWay ? h("span", { class: "pill warn dec-oneway", title: d.reversible === false || d.reversible === 0 ? "The agent says this may not be undone easily." : "The agent did not say whether this can be undone." }, d.reversible === false || d.reversible === 0 ? "one-way" : "not said") : null,
+    oneWay ? h("span", { class: "pill warn dec-oneway", title: "The agent says this may not be undone easily, or did not say." }, "one-way") : null,
     task ? h("button", { class: "link dec-task", type: "button", onclick: () => go(`task-${task.id}`) }, `T${task.id} ${task.title ?? ""}`) : null,
     task?.ts ? h("span", { class: "dim small" }, ` ${ago(task.ts)}`) : null);
 }
@@ -1523,7 +1525,7 @@ async function renderDecisionsView() {
   $("#decisions-body").replaceChildren(
     h("p", { class: "dim" }, `${v.total} decision${v.total === 1 ? "" : "s"} in this period · ${v.one_way.length} that may not be undone easily · ${v.sample.length} of the rest, picked at random.`),
     h("h3", {}, "By area"),
-    h("table", { class: "dec-areas" }, h("thead", {}, h("tr", {}, ["area", "project", "decisions", "one-way or not said"].map((x) => h("th", {}, x)))),
+    h("table", { class: "dec-areas" }, h("thead", {}, h("tr", {}, ["area", "project", "decisions", "one-way"].map((x) => h("th", {}, x)))),
       h("tbody", {}, v.areas.map((a) => h("tr", {}, h("td", {}, a.area, a.named ? null : h("span", { class: "dim small", title: "Not one of the project's own areas: the agent's own word" }, " (agent's word)")),
         h("td", {}, projectName(a.project_id)), h("td", {}, String(a.n)), h("td", {}, String(a.one_way)))))),
     h("h3", {}, "May not be undone easily"),

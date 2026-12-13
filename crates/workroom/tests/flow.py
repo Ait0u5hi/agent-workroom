@@ -1382,21 +1382,24 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         r = h.ok("POST", f"/api/projects/{p30['id']}/decision-areas", {"areas": "Storage, Docs,\ndocs, "})
         check(r["areas"] == "storage, docs" and any(e["action"] == "project.decision_areas" and e["detail"]["areas"] == "storage, docs"
               for e in h.ok("GET", "/api/record")["entries"]), "a project's areas are the person's words, once each, and in the record", str(r))
-        keep = json.dumps({"area": "Storage", "choice": "keep SQLite", "reason": "one file", "reversible": True})
-        drop = json.dumps({"area": "data", "choice": "drop the old table", "reversible": False})
-        guess = json.dumps({"area": "docs", "choice": "write it in English"})
+        keep = json.dumps({"area": "Storage", "options": ["keep SQLite", "Postgres"], "choice": "keep SQLite", "reason": "one file", "reversible": True})
+        drop = json.dumps({"area": "data", "options": ["drop the old table", "keep it"], "choice": "drop the old table", "reason": "unused", "reversible": False})
+        guess = json.dumps({"area": "Docs", "options": ["write it in English", "French"], "choice": "write it in English", "reason": "the readers"})
         t = new("Decide", f"argv\nwritenow d.txt d\nsay Looked at it.\nDECISION: {keep}\nsay DECISION: {drop}\nsay DECISION: {guess}\nsay DECISION: just do it\n"
                 f"reviewer: say DECISION: {keep}\nreviewer: verdict APPROVE", proj=p30)
         h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle)
         check(any("DECISION:" in x and "this project's areas: storage, docs" in x for x in says(v)),
               "the author is told how to report a decision, with the project's areas", next((x for x in says(v) if "--append-system-prompt" in x), "")[:400])
         got = [e["data"] for e in v["events"] if e["kind"] == "decision"]
-        check([(d["area"], d["choice"], d["reversible"]) for d in got] == [("data", "drop the old table", False), ("docs", "write it in English", None)],
-              "each decision line the agent says is a decision of the task, and a line in its prompt is not", str(got))
-        check(any(e["kind"] == "note" and "could not be read" in e["data"]["text"] for e in v["events"]), "a decision line that cannot be read is said in the task")
-        rec = [e for e in h.ok("GET", f"/api/record?task={t}")["entries"] if e["action"] == "decision"]
-        check(len(rec) == 2 and all(e["actor"].startswith("agent:") for e in rec) and rec[0]["detail"]["reversible"] is False,
-              "each decision is in the record, by the agent", str(rec))
+        check([(d["area"], d["choice"], d["options"], d["reversible"]) for d in got] == [("data", "drop the old table", ["drop the old table", "keep it"], False),
+              ("docs", "write it in English", ["write it in English", "French"], False)],
+              "each decision line the agent says is a decision of the task, not said is taken as one-way, and a line in its prompt is not", str(got))
+        check(any(e["kind"] == "note" and "could not be kept" in e["data"]["text"] for e in v["events"]), "a decision line that cannot be read is said in the task")
+        rec = record_of(h, t, "decision")
+        check(len(rec) == 2 and rec[0]["tier"] == 2 and rec[0]["options"] == ["drop the old table", "keep it"] and rec[0]["reversible"] is False
+              and rec[0]["task"] == t and all(e["actor"].startswith("agent:") and e["subject"] == f"area:{e['detail']['area']}"
+              for e in h.ok("GET", f"/api/record?task={t}")["entries"] if e["action"] == "decision"),
+              "each decision is the record's own decision entry: by the agent, about its area, tier 2, naming the task", str(rec))
         h.ok("POST", f"/api/tasks/{t}/review"); h.wait(t, idle)
         check(len([e for e in h.task(t)["events"] if e["kind"] == "decision"]) == 2, "a reviewer's decision lines are not taken")
         t2 = new("Decide more", f"say DECISION: {keep}", proj=p30)
@@ -1406,9 +1409,14 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(d["total"] == 3 and areas == {"data": (1, 1, False), "docs": (1, 1, True), "storage": (1, 0, True)},
               "the digest counts each area, and says which are not the project's own", str(d["areas"]))
         check([x["choice"] for x in d["one_way"]] == ["write it in English", "drop the old table"] and [x["choice"] for x in d["sample"]] == ["keep SQLite"]
-              and d["sample"][0]["title"] == "Decide more", "every decision that may not be undone easily is listed, and a sample of the rest", str(d))
+              and d["sample"][0]["title"] == "Decide more" and d["sample"][0]["options"] == ["keep SQLite", "Postgres"],
+              "every decision that may not be undone easily is listed, and a sample of the rest", str(d))
         check(h.ok("GET", f"/api/decisions?days=7&sample=0&project={p30['id']}")["sample"] == []
               and h.ok("GET", f"/api/decisions?days=7&project={project['id']}")["total"] == 0, "the sample size and the project are the reader's choice")
+        week = subprocess.run([WORKROOM, "record", "decisions", "--home", str(home), "--json"], capture_output=True, text=True)
+        rows = {r["area"]: (r["picks"], r["tiers"]) for r in json.loads(week.stdout or "{}").get("weeks", [])}
+        check(week.returncode == 0 and rows.get("storage") == (1, [0, 1, 0]) and rows.get("data") == (1, [0, 1, 0]),
+              "the weekly count of the record's decisions counts the agents' as made and reported", week.stdout + week.stderr)
 
     for part in (part30, part29, part19, part20, part21, part23, part24, part25, part27, part28, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
         try:

@@ -4,8 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
-- Decisions: an agent reports the choices it makes as it works (`DECISION:` lines with an area, the choice, the reason
-  and whether it can be undone), and Workroom keeps each in the record. The new Decisions page shows the count of
+- Decisions: an agent reports the choices it makes as it works (`DECISION:` lines with an area, the options weighed,
+  the choice, the reason and whether it can be undone), and Workroom writes each to the record as a decision entry
+  (tier 2, made and reported), which `workroom record decisions` counts. The new Decisions page shows the count of
   each area, every decision that may not be undone easily, and a random few of the rest, for a period and project you
   pick. A project names its own areas in its settings; with none, agents use their own words.
 - Decision entries: `workroom record decide` writes a pick made during a task (area, the options weighed, the choice,

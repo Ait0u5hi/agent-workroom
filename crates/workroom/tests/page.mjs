@@ -392,7 +392,7 @@ try {
 
   // "Always allow" for every task of a project: offered on the request, listed in the project's settings, taken back there.
   const first = await b.evaluate("fetch('/api/state').then((r) => r.json()).then((s) => String(s.projects[0].id))");
-  await b.click("#task-new"); await b.type("#task-title", "Three"); await b.type("#task-prompt", 'write b.txt three\nsay Done.\nsay DECISION: {"area": "naming", "choice": "call it b.txt", "reason": "short", "reversible": true}\nsay DECISION: {"area": "data", "choice": "remove the old file", "reversible": false}'); await b.type("#task-project", first); await b.click("#task-create");
+  await b.click("#task-new"); await b.type("#task-title", "Three"); await b.type("#task-prompt", 'write b.txt three\nsay Done.\nsay DECISION: {"area": "naming", "options": ["call it b.txt", "call it three.txt"], "choice": "call it b.txt", "reason": "short", "reversible": true}\nsay DECISION: {"area": "data", "options": ["remove the old file", "keep it"], "choice": "remove the old file", "reason": "unused", "reversible": false}'); await b.type("#task-project", first); await b.click("#task-create");
   await b.until("document.querySelector('#t-title').textContent === 'Three' && !document.querySelector('#task').hidden", "the third task to open");
   await b.click("#act-start");
   await b.wait("#asks .perm-always-project", 30000);
@@ -413,7 +413,7 @@ try {
   ok(/project\.decision_areas/.test(await b.evaluate("fetch('/api/record?limit=50').then((r) => r.text())")), "a project's decision areas are saved, as the person's words, and in the record");
   await b.click("#ps-close");
   await b.evaluate("location.hash = 'decisions'"); await b.wait("#dec-oneway .dec-row", 10000);
-  ok(/remove the old file/.test(await b.text("#dec-oneway")) && /one-way/.test(await b.text("#dec-oneway")) && /call it b\.txt/.test(await b.text("#dec-sample-list")) && /naming/.test(await b.text("table.dec-areas")),
+  ok(/remove the old file\s+over keep it/.test(await b.text("#dec-oneway")) && /one-way/.test(await b.text("#dec-oneway")) && /call it b\.txt/.test(await b.text("#dec-sample-list")) && /naming/.test(await b.text("table.dec-areas")),
     "Decisions lists every one-way decision, a sample of the rest and the count of each area", await b.text("#decisions-body"));
   await shot("decisions.png");
   await b.click("#dec-oneway .dec-task"); await b.until("!document.querySelector('#task').hidden && !!document.querySelector('#stream .event.decision')", "the task of a decision");
