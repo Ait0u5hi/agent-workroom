@@ -352,12 +352,14 @@ Steps 1 to 3 come first, in this order. Each later phase needs its own yes befor
 Built (decisions.md, entry 12), with `--host` in place of `--listen`, the name most of the programs compared use.
 
 - A password for the page, stored hashed in its own file beside the settings, and a session cookie. Without a
-  password, a non-loopback `--host` is refused at start, as Hermes refuses, with no flag to skip it.
+  password, a non-loopback `--host` prints a one-time setup link at start instead (it was refused at first, as Hermes
+  refuses); there is no flag to go without a password.
 - The documented ways to reach it from another machine are an SSH tunnel, or `--host` with the password behind
   whatever the person already uses for HTTPS and remote access (a reverse proxy, a load balancer, a VPN). Workroom
   brings none of its own.
-- **Done when:** `--host 0.0.0.0` without a password exits with a message that names `workroom password set` (a
-  test), and with one, a request without the cookie is refused (a test). architecture.md's line about other programs
+- **Done when:** with one, a request without the cookie is refused (a test). Since December 2026, `--host` without a
+  password no longer exits: it prints a one-time setup link, and the browser that opens it chooses the password
+  (decisions.md, entry 12). architecture.md's line about other programs
   is updated in the same pull request.
 
 ## Decided, and still open

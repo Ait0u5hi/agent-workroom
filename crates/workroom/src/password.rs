@@ -1,6 +1,9 @@
 //! The page's password. Without one the page answers only its own user on this machine; with one it may also answer
 //! a browser elsewhere, once that browser has signed in.
 //!
+//! It is chosen either here, or in the browser: a start on another address with no password set prints a one-time
+//! setup link, and the browser that opens it chooses the password (`api::Gate`).
+//!
 //! The password is kept as an Argon2id hash in `page-password`, beside the settings file and with the same reach: it
 //! is outside every agent's sandbox. The file holds nothing else and only its owner may read it.
 //!
@@ -86,6 +89,16 @@ pub fn acceptable(password: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Check, hash and keep a new password for these settings, in place of any other. Returns the stored hash.
+pub fn choose(settings_file: Option<&Path>, password: &str) -> Result<String, String> {
+    acceptable(password)?;
+    let path =
+        file_for(settings_file).ok_or("no place for the password: set HOME or WORKROOM_CONFIG")?;
+    let hashed = hash(password)?;
+    save(&path, &hashed)?;
+    Ok(hashed)
+}
+
 /// Write the hash in one step, readable by its owner alone.
 fn save(path: &Path, hash: &str) -> Result<(), String> {
     if let Some(dir) = path.parent() {
@@ -169,7 +182,8 @@ fn clear(settings: &Settings) -> Result<String, String> {
     if let Ok(addr) = settings::host(None, settings) {
         if !addr.is_loopback() {
             out.push_str(&format!(
-                "\nThe setting host is {addr}: the next start will refuse it until a password is set again, or `workroom config unset host`."
+                "\nThe setting host is {addr}: the next start prints a one-time link to choose a new password, or \
+                 `workroom config unset host` keeps the page to this machine."
             ));
         }
     }

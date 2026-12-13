@@ -3,13 +3,15 @@
 //!
 //! A request straight from the user who started it, on this machine and addressed to this machine, is let in as
 //! it always was. Any other request (another machine, another account here, a proxy, another host name) needs the
-//! page password: without one it is refused, and with one it gets the sign-in page until its browser signs in.
+//! page password: without one it is refused, and with one it gets the sign-in page until its browser signs in. On
+//! another address with no password yet, the start prints a one-time setup link: until it is used, a request from
+//! elsewhere gets only the page that chooses the password.
 //!
 //!   workroom start [--home DIR] [--host ADDRESS] [--port N]
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
-use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::RecvTimeoutError;
@@ -232,7 +234,8 @@ fn without_password(peer: Peer, req: &Request, port: u16) -> &'static str {
         }
         Peer::Here => "this Workroom belongs to another user of this machine",
         Peer::Away => {
-            "this Workroom has no page password, so it answers only its own user on its own machine"
+            "this Workroom has no page password, so it answers only its own user on its own machine: run \
+             `workroom password set` there, or start it again for a new setup link"
         }
     }
 }
@@ -459,7 +462,14 @@ pub(crate) struct Gate {
     settings_file: Option<PathBuf>,
     sessions: Mutex<HashMap<[u8; 32], Session>>,
     wrong: Mutex<VecDeque<i64>>,
+    /// While no password is set on an address other machines reach: the fingerprint of the one-time setup code that
+    /// was printed at the start. The browser that brings it chooses the password. Used up then, or gone at the stop.
+    setup: Mutex<Option<[u8; 32]>>,
 }
+
+/// What a browser elsewhere is told while the page waits for its first password.
+const NO_PASSWORD_YET: &str =
+    "no page password yet: open the one-time setup link printed where Workroom was started";
 
 fn session_key(token: &str) -> [u8; 32] {
     password::fingerprint(token)
@@ -482,7 +492,103 @@ impl Gate {
             settings_file,
             sessions: Mutex::new(HashMap::new()),
             wrong: Mutex::new(VecDeque::new()),
+            setup: Mutex::new(None),
         }
+    }
+
+    /// Make the one-time setup code, in place of any earlier one, and return it to be shown in the terminal alone.
+    pub(crate) fn open_setup(&self) -> Result<String, String> {
+        let code = hex(&password::random::<16>()?);
+        *self.setup.lock().unwrap_or_else(|e| e.into_inner()) = Some(password::fingerprint(&code));
+        Ok(code)
+    }
+
+    /// Is a setup code waiting to be used?
+    fn in_setup(&self) -> bool {
+        self.setup
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
+    /// Too many wrong passwords or codes lately? Then nothing is checked for a while.
+    fn too_many(&self, at: i64) -> bool {
+        let mut wrong = self.wrong.lock().unwrap_or_else(|e| e.into_inner());
+        while wrong.front().is_some_and(|t| *t <= at - 3600) {
+            wrong.pop_front();
+        }
+        let last_minute = wrong.iter().filter(|t| **t > at - 60).count();
+        last_minute >= TRIES_PER_MINUTE || wrong.len() >= TRIES_PER_HOUR
+    }
+
+    fn guessed_wrong(&self, at: i64) {
+        self.wrong
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(at);
+    }
+
+    /// A new session under this password hash: its token, for the cookie.
+    fn new_session(&self, hash: &str, at: i64) -> Result<String, (u16, String)> {
+        let token = hex(&password::random::<32>()
+            .map_err(|_| (500, "no random bytes for a session".to_string()))?);
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions.retain(|_, s| s.expires > at);
+        sessions.insert(
+            session_key(&token),
+            Session {
+                expires: at + SESSION_SECS,
+                under: password::fingerprint(hash),
+            },
+        );
+        Ok(token)
+    }
+
+    /// Choose the first password with the setup code. The right code, unused, and an acceptable password: `record`
+    /// writes it down, the password is kept, the code is used up and this browser is signed in. Returns the
+    /// session's token.
+    fn set_up(
+        &self,
+        code: &str,
+        given: &str,
+        at: i64,
+        record: impl FnOnce() -> Result<(), String>,
+    ) -> Result<String, (u16, String)> {
+        // Held to the end, so two browsers with the code cannot both choose.
+        let mut setup = self.setup.lock().unwrap_or_else(|e| e.into_inner());
+        if self.password().is_some() {
+            return Err((
+                409,
+                "a page password is already set: sign in with it".into(),
+            ));
+        }
+        let Some(expected) = *setup else {
+            return Err((403, "the setup link was used already, or there is none: start Workroom again for a new one".into()));
+        };
+        if self.too_many(at) {
+            return Err((
+                429,
+                "too many wrong tries: wait a minute and try again".into(),
+            ));
+        }
+        if password::fingerprint(code) != expected {
+            self.guessed_wrong(at);
+            return Err((
+                403,
+                "that is not this start's setup link: use the one printed in the terminal".into(),
+            ));
+        }
+        password::acceptable(given).map_err(|why| (400, why))?;
+        record().map_err(|e| {
+            (
+                500,
+                format!("the new password could not be written to the record: {e}"),
+            )
+        })?;
+        let hash =
+            password::choose(self.settings_file.as_deref(), given).map_err(|why| (500, why))?;
+        *setup = None;
+        self.new_session(&hash, at)
     }
 
     fn password(&self) -> Option<String> {
@@ -501,36 +607,18 @@ impl Gate {
     }
 
     /// Check a password. Right: a new session's token. Too many wrong ones lately: refused without a check.
-    fn sign_in(&self, given: &str, hash: &str, at: i64) -> Result<String, (u16, &'static str)> {
-        {
-            let mut wrong = self.wrong.lock().unwrap_or_else(|e| e.into_inner());
-            while wrong.front().is_some_and(|t| *t <= at - 3600) {
-                wrong.pop_front();
-            }
-            let last_minute = wrong.iter().filter(|t| **t > at - 60).count();
-            if last_minute >= TRIES_PER_MINUTE || wrong.len() >= TRIES_PER_HOUR {
-                return Err((429, "too many wrong passwords: wait a minute and try again"));
-            }
+    fn sign_in(&self, given: &str, hash: &str, at: i64) -> Result<String, (u16, String)> {
+        if self.too_many(at) {
+            return Err((
+                429,
+                "too many wrong passwords: wait a minute and try again".into(),
+            ));
         }
         if !password::verify(given, hash) {
-            self.wrong
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push_back(at);
-            return Err((401, "that is not the page password"));
+            self.guessed_wrong(at);
+            return Err((401, "that is not the page password".into()));
         }
-        let token =
-            hex(&password::random::<32>().map_err(|_| (500, "no random bytes for a session"))?);
-        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        sessions.retain(|_, s| s.expires > at);
-        sessions.insert(
-            session_key(&token),
-            Session {
-                expires: at + SESSION_SECS,
-                under: password::fingerprint(hash),
-            },
-        );
-        Ok(token)
+        self.new_session(hash, at)
     }
 
     fn sign_out(&self, req: &Request) {
@@ -603,7 +691,7 @@ fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, port: u16
     let peer = peer_of(&stream);
     // Another account on this machine is refused before it says anything, as it always was, unless a password lets
     // it sign in.
-    if peer == Peer::Here && gate.password().is_none() {
+    if peer == Peer::Here && gate.password().is_none() && !gate.in_setup() {
         return respond_json(
             &mut stream,
             403,
@@ -617,6 +705,10 @@ fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, port: u16
     };
     if !own(peer, &req, port) {
         let Some(hash) = gate.password() else {
+            if gate.in_setup() {
+                let from = stream_peer(&stream);
+                return setting_up(&engine, &gate, &req, &mut stream, &from);
+            }
             return respond_json(
                 &mut stream,
                 403,
@@ -699,6 +791,12 @@ fn signed_out(
                 respond(stream, 200, kind, text.as_bytes())
             }
         }
+        ("GET", "/api/signin") => respond_json(stream, 200, &json!({"password_set": true})),
+        ("POST", "/api/setup") => respond_json(
+            stream,
+            409,
+            &json!({"error": "a page password is already set: sign in with it"}),
+        ),
         ("POST", "/api/signin") => {
             if let Err((status, why)) = admit(req) {
                 return respond_json(stream, status, &json!({"error": why}));
@@ -732,6 +830,72 @@ fn signed_out(
             respond_json(stream, 401, &json!({"error": "sign in first"}))
         }
         _ => respond(stream, 401, "text/plain; charset=utf-8", b"sign in first\n"),
+    }
+}
+
+/// A request from elsewhere while the page waits for its first password: the page that chooses it, what that page
+/// needs, the choosing itself with the setup code, and nothing else.
+fn setting_up(
+    engine: &Arc<Engine>,
+    gate: &Gate,
+    req: &Request,
+    stream: &mut TcpStream,
+    from: &str,
+) {
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/" | "/index.html") => respond(
+            stream,
+            200,
+            "text/html; charset=utf-8",
+            SIGNIN_HTML.as_bytes(),
+        ),
+        ("GET", "/signin.js" | "/signin.css") => {
+            if let Some((kind, text)) = asset(&req.path) {
+                respond(stream, 200, kind, text.as_bytes())
+            }
+        }
+        ("GET", "/api/signin") => respond_json(stream, 200, &json!({"password_set": false})),
+        ("POST", "/api/setup") => {
+            if let Err((status, why)) = admit(req) {
+                return respond_json(stream, status, &json!({"error": why}));
+            }
+            let given: Value = serde_json::from_slice(&req.body).unwrap_or_default();
+            let chosen = gate.set_up(
+                given["code"].as_str().unwrap_or(""),
+                given["password"].as_str().unwrap_or(""),
+                now(),
+                || {
+                    engine
+                        .rec(
+                            "person",
+                            "page.password_chosen",
+                            "page",
+                            json!({"from": from, "with": "setup link"}),
+                        )
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                },
+            );
+            match chosen {
+                Ok(token) => respond_with(
+                    stream,
+                    200,
+                    "application/json; charset=utf-8",
+                    b"{\"signed_in\":true}",
+                    &session_cookie(req, &token),
+                ),
+                Err((status, why)) => respond_json(stream, status, &json!({"error": why})),
+            }
+        }
+        (_, path) if path.starts_with("/api/") => {
+            respond_json(stream, 401, &json!({"error": NO_PASSWORD_YET}))
+        }
+        _ => respond(
+            stream,
+            401,
+            "text/plain; charset=utf-8",
+            format!("{NO_PASSWORD_YET}\n").as_bytes(),
+        ),
     }
 }
 
@@ -814,9 +978,9 @@ fn start(args: &[String]) -> Result<(), String> {
     let home =
         std::fs::canonicalize(&home).map_err(|e| format!("cannot use {}: {e}", home.display()))?;
     let port = settings::port(args.port, &settings)?;
-    // Another address than this machine's own needs the page password, with no flag to go without one.
+    // Another address than this machine's own asks every other browser for the page password, with no flag to go
+    // without one. With none set yet, the start prints a one-time link to choose it.
     let host = settings::host(args.host.clone(), &settings)?;
-    settings::host_allowed(host, &settings)?;
     let exe =
         std::env::current_exe().map_err(|e| format!("cannot find this program's own path: {e}"))?;
     let fence_bin = exe.with_file_name("workroom-fence");
@@ -872,11 +1036,21 @@ fn start(args: &[String]) -> Result<(), String> {
         env!("CARGO_PKG_VERSION"),
         shown_at(here, port)
     );
+    let gate = Arc::new(Gate::new(settings.path.clone()));
     if !host.is_loopback() {
         println!(
             "  open to other machines on {}: a browser there signs in with the page password",
             shown_at(host, port)
         );
+        if gate.password().is_none() {
+            let code = gate.open_setup()?;
+            let at = outward(host).map_or("THIS-MACHINE".to_string(), |ip| shown_at(ip, port));
+            println!("  no page password yet: open this link once, in the browser you will use, to choose one");
+            println!(
+                "  (it works until it is used or Workroom stops; only this terminal shows it):"
+            );
+            println!("  http://{at}/#setup={code}");
+        }
     }
     println!("  home:  {}", home.display());
     println!("  agent: {program} (in a bubblewrap sandbox)");
@@ -884,7 +1058,6 @@ fn start(args: &[String]) -> Result<(), String> {
     if engine.require_consent().is_err() {
         println!("  before an agent starts: read \"Before you start\" on the page, or run `workroom setup`");
     }
-    let gate = Arc::new(Gate::new(settings.path.clone()));
     for conn in listener.incoming() {
         let Ok(stream) = conn else { continue };
         let (engine, gate) = (engine.clone(), gate.clone());
@@ -893,6 +1066,30 @@ fn start(args: &[String]) -> Result<(), String> {
             .spawn(move || handle(engine, gate, stream, port));
     }
     Ok(())
+}
+
+/// The address other machines most likely reach this one at, for the setup link: the address given, or for "every
+/// address" the one this machine's default route leaves from. Asking the kernel which address a UDP socket would
+/// use sends nothing. None when there is no such route.
+fn outward(host: IpAddr) -> Option<IpAddr> {
+    if !host.is_unspecified() {
+        return Some(host);
+    }
+    // documentation addresses (RFC 5737, RFC 3849): never answered, only routed
+    let (any, probe): (IpAddr, IpAddr) = match host {
+        IpAddr::V4(_) => (
+            Ipv4Addr::UNSPECIFIED.into(),
+            Ipv4Addr::new(192, 0, 2, 1).into(),
+        ),
+        IpAddr::V6(_) => (
+            Ipv6Addr::UNSPECIFIED.into(),
+            Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1).into(),
+        ),
+    };
+    let socket = UdpSocket::bind((any, 0)).ok()?;
+    socket.connect((probe, 9)).ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
 }
 
 /// An address and port as a browser writes them: an IPv6 address in brackets.
@@ -1117,6 +1314,94 @@ mod tests {
             gate.sign_in("the page password", &hash, t0 + 70).is_ok(),
             "a minute later it is"
         );
+    }
+
+    #[test]
+    fn the_setup_link_chooses_the_first_password_once() {
+        let dir = std::env::temp_dir().join(format!("workroom-setup-{}", std::process::id()));
+        let cfg = dir.join("config.toml");
+        let gate = Gate::new(Some(cfg.clone()));
+        let t0 = 1_000_000;
+        let ok = || Ok(());
+        assert!(!gate.in_setup());
+        assert_eq!(
+            gate.set_up("anything", "a long enough password", t0, ok)
+                .unwrap_err()
+                .0,
+            403,
+            "no setup link was printed"
+        );
+        let code = gate.open_setup().unwrap();
+        assert_eq!(code.len(), 32);
+        assert!(gate.in_setup());
+        assert_eq!(
+            gate.set_up(
+                "0123456789abcdef0123456789abcdef",
+                "a long enough password",
+                t0,
+                ok
+            )
+            .unwrap_err()
+            .0,
+            403,
+            "a made-up code"
+        );
+        assert_eq!(gate.set_up(&code, "short", t0, ok).unwrap_err().0, 400);
+        let refused = gate.set_up(&code, "a long enough password", t0, || {
+            Err("disk full".into())
+        });
+        assert_eq!(refused.unwrap_err().0, 500);
+        assert!(
+            gate.password().is_none(),
+            "a choice the record does not hold is not kept"
+        );
+        let token = gate
+            .set_up(&code, "a long enough password", t0, ok)
+            .unwrap();
+        let hash = gate.password().expect("the password is kept");
+        assert!(password::verify("a long enough password", &hash));
+        assert!(
+            gate.signed_in(&Request::with_cookie(&token), &hash, t0),
+            "and the browser that chose it is signed in"
+        );
+        assert!(!gate.in_setup(), "the code is used up");
+        assert_eq!(
+            gate.set_up(&code, "another long password", t0, ok)
+                .unwrap_err()
+                .0,
+            409
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn wrong_setup_codes_are_checked_only_so_often() {
+        let gate = Gate::new(None);
+        let code = gate.open_setup().unwrap();
+        let t0 = 1_000_000;
+        for i in 0..TRIES_PER_MINUTE {
+            assert_eq!(
+                gate.set_up("guess", "a long enough password", t0 + i as i64, || Ok(()))
+                    .unwrap_err()
+                    .0,
+                403
+            );
+        }
+        assert_eq!(
+            gate.set_up(&code, "a long enough password", t0 + 10, || Ok(()))
+                .unwrap_err()
+                .0,
+            429
+        );
+    }
+
+    #[test]
+    fn the_setup_link_names_an_address_others_can_reach() {
+        let given: IpAddr = "192.0.2.20".parse().unwrap();
+        assert_eq!(outward(given), Some(given));
+        if let Some(ip) = outward(IpAddr::V4(Ipv4Addr::UNSPECIFIED)) {
+            assert!(!ip.is_loopback() && !ip.is_unspecified(), "{ip}");
+        }
     }
 
     #[test]
