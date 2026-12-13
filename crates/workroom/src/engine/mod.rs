@@ -366,6 +366,9 @@ pub struct Live {
     stop_asked: AtomicBool,
     /// The program kept running after its result and Workroom ended it.
     lingered: AtomicBool,
+    /// The sign-in of an agent other than Claude Code, shown only until its conversation is open. None: Claude Code,
+    /// no sign-in, or one that is shown for the whole turn.
+    sign_in: Option<entry::SignInShown>,
 }
 
 #[derive(Clone)]
@@ -464,8 +467,15 @@ impl Engine {
             "record",
             "wall",
             "checks",
+            "sign-in",
         ] {
             make_private_dir(&home.join(sub))?;
+        }
+        // A second name of an agent's sign-in that the last run left behind (it ended mid-turn) goes first.
+        if let Ok(folders) = std::fs::read_dir(home.join("sign-in")) {
+            for folder in folders.flatten() {
+                let _ = std::fs::remove_file(folder.path().join(entry::SHOWN_LOGIN_NAME));
+            }
         }
         write_wall(&home)?;
         let conn = db::open(&home.join("workroom.db"))?;

@@ -264,7 +264,7 @@ impl Engine {
                 }
                 end.acp.session = ctx.resume.clone();
                 end.acp.preamble.clear();
-                self.acp_prompt(live, ctx, end);
+                self.acp_open(live, ctx, end);
             }
             Some(NEW) => {
                 if let Some(e) = error {
@@ -288,7 +288,7 @@ impl Engine {
                     )
                 });
                 end.acp.session = id;
-                self.acp_prompt(live, ctx, end);
+                self.acp_open(live, ctx, end);
             }
             Some(PROMPT) => {
                 self.flush_acp(ctx, end);
@@ -312,6 +312,25 @@ impl Engine {
             }
             _ => {}
         }
+    }
+
+    /// The conversation is open: the program has its sign-in by now. It is taken out of the sandbox before the
+    /// prompt, so no tool call, which can only follow the prompt, finds it. If it cannot be, the prompt is not sent.
+    fn acp_open(&self, live: &Arc<Live>, ctx: &TurnCtx, end: &mut TurnEnd) {
+        if let Err(why) = self.sign_in_out(live) {
+            end.error = Some(format!("{why}; the prompt was not sent"));
+            self.close_after_result(live);
+            return;
+        }
+        if live.sign_in.is_some() {
+            self.note(
+                ctx.task_id,
+                "workroom",
+                "agent.sign_in_out",
+                json!({"session": ctx.sid, "turn": ctx.turn_id}),
+            );
+        }
+        self.acp_prompt(live, ctx, end);
     }
 
     fn acp_prompt(&self, live: &Arc<Live>, ctx: &TurnCtx, end: &mut TurnEnd) {

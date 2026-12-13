@@ -1041,6 +1041,7 @@ const ACTION_WORDS = {
   "consent.withdraw": () => "took back Before you start", "workroom.recover": () => "picked up after a restart",
   "wall.unsure": () => "the wall may be weaker: the account's own settings outrank it", "task.start_failed": (d) => `the start failed: ${d.why ?? ""}`,
   "session.settings_removed": (d) => `removed a settings file the agent wrote: ${d.file ?? ""}`,
+  "agent.sign_in_out": () => "took the agent's sign-in out of the sandbox before the prompt", "agent.sign_in_left": () => "could not take the agent's sign-in out of the sandbox",
 };
 // An action this page has no words for yet is still read as words, not as a key.
 const actionWords = (e) => (ACTION_WORDS[e.action] ?? (() => e.action.replace(/[._]/g, " ")))(e.detail ?? {});
