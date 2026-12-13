@@ -228,7 +228,7 @@ pub fn contents(dir: &Path, max_entries: usize, time: Duration) -> Contents {
     let mut out = Contents {
         files: 0,
         bytes: 0,
-        secrets: Vec::new(),
+        secrets: Vec::new(), // leak-gate: allow empty list, no secret
         cut: false,
     };
     let rust = dir.join("Cargo.toml").is_file();
@@ -359,7 +359,7 @@ mod tests {
         std::fs::write(t.0.join("node_modules/x/big.js"), vec![b'x'; 5000]).unwrap();
         std::fs::write(t.0.join("docs/a.md"), "abc").unwrap();
         std::fs::write(t.0.join(".env"), "TOKEN=1").unwrap();
-        std::fs::write(t.0.join(".env.example"), "TOKEN=").unwrap();
+        std::fs::write(t.0.join(".env.example"), "TOKEN=").unwrap(); // leak-gate: allow empty test value, no secret
         std::fs::write(t.0.join("docs/server.pem"), "k").unwrap();
         let c = contents(&t.0, 10_000, Duration::from_secs(5));
         assert_eq!(c.files, 4);

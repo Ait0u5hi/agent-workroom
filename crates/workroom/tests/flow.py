@@ -392,7 +392,7 @@ def adding(h, base, home, repo):
           "a listing of a folder marks git repositories and projects", listing)
     status, d = h.call("POST", "/api/folders", {"path": "relative/folder"})
     check(status == 400, "a listing takes an absolute folder only", d)
-    for url in ["/etc", "file:///etc", "ext::sh -c id", "--upload-pack=id", "http://example.com/r.git", "git@host:-oProxyCommand=id"]:
+    for url in ["/etc", "file:///etc", "ext::sh -c id", "--upload-pack=id", "http://example.com/r.git", "git@host:-oProxyCommand=id"]:  # leak-gate: allow refused test address, no real host
         status, d = h.call("POST", "/api/projects/clone", {"url": url, "into": str(base)})
         check(status == 400 and "not a repository address" in d.get("error", ""), f"a clone of {url!r} is refused before git runs", d)
     status, d = h.call("POST", "/api/projects/clone", {"url": "https://example.com/team/repo.git", "into": str(base)})

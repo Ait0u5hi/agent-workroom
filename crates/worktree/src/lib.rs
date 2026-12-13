@@ -779,13 +779,13 @@ pub fn start_tracking(dir: &Path, message: &str) -> Result<Repo, String> {
     inspect(dir)
 }
 
-/// Is `url` a place [`clone`] takes: `https://`, `ssh://`, or the short `user@host:path` form of SSH. Nothing else (no
+/// Is `url` a place [`clone`] takes: `https://`, `ssh://`, or the short `user@host:path` form of SSH. Nothing else (no <!-- leak-gate: allow the user@host address form -->
 /// local paths, no `file://`, no `ext::`, no plain `http://` or `git://`), no spaces, and never something git would read
 /// as an option.
 pub fn clone_url_ok(url: &str) -> Result<(), String> {
     let bad = || {
         Err(format!(
-            "{} is not a repository address Workroom clones: give an https:// or ssh:// address, or user@host:path",
+            "{} is not a repository address Workroom clones: give an https:// or ssh:// address, or user@host:path", // leak-gate: allow the user@host address form
             shown_url(url)
         ))
     };
@@ -809,7 +809,7 @@ pub fn clone_url_ok(url: &str) -> Result<(), String> {
             Ok(())
         };
     }
-    // user@host:path, which git reads as SSH: a user, a host with no slash, then the path.
+    // user@host:path, which git reads as SSH: a user, a host with no slash, then the path. leak-gate: allow the user@host address form
     if !url.contains("://") {
         if let Some((user_host, path)) = url.split_once(':') {
             if let Some((user, host)) = user_host.split_once('@') {
