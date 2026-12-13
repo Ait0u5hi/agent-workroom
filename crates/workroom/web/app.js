@@ -40,6 +40,21 @@ function h(tag, attrs = {}, ...kids) {
   return el;
 }
 
+// A list to choose from: the browser's own <select>, drawn in the page's colours where the browser can
+// (appearance: base-select), with a line of help under each choice and a check by the chosen one. Elsewhere (Firefox
+// today) it is the browser's plain list of the short names. `options` are [value, label, help].
+const BASE_SELECT = typeof CSS !== "undefined" && CSS.supports?.("appearance", "base-select");
+function fillPicker(sel, options, current = sel.value) {
+  sel.classList.add("pick");
+  const kids = options.map(([value, label, help]) => h("option", { value, selected: String(value) === String(current) },
+    BASE_SELECT ? [h("span", { class: "opt-label" }, label), help ? h("span", { class: "opt-help" }, help) : null] : label));
+  if (BASE_SELECT) kids.unshift(h("button", { type: "button", class: "pick-button", tabindex: "-1" }, document.createElement("selectedcontent")));
+  sel.replaceChildren(...kids);
+  if (current !== undefined && options.some(([v]) => String(v) === String(current))) sel.value = String(current);
+  return sel;
+}
+const picker = (attrs, options, current) => fillPicker(h("select", attrs), options, current);
+
 async function api(method, path, body) {
   const res = await fetch(path, { method, headers: { "content-type": "application/json" }, body: method === "GET" ? undefined : JSON.stringify(body ?? {}) });
   const data = await res.json().catch(() => ({}));
@@ -47,13 +62,28 @@ async function api(method, path, body) {
   return data;
 }
 
+// What the program says back: one short line in a strip at the bottom of the window, which pushes the page up instead
+// of covering it. It goes after 4 seconds; a refusal or an error stays, whole, until it is closed or replaced, since it
+// says what to do next. An action ({ label, run }) adds one link, such as Open.
 let toastTimer;
-function toast(text, bad = false) {
+function toast(text, bad = false, action = null) {
   const t = $("#toast");
-  // A refusal or an error stays until it is clicked away: it may be long, and it says what to do next.
-  t.textContent = bad ? `${text}  (click to close)` : text; t.className = bad ? "bad" : ""; t.hidden = false;
-  clearTimeout(toastTimer); if (!bad) toastTimer = setTimeout(() => (t.hidden = true), 3500);
+  clearTimeout(toastTimer);
+  t.className = bad ? "bad" : "";
+  t.setAttribute("role", bad ? "alert" : "status");
+  $("#toast-text").textContent = text; $("#toast-text").title = bad ? "" : text;
+  $("#toast-act").hidden = !action;
+  if (action) { $("#toast-act").textContent = action.label; $("#toast-act").onclick = () => { t.hidden = true; action.run(); }; }
+  t.hidden = false;
+  if (!bad) toastTimer = setTimeout(() => (t.hidden = true), 4000);
 }
+// Dialogs and setup end where the strip begins, so it covers none of their buttons either.
+function toastRoom() {
+  const t = $("#toast");
+  document.documentElement.style.setProperty("--toast-room", t.hidden ? "0px" : `${Math.max(0, Math.round(window.innerHeight - t.getBoundingClientRect().top))}px`);
+}
+new MutationObserver(toastRoom).observe($("#toast"), { attributes: true, attributeFilter: ["hidden"], childList: true, subtree: true, characterData: true });
+window.addEventListener("resize", toastRoom);
 // Run an action; show what the program answered, refusals included, in its own words.
 async function act(fn, okText) {
   try { const r = await fn(); if (okText) toast(okText); return r; }
@@ -112,94 +142,216 @@ async function acceptConsent() {
 
 // ------------------------------------------------------------------ settings
 
-// The settings file, as the server reads it now. A change is checked and saved by the server, and used from the next start.
-const BY_WORDS = { flag: (r) => `given with --${r.key} when Workroom started`, environment: (r) => `from ${r.variable}`, file: () => "from the settings file", default: () => "not set: the default" };
+// The settings file, as the server reads it now, in sections a person reads: a plain label and one line of help first,
+// the file's own key small beneath, and the control that fits the setting (Allow / Ask / Deny for a rule, a list for
+// places and folders, a box for a name). A change saves at once and says "Saved" beside itself; what waits for a
+// restart is gathered in one bar with a Restart button. Errors are shown on the row that caused them.
+const SECTIONS = [["general", "General"], ["agent", "Agent"], ["network", "Network"], ["rules", "Rules"], ["advanced", "Advanced"]];
+// Each setting's section, label and help. A setting this page does not know yet goes by its key's first word.
+const SETTING_WORDS = {
+  host: ["general", "Page address", "Where the page listens. Any address other than this computer's own asks other browsers for the page password."],
+  port: ["general", "Port", "The port of the page."],
+  "agent.program": ["agent", "Agent program", "The program each agent runs."],
+  "agent.login_file": ["agent", "Sign-in file", "The agent program's sign-in, shown to it read-only. none: no sign-in."],
+  "agent.tools": ["agent", "Tool folders", "Folders of tools every agent may use, read-only."],
+  "agent.extra_ro": ["agent", "More read-only folders", "Other folders an agent sees, read-only, each as SOURCE=WHERE IT SEES IT."],
+  "agent.egress": ["network", "Places agents may reach", "Through a proxy run for each session. Everything else is refused."],
+  "rules.edits": ["rules", "Changing a file", "When an agent wants to change a file in its copy of the project."],
+  "rules.commands": ["rules", "Running a command", "Tests, installs and scripts, inside the sandbox."],
+  "rules.other_tools": ["rules", "Other tools", "Anything else an agent asks to use."],
+  "rules.finish_unreviewed": ["rules", "Finishing without an approving review", "Finishing a change that no review approved as it is."],
+  home: ["advanced", "Data folder", "Where tasks, their copies and the record are kept."],
+  "agent.kind": ["agent", "Kind of agent", "Which agent program runs, and how Workroom talks to it."],
+  "agent.args": ["agent", "Words that start its ACP mode", "For an agent that speaks ACP. Split at spaces."],
+};
+// The words to show for a setting's choices, with a line of help each, where the file's own word would say little.
+const CHOICE_LABELS = {
+  "agent.kind": { claude: ["Claude Code", "The claude program, in its stream mode"], antigravity: ["Antigravity", "The agy program, through ACP"], copilot: ["GitHub Copilot", "The copilot program, through ACP"], acp: ["Another ACP agent", "Any program that speaks the Agent Client Protocol"] },
+};
+const choiceLabel = (key, c) => CHOICE_LABELS[key]?.[c] ?? [c, ""];
+const sectionOf = (key) => SETTING_WORDS[key]?.[0] ?? (key.startsWith("rules.") ? "rules" : key.startsWith("agent.") ? "agent" : "general");
+const CHOICE_WORDS = { allow: "Allow", ask: "Ask", deny: "Deny" };
+// The lists a setting can be: how its items are joined in the file, and what an item looks like.
+const LISTS = { "agent.egress": [",", "host:port, e.g. registry.npmjs.org:443"], "agent.tools": [":", "a folder, e.g. /opt/tools/bin"], "agent.extra_ro": [",", "SOURCE=WHERE, e.g. /srv/data=/data"] };
+// The default, as the setting's own description gives it: "(default ask)", "(default: `claude` found on PATH)".
+function defaultOf(r) {
+  const m = /\(default:? ([^);]*)/.exec(r.what ?? "");
+  return m ? m[1].trim() : null;
+}
+const nothing = (key) => (key === "agent.egress" ? "Nothing: agents reach no network at all." : "None.");
+
+// One row: label, help and key on the left, the control on the right. `scope` says where the value lives:
+//   own       the value set here (the file's for every project, the project's for one), null when not set
+//   inherited the value in force when nothing is set here, and words for where it comes from
+//   save(v)   v null takes the value out
+function settingRow(r, scope) {
+  const [, label, help] = SETTING_WORDS[r.key] ?? [null, r.key, r.what];
+  const own = scope.own;
+  const shown = own ?? scope.inherited;
+  const busy = S.settingBusy === `${scope.id}:${r.key}`;
+  const saved = S.settingSaved?.[`${scope.id}:${r.key}`] && Date.now() - S.settingSaved[`${scope.id}:${r.key}`] < 4000;
+  const error = S.settingError?.[`${scope.id}:${r.key}`];
+  const fid = (part) => `${scope.id}:${r.key}:${part}`;
+  let control;
+  if (scope.readonly) {
+    control = h("div", { class: "setting-fixed mono small" }, shown ?? "");
+  } else if (r.choices && r.key.startsWith("rules.")) {
+    // A rule: its words side by side, the one in force pressed.
+    control = h("div", { class: "seg setting-seg", role: "group", "aria-label": label },
+      r.choices.map((c) => h("button", { type: "button", "data-value": c, "data-fid": fid(c), "aria-pressed": String(shown === c), class: shown === c ? "on" : "", disabled: busy,
+        onclick: () => { if (own !== c) scope.save(c); } }, CHOICE_WORDS[c] ?? c)));
+  } else if (r.choices) {
+    const def = scope.inherited;
+    control = picker({ "aria-label": label, "data-fid": fid("pick") },
+      [["", def ? `${scope.unsetWords.replace(/ \(.*\)$/, "")} (${choiceLabel(r.key, def)[0]})` : scope.unsetWords, def ? choiceLabel(r.key, def)[1] : ""], ...r.choices.map((c) => [c, ...choiceLabel(r.key, c)])], own ?? "");
+    control.addEventListener("change", () => scope.save(control.value || null));
+  } else if (LISTS[r.key]) {
+    const [sep, hint] = LISTS[r.key];
+    const items = (shown ?? "").split(sep).map((x) => x.trim()).filter(Boolean);
+    const input = h("input", { type: "text", class: "mono", placeholder: hint, "aria-label": `Add to ${label}`, "data-fid": fid("add"), autocomplete: "off", spellcheck: "false" });
+    const add = () => {
+      let x = input.value.trim();
+      if (!x) return;
+      if (r.key === "agent.egress" && !/:\d+$/.test(x)) x = `${x}:443`;
+      if (!items.includes(x)) scope.save([...items, x].join(sep));
+    };
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
+    control = h("div", { class: "setting-list" },
+      h("div", { class: "chips" }, items.length ? items.map((x, i) => h("span", { class: "chip host", "data-item": x }, x,
+        h("button", { class: "x", type: "button", title: `Take ${x} off`, "aria-label": `Take ${x} off`, "data-fid": fid(`x${i}`), onclick: () => scope.save(items.filter((_, j) => j !== i).join(sep)) }, "×"))) : h("span", { class: "dim small" }, nothing(r.key))),
+      h("div", { class: "row" }, input, h("button", { type: "button", "data-fid": fid("addbtn"), onclick: add }, "Add")));
+  } else {
+    // A name or a number: saved when the box is left or Enter is pressed. An empty box takes the value out.
+    const input = h("input", { type: "text", class: "mono", value: own ?? "", placeholder: scope.inherited ?? "", "aria-label": label, "data-fid": fid("text"), autocomplete: "off", spellcheck: "false" });
+    const commit = () => { const v = input.value.trim(); if (v !== (own ?? "")) scope.save(v || null); };
+    input.addEventListener("change", commit);
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") input.blur(); });
+    control = input;
+  }
+  return h("div", { class: "setting", "data-key": r.key },
+    h("div", { class: "setting-text" },
+      h("div", { class: "setting-label" }, label, saved ? h("span", { class: "saved" }, "✓ Saved") : null, r.restart ? h("span", { class: "pill info", title: "Saved, and used from the next start" }, "after restart") : null),
+      h("div", { class: "setting-help" }, help, scope.means ? ` ${scope.means}` : ""),
+      h("div", { class: "setting-key" }, h("span", { class: "mono" }, r.key), " · ", scope.from,
+        own !== null && !scope.readonly ? [" · ", h("button", { class: "link", type: "button", "data-fid": fid("reset"), onclick: () => scope.save(null) }, scope.resetWords)] : null),
+      scope.note ? h("div", { class: "setting-note" }, scope.note) : null,
+      error ? h("div", { class: "setting-error", role: "alert" }, error) : null),
+    h("div", { class: "setting-control" }, control));
+}
+// Re-render without losing the person's place: the focused control is found again by its id.
+function keepFocus(render) {
+  const fid = document.activeElement?.dataset?.fid;
+  render();
+  if (fid) document.querySelector(`[data-fid="${CSS.escape(fid)}"]`)?.focus();
+}
+async function saveSetting(id, key, call) {
+  S.settingBusy = `${id}:${key}`; S.settingError = { ...S.settingError, [`${id}:${key}`]: null };
+  try { await call(); S.settingSaved = { ...S.settingSaved, [`${id}:${key}`]: Date.now() }; setTimeout(() => (S.settingSaved?.[`${id}:${key}`] ? rerenderSettings() : null), 4100); }
+  catch (e) { S.settingError = { ...S.settingError, [`${id}:${key}`]: e.message }; }
+  finally { S.settingBusy = null; rerenderSettings(); }
+}
+function rerenderSettings() {
+  if (!$("#settings").hidden && S.settings) keepFocus(renderSettings);
+  if (!$("#project-settings").hidden && S.projectSettings) keepFocus(renderProjectSettings);
+}
+
+const BY_WORDS = { flag: (r) => `given with --${r.key} at the start`, environment: (r) => `from ${r.variable}`, file: () => "set in the settings file", default: () => "default" };
 async function loadSettings() {
   S.settings = await api("GET", "/api/settings");
   renderSettings();
 }
 function renderSettings() {
   const v = S.settings;
-  $("#settings-file").textContent = v.file ? `Saved in ${v.file}` : "There is no place for a settings file: set HOME or WORKROOM_CONFIG.";
-  $("#settings-restart").hidden = !v.restart;
-  $("#settings-body").replaceChildren(...v.settings.map((r) => {
-    const shown = r.value === null ? "" : r.value === "" ? "(empty)" : r.value;
-    // A setting with a few words to choose from is a list of them; "" is the default, as it is when it is not in the file.
-    const input = r.choices
-      ? h("select", { class: "setting-value" }, h("option", { value: "", selected: !r.file_value }, r.file_value === null ? "not in the file: the default" : "the default"),
-          r.choices.map((c) => h("option", { value: c, selected: r.file_value === c }, c)))
-      : h("input", { type: "text", class: "setting-value", value: r.file_value ?? "", placeholder: r.file_value === null ? "not in the file" : "(empty)", autocomplete: "off", spellcheck: "false" });
-    // Save is offered once the box says something else than the file: an empty box next to a setting that is not in
-    // the file is not taken as "empty" (no network, no sign-in), which would be a change nobody typed.
-    const changed = () => input.value !== (r.file_value ?? "");
-    const save = () => { if (changed()) changeSetting({ key: r.key, value: input.value }); };
-    const button = h("button", { class: "primary setting-save", type: "button", onclick: save, disabled: true }, "Save");
-    input.addEventListener(r.choices ? "change" : "input", () => (button.disabled = !changed()));
-    input.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
-    const hidden = ["environment", "flag"].includes(r.by) && r.file_value !== null;
-    return h("div", { class: "setting", "data-key": r.key },
-      h("div", {}, h("span", { class: "key" }, r.key), h("span", { class: "dim small" }, r.what)),
-      h("div", { class: "row" },
-        h("span", { class: "mono small" }, shown), h("span", { class: "pill" }, BY_WORDS[r.by]?.(r) ?? r.by),
-        r.widening ? h("span", { class: "pill warn", title: "Changing it shows \"Before you start\" again at the next start" }, "changes what an agent can reach") : null,
-        r.restart ? h("span", { class: "pill info" }, "used from the next start") : null),
-      hidden ? h("div", { class: "dim small" }, `The file says "${r.file_value}", but ${r.by === "flag" ? `--${r.key}` : r.variable} wins over it.`) : null,
-      r.page_can_change ? h("div", { class: "row" }, input,
-        button,
-        r.file_value !== null ? h("button", { class: "setting-unset", type: "button", onclick: () => changeSetting({ key: r.key, unset: true }) }, "Take out of the file") : null) : null);
+  S.settingsSection ??= "rules";
+  $("#settings-nav").replaceChildren(...SECTIONS.map(([k, words]) => {
+    const n = k === "advanced" ? v.settings.filter((r) => r.by === "environment").length : 0;
+    return h("button", { type: "button", "data-section": k, "aria-current": String(S.settingsSection === k), class: S.settingsSection === k ? "on" : "", onclick: () => { S.settingsSection = k; renderSettings(); } },
+      words, v.settings.some((r) => r.restart && sectionOf(r.key) === k) ? h("span", { class: "dot info", title: "a change here waits for a restart" }) : null,
+      n ? h("span", { class: "count", title: "settings decided by the environment" }, String(n)) : null);
   }));
+  const rows = (k) => v.settings.filter((r) => sectionOf(r.key) === k).map((r) => {
+    const def = defaultOf(r);
+    const wins = ["environment", "flag"].includes(r.by);
+    const rule = RULE_WORDS[r.key]?.[1];
+    const shown = r.file_value ?? (wins ? r.value : r.choices ? def : r.value ?? def);
+    return settingRow(r, {
+      id: "all", own: r.file_value, inherited: wins ? r.value : r.value ?? def, readonly: !r.page_can_change,
+      from: BY_WORDS[r.by]?.(r) ?? r.by, resetWords: "Reset to default", unsetWords: def ? `Default (${def})` : "Default",
+      means: rule && shown && rule[shown] ? `${CHOICE_WORDS[shown] ?? shown}: ${rule[shown]}.` : "",
+      note: !r.page_can_change ? `Changed in a terminal: workroom config set ${r.key} VALUE` : wins && r.file_value !== null ? `The file says "${r.file_value}", but ${r.by === "flag" ? `--${r.key}` : r.variable} wins over it.` : wins ? `${r.by === "flag" ? `--${r.key}` : r.variable} decides this, over the file.` : null,
+      save: (value) => saveSetting("all", r.key, async () => { S.settings = await api("POST", "/api/settings", value === null ? { key: r.key, unset: true } : { key: r.key, value }); }),
+    });
+  });
+  const advanced = v.settings.filter((r) => r.by === "environment");
+  $("#settings-body").replaceChildren(...SECTIONS.map(([k, words]) => h("section", { class: "settings-sec", "data-section": k, hidden: S.settingsSection !== k },
+    h("h3", {}, words), ...rows(k),
+    k === "advanced" ? h("div", { class: "setting-extra" },
+      h("div", { class: "setting-label" }, "Settings file"), h("div", { class: "mono small" }, v.file ?? "None: set HOME or WORKROOM_CONFIG."),
+      h("div", { class: "setting-label spaced" }, "Decided by the environment"),
+      advanced.length ? h("ul", { class: "plain small" }, advanced.map((r) => h("li", {}, h("span", { class: "mono" }, r.variable), ` sets ${r.key}, over the file`))) : h("div", { class: "dim small" }, "Nothing: the file and the defaults decide every setting."),
+      h("p", { class: "dim small" }, "Every change made here is written to the record. In a terminal: workroom config set KEY VALUE")) : null)));
+  restartBar("#settings-restart", v.settings.filter((r) => r.restart), v.settings.some((r) => r.restart && r.widening));
 }
-async function changeSetting(body) {
-  try { S.settings = await api("POST", "/api/settings", body); renderSettings(); toast(S.settings.said ?? "Saved."); }
-  catch (e) { toast(e.message, true); }
+// One bar for every change that waits for a restart, with the button that restarts.
+function restartBar(sel, waiting, widening) {
+  const bar = $(sel);
+  bar.hidden = !waiting.length && !S.restarting;
+  if (S.restarting) return;
+  const n = waiting.length;
+  $(".rb-text", bar).textContent = `${n} saved change${n === 1 ? "" : "s"} take${n === 1 ? "s" : ""} effect after a restart.${widening ? " \"Before you start\" asks again then." : ""}`;
+  $(".rb-go", bar).disabled = false;
 }
+// Start Workroom again from the page. The server refuses while an agent or a check is at work, and says why. The
+// page waits for the new start to answer, then loads again.
+async function restartWorkroom(bar) {
+  const go = $(".rb-go", bar), text = $(".rb-text", bar);
+  go.disabled = true; text.textContent = "Restarting…"; S.restarting = true;
+  let r;
+  try { r = await api("POST", "/api/restart", {}); }
+  catch (e) { S.restarting = false; go.disabled = false; text.textContent = e.message; text.classList.add("bad-text"); return; }
+  const next = new URL(location.href);
+  if (r.port && String(r.port) !== (next.port || (next.protocol === "https:" ? "443" : "80"))) { next.port = String(r.port); setTimeout(() => (location.href = next.href), 4000); return; }
+  await new Promise((ok) => setTimeout(ok, 1200));
+  for (let i = 0; i < 120; i++) {
+    const up = await fetch("/api/state").then((x) => x.ok || x.status === 401).catch(() => false);
+    if (up) return location.reload();
+    await new Promise((ok) => setTimeout(ok, 500));
+  }
+  S.restarting = false; text.textContent = "Workroom did not come back. Look where it runs (its terminal or its service).";
+}
+for (const bar of $$(".restart-bar")) $(".rb-go", bar).addEventListener("click", () => restartWorkroom(bar));
 async function openSettings() {
-  try { await loadSettings(); $("#settings").hidden = false; $("#settings-body input")?.focus(); }
+  try { await loadSettings(); $("#settings").hidden = false; $("#settings-close").focus(); }
   catch (e) { toast(e.message, true); }
 }
 
-// A project's own settings: each one a project can have, with its own value or the one every project has.
+// A project's own settings: each one a project can have, with its own value, or the one every project has and a way
+// back to it.
 async function openProjectSettings(id) {
-  try { S.projectSettings = await api("GET", `/api/projects/${id}/settings`); renderProjectSettings(); $("#project-settings").hidden = false; }
+  try { S.projectSettings = await api("GET", `/api/projects/${id}/settings`); renderProjectSettings(); $("#project-settings").hidden = false; $("#ps-close").focus(); }
   catch (e) { toast(e.message, true); }
 }
 function renderProjectSettings() {
   const v = S.projectSettings;
   const name = S.state?.projects.find((p) => p.id === v.project)?.name ?? v.path;
   $("#ps-title").textContent = `Settings of ${name}`;
-  $("#ps-file").textContent = v.file ? `${v.path}, saved in ${v.file}` : v.path;
-  $("#ps-restart").hidden = !v.restart;
-  const words = (x) => (x === null || x === undefined ? "the default" : x === "" ? "(empty)" : x);
-  $("#ps-body").replaceChildren(...v.settings.map((r) => {
-    const own = r.value !== null;
-    const input = r.choices
-      ? h("select", { class: "setting-value" }, h("option", { value: "", selected: !own }, `as every project: ${words(r.every_project)}`),
-          r.choices.map((c) => h("option", { value: c, selected: r.value === c }, c)))
-      : h("input", { type: "text", class: "setting-value", value: r.value ?? "", placeholder: `as every project: ${words(r.every_project)}`, autocomplete: "off", spellcheck: "false" });
-    // As in Settings: an empty box beside a setting the project does not have is not taken as "empty".
-    const changed = () => (r.choices ? input.value !== (r.value ?? "") : own ? input.value !== r.value : input.value !== "");
-    const save = () => {
-      if (!changed()) return;
-      changeProjectSetting(r.choices && input.value === "" ? { key: r.key, unset: true } : { key: r.key, value: input.value });
-    };
-    const button = h("button", { class: "primary setting-save", type: "button", onclick: save, disabled: true }, "Save");
-    input.addEventListener(r.choices ? "change" : "input", () => (button.disabled = !changed()));
-    input.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
-    return h("div", { class: "setting", "data-key": r.key },
-      h("div", {}, h("span", { class: "key" }, r.key), h("span", { class: "dim small" }, r.what)),
-      h("div", { class: "row" },
-        h("span", { class: "mono small" }, own ? words(r.value) : words(r.every_project)),
-        h("span", { class: "pill" }, own ? "this project's own" : "as every project"),
-        r.restart ? h("span", { class: "pill info" }, "used from the next start") : null),
-      h("div", { class: "row" }, input, button,
-        own ? h("button", { class: "setting-unset", type: "button", onclick: () => changeProjectSetting({ key: r.key, unset: true }) }, "Use every project's") : null));
-  }));
-}
-async function changeProjectSetting(body) {
-  try {
-    S.projectSettings = await api("POST", `/api/projects/${S.projectSettings.project}/settings`, body);
-    renderProjectSettings(); toast(S.projectSettings.said ?? "Saved.");
-  } catch (e) { toast(e.message, true); }
+  $("#ps-file").textContent = v.file ? `${v.path} · saved in ${v.file}. In a terminal: workroom config project DIR set KEY VALUE` : v.path;
+  const groups = SECTIONS.filter(([k]) => v.settings.some((r) => sectionOf(r.key) === k));
+  $("#ps-body").replaceChildren(...groups.map(([k, words]) => h("section", { class: "settings-sec", "data-section": k }, h("h3", {}, words),
+    v.settings.filter((r) => sectionOf(r.key) === k).map((r) => {
+      const every = r.every_project ?? defaultOf(r);
+      const rule = RULE_WORDS[r.key]?.[1];
+      const shown = r.value ?? every;
+      const words = (x) => (x === null || x === undefined ? "the default" : x === "" ? "none" : CHOICE_WORDS[x] ?? x);
+      return settingRow(r, {
+        id: `p${v.project}`, own: r.value, inherited: every,
+        from: r.value === null ? `inherits every project's: ${words(every)}` : "this project's own",
+        resetWords: "Use every project's", unsetWords: `As every project (${words(every)})`,
+        means: rule && shown && rule[shown] ? `${CHOICE_WORDS[shown] ?? shown}: ${rule[shown]}.` : "",
+        save: (value) => saveSetting(`p${v.project}`, r.key, async () => { S.projectSettings = await api("POST", `/api/projects/${v.project}/settings`, value === null ? { key: r.key, unset: true } : { key: r.key, value }); }),
+      });
+    }))));
+  restartBar("#ps-restart", v.settings.filter((r) => r.restart), v.settings.some((r) => r.restart));
 }
 
 // ------------------------------------------------------------------ the side column
@@ -211,7 +363,7 @@ async function loadState() {
   $("#agent-line").replaceChildren(icon("shield"), `${st.agent.sandbox} · net: ${net.length ? net.map((x) => x.replace(/:443$/, "")).join(", ") : "none"}`);
   const sel = $("#task-project");
   const chosen = sel.value;
-  sel.replaceChildren(...st.projects.map((p) => h("option", { value: p.id, selected: String(p.id) === chosen }, p.name)));
+  fillPicker(sel, projectOptions(st.projects), chosen || st.projects[0]?.id);
   $("#task-new").disabled = st.projects.length === 0;
   editsChoice(editsRuleOf(sel.value));
   renderSide();
@@ -237,8 +389,13 @@ function taskLink(t) {
   return h("button", { class: `tnav ${t.id === S.open ? "open" : ""}`, type: "button", "data-task": t.id, onclick: () => go(`task-${t.id}`) },
     h("span", { class: `dot ${STAGE_DOT[stageOf(t)]}` }), h("span", { class: "t" }, t.title), h("span", { class: "k" }, `T${t.id}`));
 }
-const editsOptions = (rule) => (rule === "allow" ? [["accept-edits", "allowed by your rules"]] : rule === "deny" ? [["ask", "refused by your rules"]] : [["ask", "ask me each time"], ["accept-edits", "allow in the sandbox"]])
-  .map(([value, text]) => h("option", { value }, text));
+// The choices on file edits for a new task, as the person's rules leave them.
+const editsOptions = (rule) => (rule === "allow" ? [["accept-edits", "Allowed by your rules", "Your rules let agents change files without asking"]]
+  : rule === "deny" ? [["ask", "Refused by your rules", "Your rules refuse every change to a file"]]
+  : [["ask", "Ask me each time", "Every edit waits for you in Needs you"], ["accept-edits", "Allow in the sandbox", "Edits its copy freely; you still review before anything is finished"]]);
+// The model a task's agent uses. The empty value leaves it to the agent program.
+const MODEL_OPTIONS = [["", "Agent's default", "Whatever the agent program is set to use"], ["haiku", "Haiku", "Fastest and cheapest"], ["sonnet", "Sonnet", "Balanced, for everyday work"], ["opus", "Opus", "Most capable, slowest"]];
+const projectOptions = (projects) => projects.map((p) => [p.id, p.name, p.path]);
 // ------------------------------------------------------------------ what waits on the person
 
 // The tab's title counts the requests and questions that wait on the person, so a page in another tab still says so.
@@ -322,7 +479,7 @@ function editsChoice(rule) {
   const sel = $("#task-mode");
   if (sel.dataset.rule === rule) return;
   sel.dataset.rule = rule;
-  sel.replaceChildren(...editsOptions(rule));
+  fillPicker(sel, editsOptions(rule), editsOptions(rule)[0][0]);
   sel.disabled = rule !== "ask";
 }
 
@@ -366,7 +523,7 @@ async function addProject() {
 async function createTask() {
   const prompt = $("#task-prompt").value;
   const body = { project_id: Number($("#task-project").value), title: $("#task-title").value.trim() || prompt.trim().split("\n")[0].slice(0, 80), prompt: $("#task-prompt").value, model: $("#task-model").value, mode: $("#task-mode").value };
-  const t = await act(() => api("POST", "/api/tasks", body), "Task created.");
+  const t = await act(() => api("POST", "/api/tasks", body), null);
   if (!t) return;
   $("#task-title").value = ""; $("#task-prompt").value = ""; $("#task-dialog").hidden = true;
   await loadState().catch(() => {});
@@ -452,12 +609,15 @@ const SU = {
     const rows = v.settings.filter((r) => r.key.startsWith("rules.") && r.choices);
     $("#su-rules").replaceChildren(...rows.map((r) => {
       const [title, means] = RULE_WORDS[r.key] ?? [r.key, {}];
-      const select = h("select", { "aria-label": title }, h("option", { value: "", selected: !r.file_value }, `the default (${r.value})`),
-        r.choices.map((c) => h("option", { value: c, selected: r.file_value === c }, c)));
-      const said = h("span", { class: "dim small" }, means[select.value || r.value] ?? "");
+      const def = defaultOf(r) ?? r.value;
+      const select = picker({ "aria-label": title }, r.choices.map((c) => [c, `${CHOICE_WORDS[c] ?? c}${c === def ? " (default)" : ""}`, `${title} ${means[c] ?? ""}`]), r.file_value ?? def);
+      const said = h("span", { class: "dim small" }, means[select.value] ?? "");
       select.addEventListener("change", async () => {
-        said.textContent = means[select.value || r.value] ?? "";
-        try { S.settings = await api("POST", "/api/settings", select.value ? { key: r.key, value: select.value } : { key: r.key, unset: true }); toast(S.settings.said ?? "Saved."); suFile("rules"); SU.rules(); }
+        said.textContent = means[select.value] ?? "";
+        // The default chosen again takes the rule out of the file, as it was.
+        const body = select.value === def && r.file_value === null ? null : select.value === def ? { key: r.key, unset: true } : { key: r.key, value: select.value };
+        if (!body) return;
+        try { S.settings = await api("POST", "/api/settings", body); suFile("rules"); SU.rules(); }
         catch (e) { toast(e.message, true); }
       });
       const by = ["environment", "flag"].includes(r.by) && r.file_value !== null ? h("div", { class: "small warn-text" }, `${r.variable ?? "a flag"} wins over the file here.`) : null;
@@ -471,7 +631,7 @@ const SU = {
     if (!r) return $("#su-network").replaceChildren(h("div", { class: "dim" }, "This setting is not on this version."));
     const list = (r.file_value ?? r.value ?? "").split(",").map((x) => x.trim()).filter(Boolean);
     const save = async (next) => {
-      try { S.settings = await api("POST", "/api/settings", { key: "agent.egress", value: next.join(",") }); toast(S.settings.said ?? "Saved."); SU.network(); suFile("network"); }
+      try { S.settings = await api("POST", "/api/settings", { key: "agent.egress", value: next.join(",") }); SU.network(); suFile("network"); }
       catch (e) { toast(e.message, true); }
     };
     const input = h("input", { type: "text", id: "su-egress", class: "grow", placeholder: "host:port, for example registry.npmjs.org:443", autocomplete: "off", spellcheck: "false" });
@@ -492,8 +652,8 @@ const SU = {
   },
   async task() {
     const st = S.state;
-    $("#su-task-project").replaceChildren(...(st?.projects ?? []).map((p) => h("option", { value: p.id }, p.name)));
-    $("#su-mode").replaceChildren(...editsOptions(st?.agent?.rules?.edits ?? "ask"));
+    fillPicker($("#su-task-project"), projectOptions(st?.projects ?? []), st?.projects?.[0]?.id);
+    fillPicker($("#su-mode"), editsOptions(st?.agent?.rules?.edits ?? "ask"), editsOptions(st?.agent?.rules?.edits ?? "ask")[0][0]);
     $("#su-mode").disabled = (st?.agent?.rules?.edits ?? "ask") !== "ask";
     $("#su-ideas").replaceChildren(...IDEAS.map(([title, what, prompt]) => h("button", { class: "box su-idea", type: "button", onclick: () => { $("#su-prompt").value = prompt; suTaskLabel(); } }, h("b", {}, title), h("span", { class: "dim small" }, what))));
     suTaskLabel();
@@ -1261,7 +1421,7 @@ $("#act-discard").addEventListener("click", async () => {
   if (r) { S.view = null; go("cockpit"); }
 });
 $("#record-all").addEventListener("change", () => { if (S.tab === "record") renderTab(); });
-$("#toast").addEventListener("click", () => ($("#toast").hidden = true));
+$("#toast-close").addEventListener("click", () => ($("#toast").hidden = true));
 $("#fin-merge").addEventListener("click", () => $("#act-merge").click());
 $("#fin-anyway").addEventListener("click", () => $("#act-anyway").click());
 $("#fin-update").addEventListener("click", () => $("#act-update").click());
@@ -1292,6 +1452,8 @@ $("#density").addEventListener("click", (e) => {
 });
 try { const d = localStorage.getItem("workroom.density"); if (d) $(`#density [data-density="${d}"]`)?.click(); } catch { /* private mode */ }
 $("#tabs").addEventListener("click", (e) => { const tab = e.target?.dataset?.tab; if (tab) showTab(tab); });
+fillPicker($("#task-model"), MODEL_OPTIONS, "");
+fillPicker($("#su-model"), MODEL_OPTIONS, "");
 $("#consent-accept").addEventListener("click", acceptConsent);
 $("#settings-open").addEventListener("click", openSettings);
 $("#settings-close").addEventListener("click", () => ($("#settings").hidden = true));

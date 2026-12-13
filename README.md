@@ -148,7 +148,9 @@ refused as a whole, so a typo never leaves a setting at its default without a wo
 
 The **settings** button on the page shows the same list and changes the same file, with the same checks; each change
 made there is written to the record. The data folder is changed in a terminal only. A saved setting is used from the
-next start of Workroom, and one that widens what an agent can reach puts "Before you start" back at that start.
+next start of Workroom, and one that widens what an agent can reach puts "Before you start" back at that start. The
+Settings panel gathers what waits for a start in one bar with a **Restart Workroom** button, which starts the program
+again in place once no agent is at work.
 
 ## Use it
 
