@@ -11,6 +11,15 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   that look like secrets, and the button reads "Start tracking and add". `POST /api/projects/scan`, `POST /api/folders`,
   `POST /api/projects/clone`, `POST /api/projects/new-folder`, and `start_tracking` on `POST /api/projects`;
   `project.clone`, `project.new_folder` and `project.track` in the record.
+- "Before you start" reads as a summary instead of a wall of text: what agents can and can't do side by side, your
+  rules with their answers, and a short "Good to know"; the paths, the network list with ports and each project's own
+  settings are folded under "Show details". The line about the page password is true again now that the page has one.
+  The text is version 3, so it is asked once more. `GET /api/consent` gives `text` (`intro`, `can`, `cannot`, `rules`,
+  `rules_note`, `projects`, `good_to_know`, `details`) in place of `intro` and `sections`.
+- A turn that fails no longer looks like one that finished: the task says "turn failed" in red with the reason, the
+  Cockpit card offers "Retry the turn" (sends the turn's prompt again), and Finish and Ask for review are not offered
+  while the task's branch holds no change. `/api/state` and `/api/tasks/ID` give each task's `last_turn` (`state`,
+  `outcome`, `ended_ts` of the author's last turn).
 - Choose the page password in the browser: `workroom start --host ADDRESS` with no password set no longer refuses to
   start. It prints a one-time setup link (`http://ADDRESS:PORT/#setup=CODE`); the browser that opens it chooses the
   password and is signed in, and the link is used up. Until then a browser elsewhere gets only that page.

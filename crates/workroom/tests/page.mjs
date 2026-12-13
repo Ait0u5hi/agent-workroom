@@ -38,6 +38,8 @@ try {
   await b.click("#setup-skip");
   await b.wait("#consent:not([hidden])", 10000);
   ok(/no network at all/.test(await b.text("#consent-body")) && /not a virtual machine/.test(await b.text("#consent-body")), "\"Before you start\" is shown first and says what is true here", await b.text("#consent-body"));
+  ok(await b.evaluate("(() => { const d = document.querySelector('#consent-body details'); return !!d && !d.open && /fake_claude/.test(d.textContent) && !/fake_claude/.test(document.querySelector('#consent-body').innerText); })()"),
+    "it opens as a summary: the paths are under Show details, folded", await b.text("#consent-body"));
   await shot("before-you-start.png");
   await b.click("#consent-later");
   ok(await b.evaluate("!document.querySelector('#consent-banner').hidden"), "put off, the page says that no agent starts until it is read");
@@ -189,6 +191,19 @@ try {
   await b.click("#su-next"); await b.click(".su-idea"); await b.until("document.querySelector('#su-next').textContent === 'Start the task'", "an idea to fill the prompt");
   await b.click("#su-next"); await b.until("document.querySelector('#t-key').textContent === 'T3' && /^Explain/.test(document.querySelector('#t-title').textContent)", "the first task to open");
   ok(await b.evaluate("document.querySelector('#setup').hidden"), "the last step makes the task and opens it");
+
+  // A turn that fails is not shown as one that finished: no "ready for you", nothing to finish or review, a way to retry.
+  const failing = await b.evaluate(`fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: 1, title: "Fails", prompt: "fail" }) }).then((r) => r.json()).then((t) => t.id)`);
+  await b.evaluate(`fetch("/api/tasks/${failing}/start", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then((r) => r.status)`);
+  await b.evaluate(`location.hash = 'task-${failing}'`);
+  await b.until("document.querySelector('#t-state').textContent === 'turn failed'", "the failed turn", 40000);
+  await b.until("!document.querySelector('#act-retry').hidden && document.querySelector('#act-anyway').hidden && document.querySelector('#act-merge').hidden && document.querySelector('#act-review').hidden", "the buttons of a failed turn");
+  ok(/ended with code 3/.test(await b.text("#t-note")) && !/ready for you/.test(await b.text("#details")), "a failed turn says so, and offers Retry instead of Finish or Ask for review", await b.text("#details"));
+  await b.evaluate("location.hash = 'cockpit'"); await b.wait(`.need[data-task='${failing}'] .need-retry`, 10000);
+  ok(/turn failed/.test(await b.text(`.need[data-task='${failing}']`)) && !/Ask for review/.test(await b.text(`.need[data-task='${failing}']`)), "the Cockpit card of a failed turn says so and offers Retry", await b.text(`.need[data-task='${failing}']`));
+  await b.click(`.need[data-task='${failing}'] .need-retry`);
+  await b.until(`fetch("/api/tasks/${failing}").then((r) => r.json()).then((v) => v.turns.length === 2 && v.turns[1].prompt === "fail" && v.turns[1].state !== "running")`, "the retried turn", 40000);
+  ok(true, "Retry sends the failed turn's prompt again");
 
   // Finding a project's folder without typing it: the repositories found on this machine, clicking through folders,
   // a clone, a new folder. A folder git does not track becomes a project by starting to track it, after the check

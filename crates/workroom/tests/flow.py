@@ -27,7 +27,7 @@ def check(ok, what, detail=""):
 
 
 # The version of "Before you start" this program shows, as a script that accepts it must name it.
-CONSENT = "2"
+CONSENT = "3"
 
 
 class Workroom:
@@ -604,11 +604,18 @@ def harder(base, others):
               and any(e["kind"] == "note" and "starts the turn again" in e["data"]["text"] for e in v["events"])
               and [x["started_again"] for x in record_of(h, t, "turn.end")] == [True, False],
               "a turn that lost its sign-in is started again by Workroom and then finishes", str(v["turns"]))
+        ok_turn = v["task"]["last_turn"]
+        t_done = t
         t = new("Sign-in gone", "authfail always")
         h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, lambda v: idle(v) and len(v["turns"]) >= 2)
         time.sleep(1.0); v = h.task(t)
         check([x["state"] for x in v["turns"]] == ["failed", "failed"] and any(e["kind"] == "note" and "Run `claude` yourself" in e["data"]["text"] for e in v["events"]),
               "when the sign-in stays lost Workroom tries once more and then says what to do, and does not go on trying", str(v["turns"]))
+        listed = {x["id"]: x.get("last_turn") for x in h.ok("GET", "/api/state")["tasks"]}
+        check(ok_turn["state"] == "done" and v["task"]["last_turn"]["state"] == "failed" and "authenticate" in v["task"]["last_turn"]["outcome"]
+              and listed[t_done]["state"] == "done" and listed[t]["state"] == "failed" and v["task"]["state"] == "idle",
+              "a task and the task list say how the author's last turn ended, so a failed turn is not shown as one that finished",
+              f"{ok_turn} {v['task'].get('last_turn')} {listed.get(t)}")
 
     def part10():
         """work that cannot be brought out of the sandbox is not lost, and the turn does not say 'finished'"""
@@ -841,7 +848,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(status == 409 and "Before you start" in said.get("error", ""), "no agent starts before \"Before you start\" is accepted", str(said))
         check(not (home0 / "worktrees" / f"t{t}").exists(), "and nothing was made for it in the project")
         c = h0.ok("GET", "/api/consent")
-        check(c["accepted"] is False and c["version"] == int(CONSENT) and any("api.anthropic.com" in x["text"] or "no network" in x["text"] for x in c["sections"]),
+        check(c["accepted"] is False and c["version"] == int(CONSENT) and ("api.anthropic.com" in json.dumps(c["text"]) or "no network" in json.dumps(c["text"])),
               "the page is given the text, built from the settings this program runs with", str(c)[:300])
         status, said = h0.call("POST", "/api/consent", {"hash": "0" * 64})
         check(status == 409 and h0.ok("GET", "/api/consent")["accepted"] is False, "a text other than the one shown now is not accepted", str(said))
@@ -1161,9 +1168,9 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         rules = {"WORKROOM_RULES_EDITS": "allow", "WORKROOM_RULES_COMMANDS": "deny", "WORKROOM_RULES_FINISH_UNREVIEWED": "deny"}
         w = Workroom(home22, rules, accept=False).start(); others.append(w)
         c = w.ok("GET", "/api/consent")
-        text = " ".join(x["text"] for x in c["sections"])
-        check("goes ahead without asking you for: changing files" in text and "refused, without asking you, for: running commands" in text
-              and "a review approved the change" in text, "\"Before you start\" says the person's rules", text[-600:])
+        rows = {r["label"]: r["value"] for r in c["text"]["rules"]}
+        check(rows.get("Change files") == "Goes ahead" and rows.get("Run commands") == "Refused"
+              and "after a review approved it" in rows.get("Finish a task", ""), "\"Before you start\" says the person's rules", str(rows))
         w.ok("POST", "/api/consent", {"hash": c["hash"]})
         check(w.ok("GET", "/api/state")["agent"]["rules"] == {"edits": "allow", "commands": "deny", "other_tools": "ask", "finish_unreviewed": "deny"},
               "the page is told the rules")
@@ -1218,8 +1225,9 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               "`config project DIR list` says what the project sets and what it has as every project", r.stdout)
         w = Workroom(home25, {"WORKROOM_CONFIG": str(cfg)}, accept=False).start(); others.append(w)
         c = w.ok("GET", "/api/consent")
-        text = " ".join(x["text"] for x in c["sections"])
-        check(f"{game}: connects only to 127.0.0.1:9; tool folders, read-only: {tools}; running commands: allow" in text,
+        text = json.dumps(c["text"])
+        check(f'"{game}", "connects only to 127.0.0.1:9", "tool folders, read-only: {tools}", "running commands: allow"' in text
+              and game.name in c["text"]["projects"],
               "\"Before you start\" names the project and what it has of its own", text[-500:])
         w.ok("POST", "/api/consent", {"hash": c["hash"]})
         pg = w.ok("POST", "/api/projects", {"path": str(game)})["id"]

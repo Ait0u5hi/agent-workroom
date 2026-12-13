@@ -15,6 +15,9 @@ const ICONS = {
   link: ["M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1", "M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"],
   shield: ["M12 3l7 3v6c0 4-3 7-7 9c-4-2-7-5-7-9V6z"],
   gear: ["M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "M12 2v3", "M12 19v3", "M2 12h3", "M19 12h3", "M5 5l2 2", "M17 17l2 2", "M5 19l2-2", "M17 7l2-2"],
+  yes: ["M5 12.5l4.5 4.5L19 7"],
+  no: ["M7 7l10 10", "M17 7L7 17"],
+  info: ["M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18", "M12 11v6", "M12 7.5v.5"],
   branch: ["M6 3v12", "M6 15a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "M18 4a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "M18 10c0 5-6 4-12 6"],
 };
 function icon(name) {
@@ -64,18 +67,22 @@ async function act(fn, okText) {
 // Finishing a task ends its work; in a git project it merges the task's branch into the base branch.
 const STATE_WORDS = { new: ["not started", ""], working: ["agent working", "info"], reviewing: ["under review", "info"], idle: ["ready for you", "warn"], reviewed: ["reviewed", "ok"], merged: ["finished", "ok"], discarded: ["discarded", ""] };
 // Where a task stands for the person: what the Cockpit and the left column sort by. A task whose agent asks something
-// waits on the person, whatever its state says.
+// waits on the person, whatever its state says. A turn that failed leaves the task waiting too, but with nothing new in
+// it to review or finish: it is told apart from a turn that ended well.
+const turnFailed = (t) => ["idle", "reviewed"].includes(t.state) && t.last_turn?.state === "failed";
 function stageOf(t) {
   if (t.pending > 0) return "asks";
   if (t.state === "new") return "new";
   if (["working", "reviewing"].includes(t.state)) return "running";
+  if (turnFailed(t)) return "failed";
   if (t.state === "idle" || t.state === "reviewed") return t.review && t.review_current ? "reviewed" : "yours";
   if (t.state === "merged") return "finished";
   return "other";
 }
-const STAGE_DOT = { asks: "warn", yours: "warn", running: "info", reviewed: "ok", finished: "", new: "", other: "" };
+const STAGE_DOT = { asks: "warn", failed: "bad", yours: "warn", running: "info", reviewed: "ok", finished: "", new: "", other: "" };
 function statePill(task) {
   if (task.pending > 0) return h("span", { class: "pill bad" }, "needs your answer");
+  if (turnFailed(task)) return h("span", { class: "pill bad", title: task.last_turn.outcome ?? "" }, "turn failed");
   const [word, cls] = STATE_WORDS[task.state] ?? [task.state, ""];
   return h("span", { class: `pill ${cls}` }, word);
 }
@@ -94,13 +101,30 @@ async function loadConsent(show = true) {
   if (!S.consent.accepted) { if (show && $("#setup").hidden) showConsent(); }
   else $("#consent").hidden = true;
 }
+// The text as a person reads it: what agents can and can't do side by side, their rules, what is good to know, and
+// the paths and per-project settings it rests on folded under "Show details".
+function consentNodes(t) {
+  const list = (items, mark, cls) => h("ul", { class: `cs-list ${cls}` }, items.map((x) => h("li", {}, h("span", { class: "cs-mark" }, icon(mark)), h("span", {}, x))));
+  return [
+    h("div", { class: "cs-card cs-two" },
+      h("div", {}, h("div", { class: "cs-head ok" }, "Agents can"), list(t.can, "yes", "ok")),
+      h("div", {}, h("div", { class: "cs-head no" }, "Agents can't"), list(t.cannot, "no", "no"))),
+    h("div", { class: "cs-card" }, h("div", { class: "cs-head" }, "Your rules"),
+      h("div", { class: "cs-rules" }, t.rules.map((r) => h("div", { class: "cs-rule" }, h("span", {}, r.label), h("span", { class: `pill ${{ ok: "ok", no: "bad", ask: "info" }[r.tone] ?? ""}` }, r.value)))),
+      t.rules_note.map((n) => h("p", { class: "dim small cs-note" }, n))),
+    t.projects ? h("div", { class: "cs-card" }, h("div", { class: "cs-head" }, "Projects with their own settings"), h("p", { class: "cs-note" }, t.projects)) : null,
+    h("div", { class: "cs-card" }, h("div", { class: "cs-head" }, "Good to know"), list(t.good_to_know, "info", "info")),
+    h("details", { class: "cs-details" }, h("summary", {}, "Show details"),
+      h("dl", {}, t.details.map((d) => [h("dt", {}, d.label), h("dd", {}, d.items.map((x) => h("div", { class: d.code ? "mono" : "" }, x)))]))),
+  ];
+}
 function showConsent() {
   const c = S.consent;
-  $("#consent-intro").textContent = c.intro;
+  $("#consent-intro").textContent = c.text.intro;
   const changed = $("#consent-changed");
   changed.hidden = !c.changed?.length;
   changed.textContent = c.changed?.length ? `You accepted this before. Since then, this changed: ${c.changed.join(", ")}.` : "";
-  $("#consent-body").replaceChildren(...c.sections.map((p) => h("div", { class: "consent-part" }, h("h4", {}, p.title), h("p", {}, p.text))));
+  $("#consent-body").replaceChildren(...consentNodes(c.text));
   $("#consent").hidden = false;
   $("#consent-accept").focus();
 }
@@ -223,7 +247,7 @@ const projectName = (id) => S.state?.projects.find((p) => p.id === id)?.name ?? 
 // The left column: where to go, and every task under its project, with a dot for where it stands.
 function renderSide() {
   const st = S.state;
-  const needs = st.tasks.filter((t) => ["asks", "yours", "reviewed"].includes(stageOf(t)));
+  const needs = st.tasks.filter((t) => ["asks", "failed", "yours", "reviewed"].includes(stageOf(t)));
   for (const c of ["#needs-count", "#tab-needs-n", "#needs-h-n"]) { $(c).textContent = String(needs.length); $(c).hidden = !needs.length; }
   $("#tasks-count").textContent = String(st.tasks.length);
   $("#projects").replaceChildren(...(st.projects.length ? st.projects.map((p) => h("div", { class: "project", "data-project": p.id },
@@ -582,10 +606,10 @@ const SU = {
     await loadConsent(false).catch((e) => toast(e.message, true));
     const c = S.consent;
     if (!c) return;
-    $("#su-consent-intro").textContent = c.intro;
+    $("#su-consent-intro").textContent = c.text.intro;
     $("#su-consent-later").hidden = !S.settings?.restart;
     $("#su-consent").replaceChildren(...(c.accepted ? [h("div", { class: "banner ok" }, "You have accepted this. It is in the record.")] : []),
-      ...c.sections.map((p) => h("div", { class: "consent-part" }, h("h4", {}, p.title), h("p", {}, p.text))));
+      ...consentNodes(c.text));
     $("#su-agree").closest("label").hidden = c.accepted;
     $("#su-next").textContent = c.accepted ? "Continue" : "I agree, continue";
   },
@@ -746,6 +770,20 @@ function askWhat(p) {
   if (i.file_path) return [`asks to ${p.tool === "Read" ? "read" : "edit"}`, h("pre", {}, local(i.file_path))];
   return [`asks to use ${p.tool}`, h("pre", {}, JSON.stringify(i).slice(0, 300))];
 }
+// Why a turn failed, in one line: the first part of what Workroom wrote, which names the cause.
+function failWords(turn) {
+  const why = String(turn?.outcome ?? "").split("; ")[0];
+  return why ? `The agent's last turn failed: ${why}.` : "The agent's last turn failed.";
+}
+// A failed turn is tried again by sending its prompt once more: the agent resumes its conversation and the work so far.
+async function retryTurn(id) {
+  const v = S.view?.task.id === id ? S.view : await api("GET", `/api/tasks/${id}`).catch((e) => (toast(e.message, true), null));
+  if (!v) return;
+  const roles = Object.fromEntries(v.sessions.map((s) => [s.id, s.role]));
+  const last = [...(v.turns ?? [])].reverse().find((t) => roles[t.session_id] === "author");
+  if (!last) return toast("There is no turn to try again. Send a follow-up instead.", true);
+  return act(() => api("POST", `/api/tasks/${id}/prompt`, { text: last.prompt }), "The turn is tried again.");
+}
 // One card for one task that waits on the person, with the buttons that answer it.
 function needCard(t) {
   const stage = stageOf(t);
@@ -762,6 +800,13 @@ function needCard(t) {
         h("button", { class: "primary need-allow", type: "button", onclick: () => answer(p.id, { decision: "allow" }) }, "Allow once"),
         h("button", { class: "need-always", type: "button", title: `Allow ${p.tool} for the rest of this task`, onclick: () => answer(p.id, { decision: "allow_always" }) }, `Always in T${t.id}`),
         open("Deny…")));
+  }
+  if (stage === "failed") {
+    return h("div", { class: "need changes", "data-task": t.id }, head("turn failed", "bad"), h("h3", {}, t.title),
+      h("div", { class: "what" }, failWords(t.last_turn)),
+      h("div", { class: "row" },
+        h("button", { class: "primary need-retry", type: "button", onclick: () => retryTurn(t.id) }, "Retry the turn"),
+        open("Open")));
   }
   if (stage === "reviewed") {
     const approve = t.review === "approve";
@@ -781,9 +826,9 @@ async function renderCockpit() {
   const st = S.state;
   if (!st) return;
   const tasks = st.tasks;
-  const needs = tasks.filter((t) => ["asks", "yours", "reviewed"].includes(stageOf(t)));
+  const needs = tasks.filter((t) => ["asks", "failed", "yours", "reviewed"].includes(stageOf(t)));
   // Questions first, oldest wait first; then what is ready to finish; then the rest.
-  const order = { asks: 0, reviewed: 1, yours: 2 };
+  const order = { asks: 0, failed: 1, reviewed: 2, yours: 3 };
   needs.sort((a, b) => order[stageOf(a)] - order[stageOf(b)] || (a.state_ts ?? 0) - (b.state_ts ?? 0));
   const running = tasks.filter((t) => stageOf(t) === "running");
   const projects = new Set(tasks.map((t) => t.project_id)).size;
@@ -938,7 +983,8 @@ function renderMeta() {
   const free = [...(task.mode === "accept-edits" && rules.edits !== "allow" && rules.edits !== "deny" ? ["file edits"] : []), ...byRule, ...(S.view.rules ?? [])];
   const cost = sessions.reduce((n, s) => n + (s.cost_usd || 0), 0);
   $("#t-meta").textContent = [project.name, task.branch ? `branch ${task.branch}` : "", task.model ? `model ${task.model}` : "", free.length ? `allowed without asking: ${free.join(", ")}` : "asks before edits and commands", money(cost)].filter(Boolean).join("  ·  ");
-  $("#t-note").textContent = task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
+  $("#t-note").textContent = turnFailed(task) ? failWords(task.last_turn) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
+  $("#t-note").classList.toggle("bad", turnFailed(task));
   const check = S.view.check;
   // The project's check, when it has one: the details column says where to set one.
   $("#t-check").replaceChildren(...(!project.check_command ? []
@@ -948,12 +994,17 @@ function renderMeta() {
   const ready = ["idle", "reviewed"].includes(task.state);
   const review = lastReview();
   const approved = review?.verdict === "approve" && review.current;
+  // Nothing to review or finish while the branch holds no change: a turn that failed before it changed anything is
+  // the usual case. Until the diff is read, the buttons stay as they were.
+  const unchanged = S.files?.id === task.id && !S.files.pending && S.files.count === 0;
+  const failed = turnFailed(task);
   $("#act-start").hidden = task.state !== "new";
   $("#act-stop").hidden = !running;
-  $("#act-review").hidden = !ready;
-  $("#act-merge").hidden = !ready || !approved;
+  $("#act-retry").hidden = !failed;
+  $("#act-review").hidden = !ready || unchanged;
+  $("#act-merge").hidden = !ready || !approved || unchanged;
   $("#act-merge").textContent = `Finish: merge into ${project.base_branch}`;
-  $("#act-anyway").hidden = !ready || approved || rules.finish_unreviewed === "deny";
+  $("#act-anyway").hidden = !ready || approved || unchanged || rules.finish_unreviewed === "deny";
   $("#act-anyway").textContent = !review ? "Finish without a review" : !review.current ? "Finish anyway (changed since the review)" : "Finish anyway (the review did not approve)";
   $("#act-check").hidden = !project.check_command || !task.worktree || ["merged", "discarded"].includes(task.state) || check?.state === "running";
   $("#act-update").hidden = !ready;
@@ -992,7 +1043,8 @@ async function loadFiles() {
   const d = await api("GET", `/api/tasks/${id}/diff`).catch(() => null);
   if (S.open !== id) return;
   S.files = { id, head, list: d ? parsePatch(d.patch) : [], cut: d?.cut, count: d?.files?.length ?? 0 };
-  renderDetails();
+  // Which buttons a task offers depends on whether it changed anything.
+  renderMeta(); renderFinishBar();
 }
 function renderDetails() {
   const v = S.view;
@@ -1015,7 +1067,7 @@ function renderDetails() {
   const files = S.files?.list ?? [];
   const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
   const stage = stageOf({ ...task, pending: v.permissions.length, review: v.review?.verdict ?? "", review_current: v.review?.current });
-  const agentWords = { asks: ["waiting on you", "warn"], running: [task.state === "reviewing" ? "reviewing" : "working", "ok"], yours: ["your turn", "warn"], reviewed: ["review done", "ok"], finished: ["finished", ""], new: ["not started", ""], other: [task.state, ""] }[stage];
+  const agentWords = { asks: ["waiting on you", "warn"], failed: ["turn failed", "bad"], running: [task.state === "reviewing" ? "reviewing" : "working", "ok"], yours: ["your turn", "warn"], reviewed: ["review done", "ok"], finished: ["finished", ""], new: ["not started", ""], other: [task.state, ""] }[stage];
   const r = v.review;
   const denied = v.events.filter((e) => e.kind === "answer" && e.data?.decision === "deny").length;
   $("#d-status").replaceChildren(...kv(
@@ -1258,7 +1310,7 @@ async function renderReview(id) {
   $("#rv-verdict").className = `pill ${r ? (r.verdict === "approve" && r.current ? "ok" : "bad") : ""}`;
   $("#rv-verdict").textContent = r ? (r.verdict === "approve" ? "approve" : r.verdict === "request_changes" ? "changes asked" : "no verdict") : running ? "reviewing" : "not yet";
   if (!r) $("#review-body").replaceChildren(h("div", { class: "dim small" }, running ? "A second agent is reviewing the change now. Its output is in the conversation." : "No review yet. A review is a second agent in its own sandbox: it gets the change and may only read."),
-    running ? "" : h("button", { class: "spaced", type: "button", onclick: () => $("#act-review").click() }, "Ask for review"));
+    running || $("#act-review").hidden ? "" : h("button", { class: "spaced", type: "button", onclick: () => $("#act-review").click() }, "Ask for review"));
   else $("#review-body").replaceChildren(...[
     // Only what is a box goes in: replaceChildren writes a bare null out as the word "null".
     r.current ? null : h("div", { class: "banner bad", id: "review-stale" }, `This review is of an earlier state of the change (commit ${short(r.head).slice(0, 7) || "unknown"}). The change has moved on since, so the review does not cover it: review again before you finish.`),
@@ -1396,6 +1448,7 @@ window.addEventListener("hashchange", route);
 $("#task-create").addEventListener("click", createTask);
 $("#act-start").addEventListener("click", () => taskAct("start", {}, "The agent is starting in its sandbox."));
 $("#act-stop").addEventListener("click", () => taskAct("stop", {}, "Stopped."));
+$("#act-retry").addEventListener("click", () => retryTurn(S.open));
 $("#act-review").addEventListener("click", () => taskAct("review", {}, "A second agent is reviewing the change."));
 // The commit the person looked at in the Changes tab goes along, or the one this page knows of when they did not look: a
 // merge of anything else is refused.
