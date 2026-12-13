@@ -1,6 +1,6 @@
 # How it fits together
 
-Agent Workroom runs coding agents on your own machine and leaves the decisions to you. An agent works in a sandbox on a
+Workroom runs coding agents on your own machine and leaves the decisions to you. An agent works in a sandbox on a
 copy of your files. What it wrote comes back through one checked path, and you read the diff before it is merged.
 
 ## The path of a task
