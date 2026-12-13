@@ -312,6 +312,22 @@ impl Engine {
                                 json!({"session": sid, "text": clip(end.said.trim(), 600)}),
                             );
                             json!({"subtype": "error", "is_error": true, "result": end.said.trim()})
+                        } else if stop == "end_turn" && end.said.trim().is_empty() {
+                            // An agent that ends its turn without a word (Antigravity CLI 1.5.30 did, after a refused
+                            // command) leaves the person nothing to go on: the turn is not shown as finished.
+                            let name = kind.map_or("The agent", |k| k.name());
+                            let tools = end.acp.tools.len();
+                            end.error = Some(format!(
+                                "{name} ended its turn without a reply{}; look at its tool calls above, or send a follow-up",
+                                if tools == 0 { String::new() } else { format!(" after {tools} tool call{}", if tools == 1 { "" } else { "s" }) }
+                            ));
+                            self.note(
+                                task_id,
+                                "workroom",
+                                "agent.no_reply",
+                                json!({"session": sid, "tools": tools}),
+                            );
+                            json!({"subtype": "error", "is_error": true, "result": "no reply"})
                         } else {
                             json!({"subtype": stop, "is_error": stop == "refusal", "result": end.said})
                         }

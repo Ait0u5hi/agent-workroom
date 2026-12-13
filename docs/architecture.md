@@ -60,12 +60,13 @@ prints, and any file it has touched.
   kernel. `workroom-fence describe` says what your version offers.
 - **An agent other than Claude Code, after its own sign-in.** Its sign-in file is shown only until the program has
   opened its conversation, and is taken out of the sandbox before the prompt ([agents.md](agents.md)). That rests on
-  the program not reading the file again in the turn, and no turn of a real program has tried it yet. The program holds
-  the sign-in in its memory, and its commands run in the same sandbox: where the kernel lets a program read another's
-  memory (`kernel.yama.ptrace_scope` 0), a command could look for it there. Where the sign-in and Workroom's data
-  folder are on two file systems, the file stays for the whole turn. Its commands reach its network list. It also
-  reads settings and hooks from its work copy, so what it wrote there can change what it does without asking in the
-  task's next turns, inside the sandbox. A tool call it makes without asking is shown as it is reported, not before.
+  the program not reading the file again in the turn, which one real turn of Antigravity CLI 1.5.30 bore out. The
+  program holds the sign-in in its memory, and its commands run in the same sandbox: where the kernel lets a program
+  read another's memory (`kernel.yama.ptrace_scope` 0), a command could look for it there. Where the sign-in and
+  Workroom's data folder are on two file systems, the file stays for the whole turn. Its commands reach its network
+  list. It also reads settings and hooks from its work copy, so what it wrote there can change what it does without
+  asking in the task's next turns, inside the sandbox. A tool call it makes without asking is shown as it is
+  reported, not before.
 - **An agent after its own sign-in.** The agent program needs its sign-in file, so the file is inside the sandbox,
   read-only. The wall is meant to keep the agent's tools from it (`workroom wall-settings` prints it). It is built from
   the agent program's own features, and no test with the real program has tried to get past it. Do not count on it yet.

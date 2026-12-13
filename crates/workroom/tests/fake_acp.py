@@ -15,6 +15,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
   env NAME                 say the value of a variable
   signin                   say whether the sign-in link in its home folder leads to a file it can read
   verdict APPROVE          (or REQUEST_CHANGES) end the answer with a verdict line
+  silent                   end the turn without a word, as Antigravity CLI did after a refused command
   only TEXT                the whole answer is TEXT and nothing else, as Copilot CLI sends a failed request to its
                            model service ("Error: You have exceeded your monthly quota ...")
 A line `reviewer: COMMAND` is a command only when the prompt is a review request. Its conversations are kept in
@@ -94,6 +95,9 @@ def run_prompt(msg):
     conversation["prompts"].append(prompt)
     save()
     reviewing = "You are the reviewer" in prompt
+    if any(l.strip() == "silent" for l in prompt.split("\n")):
+        out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
+        return
     only = [l.strip()[len("only "):] for l in prompt.split("\n") if l.strip().startswith("only ")]
     if only:
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": only[0]}})
