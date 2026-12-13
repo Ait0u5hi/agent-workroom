@@ -1222,7 +1222,40 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(str(other) not in cfg.read_text() and str(game) in cfg.read_text(), "a project left with no settings of its own is taken out of the file", cfg.read_text())
         w2.kill(signal.SIGTERM)
 
-    for part in (part19, part20, part21, part23, part24, part25, part27, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
+    def part28():
+        """a restart from the page: refused while an agent works, then the same program again with the saved settings"""
+        cfg = base / "settings28" / "config.toml"
+        cfg.parent.mkdir()
+        w = Workroom(base / "h28", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(w)
+        pid, url = w.proc.pid, w.url
+        p = w.ok("POST", "/api/projects", {"path": str(repo)})["id"]
+        t = w.ok("POST", "/api/tasks", {"project_id": p, "title": "Slow", "prompt": "sleep 4\nsay done", "mode": "accept-edits"})["id"]
+        w.ok("POST", f"/api/tasks/{t}/start"); w.wait(t, lambda v: v["task"]["state"] == "working" and any(x["state"] == "running" for x in v["turns"]))
+        status, d = w.call("POST", "/api/restart")
+        check(status == 409 and f"working in T{t}" in d.get("error", ""), "a restart is refused while an agent works, and says which task", str(d))
+        w.wait(t, idle)
+        check(w.ok("GET", "/api/settings")["restart"] is False, "with nothing saved, nothing waits for a restart")
+        w.ok("POST", "/api/settings", {"key": "rules.commands", "value": "deny"})
+        check(w.ok("GET", "/api/settings")["restart"] is True, "a saved rule waits for a restart")
+        r = w.ok("POST", "/api/restart")
+        check(r.get("restarting") is True and str(r.get("port")) == url.rsplit(":", 1)[1], "a restart is taken, on the port it listens on", str(r))
+        back = None
+        for _ in range(100):
+            time.sleep(0.2)
+            try:
+                status, back = w.call("GET", "/api/settings")
+                if status == 200 and back["restart"] is False:
+                    break
+            except Exception:
+                back = None
+        st = w.ok("GET", "/api/state")
+        check(back is not None and back["restart"] is False and w.proc.poll() is None and w.proc.pid == pid and st["agent"]["rules"]["commands"] == "deny"
+              and [x["id"] for x in st["tasks"]] == [t],
+              "the same program starts again in its place, at the same address, with the saved rule and the tasks it had", str(back)[:300])
+        check(any(e["action"] == "workroom.restart" for e in w.ok("GET", "/api/record")["entries"]), "the restart is in the record")
+        w.kill(signal.SIGTERM)
+
+    for part in (part19, part20, part21, part23, part24, part25, part27, part28, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
         try:
             part()
         except Exception as e:

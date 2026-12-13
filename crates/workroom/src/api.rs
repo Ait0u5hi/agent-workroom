@@ -15,7 +15,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::RecvTimeoutError;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -330,6 +330,7 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "consent"]) => engine.consent_view(),
         ("POST", ["api", "consent"]) => engine.accept_consent(body["hash"].as_str().unwrap_or("")),
         ("GET", ["api", "settings"]) => engine.settings_view(),
+        ("POST", ["api", "restart"]) => restart(engine),
         ("GET", ["api", "doctor"]) => engine.doctor_view(),
         ("POST", ["api", "settings"]) => {
             let key = body["key"].as_str().unwrap_or("");
@@ -964,8 +965,78 @@ fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|s| !s.is_empty())
 }
 
-fn start(args: &[String]) -> Result<(), String> {
-    let args = parse_args(args)?;
+/// How this program was started: the words after `start`, and the port it listens on. A restart from the page starts it
+/// again with them.
+static STARTED: OnceLock<(Vec<String>, u16)> = OnceLock::new();
+
+/// Start this program again, in this process, with the same words and environment, so that saved settings are used.
+/// Refused while an agent or a check is at work, and when the settings would stop the next start: the page would
+/// then be gone until someone starts it in a terminal. Answers first, then replaces the process.
+fn restart(engine: &Arc<Engine>) -> R<Value> {
+    if let Some(busy) = engine.restart_blocked()? {
+        return Err(no(409, format!("Not restarted: {busy}.")));
+    }
+    let (words, listening) = STARTED.get().cloned().ok_or(no(
+        500,
+        "Not restarted: how this program was started is not known",
+    ))?;
+    let given = parse_args(&words).map_err(|e| no(500, format!("Not restarted: {e}")))?;
+    let s = Settings::load().map_err(|e| no(409, format!("Not restarted: {e}")))?;
+    settings::check_all(&s, None).map_err(|e| no(409, format!("Not restarted: {e}")))?;
+    let host = settings::host(given.host.clone(), &s)
+        .map_err(|e| no(409, format!("Not restarted: {e}")))?;
+    // A start on any free port (`--port 0`) comes back on the port it has now, so the page finds it again.
+    let mut words = words;
+    if given.port == Some(0) {
+        if let Some(i) = words.iter().position(|w| w == "--port") {
+            words[i + 1] = listening.to_string();
+        }
+    }
+    let port = match given.port {
+        Some(0) => listening,
+        _ => settings::port(given.port, &s).map_err(|e| no(409, format!("Not restarted: {e}")))?,
+    };
+    if port != listening {
+        TcpListener::bind((host, port)).map_err(|e| {
+            no(
+                409,
+                format!("Not restarted: the new port {port} cannot be listened on ({e})"),
+            )
+        })?;
+    }
+    let exe = std::env::current_exe().map_err(|e| no(500, format!("Not restarted: {e}")))?;
+    // A program replaced on disk while it ran is named "PATH (deleted)": the new one at PATH is started.
+    let exe = PathBuf::from(
+        exe.to_string_lossy()
+            .trim_end_matches(" (deleted)")
+            .to_string(),
+    );
+    let me = engine.clone();
+    std::thread::Builder::new()
+        .name("restart".into())
+        .spawn(move || {
+            // Long enough for the answer to reach the page.
+            std::thread::sleep(Duration::from_millis(300));
+            match me.prepare_restart("settings saved on the page") {
+                Ok(_held) => {
+                    use std::os::unix::process::CommandExt;
+                    println!("Workroom starts again, as asked on the page.");
+                    let e = std::process::Command::new(&exe)
+                        .arg("start")
+                        .args(&words)
+                        .exec();
+                    eprintln!("workroom: the restart failed: {e}");
+                    std::process::exit(1);
+                }
+                Err(e) => eprintln!("workroom: {}", e.text),
+            }
+        })
+        .map_err(|e| no(500, format!("Not restarted: {e}")))?;
+    Ok(json!({"restarting": true, "port": port}))
+}
+
+fn start(words: &[String]) -> Result<(), String> {
+    let args = parse_args(words)?;
     let settings = Settings::load()?;
     let flags: Vec<(&'static str, String)> = [
         args.home.clone().map(|h| ("home", h)),
@@ -1019,6 +1090,7 @@ fn start(args: &[String]) -> Result<(), String> {
         )
     })?;
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
+    let _ = STARTED.set((words.to_vec(), port));
     let program = agent.program.display().to_string();
     let engine = Engine::open(
         home.clone(),

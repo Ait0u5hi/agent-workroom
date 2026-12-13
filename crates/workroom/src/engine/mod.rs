@@ -36,6 +36,7 @@ use agent::wall;
 
 mod check;
 mod recover;
+mod restart;
 mod session;
 mod settings_page;
 mod tasks;
