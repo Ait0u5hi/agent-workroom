@@ -7,11 +7,16 @@
 //! It holds no secrets: the page's password is kept apart (`password.rs`).
 //!
 //! A project can have settings of its own, which an agent working on that project runs with in place of the ones above.
-//! They are in the same file, under the project's folder, and only for what an agent can reach and the rules:
+//! They are in the same file, under the project's folder, and only for which agent program runs, what an agent can reach
+//! and the rules:
 //!
 //!   [projects."/srv/work/game"]
 //!   agent.egress = "api.anthropic.com:443,apis.roblox.com:443"
 //!   rules.commands = "allow"
+//!
+//! A project whose `agent.kind` differs from the one every project gets runs that kind's program as it is found on
+//! PATH, with that kind's sign-in file and network list, unless the project sets its own network list: the program,
+//! sign-in and network settings above are for the kind they were set for.
 //!
 //!   workroom config path | list | get KEY | set KEY VALUE | unset KEY
 //!   workroom config project DIR list | get KEY | set KEY VALUE | unset KEY
@@ -26,7 +31,7 @@ use agent::entry::AgentEntry;
 use toml_edit::{value, DocumentMut, Item, Table};
 
 /// Every setting: its key in the file, the environment variable that wins over it, and what it is.
-pub const KEYS: [(&str, &str, &str); 12] = [
+pub const KEYS: [(&str, &str, &str); 14] = [
     (
         "home",
         "WORKROOM_HOME",
@@ -43,19 +48,29 @@ pub const KEYS: [(&str, &str, &str); 12] = [
         "the port of the page (default 7480)",
     ),
     (
+        "agent.kind",
+        "WORKROOM_AGENT_KIND",
+        "which agent program runs: claude, antigravity, copilot or acp (default claude)",
+    ),
+    (
         "agent.program",
         "WORKROOM_AGENT_PROGRAM",
-        "the agent program (default: `claude` found on PATH)",
+        "the agent program (default: the kind's program found on PATH: claude, agy or copilot)",
+    ),
+    (
+        "agent.args",
+        "WORKROOM_AGENT_ARGS",
+        "for an ACP agent, the words that start its ACP mode, split at spaces (default: the kind's, such as `acp`)",
     ),
     (
         "agent.login_file",
         "WORKROOM_AGENT_LOGIN_FILE",
-        "its sign-in file, or `none` (default ~/.claude/.credentials.json when it is there)",
+        "its sign-in file, or `none` (default: the kind's, such as ~/.claude/.credentials.json, when it is there)",
     ),
     (
         "agent.egress",
         "WORKROOM_AGENT_EGRESS",
-        "the places an agent may reach, host:port,... (default api.anthropic.com:443; empty: none)",
+        "the places an agent may reach, host:port,... (default: the kind's, api.anthropic.com:443 for claude; empty: none)",
     ),
     (
         "agent.tools",
@@ -90,7 +105,8 @@ pub const KEYS: [(&str, &str, &str); 12] = [
 ];
 
 /// Settings with a few words to choose from, as the page offers them. The empty word is the default.
-pub const CHOICES: [(&str, &[&str]); 4] = [
+pub const CHOICES: [(&str, &[&str]); 5] = [
+    ("agent.kind", &["claude", "antigravity", "copilot", "acp"]),
     ("rules.edits", &["allow", "ask", "deny"]),
     ("rules.commands", &["allow", "ask", "deny"]),
     ("rules.other_tools", &["allow", "ask", "deny"]),
@@ -99,8 +115,10 @@ pub const CHOICES: [(&str, &[&str]); 4] = [
 
 /// Settings that change what an agent can reach, run or do without asking. Setting one shows "Before you start"
 /// again.
-pub const WIDENING: [&str; 9] = [
+pub const WIDENING: [&str; 11] = [
+    "agent.kind",
     "agent.program",
+    "agent.args",
     "agent.login_file",
     "agent.egress",
     "agent.tools",
@@ -113,8 +131,9 @@ pub const WIDENING: [&str; 9] = [
 
 /// Settings a project can have of its own. Each takes the place of the setting of the same name for an agent that works
 /// on that project. The rest (the data folder, the port, the agent program and its sign-in) are the same for every
-/// project.
-pub const PROJECT_KEYS: [&str; 7] = [
+/// project; a project that runs another kind of agent gets that kind's program and sign-in as they are found.
+pub const PROJECT_KEYS: [&str; 8] = [
+    "agent.kind",
     "agent.egress",
     "agent.tools",
     "agent.extra_ro",
@@ -124,11 +143,20 @@ pub const PROJECT_KEYS: [&str; 7] = [
     "rules.finish_unreviewed",
 ];
 
+/// What is set for one kind of agent program, and not taken by a project that runs another kind.
+const FOLLOW_THE_KIND: [&str; 4] = [
+    "WORKROOM_AGENT_PROGRAM",
+    "WORKROOM_AGENT_ARGS",
+    "WORKROOM_AGENT_LOGIN_FILE",
+    "WORKROOM_AGENT_EGRESS",
+];
+
 /// The table of the file that holds the projects' own settings, one table per project folder.
 const PROJECTS: &str = "projects";
 
 /// Settings whose empty value means the default, not none.
-const EMPTY_IS_DEFAULT: [&str; 8] = [
+const EMPTY_IS_DEFAULT: [&str; 9] = [
+    "agent.kind",
     "home",
     "host",
     "port",
@@ -382,10 +410,24 @@ impl Settings {
         name: &str,
         fallback: &dyn Fn(&str) -> Option<String>,
     ) -> Option<String> {
-        key_of_env(name)
+        let own = key_of_env(name)
             .filter(|k| PROJECT_KEYS.contains(k))
-            .and_then(|k| self.project_value(dir, k))
-            .or_else(|| fallback(name))
+            .and_then(|k| self.project_value(dir, k));
+        if own.is_some() {
+            return own;
+        }
+        // The program, its words, its sign-in and its network list are set for one kind of agent. A project that runs
+        // another kind gets that kind's own, unless it sets them itself.
+        if FOLLOW_THE_KIND.contains(&name) {
+            let kind =
+                |v: Option<String>| v.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
+            let mine = kind(self.project_value(dir, "agent.kind"));
+            let every = kind(fallback("WORKROOM_AGENT_KIND")).unwrap_or_else(|| "claude".into());
+            if mine.is_some_and(|m| m != every) {
+                return None;
+            }
+        }
+        fallback(name)
     }
 
     /// [`Settings::project_var_with`], behind the environment and the file.
@@ -975,6 +1017,45 @@ mod tests {
             "what a project does not set is as every project has it"
         );
         assert_eq!(var("/srv/game", "WORKROOM_RULES_EDITS"), None);
+    }
+
+    #[test]
+    fn a_project_that_runs_another_kind_of_agent_gets_that_kinds_program_and_places() {
+        let s = from(
+            "[agent]\nprogram = \"/opt/claude/bin/claude\"\negress = \"api.anthropic.com:443\"\n\
+             login_file = \"/srv/me/.claude/.credentials.json\"\n\n\
+             [projects.\"/srv/game\"]\nagent.kind = \"copilot\"\n\n\
+             [projects.\"/srv/web\"]\nagent.kind = \"antigravity\"\nagent.egress = \"daily-cloudcode-pa.googleapis.com:443\"\n\n\
+             [projects.\"/srv/same\"]\nagent.kind = \"claude\"\n",
+        )
+        .unwrap();
+        let file = |n: &str| key_of_env(n).and_then(|k| s.file_value(k));
+        let var = |dir: &str, n: &str| s.project_var_with(dir, n, &file);
+        for name in [
+            "WORKROOM_AGENT_PROGRAM",
+            "WORKROOM_AGENT_LOGIN_FILE",
+            "WORKROOM_AGENT_EGRESS",
+        ] {
+            assert_eq!(
+                var("/srv/game", name),
+                None,
+                "{name} is set for Claude Code"
+            );
+            assert!(var("/srv/same", name).is_some(), "{name} for the same kind");
+        }
+        assert_eq!(
+            var("/srv/game", "WORKROOM_AGENT_KIND").as_deref(),
+            Some("copilot")
+        );
+        assert_eq!(
+            var("/srv/web", "WORKROOM_AGENT_EGRESS").as_deref(),
+            Some("daily-cloudcode-pa.googleapis.com:443"),
+            "a project's own network list is its own, whatever its kind"
+        );
+        assert_eq!(
+            var("/srv/other", "WORKROOM_AGENT_PROGRAM").as_deref(),
+            Some("/opt/claude/bin/claude")
+        );
     }
 
     #[test]

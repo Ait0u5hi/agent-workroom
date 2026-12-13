@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use agent::entry::AgentEntry;
+use agent::kinds::AgentKind;
 use agent::rules::{Kind, Rules};
 use ledger::json::{Map as LMap, Value as LValue};
 use ledger::{NewEntry, Record};
@@ -29,6 +30,8 @@ const SUBJECT: &str = "consent";
 /// What the text says about this machine. Each is named, so a change can be shown by name.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Facts {
+    /// Which agent program runs (`agent.kind`).
+    pub kind: AgentKind,
     pub program: String,
     pub network: Vec<String>,
     pub data: String,
@@ -45,6 +48,7 @@ pub struct Facts {
 impl Facts {
     pub fn of(agent: &AgentEntry, data: &Path) -> Facts {
         Facts {
+            kind: agent.kind,
             // As named, not by its real path: claude's own install keeps each version in its own file, and an
             // update must not ask again.
             program: agent.program_named.to_string_lossy().into_owned(),
@@ -96,7 +100,7 @@ impl Facts {
 
     pub fn to_json(&self) -> Value {
         json!({
-            "program": self.program, "network": self.network, "data": self.data,
+            "kind": self.kind.word(), "program": self.program, "network": self.network, "data": self.data,
             "tools": self.tools, "extra_ro": self.extra_ro, "sign_in": self.sign_in, "rules": self.rules,
             "projects": self.projects,
         })
@@ -127,6 +131,7 @@ fn project_line(dir: &str, keys: &[&str], agent: &AgentEntry) -> String {
     let mut parts = Vec::new();
     for key in keys {
         let part = match *key {
+            "agent.kind" => format!("runs {}", agent.kind.name()),
             "agent.egress" if agent.egress.is_empty() => "no network at all".to_string(),
             "agent.egress" => format!(
                 "connects only to {}",
@@ -179,7 +184,8 @@ fn project_line(dir: &str, keys: &[&str], agent: &AgentEntry) -> String {
 }
 
 /// The names of the facts, as the page shows a change.
-const FACT_NAMES: [(&str, &str); 8] = [
+const FACT_NAMES: [(&str, &str); 9] = [
+    ("kind", "which agent program runs"),
     ("program", "the agent program"),
     ("network", "where an agent can connect"),
     ("data", "the data folder"),
@@ -272,10 +278,19 @@ fn folder_name(dir: &str) -> String {
 /// and the details it rests on (paths, the network list with ports, each project's own settings), which the page
 /// keeps folded. All of it is hashed, so a change in the details asks again too.
 pub fn text(f: &Facts) -> Value {
+    let claude = f.kind == AgentKind::Claude;
     let mut can = vec![
         "Work on a copy of a project you add, never on the original".to_string(),
-        "Use your Claude sign-in: their work counts against your Claude plan or API account"
-            .to_string(),
+        if claude {
+            "Use your Claude sign-in: their work counts against your Claude plan or API account"
+                .to_string()
+        } else {
+            format!(
+                "Run {} with your sign-in: their work counts against {}",
+                f.kind.name(),
+                f.kind.account()
+            )
+        },
     ];
     let mut cannot = vec!["See your home folder, your keys or your other projects".to_string()];
     if f.network.is_empty() {
@@ -289,7 +304,12 @@ pub fn text(f: &Facts) -> Value {
             "Connect to {}, and nowhere else",
             and_list(&places)
         ));
-        cannot.push("Reach the network from a command they run".into());
+        // Only Claude Code's own command sandbox, switched on by the wall, takes the network from its commands.
+        if claude {
+            cannot.push("Reach the network from a command they run".into());
+        } else {
+            can.push("Reach the same places from a command they run".into());
+        }
     }
     if !f.tools.is_empty() || !f.extra_ro.is_empty() {
         can.push("Read the tool and other folders you added, without changing them".into());
@@ -321,6 +341,12 @@ pub fn text(f: &Facts) -> Value {
             .to_string(),
     ];
     good.push(match &f.sign_in {
+        Some(_) if !claude => format!(
+            "Agents can read your {} sign-in file, which the agent program needs. Nothing keeps their own tools \
+             away from it: a command they run can read it and send it to a place on the network list.",
+            f.kind.name()
+        ),
+        None if !claude => "No sign-in file of the agent program was found, so none is shown to agents.".to_string(),
         Some(_) => "Agents can read your Claude sign-in file, which the agent program needs. Their tools are kept \
                     away from it, but nobody has yet tested that by trying to get past it."
             .to_string(),
@@ -340,11 +366,22 @@ pub fn text(f: &Facts) -> Value {
     // Each line of the details: what it is, its values, and whether they are written as code (paths, places).
     let row = |label: &str, items: Vec<String>, code: bool| json!({"label": label, "items": items, "code": code});
     let mut details = vec![
-        row(
-            "Agent program, unmodified, signed in as you",
-            vec![f.program.clone()],
-            true,
-        ),
+        if claude {
+            row(
+                "Agent program, unmodified, signed in as you",
+                vec![f.program.clone()],
+                true,
+            )
+        } else {
+            row(
+                &format!(
+                    "Agent program ({}, over the Agent Client Protocol), unmodified, signed in as you",
+                    f.kind.name()
+                ),
+                vec![f.program.clone()],
+                true,
+            )
+        },
         match &f.sign_in {
             Some(file) => row(
                 "Sign-in file shown to agents, read-only",
@@ -370,7 +407,18 @@ pub fn text(f: &Facts) -> Value {
             ],
             false,
         ),
-        row("Also shown to agents, read-only", vec!["/usr".into()], true),
+        if claude {
+            row("Also shown to agents, read-only", vec!["/usr".into()], true)
+        } else {
+            // The system's trusted certificates too, where they are: without them the agent can't renew its sign-in.
+            let mut seen = vec!["/usr".to_string()];
+            seen.extend(agent::entry::SYSTEM_CERTS.iter().map(|p| p.to_string()));
+            row(
+                "Also shown to agents, read-only (the certificates where there are some)",
+                seen,
+                true,
+            )
+        },
     ];
     if !f.tools.is_empty() {
         details.push(row("Tool folders, read-only", f.tools.clone(), true));
@@ -727,6 +775,7 @@ mod tests {
 
     fn facts() -> Facts {
         Facts {
+            kind: AgentKind::Claude,
             program: "/usr/local/bin/claude".into(),
             network: vec!["api.anthropic.com:443".into()],
             data: "/srv/workroom".into(),
@@ -798,11 +847,41 @@ mod tests {
     }
 
     #[test]
+    fn another_agent_is_named_with_its_account_and_what_its_commands_can_reach() {
+        let one_line = |f: &Facts| render(f).split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut f = facts();
+        f.kind = AgentKind::Copilot;
+        f.program = "/usr/local/bin/copilot".into();
+        f.sign_in = Some("/srv/me/.copilot/config.json".into());
+        let text = one_line(&f);
+        assert!(
+            text.contains("Run GitHub Copilot CLI with your sign-in"),
+            "{text}"
+        );
+        assert!(text.contains("your GitHub Copilot plan"), "{text}");
+        assert!(
+            text.contains("Reach the same places from a command they run"),
+            "{text}"
+        );
+        assert!(!text.contains("Reach the network from a command"), "{text}");
+        assert!(
+            text.contains("Nothing keeps their own tools away from it"),
+            "{text}"
+        );
+        assert!(text.contains("over the Agent Client Protocol"), "{text}");
+        assert!(text.contains("/etc/ssl/certs"), "{text}");
+        assert!(!text.contains("Claude"), "{text}");
+        assert_ne!(hash(&f), hash(&facts()), "another agent is another text");
+    }
+
+    #[test]
     fn the_program_is_named_as_found_and_the_sign_in_only_when_it_is_there() {
         let dir = scratch("facts");
         let login = dir.join("credentials.json");
         let mut agent = AgentEntry {
             id: "claude".into(),
+            kind: AgentKind::Claude,
+            args: vec![],
             program: "/opt/claude/versions/2.1.300".into(),
             program_named: "/usr/local/bin/claude".into(),
             login_file: Some(login.clone()),
@@ -876,6 +955,8 @@ mod tests {
         assert!(!render(&facts()).contains("own settings"));
         let mut game = AgentEntry {
             id: "claude".into(),
+            kind: AgentKind::Claude,
+            args: vec![],
             program: "/usr/local/bin/claude".into(),
             program_named: "/usr/local/bin/claude".into(),
             login_file: None,

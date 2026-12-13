@@ -1,0 +1,124 @@
+# Agent programs
+
+Workroom runs agent programs as their makers publish them, each signed in to the person's own account. It knows four
+kinds, chosen with `agent.kind` for every project or for one:
+
+| `agent.kind` | Program | How Workroom speaks to it | Started as |
+|---|---|---|---|
+| `claude` (default) | Claude Code | Its own command-line stream | `claude -p --input-format stream-json --output-format stream-json ...` |
+| `antigravity` | Google Antigravity CLI (`agy`), with Gemini and other models | [Agent Client Protocol][acp] version 1 | `agy acp --disable-telemetry` |
+| `copilot` | GitHub Copilot CLI | Agent Client Protocol version 1 | `copilot --acp --stdio --no-auto-update` |
+| `acp` | Any other program that speaks the Agent Client Protocol itself | Agent Client Protocol version 1 | `agent.program` with `agent.args` |
+
+```
+workroom config set agent.kind copilot                       # every project
+workroom config project /srv/work/site set agent.kind antigravity   # one project
+```
+
+A project that runs another kind than the rest gets that kind's program as it is found on `PATH`, its sign-in file and
+its network list, unless the project sets its own network list. `agent.program`, `agent.args`, `agent.login_file` and
+`agent.egress` at the top of the settings file are for the kind set there.
+
+## What each needs
+
+| | Antigravity CLI | Copilot CLI |
+|---|---|---|
+| Sign in first, in a terminal | Run `agy` once and sign in with Google | `copilot login` |
+| Its sign-in file (bound read-only) | `~/.gemini/antigravity-cli/antigravity-oauth-token`, where the program keeps it when the machine has no keyring | `~/.copilot/config.json`, where `copilot login` keeps the token when the machine has no keyring |
+| Network list (default) | `daily-cloudcode-pa.googleapis.com:443`, `aicode.googleapis.com:443`, `oauth2.googleapis.com:443` | `api.github.com:443`, `api.githubcopilot.com:443`, `api.individual.githubcopilot.com:443` |
+| Settings removed before each turn | `~/.gemini/antigravity-cli/settings.json`, `~/.gemini/config/hooks.json` in its own home | `~/.copilot/settings.json`, `~/.copilot/mcp-config.json` in its own home |
+
+The network lists come from each program's logs and its maker's documentation. They are a start, not a promise: a place
+that is missing shows in the page's count of refused places after a turn, and is added with `agent.egress`. A Copilot
+Business or Enterprise plan uses its own host (`api.business.githubcopilot.com`, `api.enterprise.githubcopilot.com`).
+
+The sign-in stays where the program keeps it. Workroom never opens it: the file is bound read-only into the sandbox,
+and a link to it is put where the program looks, under the agent's own home folder there. A program that renews its
+sign-in during a turn cannot write the new one back; sign in again with the program itself when a turn says that the
+agent is not signed in.
+
+These programs also see the system's list of trusted certificates (`/etc/ssl/certs`, and `/etc/pki` where the system
+keeps it there): Antigravity CLI is a Go program and Copilot CLI uses the system's OpenSSL, and neither can check a
+server, even to renew its sign-in, without it. Claude Code carries its own list.
+
+The program must be a program the sandbox can run on its own. Copilot CLI installed with npm puts a node launcher on
+`PATH`; Workroom runs the native program from the npm package for this machine instead
+(`node_modules/@github/copilot-linux-ARCH/copilot`), so the sandbox needs no node. Another script whose interpreter the
+sandbox does not show is refused before the turn, with its interpreter named.
+
+## How a turn goes
+
+Each turn is one run of the program behind the session's fence, as with Claude Code:
+
+1. `initialize`, version 1. Workroom offers the agent neither its file system nor a terminal: the agent works with its
+   own tools, inside the sandbox, on the work copy.
+2. `session/load` of the session's conversation, when there is one and the agent can load it, else `session/new` with
+   the work copy as its working folder and no MCP servers. What the agent sends again while it loads is not shown again.
+3. One `session/prompt`. The first prompt of a conversation is led by Workroom's note and the project's `CLAUDE.md`,
+   which Claude Code gets as its system prompt.
+4. What the agent sends becomes the same events as a Claude Code turn: its words (`say`), its thinking (`think`), its
+   tool calls and their results, its plan, and the result.
+5. A tool call it asks about (`session/request_permission`) goes to the person's rules by the kind the agent gives it:
+   `edit`, `delete` and `move` are file changes, `execute` is a command, `read`, `search` and `think` only read, and the
+   rest are other tools. The rules answer, or the person does in the page, and Workroom picks the agent's option that
+   allows or refuses once. "Always allow" in the page is remembered for that kind of call in the task.
+6. When the prompt ends, Workroom closes the program's input, brings the work back and commits it.
+
+A reviewer is refused every call that does more than read.
+
+## What is different from Claude Code
+
+- **No wall.** Claude Code's managed settings keep its tools away from its sign-in file. Nothing like that is built for
+  the other programs: a command an agent runs can read its sign-in file and send it to a place on its network list.
+- **Its commands reach the network list.** Claude Code's own command sandbox takes the network from its commands; the
+  other programs' commands run in the same sandbox as the program, with the same network list.
+- **Calls it does not ask about are not seen first.** Workroom sees a tool call before it runs only when the agent asks.
+  What a program does without asking (reading files, and more in its own "accept edits" or "auto" modes) is shown as it
+  is reported, and stays inside the sandbox.
+- **Its settings in the work copy are read.** Claude Code is started with its user settings only. The other programs
+  read settings, hooks and instructions from their working folder (`.agents/`, `.gemini/`, `.github/copilot/`, and
+  others). One the agent writes there is named after the turn, as it shows in the diff, and it can change what the
+  program does in the task's next turns.
+- **No question tool, no refusal message.** ACP version 1 has no question for the person, and a refusal carries no
+  reason; an agent says what it needs in its reply.
+- **No model choice yet.** A task's model is not passed on: the program uses the model chosen in its own settings.
+
+## Terms
+
+Each program's maker sets what it may be used for. As read on 2026-12-13:
+
+- **Antigravity:** its [terms][agy-terms] allow "running the unmodified Antigravity harness through its supported
+  interfaces", for example "wrapping it with a third-party user interface (e.g., via agent client protocol)". They do not
+  allow using its OAuth tokens outside its own runtime, or making it a raw model proxy. Workroom starts the unmodified
+  program and never reads its token.
+- **Copilot CLI:** GitHub's [documentation][copilot-cli] says ACP lets Copilot CLI work "as an agent in any third-party
+  tools, IDEs, or automation systems", and that it is in every Copilot plan. Workroom tells it at `initialize` that a
+  person is there (`_meta["github.com/copilot"].interactive`), since every turn is started by one.
+- **Gemini CLI** is not offered. Its [terms][gemini-cli-tos] warn that using it from third-party software may be grounds
+  for suspending the account, and Google replaced it with Antigravity CLI for most accounts on 2026-06-18. Gemini models
+  are reached through Antigravity.
+
+## Checked so far
+
+- Each kind's start, sign-in link, permission requests, resume, review and settings removal, with a stand-in ACP agent
+  in the real sandbox (`make test-flow`, `crates/workroom/tests/fake_acp.py`).
+- Copilot CLI 1.0.125, unmodified, started by Workroom in the sandbox: it answers `initialize` with version 1 and, with
+  no sign-in, refuses `session/new` with "Authentication required", which the page shows as a sign-in to do.
+- Antigravity CLI 1.5.30 and Copilot CLI 1.0.121 (npm install), unmodified, on an arm64 machine, before the two fixes
+  above: Antigravity answered `initialize` and found its sign-in, but could not renew it without the certificate list;
+  Copilot's node launcher could not start without node. No prompt reached either model.
+- After the fixes, the same programs, one prompt each ("read README.md and reply with its first line"):
+  - Antigravity CLI read the file with its own tool and answered with the line, in about 8 seconds. It renewed its
+    expired sign-in in memory and did not try to write it back; the file was not changed. It also asked for
+    `www.googleapis.com` (its profile lookup), which was refused without harm.
+  - Copilot CLI reached GitHub, which answered that the account's monthly quota was used up. Copilot sends that as its
+    reply, so the turn shows as finished with the error as its text. It also asked for `exp.` and `telemetry.`
+    `individual.githubcopilot.com`, which were refused.
+- Copilot's native program in the npm package can be older than what `copilot --version` reports through the
+  launcher (1.0.117 inside 1.0.121 here): `initialize` names the one that runs.
+- Not yet: a full turn of a real model with Copilot CLI.
+
+[acp]: https://agentclientprotocol.com
+[agy-terms]: https://antigravity.google/terms
+[copilot-cli]: https://docs.github.com/en/copilot/concepts/agents/about-copilot-cli
+[gemini-cli-tos]: https://geminicli.com/docs/resources/tos-privacy/

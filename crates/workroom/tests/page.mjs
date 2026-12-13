@@ -51,7 +51,7 @@ try {
   // Settings: seen and changed on the page, saved to the file, used from the next start.
   fs.mkdirSync(`${base}/tools/bin`, { recursive: true });
   await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
-  ok(await b.evaluate("document.querySelectorAll('#settings .setting').length") === 12 && /given with --port/.test(await b.text("#settings-body")), "the Settings panel lists every setting and what decided it", await b.text("#settings-body"));
+  ok(await b.evaluate("document.querySelectorAll('#settings .setting').length") === 14 && /given with --port/.test(await b.text("#settings-body")), "the Settings panel lists every setting and what decided it", await b.text("#settings-body"));
   ok(await b.evaluate("!document.querySelector('[data-key=home] input')"), "the data folder is not changed from the page");
   ok(await b.evaluate(`document.querySelector('[data-key="agent.egress"] .setting-save').disabled === true`), "an empty box beside a setting that is not in the file saves nothing");
   await b.evaluate(`(() => { const i = document.querySelector('[data-key="agent.tools"] input'); i.value = ${JSON.stringify(`${base}/tools`)}; i.dispatchEvent(new Event('input')); document.querySelector('[data-key="agent.tools"] .setting-save').click(); })()`);
@@ -81,7 +81,7 @@ try {
   // A project's own settings: beside the project, saved under it in the same file, used from the next start.
   await b.evaluate("location.hash = 'tasks'"); await b.wait("#project-table .project-settings-open", 5000);
   await b.click("#project-table .project-settings-open"); await b.wait("#project-settings:not([hidden]) .setting", 5000);
-  ok(await b.evaluate("document.querySelectorAll('#project-settings .setting').length") === 7 && /as every project: deny/.test(await b.text("#ps-body")),
+  ok(await b.evaluate("document.querySelectorAll('#project-settings .setting').length") === 8 && /as every project: deny/.test(await b.text("#ps-body")),
     "a project's settings list what it may set and, where it sets nothing, what every project has", await b.text("#ps-body"));
   await b.evaluate(`(() => { const s = document.querySelector('#ps-body [data-key="rules.commands"] select'); s.value = "allow"; s.dispatchEvent(new Event('change')); document.querySelector('#ps-body [data-key="rules.commands"] .setting-save').click(); })()`);
   await b.until("/rules.commands of this project saved/.test(document.querySelector('#toast').textContent)", "the project's rule to be saved");

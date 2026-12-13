@@ -31,9 +31,11 @@ use store::Store;
 use crate::db;
 use agent::entry::{self, AgentEntry};
 use agent::guards::{has_token, names_sign_in, redact};
+use agent::kinds::{AgentKind, Protocol};
 use agent::rules::{self, Decision};
 use agent::wall;
 
+mod acp;
 mod adding;
 mod check;
 mod recover;
@@ -71,6 +73,13 @@ worktree with no git metadata in it: do not run git. When your turn ends Workroo
 the task's branch and shows the person the diff. The network is closed except for your own model. Work only inside \
 the working folder. A person answers your permission requests and questions in Workroom's page; when you need a decision \
 from them, ask with the AskUserQuestion tool.";
+/// The same for an agent spoken to over the Agent Client Protocol, which asks the person through its permission
+/// requests and has no question tool of Workroom's.
+const AUTHOR_NOTE_ACP: &str = "You are running inside Workroom, in a sandbox. Your working folder is a copy of the \
+task's git worktree with no git metadata in it: do not run git. When your turn ends Workroom brings your files back, \
+commits them on the task's branch and shows the person the diff. The network is closed except for your own model. Work \
+only inside the working folder. A person answers your permission requests in Workroom's page; when you need a decision \
+from them, say so in your reply and end your turn.";
 const REVIEWER_NOTE: &str = "You are running inside Workroom as the reviewer of another agent's change, in a sandbox of \
 your own. Your working folder is a copy of the task's git worktree with no git metadata in it. You can read files and \
 nothing else: you cannot change files or run commands, and nothing you write comes back.";
@@ -332,8 +341,17 @@ struct TurnHandle {
     child: Arc<Mutex<Child>>,
     /// The systemd scope the program runs in, when there is one.
     unit: Option<String>,
-    /// Permission requests a person has not answered yet: our id, the agent's request id, the full input.
-    pending: HashMap<i64, (String, Value)>,
+    /// Permission requests a person has not answered yet, by our id.
+    pending: HashMap<i64, Pending>,
+}
+
+/// A request of the agent's that waits for a person, with what is needed to answer it.
+#[derive(Clone)]
+enum Pending {
+    /// Claude Code's: its request id and the full input.
+    Claude { request_id: String, input: Value },
+    /// An ACP agent's: the JSON-RPC id of its request and the options it offered.
+    Acp { id: Value, options: Vec<Value> },
 }
 
 /// A session's fence and what runs in it now. It lives as long as this Workroom process: after a restart the next
@@ -372,6 +390,8 @@ struct TurnEnd {
     error: Option<String>,
     said: String,
     init_seen: bool,
+    /// Where an ACP agent's turn stands.
+    acp: acp::AcpTurn,
 }
 
 pub struct Engine {
@@ -596,6 +616,13 @@ impl Engine {
     pub(crate) fn agent_of_task(&self, task_id: i64) -> R<&AgentEntry> {
         let task = self.row("tasks", task_id)?;
         self.agent_of_project(task["project_id"].as_i64().unwrap_or(0))
+    }
+
+    /// The name of the agent that works on a task, as sessions, the record and commits name it.
+    pub(crate) fn agent_id(&self, task_id: i64) -> String {
+        self.agent_of_task(task_id)
+            .map(|a| a.id.clone())
+            .unwrap_or_else(|_| self.cfg.agent.id.clone())
     }
 
     pub(crate) fn agent_of_project(&self, project_id: i64) -> R<&AgentEntry> {

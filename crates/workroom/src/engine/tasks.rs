@@ -196,6 +196,7 @@ impl Engine {
             let base_sha =
                 worktree::worktree_add(repo, &worktree, &branch, base).map_err(|e| no(409, e))?;
             let shown = worktree.to_string_lossy().into_owned();
+            let agent_id = self.agent_id(task_id);
             let sid = self.db(|c| {
                 db::exec(
                     c,
@@ -205,7 +206,7 @@ impl Engine {
                 db::insert(
                     c,
                     "INSERT INTO sessions (task_id, role, agent, state, created_ts) VALUES (?1, 'author', ?2, 'idle', ?3)",
-                    params![task_id, self.cfg.agent.id, now()],
+                    params![task_id, agent_id, now()],
                 )
             })?;
             self.rec(
@@ -354,12 +355,13 @@ impl Engine {
             ));
         }
         let head = worktree::head(wt).map_err(|e| no(500, e))?;
+        let agent_id = self.agent_id(task_id);
         let sid = self.db(|c| {
             db::exec(c, "UPDATE tasks SET head_sha = ?1 WHERE id = ?2", params![head, task_id])?;
             db::insert(
                 c,
                 "INSERT INTO sessions (task_id, role, agent, state, reviewed_head, created_ts) VALUES (?1, 'reviewer', ?2, 'idle', ?3, ?4)",
-                params![task_id, self.cfg.agent.id, head, now()],
+                params![task_id, agent_id, head, now()],
             )
         })?;
         let prompt = format!(

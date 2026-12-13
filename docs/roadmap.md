@@ -21,7 +21,8 @@ There are no dates. The order is what the next piece needs.
 
 ## Later
 
-- Agents other than Claude Code, through the Agent Client Protocol
+- A first real turn with Antigravity CLI and Copilot CLI (built, through the Agent Client Protocol, and tried so far
+  with a stand-in), and a wall for their sign-ins
 - Keeping an API key outside the sandbox, with a relay that adds it
 - A final name
 
