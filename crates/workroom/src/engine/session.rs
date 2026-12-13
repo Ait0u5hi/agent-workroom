@@ -23,6 +23,52 @@ impl Engine {
             p["task_id"].as_i64().unwrap_or(0),
         );
         let tool = p["tool"].as_str().unwrap_or("").to_string();
+        // An "always allow" holds for the rest of the task, or for every task of its project; on a command, it may
+        // hold only for commands that start with the words given, which this command must itself start with.
+        let always = decision == "allow_always" && tool != rules::QUESTION_TOOL;
+        let scope = body["scope"].as_str().unwrap_or("task");
+        if !["task", "project"].contains(&scope) {
+            return Err(no(400, "scope is task or project"));
+        }
+        let prefix = body["prefix"]
+            .as_str()
+            .unwrap_or("")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if always && !prefix.is_empty() {
+            if !rules::runs_command(&tool) {
+                return Err(no(
+                    400,
+                    "only a command can be allowed by the words it starts with",
+                ));
+            }
+            if prefix.chars().count() > 200 {
+                return Err(no(400, "the words to allow are at most 200 characters"));
+            }
+            let input = p["input"]
+                .as_str()
+                .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                .unwrap_or(Value::Null);
+            let command = rules::command_of(&tool, &input).unwrap_or_default();
+            if !rules::starts_with(&command, &prefix) {
+                return Err(no(
+                    400,
+                    if rules::is_simple(&command) {
+                        format!("this command does not start with \"{prefix}\"")
+                    } else {
+                        "this command does more than run one program (it has ; & | $ or the like), so no words \
+                         it starts with can cover it: allow it once, or every command"
+                            .to_string()
+                    },
+                ));
+            }
+        }
+        let (scope, prefix) = if always {
+            (scope, prefix)
+        } else {
+            ("", String::new())
+        };
         let gone = || no(409, "the agent is not waiting for this any more");
         let live = lock(&self.live).get(&sid).cloned().ok_or_else(gone)?;
         let message = body["message"].as_str().unwrap_or("").trim().to_string();
@@ -65,7 +111,6 @@ impl Engine {
                 format!("the answer could not be sent to the agent: {e}"),
             )
         })?;
-        let always = decision == "allow_always" && tool != rules::QUESTION_TOOL;
         let state = if decision == "deny" {
             "denied"
         } else {
@@ -74,8 +119,16 @@ impl Engine {
         let stored =
             json!({"decision": decision, "message": message, "answers": answers}).to_string();
         self.db(|c| {
-            if always {
-                db::exec(c, "INSERT INTO rules (task_id, tool, created_ts) VALUES (?1, ?2, ?3)", params![task_id, tool, now()])?;
+            if scope == "task" {
+                db::exec(c, "INSERT INTO rules (task_id, tool, prefix, created_ts) VALUES (?1, ?2, ?3, ?4)", params![task_id, tool, prefix, now()])?;
+            } else if scope == "project" {
+                db::exec(
+                    c,
+                    "INSERT INTO project_rules (project_id, tool, prefix, created_ts) \
+                     SELECT project_id, ?2, ?3, ?4 FROM tasks WHERE id = ?1 AND NOT EXISTS \
+                     (SELECT 1 FROM project_rules r WHERE r.project_id = tasks.project_id AND r.tool = ?2 AND r.prefix = ?3)",
+                    params![task_id, tool, prefix, now()],
+                )?;
             }
             db::exec(
                 c,
@@ -92,15 +145,51 @@ impl Engine {
             task_id,
             sid,
             "answer",
-            json!({"permission_id": perm_id, "tool": tool, "decision": decision, "message": message, "answers": answers, "by": "person"}),
+            json!({"permission_id": perm_id, "tool": tool, "decision": decision, "message": message, "answers": answers, "by": "person",
+                "scope": scope, "prefix": prefix}),
         );
         self.rec(
             "person",
             "permission.answer",
             &subject(task_id),
-            json!({"permission": perm_id, "tool": tool, "decision": decision, "message": clip(&message, 1000), "answers": answers}),
+            json!({"permission": perm_id, "tool": tool, "decision": decision, "message": clip(&message, 1000), "answers": answers,
+                "scope": scope, "prefix": prefix}),
         )
         .map_err(|e| no(500, e))?;
+        Ok(json!({"ok": true}))
+    }
+
+    /// Take back an "always allow" given for a project. Requests it covered ask again from the next one on.
+    pub fn remove_project_rule(&self, project_id: i64, rule_id: i64) -> R<Value> {
+        let rule = self
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT * FROM project_rules WHERE id = ?1 AND project_id = ?2",
+                    params![rule_id, project_id],
+                )
+            })?
+            .ok_or_else(|| no(404, "this project has no such rule"))?;
+        self.db(|c| {
+            db::exec(
+                c,
+                "DELETE FROM project_rules WHERE id = ?1",
+                params![rule_id],
+            )
+        })?;
+        self.rec(
+            "person",
+            "project.rule_removed",
+            &format!("project/{project_id}"),
+            json!({"project": project_id, "tool": rule["tool"], "prefix": rule["prefix"]}),
+        )
+        .map_err(|e| {
+            no(
+                500,
+                format!("the change could not be written to the record: {e}"),
+            )
+        })?;
+        self.emit(0, 0, "state", json!({"project": project_id}));
         Ok(json!({"ok": true}))
     }
 

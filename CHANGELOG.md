@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- "Always allow" is finer and lasts longer. On a command it holds for the words the command starts with (`cargo test`,
+  offered as the program and its subcommand, editable), never for a line that does more than run one program (`;`,
+  `&&`, `|`, `$(...)` and the like ask again). It holds for the rest of the task or, new, for every task of the
+  project. A project's settings list what it always allows, each with Take back. Your rules still win over it.
 - The jump box is a command menu: focused (or Ctrl K), it lists the open tasks and every place to go and thing to
   do (New task, Add a project, Settings, Record...). Typing narrows it by a task's number, title or project; the
   arrow keys move, Enter takes the marked one, Escape clears and closes, and it says when nothing matches.

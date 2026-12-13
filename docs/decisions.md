@@ -151,6 +151,15 @@ are settings like the others, so the file, the variables, `workroom config` and 
   person reading it and survives a new data folder. The agent program, its sign-in, the data folder and the port stay
   the same for every project: they are this machine's, not the work's. The project table is where a later per-project
   setting goes too, such as the tool servers (MCP) an agent of that project may use, which today it may not.
+- **"Always allow", since:** an answer to a request can stand for later ones, for the rest of the task or for every
+  task of the project, and on a command for the words it starts with ("cargo test"), so allowing one test run no
+  longer allows every command. A prefix covers only one simple command: a line with `;`, `&`, `|`, `` ` ``, `$`, a
+  redirection, a group or a backslash is never covered and asks, since what follows such a character is a command of
+  its own. These are answers, not settings: they hold at once, live in Workroom's database, are written to the record
+  with what they cover and where, and a project's are listed in its settings with Take back. They do not change
+  "Before you start", which names the rules they sit under. A rule that refuses a kind of request wins over them, and
+  a question to the person or a reviewer's reading is never changed by them. Not chosen: patterns (`cargo *`), which
+  read wider than they look; and allowing a prefix through `&&`, which would need a shell parser to be right.
 - **Would change it:** work that is not a git repository, where "finishing" a task is a step other than a merge.
 
 ## 12. Reached from elsewhere: an address, a password, and nothing more

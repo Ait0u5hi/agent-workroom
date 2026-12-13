@@ -390,6 +390,24 @@ try {
   ok(/project\.track/.test(rec) && /project\.new_folder/.test(rec), "starting to track a folder and making a new one are in the record");
   ok(b.errors.length === 0, "no script error, and nothing the page's content rules refused", b.errors.join("; "));
 
+  // "Always allow" for every task of a project: offered on the request, listed in the project's settings, taken back there.
+  const first = await b.evaluate("fetch('/api/state').then((r) => r.json()).then((s) => String(s.projects[0].id))");
+  await b.click("#task-new"); await b.type("#task-title", "Three"); await b.type("#task-prompt", "write b.txt three"); await b.type("#task-project", first); await b.click("#task-create");
+  await b.until("document.querySelector('#t-title').textContent === 'Three' && !document.querySelector('#task').hidden", "the third task to open");
+  await b.click("#act-start");
+  await b.wait("#asks .perm-always-project", 30000);
+  ok(/Always allow Write/.test(await b.text("#asks .always-row")) && /^in T\d+$/.test(await b.text("#asks .perm-always")), "a request offers to always allow it in this task or in the whole project", await b.text("#asks .always-row"));
+  await shot("always-allow.png");
+  await b.click("#asks .perm-always-project"); await ready();
+  await b.until("/Write \\(this project\\)/.test(document.querySelector('#t-meta').textContent)", "the header to name the project's always-allow");
+  const own = await b.evaluate("fetch(`/api/tasks/${document.querySelector('#t-key').textContent.slice(1)}`).then((r) => r.json()).then((v) => v.task.project_id)");
+  await b.evaluate("location.hash = 'tasks'"); await b.wait(`#project-table tr[data-project="${own}"] .project-settings-open`, 5000);
+  await b.click(`#project-table tr[data-project="${own}"] .project-settings-open`); await b.wait("#ps-allowed .allowed-row", 5000);
+  ok(/Write/.test(await b.text("#ps-allowed .allowed-row")), "the project's settings list what it always allows", await b.text("#ps-allowed"));
+  await b.click("#ps-allowed .allowed-remove");
+  await b.until("!document.querySelector('#ps-allowed .allowed-row') && /Nothing yet/.test(document.querySelector('#ps-allowed').textContent)", "the rule to be taken back");
+  ok(/project\.rule_removed/.test(await b.evaluate("fetch('/api/record?limit=50').then((r) => r.text())")), "taking it back is in the record");
+  await b.click("#ps-close");
   // The sign-in page. A page password is set while the program runs, and the browser asks by another name than
   // 127.0.0.1 (Chromium sends *.localhost to this machine), so it is not taken as this user's own.
   execFileSync(path.resolve(bin), ["password", "set"], { input: "a page password for the browser\n", env: { ...process.env, WORKROOM_CONFIG: `${base}/settings.toml` } });

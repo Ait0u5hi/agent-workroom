@@ -1319,7 +1319,62 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(any(e["action"] == "workroom.restart" for e in w.ok("GET", "/api/record")["entries"]), "the restart is in the record")
         w.kill(signal.SIGTERM)
 
-    for part in (part19, part20, part21, part23, part24, part25, part27, part28, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
+    def part29():
+        """"always allow" on a command holds for the words it starts with, and for a project when asked; it can be taken back"""
+        p29 = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo29"))})
+        t = new("Prefix", "bash echo one\nbash echo two\nbash echo three; echo sneaky\nbash ls", mode="ask", proj=p29)
+        h.ok("POST", f"/api/tasks/{t}/start")
+        v = h.wait(t, lambda v: v["permissions"])
+        p = v["permissions"][0]
+        check(p["prefix"] == "echo one" and h.ok("GET", "/api/state")["waiting"][-1]["prefix"] == "echo one",
+              "a command's request offers its program and first word as the words to always allow", str(p))
+        status, d = h.call("POST", f"/api/permissions/{p['id']}/answer", {"decision": "allow_always", "prefix": "ls"})
+        check(status == 400 and "does not start with" in d["error"], "words the command does not start with are refused", str(d))
+        status, d = h.call("POST", f"/api/permissions/{p['id']}/answer", {"decision": "allow_always", "scope": "everywhere"})
+        check(status == 400, "a scope that is not task or project is refused")
+        h.ok("POST", f"/api/permissions/{p['id']}/answer", {"decision": "allow_always", "prefix": "echo"})
+        v = h.wait(t, lambda v: v["permissions"])
+        q = v["permissions"][0]
+        check(q["input"]["command"] == "echo three; echo sneaky" and q["prefix"] is None,
+              "a command allowed by its first words ran without asking, and one that does more than one thing asks", str(q))
+        status, d = h.call("POST", f"/api/permissions/{q['id']}/answer", {"decision": "allow_always", "prefix": "echo"})
+        check(status == 400 and "more than run one program" in d["error"], "and no words can be allowed for it", str(d))
+        h.ok("POST", f"/api/permissions/{q['id']}/answer", {"decision": "deny"})
+        v = h.wait(t, lambda v: v["permissions"])
+        r = v["permissions"][0]
+        check(r["input"]["command"] == "ls", "another program asks", str(r))
+        h.ok("POST", f"/api/permissions/{r['id']}/answer", {"decision": "allow_always", "scope": "project", "prefix": "ls"})
+        v = h.wait(t, idle)
+        check(any(e["kind"] == "answer" and e["data"].get("by") == "rule" and "echo two" in json.dumps(e["data"]) for e in v["events"])
+              and 'commands that start with "echo"' in v["rules"] and 'commands that start with "ls" (this project)' in v["rules"],
+              "the task lists what it allows without asking, in words", str(v["rules"]))
+        rec = record_of(h, t, "permission.answer")
+        check([(x["scope"], x["prefix"]) for x in rec if x["decision"] == "allow_always"] == [("task", "echo"), ("project", "ls")],
+              "the record holds each always-allow with what it covers and where", str(rec))
+        # A second task of the same project: "ls" passes without asking, "echo" asks again.
+        t2 = new("Prefix 2", "bash ls -a\nbash echo again", mode="ask", proj=p29)
+        h.ok("POST", f"/api/tasks/{t2}/start")
+        v = h.wait(t2, lambda v: v["permissions"])
+        check(v["permissions"][0]["input"]["command"] == "echo again"
+              and any(e["kind"] == "answer" and e["data"].get("message") == "allowed for this project by a person" for e in v["events"]),
+              "a project's always-allow holds in its other tasks, and a task's does not", str(v["permissions"]))
+        h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "allow"}); h.wait(t2, idle)
+        allowed = next(x for x in h.ok("GET", "/api/state")["projects"] if x["id"] == p29["id"])["allowed"]
+        other = next(x for x in h.ok("GET", "/api/state")["projects"] if x["id"] == project["id"])["allowed"]
+        check([(a["tool"], a["prefix"], a["words"]) for a in allowed] == [("Bash", "ls", 'commands that start with "ls"')] and other == [],
+              "the project lists what it always allows, and no other project has it", str(allowed))
+        status, _ = h.call("POST", f"/api/projects/{project['id']}/rules/{allowed[0]['id']}/remove", {})
+        check(status == 404, "a rule is taken back only from its own project")
+        h.ok("POST", f"/api/projects/{p29['id']}/rules/{allowed[0]['id']}/remove", {})
+        check(next(x for x in h.ok("GET", "/api/state")["projects"] if x["id"] == p29["id"])["allowed"] == []
+              and any(e["action"] == "project.rule_removed" and e["detail"]["prefix"] == "ls" for e in h.ok("GET", "/api/record")["entries"]),
+              "taken back, it is gone, and the record says so")
+        h.ok("POST", f"/api/tasks/{t2}/prompt", {"text": "bash ls"})
+        v = h.wait(t2, lambda v: v["permissions"])
+        check(v["permissions"][0]["input"]["command"] == "ls", "after it is taken back, the command asks again")
+        h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "deny"}); h.wait(t2, idle)
+
+    for part in (part29, part19, part20, part21, part23, part24, part25, part27, part28, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
         try:
             part()
         except Exception as e:
