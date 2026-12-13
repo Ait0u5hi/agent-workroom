@@ -12,6 +12,22 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   agents see the system's certificate list; Copilot CLI installed with npm runs its native program, with no node; a
   script whose interpreter the sandbox does not show is refused before the turn. A first real turn ran with Antigravity
   CLI; Copilot CLI reached GitHub but the account had no quota left: see [docs/agents.md](docs/agents.md).
+- Adding a project, made easier: the Add a project dialog and the setup step list the git repositories found under
+  your home folder (newest first, with a filter and "look in"), let you click through folders, clone a repository from
+  an `https://`, `ssh://` or `user@host:path` address with this machine's own git sign-in, or make a new empty folder.
+  A folder git does not track can be added too: the check says adding it starts tracking it with git and names files
+  that look like secrets, and the button reads "Start tracking and add". `POST /api/projects/scan`, `POST /api/folders`,
+  `POST /api/projects/clone`, `POST /api/projects/new-folder`, and `start_tracking` on `POST /api/projects`;
+  `project.clone`, `project.new_folder` and `project.track` in the record.
+- "Before you start" reads as a summary instead of a wall of text: what agents can and can't do side by side, your
+  rules with their answers, and a short "Good to know"; the paths, the network list with ports and each project's own
+  settings are folded under "Show details". The line about the page password is true again now that the page has one.
+  The text is version 3, so it is asked once more. `GET /api/consent` gives `text` (`intro`, `can`, `cannot`, `rules`,
+  `rules_note`, `projects`, `good_to_know`, `details`) in place of `intro` and `sections`.
+- A turn that fails no longer looks like one that finished: the task says "turn failed" in red with the reason, the
+  Cockpit card offers "Retry the turn" (sends the turn's prompt again), and Finish and Ask for review are not offered
+  while the task's branch holds no change. `/api/state` and `/api/tasks/ID` give each task's `last_turn` (`state`,
+  `outcome`, `ended_ts` of the author's last turn).
 - Choose the page password in the browser: `workroom start --host ADDRESS` with no password set no longer refuses to
   start. It prints a one-time setup link (`http://ADDRESS:PORT/#setup=CODE`); the browser that opens it chooses the
   password and is signed in, and the link is used up. Until then a browser elsewhere gets only that page.

@@ -38,6 +38,8 @@ try {
   await b.click("#setup-skip");
   await b.wait("#consent:not([hidden])", 10000);
   ok(/no network at all/.test(await b.text("#consent-body")) && /not a virtual machine/.test(await b.text("#consent-body")), "\"Before you start\" is shown first and says what is true here", await b.text("#consent-body"));
+  ok(await b.evaluate("(() => { const d = document.querySelector('#consent-body details'); return !!d && !d.open && /fake_claude/.test(d.textContent) && !/fake_claude/.test(document.querySelector('#consent-body').innerText); })()"),
+    "it opens as a summary: the paths are under Show details, folded", await b.text("#consent-body"));
   await shot("before-you-start.png");
   await b.click("#consent-later");
   ok(await b.evaluate("!document.querySelector('#consent-banner').hidden"), "put off, the page says that no agent starts until it is read");
@@ -182,11 +184,83 @@ try {
   ok(/agent\.egress = "example\.org:443"/.test(await b.text("#su-file")) && /wins over the file/.test(await b.text("#su-network")) && !/\bnull\b/.test(await b.text("#su-network")), "the network step adds a place to the list, and says what wins over the file", await b.text("#su-network"));
   await shot("setup-network.png");
   await b.click("#su-next"); await b.until("/You have accepted this/.test(document.querySelector('#su-consent').textContent) && !document.querySelector('#su-consent-later').hidden", "the consent step");
-  await b.click("#su-next"); await b.type("#su-path", repo); await b.click("#su-check"); await b.wait("#su-add", 10000);
+  await b.click("#su-next"); await b.wait("#su-picker [data-pick=clone]", 5000);
+  ok(await b.evaluate("document.querySelectorAll('#su-picker [data-pick]').length") === 4, "the project step offers found repositories, browsing, a clone and a new folder");
+  await b.type("#su-path", repo); await b.click("#su-check"); await b.wait("#su-add", 10000);
   ok(/Already a project/.test(await b.text("#su-add")) && await b.evaluate("document.querySelector('#su-add').disabled"), "the project step checks a folder and knows it is already a project");
   await b.click("#su-next"); await b.click(".su-idea"); await b.until("document.querySelector('#su-next').textContent === 'Start the task'", "an idea to fill the prompt");
   await b.click("#su-next"); await b.until("document.querySelector('#t-key').textContent === 'T3' && /^Explain/.test(document.querySelector('#t-title').textContent)", "the first task to open");
   ok(await b.evaluate("document.querySelector('#setup').hidden"), "the last step makes the task and opens it");
+
+  // A turn that fails is not shown as one that finished: no "ready for you", nothing to finish or review, a way to retry.
+  const failing = await b.evaluate(`fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: 1, title: "Fails", prompt: "fail" }) }).then((r) => r.json()).then((t) => t.id)`);
+  await b.evaluate(`fetch("/api/tasks/${failing}/start", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then((r) => r.status)`);
+  await b.evaluate(`location.hash = 'task-${failing}'`);
+  await b.until("document.querySelector('#t-state').textContent === 'turn failed'", "the failed turn", 40000);
+  await b.until("!document.querySelector('#act-retry').hidden && document.querySelector('#act-anyway').hidden && document.querySelector('#act-merge').hidden && document.querySelector('#act-review').hidden", "the buttons of a failed turn");
+  ok(/ended with code 3/.test(await b.text("#t-note")) && !/ready for you/.test(await b.text("#details")), "a failed turn says so, and offers Retry instead of Finish or Ask for review", await b.text("#details"));
+  await b.evaluate("location.hash = 'cockpit'"); await b.wait(`.need[data-task='${failing}'] .need-retry`, 10000);
+  ok(/turn failed/.test(await b.text(`.need[data-task='${failing}']`)) && !/Ask for review/.test(await b.text(`.need[data-task='${failing}']`)), "the Cockpit card of a failed turn says so and offers Retry", await b.text(`.need[data-task='${failing}']`));
+  await b.click(`.need[data-task='${failing}'] .need-retry`);
+  await b.until(`fetch("/api/tasks/${failing}").then((r) => r.json()).then((v) => v.turns.length === 2 && v.turns[1].prompt === "fail" && v.turns[1].state !== "running")`, "the retried turn", 40000);
+  ok(true, "Retry sends the failed turn's prompt again");
+
+  // Finding a project's folder without typing it: the repositories found on this machine, clicking through folders,
+  // a clone, a new folder. A folder git does not track becomes a project by starting to track it, after the check
+  // says what its first commit would take.
+  const gx = (dir, ...a) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a]).toString();
+  const other = `${base}/code/other`; fs.mkdirSync(other, { recursive: true });
+  gx(other, "init", "-q", "-b", "trunk"); fs.writeFileSync(`${other}/notes.txt`, "x\n"); gx(other, "add", "-A"); gx(other, "commit", "-q", "-m", "first");
+  const writing = `${base}/writing`; fs.mkdirSync(writing);
+  fs.writeFileSync(`${writing}/chapter1.md`, "It begins.\n"); fs.writeFileSync(`${writing}/.env`, "KEY=1\n");
+  await b.evaluate("location.hash = 'cockpit'"); await b.click("#project-new");
+  await b.wait("#project-dialog:not([hidden]) #project-picker [data-role=look]", 5000);
+  await b.evaluate(`(() => { const i = document.querySelector('#project-picker [data-role=look]'); i.value = ${JSON.stringify(base)}; document.querySelector('#project-picker [data-role=scan]').click(); })()`);
+  await b.until(`/in ${base.replace(/\//g, "\\/")},/.test(document.querySelector('#project-picker .ap-status').textContent)`, "the scan of the test folder", 15000);
+  const found = await b.text("#project-picker-found");
+  ok(/other/.test(found) && /trunk/.test(found) && /repo[\s\S]*added/.test(found) && !/writing/.test(found),
+    "the scan finds the git repositories under a folder, with their branch, and marks the one that is a project already", found);
+  await b.type("#project-picker [data-role=filter]", "oth");
+  ok(await b.evaluate("document.querySelectorAll('#project-picker-found .ap-item').length") === 1, "the filter narrows what was found");
+  await b.evaluate("document.querySelector('#toast').hidden = true"); await shot("add-project-found.png");
+  await b.click("#project-picker-found .ap-item"); await b.wait("#project-check:not([hidden]) [data-check=repository]", 10000);
+  ok(/git, branch trunk/.test(await b.text("[data-check=repository]")) && /^Add project$/.test(await b.text("#pc-add")), "a found repository goes to the same first-project check", await b.text("#pc-body"));
+  await b.click("#pc-back");
+  // Browse to a plain folder.
+  await b.click("#project-picker [data-pick=browse]"); await b.wait("#project-picker [data-role=where]", 5000);
+  await b.evaluate(`(() => { const i = document.querySelector('#project-picker [data-role=where]'); i.value = ${JSON.stringify(base)}; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); })()`);
+  await b.until(`[...document.querySelectorAll('#project-picker-folders .ap-item')].some((e) => /writing/.test(e.textContent))`, "the test folder's listing");
+  ok(/repo[\s\S]*git[\s\S]*added/.test(await b.text("#project-picker-folders")), "browsing marks git repositories and projects", await b.text("#project-picker-folders"));
+  await b.evaluate("[...document.querySelectorAll('#project-picker-folders .ap-item')].find((e) => /writing/.test(e.textContent)).click()");
+  await b.until("/Use writing \\(not tracked with git yet\\)/.test(document.querySelector('#project-picker [data-role=use]').textContent)", "the plain folder to open");
+  await shot("add-project-browse.png");
+  await b.click("#project-picker [data-role=use]"); await b.wait("#project-check:not([hidden]) [data-check=files]", 10000);
+  ok(/look at this/.test(await b.text("[data-check=repository]")) && /starts tracking/.test(await b.text("[data-check=repository]")) && /\.env/.test(await b.text("[data-check=secrets]"))
+    && await b.text("#pc-add") === "Start tracking and add" && !fs.existsSync(`${writing}/.git`),
+    "a plain folder can be added: the check says it starts tracking it, names files that look secret, and changes nothing yet", await b.text("#pc-body"));
+  await b.evaluate("document.querySelector('#toast').hidden = true"); await shot("add-project-plain-folder.png");
+  const nBefore = await b.evaluate("document.querySelectorAll('#projects .project').length");
+  await b.click("#pc-add"); await b.until(`document.querySelectorAll('#projects .project').length === ${nBefore + 1}`, "the plain folder to be added");
+  ok(gx(writing, "ls-files").includes("chapter1.md") && gx(writing, "status", "--porcelain") === "", "starting to track a folder commits its files, leaving nothing uncommitted");
+  // A clone takes https and ssh addresses only.
+  await b.click("#project-new"); await b.click("#project-picker [data-pick=clone]");
+  await b.type("#project-picker [data-role=url]", "/etc"); await b.click("#project-picker [data-role=clone]");
+  await b.until("/not a repository address/.test(document.querySelector('#toast').textContent)", "the clone of a local path to be refused");
+  ok(true, "a clone of a local path is refused, in words");
+  await b.type("#project-picker [data-role=url]", "https://example.com/team/field-guide.git");
+  ok(await b.evaluate("document.querySelector('#project-picker [data-role=name]').placeholder") === "field-guide", "the clone's folder name comes from the address");
+  await b.evaluate("document.querySelector('#toast').hidden = true"); await shot("add-project-clone.png");
+  // A new folder.
+  await b.click("#project-picker [data-pick=new]");
+  await b.type("#project-picker [data-role=name]", "field-notes"); await b.type("#project-picker [data-role=parent]", base);
+  await b.click("#project-picker [data-role=create]"); await b.wait("#project-check:not([hidden]) [data-check=repository]", 10000);
+  ok(/git, branch main/.test(await b.text("[data-check=repository]")) && fs.existsSync(`${base}/field-notes/.git`), "a new folder is made, tracked with git, and checked", await b.text("#pc-body"));
+  await b.click("#pc-add"); await b.until(`document.querySelectorAll('#projects .project').length === ${nBefore + 2}`, "the new folder to be added");
+  await b.click("#project-new"); await b.until("/field-notes[\\s\\S]*added/.test(document.querySelector('#project-picker-found')?.textContent ?? '')", "the scan to know the new project", 15000);
+  ok(true, "opened again, the dialog scans again and knows what was added");
+  await b.click("#project-cancel");
+  const rec = fs.readFileSync(`${base}/data/record/ledger.ndjson`, "utf8");
+  ok(/project\.track/.test(rec) && /project\.new_folder/.test(rec), "starting to track a folder and making a new one are in the record");
   ok(b.errors.length === 0, "no script error, and nothing the page's content rules refused", b.errors.join("; "));
 
   // The sign-in page. A page password is set while the program runs, and the browser asks by another name than

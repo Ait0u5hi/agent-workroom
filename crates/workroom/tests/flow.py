@@ -28,7 +28,7 @@ def check(ok, what, detail=""):
 
 
 # The version of "Before you start" this program shows, as a script that accepts it must name it.
-CONSENT = "2"
+CONSENT = "3"
 
 
 class Workroom:
@@ -139,6 +139,7 @@ def main():
     try:
         h.start()
         flow(h, home, repo)
+        adding(h, base, home, repo)
         harder(base, others)
         acp_flow(base, others)
     finally:
@@ -376,6 +377,59 @@ def flow(h, home, repo):
         check("Agent Workroom" in page and "script-src 'self'" in r.headers.get("Content-Security-Policy", ""), "the page is served with its content rules")
 
 
+def adding(h, base, home, repo):
+    # Finding a project's folder without typing it, and making one: a scan, a listing, a clone, a new folder, and a
+    # folder git does not track yet. Reads change nothing; each change is in the record.
+    scan = h.ok("POST", "/api/projects/scan", {"root": str(base)})
+    found = {f["path"]: f for f in scan["found"]}
+    check(str(repo) in found and found[str(repo)]["project"] and found[str(repo)]["branch"] == "main" and not scan["cut"],
+          "a scan finds the repository under a folder, with its branch, and knows it is a project", scan)
+    listing = h.ok("POST", "/api/folders", {"path": str(base)})
+    check(any(e["name"] == "repo" and e["git"] and e["project"] for e in listing["entries"]) and listing["parent"] == str(base.parent),
+          "a listing of a folder marks git repositories and projects", listing)
+    status, d = h.call("POST", "/api/folders", {"path": "relative/folder"})
+    check(status == 400, "a listing takes an absolute folder only", d)
+    for url in ["/etc", "file:///etc", "ext::sh -c id", "--upload-pack=id", "http://example.com/r.git", "git@host:-oProxyCommand=id"]:
+        status, d = h.call("POST", "/api/projects/clone", {"url": url, "into": str(base)})
+        check(status == 400 and "not a repository address" in d.get("error", ""), f"a clone of {url!r} is refused before git runs", d)
+    status, d = h.call("POST", "/api/projects/clone", {"url": "https://example.com/team/repo.git", "into": str(base)})
+    check(status == 409 and "there already" in d.get("error", ""), "a clone never goes into a folder that is there already", d)
+
+    plain = base / "plain"
+    plain.mkdir()
+    (plain / "notes.md").write_text("words\n")
+    (plain / "node_modules").mkdir()
+    (plain / "node_modules" / "big.js").write_text("x\n")
+    seen = h.ok("POST", "/api/projects/check", {"path": str(plain)})
+    check(seen["ok"] and seen["track"] and seen["checks"][0]["level"] == "warn" and not (plain / ".git").exists(),
+          "a folder git does not track passes the check, offered tracking, and checking changes nothing", seen)
+    status, d = h.call("POST", "/api/projects", {"path": str(plain)})
+    check(status == 400 and not (plain / ".git").exists(), "without start_tracking, such a folder is refused and left alone", d)
+    p = h.ok("POST", "/api/projects", {"path": str(plain), "start_tracking": True})
+    tracked = git(plain, "ls-files").split()
+    check(p["base_branch"] == "main" and tracked == ["notes.md"], "with start_tracking it is tracked, its build output left out, and added", tracked)
+    seen = h.ok("POST", "/api/projects/check", {"path": str(home)})
+    check(not seen["ok"] and not seen["track"], "Workroom's own data folder is never offered tracking", seen)
+    status, d = h.call("POST", "/api/projects", {"path": str(home), "start_tracking": True})
+    check(status == 400 and "own data" in d.get("error", "") and not (home / ".git").exists(), "nor tracked when asked", d)
+    status, d = h.call("POST", "/api/projects", {"path": str(base), "start_tracking": True})
+    check(status == 400 and not (base / ".git").exists(), "nor is a folder that holds Workroom's data", d)
+
+    made = h.ok("POST", "/api/projects/new-folder", {"parent": str(base), "name": "field notes"})
+    check((pathlib.Path(made["path"]) / ".git").is_dir() and made["branch"] == "main", "a new folder is made and tracked from the start", made)
+    for bad in ["../out", ".hidden", "a/b", ""]:
+        status, d = h.call("POST", "/api/projects/new-folder", {"parent": str(base), "name": bad})
+        check(status == 400, f"a new folder named {bad!r} is refused", d)
+    status, d = h.call("POST", "/api/projects/new-folder", {"parent": str(repo), "name": "inner"})
+    check(status == 400 and not (repo / "inner").exists(), "a new folder is not made inside a repository", d)
+    status, d = h.call("POST", "/api/projects/new-folder", {"parent": str(home), "name": "x"})
+    check(status == 400 and not (home / "x").exists(), "nor inside Workroom's own data", d)
+    status, d = h.call("POST", "/api/projects/new-folder", {"parent": str(base), "name": "other"}, headers={"origin": "http://evil.example"})
+    check(status == 403 and not (base / "other").exists(), "a new folder is made only from Workroom's own page", d)
+    rec = (home / "record" / "ledger.ndjson").read_text()
+    check('"project.track"' in rec and '"project.new_folder"' in rec, "starting to track and making a folder are in the record")
+
+
 def new_repo(path):
     path.mkdir()
     git(path, "init", "-q", "-b", "main")
@@ -552,11 +606,18 @@ def harder(base, others):
               and any(e["kind"] == "note" and "starts the turn again" in e["data"]["text"] for e in v["events"])
               and [x["started_again"] for x in record_of(h, t, "turn.end")] == [True, False],
               "a turn that lost its sign-in is started again by Workroom and then finishes", str(v["turns"]))
+        ok_turn = v["task"]["last_turn"]
+        t_done = t
         t = new("Sign-in gone", "authfail always")
         h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, lambda v: idle(v) and len(v["turns"]) >= 2)
         time.sleep(1.0); v = h.task(t)
         check([x["state"] for x in v["turns"]] == ["failed", "failed"] and any(e["kind"] == "note" and "Run `claude` yourself" in e["data"]["text"] for e in v["events"]),
               "when the sign-in stays lost Workroom tries once more and then says what to do, and does not go on trying", str(v["turns"]))
+        listed = {x["id"]: x.get("last_turn") for x in h.ok("GET", "/api/state")["tasks"]}
+        check(ok_turn["state"] == "done" and v["task"]["last_turn"]["state"] == "failed" and "authenticate" in v["task"]["last_turn"]["outcome"]
+              and listed[t_done]["state"] == "done" and listed[t]["state"] == "failed" and v["task"]["state"] == "idle",
+              "a task and the task list say how the author's last turn ended, so a failed turn is not shown as one that finished",
+              f"{ok_turn} {v['task'].get('last_turn')} {listed.get(t)}")
 
     def part10():
         """work that cannot be brought out of the sandbox is not lost, and the turn does not say 'finished'"""
@@ -789,7 +850,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(status == 409 and "Before you start" in said.get("error", ""), "no agent starts before \"Before you start\" is accepted", str(said))
         check(not (home0 / "worktrees" / f"t{t}").exists(), "and nothing was made for it in the project")
         c = h0.ok("GET", "/api/consent")
-        check(c["accepted"] is False and c["version"] == int(CONSENT) and any("api.anthropic.com" in x["text"] or "no network" in x["text"] for x in c["sections"]),
+        check(c["accepted"] is False and c["version"] == int(CONSENT) and ("api.anthropic.com" in json.dumps(c["text"]) or "no network" in json.dumps(c["text"])),
               "the page is given the text, built from the settings this program runs with", str(c)[:300])
         status, said = h0.call("POST", "/api/consent", {"hash": "0" * 64})
         check(status == 409 and h0.ok("GET", "/api/consent")["accepted"] is False, "a text other than the one shown now is not accepted", str(said))
@@ -1109,9 +1170,9 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         rules = {"WORKROOM_RULES_EDITS": "allow", "WORKROOM_RULES_COMMANDS": "deny", "WORKROOM_RULES_FINISH_UNREVIEWED": "deny"}
         w = Workroom(home22, rules, accept=False).start(); others.append(w)
         c = w.ok("GET", "/api/consent")
-        text = " ".join(x["text"] for x in c["sections"])
-        check("goes ahead without asking you for: changing files" in text and "refused, without asking you, for: running commands" in text
-              and "a review approved the change" in text, "\"Before you start\" says the person's rules", text[-600:])
+        rows = {r["label"]: r["value"] for r in c["text"]["rules"]}
+        check(rows.get("Change files") == "Goes ahead" and rows.get("Run commands") == "Refused"
+              and "after a review approved it" in rows.get("Finish a task", ""), "\"Before you start\" says the person's rules", str(rows))
         w.ok("POST", "/api/consent", {"hash": c["hash"]})
         check(w.ok("GET", "/api/state")["agent"]["rules"] == {"edits": "allow", "commands": "deny", "other_tools": "ask", "finish_unreviewed": "deny"},
               "the page is told the rules")
@@ -1166,8 +1227,9 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               "`config project DIR list` says what the project sets and what it has as every project", r.stdout)
         w = Workroom(home25, {"WORKROOM_CONFIG": str(cfg)}, accept=False).start(); others.append(w)
         c = w.ok("GET", "/api/consent")
-        text = " ".join(x["text"] for x in c["sections"])
-        check(f"{game}: connects only to 127.0.0.1:9; tool folders, read-only: {tools}; running commands: allow" in text,
+        text = json.dumps(c["text"])
+        check(f'"{game}", "connects only to 127.0.0.1:9", "tool folders, read-only: {tools}", "running commands: allow"' in text
+              and game.name in c["text"]["projects"],
               "\"Before you start\" names the project and what it has of its own", text[-500:])
         w.ok("POST", "/api/consent", {"hash": c["hash"]})
         pg = w.ok("POST", "/api/projects", {"path": str(game)})["id"]

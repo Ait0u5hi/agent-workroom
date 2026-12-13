@@ -83,7 +83,8 @@ prints, and any file it has touched.
 - **Someone with your account.** They can rewrite the record and its second copy together. The record shows changes made
   to one of them, not a careful change to both.
 - **Filters and merge drivers in the repository's own `.git/config`.** Those run, and an agent's `.gitattributes` file can
-  choose which files they run on. Your global git settings and the repository's hooks are not used.
+  choose which files they run on. Your global git settings and the repository's hooks are not used, with two
+  exceptions you ask for: a merge carries your git name, and a clone uses your git sign-in (it runs no hook either).
 - **What "Before you start" cannot do.** It makes sure a person was told what an agent can reach before one runs, and
   keeps when they accepted. It is not a boundary: anyone who can run this program as you can accept it.
 - **A weak check.** A passed check says that your command ended with 0 on that commit, and no more. The command runs code

@@ -15,6 +15,9 @@ const ICONS = {
   link: ["M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1", "M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"],
   shield: ["M12 3l7 3v6c0 4-3 7-7 9c-4-2-7-5-7-9V6z"],
   gear: ["M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "M12 2v3", "M12 19v3", "M2 12h3", "M19 12h3", "M5 5l2 2", "M17 17l2 2", "M5 19l2-2", "M17 7l2-2"],
+  yes: ["M5 12.5l4.5 4.5L19 7"],
+  no: ["M7 7l10 10", "M17 7L7 17"],
+  info: ["M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18", "M12 11v6", "M12 7.5v.5"],
   branch: ["M6 3v12", "M6 15a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "M18 4a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "M18 10c0 5-6 4-12 6"],
 };
 function icon(name) {
@@ -64,18 +67,22 @@ async function act(fn, okText) {
 // Finishing a task ends its work; in a git project it merges the task's branch into the base branch.
 const STATE_WORDS = { new: ["not started", ""], working: ["agent working", "info"], reviewing: ["under review", "info"], idle: ["ready for you", "warn"], reviewed: ["reviewed", "ok"], merged: ["finished", "ok"], discarded: ["discarded", ""] };
 // Where a task stands for the person: what the Cockpit and the left column sort by. A task whose agent asks something
-// waits on the person, whatever its state says.
+// waits on the person, whatever its state says. A turn that failed leaves the task waiting too, but with nothing new in
+// it to review or finish: it is told apart from a turn that ended well.
+const turnFailed = (t) => ["idle", "reviewed"].includes(t.state) && t.last_turn?.state === "failed";
 function stageOf(t) {
   if (t.pending > 0) return "asks";
   if (t.state === "new") return "new";
   if (["working", "reviewing"].includes(t.state)) return "running";
+  if (turnFailed(t)) return "failed";
   if (t.state === "idle" || t.state === "reviewed") return t.review && t.review_current ? "reviewed" : "yours";
   if (t.state === "merged") return "finished";
   return "other";
 }
-const STAGE_DOT = { asks: "warn", yours: "warn", running: "info", reviewed: "ok", finished: "", new: "", other: "" };
+const STAGE_DOT = { asks: "warn", failed: "bad", yours: "warn", running: "info", reviewed: "ok", finished: "", new: "", other: "" };
 function statePill(task) {
   if (task.pending > 0) return h("span", { class: "pill bad" }, "needs your answer");
+  if (turnFailed(task)) return h("span", { class: "pill bad", title: task.last_turn.outcome ?? "" }, "turn failed");
   const [word, cls] = STATE_WORDS[task.state] ?? [task.state, ""];
   return h("span", { class: `pill ${cls}` }, word);
 }
@@ -94,13 +101,30 @@ async function loadConsent(show = true) {
   if (!S.consent.accepted) { if (show && $("#setup").hidden) showConsent(); }
   else $("#consent").hidden = true;
 }
+// The text as a person reads it: what agents can and can't do side by side, their rules, what is good to know, and
+// the paths and per-project settings it rests on folded under "Show details".
+function consentNodes(t) {
+  const list = (items, mark, cls) => h("ul", { class: `cs-list ${cls}` }, items.map((x) => h("li", {}, h("span", { class: "cs-mark" }, icon(mark)), h("span", {}, x))));
+  return [
+    h("div", { class: "cs-card cs-two" },
+      h("div", {}, h("div", { class: "cs-head ok" }, "Agents can"), list(t.can, "yes", "ok")),
+      h("div", {}, h("div", { class: "cs-head no" }, "Agents can't"), list(t.cannot, "no", "no"))),
+    h("div", { class: "cs-card" }, h("div", { class: "cs-head" }, "Your rules"),
+      h("div", { class: "cs-rules" }, t.rules.map((r) => h("div", { class: "cs-rule" }, h("span", {}, r.label), h("span", { class: `pill ${{ ok: "ok", no: "bad", ask: "info" }[r.tone] ?? ""}` }, r.value)))),
+      t.rules_note.map((n) => h("p", { class: "dim small cs-note" }, n))),
+    t.projects ? h("div", { class: "cs-card" }, h("div", { class: "cs-head" }, "Projects with their own settings"), h("p", { class: "cs-note" }, t.projects)) : null,
+    h("div", { class: "cs-card" }, h("div", { class: "cs-head" }, "Good to know"), list(t.good_to_know, "info", "info")),
+    h("details", { class: "cs-details" }, h("summary", {}, "Show details"),
+      h("dl", {}, t.details.map((d) => [h("dt", {}, d.label), h("dd", {}, d.items.map((x) => h("div", { class: d.code ? "mono" : "" }, x)))]))),
+  ];
+}
 function showConsent() {
   const c = S.consent;
-  $("#consent-intro").textContent = c.intro;
+  $("#consent-intro").textContent = c.text.intro;
   const changed = $("#consent-changed");
   changed.hidden = !c.changed?.length;
   changed.textContent = c.changed?.length ? `You accepted this before. Since then, this changed: ${c.changed.join(", ")}.` : "";
-  $("#consent-body").replaceChildren(...c.sections.map((p) => h("div", { class: "consent-part" }, h("h4", {}, p.title), h("p", {}, p.text))));
+  $("#consent-body").replaceChildren(...consentNodes(c.text));
   $("#consent").hidden = false;
   $("#consent-accept").focus();
 }
@@ -223,7 +247,7 @@ const projectName = (id) => S.state?.projects.find((p) => p.id === id)?.name ?? 
 // The left column: where to go, and every task under its project, with a dot for where it stands.
 function renderSide() {
   const st = S.state;
-  const needs = st.tasks.filter((t) => ["asks", "yours", "reviewed"].includes(stageOf(t)));
+  const needs = st.tasks.filter((t) => ["asks", "failed", "yours", "reviewed"].includes(stageOf(t)));
   for (const c of ["#needs-count", "#tab-needs-n", "#needs-h-n"]) { $(c).textContent = String(needs.length); $(c).hidden = !needs.length; }
   $("#tasks-count").textContent = String(st.tasks.length);
   $("#projects").replaceChildren(...(st.projects.length ? st.projects.map((p) => h("div", { class: "project", "data-project": p.id },
@@ -334,7 +358,7 @@ function reloadSoon() { clearTimeout(stateTimer); stateTimer = setTimeout(() => 
 const LEVEL_WORDS = { ok: ["ok", "ok"], warn: ["look at this", "warn"], fail: ["cannot be added", "bad"] };
 async function checkProject() {
   const path = $("#project-path").value.trim();
-  if (!path) return toast("Give the folder of a git repository.", true);
+  if (!path) return toast("Give a folder's path, or pick one above.", true);
   try { S.checked = await api("POST", "/api/projects/check", { path }); }
   catch (e) { return toast(e.message, true); }
   renderProjectCheck();
@@ -356,13 +380,155 @@ function renderProjectCheck() {
   $("#pc-path").textContent = v.path;
   $("#pc-body").replaceChildren(checksTable(v));
   $("#pc-add").disabled = !v.ok || v.already;
+  $("#pc-add").textContent = v.track ? "Start tracking and add" : "Add project";
 }
 async function addProject() {
   const path = S.checked?.path;
   if (!path) return;
-  const p = await act(() => api("POST", "/api/projects", { path }), "Project added.");
+  const track = !!S.checked.track;
+  const p = await act(() => api("POST", "/api/projects", { path, start_tracking: track }), track ? "Tracking started, and the project added." : "Project added.");
   if (p) { $("#project-path").value = ""; $("#project-check").hidden = true; $("#project-dialog").hidden = true; S.checked = null; }
 }
+
+// ------------------------------------------------------------------ finding the folder of a project
+
+// Four ways to a project's folder besides typing its path: the git repositories Workroom finds on this machine,
+// clicking through folders, cloning a repository from its address, and a new empty folder. Each ends with a folder
+// path handed to `onPick`, which runs the same first-project checks a typed path gets; nothing is a project before
+// its Add button. Used by the Add a project dialog and by the setup step.
+function lastWorked(ts) {
+  if (!ts) return "";
+  const s = Date.now() / 1000 - ts;
+  if (s < 90) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400 * 2) return `${Math.round(s / 3600)} h ago`;
+  if (s < 86400 * 60) return `${Math.round(s / 86400)} days ago`;
+  return new Date(ts * 1000).toLocaleDateString();
+}
+// The first tab's label is shortened to "Found" on a phone.
+const PICK_TABS = [["found", () => ["Found", h("span", { class: "wide-only" }, " on this machine")]], ["browse", () => "Browse"], ["clone", () => "Clone"], ["new", () => "New folder"]];
+function makePicker(root, onPick) {
+  const P = { tab: "found", scan: null, dir: null, home: null, hidden: false, filter: "" };
+  const field = (label, input, note) => h("label", { class: "field" }, label, input, note ? h("span", { class: "dim small" }, note) : null);
+  const tabs = h("div", { class: "tabs picker-tabs", role: "tablist" }, ...PICK_TABS.map(([k, label]) =>
+    h("button", { type: "button", role: "tab", "data-pick": k, onclick: () => show(k) }, label())));
+  const pane = h("div", { class: "picker-pane" });
+  root.replaceChildren(tabs, pane);
+
+  function show(k, again = false) {
+    P.tab = k;
+    for (const b of tabs.children) { b.classList.toggle("on", b.dataset.pick === k); b.setAttribute("aria-selected", String(b.dataset.pick === k)); }
+    if (k === "found") return found(again);
+    ({ browse: browse, clone: clone, new: fresh })[k]();
+  }
+  function item(main, sub, pills, onclick, disabled, title) {
+    return h("button", { class: "ap-item", type: "button", disabled, onclick, title },
+      h("span", { class: "ap-main" }, h("b", {}, main), sub ? h("span", { class: "mono dim ap-sub" }, sub) : null),
+      h("span", { class: "ap-pills" }, ...pills));
+  }
+
+  // The git repositories under the home folder (or a folder the person names), newest activity first.
+  async function found(again = false) {
+    const look = h("input", { type: "text", class: "mono grow", "data-role": "look", value: P.scan?.root ?? "", placeholder: "your home folder", "aria-label": "Look in", spellcheck: "false", autocomplete: "off" });
+    const filter = h("input", { type: "search", class: "grow", "data-role": "filter", value: P.filter, placeholder: "Filter by name or path", "aria-label": "Filter", autocomplete: "off" });
+    const list = h("div", { class: "ap-list", id: `${root.id}-found` });
+    const status = h("div", { class: "dim small ap-status" });
+    const rescan = h("button", { type: "button", "data-role": "scan", onclick: () => run(look.value.trim()) }, "Scan");
+    look.addEventListener("keydown", (e) => { if (e.key === "Enter") run(look.value.trim()); });
+    pane.replaceChildren(h("div", { class: "row" }, filter, h("span", { class: "dim small" }, "in"), look, rescan), status, list);
+    const draw = () => {
+      const q = filter.value.trim().toLowerCase(); P.filter = filter.value;
+      const all = P.scan?.found ?? [];
+      const rows = all.filter((f) => !q || `${f.name} ${f.path} ${f.origin ?? ""}`.toLowerCase().includes(q));
+      list.replaceChildren(...(rows.length ? rows.map((f) => item(f.name, f.path,
+        [f.branch ? h("span", { class: "pill" }, icon("branch"), f.branch) : h("span", { class: "pill warn" }, "no branch"),
+         f.project ? h("span", { class: "pill ok" }, "added") : null, h("span", { class: "dim small" }, lastWorked(f.last))],
+        () => onPick(f.path), f.project, f.origin ? `origin: ${f.origin}` : null)) : [h("div", { class: "empty-note" }, all.length ? "Nothing matches the filter." : "No git repositories here. Browse to a folder, clone one, or start a new folder.")]));
+    };
+    filter.addEventListener("input", draw);
+    async function run(rootPath) {
+      status.textContent = "Looking for git repositories…"; rescan.disabled = true;
+      try { P.scan = await api("POST", "/api/projects/scan", { root: rootPath || undefined }); }
+      catch (e) { status.textContent = ""; rescan.disabled = false; return toast(e.message, true); }
+      rescan.disabled = false; look.value = P.scan.root;
+      const n = P.scan.found.length;
+      status.textContent = `${n} git ${n === 1 ? "repository" : "repositories"} in ${P.scan.root}, up to ${P.scan.depth} folders down (${seconds(P.scan.ms)}).` +
+        (P.scan.cut ? " It stopped early: look in a smaller folder to see more." : "") + " Hidden folders and tool folders such as node_modules are skipped.";
+      draw();
+    }
+    if (!P.scan || again) await run(look.value.trim()); else { status.textContent = `${P.scan.found.length} found in ${P.scan.root}.`; draw(); }
+  }
+
+  // Click through the folders, from the home folder.
+  async function browse(path) {
+    let v;
+    try { v = await api("POST", "/api/folders", { path: path ?? P.dir ?? undefined, hidden: P.hidden }); }
+    catch (e) { return toast(e.message, true); }
+    P.dir = v.path; P.home = v.home ?? P.home;
+    const where = h("input", { type: "text", class: "mono grow", "data-role": "where", value: v.path, "aria-label": "Folder", spellcheck: "false", autocomplete: "off" });
+    where.addEventListener("keydown", (e) => { if (e.key === "Enter") browse(where.value.trim()); });
+    const hidden = h("input", { type: "checkbox" });
+    hidden.checked = P.hidden;
+    hidden.addEventListener("change", () => { P.hidden = hidden.checked; browse(v.path); });
+    const rows = v.entries.map((e) => item(e.name, null,
+      [e.git ? h("span", { class: "pill info" }, "git") : null, e.project ? h("span", { class: "pill ok" }, "added") : null],
+      () => browse(e.path)));
+    const name = v.path.split("/").filter(Boolean).pop() ?? "/";
+    pane.replaceChildren(
+      h("div", { class: "row" },
+        h("button", { type: "button", disabled: !v.parent, title: "The folder above", onclick: () => browse(v.parent) }, "Up"),
+        h("button", { type: "button", disabled: !v.home || v.home === v.path, onclick: () => browse(v.home) }, "Home"), where),
+      h("div", { class: "ap-list", id: `${root.id}-folders` }, ...(rows.length ? rows : [h("div", { class: "empty-note" }, "No folders in here.")])),
+      h("div", { class: "row ap-foot" },
+        h("label", { class: "dim small" }, hidden, `Show hidden folders${v.hidden ? ` (${v.hidden})` : ""}`),
+        v.cut ? h("span", { class: "dim small" }, "Only the first 2000 folders are shown.") : null,
+        h("button", { class: "primary quiet", type: "button", "data-role": "use", disabled: v.project, onclick: () => onPick(v.path) },
+          v.project ? `${name} is a project` : `Use ${name}${v.git ? "" : " (not tracked with git yet)"}`)));
+  }
+
+  // Clone a repository from its address into a new folder.
+  function clone() {
+    const url = h("input", { type: "text", class: "mono", "data-role": "url", placeholder: "https://example.com/you/repo.git  or  git@example.com:you/repo.git", spellcheck: "false", autocomplete: "off" });
+    const into = h("input", { type: "text", class: "mono", "data-role": "into", value: P.home ?? "", placeholder: "your home folder", spellcheck: "false", autocomplete: "off" });
+    const name = h("input", { type: "text", class: "mono", "data-role": "name", placeholder: "from the address", spellcheck: "false", autocomplete: "off" });
+    const go = h("button", { class: "primary", type: "button", "data-role": "clone" }, "Clone");
+    url.addEventListener("input", () => { name.placeholder = (url.value.trim().replace(/\/+$/, "").split(/[/:]/).pop() ?? "").replace(/\.git$/, "") || "from the address"; });
+    go.addEventListener("click", async () => {
+      if (!url.value.trim()) return toast("Give the repository's address.", true);
+      go.disabled = true; go.textContent = "Cloning…";
+      const r = await act(() => api("POST", "/api/projects/clone", { url: url.value.trim(), into: into.value.trim() || undefined, name: name.value.trim() || undefined }), null);
+      go.disabled = false; go.textContent = "Clone";
+      if (r) { toast(`Cloned into ${r.path}.`); onPick(r.path); }
+    });
+    pane.replaceChildren(h("div", { class: "stack" },
+      field("Repository address", url),
+      h("div", { class: "row ap-two" }, field("Clone into", into), field("Folder name", name)),
+      h("div", { class: "row" }, go, h("span", { class: "dim small grow" }, "Uses this machine's own git sign-in: SSH keys or a credential helper. Workroom runs nothing from the repository (no hooks, no submodules), and checks the clone before it becomes a project."))));
+  }
+
+  // A new empty folder, tracked with git from the start.
+  function fresh() {
+    const name = h("input", { type: "text", "data-role": "name", placeholder: "e.g. field-notes", spellcheck: "false", autocomplete: "off" });
+    const parent = h("input", { type: "text", class: "mono", "data-role": "parent", value: P.home ?? "", placeholder: "your home folder", spellcheck: "false", autocomplete: "off" });
+    const go = h("button", { class: "primary", type: "button", "data-role": "create" }, "Create folder");
+    go.addEventListener("click", async () => {
+      if (!name.value.trim()) return toast("Give the new folder a name.", true);
+      const r = await act(() => api("POST", "/api/projects/new-folder", { parent: parent.value.trim() || undefined, name: name.value.trim() }), null);
+      if (r) { toast(`Made ${r.path}.`); onPick(r.path); }
+    });
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter") go.click(); });
+    pane.replaceChildren(h("div", { class: "stack" },
+      h("div", { class: "row ap-two" }, field("Name", name), field("In", parent)),
+      h("div", { class: "row" }, go, h("span", { class: "dim small grow" }, "For work that has no folder yet: writing, research, a design, a new program. It starts empty, with git keeping each task's changes apart."))));
+  }
+
+  // The home folder is known from the first listing; the other tabs start there.
+  api("POST", "/api/folders", {}).then((v) => { P.home = v.home ?? v.path; }).catch(() => {});
+  // Opened again, it starts from what was found, looked for afresh: a project added meanwhile is marked.
+  return { show, again: () => { P.filter = ""; show("found", true); } };
+}
+let picker = null;
+let suPicker = null;
 async function createTask() {
   const prompt = $("#task-prompt").value;
   const body = { project_id: Number($("#task-project").value), title: $("#task-title").value.trim() || prompt.trim().split("\n")[0].slice(0, 80), prompt: $("#task-prompt").value, model: $("#task-model").value, mode: $("#task-mode").value };
@@ -440,10 +606,10 @@ const SU = {
     await loadConsent(false).catch((e) => toast(e.message, true));
     const c = S.consent;
     if (!c) return;
-    $("#su-consent-intro").textContent = c.intro;
+    $("#su-consent-intro").textContent = c.text.intro;
     $("#su-consent-later").hidden = !S.settings?.restart;
     $("#su-consent").replaceChildren(...(c.accepted ? [h("div", { class: "banner ok" }, "You have accepted this. It is in the record.")] : []),
-      ...c.sections.map((p) => h("div", { class: "consent-part" }, h("h4", {}, p.title), h("p", {}, p.text))));
+      ...consentNodes(c.text));
     $("#su-agree").closest("label").hidden = c.accepted;
     $("#su-next").textContent = c.accepted ? "Continue" : "I agree, continue";
   },
@@ -489,6 +655,8 @@ const SU = {
   async project() {
     const have = S.state?.projects ?? [];
     $("#su-project").replaceChildren(have.length ? h("div", { class: "banner ok" }, `Already added: ${have.map((p) => p.name).join(", ")}. You can add another or continue.`) : "");
+    if (!suPicker) { suPicker = makePicker($("#su-picker"), (path) => { $("#su-path").value = path; suCheckProject(); }); suPicker.show("found"); }
+    else suPicker.again();
   },
   async task() {
     const st = S.state;
@@ -505,14 +673,15 @@ function suTaskLabel() {
 }
 async function suCheckProject() {
   const path = $("#su-path").value.trim();
-  if (!path) return toast("Give the folder of a git repository.", true);
+  if (!path) return toast("Give a folder's path, or pick one above.", true);
   let v;
   try { v = await api("POST", "/api/projects/check", { path }); } catch (e) { return toast(e.message, true); }
   const add = h("button", { class: "primary", id: "su-add", type: "button", disabled: !v.ok || v.already, onclick: async () => {
-    const p = await act(() => api("POST", "/api/projects", { path: v.path }), "Project added.");
+    const p = await act(() => api("POST", "/api/projects", { path: v.path, start_tracking: !!v.track }), v.track ? "Tracking started, and the project added." : "Project added.");
     if (p) { await loadState().catch(() => {}); $("#su-path").value = ""; SU.project(); }
-  } }, v.already ? "Already a project" : "Add project");
+  } }, v.already ? "Already a project" : v.track ? "Start tracking and add" : "Add project");
   $("#su-project").replaceChildren(h("div", { class: "pc-path mono" }, v.path), checksTable(v), h("div", { class: "row spaced" }, add));
+  $("#su-project").scrollIntoView({ block: "nearest" });
 }
 async function suNext() {
   const [key] = STEPS[S.su];
@@ -601,6 +770,20 @@ function askWhat(p) {
   if (i.file_path) return [`asks to ${p.tool === "Read" ? "read" : "edit"}`, h("pre", {}, local(i.file_path))];
   return [`asks to use ${p.tool}`, h("pre", {}, JSON.stringify(i).slice(0, 300))];
 }
+// Why a turn failed, in one line: the first part of what Workroom wrote, which names the cause.
+function failWords(turn) {
+  const why = String(turn?.outcome ?? "").split("; ")[0];
+  return why ? `The agent's last turn failed: ${why}.` : "The agent's last turn failed.";
+}
+// A failed turn is tried again by sending its prompt once more: the agent resumes its conversation and the work so far.
+async function retryTurn(id) {
+  const v = S.view?.task.id === id ? S.view : await api("GET", `/api/tasks/${id}`).catch((e) => (toast(e.message, true), null));
+  if (!v) return;
+  const roles = Object.fromEntries(v.sessions.map((s) => [s.id, s.role]));
+  const last = [...(v.turns ?? [])].reverse().find((t) => roles[t.session_id] === "author");
+  if (!last) return toast("There is no turn to try again. Send a follow-up instead.", true);
+  return act(() => api("POST", `/api/tasks/${id}/prompt`, { text: last.prompt }), "The turn is tried again.");
+}
 // One card for one task that waits on the person, with the buttons that answer it.
 function needCard(t) {
   const stage = stageOf(t);
@@ -617,6 +800,13 @@ function needCard(t) {
         h("button", { class: "primary need-allow", type: "button", onclick: () => answer(p.id, { decision: "allow" }) }, "Allow once"),
         h("button", { class: "need-always", type: "button", title: `Allow ${p.tool} for the rest of this task`, onclick: () => answer(p.id, { decision: "allow_always" }) }, `Always in T${t.id}`),
         open("Deny…")));
+  }
+  if (stage === "failed") {
+    return h("div", { class: "need changes", "data-task": t.id }, head("turn failed", "bad"), h("h3", {}, t.title),
+      h("div", { class: "what" }, failWords(t.last_turn)),
+      h("div", { class: "row" },
+        h("button", { class: "primary need-retry", type: "button", onclick: () => retryTurn(t.id) }, "Retry the turn"),
+        open("Open")));
   }
   if (stage === "reviewed") {
     const approve = t.review === "approve";
@@ -636,9 +826,9 @@ async function renderCockpit() {
   const st = S.state;
   if (!st) return;
   const tasks = st.tasks;
-  const needs = tasks.filter((t) => ["asks", "yours", "reviewed"].includes(stageOf(t)));
+  const needs = tasks.filter((t) => ["asks", "failed", "yours", "reviewed"].includes(stageOf(t)));
   // Questions first, oldest wait first; then what is ready to finish; then the rest.
-  const order = { asks: 0, reviewed: 1, yours: 2 };
+  const order = { asks: 0, failed: 1, reviewed: 2, yours: 3 };
   needs.sort((a, b) => order[stageOf(a)] - order[stageOf(b)] || (a.state_ts ?? 0) - (b.state_ts ?? 0));
   const running = tasks.filter((t) => stageOf(t) === "running");
   const projects = new Set(tasks.map((t) => t.project_id)).size;
@@ -793,7 +983,8 @@ function renderMeta() {
   const free = [...(task.mode === "accept-edits" && rules.edits !== "allow" && rules.edits !== "deny" ? ["file edits"] : []), ...byRule, ...(S.view.rules ?? [])];
   const cost = sessions.reduce((n, s) => n + (s.cost_usd || 0), 0);
   $("#t-meta").textContent = [project.name, task.branch ? `branch ${task.branch}` : "", task.model ? `model ${task.model}` : "", free.length ? `allowed without asking: ${free.join(", ")}` : "asks before edits and commands", money(cost)].filter(Boolean).join("  ·  ");
-  $("#t-note").textContent = task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
+  $("#t-note").textContent = turnFailed(task) ? failWords(task.last_turn) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
+  $("#t-note").classList.toggle("bad", turnFailed(task));
   const check = S.view.check;
   // The project's check, when it has one: the details column says where to set one.
   $("#t-check").replaceChildren(...(!project.check_command ? []
@@ -803,12 +994,17 @@ function renderMeta() {
   const ready = ["idle", "reviewed"].includes(task.state);
   const review = lastReview();
   const approved = review?.verdict === "approve" && review.current;
+  // Nothing to review or finish while the branch holds no change: a turn that failed before it changed anything is
+  // the usual case. Until the diff is read, the buttons stay as they were.
+  const unchanged = S.files?.id === task.id && !S.files.pending && S.files.count === 0;
+  const failed = turnFailed(task);
   $("#act-start").hidden = task.state !== "new";
   $("#act-stop").hidden = !running;
-  $("#act-review").hidden = !ready;
-  $("#act-merge").hidden = !ready || !approved;
+  $("#act-retry").hidden = !failed;
+  $("#act-review").hidden = !ready || unchanged;
+  $("#act-merge").hidden = !ready || !approved || unchanged;
   $("#act-merge").textContent = `Finish: merge into ${project.base_branch}`;
-  $("#act-anyway").hidden = !ready || approved || rules.finish_unreviewed === "deny";
+  $("#act-anyway").hidden = !ready || approved || unchanged || rules.finish_unreviewed === "deny";
   $("#act-anyway").textContent = !review ? "Finish without a review" : !review.current ? "Finish anyway (changed since the review)" : "Finish anyway (the review did not approve)";
   $("#act-check").hidden = !project.check_command || !task.worktree || ["merged", "discarded"].includes(task.state) || check?.state === "running";
   $("#act-update").hidden = !ready;
@@ -847,7 +1043,8 @@ async function loadFiles() {
   const d = await api("GET", `/api/tasks/${id}/diff`).catch(() => null);
   if (S.open !== id) return;
   S.files = { id, head, list: d ? parsePatch(d.patch) : [], cut: d?.cut, count: d?.files?.length ?? 0 };
-  renderDetails();
+  // Which buttons a task offers depends on whether it changed anything.
+  renderMeta(); renderFinishBar();
 }
 function renderDetails() {
   const v = S.view;
@@ -870,7 +1067,7 @@ function renderDetails() {
   const files = S.files?.list ?? [];
   const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
   const stage = stageOf({ ...task, pending: v.permissions.length, review: v.review?.verdict ?? "", review_current: v.review?.current });
-  const agentWords = { asks: ["waiting on you", "warn"], running: [task.state === "reviewing" ? "reviewing" : "working", "ok"], yours: ["your turn", "warn"], reviewed: ["review done", "ok"], finished: ["finished", ""], new: ["not started", ""], other: [task.state, ""] }[stage];
+  const agentWords = { asks: ["waiting on you", "warn"], failed: ["turn failed", "bad"], running: [task.state === "reviewing" ? "reviewing" : "working", "ok"], yours: ["your turn", "warn"], reviewed: ["review done", "ok"], finished: ["finished", ""], new: ["not started", ""], other: [task.state, ""] }[stage];
   const r = v.review;
   const denied = v.events.filter((e) => e.kind === "answer" && e.data?.decision === "deny").length;
   $("#d-status").replaceChildren(...kv(
@@ -1113,7 +1310,7 @@ async function renderReview(id) {
   $("#rv-verdict").className = `pill ${r ? (r.verdict === "approve" && r.current ? "ok" : "bad") : ""}`;
   $("#rv-verdict").textContent = r ? (r.verdict === "approve" ? "approve" : r.verdict === "request_changes" ? "changes asked" : "no verdict") : running ? "reviewing" : "not yet";
   if (!r) $("#review-body").replaceChildren(h("div", { class: "dim small" }, running ? "A second agent is reviewing the change now. Its output is in the conversation." : "No review yet. A review is a second agent in its own sandbox: it gets the change and may only read."),
-    running ? "" : h("button", { class: "spaced", type: "button", onclick: () => $("#act-review").click() }, "Ask for review"));
+    running || $("#act-review").hidden ? "" : h("button", { class: "spaced", type: "button", onclick: () => $("#act-review").click() }, "Ask for review"));
   else $("#review-body").replaceChildren(...[
     // Only what is a box goes in: replaceChildren writes a bare null out as the word "null".
     r.current ? null : h("div", { class: "banner bad", id: "review-stale" }, `This review is of an earlier state of the change (commit ${short(r.head).slice(0, 7) || "unknown"}). The change has moved on since, so the review does not cover it: review again before you finish.`),
@@ -1207,7 +1404,11 @@ async function checkRecord(fresh = false) {
 }
 
 const taskAct = (path, body, ok) => act(() => api("POST", `/api/tasks/${S.open}/${path}`, body ?? {}), ok);
-const openProjectDialog = () => { $("#project-dialog").hidden = false; $("#project-path").focus(); };
+const openProjectDialog = () => {
+  $("#project-dialog").hidden = false;
+  if (!picker) { picker = makePicker($("#project-picker"), (path) => { $("#project-path").value = path; checkProject(); }); picker.show("found"); }
+  else picker.again();
+};
 $("#project-new").addEventListener("click", openProjectDialog);
 $("#empty-add").addEventListener("click", openProjectDialog);
 $("#project-cancel").addEventListener("click", () => ($("#project-dialog").hidden = true));
@@ -1247,6 +1448,7 @@ window.addEventListener("hashchange", route);
 $("#task-create").addEventListener("click", createTask);
 $("#act-start").addEventListener("click", () => taskAct("start", {}, "The agent is starting in its sandbox."));
 $("#act-stop").addEventListener("click", () => taskAct("stop", {}, "Stopped."));
+$("#act-retry").addEventListener("click", () => retryTurn(S.open));
 $("#act-review").addEventListener("click", () => taskAct("review", {}, "A second agent is reviewing the change."));
 // The commit the person looked at in the Changes tab goes along, or the one this page knows of when they did not look: a
 // merge of anything else is refused.
