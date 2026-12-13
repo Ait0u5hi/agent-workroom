@@ -11,6 +11,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   binary one is left alone: compiling a program whose tests hold made-up tokens put that text in its build output.
 - A follow-up turn costs what it added. Claude Code reports a resumed conversation's cost from its start, and
   Workroom added that whole figure again for every turn after the first.
+- Each release also carries `sbom.cdx.json`, a CycloneDX list of the Rust crates the archives are built from, with a
+  signed statement binding it to the archives (`gh attestation verify ... --predicate-type https://cyclonedx.org/bom`).
 - "Always allow" is finer and lasts longer. On a command it holds for the words the command starts with (`cargo test`,
   offered as the program and its subcommand, editable), never for a line that does more than run one program (`;`,
   `&&`, `|`, `$(...)` and the like ask again). It holds for the rest of the task or, new, for every task of the

@@ -51,7 +51,9 @@ trying it.
    on systems with an older C library). It refuses a tag that does not match the version, is not on `main`, or has no
    changelog section. On each machine it runs the Rust tests, the sandbox test and the flow test, builds the archive and
    starts both programs from it. Then it writes `SHA256SUMS`, a signed statement of how the archives were built (GitHub's
-   build provenance), and makes a *draft* release with the changelog section as its notes.
+   build provenance), a list of the Rust crates they are built from (`sbom.cdx.json`, CycloneDX, read from `Cargo.lock`)
+   with a signed statement binding it to the archives, and makes a *draft* release with the changelog section as its
+   notes and the list attached.
 4. A maintainer installs from the draft on a clean machine, following only the README, and then publishes it.
 
 A pull request that changes the workflow or the `Makefile` runs the build half, without a release, so the workflow is

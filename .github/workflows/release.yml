@@ -1,7 +1,8 @@
 # The release: a tag vX.Y.Z on main is built here, on GitHub's own machines, for Linux on x86-64 and ARM64, tested,
-# summed, attested and put in a *draft* release. A maintainer installs from the draft on a clean machine, following
-# only the README, and then publishes it (docs/publishing.md). A pull request that changes this file or the Makefile
-# runs the build half, so the workflow is tried before a tag needs it.
+# summed, attested (build provenance, and a CycloneDX SBOM of the Rust crates) and put in a *draft* release. A
+# maintainer installs from the draft on a clean machine, following only the README, and then publishes it
+# (docs/publishing.md). A pull request that changes this file or the Makefile runs the build half, so the workflow is
+# tried before a tag needs it.
 name: Release
 
 on:
@@ -109,8 +110,21 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         with:
           subject-path: "dist/*.tar.gz"
+      - name: A list of what the archives are built from (CycloneDX SBOM, read from Cargo.lock)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: dist/sbom.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: A signed statement binding that list to the archives
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+        with:
+          subject-path: "dist/*.tar.gz"
+          sbom-path: dist/sbom.cdx.json
       - name: Make the draft release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$TAG" --notes-file notes.md dist/*.tar.gz dist/SHA256SUMS
+        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$TAG" --notes-file notes.md dist/*.tar.gz dist/SHA256SUMS dist/sbom.cdx.json
