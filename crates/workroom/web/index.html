@@ -11,8 +11,10 @@
 <body>
 <header id="top">
   <div class="brand"><span class="logo" data-icon="logo"></span>Workroom</div>
-  <label class="jump"><span data-icon="search"></span><input id="jump" type="search" list="jump-list" placeholder="Jump to a task" autocomplete="off" spellcheck="false" aria-label="Jump to a task"><kbd>Ctrl K</kbd></label>
-  <datalist id="jump-list"></datalist>
+  <div class="jump-wrap">
+    <label class="jump"><span data-icon="search"></span><input id="jump" type="search" placeholder="Jump to a task or a command" autocomplete="off" spellcheck="false" aria-label="Jump to a task or a command" role="combobox" aria-expanded="false" aria-controls="jump-menu" aria-autocomplete="list"><kbd>Ctrl K</kbd></label>
+    <div id="jump-menu" class="jump-menu" role="listbox" aria-label="Tasks and commands" hidden></div>
+  </div>
   <span class="grow"></span>
   <button id="agent-line" class="chip" type="button" popovertarget="wall-pop" aria-haspopup="dialog">Sandbox</button>
   <div id="wall-pop" class="pop" popover aria-label="Where agents run"></div>

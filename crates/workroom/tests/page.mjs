@@ -255,6 +255,26 @@ try {
   await b.evaluate("location.reload()"); await sleep(500); await b.until("document.readyState === 'complete' && document.querySelector('#t-key').textContent === 'T2' && !document.querySelector('#task').hidden", "the task to open again");
   ok(true, "a reload opens the same task again");
 
+  // Jump: a command menu under the box. Typing narrows tasks and commands; arrows move; Enter takes the marked one.
+  const key = (k) => b.evaluate(`document.querySelector('#jump').dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true }))`);
+  await b.evaluate("location.hash = 'cockpit'"); await b.type("#jump", "");
+  await b.wait("#jump-menu:not([hidden]) .jump-item", 5000);
+  ok(await b.evaluate("document.querySelectorAll('#jump-menu [data-command]').length") >= 8 && /Settings/.test(await b.text("#jump-menu")), "the jump box opens a menu of tasks and commands", await b.text("#jump-menu"));
+  await b.type("#jump", "one");
+  ok(await b.evaluate("document.querySelector('#jump-menu .jump-item.on')?.dataset.task") === "1" && await b.evaluate("document.querySelector('#jump').getAttribute('aria-activedescendant')") === "jump-0",
+    "typing narrows it to the tasks that match, the first one marked", await b.text("#jump-menu"));
+  await b.type("#jump", "zzzz");
+  ok(/No task or command matches "zzzz"/.test(await b.text("#jump-menu")), "with nothing matching it says so", await b.text("#jump-menu"));
+  await b.type("#jump", "sett"); await key("ArrowDown"); await key("ArrowUp");
+  ok(await b.evaluate("document.querySelector('#jump-menu .jump-item.on')?.dataset.command") === "Settings", "the arrow keys move the mark", await b.text("#jump-menu"));
+  await shot("jump.png");
+  await key("Enter"); await b.wait("#settings:not([hidden])", 5000);
+  ok(await b.evaluate("document.querySelector('#jump-menu').hidden && document.querySelector('#jump').value === ''"), "Enter runs the marked command and closes the menu");
+  await b.click("#settings-close");
+  await b.type("#jump", "t2"); await key("Enter");
+  await b.until("document.querySelector('#t-key').textContent === 'T2' && !document.querySelector('#task').hidden", "the task taken from the menu");
+  ok(true, "a task's number and Enter open that task");
+
   // The setup steps again, from Settings, on a machine that is set up: each step says what is true now.
   await b.click("#settings-open"); await b.click("#setup-open"); await b.wait("#setup:not([hidden])", 5000);
   await b.click("#su-next"); await b.wait(".su-check[data-check=bubblewrap]", 30000);

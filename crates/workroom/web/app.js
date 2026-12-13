@@ -474,7 +474,7 @@ function renderSide() {
       h("button", { class: "add", type: "button", title: `New task in ${p.name}`, "aria-label": `New task in ${p.name}`, onclick: () => newTask(p.id) }, "+")),
     st.tasks.filter((t) => t.project_id === p.id && t.state !== "merged").map(taskLink),
     st.tasks.filter((t) => t.project_id === p.id && t.state === "merged").slice(0, 3).map(taskLink))) : [h("div", { class: "empty-note" }, "No project yet.")]));
-  $("#jump-list").replaceChildren(...st.tasks.map((t) => h("option", { value: `T${t.id} ${t.title}` })));
+  if (!$("#jump-menu").hidden) renderJump();
 }
 function taskLink(t) {
   return h("button", { class: `tnav ${t.id === S.open ? "open" : ""}`, type: "button", "data-task": t.id, onclick: () => go(`task-${t.id}`) },
@@ -1791,13 +1791,69 @@ $("#cockpit-mode").addEventListener("click", (e) => {
   for (const b of $("#cockpit-mode").children) b.classList.toggle("on", b.dataset.mode === mode);
   $("#view-cockpit").classList.toggle("board-only", mode === "board");
 });
-// Jump: a task's number or words from its title.
-$("#jump").addEventListener("change", () => {
-  const q = $("#jump").value.trim().toLowerCase();
-  if (!q) return;
-  const n = Number(/^t?(\d+)/.exec(q)?.[1]);
-  const t = S.state?.tasks.find((x) => x.id === n) ?? S.state?.tasks.find((x) => `t${x.id} ${x.title}`.toLowerCase().includes(q));
-  if (t) { go(`task-${t.id}`); $("#jump").value = ""; $("#jump").blur(); } else toast(`No task matches "${$("#jump").value}".`, true);
+// Jump: a command menu under the box. Typing narrows a list of tasks (by number, title or project) and of things to
+// do or go to; the arrow keys move in it, Enter takes the marked one, Escape closes it. With nothing typed it shows
+// the open tasks, newest first, and every command.
+const COMMANDS = [
+  ["plus", "New task", "A prompt and a project", () => newTask(), () => !!S.state?.projects.length],
+  ["plus", "Add a project", "A folder agents work in", () => openProjectDialog()],
+  ["grid", "Cockpit", "What runs, what waits, what just happened", () => go("cockpit")],
+  ["inbox", "Needs you", "Every agent that waits on you", () => go("needs")],
+  ["check", "Tasks", "Every task, and the projects' check commands", () => go("tasks")],
+  ["link", "Record", "Every step, and whether it checks out", () => go("record")],
+  ["shield", "Sandbox", "Where agents run and what they reach", () => go("sandbox")],
+  ["gear", "Settings", "Rules, network, agent, this browser", () => openSettings()],
+  ["gear", "Run setup again", "The first-run steps", () => openSetup()],
+];
+const J = { at: 0, items: [] };
+function jumpResults(raw) {
+  const q = raw.trim().toLowerCase();
+  const n = Number(/^t?(\d+)$/.exec(q)?.[1]);
+  const all = S.state?.tasks ?? [];
+  const tasks = (q ? all.filter((t) => t.id === n || `t${t.id} ${t.title} ${projectName(t.project_id)}`.toLowerCase().includes(q)) : all.filter((t) => !["merged", "discarded"].includes(t.state)))
+    .sort((a, b) => (b.id === n) - (a.id === n) || (a.state === "merged") - (b.state === "merged") || b.id - a.id).slice(0, q ? 8 : 6);
+  const cmds = COMMANDS.filter(([, words, help, , when]) => (when?.() ?? true) && (!q || `${words} ${help}`.toLowerCase().includes(q)));
+  return [...tasks.map((t) => ({ task: t })), ...cmds.map((c) => ({ cmd: c }))];
+}
+function renderJump() {
+  const input = $("#jump"), menu = $("#jump-menu");
+  J.items = jumpResults(input.value);
+  J.at = Math.max(0, Math.min(J.at, J.items.length - 1));
+  const row = (it, i) => {
+    const on = i === J.at;
+    const attrs = { id: `jump-${i}`, role: "option", class: `jump-item ${on ? "on" : ""}`, "aria-selected": String(on), "data-task": it.task?.id ?? null, "data-command": it.cmd?.[1] ?? null,
+      onmousedown: (e) => e.preventDefault(), onmousemove: () => { if (J.at !== i) { J.at = i; renderJump(); } }, onclick: () => runJump(i) };
+    if (it.task) { const t = it.task; return h("div", attrs, h("span", { class: "k" }, `T${t.id}`), h("span", { class: "jt" }, h("b", {}, t.title), h("span", { class: "dim" }, projectName(t.project_id))), statePill(t)); }
+    const [ic, words, help] = it.cmd;
+    return h("div", attrs, h("span", { class: "k" }, icon(ic)), h("span", { class: "jt" }, h("b", {}, words), h("span", { class: "dim" }, help)), null);
+  };
+  const tasks = J.items.filter((x) => x.task), cmds = J.items.filter((x) => x.cmd);
+  menu.replaceChildren(...(J.items.length ? [
+    tasks.length ? h("div", { class: "jump-sec" }, input.value.trim() ? "Tasks" : "Open tasks") : null, ...tasks.map((it) => row(it, J.items.indexOf(it))),
+    cmds.length ? h("div", { class: "jump-sec" }, "Go to or do") : null, ...cmds.map((it) => row(it, J.items.indexOf(it)))].filter(Boolean)
+    : [h("div", { class: "jump-none" }, `No task or command matches "${input.value.trim()}".`)]));
+  input.setAttribute("aria-activedescendant", J.items.length ? `jump-${J.at}` : "");
+  $(`#jump-${J.at}`)?.scrollIntoView({ block: "nearest" });
+}
+function openJump() { $("#jump-menu").hidden = false; $("#jump").setAttribute("aria-expanded", "true"); renderJump(); }
+function closeJump() { $("#jump-menu").hidden = true; $("#jump").setAttribute("aria-expanded", "false"); $("#jump").removeAttribute("aria-activedescendant"); }
+function runJump(i) {
+  const it = J.items[i];
+  if (!it) return;
+  closeJump(); $("#jump").value = ""; J.at = 0; $("#jump").blur();
+  if (it.task) go(`task-${it.task.id}`); else it.cmd[3]();
+}
+$("#jump").addEventListener("focus", openJump);
+$("#jump").addEventListener("input", () => { J.at = 0; openJump(); });
+$("#jump").addEventListener("blur", closeJump);
+$("#jump").addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    if ($("#jump-menu").hidden) return openJump();
+    const n = J.items.length; if (!n) return;
+    J.at = (J.at + (e.key === "ArrowDown" ? 1 : n - 1)) % n; renderJump();
+  } else if (e.key === "Enter") { e.preventDefault(); runJump(J.at); }
+  else if (e.key === "Escape") { e.stopPropagation(); if ($("#jump").value) { $("#jump").value = ""; J.at = 0; renderJump(); } else { closeJump(); $("#jump").blur(); } }
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "k" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $("#jump").focus(); }

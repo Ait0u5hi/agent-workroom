@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The jump box is a command menu: focused (or Ctrl K), it lists the open tasks and every place to go and thing to
+  do (New task, Add a project, Settings, Record...). Typing narrows it by a task's number, title or project; the
+  arrow keys move, Enter takes the marked one, Escape clears and closes, and it says when nothing matches.
 - One name, Workroom, in the tab, the sign-in page and the docs. A light look beside the dark one: the page follows
   the system, or the choice made in Settings > General > This browser. The sign-in page uses the app's own colours
   and logo, light or dark as the system is.
