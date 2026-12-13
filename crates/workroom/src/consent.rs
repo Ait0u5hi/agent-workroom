@@ -23,7 +23,7 @@ use store::Store;
 use crate::settings::{self, Settings};
 
 /// Goes up when the text changes in what it says, not for a typo.
-pub const VERSION: u64 = 2;
+pub const VERSION: u64 = 3;
 const SUBJECT: &str = "consent";
 
 /// What the text says about this machine. Each is named, so a change can be shown by name.
@@ -178,55 +178,6 @@ fn project_line(dir: &str, keys: &[&str], agent: &AgentEntry) -> String {
     format!("{dir}: {}", parts.join("; "))
 }
 
-/// The person's rules, in words.
-fn rules_text(rules: &[String]) -> String {
-    let word = |name: &str| {
-        rules
-            .iter()
-            .find_map(|r| r.strip_prefix(&format!("{name}=")))
-            .unwrap_or("")
-    };
-    let of = |answer: &str| -> Vec<&str> {
-        Kind::ALL
-            .iter()
-            .filter(|k| word(k.setting().0.trim_start_matches("rules.")) == answer)
-            .map(|k| k.words())
-            .collect()
-    };
-    let mut parts = Vec::new();
-    for (answer, lead) in [
-        ("allow", "An agent goes ahead without asking you for:"),
-        ("ask", "It asks you first for:"),
-        ("deny", "It is refused, without asking you, for:"),
-    ] {
-        let kinds = of(answer);
-        if !kinds.is_empty() {
-            parts.push(format!("{lead} {}.", kinds.join(", ")));
-        }
-    }
-    if word("edits") == "ask" {
-        parts.push("When you make a task, you can let it change files without asking.".into());
-    }
-    parts.push(
-        "A question an agent puts to you is always yours to answer, and a second agent that reviews a change may only \
-         read."
-            .into(),
-    );
-    parts.push(if word("finish_unreviewed") == "deny" {
-        "A task is finished (merged, for a git project) only when you press it and a review approved the change as \
-         it is."
-            .into()
-    } else {
-        "A task is finished (merged, for a git project) only when you press it, with or without a review.".into()
-    });
-    parts.push(
-        "These are your rules: change them in Settings or with `workroom config set rules.…`. An agent cannot \
-         change them, since the settings file is outside its sandbox."
-            .into(),
-    );
-    parts.join(" ")
-}
-
 /// The names of the facts, as the page shows a change.
 const FACT_NAMES: [(&str, &str); 8] = [
     ("program", "the agent program"),
@@ -239,110 +190,294 @@ const FACT_NAMES: [(&str, &str); 8] = [
     ("projects", "the settings of a project"),
 ];
 
-fn list(items: &[String], none: &str) -> String {
-    if items.is_empty() {
-        none.to_string()
+/// The line under the title, in the terminal and on the page.
+pub const INTRO: &str =
+    "Workroom runs an AI agent for you, in a sandbox, on a copy of your project. Here is what \
+                         that means on this machine. You only need to read this once.";
+
+/// What one of the person's rules says, as the screen shows it: what an agent wants to do, the answer, and the
+/// answer's tone (`ok`, `ask` or `no`).
+fn rule_row(label: &str, value: &str, tone: &str) -> Value {
+    json!({"label": label, "value": value, "tone": tone})
+}
+
+/// The person's rules, one row each, and a note under them.
+fn rules_rows(rules: &[String]) -> (Vec<Value>, Vec<String>) {
+    let word = |name: &str| {
+        rules
+            .iter()
+            .find_map(|r| r.strip_prefix(&format!("{name}=")))
+            .unwrap_or("")
+            .to_string()
+    };
+    let mut rows: Vec<Value> = Kind::ALL
+        .iter()
+        .map(|k| {
+            let label = match k {
+                Kind::Edits => "Change files",
+                Kind::Commands => "Run commands",
+                Kind::OtherTools => "Use other tools, such as fetching a web page",
+            };
+            match word(k.setting().0.trim_start_matches("rules.")).as_str() {
+                "allow" => rule_row(label, "Goes ahead", "ok"),
+                "deny" => rule_row(label, "Refused", "no"),
+                _ => rule_row(label, "Asks you first", "ask"),
+            }
+        })
+        .collect();
+    rows.push(if word("finish_unreviewed") == "deny" {
+        rule_row(
+            "Finish a task",
+            "Only when you press Finish, after a review approved it",
+            "ask",
+        )
     } else {
-        items.join(", ")
+        rule_row("Finish a task", "Only when you press Finish", "ask")
+    });
+    let mut notes = Vec::new();
+    if word("edits") == "ask" {
+        notes.push("When you make a task, you can let it change files without asking.".to_string());
+    }
+    notes.push(
+        "You can change these in Settings at any time. Agents can't, and a second agent that reviews a change can \
+         only read it."
+            .to_string(),
+    );
+    (rows, notes)
+}
+
+/// A place on the network list as a person reads it: the port only when it is not the usual one.
+fn place(hp: &str) -> String {
+    hp.strip_suffix(":443").unwrap_or(hp).to_string()
+}
+
+/// "a, b and c".
+fn and_list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }
 
-/// The text, as titled paragraphs.
-pub fn sections(f: &Facts) -> Vec<(&'static str, String)> {
-    let network = if f.network.is_empty() {
-        "Nowhere: agents have no network at all, so they cannot reach their model either."
-            .to_string()
+/// The last part of a folder's path, to name a project in a sentence.
+fn folder_name(dir: &str) -> String {
+    Path::new(dir)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| dir.to_string())
+}
+
+/// The text: a short summary that a person reads (what agents can and can't do, their rules, what is good to know),
+/// and the details it rests on (paths, the network list with ports, each project's own settings), which the page
+/// keeps folded. All of it is hashed, so a change in the details asks again too.
+pub fn text(f: &Facts) -> Value {
+    let mut can = vec![
+        "Work on a copy of a project you add, never on the original".to_string(),
+        "Use your Claude sign-in: their work counts against your Claude plan or API account"
+            .to_string(),
+    ];
+    let mut cannot = vec!["See your home folder, your keys or your other projects".to_string()];
+    if f.network.is_empty() {
+        cannot.push(
+            "Use the network: they have no network at all, so they can't reach their model either"
+                .into(),
+        );
     } else {
-        format!(
-            "Only {}. Its commands have no network at all.",
-            f.network.join(", ")
-        )
-    };
-    let mut shown = "A copy of the project you give it, the system's /usr, and nothing else of this machine: not your \
-                     home folder, your keys or your other projects."
-        .to_string();
-    if !f.tools.is_empty() {
-        shown.push_str(&format!(
-            " Also these tool folders, read-only: {}.",
-            list(&f.tools, "")
+        let places: Vec<String> = f.network.iter().map(|p| place(p)).collect();
+        can.push(format!(
+            "Connect to {}, and nowhere else",
+            and_list(&places)
         ));
+        cannot.push("Reach the network from a command they run".into());
+    }
+    if !f.tools.is_empty() || !f.extra_ro.is_empty() {
+        can.push("Read the tool and other folders you added, without changing them".into());
+    }
+    cannot.push("Change your project's own files: that happens only when you finish a task".into());
+    cannot.push("Push or send your work anywhere".into());
+    cannot.push("Change your rules, or answer a question for you".into());
+
+    let (rules, rules_note) = rules_rows(&f.rules);
+
+    let projects = if f.projects.is_empty() {
+        Value::Null
+    } else {
+        let names: Vec<String> = f
+            .projects
+            .iter()
+            .map(|line| folder_name(line.split_once(": ").map_or(line.as_str(), |(dir, _)| dir)))
+            .collect();
+        json!(format!(
+            "{} {} settings of {} own, in place of the ones above. The details list them.",
+            and_list(&names),
+            if names.len() == 1 { "has" } else { "have" },
+            if names.len() == 1 { "its" } else { "their" },
+        ))
+    };
+
+    let mut good = vec![
+        "The sandbox shares this machine's kernel. It is a strong fence, not a virtual machine."
+            .to_string(),
+    ];
+    good.push(match &f.sign_in {
+        Some(_) => "Agents can read your Claude sign-in file, which the agent program needs. Their tools are kept \
+                    away from it, but nobody has yet tested that by trying to get past it."
+            .to_string(),
+        None => "No Claude sign-in file was found, so none is shown to agents.".to_string(),
+    });
+    good.push(
+        "What an agent reads and writes goes to its model's provider, as in any session of the agent program. \
+         Workroom itself sends nothing: no account, no telemetry."
+            .to_string(),
+    );
+    good.push(
+        "Any program running as you on this machine can use the Workroom page. Other devices need the page \
+         password."
+            .to_string(),
+    );
+
+    // Each line of the details: what it is, its values, and whether they are written as code (paths, places).
+    let row = |label: &str, items: Vec<String>, code: bool| json!({"label": label, "items": items, "code": code});
+    let mut details = vec![
+        row(
+            "Agent program, unmodified, signed in as you",
+            vec![f.program.clone()],
+            true,
+        ),
+        match &f.sign_in {
+            Some(file) => row(
+                "Sign-in file shown to agents, read-only",
+                vec![file.clone()],
+                true,
+            ),
+            None => row(
+                "Sign-in file shown to agents",
+                vec!["none found".into()],
+                false,
+            ),
+        },
+        if f.network.is_empty() {
+            row("Network", vec!["none".into()], false)
+        } else {
+            row("Network", f.network.clone(), true)
+        },
+        row("Data folder", vec![f.data.clone()], true),
+        row(
+            "In each project you add",
+            vec![
+                "A branch and a worktree for each task. Finishing a task merges its branch.".into(),
+            ],
+            false,
+        ),
+        row("Also shown to agents, read-only", vec!["/usr".into()], true),
+    ];
+    if !f.tools.is_empty() {
+        details.push(row("Tool folders, read-only", f.tools.clone(), true));
     }
     if !f.extra_ro.is_empty() {
-        shown.push_str(&format!(
-            " Also these, read-only: {}.",
-            list(&f.extra_ro, "")
-        ));
+        details.push(row("Other folders, read-only", f.extra_ro.clone(), true));
     }
-    let sign_in = match &f.sign_in {
-        Some(file) => format!(
-            "The agent's sign-in file ({file}) is inside its sandbox, read-only, because the program needs it. \
-             Settings keep the agent's tools away from it, and no one has yet tried to get past them."
-        ),
-        None => "No sign-in file of the agent program was found, so none is shown to the agent.".to_string(),
-    };
-    let mut out = vec![
-        (
-            "What runs",
-            format!(
-                "The agent program at {}, unmodified, signed in as you. What it does counts against your Claude plan \
-                 or API account, under Anthropic's terms.",
-                f.program
-            ),
-        ),
-        ("What an agent can see", shown),
-        ("Where it can connect", network),
-        (
-            "What leaves this machine",
-            "What the agent reads and writes goes to its model's provider, as with any session of the agent program. \
-             Workroom itself sends nothing anywhere: no account, no telemetry."
-                .to_string(),
-        ),
-        (
-            "What changes on your machine",
-            format!(
-                "A data folder at {}. In each project you add: a branch and a worktree for each task. Your own files \
-                 change only when you finish a task. Nothing is pushed.",
-                f.data
-            ),
-        ),
-        ("Your rules", rules_text(&f.rules)),
-    ];
-    // Only when there are some: a text with no such project reads, and hashes, as it did before projects had settings.
-    if !f.projects.is_empty() {
-        out.push((
-            "Projects with settings of their own",
-            format!(
-                "An agent that works on one of these projects runs with what is set here in place of what is above. {}.",
-                f.projects.join(". ")
-            ),
-        ));
+    for line in &f.projects {
+        let (dir, rest) = line.split_once(": ").unwrap_or((line.as_str(), ""));
+        let mut items = vec![dir.to_string()];
+        items.extend(rest.split("; ").map(str::to_string));
+        details.push(row(&format!("Project {}", folder_name(dir)), items, true));
     }
-    out.push(
-        (
-            "What is not proven yet",
-            format!(
-                "{sign_in} The sandbox shares your kernel; it is not a virtual machine. Any program running as you can \
-                 use the page, which has no password yet."
-            ),
-        ),
-    );
-    out
+
+    json!({
+        "intro": INTRO,
+        "can": can,
+        "cannot": cannot,
+        "rules": rules,
+        "rules_note": rules_note,
+        "projects": projects,
+        "good_to_know": good,
+        "details": details,
+    })
 }
 
-/// The hash of the text as shown: its version and every paragraph.
+/// The hash of the text as shown: its version and all of it, the details too.
 pub fn hash(f: &Facts) -> String {
-    let text = json!({"version": VERSION, "sections": sections(f)}).to_string();
+    let text = json!({"version": VERSION, "text": text(f)}).to_string();
     let digest = Sha256::digest(text.as_bytes());
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The text for a terminal.
+/// The text for a terminal: all of it, the details too.
 pub fn render(f: &Facts) -> String {
+    let t = text(f);
+    let strs = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
     let mut out = format!("Before you start (version {VERSION})\n\n");
-    out.push_str("Agent Workroom runs a coding agent for you, in a sandbox, on copies of your projects. Please read this once.\n");
-    for (title, body) in sections(f) {
-        out.push_str(&format!("\n{title}.\n"));
-        out.push_str(&wrap(&body, 100));
+    out.push_str(&wrap(INTRO, 100));
+    let block = |out: &mut String, title: &str, lines: &[String], mark: &str| {
+        out.push_str(&format!("\n{title}\n"));
+        for l in lines {
+            out.push_str(&wrap_marked(mark, l, 100));
+        }
+    };
+    block(&mut out, "Agents can", &strs(&t["can"]), "+");
+    block(&mut out, "Agents can't", &strs(&t["cannot"]), "-");
+    let rules: Vec<String> = t["rules"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|r| {
+                    format!(
+                        "{}: {}",
+                        r["label"].as_str().unwrap_or(""),
+                        r["value"].as_str().unwrap_or("")
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    block(&mut out, "Your rules", &rules, "*");
+    for note in strs(&t["rules_note"]) {
+        out.push_str(&wrap(&note, 100));
+    }
+    if let Some(p) = t["projects"].as_str() {
+        block(
+            &mut out,
+            "Projects with their own settings",
+            &[p.to_string()],
+            "*",
+        );
+    }
+    block(&mut out, "Good to know", &strs(&t["good_to_know"]), "*");
+    out.push_str("\nDetails\n");
+    for d in t["details"].as_array().into_iter().flatten() {
+        out.push_str(&wrap(
+            &format!(
+                "{}: {}.",
+                d["label"].as_str().unwrap_or(""),
+                strs(&d["items"]).join("; ")
+            ),
+            100,
+        ));
+    }
+    out
+}
+
+/// One line of a list, its mark in front and the lines after it under the text.
+fn wrap_marked(mark: &str, text: &str, width: usize) -> String {
+    let wrapped = wrap(text, width.saturating_sub(2));
+    let mut out = String::new();
+    for (i, line) in wrapped.lines().enumerate() {
+        let line = line.trim_start();
+        out.push_str(&if i == 0 {
+            format!("  {mark} {line}\n")
+        } else {
+            format!("    {line}\n")
+        });
     }
     out
 }
@@ -436,8 +571,7 @@ pub fn status_of(last: Option<&Last>, f: &Facts) -> Value {
         "accepted": accepted,
         "version": VERSION,
         "hash": now,
-        "intro": "Agent Workroom runs a coding agent for you, in a sandbox, on copies of your projects. Please read this once.",
-        "sections": sections(f).into_iter().map(|(t, b)| json!({"title": t, "text": b})).collect::<Vec<_>>(),
+        "text": text(f),
         "changed": changed,
         "withdrawn": last.is_some_and(|l| l.action == "consent.withdraw"),
         "accepted_at": last.filter(|_| accepted).map(|l| l.ts),
@@ -587,9 +721,9 @@ pub fn main(args: &[String]) -> ExitCode {
 mod tests {
     use super::*;
 
-    /// The hash of `facts()`'s text as the build before projects had settings of their own made it.
-    const TEXT_BEFORE_PROJECTS: &str =
-        "3000c5b8858963380ffa56e5b7027bfffdae7b3bbb946e203b13648aa0a94c78";
+    /// The hash of `facts()`'s text. A change to it asks everyone again, so it changes only with VERSION.
+    const TEXT_OF_THIS_VERSION: &str =
+        "45e4ef837164d9adf1250a8cb91c09078ab684596b17438299afeebae740410f";
 
     fn facts() -> Facts {
         Facts {
@@ -614,23 +748,53 @@ mod tests {
 
     #[test]
     fn the_text_names_what_is_true_here() {
-        let text = render(&facts());
+        let one_line = |f: &Facts| render(f).split_whitespace().collect::<Vec<_>>().join(" ");
+        let text = one_line(&facts());
         assert!(text.contains("/usr/local/bin/claude"), "{text}");
-        assert!(text.contains("Only api.anthropic.com:443"), "{text}");
-        let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            one_line.contains("no one has yet tried to get past them"),
+            text.contains("Connect to api.anthropic.com, and nowhere else"),
             "{text}"
         );
         assert!(
-            one_line.contains("(/srv/me/.claude/.credentials.json)"),
-            "{text}"
+            text.contains("Network: api.anthropic.com:443."),
+            "the port is in the details: {text}"
+        );
+        assert!(text.contains("nobody has yet tested that"), "{text}");
+        assert!(text.contains("/srv/me/.claude/.credentials.json"), "{text}");
+        assert!(text.contains("not a virtual machine"), "{text}");
+        assert!(
+            !text.contains("no password yet"),
+            "the page has a password now: {text}"
         );
         let mut f = facts();
         f.network.clear();
-        assert!(render(&f).contains("no network at all"));
+        assert!(one_line(&f).contains("no network at all"));
         f.tools.push("/opt/node".into());
         assert!(render(&f).contains("/opt/node"));
+        // The page reads the same text: a summary, and the details it rests on.
+        let t = super::text(&facts());
+        for key in [
+            "intro",
+            "can",
+            "cannot",
+            "rules",
+            "rules_note",
+            "good_to_know",
+            "details",
+        ] {
+            assert!(!t[key].is_null(), "{key} is in the text");
+        }
+        assert!(
+            t["projects"].is_null(),
+            "no project has settings of its own"
+        );
+        let summary = [&t["can"], &t["cannot"], &t["good_to_know"]]
+            .map(|v| v.to_string())
+            .join(" ");
+        assert!(
+            !summary.contains("/srv/"),
+            "paths stay in the details: {summary}"
+        );
     }
 
     #[test]
@@ -671,12 +835,19 @@ mod tests {
     fn the_text_says_the_persons_rules_and_a_change_of_them_asks_again() {
         let one_line = |f: &Facts| render(f).split_whitespace().collect::<Vec<_>>().join(" ");
         let text = one_line(&facts());
+        for rule in [
+            "Change files: Asks you first",
+            "Run commands: Asks you first",
+            "Use other tools, such as fetching a web page: Asks you first",
+            "Finish a task: Only when you press Finish",
+        ] {
+            assert!(text.contains(rule), "{rule}: {text}");
+        }
+        assert!(!text.contains("Goes ahead"), "{text}");
         assert!(
-            text.contains("It asks you first for: changing files, running commands, other tools"),
+            text.contains("you can let it change files without asking"),
             "{text}"
         );
-        assert!(text.contains("with or without a review"), "{text}");
-        assert!(!text.contains("goes ahead"), "{text}");
         let mut f = facts();
         f.rules = rules_facts(&Rules {
             edits: agent::rules::Answer::Allow,
@@ -685,26 +856,24 @@ mod tests {
             ..Rules::default()
         });
         let text = one_line(&f);
+        assert!(text.contains("Change files: Goes ahead"), "{text}");
+        assert!(text.contains("Run commands: Refused"), "{text}");
+        assert!(text.contains("after a review approved it"), "{text}");
         assert!(
-            text.contains("An agent goes ahead without asking you for: changing files."),
+            !text.contains("you can let it change files without asking"),
             "{text}"
         );
-        assert!(
-            text.contains("It is refused, without asking you, for: running commands."),
-            "{text}"
-        );
-        assert!(
-            text.contains("a review approved the change as it is"),
-            "{text}"
-        );
+        let rows = &super::text(&f)["rules"];
+        assert_eq!(rows[0]["tone"], "ok");
+        assert_eq!(rows[1]["tone"], "no");
         assert_ne!(hash(&f), hash(&facts()));
     }
 
     #[test]
     fn a_project_with_settings_of_its_own_is_named_with_them_and_none_reads_as_before() {
-        // Nobody is asked again for a text that says the same as before.
-        assert_eq!(hash(&facts()), TEXT_BEFORE_PROJECTS);
-        assert!(!render(&facts()).contains("settings of their own"));
+        // A text with no such project does not mention them, and its hash moves only with VERSION.
+        assert_eq!(hash(&facts()), TEXT_OF_THIS_VERSION);
+        assert!(!render(&facts()).contains("own settings"));
         let mut game = AgentEntry {
             id: "claude".into(),
             program: "/usr/local/bin/claude".into(),
@@ -735,9 +904,9 @@ mod tests {
         let f = facts().with_projects(&agents, &own());
         let text = render(&f).split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            text.contains("Projects with settings of their own.")
+            text.contains("Projects with their own settings * game has settings of its own, in place of the ones above.")
                 && text.contains(
-                    "/srv/game: connects only to api.anthropic.com:443, apis.roblox.com:443; tool folders, \
+                    "Project game: /srv/game; connects only to api.anthropic.com:443, apis.roblox.com:443; tool folders, \
                      read-only: /opt/rokit; running commands: allow."
                 ),
             "{text}"

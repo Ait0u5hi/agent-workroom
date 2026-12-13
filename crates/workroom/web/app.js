@@ -15,6 +15,9 @@ const ICONS = {
   link: ["M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1", "M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"],
   shield: ["M12 3l7 3v6c0 4-3 7-7 9c-4-2-7-5-7-9V6z"],
   gear: ["M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "M12 2v3", "M12 19v3", "M2 12h3", "M19 12h3", "M5 5l2 2", "M17 17l2 2", "M5 19l2-2", "M17 7l2-2"],
+  yes: ["M5 12.5l4.5 4.5L19 7"],
+  no: ["M7 7l10 10", "M17 7L7 17"],
+  info: ["M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18", "M12 11v6", "M12 7.5v.5"],
   branch: ["M6 3v12", "M6 15a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "M18 4a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "M18 10c0 5-6 4-12 6"],
 };
 function icon(name) {
@@ -98,13 +101,30 @@ async function loadConsent(show = true) {
   if (!S.consent.accepted) { if (show && $("#setup").hidden) showConsent(); }
   else $("#consent").hidden = true;
 }
+// The text as a person reads it: what agents can and can't do side by side, their rules, what is good to know, and
+// the paths and per-project settings it rests on folded under "Show details".
+function consentNodes(t) {
+  const list = (items, mark, cls) => h("ul", { class: `cs-list ${cls}` }, items.map((x) => h("li", {}, h("span", { class: "cs-mark" }, icon(mark)), h("span", {}, x))));
+  return [
+    h("div", { class: "cs-card cs-two" },
+      h("div", {}, h("div", { class: "cs-head ok" }, "Agents can"), list(t.can, "yes", "ok")),
+      h("div", {}, h("div", { class: "cs-head no" }, "Agents can't"), list(t.cannot, "no", "no"))),
+    h("div", { class: "cs-card" }, h("div", { class: "cs-head" }, "Your rules"),
+      h("div", { class: "cs-rules" }, t.rules.map((r) => h("div", { class: "cs-rule" }, h("span", {}, r.label), h("span", { class: `pill ${{ ok: "ok", no: "bad", ask: "info" }[r.tone] ?? ""}` }, r.value)))),
+      t.rules_note.map((n) => h("p", { class: "dim small cs-note" }, n))),
+    t.projects ? h("div", { class: "cs-card" }, h("div", { class: "cs-head" }, "Projects with their own settings"), h("p", { class: "cs-note" }, t.projects)) : null,
+    h("div", { class: "cs-card" }, h("div", { class: "cs-head" }, "Good to know"), list(t.good_to_know, "info", "info")),
+    h("details", { class: "cs-details" }, h("summary", {}, "Show details"),
+      h("dl", {}, t.details.map((d) => [h("dt", {}, d.label), h("dd", {}, d.items.map((x) => h("div", { class: d.code ? "mono" : "" }, x)))]))),
+  ];
+}
 function showConsent() {
   const c = S.consent;
-  $("#consent-intro").textContent = c.intro;
+  $("#consent-intro").textContent = c.text.intro;
   const changed = $("#consent-changed");
   changed.hidden = !c.changed?.length;
   changed.textContent = c.changed?.length ? `You accepted this before. Since then, this changed: ${c.changed.join(", ")}.` : "";
-  $("#consent-body").replaceChildren(...c.sections.map((p) => h("div", { class: "consent-part" }, h("h4", {}, p.title), h("p", {}, p.text))));
+  $("#consent-body").replaceChildren(...consentNodes(c.text));
   $("#consent").hidden = false;
   $("#consent-accept").focus();
 }
@@ -444,10 +464,10 @@ const SU = {
     await loadConsent(false).catch((e) => toast(e.message, true));
     const c = S.consent;
     if (!c) return;
-    $("#su-consent-intro").textContent = c.intro;
+    $("#su-consent-intro").textContent = c.text.intro;
     $("#su-consent-later").hidden = !S.settings?.restart;
     $("#su-consent").replaceChildren(...(c.accepted ? [h("div", { class: "banner ok" }, "You have accepted this. It is in the record.")] : []),
-      ...c.sections.map((p) => h("div", { class: "consent-part" }, h("h4", {}, p.title), h("p", {}, p.text))));
+      ...consentNodes(c.text));
     $("#su-agree").closest("label").hidden = c.accepted;
     $("#su-next").textContent = c.accepted ? "Continue" : "I agree, continue";
   },
