@@ -429,6 +429,7 @@ table.projects td { vertical-align:middle; }
 
 /* ------------------------------------------------------------ a phone: what needs you first, a tab bar at the bottom */
 #tabbar { display:none; }
+#t-actions { display:none; }
 .need .age { display:none; }
 .mini-list { display:flex; flex-direction:column; gap:2px; max-width:760px; }
 .mini { display:flex; align-items:center; gap:10px; border:0; background:none; text-align:left; padding:7px 4px; border-radius:6px; font-size:13px; }
@@ -448,9 +449,19 @@ table.projects td { vertical-align:middle; }
   .board { grid-template-columns:minmax(0, 1fr); }
   .run { grid-template-columns:30px minmax(0, 1fr) 40px; } .run .act { display:none; }
   .happened { grid-template-columns:auto minmax(0, 1fr); } .happened .ts { display:none; }
-  #tabbar { display:grid; grid-template-columns:repeat(4, 1fr); position:fixed; left:0; right:0; bottom:0; background:var(--side); border-top:1px solid var(--line); z-index:7; padding:4px 0 max(4px, env(safe-area-inset-bottom)); }
+  #tabbar { display:grid; grid-template-columns:repeat(5, 1fr); position:fixed; left:0; right:0; bottom:0; background:var(--side); border-top:1px solid var(--line); z-index:7; padding:4px 0 max(4px, env(safe-area-inset-bottom)); }
   #tabbar button { display:flex; flex-direction:column; align-items:center; gap:3px; border:0; background:none; color:var(--dim); font-size:11px; padding:6px 0; position:relative; }
   #tabbar button.on { color:var(--ink); }
+  #tabbar .tab-new { color:var(--info); } #tabbar .tab-new:disabled { color:var(--faint); }
+  /* A task on a phone: its next steps under the title, and the reply box kept in view above the tab bar. */
+  #t-actions:not(:empty) { display:flex; gap:8px; overflow-x:auto; margin-top:10px; scrollbar-width:none; }
+  #t-actions button { flex:none; padding:8px 12px; }
+  .task-main { overflow:visible; }
+  #pane-session .composer { position:sticky; bottom:8px; z-index:4; box-shadow:0 8px 0 var(--bg), 0 -10px 18px var(--bg); }
+  #density, #chip-model, #chip-edits { display:none; }
+  #pane-session .composer { display:flex; align-items:flex-end; gap:8px; padding:8px 10px; }
+  #pane-session .composer textarea { flex:1; min-height:40px; }
+  #pane-session .composer .row { flex:none; margin:0; }
   #tabbar .count { position:absolute; top:2px; left:calc(50% + 6px); font-size:10px; }
   #task { display:block; } .details { border-left:0; border-top:1px solid var(--line); }
   .chat { min-height:50vh; } .msg { grid-template-columns:26px minmax(0, 1fr); gap:8px; } .setup, .event, .turn-end, #asks .ask-card { margin-left:0; }

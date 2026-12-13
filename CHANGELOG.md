@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Starting and answering a task on a phone: the tab bar has New task, a task's next steps (Finish, Ask for review,
+  Retry, Stop) are under its title, and the reply box stays at the bottom of the screen above the tab bar instead of
+  after the whole conversation.
 - Fixes on a phone: the record and the task list are one card a row instead of columns squeezed to a few letters a
   line, and the projects table stacks its fields; the settings' sections fit on one line; a toast during setup or in
   a dialog no longer shows the tab bar beneath it. Everywhere: "Before you start" no longer shows the word "null" when

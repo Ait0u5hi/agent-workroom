@@ -393,7 +393,7 @@ async function loadState() {
   const sel = $("#task-project");
   const chosen = sel.value;
   fillPicker(sel, projectOptions(st.projects), chosen || st.projects[0]?.id);
-  $("#task-new").disabled = st.projects.length === 0;
+  $("#task-new").disabled = $("#tab-new").disabled = st.projects.length === 0;
   editsChoice(editsRuleOf(sel.value));
   renderSide();
   renderCockpit();
@@ -1184,6 +1184,13 @@ function renderMeta() {
   $("#chip-edits").textContent = rules.edits === "allow" ? "file edits: allowed by your rules" : rules.edits === "deny" ? "file edits: refused by your rules" : task.mode === "accept-edits" ? "file edits: allowed in the sandbox" : "file edits: ask me each time";
   renderAsks(permissions);
   renderDetails();
+  phoneActions();
+}
+// On a phone the details column comes after the whole conversation, so the task's next steps are also offered under
+// its title: each button here presses the one in the details column.
+function phoneActions() {
+  $("#t-actions").replaceChildren(...["act-start", "act-retry", "act-stop", "act-merge", "act-anyway", "act-review"].map((id) => $(`#${id}`))
+    .filter((b) => !b.hidden).map((b) => h("button", { type: "button", class: b.className, "data-for": b.id, disabled: b.disabled, onclick: () => b.click() }, b.textContent)));
 }
 
 // The panel beside the conversation: what the task is, where it stands, what it changed, and the wall around it.
@@ -1590,6 +1597,7 @@ function newTask(projectId) {
   $("#task-dialog").hidden = false; $("#task-prompt").focus();
 }
 $("#task-new").addEventListener("click", () => newTask());
+$("#tab-new").addEventListener("click", () => newTask());
 $("#task-cancel").addEventListener("click", () => ($("#task-dialog").hidden = true));
 for (const b of $$("[data-view]")) b.addEventListener("click", () => go(b.dataset.view));
 $("#cockpit-mode").addEventListener("click", (e) => {
