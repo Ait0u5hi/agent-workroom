@@ -231,7 +231,10 @@ function settingRow(r, scope) {
     control.addEventListener("change", () => scope.save(control.value || null));
   } else if (LISTS[r.key]) {
     const [sep, hint] = LISTS[r.key];
-    const items = (shown ?? "").split(sep).map((x) => x.trim()).filter(Boolean);
+    // Nothing set anywhere: the network list in force is the agent kind's own, which the description only names in
+    // words ("the kind's, ..."), so the running list stands in for it. Adding to it then keeps the model's own host.
+    const listed = own === null && r.key === "agent.egress" && (shown === null || shown === defaultOf(r)) ? (S.state?.agent?.network ?? []).join(sep) : shown;
+    const items = (listed ?? "").split(sep).map((x) => x.trim()).filter(Boolean);
     const input = h("input", { type: "text", class: "mono", placeholder: hint, "aria-label": `Add to ${label}`, "data-fid": fid("add"), autocomplete: "off", spellcheck: "false" });
     const add = () => {
       let x = input.value.trim();
@@ -795,7 +798,8 @@ const SU = {
     const v = S.settings = await api("GET", "/api/settings");
     const r = v.settings.find((x) => x.key === "agent.egress");
     if (!r) return $("#su-network").replaceChildren(h("div", { class: "dim" }, "This setting is not on this version."));
-    const list = (r.file_value ?? r.value ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    // Nothing set: the agent kind's own list, which is the one in force.
+    const list = (r.file_value ?? r.value ?? (S.state?.agent?.network ?? []).join(",")).split(",").map((x) => x.trim()).filter(Boolean);
     const save = async (next) => {
       try { S.settings = await api("POST", "/api/settings", { key: "agent.egress", value: next.join(",") }); SU.network(); suFile("network"); }
       catch (e) { toast(e.message, true); }
