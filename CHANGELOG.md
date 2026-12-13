@@ -8,6 +8,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   and whether it can be undone), and Workroom keeps each in the record. The new Decisions page shows the count of
   each area, every decision that may not be undone easily, and a random few of the rest, for a period and project you
   pick. A project names its own areas in its settings; with none, agents use their own words.
+- Decision entries: `workroom record decide` writes a pick made during a task (area, the options weighed, the choice,
+  the reason, a tier, whether it can be undone, and which earlier pick it reverses) into the same chained record as
+  every other entry, and refuses a bad one before writing anything. `workroom record decisions [--json]` counts picks,
+  reversals and tiers per area per week, and counts nothing when the record does not verify.
 - Each release also carries `sbom.cdx.json`, a CycloneDX list of the Rust crates the archives are built from, with a
   signed statement binding it to the archives (`gh attestation verify ... --predicate-type https://cyclonedx.org/bom`).
 - "Always allow" is finer and lasts longer. On a command it holds for the words the command starts with (`cargo test`,
