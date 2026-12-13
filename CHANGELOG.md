@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- "Before you start" reads as a summary instead of a wall of text: what agents can and can't do side by side, your
+  rules with their answers, and a short "Good to know"; the paths, the network list with ports and each project's own
+  settings are folded under "Show details". The line about the page password is true again now that the page has one.
+  The text is version 3, so it is asked once more. `GET /api/consent` gives `text` (`intro`, `can`, `cannot`, `rules`,
+  `rules_note`, `projects`, `good_to_know`, `details`) in place of `intro` and `sections`.
 - Choose the page password in the browser: `workroom start --host ADDRESS` with no password set no longer refuses to
   start. It prints a one-time setup link (`http://ADDRESS:PORT/#setup=CODE`); the browser that opens it chooses the
   password and is signed in, and the link is used up. Until then a browser elsewhere gets only that page.
