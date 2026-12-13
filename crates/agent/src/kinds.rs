@@ -1,0 +1,229 @@
+//! The agent programs Workroom knows by name, and what each needs: how it is spoken to, where it is found, the places
+//! on the network it needs, and where its own sign-in is kept.
+//!
+//! Claude Code is driven through its own command-line stream. Every other agent is driven through the
+//! [Agent Client Protocol](https://agentclientprotocol.com), version 1, which the agent program speaks itself: Workroom
+//! starts the unmodified program in its ACP mode and talks to it over its standard input and output. A program that is
+//! not named here can still be used as `acp`, with its program and arguments given.
+//!
+//! What is written here was read from each program's own documentation and help, and from its answer to an ACP
+//! `initialize`. No turn of a real model has run through Workroom with any of them but Claude Code: see
+//! `docs/agents.md`.
+
+/// How Workroom speaks to an agent program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Protocol {
+    /// Claude Code's own stream: `claude -p --input-format stream-json --output-format stream-json`.
+    ClaudeStream,
+    /// The Agent Client Protocol, version 1: JSON-RPC 2.0, one message per line, over standard input and output.
+    Acp,
+}
+
+/// An agent program Workroom knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentKind {
+    /// Anthropic's Claude Code.
+    Claude,
+    /// Google's Antigravity CLI, `agy`, in its ACP mode (`agy acp`). It runs Gemini models among others.
+    Antigravity,
+    /// GitHub's Copilot CLI, in its ACP mode (`copilot --acp --stdio`).
+    Copilot,
+    /// Any other program that speaks ACP itself. Its program and arguments are given in the settings.
+    Acp,
+}
+
+impl AgentKind {
+    pub const ALL: [AgentKind; 4] = [
+        AgentKind::Claude,
+        AgentKind::Antigravity,
+        AgentKind::Copilot,
+        AgentKind::Acp,
+    ];
+
+    /// The kind's word in the settings (`agent.kind`).
+    pub fn word(self) -> &'static str {
+        match self {
+            AgentKind::Claude => "claude",
+            AgentKind::Antigravity => "antigravity",
+            AgentKind::Copilot => "copilot",
+            AgentKind::Acp => "acp",
+        }
+    }
+
+    /// The kind from its word. Unset or empty is Claude Code, as before there were kinds.
+    pub fn parse(text: Option<&str>) -> Result<AgentKind, String> {
+        let text = text.map(str::trim).unwrap_or("");
+        if text.is_empty() {
+            return Ok(AgentKind::Claude);
+        }
+        AgentKind::ALL
+            .into_iter()
+            .find(|k| k.word() == text)
+            .ok_or_else(|| {
+                let words: Vec<&str> = AgentKind::ALL.iter().map(|k| k.word()).collect();
+                format!("agent.kind is one of {} (got {text:?})", words.join(", "))
+            })
+    }
+
+    /// The program's name, for a person.
+    pub fn name(self) -> &'static str {
+        match self {
+            AgentKind::Claude => "Claude Code",
+            AgentKind::Antigravity => "Antigravity CLI",
+            AgentKind::Copilot => "GitHub Copilot CLI",
+            AgentKind::Acp => "an ACP agent",
+        }
+    }
+
+    pub fn protocol(self) -> Protocol {
+        match self {
+            AgentKind::Claude => Protocol::ClaudeStream,
+            _ => Protocol::Acp,
+        }
+    }
+
+    /// The program's usual name on PATH. `acp` has none: its program must be given.
+    pub fn program(self) -> Option<&'static str> {
+        match self {
+            AgentKind::Claude => Some("claude"),
+            AgentKind::Antigravity => Some("agy"),
+            AgentKind::Copilot => Some("copilot"),
+            AgentKind::Acp => None,
+        }
+    }
+
+    /// The words that start the program in its ACP mode, after the program itself. `agent.args` replaces them.
+    pub fn acp_args(self) -> &'static [&'static str] {
+        match self {
+            AgentKind::Claude | AgentKind::Acp => &[],
+            // One agent per program, with Workroom's sandbox around it: the program's own sandbox would need
+            // namespaces the fence does not give it.
+            AgentKind::Antigravity => &["acp", "--disable-telemetry"],
+            AgentKind::Copilot => &["--acp", "--stdio", "--no-auto-update"],
+        }
+    }
+
+    /// The places the program needs on the network, when `agent.egress` is not set. Each is `host:port`; the proxy
+    /// matches whole host names only. A place that is missing shows in the page's count of refused places.
+    pub fn egress(self) -> &'static [(&'static str, u16)] {
+        match self {
+            AgentKind::Claude => &[("api.anthropic.com", 443)],
+            // The model service (the program's default `--cloud_code_endpoint`), a second service it calls, and the
+            // renewal of its Google sign-in. Seen in the program's own logs (1.5.20); its telemetry host is left out.
+            AgentKind::Antigravity => &[
+                ("daily-cloudcode-pa.googleapis.com", 443),
+                ("aicode.googleapis.com", 443),
+                ("oauth2.googleapis.com", 443),
+            ],
+            // GitHub's API for the account, and the Copilot API of an individual plan. A business or enterprise plan
+            // adds its own (api.business.githubcopilot.com, api.enterprise.githubcopilot.com).
+            AgentKind::Copilot => &[
+                ("api.github.com", 443),
+                ("api.githubcopilot.com", 443),
+                ("api.individual.githubcopilot.com", 443),
+            ],
+            AgentKind::Acp => &[],
+        }
+    }
+
+    /// Where the program keeps its sign-in, relative to the person's home folder, when it is one file. Workroom never
+    /// opens it: the file is bound read-only into the sandbox, and a link to it is put at the same place in the
+    /// agent's own home folder there.
+    pub fn sign_in(self) -> Option<&'static str> {
+        match self {
+            AgentKind::Claude => Some(".claude/.credentials.json"),
+            // Where the program keeps its Google sign-in when the machine has no keyring (1.5.20).
+            AgentKind::Antigravity => Some(".gemini/antigravity-cli/antigravity-oauth-token"),
+            // `copilot login` keeps the token in this file when the machine has no keyring. The file also holds state
+            // the program writes; the link to the read-only file is put back before every turn.
+            AgentKind::Copilot => Some(".copilot/config.json"),
+            AgentKind::Acp => None,
+        }
+    }
+
+    /// Settings files in the agent's own home folder that can widen what it does without asking. Workroom puts none
+    /// there, so one that is there before a turn was written from inside the sandbox: it is removed, unread.
+    pub fn own_settings(self) -> &'static [&'static str] {
+        match self {
+            AgentKind::Claude => &["settings.json", "settings.local.json"],
+            AgentKind::Antigravity => &[
+                ".gemini/antigravity-cli/settings.json",
+                ".gemini/config/hooks.json",
+            ],
+            AgentKind::Copilot => &[".copilot/settings.json", ".copilot/mcp-config.json"],
+            AgentKind::Acp => &[],
+        }
+    }
+
+    /// Settings files a project can hold that this program reads from its working folder. One the agent wrote shows
+    /// in the diff, and the person is told: their own run of the program in that repository would load it.
+    pub fn project_settings(self) -> &'static [&'static str] {
+        match self {
+            AgentKind::Claude => &[".claude/settings"],
+            AgentKind::Antigravity => &[".agents/", ".gemini/"],
+            AgentKind::Copilot => &[".github/copilot/", ".claude/settings"],
+            AgentKind::Acp => &[],
+        }
+    }
+
+    /// Variables the program is started with, besides what the fence sets: each turns off something that would
+    /// reach for the network or change the program by itself.
+    pub fn env(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            AgentKind::Claude => &[
+                ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
+                ("DISABLE_TELEMETRY", "1"),
+                ("DISABLE_ERROR_REPORTING", "1"),
+                ("DISABLE_AUTOUPDATER", "1"),
+            ],
+            AgentKind::Antigravity => &[],
+            AgentKind::Copilot => &[
+                ("COPILOT_AUTO_UPDATE", "false"),
+                // The program would run `bash -l` once to read a login shell's variables; there is no such profile
+                // in the sandbox, and nothing of the person's should be read.
+                ("COPILOT_DISABLE_LOGIN_SHELL_ENV", "1"),
+            ],
+            AgentKind::Acp => &[],
+        }
+    }
+
+    /// Whose terms and account the work counts against, for "Before you start".
+    pub fn account(self) -> &'static str {
+        match self {
+            AgentKind::Claude => "your Claude plan or API account, under Anthropic's terms",
+            AgentKind::Antigravity => {
+                "your Google account's Antigravity plan, under Google's terms"
+            }
+            AgentKind::Copilot => "your GitHub Copilot plan, under GitHub's terms",
+            AgentKind::Acp => "the account it is signed in to, under its provider's terms",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kind_is_read_from_its_word_and_unset_is_claude() {
+        assert_eq!(AgentKind::parse(None), Ok(AgentKind::Claude));
+        assert_eq!(AgentKind::parse(Some(" ")), Ok(AgentKind::Claude));
+        for kind in AgentKind::ALL {
+            assert_eq!(AgentKind::parse(Some(kind.word())), Ok(kind));
+        }
+        let said = AgentKind::parse(Some("gemini")).unwrap_err();
+        assert!(said.contains("claude, antigravity, copilot, acp"), "{said}");
+    }
+
+    #[test]
+    fn only_claude_is_driven_by_its_own_stream() {
+        for kind in AgentKind::ALL {
+            assert_eq!(
+                kind.protocol() == Protocol::ClaudeStream,
+                kind == AgentKind::Claude
+            );
+            // Every kind but the open one names its program; the open one has nothing to start without settings.
+            assert_eq!(kind.program().is_none(), kind == AgentKind::Acp);
+        }
+    }
+}

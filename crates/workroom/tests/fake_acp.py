@@ -1,0 +1,201 @@
+#!/usr/bin/python3
+"""A stand-in for an agent program that speaks the Agent Client Protocol (version 1) itself, as `agy acp` and
+`copilot --acp --stdio` do, for the tests of this program. JSON-RPC 2.0, one message per line on standard input and
+output. It calls no model and needs no network; it needs a sign-in only when told to.
+
+What it does is written in the prompt, one command a line; other lines are ignored:
+  say TEXT                 an answer in words, sent in two parts
+  think TEXT               a thought
+  write PATH TEXT          ask to edit, and write the file if allowed
+  writenow PATH TEXT       write the file without asking (as an agent in an "accept edits" mode would)
+  bash COMMAND             ask to execute, and run it if allowed
+  read PATH                ask to read, and say the first line if allowed
+  plan A|B                 send a plan with two entries
+  argv                     say the arguments it was started with and what Workroom offered at `initialize`
+  env NAME                 say the value of a variable
+  signin                   say whether the sign-in link in its home folder leads to a file it can read
+  verdict APPROVE          (or REQUEST_CHANGES) end the answer with a verdict line
+A line `reviewer: COMMAND` is a command only when the prompt is a review request. Its conversations are kept in
+its home folder, so `session/load` continues the count of turns, and an unknown id is an error, as with a real agent.
+Started with `--sign-in PATH` (a path below its home folder), `session/new` refuses unless that file can be read, as a
+real agent that is not signed in does.
+"""
+import json, os, subprocess, sys, uuid
+
+args = sys.argv[1:]
+home = os.environ.get("HOME", "/tmp")
+sign_in = args[args.index("--sign-in") + 1] if "--sign-in" in args else None
+store = os.path.join(home, ".fake-acp")
+os.makedirs(store, exist_ok=True)
+offered = {}
+conversation = None
+next_id = 1000
+
+
+def out(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+def read():
+    line = sys.stdin.readline()
+    return json.loads(line) if line else None
+
+
+def update(sid, u):
+    out({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": u}})
+
+
+def save():
+    json.dump(conversation, open(os.path.join(store, conversation["id"] + ".json"), "w"))
+
+
+def say(sid, text):
+    # ACP version 1 does not mark where one message ends: parts that come one after another are one message.
+    text += "\n"
+    half = len(text) // 2
+    for part in (text[:half], text[half:]):
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": part}})
+
+
+def ask(sid, kind, title, raw):
+    """Show a tool call, then ask about it. Returns (tool call id, allowed)."""
+    global next_id
+    tid = "call_" + uuid.uuid4().hex[:10]
+    update(sid, {"sessionUpdate": "tool_call", "toolCallId": tid, "title": title, "kind": kind, "status": "pending", "rawInput": raw})
+    next_id += 1
+    rid = next_id
+    options = [{"optionId": "ok-once", "name": "Allow", "kind": "allow_once"},
+               {"optionId": "ok-always", "name": "Always allow", "kind": "allow_always"},
+               {"optionId": "no-once", "name": "Reject", "kind": "reject_once"}]
+    out({"jsonrpc": "2.0", "id": rid, "method": "session/request_permission",
+         "params": {"sessionId": sid, "toolCall": {"toolCallId": tid, "title": title, "kind": kind, "rawInput": raw}, "options": options}})
+    while True:
+        msg = read()
+        if msg is None:
+            sys.exit(0)
+        if msg.get("id") == rid and "method" not in msg:
+            outcome = (msg.get("result") or {}).get("outcome") or {}
+            return tid, outcome.get("outcome") == "selected" and outcome.get("optionId", "").startswith("ok-")
+        handle(msg)
+
+
+def done(sid, tid, text, failed=False):
+    update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": tid, "status": "failed" if failed else "completed",
+                 "content": [{"type": "content", "content": {"type": "text", "text": text}}]})
+
+
+def run_prompt(msg):
+    sid = msg["params"]["sessionId"]
+    prompt = "".join(p.get("text", "") for p in msg["params"]["prompt"] if p.get("type") == "text")
+    conversation["turns"] += 1
+    conversation["prompts"].append(prompt)
+    save()
+    reviewing = "You are the reviewer" in prompt
+    last = f"turn {conversation['turns']} of this conversation" + (" (loaded)" if conversation.get("loaded") else "")
+    say(sid, last)
+    for raw in prompt.split("\n"):
+        line = raw.strip()
+        if reviewing:
+            if not line.startswith("reviewer: "):
+                continue
+            line = line[len("reviewer: "):]
+        verb, _, rest = line.partition(" ")
+        if verb == "say":
+            last = rest; say(sid, rest)
+        elif verb == "think":
+            update(sid, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": rest}})
+        elif verb in ("write", "writenow"):
+            name, _, text = rest.partition(" ")
+            path = os.path.join(os.getcwd(), name)
+            if verb == "write":
+                tid, ok = ask(sid, "edit", f"Write {name}", {"path": path, "content": text})
+            else:
+                tid, ok = "call_" + uuid.uuid4().hex[:10], True
+                update(sid, {"sessionUpdate": "tool_call", "toolCallId": tid, "title": f"Write {name}", "kind": "edit", "status": "in_progress", "rawInput": {"path": path}})
+            if ok:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                open(path, "w").write(text + "\n")
+                done(sid, tid, f"wrote {path}"); last = f"wrote {name}"
+            else:
+                done(sid, tid, "refused", True); last = f"not allowed to write {name}"
+            say(sid, last)
+        elif verb == "bash":
+            tid, ok = ask(sid, "execute", rest, {"command": rest})
+            if ok:
+                r = subprocess.run(["/bin/sh", "-c", rest], capture_output=True, text=True)
+                done(sid, tid, (r.stdout + r.stderr).strip() or f"(exit {r.returncode})", r.returncode != 0); last = f"ran: {rest}"
+            else:
+                done(sid, tid, "refused", True); last = "not allowed to run it"
+            say(sid, last)
+        elif verb == "read":
+            tid, ok = ask(sid, "read", f"Read {rest}", {"path": rest})
+            if ok:
+                try:
+                    first = open(rest).readline().strip()
+                    done(sid, tid, first); last = f"read: {first}"
+                except OSError as e:
+                    done(sid, tid, str(e), True); last = f"could not read: {e}"
+            else:
+                done(sid, tid, "refused", True); last = "not allowed to read it"
+            say(sid, last)
+        elif verb == "plan":
+            update(sid, {"sessionUpdate": "plan", "entries": [{"content": c, "priority": "medium", "status": "pending"} for c in rest.split("|")]})
+        elif verb == "argv":
+            last = "args: " + " ".join(args) + " offered: " + json.dumps(offered, sort_keys=True); say(sid, last)
+        elif verb == "env":
+            last = f"{rest}={os.environ.get(rest, '(unset)')}"; say(sid, last)
+        elif verb == "signin":
+            link = os.path.join(home, sign_in or ".none")
+            try:
+                open(link).read(1)
+                last = f"sign-in readable at {link} -> {os.readlink(link) if os.path.islink(link) else 'a file'}"
+            except OSError as e:
+                last = f"no sign-in at {link}: {e.strerror}"
+            say(sid, last)
+        elif verb == "verdict":
+            last = f"Findings: none worth holding the change.\n\nVERDICT: {rest.strip()}"; say(sid, last)
+    out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
+
+
+def handle(msg):
+    global conversation, offered
+    method, mid = msg.get("method"), msg.get("id")
+    if method == "initialize":
+        offered = msg["params"].get("clientCapabilities", {})
+        out({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True},
+             "authMethods": [], "agentInfo": {"name": "fake-acp", "title": "Stand-in ACP agent", "version": "0.1"}}})
+    elif method == "session/new":
+        if sign_in:
+            try:
+                open(os.path.join(home, sign_in)).read(1)
+            except OSError:
+                out({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "Authentication required"}})
+                return
+        conversation = {"id": "conv-" + uuid.uuid4().hex[:12], "turns": 0, "prompts": []}
+        save()
+        out({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": conversation["id"]}})
+    elif method == "session/load":
+        sid = msg["params"]["sessionId"]
+        path = os.path.join(store, sid + ".json")
+        if not os.path.exists(path):
+            out({"jsonrpc": "2.0", "id": mid, "error": {"code": -32002, "message": f"Session not found: {sid}"}})
+            return
+        conversation = json.load(open(path))
+        conversation["loaded"] = True
+        # The earlier conversation is sent again, as the protocol asks, before the answer.
+        for p in conversation["prompts"]:
+            update(sid, {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": p}})
+            say(sid, "an earlier answer, sent again")
+        out({"jsonrpc": "2.0", "id": mid, "result": None})
+    elif method == "session/prompt":
+        run_prompt(msg)
+    elif mid is not None:
+        out({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"no method {method}"}})
+
+
+while True:
+    m = read()
+    if m is None:
+        break
+    handle(m)

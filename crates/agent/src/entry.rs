@@ -1,13 +1,16 @@
-//! The agent program as it is started: the program itself, its sign-in file, its places on the network, and the tool
-//! folders the person lets it use. Each is shown read-only in the sandbox. The sign-in file is never opened here.
+//! The agent program as it is started: which program it is, the program itself, its sign-in file, its places on the
+//! network, and the tool folders the person lets it use. Each is shown read-only in the sandbox. The sign-in file is
+//! never opened here.
 
 use std::path::{Path, PathBuf};
+
+use crate::kinds::{AgentKind, Protocol};
 
 /// Where the agent program is shown inside the fence. Not under `/usr/local/bin`: that folder is read-only there.
 pub const FENCED_AGENT_DIR: &str = "/opt/workroom/agent";
 /// Where the host's sign-in file is shown inside the fence, read-only. The login folder holds a link to it.
 pub const FENCED_LOGIN_FILE: &str = "/run/workroom-login/credentials.json";
-/// The name the agent program looks for in its own settings folder.
+/// The name Claude Code looks for in its own settings folder.
 pub const LOGIN_LINK_NAME: &str = ".credentials.json";
 /// Where the person's tool folders are shown inside the fence: `/opt/workroom/tools/1` and so on. Not at their own path:
 /// the agent program closes people's home folders to its commands, and that is where such tools are installed.
@@ -18,13 +21,14 @@ pub const SYSTEM_LINKS: &str = "/etc/alternatives";
 /// The programs' places inside the fence when there are no tool folders (the fence sets the same).
 const FENCED_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 /// Folders of a home folder that hold keys or sign-ins of well-known programs. None is shown to an agent as tools.
-const PRIVATE_FOLDERS: [&str; 18] = [
+const PRIVATE_FOLDERS: [&str; 19] = [
     ".aws",
     ".azure",
     ".cargo",
     ".claude",
     ".codex",
     ".config",
+    ".copilot",
     ".docker",
     ".gem",
     ".gemini",
@@ -42,10 +46,15 @@ const PRIVATE_FOLDERS: [&str; 18] = [
 /// first on PATH, so one with its own copy of any of these would stand in for the system's.
 const NEEDED_FROM_THE_SYSTEM: [&str; 5] = ["bash", "bwrap", "sh", "sleep", "socat"];
 
-/// The one agent started today: the normal `claude` program in its headless stream mode.
+/// The agent program as Workroom starts it: Claude Code in its headless stream mode, or another program in its ACP
+/// mode (`kinds.rs`).
 #[derive(Debug, Clone)]
 pub struct AgentEntry {
     pub id: String,
+    /// Which program this is, and so how it is spoken to.
+    pub kind: AgentKind,
+    /// The words after the program that start it in its ACP mode. Empty for Claude Code.
+    pub args: Vec<String>,
     /// The program on the host, by its real path. It is bound read-only into the fence.
     pub program: PathBuf,
     /// The program as it was named: the path given, or where it was found on PATH, with links not resolved. A
@@ -67,6 +76,20 @@ pub struct AgentEntry {
 }
 
 impl AgentEntry {
+    pub fn protocol(&self) -> Protocol {
+        self.kind.protocol()
+    }
+
+    /// Where the link to the sign-in file goes in the agent's own folder (the session's login folder), when the
+    /// program keeps its sign-in in one file. Claude Code is given that folder as `CLAUDE_CONFIG_DIR`; every other
+    /// program is given it as its home folder, so the link goes where the program looks under its home.
+    pub fn login_link(&self) -> Option<&'static str> {
+        match self.kind {
+            AgentKind::Claude => Some(LOGIN_LINK_NAME),
+            other => other.sign_in(),
+        }
+    }
+
     /// The rules on tool folders once more, before a turn: each folder is bound by its path every time the program
     /// starts, and may have gone or changed since this program was started.
     pub fn check_tools(&self, data: &Path) -> Result<(), String> {
@@ -247,10 +270,14 @@ pub fn program_as_named(name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// The agent entry from the environment, with the defaults for the normal `claude` program.
-///   WORKROOM_AGENT_PROGRAM     the program (default: `claude` found on PATH)
-///   WORKROOM_AGENT_LOGIN_FILE  its sign-in file, or `none` (default: ~/.claude/.credentials.json when it is there)
-///   WORKROOM_AGENT_EGRESS      host:port,... (default: api.anthropic.com:443; empty: no network)
+/// The agent entry from the environment, with the defaults of its kind.
+///   WORKROOM_AGENT_KIND        claude, antigravity, copilot or acp (default: claude)
+///   WORKROOM_AGENT_PROGRAM     the program (default: the kind's program found on PATH, `claude` for Claude Code)
+///   WORKROOM_AGENT_ARGS        the words that start an ACP agent's ACP mode, split at spaces (default: the kind's)
+///   WORKROOM_AGENT_LOGIN_FILE  its sign-in file, or `none` (default: the kind's, such as ~/.claude/.credentials.json,
+///                              when it is there)
+///   WORKROOM_AGENT_EGRESS      host:port,... (default: the kind's, api.anthropic.com:443 for Claude Code; empty: no
+///                              network)
 ///   WORKROOM_AGENT_TOOLS       DIR:DIR... folders with tools every agent may use, shown read-only and put on its PATH
 ///   WORKROOM_AGENT_EXTRA_RO    SRC=DST,... more read-only binds
 ///
@@ -266,25 +293,48 @@ pub fn agent_from_lookup(
     data: &Path,
     var: &dyn Fn(&str) -> Option<String>,
 ) -> Result<AgentEntry, String> {
+    let kind = AgentKind::parse(var("WORKROOM_AGENT_KIND").as_deref())?;
     let named = var("WORKROOM_AGENT_PROGRAM").filter(|s| !s.is_empty());
-    let program = match &named {
-        Some(p) => find_program(p).ok_or(format!("the agent program {p} was not found"))?,
-        None => find_program("claude").ok_or(
-            "no `claude` program was found on PATH; install Claude Code or set WORKROOM_AGENT_PROGRAM",
-        )?,
+    let usual = kind.program();
+    let program = match (&named, usual) {
+        (Some(p), _) => find_program(p).ok_or(format!("the agent program {p} was not found"))?,
+        (None, Some(name)) => find_program(name).ok_or(format!(
+            "no `{name}` program was found on PATH; install {} or set WORKROOM_AGENT_PROGRAM",
+            kind.name()
+        ))?,
+        (None, None) => {
+            return Err(
+                "agent.kind acp needs the program: set agent.program (WORKROOM_AGENT_PROGRAM)"
+                    .into(),
+            )
+        }
     };
-    let program_named =
-        program_as_named(named.as_deref().unwrap_or("claude")).unwrap_or_else(|| program.clone());
+    let program_named = program_as_named(named.as_deref().or(usual).unwrap_or_default())
+        .unwrap_or_else(|| program.clone());
+    let args =
+        match var("WORKROOM_AGENT_ARGS") {
+            Some(s) if kind == AgentKind::Claude && !s.trim().is_empty() => return Err(
+                "agent.args is for an ACP agent; Claude Code is started by Workroom's own words"
+                    .into(),
+            ),
+            Some(s) => s.split_whitespace().map(str::to_string).collect(),
+            None => kind.acp_args().iter().map(|s| s.to_string()).collect(),
+        };
     let login_file = match var("WORKROOM_AGENT_LOGIN_FILE") {
         Some(s) if s == "none" || s.is_empty() => None,
         Some(s) => Some(PathBuf::from(s)),
         None => home_dir
-            .map(|h| h.join(".claude").join(LOGIN_LINK_NAME))
+            .zip(kind.sign_in())
+            .map(|(h, file)| h.join(file))
             .filter(|p| p.exists()),
     };
     let egress = match var("WORKROOM_AGENT_EGRESS") {
         Some(s) => proxy::parse_places(&s)?,
-        None => vec![("api.anthropic.com".to_string(), 443)],
+        None => kind
+            .egress()
+            .iter()
+            .map(|(h, p)| (h.to_string(), *p))
+            .collect(),
     };
     let mut extra_ro = Vec::new();
     for item in var("WORKROOM_AGENT_EXTRA_RO")
@@ -306,7 +356,9 @@ pub fn agent_from_lookup(
         tools.push(tool_folder(item, home_dir, data, login_file.as_deref())?);
     }
     Ok(AgentEntry {
-        id: "claude".into(),
+        id: kind.word().into(),
+        kind,
+        args,
         program,
         program_named,
         login_file,
@@ -410,6 +462,8 @@ mod tests {
         let me = base.join("me");
         let agent = AgentEntry {
             id: "claude".into(),
+            kind: AgentKind::Claude,
+            args: vec![],
             program: "/x/claude".into(),
             program_named: "/x/claude".into(),
             login_file: None,
@@ -434,10 +488,86 @@ mod tests {
     }
 
     #[test]
+    fn each_kind_brings_its_own_program_words_places_and_sign_in() {
+        let base = people_home();
+        let me = base.join("me");
+        let data = me.join(".local/share/workroom");
+        let program = base.join("me/node/bin/agent");
+        std::fs::write(&program, "").unwrap();
+        let program = program.to_string_lossy().into_owned();
+        let look = |pairs: &[(&str, &str)]| {
+            let pairs: Vec<(String, String)> = pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            agent_from_lookup(Some(&me), &data, &move |name| {
+                pairs
+                    .iter()
+                    .find(|(k, _)| k == name)
+                    .map(|(_, v)| v.clone())
+            })
+        };
+        let copilot = look(&[
+            ("WORKROOM_AGENT_KIND", "copilot"),
+            ("WORKROOM_AGENT_PROGRAM", &program),
+        ])
+        .unwrap();
+        assert_eq!(copilot.id, "copilot");
+        assert_eq!(copilot.protocol(), Protocol::Acp);
+        assert_eq!(copilot.args, ["--acp", "--stdio", "--no-auto-update"]);
+        assert!(copilot
+            .egress
+            .contains(&("api.githubcopilot.com".to_string(), 443)));
+        assert_eq!(copilot.login_file, None, "no sign-in file is there");
+        assert_eq!(copilot.login_link(), Some(".copilot/config.json"));
+        // The program's own sign-in file is used when it is there.
+        std::fs::create_dir_all(me.join(".gemini/antigravity-cli")).unwrap();
+        std::fs::write(
+            me.join(".gemini/antigravity-cli/antigravity-oauth-token"),
+            "",
+        )
+        .unwrap();
+        let agy = look(&[
+            ("WORKROOM_AGENT_KIND", "antigravity"),
+            ("WORKROOM_AGENT_PROGRAM", &program),
+            ("WORKROOM_AGENT_ARGS", "acp --sandbox"),
+        ])
+        .unwrap();
+        assert_eq!(agy.args, ["acp", "--sandbox"]);
+        assert_eq!(
+            agy.login_file,
+            Some(me.join(".gemini/antigravity-cli/antigravity-oauth-token"))
+        );
+        assert!(agy
+            .egress
+            .iter()
+            .all(|(h, _)| h.ends_with(".googleapis.com")));
+        let none = look(&[("WORKROOM_AGENT_KIND", "acp")]).unwrap_err();
+        assert!(none.contains("needs the program"), "{none}");
+        let args = look(&[
+            ("WORKROOM_AGENT_PROGRAM", &program),
+            ("WORKROOM_AGENT_ARGS", "--yolo"),
+        ])
+        .unwrap_err();
+        assert!(args.contains("for an ACP agent"), "{args}");
+        let claude = look(&[("WORKROOM_AGENT_PROGRAM", &program)]).unwrap();
+        assert_eq!(
+            (claude.kind, claude.egress),
+            (
+                AgentKind::Claude,
+                vec![("api.anthropic.com".to_string(), 443)]
+            )
+        );
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn tool_folders_come_first_on_the_agents_path() {
         let base = people_home();
         let mut agent = AgentEntry {
             id: "claude".into(),
+            kind: AgentKind::Claude,
+            args: vec![],
             program: "/x/claude".into(),
             program_named: "/x/claude".into(),
             login_file: None,

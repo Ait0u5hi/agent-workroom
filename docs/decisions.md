@@ -181,3 +181,21 @@ a load balancer, a VPN.
   without a password. Accounts for several people: one password, one person, as in entry 1.
 - **Would change it:** a team on one Workroom, which needs accounts and single sign-on; a release as a container
   image, which needs the password set from the environment (as Open WebUI's `WEBUI_ADMIN_PASSWORD` and n8n's owner variables do).
+
+## 13. Other agents through the Agent Client Protocol, version 1
+
+Antigravity CLI, Copilot CLI and any other program that speaks the [Agent Client Protocol](https://agentclientprotocol.com)
+itself are started unmodified in their ACP mode, signed in to the person's own account, behind the same fence as
+Claude Code (`agent.kind`, [agents.md](agents.md)). Their events are turned into Claude Code's event shapes, and their
+permission requests go to the same rules, by the kind of tool call.
+
+- **Why:** each maker's own ACP mode is the interface it supports for other programs to drive it: Antigravity's terms
+  name "wrapping it with a third-party user interface (e.g., via agent client protocol)" as allowed, and GitHub's
+  documentation names ACP for third-party tools. One protocol covers every such agent.
+- **Version 1:** version 2 is still a preview. Antigravity CLI 1.5 and Copilot CLI 1.0 both answer version 1.
+- **Not chosen:** Gemini CLI, whose terms warn that use from third-party software may cost the account. Driving a
+  program's headless print mode (`agy -p`), which has no way to answer a permission request. An ACP adapter around
+  Claude Code, which is an Agent SDK program and so would need an API key under Anthropic's terms. Offering the agent
+  Workroom's file system or terminal over ACP: its own tools already work in the sandbox.
+- **Would change it:** a stable version 2, which marks where a message ends and carries a question to the person; a
+  wall for these programs' sign-ins; or a change in their makers' terms.

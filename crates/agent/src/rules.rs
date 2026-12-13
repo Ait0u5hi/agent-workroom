@@ -8,8 +8,37 @@ pub enum Decision {
     Ask,
 }
 
-/// Tools that only read the work copy.
-const READ_ONLY_TOOLS: [&str; 4] = ["Read", "Glob", "Grep", "LS"];
+/// Tools that only read the work copy: Claude Code's by name, and an ACP agent's by the kind it gives a tool call.
+const READ_ONLY_TOOLS: [&str; 7] = [
+    "Read",
+    "Glob",
+    "Grep",
+    "LS",
+    "acp:read",
+    "acp:search",
+    "acp:think",
+];
+/// How the tool of an ACP agent's request is named here: by the kind the agent gives it (`read`, `edit`, `delete`,
+/// `move`, `search`, `execute`, `think`, `fetch`, `switch_mode` or `other`), not by the agent's own name for it, which
+/// differs from program to program. A request with no kind, or one this program does not know, is `acp:other`.
+pub fn acp_tool(kind: Option<&str>) -> String {
+    const KNOWN: [&str; 10] = [
+        "read",
+        "edit",
+        "delete",
+        "move",
+        "search",
+        "execute",
+        "think",
+        "fetch",
+        "switch_mode",
+        "other",
+    ];
+    match kind.filter(|k| KNOWN.contains(k)) {
+        Some(k) => format!("acp:{k}"),
+        None => "acp:other".into(),
+    }
+}
 /// The tool by which the agent asks the person a question. Only a person can answer it.
 pub const QUESTION_TOOL: &str = "AskUserQuestion";
 /// The tools a reviewer is started with.
@@ -50,6 +79,8 @@ impl Kind {
         match tool {
             "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => Kind::Edits,
             "Bash" | "BashOutput" | "KillShell" | "KillBash" => Kind::Commands,
+            "acp:edit" | "acp:delete" | "acp:move" => Kind::Edits,
+            "acp:execute" => Kind::Commands,
             _ => Kind::OtherTools,
         }
     }
