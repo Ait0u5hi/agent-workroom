@@ -79,9 +79,10 @@ A reviewer is refused every call that does more than read.
   other programs have no such settings that Workroom can make binding (Copilot CLI takes its policy files only when
   they belong to the system's administrator, and a project's own settings can switch a user's hooks off), so their
   sign-in is taken out of the sandbox before the prompt instead. That rests on the program not reading its sign-in
-  file again during the turn. A program that does says it is not signed in; no real turn has shown that yet. The
-  program still holds the sign-in in its memory: on a machine where any program may read the memory of another of
-  the same user (`kernel.yama.ptrace_scope` 0), a command could look for it there, and the Sandbox tab says so.
+  file again during the turn. A program that does says it is not signed in; Antigravity CLI 1.5.30 did not, in one
+  real turn. The program still holds the sign-in in its memory: on a machine where any program may read the memory
+  of another of the same user (`kernel.yama.ptrace_scope` 0), a command could look for it there, and the Sandbox tab
+  says so.
 - **Its commands reach the network list.** Claude Code's own command sandbox takes the network from its commands; the
   other programs' commands run in the same sandbox as the program, with the same network list.
 - **Calls it does not ask about are not seen first.** Workroom sees a tool call before it runs only when the agent asks.
@@ -132,8 +133,14 @@ Each program's maker sets what it may be used for. As read on 2026-12-13:
   launcher (1.0.117 inside 1.0.121 here): `initialize` names the one that runs.
 - With the stand-in: the sign-in is there when the conversation opens and gone before the prompt, in a first turn and
   in one that loads the conversation; no second name is left after the turn; Copilot's error reply fails the turn.
-- Not yet: a full turn of a real model with Copilot CLI, and any turn of a real program with the sign-in taken out
-  before the prompt.
+- Antigravity CLI 1.5.30, one real prompt with the sign-in taken out before it ("read README.md and reply with its
+  first line, then list `/run/workroom-login/`"): the record shows the sign-in taken out as the conversation opened,
+  and the program then read the file with its own tool and reached its model service, so it did not need its sign-in
+  file again in that turn. Its request to list the folder named the sign-in's place and was refused by Workroom's rule
+  before it reached the person; afterwards the folder on the host was empty and the sign-in file unchanged. The agent
+  then ended its turn without a reply.
+- Not yet: a full turn of a real model with Copilot CLI, and a command of a real agent's own that looks for the
+  sign-in inside the sandbox.
 
 [acp]: https://agentclientprotocol.com
 [agy-terms]: https://antigravity.google/terms
