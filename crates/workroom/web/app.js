@@ -86,6 +86,8 @@ function toastRoom() {
   document.documentElement.style.setProperty("--toast-room", t.hidden ? "0px" : `${Math.max(0, Math.round(window.innerHeight - t.getBoundingClientRect().top))}px`);
 }
 new MutationObserver(toastRoom).observe($("#toast"), { attributes: true, attributeFilter: ["hidden"], childList: true, subtree: true, characterData: true });
+// On a phone the toast moves down over the tab bar while a dialog or setup is open, so its room changes with them.
+new MutationObserver(() => requestAnimationFrame(toastRoom)).observe(document.body, { attributes: true, attributeFilter: ["hidden"], subtree: true });
 window.addEventListener("resize", toastRoom);
 // Run an action; show what the program answered, refusals included, in its own words.
 async function act(fn, okText) {
@@ -146,7 +148,7 @@ function consentNodes(t) {
     h("div", { class: "cs-card" }, h("div", { class: "cs-head" }, "Good to know"), list(t.good_to_know, "info", "info")),
     h("details", { class: "cs-details" }, h("summary", {}, "Show details"),
       h("dl", {}, t.details.map((d) => [h("dt", {}, d.label), h("dd", {}, d.items.map((x) => h("div", { class: d.code ? "mono" : "" }, x)))]))),
-  ];
+  ].filter(Boolean); // replaceChildren would write a left-out card as the word "null"
 }
 function showConsent() {
   const c = S.consent;
@@ -231,7 +233,10 @@ function settingRow(r, scope) {
     control.addEventListener("change", () => scope.save(control.value || null));
   } else if (LISTS[r.key]) {
     const [sep, hint] = LISTS[r.key];
-    const items = (shown ?? "").split(sep).map((x) => x.trim()).filter(Boolean);
+    // Nothing set anywhere: the network list in force is the agent kind's own, which the description only names in
+    // words ("the kind's, ..."), so the running list stands in for it. Adding to it then keeps the model's own host.
+    const listed = own === null && r.key === "agent.egress" && (shown === null || shown === defaultOf(r)) ? (S.state?.agent?.network ?? []).join(sep) : shown;
+    const items = (listed ?? "").split(sep).map((x) => x.trim()).filter(Boolean);
     const input = h("input", { type: "text", class: "mono", placeholder: hint, "aria-label": `Add to ${label}`, "data-fid": fid("add"), autocomplete: "off", spellcheck: "false" });
     const add = () => {
       let x = input.value.trim();
@@ -795,7 +800,8 @@ const SU = {
     const v = S.settings = await api("GET", "/api/settings");
     const r = v.settings.find((x) => x.key === "agent.egress");
     if (!r) return $("#su-network").replaceChildren(h("div", { class: "dim" }, "This setting is not on this version."));
-    const list = (r.file_value ?? r.value ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    // Nothing set: the agent kind's own list, which is the one in force.
+    const list = (r.file_value ?? r.value ?? (S.state?.agent?.network ?? []).join(",")).split(",").map((x) => x.trim()).filter(Boolean);
     const save = async (next) => {
       try { S.settings = await api("POST", "/api/settings", { key: "agent.egress", value: next.join(",") }); SU.network(); suFile("network"); }
       catch (e) { toast(e.message, true); }
@@ -1059,14 +1065,14 @@ function happenedSoon() {
 function renderTaskTable() {
   const st = S.state;
   if (!st) return;
-  $("#task-table").replaceChildren(h("table", {}, h("thead", {}, h("tr", {}, ["", "task", "project", "state", "review", "model", "check", "since"].map((x) => h("th", {}, x)))),
+  $("#task-table").replaceChildren(h("table", { class: "tasks" }, h("thead", {}, h("tr", {}, ["", "task", "project", "state", "review", "model", "check", "since"].map((x) => h("th", {}, x)))),
     h("tbody", {}, st.tasks.map((t) => h("tr", { class: "click", "data-task": t.id, onclick: () => go(`task-${t.id}`) },
-      h("td", { class: "dim" }, `T${t.id}`), h("td", {}, t.title), h("td", {}, projectName(t.project_id)), h("td", {}, statePill(t)),
-      h("td", {}, t.review ? `${t.review === "approve" ? "approve" : "changes asked"}${t.review_current ? "" : " (out of date)"}` : ""),
-      h("td", {}, t.model || "default"), h("td", {}, checkPill(t.check) ?? ""), h("td", { class: "dim" }, ago(t.state_ts)))))));
+      h("td", { class: "dim t-key" }, `T${t.id}`), h("td", { class: "t-title" }, t.title), h("td", { class: "t-project" }, projectName(t.project_id)), h("td", { class: "t-state" }, statePill(t)),
+      h("td", { class: "t-review", "data-label": "review" }, t.review ? `${t.review === "approve" ? "approve" : "changes asked"}${t.review_current ? "" : " (out of date)"}` : ""),
+      h("td", { class: "t-model", "data-label": "model" }, t.model || "default"), h("td", { class: "t-check" }, checkPill(t.check) ?? ""), h("td", { class: "dim t-since" }, ago(t.state_ts)))))));
   $("#project-table").replaceChildren(st.projects.length ? h("table", { class: "projects" }, h("thead", {}, h("tr", {}, ["project", "folder", "base", "check command", "its own settings"].map((x) => h("th", {}, x)))),
-    h("tbody", {}, st.projects.map((p) => h("tr", { "data-project": p.id }, h("td", {}, p.name), h("td", { class: "mono dim" }, p.path), h("td", { class: "mono" }, p.base_branch), h("td", {}, checkCommandRow(p)),
-      h("td", {}, h("button", { class: "project-settings-open", type: "button", title: "What this project's agents may reach and do, in place of what every project has", onclick: () => openProjectSettings(p.id) },
+    h("tbody", {}, st.projects.map((p) => h("tr", { "data-project": p.id }, h("td", { class: "p-name" }, p.name), h("td", { class: "mono dim p-path" }, p.path), h("td", { class: "mono p-base", "data-label": "base" }, p.base_branch), h("td", { class: "p-check", "data-label": "check command" }, checkCommandRow(p)),
+      h("td", { class: "p-own" }, h("button", { class: "project-settings-open", type: "button", title: "What this project's agents may reach and do, in place of what every project has", onclick: () => openProjectSettings(p.id) },
         p.own_settings?.length ? `${p.own_settings.length} of its own` : "as every project"))))))
     : h("p", { class: "empty-note" }, "No project yet."));
 }
@@ -1076,8 +1082,8 @@ function verifyBanner(ver, id) {
     h("div", { class: "small mono" }, ver.command ?? ""));
 }
 function recordTable(entries) {
-  return h("table", {}, h("thead", {}, h("tr", {}, ["#", "time", "who", "what", "detail"].map((x) => h("th", {}, x)))),
-    h("tbody", {}, entries.map((e) => h("tr", { "data-action": e.action }, h("td", {}, e.seq), h("td", {}, when(e.ts)), h("td", {}, e.actor), h("td", {}, e.action),
+  return h("table", { class: "record" }, h("thead", {}, h("tr", {}, ["#", "time", "who", "what", "detail"].map((x) => h("th", {}, x)))),
+    h("tbody", {}, entries.map((e) => h("tr", { "data-action": e.action }, h("td", { class: "r-seq" }, e.seq), h("td", { class: "r-when" }, when(e.ts)), h("td", { class: "r-who" }, e.actor), h("td", { class: "r-what" }, e.action),
       h("td", { class: "detail" }, detailWords(e.detail))))));
 }
 async function renderRecordView() {

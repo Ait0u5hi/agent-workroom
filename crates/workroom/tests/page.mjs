@@ -40,6 +40,7 @@ try {
   ok(/no network at all/.test(await b.text("#consent-body")) && /not a virtual machine/.test(await b.text("#consent-body")), "\"Before you start\" is shown first and says what is true here", await b.text("#consent-body"));
   ok(await b.evaluate("(() => { const d = document.querySelector('#consent-body details'); return !!d && !d.open && /fake_claude/.test(d.textContent) && !/fake_claude/.test(document.querySelector('#consent-body').innerText); })()"),
     "it opens as a summary: the paths are under Show details, folded", await b.text("#consent-body"));
+  ok(!/\bnull\b/.test(await b.evaluate("document.querySelector('#consent-body').textContent")), "a card the text leaves out is not written as \"null\"", await b.text("#consent-body"));
   await shot("before-you-start.png");
   await b.click("#consent-later");
   ok(await b.evaluate("!document.querySelector('#consent-banner').hidden"), "put off, the page says that no agent starts until it is read");
@@ -149,6 +150,12 @@ try {
   await b.wait("#needs-list .need[data-task='2'] .need-allow", 10000);
   ok(await b.evaluate("getComputedStyle(document.querySelector('#tabbar')).display === 'grid'") && !(await b.visible("#side")) && /1/.test(await b.text("#tab-needs-n")), "on a phone, a tab bar replaces the left column and counts what needs you");
   await shot("phone.png");
+  // Tables are a card a row on a phone: no column squeezed to a few letters a line.
+  await b.evaluate("location.hash = 'record'"); await b.wait("#record-all-body table.record tr td.detail", 10000);
+  ok(await b.evaluate("(() => { const d = [...document.querySelectorAll('#record-all-body td.detail')].filter((e) => e.textContent.trim()); return d.length > 0 && d.every((e) => e.getBoundingClientRect().width > 300) && document.scrollingElement.scrollWidth <= innerWidth; })()"),
+    "on a phone the record is one card an entry, its detail the width of the screen");
+  await b.evaluate("location.hash = 'tasks'"); await b.wait("#task-table table.tasks .t-title", 10000);
+  ok(await b.evaluate("[...document.querySelectorAll('#task-table .t-title')].every((e) => e.getBoundingClientRect().width > 250)"), "on a phone a task's title has the width of the screen");
   await b.viewport(); await b.evaluate("location.hash = 'cockpit'"); await b.wait(".need[data-task='2'] .need-always", 10000);
   await b.click(".need[data-task='2'] .need-always");
   await b.evaluate("location.hash = 'task-2'"); await b.until("!document.querySelector('#task').hidden", "the task to open from the address");
