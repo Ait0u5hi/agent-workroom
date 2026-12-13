@@ -13,8 +13,8 @@ There are no dates. The order is what the next piece needs.
 
 ## Next
 
-- **The first real project**, in [first-real-project.md](first-real-project.md): one feature of a game, driven through
-  Workroom from the task to the person's own push.
+- **A first real project**: one feature of a real program, driven through Workroom from the task to the person's own
+  push.
 - **A first run that checks and explains**, designed in [onboarding.md](onboarding.md): `workroom doctor`, a consent
   screen, and a settings file first.
 - **A first release**, made by the release workflow described in [publishing.md](publishing.md).
@@ -32,5 +32,5 @@ There are no dates. The order is what the next piece needs.
 - **Merging without a person.** An agent's review informs you. How much agents may decide alone, and who sets that, is
   open for later.
 - **Pushing for you.** The merge is local.
-- **Virtual machines as the sandbox.** The reason is in [decisions.md](decisions.md), entry 3.
+- **Virtual machines as the sandbox.** bubblewrap keeps the boundary small and leaves its fixes to the distribution.
 - **macOS and Windows.** The sandbox is built on Linux namespaces.

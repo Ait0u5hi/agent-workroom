@@ -96,7 +96,7 @@ checks, then the settings, then the consent step, because a setting can change w
 on a page: the consent screen, the first project and the practice run. Each step can be run again on its own later.
 
 The program never runs `sudo` itself and never changes a system setting. It prints the exact command and why, and
-checks again afterwards. It never offers to sign anyone in to Claude and never reads the sign-in (decisions.md, entry 6).
+checks again afterwards. It never offers to sign anyone in to Claude and never reads the sign-in.
 It can start the unmodified `claude` in the same terminal so the person signs in there.
 
 ### Screen 1: checks (terminal, `workroom setup` or `workroom doctor`)
@@ -348,7 +348,7 @@ Steps 1 to 3 come first, in this order. Each later phase needs its own yes befor
 
 ### 7. Password and other machines
 
-Built (decisions.md, entry 12), with `--host` in place of `--listen`, the name most of the programs compared use.
+Built, with `--host` in place of `--listen`, the name most of the programs compared use.
 
 - A password for the page, stored hashed in its own file beside the settings, and a session cookie. Without a
   password, a non-loopback `--host` prints a one-time setup link at start instead (it was refused at first, as Hermes
@@ -357,9 +357,8 @@ Built (decisions.md, entry 12), with `--host` in place of `--listen`, the name m
   whatever the person already uses for HTTPS and remote access (a reverse proxy, a load balancer, a VPN). Workroom
   brings none of its own.
 - **Done when:** with one, a request without the cookie is refused (a test). Since December 2026, `--host` without a
-  password no longer exits: it prints a one-time setup link, and the browser that opens it chooses the password
-  (decisions.md, entry 12). architecture.md's line about other programs
-  is updated in the same pull request.
+  password no longer exits: it prints a one-time setup link, and the browser that opens it chooses the password.
+  architecture.md's line about other programs is updated in the same pull request.
 
 ## Decided, and still open
 
