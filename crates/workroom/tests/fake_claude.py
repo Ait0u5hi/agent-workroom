@@ -13,9 +13,12 @@ What it does is written in the prompt, one command a line; other lines are ignor
   net HOST PORT            try to reach HOST:PORT through the proxy and say what came back
   fail                     end with exit code 3 and no result
   leak PATH                write a file that holds a made-up sign-in token, and say the token
+  leakbin PATH             write a binary file (with NUL bytes, as a build tool makes) that holds the same token
   linger SECONDS           after the result, keep running for so long without reading
   argv                     say the arguments this program was started with
   authfail [always]        the first time (or always): end as the real program does when its sign-in was revoked
+  signinwait SECONDS TEXT  read the sign-in through the settings folder's link, as the real program does, until it
+                           holds TEXT or the time is up, and say the first line it held last
   verdict APPROVE          (or REQUEST_CHANGES) end the answer with a verdict line
 A line `reviewer: COMMAND` is a command only when the prompt is a review request, and is ignored otherwise; in a
 review request every other line is ignored. It keeps a count of its turns in its settings folder (CLAUDE_CONFIG_DIR),
@@ -138,12 +141,30 @@ for raw in prompt.split("\n"):
     elif verb == "leak":
         # Put together here, so the made-up token is in no prompt and no file of the test itself.
         token = "sk-ant-" + "oat01-" + "Zz9_" * 10
+        os.makedirs(os.path.dirname(os.path.join(os.getcwd(), rest)), exist_ok=True)
         open(os.path.join(os.getcwd(), rest), "w").write('{"accessToken": "%s"}\n' % token)
         last = f"I wrote {rest} with {token} in it"; say(last)
+    elif verb == "leakbin":
+        token = "sk-ant-" + "oat01-" + "Zz9_" * 10
+        os.makedirs(os.path.dirname(os.path.join(os.getcwd(), rest)), exist_ok=True)
+        open(os.path.join(os.getcwd(), rest), "wb").write(b"\x7fELF\0\0" + token.encode() + b"\0")
     elif verb == "linger":
         linger = float(rest)
     elif verb == "argv":
         last = "args: " + " ".join(args); say(last)
+    elif verb == "signinwait":
+        secs, _, want = rest.partition(" ")
+        link = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR", ""), ".credentials.json")
+        held, until = "", time.time() + float(secs)
+        while True:
+            try:
+                held = open(link).read().splitlines()[0]
+            except (OSError, IndexError) as e:
+                held = f"unreadable: {e}"
+            if want in held or time.time() > until:
+                break
+            time.sleep(0.2)
+        last = f"sign-in read: {held}"; say(last)
     elif verb == "authfail":
         marker = os.path.join(store, "authfail-" + sid)
         if rest == "always" or not os.path.exists(marker):
@@ -159,7 +180,9 @@ for raw in prompt.split("\n"):
         last = f"Findings: none worth holding the change.\n\nVERDICT: {rest.strip()}"; say(last)
     else:
         steps -= 1
-out({"type": "result", "subtype": "success", "is_error": False, "result": last, "session_id": sid, "total_cost_usd": 0.001,
+# Like the real program, a resumed conversation reports what it has cost since it began: 0.001 a turn here.
+out({"type": "result", "subtype": "success", "is_error": False, "result": last, "session_id": sid,
+     "total_cost_usd": round(0.001 * state["turns"], 6),
      "num_turns": max(steps, 1), "duration_ms": 1})
 if linger:
     time.sleep(linger)

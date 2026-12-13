@@ -14,7 +14,7 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -399,6 +399,8 @@ struct TurnCtx {
     role: String,
     prompt: String,
     resume: String,
+    /// What the resumed conversation had cost before this turn, by its own count (0 for a new one).
+    cost_before: f64,
     model: String,
     mode: String,
     worktree: PathBuf,

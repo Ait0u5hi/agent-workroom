@@ -68,7 +68,9 @@ prints, and any file it has touched.
   asking in the task's next turns, inside the sandbox. A tool call it makes without asking is shown as it is
   reported, not before.
 - **An agent after its own sign-in.** The agent program needs its sign-in file, so the file is inside the sandbox,
-  read-only. The wall is meant to keep the agent's tools from it (`workroom wall-settings` prints it). It is built from
+  read-only. Claude Code's is shown through a folder of Workroom's, by a second name of the file (not a copy), so that
+  a sign-in another of your Claude sessions renews during a turn is shown in its place; that name is in Workroom's data
+  folder while a turn runs. The wall is meant to keep the agent's tools from it (`workroom wall-settings` prints it). It is built from
   the agent program's own features, and no test with the real program has tried to get past it. Do not count on it yet.
 - **Anything you give the agent.** It can read what it is shown and send it to any place on its network list.
 - **Other programs you run.** `workroom start` answers on 127.0.0.1 and refuses other sites' pages. Any program that
