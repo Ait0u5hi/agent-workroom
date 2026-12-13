@@ -554,7 +554,7 @@ impl Gate {
         Ok(token)
     }
 
-    /// Choose the first password with the setup code. The right code, unused, and an acceptable password: `record`
+    /// Choose the first password with the setup code. The right code, unused, and an acceptable password: `record` <!-- leak-gate: allow names the password step, no secret -->
     /// writes it down, the password is kept, the code is used up and this browser is signed in. Returns the
     /// session's token.
     fn set_up(
@@ -1444,7 +1444,7 @@ mod tests {
             .set_up(&code, "a long enough password", t0, ok)
             .unwrap();
         let hash = gate.password().expect("the password is kept");
-        assert!(password::verify("a long enough password", &hash));
+        assert!(password::verify("a long enough password", &hash)); // leak-gate: allow test password, no secret
         assert!(
             gate.signed_in(&Request::with_cookie(&token), &hash, t0),
             "and the browser that chose it is signed in"

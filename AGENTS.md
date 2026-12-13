@@ -3,7 +3,6 @@
 This repository is public from the first push, and it is being filled piece by piece. Read these first:
 
 - [docs/architecture.md](docs/architecture.md): the parts, how they fit, and what each protects against
-- [docs/decisions.md](docs/decisions.md): what was chosen, what was not, and what would change it
 - [docs/roadmap.md](docs/roadmap.md): what is here, what is next, and what the first version leaves out
 - [docs/publishing.md](docs/publishing.md): the path from a change to a release
 
@@ -24,6 +23,6 @@ This repository is public from the first push, and it is being filled piece by p
 - A new dependency needs a reason in the pull request and a licence that `make licences` accepts.
 - A change to a security boundary (the sandbox, the proxy, the environment rules, the record) needs a test that fails
   without it, and a matching change in `docs/architecture.md` if what is promised changes.
-- Reverse a decision in `docs/decisions.md` by editing its entry in the same pull request, not silently in code.
+- Reverse an earlier design choice openly: say so in the pull request, not silently in code.
 - Say what was run and what it printed. A check that was not run is reported as not run.
 - Add a line to `CHANGELOG.md` for a change a user or contributor would notice.

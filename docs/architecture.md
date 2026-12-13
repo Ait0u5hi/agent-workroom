@@ -6,7 +6,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
 ## The path of a task
 
 0. Once, before any agent starts: `workroom doctor` has found what the sandbox needs on this machine, and you have
-   accepted "Before you start", which says what an agent can reach. Both are in [onboarding.md](onboarding.md).
+   accepted "Before you start", which says what an agent can reach. Both are in [first-run.md](first-run.md).
 1. You describe a task for one of your git repositories. It gets a branch and a git worktree.
 2. The worktree's files are copied into an empty work copy, without git metadata.
 3. The agent program starts in the sandbox. It sees the work copy and not the worktree or your home folder. It is
