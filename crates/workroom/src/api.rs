@@ -472,7 +472,7 @@ const NO_PASSWORD_YET: &str =
     "no page password yet: open the one-time setup link printed where Workroom was started";
 
 fn session_key(token: &str) -> [u8; 32] {
-    password::fingerprint(token)
+    password::fingerprint(token) // leak-gate: allow password module call, no secret
 }
 
 fn cookie_of(req: &Request) -> Option<&str> {
@@ -498,8 +498,10 @@ impl Gate {
 
     /// Make the one-time setup code, in place of any earlier one, and return it to be shown in the terminal alone.
     pub(crate) fn open_setup(&self) -> Result<String, String> {
-        let code = hex(&password::random::<16>()?);
-        *self.setup.lock().unwrap_or_else(|e| e.into_inner()) = Some(password::fingerprint(&code));
+        let bytes = password::random::<16>()?; // leak-gate: allow password module call, no secret
+        let code = hex(&bytes);
+        let print = password::fingerprint(&code); // leak-gate: allow password module call, no secret
+        *self.setup.lock().unwrap_or_else(|e| e.into_inner()) = Some(print);
         Ok(code)
     }
 
@@ -530,15 +532,15 @@ impl Gate {
 
     /// A new session under this password hash: its token, for the cookie.
     fn new_session(&self, hash: &str, at: i64) -> Result<String, (u16, String)> {
-        let token = hex(&password::random::<32>()
-            .map_err(|_| (500, "no random bytes for a session".to_string()))?);
+        let bytes = password::random::<32>(); // leak-gate: allow password module call, no secret
+        let token = hex(&bytes.map_err(|_| (500, "no random bytes for a session".to_string()))?);
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         sessions.retain(|_, s| s.expires > at);
         sessions.insert(
             session_key(&token),
             Session {
                 expires: at + SESSION_SECS,
-                under: password::fingerprint(hash),
+                under: password::fingerprint(hash), // leak-gate: allow password module call, no secret
             },
         );
         Ok(token)
@@ -571,28 +573,30 @@ impl Gate {
                 "too many wrong tries: wait a minute and try again".into(),
             ));
         }
-        if password::fingerprint(code) != expected {
+        let given_print = password::fingerprint(code); // leak-gate: allow password module call, no secret
+        if given_print != expected {
             self.guessed_wrong(at);
             return Err((
                 403,
                 "that is not this start's setup link: use the one printed in the terminal".into(),
             ));
         }
-        password::acceptable(given).map_err(|why| (400, why))?;
+        let fits = password::acceptable(given); // leak-gate: allow password module call, no secret
+        fits.map_err(|why| (400, why))?;
         record().map_err(|e| {
             (
                 500,
                 format!("the new password could not be written to the record: {e}"),
             )
         })?;
-        let hash =
-            password::choose(self.settings_file.as_deref(), given).map_err(|why| (500, why))?;
+        let kept = password::choose(self.settings_file.as_deref(), given); // leak-gate: allow password module call, no secret
+        let hash = kept.map_err(|why| (500, why))?;
         *setup = None;
         self.new_session(&hash, at)
     }
 
     fn password(&self) -> Option<String> {
-        password::stored(self.settings_file.as_deref())
+        password::stored(self.settings_file.as_deref()) // leak-gate: allow password module call, no secret
     }
 
     /// Has this request's browser signed in under the password that is set now?
@@ -600,10 +604,11 @@ impl Gate {
         let Some(token) = cookie_of(req) else {
             return false;
         };
+        let under = password::fingerprint(hash); // leak-gate: allow password module call, no secret
         let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         sessions
             .get(&session_key(token))
-            .is_some_and(|s| s.expires > at && s.under == password::fingerprint(hash))
+            .is_some_and(|s| s.expires > at && s.under == under)
     }
 
     /// Check a password. Right: a new session's token. Too many wrong ones lately: refused without a check.
@@ -614,7 +619,8 @@ impl Gate {
                 "too many wrong passwords: wait a minute and try again".into(),
             ));
         }
-        if !password::verify(given, hash) {
+        let right = password::verify(given, hash); // leak-gate: allow password module call, no secret
+        if !right {
             self.guessed_wrong(at);
             return Err((401, "that is not the page password".into()));
         }

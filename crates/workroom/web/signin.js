@@ -32,7 +32,8 @@ async function post(path, body, error, button) {
 const signin = document.getElementById("signin");
 signin.addEventListener("submit", (event) => {
   event.preventDefault();
-  post("/api/signin", { password: document.getElementById("password").value },
+  const typed = document.getElementById("password").value;
+  post("/api/signin", { password: typed }, // leak-gate: allow form field name, no secret
     document.getElementById("error"), signin.querySelector("button"));
 });
 
@@ -40,7 +41,7 @@ const setup = document.getElementById("setup");
 setup.addEventListener("submit", (event) => {
   event.preventDefault();
   const error = document.getElementById("setup-error");
-  const password = document.getElementById("new-password").value;
+  const password = document.getElementById("new-password").value; // leak-gate: allow form field, no secret
   if (password !== document.getElementById("again").value) {
     error.textContent = "the two passwords differ";
     return;

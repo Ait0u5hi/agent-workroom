@@ -34,4 +34,4 @@ jobs:
       pull-requests: read
       checks: read
       statuses: read
-    uses: Ait0u5hi/gh-workflows/.github/workflows/reusable-auto-merge.yml@18d719cd6f5339daed1efddd0c9fe3dec8d374e6
+    uses: Ait0u5hi/gh-workflows/.github/workflows/reusable-auto-merge.yml@a8d5e9fd71bda9f88cf8ee7e170e6a39fed70be1
