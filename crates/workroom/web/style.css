@@ -443,6 +443,10 @@ table.projects td { vertical-align:middle; }
 .question .q-option { display:inline-flex; flex-direction:column; align-items:flex-start; gap:1px; text-align:left; }
 .question .q-option .q-help { font-size:11.5px; color:var(--dim); font-weight:400; }
 .question .q-option.on { font-weight:600; }
+.ask-card .always-row { margin-top:8px; align-items:center; flex-wrap:wrap; }
+.ask-card .always-row label { display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.ask-card .perm-prefix { width:16ch; min-width:10ch; }
+.allowed-row { align-items:center; gap:10px; padding:4px 0; border-bottom:1px solid var(--line); }
 .ask-card label.why { display:flex; flex-direction:column; gap:5px; font-size:12px; color:var(--dim); margin-top:10px; }
 
 .details { border-left:1px solid var(--line); background:var(--side); padding:16px 16px 14px; overflow-y:auto; display:flex; flex-direction:column; gap:4px; min-height:0; }

@@ -534,7 +534,14 @@ impl Engine {
             }
         };
         let edits = rules::Kind::of(&tool) == rules::Kind::Edits;
-        let decision = match rules::decide(&ctx.role, &tool, &self.rules(task_id), &agent.rules) {
+        let command = rules::command_of(&tool, &input);
+        let decision = match rules::decide(
+            &ctx.role,
+            &tool,
+            command.as_deref(),
+            &self.grants(task_id),
+            &agent.rules,
+        ) {
             // A task started to accept edits does so here as Claude Code's `acceptEdits` mode does, unless the rules
             // refuse edits.
             Decision::Ask if edits && ctx.role == "author" && ctx.mode == "accept-edits" => {

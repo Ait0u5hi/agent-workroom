@@ -433,7 +433,19 @@ function renderProjectSettings() {
         save: (value) => saveSetting(`p${v.project}`, r.key, async () => { S.projectSettings = await api("POST", `/api/projects/${v.project}/settings`, value === null ? { key: r.key, unset: true } : { key: r.key, value }); }),
       });
     }))));
+  $("#ps-body").append(projectAllowed(v.project, v.allowed ?? []));
   restartBar("#ps-restart", v.settings.filter((r) => r.restart), v.settings.some((r) => r.restart));
+}
+// What a person allowed for every task of a project, in answer to an agent's request, each with a way to take it back.
+// These are answers, not settings: they hold at once, are written to the record, and do not change "Before you start".
+function projectAllowed(id, list) {
+  return h("section", { class: "settings-sec", "data-section": "allowed", id: "ps-allowed" }, h("h3", {}, "Always allowed in this project"),
+    h("p", { class: "dim small" }, list.length ? "Your \"always allow\" answers for every task of this project. The rules above still win: a rule that refuses wins over these." : "Nothing yet. Answer a request with \"Always allow … in this project\" and it shows here."),
+    list.map((r) => h("div", { class: "row allowed-row", "data-rule": r.id }, h("span", { class: "mono grow" }, r.words), h("span", { class: "dim small" }, ago(r.created_ts)),
+      h("button", { class: "allowed-remove", type: "button", onclick: async () => {
+        const ok = await act(() => api("POST", `/api/projects/${id}/rules/${r.id}/remove`, {}), "Taken back: those requests ask again.");
+        if (ok) { S.projectSettings = await api("GET", `/api/projects/${id}/settings`); $("#ps-allowed")?.replaceWith(projectAllowed(id, S.projectSettings.allowed ?? [])); }
+      } }, "Take back"))));
 }
 
 // ------------------------------------------------------------------ the side column
@@ -1037,7 +1049,9 @@ function needCard(t) {
     return h("div", { class: "need", "data-task": t.id, "data-perm": p.id }, head(tag), h("h3", {}, t.title), what, more,
       h("div", { class: "row" },
         h("button", { class: "primary need-allow", type: "button", onclick: () => answer(p.id, { decision: "allow" }) }, "Allow once"),
-        h("button", { class: "need-always", type: "button", title: `Allow ${p.tool} for the rest of this task`, onclick: () => answer(p.id, { decision: "allow_always" }) }, `Always in T${t.id}`),
+        COMMAND_TOOLS.includes(p.tool) && !p.prefix ? null
+          : h("button", { class: "need-always", type: "button", title: p.prefix ? `Allow commands that start with "${p.prefix}" for the rest of this task` : `Allow ${p.tool} for the rest of this task`,
+            onclick: () => answer(p.id, { decision: "allow_always", ...(p.prefix ? { prefix: p.prefix } : {}) }) }, p.prefix ? `Always "${p.prefix}" in T${t.id}` : `Always in T${t.id}`),
         open("Deny…")));
   }
   if (stage === "failed") {
@@ -1106,7 +1120,8 @@ const ACTION_WORDS = {
   "task.create": (d) => `new task: ${d.title ?? ""}`, "task.start": () => "started", "task.merge": (d) => `finished into ${d.into ?? "the base"}`,
   "task.discard": () => "discarded", "task.sendback": () => "sent back to the author", "task.update": () => "updated from the base",
   "permission.ask": (d) => (d.tool === "AskUserQuestion" ? `asks: ${d.what ?? "a question"}` : `asks to use ${d.tool ?? "a tool"}${d.what ? `: ${d.what}` : ""}`),
-  "permission.answer": (d) => (d.tool === "AskUserQuestion" ? (d.decision === "deny" ? "declined a question" : "answered a question") : `${d.decision === "deny" ? "denied" : d.decision === "allow_always" ? "always allowed" : "allowed"} ${d.tool ?? ""}`),
+  "permission.answer": (d) => (d.tool === "AskUserQuestion" ? (d.decision === "deny" ? "declined a question" : "answered a question") : `${d.decision === "deny" ? "denied" : d.decision === "allow_always" ? "always allowed" : "allowed"} ${d.prefix ? `commands that start with "${d.prefix}"` : d.tool ?? ""}${d.scope === "project" ? " in this project" : ""}`),
+  "project.rule_removed": (d) => `took back "always allow" ${d.prefix ? `on commands that start with "${d.prefix}"` : `on ${d.tool}`} in project ${d.project}`,
   "permission.rule": (d) => `${d.decision === "deny" ? "refused" : "allowed"} by a rule: ${d.what ?? d.tool ?? ""}`,
   "review.start": () => "review started", "review.verdict": (d) => `review finished · ${d.verdict === "approve" ? "approve" : d.verdict === "request_changes" ? "changes asked" : "no verdict"}`,
   "prompt.send": (d) => (d.role === "reviewer" ? "asked the reviewer" : `prompt: ${String(d.text ?? "").split("\n")[0]}`), "turn.end": (d) => `turn ended${d.state === "failed" ? " with an error" : ""}`,
@@ -1439,7 +1454,7 @@ function chatEvent(e) {
     const by = d.by === "person" ? "you" : "a rule";
     if (d.decision === "deny") return into("agent", h("div", { class: "event bad", "data-kind": k }, `✕ ${d.tool}: refused by ${by}${d.message ? ` (${d.message})` : ""}`));
     const answers = Object.values(d.answers ?? {}).join(", ");
-    return into("agent", h("div", { class: "event ok", "data-kind": k }, `✓ ${d.tool}: ${answers ? `answered "${answers}"` : "allowed"} by ${by}${d.decision === "allow_always" ? ", and for the rest of this task" : ""}`));
+    return into("agent", h("div", { class: "event ok", "data-kind": k }, `✓ ${d.tool}: ${answers ? `answered "${answers}"` : "allowed"} by ${by}${d.by !== "person" && d.message ? ` (${d.message})` : ""}${d.decision === "allow_always" ? `, and ${d.prefix ? `commands that start with "${d.prefix}" ` : ""}${d.scope === "project" ? "in every task of this project" : "for the rest of this task"}` : ""}`));
   }
   if (k === "note") {
     const ready = /^Sandbox ready/.test(d.text ?? "");
@@ -1526,9 +1541,30 @@ function permissionCard(p) {
     h("div", { class: "note" }, `Runs inside the sandbox on the work copy · network: ${net.length ? net.join(", ") : "none"}`),
     h("div", { class: "row" },
       h("button", { class: "primary perm-allow", type: "button", onclick: () => answer(p.id, { decision: "allow" }) }, "Allow once"),
-      h("button", { class: "perm-always", type: "button", onclick: () => answer(p.id, { decision: "allow_always" }) }, `Always allow ${p.tool} in T${p.task_id}`),
       h("button", { class: "danger perm-deny", type: "button", onclick: () => answer(p.id, { decision: "deny", message: why.value }) }, "Deny")),
+    alwaysRow(p),
     h("label", { class: "why" }, "Why not? (sent to the agent with a deny)", why));
+}
+const COMMAND_TOOLS = ["Bash", "acp:execute"];
+// "Always allow", for the rest of this task or for every task of its project. On a command it holds for commands that
+// start with the words in the box (the program and its subcommand, to begin with), and only for one simple command:
+// "cargo test" never allows "cargo test; curl ...". Emptied, the box allows every command.
+function alwaysRow(p) {
+  const project = projectName(S.view?.task?.project_id ?? S.state?.tasks.find((t) => t.id === p.task_id)?.project_id);
+  const send = (scope, prefix) => answer(p.id, { decision: "allow_always", scope, ...(prefix ? { prefix } : {}) });
+  if (!COMMAND_TOOLS.includes(p.tool)) {
+    return h("div", { class: "row always-row" }, h("span", { class: "dim small" }, `Always allow ${p.tool}:`),
+      h("button", { class: "perm-always", type: "button", onclick: () => send("task") }, `in T${p.task_id}`),
+      h("button", { class: "perm-always-project", type: "button", onclick: () => send("project") }, `in project ${project}`));
+  }
+  const box = h("input", { type: "text", class: "perm-prefix mono", value: p.prefix ?? "", placeholder: "every command", autocomplete: "off", spellcheck: "false",
+    title: "The words a command must start with. A command with ; & | $ > or the like is never covered, and asks." });
+  const what = () => (box.value.trim() ? `commands that start with "${box.value.trim()}"` : "every command");
+  const t = h("button", { class: "perm-always", type: "button", onclick: () => send("task", box.value.trim()) }, `in T${p.task_id}`);
+  const pr = h("button", { class: "perm-always-project", type: "button", onclick: () => send("project", box.value.trim()) }, `in project ${project}`);
+  const title = () => { t.title = `Allow ${what()} for the rest of T${p.task_id}`; pr.title = `Allow ${what()} in every task of ${project}`; };
+  box.addEventListener("input", title); title();
+  return h("div", { class: "row always-row" }, h("label", { class: "dim small" }, "Always allow commands that start with", box), t, pr);
 }
 // One question with one answer to pick: a click on an option is the answer, sent at once. Several questions, or
 // several answers to pick, are sent together with Send answer. Words of the person's own always go with Send.

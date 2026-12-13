@@ -298,6 +298,9 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "projects", id, "check-command"]) => {
             engine.set_check_command(id_of(id)?, &body)
         }
+        ("POST", ["api", "projects", id, "rules", rule, "remove"]) => {
+            engine.remove_project_rule(id_of(id)?, id_of(rule)?)
+        }
         ("POST", ["api", "tasks"]) => engine.create_task(&body),
         ("GET", ["api", "tasks", id]) => engine.task_view(id_of(id)?),
         ("GET", ["api", "tasks", id, "diff"]) => engine.diff(id_of(id)?),
