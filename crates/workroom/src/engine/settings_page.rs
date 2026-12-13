@@ -194,6 +194,7 @@ impl Engine {
             "project": project_id,
             "path": dir,
             "allowed": self.project_allowed(project_id)?,
+            "decision_areas": self.row("projects", project_id)?["decision_areas"],
             "file": s.path.as_ref().map(|p| p.display().to_string()),
             "restart": rows.iter().any(|r| r["restart"] == true),
             "settings": rows,

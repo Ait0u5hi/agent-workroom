@@ -233,7 +233,7 @@ impl Engine {
         let mut system = if ctx.role == "reviewer" {
             REVIEWER_NOTE.to_string()
         } else {
-            AUTHOR_NOTE.to_string()
+            format!("{AUTHOR_NOTE}\n\n{}", self.decision_note(ctx.task_id))
         };
         if let Some(text) = self.project_notes(ctx).filter(|t| !t.trim().is_empty()) {
             system.push_str(
@@ -506,6 +506,7 @@ impl Engine {
                             if !text.trim().is_empty() {
                                 end.said = text.to_string();
                                 self.emit(task_id, sid, "say", json!({"text": clip(text, 20000)}));
+                                self.take_decisions(ctx, text);
                             }
                         }
                         "thinking" => {

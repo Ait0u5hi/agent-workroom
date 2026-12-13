@@ -38,6 +38,7 @@ use agent::wall;
 mod acp;
 mod adding;
 mod check;
+mod decisions;
 mod recover;
 mod restart;
 mod session;
@@ -597,6 +598,17 @@ impl Engine {
             LValue::Object(m) => m,
             _ => LMap::new(),
         };
+        self.rec_map(actor, action, subject, detail)
+    }
+
+    /// The same, with a detail already in the record's own form.
+    pub fn rec_map(
+        &self,
+        actor: &str,
+        action: &str,
+        subject: &str,
+        detail: LMap,
+    ) -> Result<(), String> {
         let mut guard = lock(&self.record);
         let (record, store) = &mut *guard;
         record
@@ -1007,7 +1019,13 @@ impl Engine {
         let mut entries: Vec<Value> = text
             .lines()
             .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-            .filter(|e| want.as_deref().is_none_or(|s| e["subject"] == s))
+            // A task's entries: those about it, and its decisions, which are about their area and name the task.
+            .filter(|e| {
+                want.as_deref().is_none_or(|s| {
+                    e["subject"] == s
+                        || (e["action"] == "decision" && e["detail"]["task"].as_i64() == task_id)
+                })
+            })
             .collect();
         let total = entries.len();
         if entries.len() > limit {

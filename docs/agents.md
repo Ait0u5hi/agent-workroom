@@ -68,8 +68,16 @@ Each turn is one run of the program behind the session's fence, as with Claude C
 5. A tool call it asks about (`session/request_permission`) goes to the person's rules by the kind the agent gives it:
    `edit`, `delete` and `move` are file changes, `execute` is a command, `read`, `search` and `think` only read, and the
    rest are other tools. The rules answer, or the person does in the page, and Workroom picks the agent's option that
-   allows or refuses once. "Always allow" in the page is remembered for that kind of call in the task.
+   allows or refuses once. "Always allow" in the page is remembered for that kind of call in the task, or in every
+   task of the project; on `execute` it can hold only for commands that start with the same words.
 6. When the prompt ends, Workroom closes the program's input, brings the work back and commits it.
+
+An author is also told, in Workroom's note, to report the decisions it makes on a line of their own:
+`DECISION:` and one JSON object with `area`, `options`, `choice`, `reason` and `reversible`. Workroom reads those lines
+from what the agent says (from either kind of program) and keeps each as the record's own decision entry (the one
+`workroom record decide` writes): by the agent, about its area, tier 2 (made and reported), with the task it was made
+in. It shows them in the task and on the Decisions page, and `workroom record decisions` counts them. A line that
+cannot be read is said in the task. A reviewer's are not taken.
 
 A reviewer is refused every call that does more than read.
 

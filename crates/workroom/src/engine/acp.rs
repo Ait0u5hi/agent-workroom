@@ -114,9 +114,9 @@ impl Engine {
         // The same note and project instructions Claude Code is given as its system prompt; ACP has no such place,
         // so they go ahead of the first prompt of a conversation.
         let note = if ctx.role == "reviewer" {
-            REVIEWER_NOTE
+            REVIEWER_NOTE.to_string()
         } else {
-            AUTHOR_NOTE_ACP
+            format!("{AUTHOR_NOTE_ACP}\n\n{}", self.decision_note(ctx.task_id))
         };
         let mut preamble = format!("[Workroom] {note}");
         if let Some(text) = self.project_notes(ctx).filter(|t| !t.trim().is_empty()) {
@@ -403,6 +403,7 @@ impl Engine {
                 "say",
                 json!({"text": clip(&message, 20000)}),
             );
+            self.take_decisions(ctx, &message);
             end.said = message;
         }
     }

@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Decisions: an agent reports the choices it makes as it works (`DECISION:` lines with an area, the options weighed,
+  the choice, the reason and whether it can be undone), and Workroom writes each to the record as a decision entry
+  (tier 2, made and reported), which `workroom record decisions` counts. The new Decisions page shows the count of
+  each area, every decision that may not be undone easily, and a random few of the rest, for a period and project you
+  pick. A project names its own areas in its settings; with none, agents use their own words.
 - A Claude turn keeps going when another Claude session renews the sign-in. The sign-in is shown to the agent through
   a folder of Workroom's, and a renewed one replaces it at once, instead of the turn failing and starting again.
 - Build output no longer sets off the sign-in token alarm. Only files that would be committed fail a turn when they hold
