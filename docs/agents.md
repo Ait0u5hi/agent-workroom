@@ -24,7 +24,7 @@ its network list, unless the project sets its own network list. `agent.program`,
 | | Antigravity CLI | Copilot CLI |
 |---|---|---|
 | Sign in first, in a terminal | Run `agy` once and sign in with Google | `copilot login` |
-| Its sign-in file (bound read-only) | `~/.gemini/antigravity-cli/antigravity-oauth-token`, where the program keeps it when the machine has no keyring | `~/.copilot/config.json`, where `copilot login` keeps the token when the machine has no keyring |
+| Its sign-in file (shown read-only until the conversation is open) | `~/.gemini/antigravity-cli/antigravity-oauth-token`, where the program keeps it when the machine has no keyring | `~/.copilot/config.json`, where `copilot login` keeps the token when the machine has no keyring |
 | Network list (default) | `daily-cloudcode-pa.googleapis.com:443`, `aicode.googleapis.com:443`, `oauth2.googleapis.com:443` | `api.github.com:443`, `api.githubcopilot.com:443`, `api.individual.githubcopilot.com:443` |
 | Settings removed before each turn | `~/.gemini/antigravity-cli/settings.json`, `~/.gemini/config/hooks.json` in its own home | `~/.copilot/settings.json`, `~/.copilot/mcp-config.json` in its own home |
 
@@ -32,10 +32,17 @@ The network lists come from each program's logs and its maker's documentation. T
 that is missing shows in the page's count of refused places after a turn, and is added with `agent.egress`. A Copilot
 Business or Enterprise plan uses its own host (`api.business.githubcopilot.com`, `api.enterprise.githubcopilot.com`).
 
-The sign-in stays where the program keeps it. Workroom never opens it: the file is bound read-only into the sandbox,
+The sign-in stays where the program keeps it. Workroom never opens it: the file is shown read-only in the sandbox,
 and a link to it is put where the program looks, under the agent's own home folder there. A program that renews its
 sign-in during a turn cannot write the new one back; sign in again with the program itself when a turn says that the
 agent is not signed in.
+
+The file is shown only until the program has opened its conversation. Before each turn, Workroom gives the sign-in
+file a second name (a hard link) in a folder of its own data folder, and that folder is what the sandbox shows. Once
+the program answers `session/new` or `session/load`, which it does only after it has checked its sign-in, Workroom
+removes that name, and only then sends the prompt. A tool call can only come after the prompt, so the agent's tools
+and the commands it runs find no sign-in in the sandbox. A hard link needs the sign-in file and Workroom's data folder
+on one file system; where they are not, the file is shown for the whole turn, as before, and the Sandbox tab says so.
 
 These programs also see the system's list of trusted certificates (`/etc/ssl/certs`, and `/etc/pki` where the system
 keeps it there): Antigravity CLI is a Go program and Copilot CLI uses the system's OpenSSL, and neither can check a
@@ -68,8 +75,13 @@ A reviewer is refused every call that does more than read.
 
 ## What is different from Claude Code
 
-- **No wall.** Claude Code's managed settings keep its tools away from its sign-in file. Nothing like that is built for
-  the other programs: a command an agent runs can read its sign-in file and send it to a place on its network list.
+- **A different wall.** Claude Code's managed settings keep its tools away from its sign-in file while it is there. The
+  other programs have no such settings that Workroom can make binding (Copilot CLI takes its policy files only when
+  they belong to the system's administrator, and a project's own settings can switch a user's hooks off), so their
+  sign-in is taken out of the sandbox before the prompt instead. That rests on the program not reading its sign-in
+  file again during the turn. A program that does says it is not signed in; no real turn has shown that yet. The
+  program still holds the sign-in in its memory: on a machine where any program may read the memory of another of
+  the same user (`kernel.yama.ptrace_scope` 0), a command could look for it there, and the Sandbox tab says so.
 - **Its commands reach the network list.** Claude Code's own command sandbox takes the network from its commands; the
   other programs' commands run in the same sandbox as the program, with the same network list.
 - **Calls it does not ask about are not seen first.** Workroom sees a tool call before it runs only when the agent asks.
@@ -112,11 +124,16 @@ Each program's maker sets what it may be used for. As read on 2026-12-13:
     expired sign-in in memory and did not try to write it back; the file was not changed. It also asked for
     `www.googleapis.com` (its profile lookup), which was refused without harm.
   - Copilot CLI reached GitHub, which answered that the account's monthly quota was used up. Copilot sends that as its
-    reply, so the turn shows as finished with the error as its text. It also asked for `exp.` and `telemetry.`
+    reply (one line, `Error: You have exceeded your monthly quota (Request ID: ...)`, and stop reason `end_turn`).
+    Workroom now counts such a reply as a failed turn: a reply from Copilot CLI that is one line led by `Error: `, in
+    a turn that called no tool, fails the turn with the program's words. It also asked for `exp.` and `telemetry.`
     `individual.githubcopilot.com`, which were refused.
 - Copilot's native program in the npm package can be older than what `copilot --version` reports through the
   launcher (1.0.117 inside 1.0.121 here): `initialize` names the one that runs.
-- Not yet: a full turn of a real model with Copilot CLI.
+- With the stand-in: the sign-in is there when the conversation opens and gone before the prompt, in a first turn and
+  in one that loads the conversation; no second name is left after the turn; Copilot's error reply fails the turn.
+- Not yet: a full turn of a real model with Copilot CLI, and any turn of a real program with the sign-in taken out
+  before the prompt.
 
 [acp]: https://agentclientprotocol.com
 [agy-terms]: https://antigravity.google/terms

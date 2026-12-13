@@ -235,5 +235,10 @@ permission requests go to the same rules, by the kind of tool call.
   program's headless print mode (`agy -p`), which has no way to answer a permission request. An ACP adapter around
   Claude Code, which is an Agent SDK program and so would need an API key under Anthropic's terms. Offering the agent
   Workroom's file system or terminal over ACP: its own tools already work in the sandbox.
+- **Their sign-in:** shown to the program only until its conversation is open, and taken out of the sandbox before the
+  prompt ([agents.md](agents.md)). Not chosen: their own hooks and permission files as a wall like entry 9's. Copilot
+  CLI takes policy files only when the system's administrator owns them, which a sandbox made without root cannot
+  show; a project's own settings can switch a user's hooks off; and Antigravity CLI 1.5.25 lets a tool call through
+  when a user's hook fails.
 - **Would change it:** a stable version 2, which marks where a message ends and carries a question to the person; a
-  wall for these programs' sign-ins; or a change in their makers' terms.
+  program that must read its sign-in again during a turn; or a change in their makers' terms.

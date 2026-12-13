@@ -1123,6 +1123,8 @@ const ACTION_WORDS = {
   "consent.withdraw": () => "took back Before you start", "workroom.recover": () => "picked up after a restart",
   "wall.unsure": () => "the wall may be weaker: the account's own settings outrank it", "task.start_failed": (d) => `the start failed: ${d.why ?? ""}`,
   "session.settings_removed": (d) => `removed a settings file the agent wrote: ${d.file ?? ""}`,
+  "agent.sign_in_out": () => "took the agent's sign-in out of the sandbox before the prompt", "agent.sign_in_left": () => "could not take the agent's sign-in out of the sandbox",
+  "agent.reply_error": (d) => `the agent's reply was an error: ${d.text ?? ""}`,
 };
 // A setting as a person names it in a sentence ("set commands to Deny"), and its value in the page's words.
 const SETTING_NOUNS = { "rules.edits": "file edits", "rules.commands": "commands", "rules.other_tools": "other tools", "rules.finish_unreviewed": "finishing without a review", "agent.egress": "the network list", "agent.tools": "the tool folders", "agent.extra_ro": "the read-only folders" };

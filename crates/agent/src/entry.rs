@@ -8,8 +8,12 @@ use crate::kinds::{AgentKind, Protocol};
 
 /// Where the agent program is shown inside the fence. Not under `/usr/local/bin`: that folder is read-only there.
 pub const FENCED_AGENT_DIR: &str = "/opt/workroom/agent";
+/// The folder the host's sign-in file is shown in inside the fence, read-only.
+pub const FENCED_LOGIN_DIR: &str = "/run/workroom-login";
 /// Where the host's sign-in file is shown inside the fence, read-only. The login folder holds a link to it.
 pub const FENCED_LOGIN_FILE: &str = "/run/workroom-login/credentials.json";
+/// The sign-in file's name in the folder that is shown at [`FENCED_LOGIN_DIR`].
+pub const SHOWN_LOGIN_NAME: &str = "credentials.json";
 /// The name Claude Code looks for in its own settings folder.
 pub const LOGIN_LINK_NAME: &str = ".credentials.json";
 /// Where the person's tool folders are shown inside the fence: `/opt/workroom/tools/1` and so on. Not at their own path:
@@ -55,6 +59,82 @@ const PRIVATE_FOLDERS: [&str; 19] = [
 /// Programs that the fence's way to the network and the agent's command sandbox find by name. A tool folder comes
 /// first on PATH, so one with its own copy of any of these would stand in for the system's.
 const NEEDED_FROM_THE_SYSTEM: [&str; 5] = ["bash", "bwrap", "sh", "sleep", "socat"];
+
+/// A sign-in shown to an agent other than Claude Code only until its conversation is open.
+///
+/// Such a program has no wall of its own around its sign-in (`wall.rs` is Claude Code's), so Workroom takes the file
+/// away instead. The sandbox shows a folder of Workroom's at [`FENCED_LOGIN_DIR`]. Before each turn the person's
+/// sign-in file is given a second name in that folder (a hard link: the file is not opened, read or copied), and as
+/// soon as the program has opened its conversation, before the prompt is sent, that name is removed again. The program
+/// has read its sign-in by then; no tool call can come before the prompt, so none of the agent's tools or commands
+/// finds the file in the sandbox.
+///
+/// A hard link needs the sign-in file and the folder on one file system. Where they are not, [`SignInShown::try_new`]
+/// says no, and the file is shown for the whole turn as before.
+#[derive(Debug, Clone)]
+pub struct SignInShown {
+    /// The person's sign-in file, by its real path.
+    file: PathBuf,
+    /// Workroom's folder, shown read-only at [`FENCED_LOGIN_DIR`].
+    dir: PathBuf,
+}
+
+impl SignInShown {
+    /// The folder `dir` (made already, private) can hold a second name of `file`. Tried once, and the name is taken
+    /// away again at once. Links are followed first: a link in the folder would lead outside the sandbox.
+    pub fn try_new(file: &Path, dir: &Path) -> Result<SignInShown, String> {
+        let file = file
+            .canonicalize()
+            .map_err(|e| format!("the sign-in file cannot be found: {e}"))?;
+        if !std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file()) {
+            return Err("the sign-in is not a plain file".into());
+        }
+        let shown = SignInShown {
+            file,
+            dir: dir.to_path_buf(),
+        };
+        shown.show()?;
+        shown.take_out()?;
+        Ok(shown)
+    }
+
+    /// The folder to bind read-only at [`FENCED_LOGIN_DIR`].
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    fn name(&self) -> PathBuf {
+        self.dir.join(SHOWN_LOGIN_NAME)
+    }
+
+    /// Before a turn: the sign-in is shown in the folder, under a fresh second name (the program may have replaced
+    /// the file since the last turn).
+    pub fn show(&self) -> Result<(), String> {
+        self.take_out()?;
+        std::fs::hard_link(&self.file, self.name()).map_err(|e| {
+            format!(
+                "the sign-in file cannot be shown to the agent from Workroom's data folder: {e}"
+            )
+        })
+    }
+
+    /// Once the conversation is open, and at the end of every turn: the second name is removed. Nothing there is
+    /// fine.
+    pub fn take_out(&self) -> Result<(), String> {
+        match std::fs::remove_file(self.name()) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!(
+                "the sign-in file's second name cannot be removed from Workroom's data folder: {e}"
+            )),
+        }
+    }
+
+    /// Is the sign-in shown in the folder now?
+    pub fn is_shown(&self) -> bool {
+        std::fs::symlink_metadata(self.name()).is_ok()
+    }
+}
 
 /// The agent program as Workroom starts it: Claude Code in its headless stream mode, or another program in its ACP
 /// mode (`kinds.rs`).
@@ -464,6 +544,40 @@ pub fn agent_from_lookup(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sign_in_is_shown_by_a_second_name_and_taken_out_without_being_touched() {
+        let base = std::env::temp_dir().join(format!("workroom-shown-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("shown")).unwrap();
+        let file = base.join("token");
+        std::fs::write(&file, "secret").unwrap();
+        // A link to the sign-in is followed first: the folder gets the file itself, never a link out of the sandbox.
+        std::os::unix::fs::symlink(&file, base.join("via-link")).unwrap();
+        let shown = SignInShown::try_new(&base.join("via-link"), &base.join("shown")).unwrap();
+        assert!(!shown.is_shown(), "the trial name is taken away at once");
+        shown.show().unwrap();
+        let name = base.join("shown").join(SHOWN_LOGIN_NAME);
+        let meta = std::fs::symlink_metadata(&name).unwrap();
+        assert!(meta.is_file() && !meta.file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&name).unwrap(), "secret");
+        shown.show().unwrap();
+        shown.take_out().unwrap();
+        shown.take_out().unwrap();
+        assert!(!shown.is_shown());
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "secret",
+            "the person's file stays as it was"
+        );
+        assert!(SignInShown::try_new(&base.join("none"), &base.join("shown")).is_err());
+        assert!(
+            SignInShown::try_new(&base, &base.join("shown")).is_err(),
+            "a folder is not a sign-in"
+        );
+        assert!(Path::new(FENCED_LOGIN_FILE) == Path::new(FENCED_LOGIN_DIR).join(SHOWN_LOGIN_NAME));
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     /// A home folder with the places the rules know, a tool with `bin`, a tool without, and links.
     fn people_home() -> PathBuf {
