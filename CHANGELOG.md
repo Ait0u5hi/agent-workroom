@@ -11,6 +11,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   binary one is left alone: compiling a program whose tests hold made-up tokens put that text in its build output.
 - A follow-up turn costs what it added. Claude Code reports a resumed conversation's cost from its start, and
   Workroom added that whole figure again for every turn after the first.
+- "Always allow" is finer and lasts longer. On a command it holds for the words the command starts with (`cargo test`,
+  offered as the program and its subcommand, editable), never for a line that does more than run one program (`;`,
+  `&&`, `|`, `$(...)` and the like ask again). It holds for the rest of the task or, new, for every task of the
+  project. A project's settings list what it always allows, each with Take back. Your rules still win over it.
 - The first-project check finds a tool in a tool folder's `bin`, where the agent's PATH looks, so it no longer warns
   that cargo (or another tool) is missing when the agent can run it.
 - The jump box is a command menu: focused (or Ctrl K), it lists the open tasks and every place to go and thing to

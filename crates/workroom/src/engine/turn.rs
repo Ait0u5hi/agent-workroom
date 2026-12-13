@@ -645,7 +645,14 @@ impl Engine {
                 )
             }
         };
-        match rules::decide(&ctx.role, &tool, &self.rules(task_id), &agent.rules) {
+        let command = rules::command_of(&tool, &input);
+        match rules::decide(
+            &ctx.role,
+            &tool,
+            command.as_deref(),
+            &self.grants(task_id),
+            &agent.rules,
+        ) {
             Decision::Allow(why) => auto(true, why),
             Decision::Deny(why) => auto(false, why),
             Decision::Ask => {

@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS permissions (id INTEGER PRIMARY KEY, session_id INTEG
   answer TEXT NOT NULL DEFAULT '', asked_ts INTEGER NOT NULL, answered_ts INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS rules (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, tool TEXT NOT NULL,
   created_ts INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS project_rules (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, tool TEXT NOT NULL,
+  prefix TEXT NOT NULL DEFAULT '', created_ts INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS checks (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, head TEXT NOT NULL, command TEXT NOT NULL,
   by TEXT NOT NULL DEFAULT 'workroom', state TEXT NOT NULL, exit_code INTEGER, output TEXT NOT NULL DEFAULT '', why TEXT NOT NULL DEFAULT '',
   started_ts INTEGER NOT NULL, ended_ts INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0);
@@ -64,6 +66,8 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("projects", "check_command"),
         // what the agent's conversation said it had cost so far, at the end of its last turn; empty is unknown
         ("sessions", "agent_cost"),
+        // for a command tool: the words a command must start with for an "always allow" to cover it; empty is all
+        ("rules", "prefix"),
     ] {
         let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?
             .iter()

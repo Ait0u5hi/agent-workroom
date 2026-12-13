@@ -140,6 +140,25 @@ fn clip_value(v: &Value, max: usize) -> Value {
 }
 
 /// One line that says what a tool call is about, for the record.
+/// A project's "always allow" rows, as the page shows them: what each covers, in words.
+fn allowed_rows(rows: Vec<Value>) -> Value {
+    rows.iter()
+        .map(|r| {
+            let g = rules::Grant {
+                tool: r["tool"].as_str().unwrap_or("").into(),
+                prefix: r["prefix"].as_str().unwrap_or("").into(),
+                project: true,
+            };
+            json!({"id": r["id"], "tool": g.tool, "prefix": g.prefix, "words": g.words(), "created_ts": r["created_ts"]})
+        })
+        .collect()
+}
+
+/// The words offered for "always allow" on a request to run a command, when there are any to offer.
+fn offered_prefix(tool: &str, input: &Value) -> Option<String> {
+    rules::command_of(tool, input).and_then(|c| rules::suggest_prefix(&c))
+}
+
 fn summarize(tool: &str, input: &Value) -> String {
     let pick = |key: &str| input[key].as_str().map(str::to_string);
     let text = match tool {
@@ -643,17 +662,37 @@ impl Engine {
         Ok(self.agent_for(project["path"].as_str().unwrap_or("")))
     }
 
-    fn rules(&self, task_id: i64) -> Vec<String> {
+    /// What a person allowed for every task of a project, in answer to a request.
+    pub(super) fn project_allowed(&self, project_id: i64) -> R<Value> {
+        Ok(allowed_rows(self.db(|c| {
+            db::rows(
+                c,
+                "SELECT * FROM project_rules WHERE project_id = ?1 ORDER BY id",
+                params![project_id],
+            )
+        })?))
+    }
+
+    /// The "always allow" answers that hold in a task: those given in it, and those given for its project.
+    pub(super) fn grants(&self, task_id: i64) -> Vec<rules::Grant> {
         self.db(|c| {
             db::rows(
                 c,
-                "SELECT tool FROM rules WHERE task_id = ?1",
+                "SELECT tool, prefix, 0 AS project FROM rules WHERE task_id = ?1 \
+                 UNION ALL SELECT tool, prefix, 1 AS project FROM project_rules \
+                 WHERE project_id = (SELECT project_id FROM tasks WHERE id = ?1)",
                 params![task_id],
             )
         })
         .unwrap_or_default()
         .iter()
-        .filter_map(|r| r["tool"].as_str().map(str::to_string))
+        .filter_map(|r| {
+            Some(rules::Grant {
+                tool: r["tool"].as_str()?.to_string(),
+                prefix: r["prefix"].as_str().unwrap_or("").to_string(),
+                project: r["project"] == 1,
+            })
+        })
         .collect()
     }
 
@@ -661,7 +700,7 @@ impl Engine {
 
     pub fn state(&self) -> R<Value> {
         let agent = &self.cfg.agent;
-        let (mut projects, mut tasks, pending, sessions, last, waiting, checks) = self.db(|c| {
+        let (mut projects, mut tasks, pending, sessions, last, waiting, checks, granted) = self.db(|c| {
             Ok((
                 db::rows(c, "SELECT * FROM projects ORDER BY id", [])?,
                 db::rows(c, "SELECT * FROM tasks WHERE state != 'discarded' ORDER BY id DESC", [])?,
@@ -683,6 +722,7 @@ impl Engine {
                     "SELECT task_id, state, head FROM checks WHERE id IN (SELECT MAX(id) FROM checks GROUP BY task_id)",
                     [],
                 )?,
+                db::rows(c, "SELECT * FROM project_rules ORDER BY id", [])?,
             ))
         })?;
         // For the Cockpit: when each task came to its state, and the last thing its agent did, cut short. One look back
@@ -730,6 +770,7 @@ impl Engine {
                     .and_then(|s| serde_json::from_str::<Value>(s).ok())
                     .unwrap_or(Value::Null);
                 w["what"] = json!(summarize(w["tool"].as_str().unwrap_or(""), &input));
+                w["prefix"] = json!(offered_prefix(w["tool"].as_str().unwrap_or(""), &input));
                 if let Some(o) = w.as_object_mut() {
                     o.remove("input");
                 }
@@ -747,6 +788,14 @@ impl Engine {
                 .unwrap_or_default();
             let a = self.agent_for(&dir);
             project["own_settings"] = json!(own);
+            // What a person allowed for every task of this project, in answer to a request.
+            project["allowed"] = allowed_rows(
+                granted
+                    .iter()
+                    .filter(|r| r["project_id"] == project["id"])
+                    .cloned()
+                    .collect(),
+            );
             project["agent"] = json!({
                 "network": a.egress.iter().map(|(h, p)| format!("{h}:{p}")).collect::<Vec<_>>(),
                 "rules": {
@@ -879,8 +928,10 @@ impl Engine {
         for p in perms.iter_mut() {
             let input = p["input"]
                 .as_str()
-                .and_then(|s| serde_json::from_str(s).ok());
-            p["input"] = input.unwrap_or(Value::Null);
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or(Value::Null);
+            p["prefix"] = json!(offered_prefix(p["tool"].as_str().unwrap_or(""), &input));
+            p["input"] = input;
         }
         let review = sessions
             .iter()
@@ -898,7 +949,8 @@ impl Engine {
             "sessions": sessions,
             "turns": turns,
             "permissions": perms,
-            "rules": self.rules(task_id),
+            // What a person allowed without asking, in words: in this task, then for its project.
+            "rules": self.grants(task_id).iter().map(|g| if g.project { format!("{} (this project)", g.words()) } else { g.words() }).collect::<Vec<_>>(),
             "review": review,
             "check": self.last_check(task_id),
             "events_cut": events.len() >= MAX_VIEW_EVENTS,

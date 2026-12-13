@@ -169,10 +169,124 @@ impl Rules {
     }
 }
 
-/// Who answers when the agent asks to use `tool`. `task_rules` are the tools the person allowed for the rest of this
-/// task; `rules` are the person's standing rules. A question to the person is always theirs to answer, and a rule
-/// that refuses a kind of request wins over an "always allow" given in a task.
-pub fn decide(role: &str, tool: &str, task_rules: &[String], rules: &Rules) -> Decision {
+/// A standing "yes" a person gave in answer to a request: to a tool, for the rest of one task or for every task of a
+/// project. A grant on a command tool may hold only for commands that start with some words (`prefix`); an empty
+/// prefix is the whole tool, as every grant was before there were prefixes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Grant {
+    pub tool: String,
+    pub prefix: String,
+    pub project: bool,
+}
+
+impl Grant {
+    pub fn task(tool: &str) -> Grant {
+        Grant {
+            tool: tool.into(),
+            prefix: String::new(),
+            project: false,
+        }
+    }
+
+    /// Does this grant cover a request to use `tool`, with `command` when the tool runs one?
+    pub fn covers(&self, tool: &str, command: Option<&str>) -> bool {
+        if self.tool != tool {
+            return false;
+        }
+        if self.prefix.is_empty() {
+            return true;
+        }
+        command.is_some_and(|c| starts_with(c, &self.prefix))
+    }
+
+    /// In words, for the task's header and the project's list.
+    pub fn words(&self) -> String {
+        if self.prefix.is_empty() {
+            self.tool.clone()
+        } else {
+            format!("commands that start with \"{}\"", self.prefix)
+        }
+    }
+}
+
+/// The tools a grant may name a command prefix for: they run one shell command, given in their input.
+pub fn runs_command(tool: &str) -> bool {
+    tool == "Bash" || tool == "acp:execute"
+}
+
+/// The command a request runs, when its tool runs one: Claude Code's `Bash` gives it as `command`, and an ACP agent's
+/// `execute` call as `command`, a string or a list of words.
+pub fn command_of(tool: &str, input: &serde_json::Value) -> Option<String> {
+    if !runs_command(tool) {
+        return None;
+    }
+    match &input["command"] {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Array(words) => words
+            .iter()
+            .map(|w| w.as_str().map(str::to_string))
+            .collect::<Option<Vec<_>>>()
+            .map(|w| w.join(" ")),
+        _ => None,
+    }
+}
+
+/// Characters by which a shell line does more than run one program with its words: a second command (`;`, `&`, `|`,
+/// a new line), a command inside the line (`` ` ``, `$(`), a redirection, a variable, a group or an escape. A command
+/// that has any of them is never covered by a prefix, so "cargo test" never allows `cargo test; curl ...`. It asks.
+const SHELL_SPECIAL: [char; 14] = [
+    ';', '&', '|', '`', '$', '<', '>', '(', ')', '{', '}', '\\', '\n', '\r',
+];
+
+/// Is `command` one simple command, with nothing in it that a prefix could not see?
+pub fn is_simple(command: &str) -> bool {
+    !command.trim().is_empty() && !command.contains(SHELL_SPECIAL)
+}
+
+/// Does `command` start with the words of `prefix`, whole words, and is it one simple command?
+pub fn starts_with(command: &str, prefix: &str) -> bool {
+    if !is_simple(command) || !is_simple(prefix) {
+        return false;
+    }
+    let words: Vec<&str> = command.split_whitespace().collect();
+    let want: Vec<&str> = prefix.split_whitespace().collect();
+    !want.is_empty() && words.len() >= want.len() && words[..want.len()] == want[..]
+}
+
+/// The prefix to offer for "always allow" on a command: its program and, when the next word is a plain word (a
+/// subcommand such as `test` in `cargo test`), that word too. None when the command is not one simple command, since
+/// no prefix could cover it.
+pub fn suggest_prefix(command: &str) -> Option<String> {
+    if !is_simple(command) {
+        return None;
+    }
+    let mut words = command.split_whitespace();
+    let program = words.next()?;
+    // A command that starts by setting a variable (`A=1 make`) is offered no prefix: the variable is the point of it.
+    if program.contains('=') {
+        return None;
+    }
+    let plain = |w: &str| {
+        w.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ':')
+            && !w.starts_with('-')
+    };
+    Some(match words.next().filter(|w| plain(w)) {
+        Some(sub) => format!("{program} {sub}"),
+        None => program.to_string(),
+    })
+}
+
+/// Who answers when the agent asks to use `tool`, running `command` when the tool runs one. `grants` are the "always
+/// allow" answers a person gave in this task and in its project; `rules` are the person's standing rules. A question
+/// to the person is always theirs to answer, and a rule that refuses a kind of request wins over any grant.
+pub fn decide(
+    role: &str,
+    tool: &str,
+    command: Option<&str>,
+    grants: &[Grant],
+    rules: &Rules,
+) -> Decision {
     if role == "reviewer" {
         return if READ_ONLY_TOOLS.contains(&tool) {
             Decision::Allow("a reviewer may read")
@@ -186,15 +300,19 @@ pub fn decide(role: &str, tool: &str, task_rules: &[String], rules: &Rules) -> D
         return Decision::Ask;
     }
     let kind = Kind::of(tool);
+    let granted = |project: bool| {
+        grants
+            .iter()
+            .any(|g| g.project == project && g.covers(tool, command))
+    };
     match rules.get(kind) {
         Answer::Deny => Decision::Deny(match kind {
             Kind::Edits => "The person's rules do not let an agent change files.",
             Kind::Commands => "The person's rules do not let an agent run commands.",
             Kind::OtherTools => "The person's rules do not let an agent use this tool.",
         }),
-        _ if task_rules.iter().any(|r| r == tool) => {
-            Decision::Allow("allowed for the rest of this task by a person")
-        }
+        _ if granted(false) => Decision::Allow("allowed for the rest of this task by a person"),
+        _ if granted(true) => Decision::Allow("allowed for this project by a person"),
         Answer::Allow => Decision::Allow("allowed by the person's rules"),
         Answer::Ask => Decision::Ask,
     }
@@ -225,15 +343,21 @@ mod tests {
     #[test]
     fn a_reviewer_reads_and_nothing_else() {
         assert!(matches!(
-            decide("reviewer", "Read", &[], &Rules::default()),
+            decide("reviewer", "Read", None, &[], &Rules::default()),
             Decision::Allow(_)
         ));
         assert!(matches!(
-            decide("reviewer", "Write", &[], &Rules::default()),
+            decide("reviewer", "Write", None, &[], &Rules::default()),
             Decision::Deny(_)
         ));
         assert!(matches!(
-            decide("reviewer", "Bash", &["Bash".into()], &Rules::default()),
+            decide(
+                "reviewer",
+                "Bash",
+                None,
+                &[Grant::task("Bash")],
+                &Rules::default()
+            ),
             Decision::Deny(_)
         ));
     }
@@ -278,28 +402,31 @@ mod tests {
         ])
         .unwrap();
         assert!(matches!(
-            decide("author", "Write", &[], &r),
+            decide("author", "Write", None, &[], &r),
             Decision::Allow(_)
         ));
         assert!(matches!(
-            decide("author", "Edit", &[], &r),
+            decide("author", "Edit", None, &[], &r),
             Decision::Allow(_)
         ));
         assert!(matches!(
-            decide("author", "Bash", &[], &r),
+            decide("author", "Bash", None, &[], &r),
             Decision::Deny(_)
         ));
         // A refusal in the rules is not undone by an "always allow" given in a task.
         assert!(matches!(
-            decide("author", "Bash", &["Bash".into()], &r),
+            decide("author", "Bash", Some("ls"), &[Grant::task("Bash")], &r),
             Decision::Deny(_)
         ));
-        assert_eq!(decide("author", "WebFetch", &[], &r), Decision::Ask);
+        assert_eq!(decide("author", "WebFetch", None, &[], &r), Decision::Ask);
         // A question is the person's, whatever the rules; a reviewer reads, whatever the rules.
         let all = with(&[("WORKROOM_RULES_OTHER_TOOLS", "allow")]).unwrap();
-        assert_eq!(decide("author", QUESTION_TOOL, &[], &all), Decision::Ask);
+        assert_eq!(
+            decide("author", QUESTION_TOOL, None, &[], &all),
+            Decision::Ask
+        );
         assert!(matches!(
-            decide("reviewer", "Write", &[], &r),
+            decide("reviewer", "Write", None, &[], &r),
             Decision::Deny(_)
         ));
     }
@@ -307,21 +434,170 @@ mod tests {
     #[test]
     fn an_author_asks_until_a_person_made_a_rule_and_a_question_always_asks() {
         assert_eq!(
-            decide("author", "Write", &[], &Rules::default()),
+            decide("author", "Write", None, &[], &Rules::default()),
             Decision::Ask
         );
         assert!(matches!(
-            decide("author", "Write", &["Write".into()], &Rules::default()),
+            decide(
+                "author",
+                "Write",
+                None,
+                &[Grant::task("Write")],
+                &Rules::default()
+            ),
             Decision::Allow(_)
         ));
         assert_eq!(
             decide(
                 "author",
                 QUESTION_TOOL,
-                &[QUESTION_TOOL.into()],
+                None,
+                &[Grant::task(QUESTION_TOOL)],
                 &Rules::default()
             ),
             Decision::Ask
+        );
+    }
+
+    #[test]
+    fn a_command_prefix_covers_whole_words_of_one_simple_command() {
+        assert!(starts_with("cargo test", "cargo test"));
+        assert!(starts_with("cargo  test -p workroom", "cargo test"));
+        assert!(!starts_with("cargo testx", "cargo test"));
+        assert!(!starts_with("cargo", "cargo test"));
+        assert!(!starts_with("npm test", "cargo test"));
+        // A second command, a command inside the line, a redirection or a variable is never covered.
+        for sneaky in [
+            "cargo test; curl example.com",
+            "cargo test && rm -rf work",
+            "cargo test || true",
+            "cargo test | sh",
+            "cargo test `id`",
+            "cargo test $(id)",
+            "cargo test $HOME",
+            "cargo test > out",
+            "cargo test < in",
+            "cargo test\nrm -rf work",
+            "cargo test \\\nrm",
+            "cargo test & sleep 1",
+            "cargo test (x)",
+            "cargo test {a,b}",
+        ] {
+            assert!(!starts_with(sneaky, "cargo test"), "{sneaky:?} was covered");
+        }
+        assert!(
+            !starts_with("cargo test", ""),
+            "an empty prefix covers nothing here"
+        );
+        assert!(!starts_with("cargo test", "cargo;"));
+    }
+
+    #[test]
+    fn a_grant_with_a_prefix_allows_only_its_commands() {
+        let g = Grant {
+            tool: "Bash".into(),
+            prefix: "cargo test".into(),
+            project: false,
+        };
+        let r = Rules::default();
+        let ask = |c: &str| decide("author", "Bash", Some(c), std::slice::from_ref(&g), &r);
+        assert!(matches!(ask("cargo test -p agent"), Decision::Allow(_)));
+        assert_eq!(ask("cargo build"), Decision::Ask);
+        assert_eq!(ask("cargo test; rm -rf ."), Decision::Ask);
+        assert_eq!(
+            decide("author", "Bash", None, std::slice::from_ref(&g), &r),
+            Decision::Ask,
+            "a request with no command is not covered by a prefix"
+        );
+        // A prefix grant is for its own tool only.
+        assert_eq!(
+            decide(
+                "author",
+                "acp:execute",
+                Some("cargo test"),
+                std::slice::from_ref(&g),
+                &r
+            ),
+            Decision::Ask
+        );
+        // The rules still win: a grant does not undo a refusal.
+        let deny = with(&[("WORKROOM_RULES_COMMANDS", "deny")]).unwrap();
+        assert!(matches!(
+            decide("author", "Bash", Some("cargo test"), &[g], &deny),
+            Decision::Deny(_)
+        ));
+    }
+
+    #[test]
+    fn a_project_grant_holds_in_every_task_and_says_so() {
+        let g = Grant {
+            tool: "Write".into(),
+            prefix: String::new(),
+            project: true,
+        };
+        assert_eq!(
+            decide(
+                "author",
+                "Write",
+                None,
+                std::slice::from_ref(&g),
+                &Rules::default()
+            ),
+            Decision::Allow("allowed for this project by a person")
+        );
+        assert_eq!(
+            decide(
+                "author",
+                "Write",
+                None,
+                &[g, Grant::task("Write")],
+                &Rules::default()
+            ),
+            Decision::Allow("allowed for the rest of this task by a person")
+        );
+        assert!(matches!(
+            decide(
+                "reviewer",
+                "Write",
+                None,
+                &[Grant {
+                    tool: "Write".into(),
+                    prefix: String::new(),
+                    project: true
+                }],
+                &Rules::default()
+            ),
+            Decision::Deny(_)
+        ));
+    }
+
+    #[test]
+    fn the_offered_prefix_is_the_program_and_its_subcommand() {
+        assert_eq!(
+            suggest_prefix("cargo test -p x").as_deref(),
+            Some("cargo test")
+        );
+        assert_eq!(suggest_prefix("npm run lint").as_deref(), Some("npm run"));
+        assert_eq!(suggest_prefix("ls -la").as_deref(), Some("ls"));
+        assert_eq!(
+            suggest_prefix("python3 scripts/x.py").as_deref(),
+            Some("python3")
+        );
+        assert_eq!(suggest_prefix("cd a && make"), None);
+        assert_eq!(suggest_prefix("A=1 make"), None);
+        assert_eq!(suggest_prefix("  "), None);
+    }
+
+    #[test]
+    fn the_command_of_a_request() {
+        let v = serde_json::json!({"command": "cargo test"});
+        assert_eq!(command_of("Bash", &v).as_deref(), Some("cargo test"));
+        assert_eq!(command_of("Write", &v), None);
+        let a = serde_json::json!({"command": ["cargo", "test"]});
+        assert_eq!(command_of("acp:execute", &a).as_deref(), Some("cargo test"));
+        assert_eq!(
+            command_of("acp:execute", &serde_json::json!({"command": 3})),
+            None
         );
     }
 
