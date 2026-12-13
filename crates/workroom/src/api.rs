@@ -291,6 +291,10 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "state"]) => engine.state(),
         ("POST", ["api", "projects"]) => engine.add_project(&body),
         ("POST", ["api", "projects", "check"]) => engine.check_project(&body),
+        ("POST", ["api", "projects", "scan"]) => engine.scan_projects(&body),
+        ("POST", ["api", "projects", "clone"]) => engine.clone_project(&body),
+        ("POST", ["api", "projects", "new-folder"]) => engine.new_folder(&body),
+        ("POST", ["api", "folders"]) => engine.list_folders(&body),
         ("POST", ["api", "projects", id, "check-command"]) => {
             engine.set_check_command(id_of(id)?, &body)
         }

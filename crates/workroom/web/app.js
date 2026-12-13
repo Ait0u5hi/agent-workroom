@@ -334,7 +334,7 @@ function reloadSoon() { clearTimeout(stateTimer); stateTimer = setTimeout(() => 
 const LEVEL_WORDS = { ok: ["ok", "ok"], warn: ["look at this", "warn"], fail: ["cannot be added", "bad"] };
 async function checkProject() {
   const path = $("#project-path").value.trim();
-  if (!path) return toast("Give the folder of a git repository.", true);
+  if (!path) return toast("Give a folder's path, or pick one above.", true);
   try { S.checked = await api("POST", "/api/projects/check", { path }); }
   catch (e) { return toast(e.message, true); }
   renderProjectCheck();
@@ -356,13 +356,155 @@ function renderProjectCheck() {
   $("#pc-path").textContent = v.path;
   $("#pc-body").replaceChildren(checksTable(v));
   $("#pc-add").disabled = !v.ok || v.already;
+  $("#pc-add").textContent = v.track ? "Start tracking and add" : "Add project";
 }
 async function addProject() {
   const path = S.checked?.path;
   if (!path) return;
-  const p = await act(() => api("POST", "/api/projects", { path }), "Project added.");
+  const track = !!S.checked.track;
+  const p = await act(() => api("POST", "/api/projects", { path, start_tracking: track }), track ? "Tracking started, and the project added." : "Project added.");
   if (p) { $("#project-path").value = ""; $("#project-check").hidden = true; $("#project-dialog").hidden = true; S.checked = null; }
 }
+
+// ------------------------------------------------------------------ finding the folder of a project
+
+// Four ways to a project's folder besides typing its path: the git repositories Workroom finds on this machine,
+// clicking through folders, cloning a repository from its address, and a new empty folder. Each ends with a folder
+// path handed to `onPick`, which runs the same first-project checks a typed path gets; nothing is a project before
+// its Add button. Used by the Add a project dialog and by the setup step.
+function lastWorked(ts) {
+  if (!ts) return "";
+  const s = Date.now() / 1000 - ts;
+  if (s < 90) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400 * 2) return `${Math.round(s / 3600)} h ago`;
+  if (s < 86400 * 60) return `${Math.round(s / 86400)} days ago`;
+  return new Date(ts * 1000).toLocaleDateString();
+}
+// The first tab's label is shortened to "Found" on a phone.
+const PICK_TABS = [["found", () => ["Found", h("span", { class: "wide-only" }, " on this machine")]], ["browse", () => "Browse"], ["clone", () => "Clone"], ["new", () => "New folder"]];
+function makePicker(root, onPick) {
+  const P = { tab: "found", scan: null, dir: null, home: null, hidden: false, filter: "" };
+  const field = (label, input, note) => h("label", { class: "field" }, label, input, note ? h("span", { class: "dim small" }, note) : null);
+  const tabs = h("div", { class: "tabs picker-tabs", role: "tablist" }, ...PICK_TABS.map(([k, label]) =>
+    h("button", { type: "button", role: "tab", "data-pick": k, onclick: () => show(k) }, label())));
+  const pane = h("div", { class: "picker-pane" });
+  root.replaceChildren(tabs, pane);
+
+  function show(k, again = false) {
+    P.tab = k;
+    for (const b of tabs.children) { b.classList.toggle("on", b.dataset.pick === k); b.setAttribute("aria-selected", String(b.dataset.pick === k)); }
+    if (k === "found") return found(again);
+    ({ browse: browse, clone: clone, new: fresh })[k]();
+  }
+  function item(main, sub, pills, onclick, disabled, title) {
+    return h("button", { class: "ap-item", type: "button", disabled, onclick, title },
+      h("span", { class: "ap-main" }, h("b", {}, main), sub ? h("span", { class: "mono dim ap-sub" }, sub) : null),
+      h("span", { class: "ap-pills" }, ...pills));
+  }
+
+  // The git repositories under the home folder (or a folder the person names), newest activity first.
+  async function found(again = false) {
+    const look = h("input", { type: "text", class: "mono grow", "data-role": "look", value: P.scan?.root ?? "", placeholder: "your home folder", "aria-label": "Look in", spellcheck: "false", autocomplete: "off" });
+    const filter = h("input", { type: "search", class: "grow", "data-role": "filter", value: P.filter, placeholder: "Filter by name or path", "aria-label": "Filter", autocomplete: "off" });
+    const list = h("div", { class: "ap-list", id: `${root.id}-found` });
+    const status = h("div", { class: "dim small ap-status" });
+    const rescan = h("button", { type: "button", "data-role": "scan", onclick: () => run(look.value.trim()) }, "Scan");
+    look.addEventListener("keydown", (e) => { if (e.key === "Enter") run(look.value.trim()); });
+    pane.replaceChildren(h("div", { class: "row" }, filter, h("span", { class: "dim small" }, "in"), look, rescan), status, list);
+    const draw = () => {
+      const q = filter.value.trim().toLowerCase(); P.filter = filter.value;
+      const all = P.scan?.found ?? [];
+      const rows = all.filter((f) => !q || `${f.name} ${f.path} ${f.origin ?? ""}`.toLowerCase().includes(q));
+      list.replaceChildren(...(rows.length ? rows.map((f) => item(f.name, f.path,
+        [f.branch ? h("span", { class: "pill" }, icon("branch"), f.branch) : h("span", { class: "pill warn" }, "no branch"),
+         f.project ? h("span", { class: "pill ok" }, "added") : null, h("span", { class: "dim small" }, lastWorked(f.last))],
+        () => onPick(f.path), f.project, f.origin ? `origin: ${f.origin}` : null)) : [h("div", { class: "empty-note" }, all.length ? "Nothing matches the filter." : "No git repositories here. Browse to a folder, clone one, or start a new folder.")]));
+    };
+    filter.addEventListener("input", draw);
+    async function run(rootPath) {
+      status.textContent = "Looking for git repositories…"; rescan.disabled = true;
+      try { P.scan = await api("POST", "/api/projects/scan", { root: rootPath || undefined }); }
+      catch (e) { status.textContent = ""; rescan.disabled = false; return toast(e.message, true); }
+      rescan.disabled = false; look.value = P.scan.root;
+      const n = P.scan.found.length;
+      status.textContent = `${n} git ${n === 1 ? "repository" : "repositories"} in ${P.scan.root}, up to ${P.scan.depth} folders down (${seconds(P.scan.ms)}).` +
+        (P.scan.cut ? " It stopped early: look in a smaller folder to see more." : "") + " Hidden folders and tool folders such as node_modules are skipped.";
+      draw();
+    }
+    if (!P.scan || again) await run(look.value.trim()); else { status.textContent = `${P.scan.found.length} found in ${P.scan.root}.`; draw(); }
+  }
+
+  // Click through the folders, from the home folder.
+  async function browse(path) {
+    let v;
+    try { v = await api("POST", "/api/folders", { path: path ?? P.dir ?? undefined, hidden: P.hidden }); }
+    catch (e) { return toast(e.message, true); }
+    P.dir = v.path; P.home = v.home ?? P.home;
+    const where = h("input", { type: "text", class: "mono grow", "data-role": "where", value: v.path, "aria-label": "Folder", spellcheck: "false", autocomplete: "off" });
+    where.addEventListener("keydown", (e) => { if (e.key === "Enter") browse(where.value.trim()); });
+    const hidden = h("input", { type: "checkbox" });
+    hidden.checked = P.hidden;
+    hidden.addEventListener("change", () => { P.hidden = hidden.checked; browse(v.path); });
+    const rows = v.entries.map((e) => item(e.name, null,
+      [e.git ? h("span", { class: "pill info" }, "git") : null, e.project ? h("span", { class: "pill ok" }, "added") : null],
+      () => browse(e.path)));
+    const name = v.path.split("/").filter(Boolean).pop() ?? "/";
+    pane.replaceChildren(
+      h("div", { class: "row" },
+        h("button", { type: "button", disabled: !v.parent, title: "The folder above", onclick: () => browse(v.parent) }, "Up"),
+        h("button", { type: "button", disabled: !v.home || v.home === v.path, onclick: () => browse(v.home) }, "Home"), where),
+      h("div", { class: "ap-list", id: `${root.id}-folders` }, ...(rows.length ? rows : [h("div", { class: "empty-note" }, "No folders in here.")])),
+      h("div", { class: "row ap-foot" },
+        h("label", { class: "dim small" }, hidden, `Show hidden folders${v.hidden ? ` (${v.hidden})` : ""}`),
+        v.cut ? h("span", { class: "dim small" }, "Only the first 2000 folders are shown.") : null,
+        h("button", { class: "primary quiet", type: "button", "data-role": "use", disabled: v.project, onclick: () => onPick(v.path) },
+          v.project ? `${name} is a project` : `Use ${name}${v.git ? "" : " (not tracked with git yet)"}`)));
+  }
+
+  // Clone a repository from its address into a new folder.
+  function clone() {
+    const url = h("input", { type: "text", class: "mono", "data-role": "url", placeholder: "https://example.com/you/repo.git  or  git@example.com:you/repo.git", spellcheck: "false", autocomplete: "off" });
+    const into = h("input", { type: "text", class: "mono", "data-role": "into", value: P.home ?? "", placeholder: "your home folder", spellcheck: "false", autocomplete: "off" });
+    const name = h("input", { type: "text", class: "mono", "data-role": "name", placeholder: "from the address", spellcheck: "false", autocomplete: "off" });
+    const go = h("button", { class: "primary", type: "button", "data-role": "clone" }, "Clone");
+    url.addEventListener("input", () => { name.placeholder = (url.value.trim().replace(/\/+$/, "").split(/[/:]/).pop() ?? "").replace(/\.git$/, "") || "from the address"; });
+    go.addEventListener("click", async () => {
+      if (!url.value.trim()) return toast("Give the repository's address.", true);
+      go.disabled = true; go.textContent = "Cloning…";
+      const r = await act(() => api("POST", "/api/projects/clone", { url: url.value.trim(), into: into.value.trim() || undefined, name: name.value.trim() || undefined }), null);
+      go.disabled = false; go.textContent = "Clone";
+      if (r) { toast(`Cloned into ${r.path}.`); onPick(r.path); }
+    });
+    pane.replaceChildren(h("div", { class: "stack" },
+      field("Repository address", url),
+      h("div", { class: "row ap-two" }, field("Clone into", into), field("Folder name", name)),
+      h("div", { class: "row" }, go, h("span", { class: "dim small grow" }, "Uses this machine's own git sign-in: SSH keys or a credential helper. Workroom runs nothing from the repository (no hooks, no submodules), and checks the clone before it becomes a project."))));
+  }
+
+  // A new empty folder, tracked with git from the start.
+  function fresh() {
+    const name = h("input", { type: "text", "data-role": "name", placeholder: "e.g. field-notes", spellcheck: "false", autocomplete: "off" });
+    const parent = h("input", { type: "text", class: "mono", "data-role": "parent", value: P.home ?? "", placeholder: "your home folder", spellcheck: "false", autocomplete: "off" });
+    const go = h("button", { class: "primary", type: "button", "data-role": "create" }, "Create folder");
+    go.addEventListener("click", async () => {
+      if (!name.value.trim()) return toast("Give the new folder a name.", true);
+      const r = await act(() => api("POST", "/api/projects/new-folder", { parent: parent.value.trim() || undefined, name: name.value.trim() }), null);
+      if (r) { toast(`Made ${r.path}.`); onPick(r.path); }
+    });
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter") go.click(); });
+    pane.replaceChildren(h("div", { class: "stack" },
+      h("div", { class: "row ap-two" }, field("Name", name), field("In", parent)),
+      h("div", { class: "row" }, go, h("span", { class: "dim small grow" }, "For work that has no folder yet: writing, research, a design, a new program. It starts empty, with git keeping each task's changes apart."))));
+  }
+
+  // The home folder is known from the first listing; the other tabs start there.
+  api("POST", "/api/folders", {}).then((v) => { P.home = v.home ?? v.path; }).catch(() => {});
+  // Opened again, it starts from what was found, looked for afresh: a project added meanwhile is marked.
+  return { show, again: () => { P.filter = ""; show("found", true); } };
+}
+let picker = null;
+let suPicker = null;
 async function createTask() {
   const prompt = $("#task-prompt").value;
   const body = { project_id: Number($("#task-project").value), title: $("#task-title").value.trim() || prompt.trim().split("\n")[0].slice(0, 80), prompt: $("#task-prompt").value, model: $("#task-model").value, mode: $("#task-mode").value };
@@ -489,6 +631,8 @@ const SU = {
   async project() {
     const have = S.state?.projects ?? [];
     $("#su-project").replaceChildren(have.length ? h("div", { class: "banner ok" }, `Already added: ${have.map((p) => p.name).join(", ")}. You can add another or continue.`) : "");
+    if (!suPicker) { suPicker = makePicker($("#su-picker"), (path) => { $("#su-path").value = path; suCheckProject(); }); suPicker.show("found"); }
+    else suPicker.again();
   },
   async task() {
     const st = S.state;
@@ -505,14 +649,15 @@ function suTaskLabel() {
 }
 async function suCheckProject() {
   const path = $("#su-path").value.trim();
-  if (!path) return toast("Give the folder of a git repository.", true);
+  if (!path) return toast("Give a folder's path, or pick one above.", true);
   let v;
   try { v = await api("POST", "/api/projects/check", { path }); } catch (e) { return toast(e.message, true); }
   const add = h("button", { class: "primary", id: "su-add", type: "button", disabled: !v.ok || v.already, onclick: async () => {
-    const p = await act(() => api("POST", "/api/projects", { path: v.path }), "Project added.");
+    const p = await act(() => api("POST", "/api/projects", { path: v.path, start_tracking: !!v.track }), v.track ? "Tracking started, and the project added." : "Project added.");
     if (p) { await loadState().catch(() => {}); $("#su-path").value = ""; SU.project(); }
-  } }, v.already ? "Already a project" : "Add project");
+  } }, v.already ? "Already a project" : v.track ? "Start tracking and add" : "Add project");
   $("#su-project").replaceChildren(h("div", { class: "pc-path mono" }, v.path), checksTable(v), h("div", { class: "row spaced" }, add));
+  $("#su-project").scrollIntoView({ block: "nearest" });
 }
 async function suNext() {
   const [key] = STEPS[S.su];
@@ -1207,7 +1352,11 @@ async function checkRecord(fresh = false) {
 }
 
 const taskAct = (path, body, ok) => act(() => api("POST", `/api/tasks/${S.open}/${path}`, body ?? {}), ok);
-const openProjectDialog = () => { $("#project-dialog").hidden = false; $("#project-path").focus(); };
+const openProjectDialog = () => {
+  $("#project-dialog").hidden = false;
+  if (!picker) { picker = makePicker($("#project-picker"), (path) => { $("#project-path").value = path; checkProject(); }); picker.show("found"); }
+  else picker.again();
+};
 $("#project-new").addEventListener("click", openProjectDialog);
 $("#empty-add").addEventListener("click", openProjectDialog);
 $("#project-cancel").addEventListener("click", () => ($("#project-dialog").hidden = true));

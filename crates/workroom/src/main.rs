@@ -6,6 +6,7 @@ mod db;
 mod doctor;
 mod engine;
 mod first_project;
+mod folders;
 mod password;
 mod record;
 mod settings;

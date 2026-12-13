@@ -4,6 +4,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Adding a project, made easier: the Add a project dialog and the setup step list the git repositories found under
+  your home folder (newest first, with a filter and "look in"), let you click through folders, clone a repository from
+  an `https://`, `ssh://` or `user@host:path` address with this machine's own git sign-in, or make a new empty folder.
+  A folder git does not track can be added too: the check says adding it starts tracking it with git and names files
+  that look like secrets, and the button reads "Start tracking and add". `POST /api/projects/scan`, `POST /api/folders`,
+  `POST /api/projects/clone`, `POST /api/projects/new-folder`, and `start_tracking` on `POST /api/projects`;
+  `project.clone`, `project.new_folder` and `project.track` in the record.
 - Choose the page password in the browser: `workroom start --host ADDRESS` with no password set no longer refuses to
   start. It prints a one-time setup link (`http://ADDRESS:PORT/#setup=CODE`); the browser that opens it chooses the
   password and is signed in, and the link is used up. Until then a browser elsewhere gets only that page.

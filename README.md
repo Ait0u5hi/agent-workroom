@@ -152,7 +152,8 @@ next start of Workroom, and one that widens what an agent can reach puts "Before
 
 ## Use it
 
-1. **Add a project:** the absolute path of a git repository on this machine, with at least one commit.
+1. **Add a project:** pick one of the git repositories Workroom finds in your home folder, browse to any folder, clone
+   one from its address, or start a new folder. A folder git does not track yet is tracked from when you add it.
 2. **Make a task and start the agent.** It gets a branch and a worktree of its own, and works on a copy in a sandbox.
 3. **Answer it.** When the agent wants to use a tool or asks something, a card appears under its output. Your rules
    (below) can let a kind of request through or refuse it without asking you.
