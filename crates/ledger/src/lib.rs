@@ -4,9 +4,11 @@
 //!   separators=(",", ":"), ensure_ascii=True)`, so a record can be checked without this program);
 //! - `chain`: making the chain and checking it;
 //! - `record`: append (lock, `fsync`, anchor copy);
-//! - `report`: checking a record and saying in words what does not fit.
+//! - `report`: checking a record and saying in words what does not fit;
+//! - `decision`: decision entries and their weekly count of picks and reversals per area.
 
 pub mod chain;
+pub mod decision;
 pub mod json;
 pub mod record;
 pub mod report;
