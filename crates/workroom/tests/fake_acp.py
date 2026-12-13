@@ -15,6 +15,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
   env NAME                 say the value of a variable
   signin                   say whether the sign-in link in its home folder leads to a file it can read
   verdict APPROVE          (or REQUEST_CHANGES) end the answer with a verdict line
+  only TEXT                the whole answer is TEXT and nothing else, as Copilot CLI sends a failed request to its
+                           model service ("Error: You have exceeded your monthly quota ...")
 A line `reviewer: COMMAND` is a command only when the prompt is a review request. Its conversations are kept in
 its home folder, so `session/load` continues the count of turns, and an unknown id is an error, as with a real agent.
 Started with `--sign-in PATH` (a path below its home folder), `session/new` refuses unless that file can be read, as a
@@ -92,6 +94,11 @@ def run_prompt(msg):
     conversation["prompts"].append(prompt)
     save()
     reviewing = "You are the reviewer" in prompt
+    only = [l.strip()[len("only "):] for l in prompt.split("\n") if l.strip().startswith("only ")]
+    if only:
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": only[0]}})
+        out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
+        return
     last = f"turn {conversation['turns']} of this conversation" + (" (loaded)" if conversation.get("loaded") else "")
     say(sid, last)
     for raw in prompt.split("\n"):

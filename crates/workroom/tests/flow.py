@@ -374,7 +374,7 @@ def flow(h, home, repo):
     check(status == 403, "a change from another site's page is refused")
     with urllib.request.urlopen(h.url + "/") as r:
         page = r.read().decode()
-        check("Agent Workroom" in page and "script-src 'self'" in r.headers.get("Content-Security-Policy", ""), "the page is served with its content rules")
+        check("<title>Workroom</title>" in page and "script-src 'self'" in r.headers.get("Content-Security-Policy", ""), "the page is served with its content rules")
 
 
 def adding(h, base, home, repo):
@@ -1346,7 +1346,7 @@ def acp_flow(base, others):
 
     def one():
         """a task, a follow-up, a review"""
-        prompt = "plan look|write\nthink pondering\nwrite hello.txt hi\nbash echo ran\nsignin\nargv\nenv HOME\nexists /etc/ssl/certs\nexists /etc/ssl/private\nreviewer: write sneaky.txt x\nreviewer: verdict APPROVE"
+        prompt = "plan look|write\nthink pondering\nwrite hello.txt hi\nbash echo ran\nsignin\nexists /run/workroom-login/credentials.json\nargv\nenv HOME\nexists /etc/ssl/certs\nexists /etc/ssl/private\nreviewer: write sneaky.txt x\nreviewer: verdict APPROVE"
         t = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "ACP", "prompt": prompt})["id"]
         h.ok("POST", f"/api/tasks/{t}/start")
         v = h.wait(t, lambda v: v["permissions"])
@@ -1369,18 +1369,26 @@ def acp_flow(base, others):
         sid = v["sessions"][0]["id"]
         login = home / "login" / f"s{sid}"
         check(f"HOME={login}" in said, "its home folder is the session's own folder, kept for the next turn", str(said))
-        check(any(x.startswith("sign-in readable at") and x.endswith("-> /run/workroom-login/credentials.json") for x in said),
-              "its sign-in file is shown read-only through a link where the program looks for it", str(said))
+        # The stand-in opens a conversation only when it can read its sign-in, so the turn itself shows that the file
+        # was there at the start. By the prompt it is gone: the agent's own reads and its commands find nothing.
+        check(any(x.startswith("no sign-in at") and x.endswith("No such file or directory") for x in said)
+              and "exists: /run/workroom-login/credentials.json no" in said and "turn 1 of this conversation" in said,
+              "its sign-in is shown where the program looks until its conversation is open, and is gone from the sandbox before the prompt", str(said))
+        shown = home / "sign-in" / f"s{sid}"
+        check(shown.is_dir() and list(shown.iterdir()) == [] and token.stat().st_nlink == 1 and token.read_text() == "not a real sign-in\n",
+              "after the turn no second name of the sign-in is left in Workroom's data folder, and the file is as it was")
+        check(len(record_of(h, t, "agent.sign_in_out")) >= 1, "the record says the sign-in was taken out before the prompt")
         argv = next((x for x in said if x.startswith("args: ")), "")
         check(("exists: /etc/ssl/certs yes" in said or not os.path.isdir("/etc/ssl/certs")) and "exists: /etc/ssl/private no" in said,
               "the system's certificate list is shown to an ACP agent, and nothing else of /etc/ssl", str(said))
         check('"terminal": false' in argv and '"readTextFile": false' in argv and '"interactive": true' in argv and "acp --sign-in" in argv,
               "it is started in its ACP mode and offered no file system and no terminal", argv)
-        check(any("wall: none for Antigravity CLI" in l for e in v["events"] if e["kind"] == "note" for l in e["data"].get("lines", [])),
-              "the sandbox's description says that no wall keeps its sign-in from its tools")
+        check(any("wall: Antigravity CLI is shown its sign-in file only until its conversation is open" in l
+                  for e in v["events"] if e["kind"] == "note" for l in e["data"].get("lines", [])),
+              "the sandbox's description says that the sign-in is taken out before the prompt")
         check(record_of(h, t, "agent.acp") and record_of(h, t, "agent.acp")[0]["agent"] == "Stand-in ACP agent", "the record names the ACP agent")
         # a follow-up loads the same conversation; what the agent sends again while loading is not shown as new
-        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "write second.txt two\nbash mkdir -p $HOME/.gemini/antigravity-cli && echo '{}' > $HOME/.gemini/antigravity-cli/settings.json"})
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "write second.txt two\nbash mkdir -p $HOME/.gemini/antigravity-cli && echo '{}' > $HOME/.gemini/antigravity-cli/settings.json\nexists /run/workroom-login/credentials.json"})
         v = h.wait(t, lambda v: v["permissions"])
         h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "allow_always"})
         v = h.wait(t, lambda v: v["permissions"] and v["permissions"][0]["tool"] == "acp:execute")
@@ -1390,6 +1398,8 @@ def acp_flow(base, others):
         text = "\n".join(says(v))
         check("turn 2 of this conversation (loaded)" in text and "an earlier answer, sent again" not in text and planted.exists(),
               "a follow-up continues the agent's own conversation, and its replay is not shown again", str(says(v))[-300:])
+        check("exists: /run/workroom-login/credentials.json no" in text,
+              "in a turn that loads the conversation the sign-in is gone before the prompt too", text[-300:])
         h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "write third.txt three"})
         v = h.wait(t, idle)
         check((wt / "third.txt").exists() and any(e["kind"] == "answer" and e["data"]["by"] == "rule" and e["data"]["tool"] == "acp:edit" for e in v["events"]),
@@ -1414,6 +1424,26 @@ def acp_flow(base, others):
         turn = record_of(w, t, "turn.end")[-1]
         check(turn["state"] == "failed" and "not signed in" in turn["outcome"] and "Authentication required" in turn["outcome"],
               "an agent that is not signed in fails the turn with words to act on", str(turn))
+        w.kill(signal.SIGTERM)
+
+    def quota():
+        """Copilot's used-up quota, which it sends as its reply"""
+        home5, repo5 = base / "h-acp5", new_repo(base / "repo-acp5")
+        w = Workroom(home5, {**env, "WORKROOM_AGENT_KIND": "copilot", "WORKROOM_AGENT_ARGS": "--acp"}).start(); others.append(w)
+        pid = w.ok("POST", "/api/projects", {"path": str(repo5)})["id"]
+        error = "Error: You have exceeded your monthly quota (Request ID: 0000-test)"
+        t = w.ok("POST", "/api/tasks", {"project_id": pid, "title": "Quota", "prompt": f"only {error}"})["id"]
+        w.ok("POST", f"/api/tasks/{t}/start")
+        v = w.wait(t, idle)
+        turn = record_of(w, t, "turn.end")[-1]
+        result = [e["data"] for e in v["events"] if e["kind"] == "result"]
+        check(turn["state"] == "failed" and "sent an error as its reply" in turn["outcome"] and "monthly quota" in turn["outcome"]
+              and result and result[-1]["is_error"] is True and record_of(w, t, "agent.reply_error"),
+              "Copilot's error sent as its reply (a used-up quota) fails the turn, with its words", str(turn)[:600])
+        t2 = w.ok("POST", "/api/tasks", {"project_id": pid, "title": "Fine", "prompt": "only Errors are now logged."})["id"]
+        w.ok("POST", f"/api/tasks/{t2}/start")
+        w.wait(t2, idle)
+        check(record_of(w, t2, "turn.end")[-1]["state"] == "done", "an answer that only starts like one is still an answer")
         w.kill(signal.SIGTERM)
 
     def script():
@@ -1462,7 +1492,7 @@ def acp_flow(base, others):
         check("runs GitHub Copilot CLI" in text, "\"Before you start\" names the project's agent", text[:600])
         w.kill(signal.SIGTERM)
 
-    for fn in (one, two, script, three):
+    for fn in (one, two, quota, script, three):
         part(fn)
     h.kill(signal.SIGTERM)
 

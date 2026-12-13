@@ -22,7 +22,7 @@ There are no dates. The order is what the next piece needs.
 ## Later
 
 - A first real turn with Antigravity CLI and Copilot CLI (built, through the Agent Client Protocol, and tried so far
-  with a stand-in), and a wall for their sign-ins
+  with a stand-in), and a real turn with the sign-in taken out before the prompt
 - Keeping an API key outside the sandbox, with a relay that adds it
 - A final name
 

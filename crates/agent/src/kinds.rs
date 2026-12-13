@@ -187,6 +187,25 @@ impl AgentKind {
         }
     }
 
+    /// Is the whole reply of a turn an error the program sent as its words? Copilot CLI sends a failed request to its
+    /// model service (a used-up quota, a refused request) as an ordinary reply, one line led by `Error: `, and ends
+    /// the prompt as if it had answered (seen with 1.0.117: "Error: You have exceeded your monthly quota (Request ID:
+    /// ...)" and stop reason `end_turn`). Only a reply of that one line, in a turn that called no tool, counts: an
+    /// answer that merely starts with the word does not.
+    pub fn reply_is_error(self, reply: &str, called_tools: bool) -> bool {
+        let reply = reply.trim();
+        match self {
+            AgentKind::Copilot => {
+                !called_tools
+                    && !reply.contains('\n')
+                    && reply
+                        .strip_prefix("Error: ")
+                        .is_some_and(|rest| !rest.trim().is_empty())
+            }
+            _ => false,
+        }
+    }
+
     /// Whose terms and account the work counts against, for "Before you start".
     pub fn account(self) -> &'static str {
         match self {
@@ -213,6 +232,30 @@ mod tests {
         }
         let said = AgentKind::parse(Some("gemini")).unwrap_err();
         assert!(said.contains("claude, antigravity, copilot, acp"), "{said}");
+    }
+
+    #[test]
+    fn copilots_error_sent_as_its_reply_is_told_from_an_answer() {
+        let quota = "Error: You have exceeded your monthly quota (Request ID: 0000-test)";
+        assert!(AgentKind::Copilot.reply_is_error(quota, false));
+        assert!(AgentKind::Copilot.reply_is_error(&format!("{quota}\n"), false));
+        // Work was done in the turn, so the words are the agent's own.
+        assert!(!AgentKind::Copilot.reply_is_error(quota, true));
+        for answer in [
+            "Error: handling is now in one place.\nThe tests pass.",
+            "Errors are now logged.",
+            "The build printed Error: missing semicolon",
+            "Error: ",
+            "",
+        ] {
+            assert!(
+                !AgentKind::Copilot.reply_is_error(answer, false),
+                "{answer:?}"
+            );
+        }
+        for kind in [AgentKind::Claude, AgentKind::Antigravity, AgentKind::Acp] {
+            assert!(!kind.reply_is_error(quota, false), "{kind:?}");
+        }
     }
 
     #[test]

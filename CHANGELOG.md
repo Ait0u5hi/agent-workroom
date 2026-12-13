@@ -4,6 +4,37 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The jump box is a command menu: focused (or Ctrl K), it lists the open tasks and every place to go and thing to
+  do (New task, Add a project, Settings, Record...). Typing narrows it by a task's number, title or project; the
+  arrow keys move, Enter takes the marked one, Escape clears and closes, and it says when nothing matches.
+- One name, Workroom, in the tab, the sign-in page and the docs. A light look beside the dark one: the page follows
+  the system, or the choice made in Settings > General > This browser. The sign-in page uses the app's own colours
+  and logo, light or dark as the system is.
+- The top bar says "Sandboxed, no network" (or how many places agents reach) and "Record verified", each with a
+  popover for the detail, instead of the program's own terms. Notifications are turned on in Settings, and offered
+  once when an agent first waits on you.
+- Running work looks alive: a pulse on running tasks, and a last row in the conversation with what the agent does
+  now, for how long, and Stop. The tab's title and icon count what runs and what waits on you.
+- "Before you start" opens with a picture: your machine, the sandbox in it, and the one door to the network. The
+  record reads as sentences ("You set commands to Deny"), each entry folding out to what was written, as written.
+- Empty views say so with one button (Cockpit, Tasks, the board's columns). A question with one answer to pick is
+  answered with one click. On the board a failed turn is marked as failed.
+- On a phone: a More tab with a task finder, the record, the sandbox, settings and Add project; a task's details are
+  a sheet behind an Info button instead of a long scroll below the conversation.
+- Antigravity CLI and Copilot CLI no longer keep their sign-in in the sandbox for the whole turn: it is shown to the
+  program until its conversation is open, then taken out before the prompt is sent, so the agent's tools and commands
+  do not find it. The Sandbox tab and "Before you start" say so, and say when it cannot be done (the sign-in on another
+  file system than Workroom's data folder). Not yet tried with the real programs.
+- A Copilot CLI reply that is only its own error line (such as "Error: You have exceeded your monthly quota") now
+  fails the turn with those words, instead of showing as a finished answer.
+- Starting and answering a task on a phone: the tab bar has New task, a task's next steps (Finish, Ask for review,
+  Retry, Stop) are under its title, and the reply box stays at the bottom of the screen above the tab bar instead of
+  after the whole conversation.
+- Fixes on a phone: the record and the task list are one card a row instead of columns squeezed to a few letters a
+  line, and the projects table stacks its fields; the settings' sections fit on one line; a toast during setup or in
+  a dialog no longer shows the tab bar beneath it. Everywhere: "Before you start" no longer shows the word "null" when
+  no project has settings of its own, and with no network list set, Settings and setup show the agent's own list
+  (such as api.anthropic.com:443) instead of "the kind's", so adding a place keeps the model's host.
 - Settings in sections (General, Agent, Network, Rules, Advanced), each setting with a plain label, a line of help and
   its key beneath. Rules are Allow / Ask / Deny buttons, places and folders are lists to add to and take from, and a
   change saves at once with "Saved" on its row; a refused value is said on its row. Project settings show what they

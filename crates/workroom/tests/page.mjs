@@ -40,6 +40,9 @@ try {
   ok(/no network at all/.test(await b.text("#consent-body")) && /not a virtual machine/.test(await b.text("#consent-body")), "\"Before you start\" is shown first and says what is true here", await b.text("#consent-body"));
   ok(await b.evaluate("(() => { const d = document.querySelector('#consent-body details'); return !!d && !d.open && /fake_claude/.test(d.textContent) && !/fake_claude/.test(document.querySelector('#consent-body').innerText); })()"),
     "it opens as a summary: the paths are under Show details, folded", await b.text("#consent-body"));
+  ok(!/\bnull\b/.test(await b.evaluate("document.querySelector('#consent-body').textContent")), "a card the text leaves out is not written as \"null\"", await b.text("#consent-body"));
+  ok(/sandbox/i.test(await b.text("#consent-body .cs-picture")) && /no door/.test(await b.text("#consent-body .cs-picture")) && /everywhere/.test(await b.text("#consent-body .cs-picture")),
+    "\"Before you start\" opens with a picture: the sandbox on this machine, and no door to the network when the list is empty", await b.text("#consent-body .cs-picture"));
   await shot("before-you-start.png");
   await b.click("#consent-later");
   ok(await b.evaluate("!document.querySelector('#consent-banner').hidden"), "put off, the page says that no agent starts until it is read");
@@ -51,7 +54,7 @@ try {
   // Settings: seen and changed on the page, saved to the file, used from the next start.
   fs.mkdirSync(`${base}/tools/bin`, { recursive: true });
   await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
-  ok(await b.evaluate("document.querySelectorAll('#settings .setting').length") === 14 && /given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "the Settings panel lists every setting and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));
+  ok(await b.evaluate("document.querySelectorAll('#settings .setting:not([data-key^=\"browser.\"])').length") === 14 && /given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "the Settings panel lists every setting and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));
   ok(await b.evaluate("!document.querySelector('[data-key=home] input')"), "the data folder is not changed from the page");
   ok(await b.evaluate("[...document.querySelectorAll('#settings-nav [data-section]')].map((x) => x.textContent.replace(/\\d+$/, '')).join(',')") === "General,Agent,Network,Rules,Advanced"
     && await b.evaluate("document.querySelectorAll('#settings .settings-sec:not([hidden])').length") === 1, "Settings is in sections, one shown at a time", await b.text("#settings-nav"));
@@ -81,7 +84,22 @@ try {
   ok(waited === true && await b.evaluate("fetch('/api/settings').then((r) => r.json()).then((v) => !v.restart)") && /workroom\.restart/.test(await b.evaluate("fetch('/api/record?limit=50').then((r) => r.text())")),
     "Restart Workroom starts it again with the saved settings, writes it to the record, and \"Before you start\" asks again");
   await b.click("#consent-accept"); await b.until("document.querySelector('#consent').hidden", "the acceptance");
+  // The look and notifications are this browser's own, in Settings too: light, dark, or as the system is.
+  await b.click("#settings-open"); await b.click('#settings-nav [data-section="general"]');
+  await b.click('[data-key="browser.theme"] button[data-value="light"]');
+  const lightBg = await b.evaluate("getComputedStyle(document.body).backgroundColor");
+  await b.click('[data-key="browser.theme"] button[data-value="dark"]');
+  const darkBg = await b.evaluate("getComputedStyle(document.body).backgroundColor");
+  ok(lightBg === "rgb(246, 246, 246)" && darkBg === "rgb(18, 18, 18)" && await b.evaluate("localStorage.getItem('workroom.theme')") === "dark", "Settings offers a light and a dark look, kept in this browser", `${lightBg} ${darkBg}`);
+  await b.click('[data-key="browser.theme"] button[data-value="system"]');
+  ok(await b.evaluate("!document.documentElement.dataset.theme && !localStorage.getItem('workroom.theme')"), "and goes back to following the system");
+  ok(await b.evaluate("!!document.querySelector('[data-key=\"browser.notify\"]') && !document.querySelector('#notify-toggle')"), "notifications are turned on in Settings, not from a pill in the top bar");
   await b.click("#settings-close");
+  // The top bar says where agents run in words, the detail in a popover.
+  ok(/^Sandboxed, no network$/.test(await b.text("#agent-line")) && /Record verified/.test(await b.text("#record-pill")), "the top bar says \"Sandboxed, no network\" and \"Record verified\", not the program's own terms", `${await b.text("#agent-line")} | ${await b.text("#record-pill")}`);
+  await b.click("#agent-line"); await b.until("document.querySelector('#wall-pop').matches(':popover-open')", "the sandbox popover");
+  ok(/process fence/.test(await b.text("#wall-pop")) && /Your rules/.test(await b.text("#wall-pop")), "its popover has the detail", await b.text("#wall-pop"));
+  await b.evaluate("document.querySelector('#wall-pop').hidePopover()");
 
   // A project is checked before it is added: what a task's copy holds, and what would go wrong in it.
   await b.type("#project-path", repo); await b.click("#project-add");
@@ -91,12 +109,20 @@ try {
   await b.evaluate("document.querySelector('#toast').hidden = true"); await shot("first-project.png");
   await b.click("#pc-add"); await b.until("document.querySelector('#project-check').hidden && document.querySelectorAll('#projects .project').length === 1", "the project to be added");
   // The project's check: the person writes the command beside the project, in the Tasks view.
+  await b.evaluate("location.hash = 'cockpit'"); await b.wait("#no-tasks:not([hidden])", 5000);
+  ok(/No tasks yet/.test(await b.text("#no-tasks")) && /Nothing here/.test(await b.text("#board")), "with a project and no task, the Cockpit says so with a New task button, and the board's columns say they are empty", await b.text("#view-cockpit"));
   await b.evaluate("location.hash = 'tasks'"); await b.wait("#project-table .check-command", 5000);
+  ok(/No tasks yet/.test(await b.text("#task-table")) && await b.text("#task-table .empty-state button") === "New task", "the Tasks view with no task says so, with one button", await b.text("#task-table"));
   await b.evaluate("(() => { const i = document.querySelector('#project-table .check-command'); i.value = 'test -f a.txt'; i.dispatchEvent(new Event('input')); document.querySelector('#project-table .check-save').click(); })()");
   await b.until("/runs it after each turn/.test(document.querySelector('#toast').textContent)", "the check command to be saved");
   ok(await b.evaluate("document.querySelector('#project-table .check-command').value") === "test -f a.txt", "a check command is set beside the project");
-  await b.evaluate("document.querySelector('#record-pill').click()"); await b.wait("#verify-all-banner", 10000);
-  ok(/checks out/.test(await b.text("#verify-all-banner")) && /project\.add/.test(await b.text("#record-all-body")), "the record button opens the whole record and says whether it checks out", await b.text("#view-record"));
+  await b.click("#record-pill"); await b.until("document.querySelector('#record-pop').matches(':popover-open') && /entries, each chained/.test(document.querySelector('#record-pop').textContent)", "the record popover");
+  ok(/It checks out/.test(await b.text("#record-pop")), "the record button's popover says how many entries there are and that they check out", await b.text("#record-pop"));
+  await b.click("#record-pop .rec-open"); await b.wait("#verify-all-banner", 10000);
+  ok(/checks out/.test(await b.text("#verify-all-banner")) && /Added a project/.test(await b.text("#record-all-body")) && /Set commands to Deny/.test(await b.text("#record-all-body")) && /^You$/m.test(await b.text("#record-all-body .r-who")),
+    "the record is read as sentences: who, and what they did", await b.text("#record-all-body"));
+  await b.evaluate("document.querySelector('#record-all-body tr[data-action=\"project.add\"] summary').click()");
+  ok(/project\.add/.test(await b.text("#record-all-body tr[data-action=\"project.add\"] .r-raw")), "each entry folds out to show what was written, as written", await b.text("#record-all-body tr[data-action=\"project.add\"]"));
 
   // A project's own settings: beside the project, saved under it in the same file, used from the next start.
   await b.evaluate("location.hash = 'tasks'"); await b.wait("#project-table .project-settings-open", 5000);
@@ -130,7 +156,9 @@ try {
   ok(/asks before edits and commands/.test(await b.text("#t-meta")), "a task's header says that it asks", await b.text("#t-meta"));
   // What waits on the person: counted in the tab's title, and a notification when the page is not in view.
   await b.evaluate(`(() => { window.__notes = []; window.Notification = class { static permission = "default"; static requestPermission() { Notification.permission = "granted"; return Promise.resolve("granted"); } constructor(t, o) { window.__notes.push([t, o?.body ?? ""]); } }; })()`);
-  await b.click("#notify-toggle"); await b.until("document.querySelector('#notify-toggle').textContent === 'notifications on'", "notifications to be on");
+  await b.click("#settings-open"); await b.click('#settings-nav [data-section="general"]');
+  await b.click('[data-key="browser.notify"] button[data-value="on"]'); await b.until(`document.querySelector('[data-key="browser.notify"] button[data-value="on"]').getAttribute('aria-pressed') === 'true'`, "notifications to be on");
+  await b.click("#settings-close");
   await b.evaluate("Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })");
   await b.click("#act-start");
   // The Cockpit shows what the agent asks, and answers it without opening the task.
@@ -149,13 +177,44 @@ try {
   await b.wait("#needs-list .need[data-task='2'] .need-allow", 10000);
   ok(await b.evaluate("getComputedStyle(document.querySelector('#tabbar')).display === 'grid'") && !(await b.visible("#side")) && /1/.test(await b.text("#tab-needs-n")), "on a phone, a tab bar replaces the left column and counts what needs you");
   await shot("phone.png");
+  // Tables are a card a row on a phone: no column squeezed to a few letters a line.
+  await b.evaluate("location.hash = 'record'"); await b.wait("#record-all-body table.record tr td.detail", 10000);
+  ok(await b.evaluate("(() => { const d = [...document.querySelectorAll('#record-all-body td.detail')].filter((e) => e.textContent.trim()); return d.length > 0 && d.every((e) => e.getBoundingClientRect().width > 300) && document.scrollingElement.scrollWidth <= innerWidth; })()"),
+    "on a phone the record is one card an entry, its detail the width of the screen");
+  await b.evaluate("location.hash = 'tasks'"); await b.wait("#task-table table.tasks .t-title", 10000);
+  ok(await b.evaluate("[...document.querySelectorAll('#task-table .t-title')].every((e) => e.getBoundingClientRect().width > 250)"), "on a phone a task's title has the width of the screen");
+  // Starting a task and answering one: New task is in the tab bar, a task's next steps sit under its title, and the
+  // reply box stays in view above the tab bar.
+  ok(await b.visible("#tab-new"), "on a phone the tab bar offers New task");
+  await b.click("#tab-new"); await b.wait("#task-dialog:not([hidden]) #task-prompt", 5000);
+  ok(true, "New task in the tab bar opens the new-task dialog");
+  await b.click("#task-cancel");
+  await b.evaluate("location.hash = 'task-2'"); await b.until("!document.querySelector('#task').hidden", "the task on a phone");
+  await b.until("document.querySelectorAll('#t-actions button').length > 0 || document.querySelector('#act-stop').hidden === false", "the task's buttons");
+  ok(await b.evaluate("(() => { const shown = ['act-start', 'act-retry', 'act-stop', 'act-merge', 'act-anyway', 'act-review'].filter((id) => !document.getElementById(id).hidden); const here = [...document.querySelectorAll('#t-actions button')].map((x) => x.dataset.for); return here.length === shown.length && shown.every((id) => here.includes(id)) && document.querySelector('#t-actions').getBoundingClientRect().bottom < innerHeight; })()"),
+    "on a phone a task's next steps are under its title, in view", await b.text("#t-actions"));
+  ok(await b.evaluate("(() => { const r = document.querySelector('#followup').getBoundingClientRect(), t = document.querySelector('#tabbar').getBoundingClientRect(); return r.top > 0 && r.bottom <= t.top; })()"), "on a phone the reply box is in view above the tab bar");
+  // The task's details: a sheet behind Info, not a long scroll below the conversation.
+  ok(await b.evaluate("document.querySelector('#details').offsetParent === null") && await b.visible("#t-info"), "on a phone a task's details are behind an Info button");
+  await b.click("#t-info");
+  ok(await b.evaluate("(() => { const d = document.querySelector('#details').getBoundingClientRect(); return d.height > 100 && d.bottom > innerHeight - 120 && /Branch/.test(document.querySelector('#details').innerText); })()"), "Info opens the details as a sheet from the bottom");
+  await shot("phone-info.png");
+  await b.click("#details-close");
+  // More: finding a task, the record, the sandbox and settings, which the tab bar has no room for.
+  await b.click("#tab-more"); await b.wait("#more:not([hidden]) #more-find", 5000);
+  await b.type("#more-find", "two");
+  ok(await b.evaluate("document.querySelectorAll('#more-found [data-task]').length") === 1 && /Settings/.test(await b.text("#more .more-list")) && /Sandbox/.test(await b.text("#more .more-list")), "on a phone More finds a task by its words and offers the record, the sandbox and settings", await b.text("#more"));
+  await shot("phone-more.png");
+  await b.click("#more-found [data-task='2']"); await b.until("document.querySelector('#more').hidden && document.querySelector('#t-key').textContent === 'T2'", "the task found under More");
+  await b.click("#tab-more"); await b.click("#more-settings"); await b.wait("#settings:not([hidden])", 5000);
+  ok(true, "Settings opens from More on a phone"); await b.click("#settings-close");
   await b.viewport(); await b.evaluate("location.hash = 'cockpit'"); await b.wait(".need[data-task='2'] .need-always", 10000);
   await b.click(".need[data-task='2'] .need-always");
   await b.evaluate("location.hash = 'task-2'"); await b.until("!document.querySelector('#task').hidden", "the task to open from the address");
   await b.wait(".q-own", 20000); await b.type(".q-own", "gamma"); await shot("question.png"); await b.click(".q-send"); await ready();
   await b.until("/the answer was: gamma/.test(document.querySelector('#stream').textContent)", "the answer to reach the agent");
   ok(true, "a question can be answered in the person's own words");
-  await b.until("document.title === 'Agent Workroom'", "the title to have nothing waiting");
+  await b.until("document.title === 'Workroom'", "the title to have nothing waiting");
   ok(true, "with nothing waiting the title is plain again");
   await b.until("/allowed without asking: Write/.test(document.querySelector('#t-meta').textContent)", "the header to follow");
   await b.until("/check passed/.test(document.querySelector('#t-check').textContent)", "the check after the turn", 30000);
@@ -196,6 +255,26 @@ try {
   await b.evaluate("location.reload()"); await sleep(500); await b.until("document.readyState === 'complete' && document.querySelector('#t-key').textContent === 'T2' && !document.querySelector('#task').hidden", "the task to open again");
   ok(true, "a reload opens the same task again");
 
+  // Jump: a command menu under the box. Typing narrows tasks and commands; arrows move; Enter takes the marked one.
+  const key = (k) => b.evaluate(`document.querySelector('#jump').dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true }))`);
+  await b.evaluate("location.hash = 'cockpit'"); await b.type("#jump", "");
+  await b.wait("#jump-menu:not([hidden]) .jump-item", 5000);
+  ok(await b.evaluate("document.querySelectorAll('#jump-menu [data-command]').length") >= 8 && /Settings/.test(await b.text("#jump-menu")), "the jump box opens a menu of tasks and commands", await b.text("#jump-menu"));
+  await b.type("#jump", "one");
+  ok(await b.evaluate("document.querySelector('#jump-menu .jump-item.on')?.dataset.task") === "1" && await b.evaluate("document.querySelector('#jump').getAttribute('aria-activedescendant')") === "jump-0",
+    "typing narrows it to the tasks that match, the first one marked", await b.text("#jump-menu"));
+  await b.type("#jump", "zzzz");
+  ok(/No task or command matches "zzzz"/.test(await b.text("#jump-menu")), "with nothing matching it says so", await b.text("#jump-menu"));
+  await b.type("#jump", "sett"); await key("ArrowDown"); await key("ArrowUp");
+  ok(await b.evaluate("document.querySelector('#jump-menu .jump-item.on')?.dataset.command") === "Settings", "the arrow keys move the mark", await b.text("#jump-menu"));
+  await shot("jump.png");
+  await key("Enter"); await b.wait("#settings:not([hidden])", 5000);
+  ok(await b.evaluate("document.querySelector('#jump-menu').hidden && document.querySelector('#jump').value === ''"), "Enter runs the marked command and closes the menu");
+  await b.click("#settings-close");
+  await b.type("#jump", "t2"); await key("Enter");
+  await b.until("document.querySelector('#t-key').textContent === 'T2' && !document.querySelector('#task').hidden", "the task taken from the menu");
+  ok(true, "a task's number and Enter open that task");
+
   // The setup steps again, from Settings, on a machine that is set up: each step says what is true now.
   await b.click("#settings-open"); await b.click("#setup-open"); await b.wait("#setup:not([hidden])", 5000);
   await b.click("#su-next"); await b.wait(".su-check[data-check=bubblewrap]", 30000);
@@ -231,6 +310,27 @@ try {
   await b.click(`.need[data-task='${failing}'] .need-retry`);
   await b.until(`fetch("/api/tasks/${failing}").then((r) => r.json()).then((v) => v.turns.length === 2 && v.turns[1].prompt === "fail" && v.turns[1].state !== "running")`, "the retried turn", 40000);
   ok(true, "Retry sends the failed turn's prompt again");
+  await b.evaluate("location.hash = 'cockpit'"); await b.wait(`#board .bcard[data-task="${failing}"][data-stage]`, 10000);
+  ok(await b.evaluate(`document.querySelector('#board .bcard[data-task="${failing}"]')?.dataset.stage`) === "failed" && /turn failed/.test(await b.text(`#board .bcard[data-task="${failing}"]`)), "on the board a failed turn is marked as failed, not as your turn", await b.text("#board"));
+
+  // A running agent looks alive: a last row in the conversation with what it does, for how long, and Stop; the tab's
+  // title counts what runs.
+  const slow = await b.evaluate(`fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: 1, title: "Slow", prompt: "say thinking it over\\nsleep 8" }) }).then((r) => r.json()).then((t) => t.id)`);
+  await b.evaluate(`location.hash = 'task-${slow}'`); await b.click("#act-start");
+  await b.until("!document.querySelector('#working').hidden && /is working/.test(document.querySelector('#working .w-what').textContent) && /\\ds$/.test(document.querySelector('#working .w-time').textContent)", "the working row", 30000);
+  await b.until("/1 running · Workroom/.test(document.title)", "the title to count what runs");
+  ok(true, "while the agent works, the conversation ends with a row that says so and how long, and the title counts it");
+  await shot("task-running.png");
+  await b.click("#working-stop"); await b.until("document.querySelector('#working').hidden", "the stop", 20000);
+  ok(true, "the working row's Stop stops the agent");
+
+  // A question with one answer to pick is answered with one click.
+  const asking = await b.evaluate(`fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: 1, title: "Asks", prompt: "ask Round how?|half up|half even" }) }).then((r) => r.json()).then((t) => t.id)`);
+  await b.evaluate(`location.hash = 'task-${asking}'`); await b.click("#act-start");
+  await b.wait(".question .q-option[data-label='half up']", 30000);
+  await b.click(".question .q-option[data-label='half up']");
+  await b.until("/the answer was: half up/.test(document.querySelector('#stream').textContent)", "the one-click answer", 30000);
+  ok(true, "clicking an option of a question sends it, with no Send to press");
 
   // Finding a project's folder without typing it: the repositories found on this machine, clicking through folders,
   // a clone, a new folder. A folder git does not track becomes a project by starting to track it, after the check

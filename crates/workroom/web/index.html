@@ -3,20 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
-<title>Agent Workroom</title>
+<meta name="color-scheme" content="light dark">
+<title>Workroom</title>
+<link id="favicon" rel="icon" href='data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%233b7be8" stroke-width="2.2" stroke-linecap="round"%3E%3Cpath d="M12 3v4M12 17v4M3 12h4M17 12h4"/%3E%3Ccircle cx="12" cy="12" r="4"/%3E%3C/svg%3E'>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <header id="top">
   <div class="brand"><span class="logo" data-icon="logo"></span>Workroom</div>
-  <label class="jump"><span data-icon="search"></span><input id="jump" type="search" list="jump-list" placeholder="Jump to a task" autocomplete="off" spellcheck="false" aria-label="Jump to a task"><kbd>Ctrl K</kbd></label>
-  <datalist id="jump-list"></datalist>
+  <div class="jump-wrap">
+    <label class="jump"><span data-icon="search"></span><input id="jump" type="search" placeholder="Jump to a task or a command" autocomplete="off" spellcheck="false" aria-label="Jump to a task or a command" role="combobox" aria-expanded="false" aria-controls="jump-menu" aria-autocomplete="list"><kbd>Ctrl K</kbd></label>
+    <div id="jump-menu" class="jump-menu" role="listbox" aria-label="Tasks and commands" hidden></div>
+  </div>
   <span class="grow"></span>
-  <span id="agent-line" class="chip mono" title="Where agents run, and where they may reach"></span>
-  <button id="notify-toggle" class="chip" type="button" title="A browser notification when an agent waits on you and this page is not in view">notify me</button>
-  <button id="record-pill" class="chip mono" type="button" title="The record of every step, and whether it checks out">record</button>
-  <span id="live" class="chip off" title="live connection to the program">offline</span>
+  <button id="agent-line" class="chip" type="button" popovertarget="wall-pop" aria-haspopup="dialog">Sandbox</button>
+  <div id="wall-pop" class="pop" popover aria-label="Where agents run"></div>
+  <button id="record-pill" class="chip" type="button" popovertarget="record-pop" aria-haspopup="dialog">Record</button>
+  <div id="record-pop" class="pop" popover aria-label="The record"></div>
+  <span id="live" class="chip off" title="The live connection to Workroom">offline</span>
 </header>
 <div id="layout">
   <nav id="side" aria-label="Workroom">
@@ -54,6 +58,7 @@
         </div>
         <div class="row"><button id="empty-add" class="primary" type="button">Add your first project</button><button id="empty-setup" type="button">Go through setup</button></div>
       </div>
+      <div id="no-tasks" class="empty-state" hidden><span>No tasks yet. A task is a prompt plus a project: the agent works on a copy, you decide.</span><button id="no-tasks-new" class="primary" type="button">New task</button></div>
       <div id="cockpit-overview">
         <div id="needs-section">
           <h4 class="sec warn">Needs you · <span id="needs-n">0</span></h4>
@@ -108,10 +113,12 @@
           <div class="crumbs"><button class="link" data-view="cockpit" type="button">Cockpit</button> / <span id="t-key"></span></div>
           <h2 id="t-title"></h2>
           <span id="t-state" class="pill"></span>
+          <button id="t-info" class="phone-only" type="button" aria-controls="details" aria-expanded="false"><span data-icon="info"></span>Info</button>
         </div>
         <div id="t-meta" class="dim small"></div>
         <div id="t-note" class="dim small"></div>
         <div id="t-check" class="dim small"></div>
+        <div id="t-actions" class="phone-actions" aria-label="What you can do with this task"></div>
         <div class="tabs" id="tabs">
           <button data-tab="session" class="on" type="button">Conversation</button>
           <button data-tab="changes" type="button">Review &amp; finish <span id="tab-changes-n" class="dim"></span></button>
@@ -119,6 +126,7 @@
         </div>
         <section id="pane-session" class="pane-chat">
           <div id="stream" class="chat normal" aria-live="polite"></div>
+          <div id="working" class="working" role="status" hidden><span class="spin" aria-hidden="true"></span><span class="w-what"></span><span class="w-time mono"></span><button id="working-stop" type="button">Stop</button></div>
           <div id="asks"></div>
           <div class="composer">
             <textarea id="followup" placeholder="Follow up, or type / for commands (stop, review, finish, update)"></textarea>
@@ -187,6 +195,7 @@
         </section>
       </div>
       <aside id="details" class="details" aria-label="Details of this task">
+        <div class="phone-only details-head"><b>Details</b><span class="grow"></span><button id="details-close" class="link" type="button">Close</button></div>
         <dl id="d-facts" class="kv"></dl>
         <h4 class="sec">Status</h4>
         <dl id="d-status" class="kv mono small"></dl>
@@ -213,9 +222,23 @@
 <nav id="tabbar" aria-label="Workroom on a phone">
   <button data-view="needs" type="button"><span data-icon="inbox"></span>Needs you<span id="tab-needs-n" class="count warn" hidden></span></button>
   <button data-view="cockpit" type="button"><span data-icon="grid"></span>Cockpit</button>
+  <button id="tab-new" class="tab-new" type="button"><span data-icon="plus"></span>New task</button>
   <button data-view="tasks" type="button"><span data-icon="check"></span>Tasks</button>
-  <button data-view="record" type="button"><span data-icon="link"></span>Record</button>
+  <button id="tab-more" type="button" aria-haspopup="dialog"><span data-icon="more"></span>More</button>
 </nav>
+<div id="more" class="overlay sheet" hidden>
+  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="more-title">
+    <div class="row"><h2 id="more-title">More</h2><span class="grow"></span><button id="more-close" class="link" type="button">Close</button></div>
+    <input id="more-find" type="search" placeholder="Find a task by number or words" autocomplete="off" spellcheck="false" aria-label="Find a task">
+    <div id="more-found" class="more-found"></div>
+    <div class="more-list">
+      <button data-view="record" type="button"><span data-icon="link"></span><span class="grow">Record</span><span id="more-record" class="dim small"></span></button>
+      <button data-view="sandbox" type="button"><span data-icon="shield"></span><span class="grow">Sandbox</span><span id="more-wall" class="dim small"></span></button>
+      <button id="more-settings" type="button"><span data-icon="gear"></span><span class="grow">Settings</span></button>
+      <button id="more-project" type="button"><span data-icon="plus"></span><span class="grow">Add project</span></button>
+    </div>
+  </div>
+</div>
 <div id="task-dialog" class="overlay" hidden>
   <div class="panel narrow" role="dialog" aria-modal="true" aria-labelledby="task-dialog-title">
     <div class="row"><h2 id="task-dialog-title">New task</h2></div>

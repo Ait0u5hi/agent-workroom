@@ -134,11 +134,16 @@ pub fn lines(replaced: bool) -> Vec<String> {
 
 /// Does an extra bind of the operator's sit at, under or over the wall's settings or its check?
 pub fn replaced_by(extra: &[(String, String)]) -> bool {
+    [FENCED_SETTINGS_DIR, FENCED_WORKROOM]
+        .iter()
+        .any(|at| replaced_by_at(extra, at))
+}
+
+/// Does an extra bind of the operator's sit at, under or over the place `at`?
+pub fn replaced_by_at(extra: &[(String, String)], at: &str) -> bool {
     extra.iter().any(|(_, dst)| {
         let dst = Path::new(dst);
-        [FENCED_SETTINGS_DIR, FENCED_WORKROOM]
-            .iter()
-            .any(|at| dst.starts_with(at) || Path::new(at).starts_with(dst))
+        dst.starts_with(at) || Path::new(at).starts_with(dst)
     })
 }
 

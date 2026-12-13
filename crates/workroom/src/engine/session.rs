@@ -168,11 +168,31 @@ impl Engine {
             agent.program.to_string_lossy().into_owned(),
             agent.fenced_program(),
         ));
+        // An agent other than Claude Code has no wall of its own: its sign-in is shown through a folder of Workroom's,
+        // only until its conversation is open (`entry::SignInShown`). Where that cannot be, the file is shown for the
+        // whole turn, and the sandbox's description says so.
+        let mut sign_in = None;
+        let mut not_taken_out = None;
         if let Some(file) = agent.login_file.as_ref().filter(|f| f.exists()) {
-            start.ro_binds.push((
-                file.to_string_lossy().into_owned(),
-                entry::FENCED_LOGIN_FILE.to_string(),
-            ));
+            if !claude {
+                let shown_dir = self.home.join("sign-in").join(format!("s{sid}"));
+                match make_private_dir(&shown_dir)
+                    .and_then(|()| entry::SignInShown::try_new(file, &shown_dir))
+                {
+                    Ok(shown) => sign_in = Some(shown),
+                    Err(why) => not_taken_out = Some(why),
+                }
+            }
+            match &sign_in {
+                Some(shown) => start.ro_binds.push((
+                    shown.dir().to_string_lossy().into_owned(),
+                    entry::FENCED_LOGIN_DIR.to_string(),
+                )),
+                None => start.ro_binds.push((
+                    file.to_string_lossy().into_owned(),
+                    entry::FENCED_LOGIN_FILE.to_string(),
+                )),
+            }
         }
         // The wall, for Claude Code. Its settings go in before the operator's extra binds: of two binds at one place
         // the later wins, and the record says when that happened.
@@ -203,10 +223,14 @@ impl Engine {
         let wall_lines = if claude {
             wall::lines(wall::replaced_by(&agent.extra_ro))
         } else {
-            vec![format!(
-                "wall: none for {}; its own tools can read its sign-in file, which is inside the sandbox read-only",
-                agent.kind.name()
-            )]
+            acp_wall_lines(
+                agent.kind.name(),
+                agent.login_file.is_some(),
+                sign_in.is_some(),
+                not_taken_out.as_deref(),
+                wall::replaced_by_at(&agent.extra_ro, entry::FENCED_LOGIN_DIR),
+                ptrace_scope().as_deref(),
+            )
         };
         let mut env = BTreeMap::new();
         // The agent's own folder: Claude Code's settings folder, or another program's home folder. It is kept with
@@ -298,7 +322,11 @@ impl Engine {
             "session.sandbox",
             json!({
                 "session": sid, "backend": Backend::Bwrap.label(), "scope": scoped, "network": network,
-                "sign_in": if agent.login_file.is_some() { "the agent program's own sign-in file, bound read-only" } else { "none" },
+                "sign_in": match (&agent.login_file, &sign_in) {
+                    (None, _) => "none",
+                    (Some(_), Some(_)) => "the agent program's own sign-in file, shown read-only until its conversation is open",
+                    (Some(_), None) => "the agent program's own sign-in file, bound read-only",
+                },
                 "handed_in": {"files": handed.files, "dirs": handed.dirs, "bytes": handed.bytes, "left_out": left_out},
                 "fence": lines, "wall": wall_lines, "tools": tools,
             }),
@@ -309,6 +337,7 @@ impl Engine {
             turn: Mutex::new(None),
             stop_asked: AtomicBool::new(false),
             lingered: AtomicBool::new(false),
+            sign_in,
         });
         lock(&self.live).insert(sid, live.clone());
         Ok(live)
@@ -331,6 +360,28 @@ impl Engine {
         if std::fs::symlink_metadata(&file).is_ok() {
             self.emit(task_id, sid, "note", json!({"text": "This Claude account gets settings from its organisation. They can switch the wall off, so do not count on it here: the agent's tools may be able to read the sign-in.", "error": true}));
             self.note(task_id, "workroom", "wall.unsure", json!({"session": sid, "why": "the account's organisation sends settings, which outrank Workroom's"}));
+        }
+    }
+
+    /// The sign-in of an agent other than Claude Code is taken out of the sandbox (`entry::SignInShown`). Nothing to
+    /// take out is fine.
+    pub(super) fn sign_in_out(&self, live: &Live) -> Result<(), String> {
+        match &live.sign_in {
+            Some(shown) => shown.take_out(),
+            None => Ok(()),
+        }
+    }
+
+    /// At the end of a turn, however it ended: the sign-in is taken out, and a failure to is told.
+    pub(super) fn take_sign_in_out(&self, live: &Live, ctx: &TurnCtx) {
+        if let Err(why) = self.sign_in_out(live) {
+            self.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("{why}. Remove it by hand from Workroom's data folder (sign-in/s{}).", ctx.sid), "error": true}));
+            self.note(
+                ctx.task_id,
+                "workroom",
+                "agent.sign_in_left",
+                json!({"session": ctx.sid, "why": clip(&why, 600)}),
+            );
         }
     }
 
@@ -378,5 +429,96 @@ impl Engine {
                 );
             }
         }
+    }
+}
+
+/// What the Sandbox tab and the record say about the wall of an agent other than Claude Code.
+fn acp_wall_lines(
+    name: &str,
+    has_sign_in: bool,
+    taken_out: bool,
+    not_taken_out: Option<&str>,
+    replaced: bool,
+    ptrace_scope: Option<&str>,
+) -> Vec<String> {
+    if !has_sign_in {
+        return vec![format!("wall: {name} is shown no sign-in file")];
+    }
+    if !taken_out {
+        let why = not_taken_out.unwrap_or("Workroom's data folder cannot hold a second name of it");
+        return vec![format!(
+            "wall: none for {name}; its sign-in file is inside the sandbox read-only for the whole turn, and its own tools can read it ({why}; a sign-in file on the same file system as Workroom's data folder can be taken out before the prompt)"
+        )];
+    }
+    let mut lines = vec![
+        format!("wall: {name} is shown its sign-in file only until its conversation is open; the file is taken out of the sandbox before the prompt is sent, so the agent's tools and commands do not find it"),
+        "wall: not yet proven with the real program; a program that reads its sign-in again later in the turn says that it is not signed in".to_string(),
+    ];
+    if replaced {
+        lines.push(format!(
+            "wall: changed by whoever started this program (an extra bind at {})",
+            entry::FENCED_LOGIN_DIR
+        ));
+    }
+    match ptrace_scope.map(str::trim) {
+        Some(scope) if scope != "0" => {}
+        found => lines.push(format!(
+            "wall: this machine may let a program read the memory of another of the same user (kernel.yama.ptrace_scope is {}), so a command could look for the sign-in in the agent program's memory",
+            found.unwrap_or("not known")
+        )),
+    }
+    lines
+}
+
+/// The kernel's rule on one program reading another's memory: `0` lets any program of the same user do it, `1` only
+/// a program's own parents and their parents. Commands an agent runs are below the agent program, not above it.
+fn ptrace_scope() -> Option<String> {
+    std::fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope").ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::acp_wall_lines;
+
+    #[test]
+    fn the_wall_of_another_agent_says_what_holds_and_what_does_not() {
+        let taken = acp_wall_lines("Copilot", true, true, None, false, Some("1\n"));
+        assert!(
+            taken[0].contains("only until its conversation is open"),
+            "{taken:?}"
+        );
+        assert!(taken.iter().any(|l| l.contains("not yet proven")));
+        assert!(!taken.iter().any(|l| l.contains("ptrace_scope")));
+        let open = acp_wall_lines("Copilot", true, true, None, false, Some("0\n"));
+        assert!(
+            open.iter().any(|l| l.contains("ptrace_scope is 0")),
+            "{open:?}"
+        );
+        let unknown = acp_wall_lines("Copilot", true, true, None, false, None);
+        assert!(unknown
+            .iter()
+            .any(|l| l.contains("ptrace_scope is not known")));
+        let replaced = acp_wall_lines("Copilot", true, true, None, true, Some("1"));
+        assert!(replaced
+            .iter()
+            .any(|l| l.contains("changed by whoever started")));
+        let whole = acp_wall_lines(
+            "Copilot",
+            true,
+            false,
+            Some("Invalid cross-device link"),
+            false,
+            Some("1"),
+        );
+        assert!(
+            whole.len() == 1
+                && whole[0].starts_with("wall: none for Copilot")
+                && whole[0].contains("cross-device"),
+            "{whole:?}"
+        );
+        assert_eq!(
+            acp_wall_lines("Copilot", false, false, None, false, Some("1")),
+            vec!["wall: Copilot is shown no sign-in file".to_string()]
+        );
     }
 }

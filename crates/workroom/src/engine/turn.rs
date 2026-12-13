@@ -113,6 +113,7 @@ impl Engine {
     /// A turn that cannot go on for a reason of Workroom's own: its program is ended and the session is left in a
     /// state the person can go on from.
     pub(super) fn abandon_turn(&self, live: &Arc<Live>, ctx: &TurnCtx, why: &str) {
+        self.take_sign_in_out(live, ctx);
         if let Some(h) = lock(&live.turn).take() {
             end_program(&h.child);
             if let Some(unit) = &h.unit {
@@ -271,10 +272,22 @@ impl Engine {
             end.error = Some("stopped before the agent's program was started".into());
             return end;
         }
+        // The sign-in of an agent other than Claude Code is shown from here until its conversation is open.
+        if let Some(shown) = live.sign_in.as_ref().filter(|_| acp) {
+            if let Err(why) = shown.show() {
+                self.emit(
+                    ctx.task_id,
+                    ctx.sid,
+                    "note",
+                    json!({"text": format!("{why}. The agent starts without it."), "error": true}),
+                );
+            }
+        }
         let mut run = match lock(&live.fence).command(&argv, now()) {
             Ok(run) => run,
             Err(e) => {
                 end.error = Some(format!("the sandbox refused to start the agent: {e}"));
+                self.take_sign_in_out(live, ctx);
                 return end;
             }
         };
@@ -299,6 +312,7 @@ impl Engine {
             Ok(child) => child,
             Err(e) => {
                 end.error = Some(format!("the sandbox program could not be started: {e}"));
+                self.take_sign_in_out(live, ctx);
                 return end;
             }
         };
@@ -390,6 +404,7 @@ impl Engine {
             }
         };
         let _ = errors.join();
+        self.take_sign_in_out(live, ctx);
         end.stderr = redact(&lock(&tail)).into_owned();
         if let Some(status) = status {
             end.outcome = Some(lock(&live.fence).outcome(&run, status));
