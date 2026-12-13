@@ -156,6 +156,17 @@ try {
     "on a phone the record is one card an entry, its detail the width of the screen");
   await b.evaluate("location.hash = 'tasks'"); await b.wait("#task-table table.tasks .t-title", 10000);
   ok(await b.evaluate("[...document.querySelectorAll('#task-table .t-title')].every((e) => e.getBoundingClientRect().width > 250)"), "on a phone a task's title has the width of the screen");
+  // Starting a task and answering one: New task is in the tab bar, a task's next steps sit under its title, and the
+  // reply box stays in view above the tab bar.
+  ok(await b.visible("#tab-new"), "on a phone the tab bar offers New task");
+  await b.click("#tab-new"); await b.wait("#task-dialog:not([hidden]) #task-prompt", 5000);
+  ok(true, "New task in the tab bar opens the new-task dialog");
+  await b.click("#task-cancel");
+  await b.evaluate("location.hash = 'task-2'"); await b.until("!document.querySelector('#task').hidden", "the task on a phone");
+  await b.until("document.querySelectorAll('#t-actions button').length > 0 || document.querySelector('#act-stop').hidden === false", "the task's buttons");
+  ok(await b.evaluate("(() => { const shown = ['act-start', 'act-retry', 'act-stop', 'act-merge', 'act-anyway', 'act-review'].filter((id) => !document.getElementById(id).hidden); const here = [...document.querySelectorAll('#t-actions button')].map((x) => x.dataset.for); return here.length === shown.length && shown.every((id) => here.includes(id)) && document.querySelector('#t-actions').getBoundingClientRect().bottom < innerHeight; })()"),
+    "on a phone a task's next steps are under its title, in view", await b.text("#t-actions"));
+  ok(await b.evaluate("(() => { const r = document.querySelector('#followup').getBoundingClientRect(), t = document.querySelector('#tabbar').getBoundingClientRect(); return r.top > 0 && r.bottom <= t.top; })()"), "on a phone the reply box is in view above the tab bar");
   await b.viewport(); await b.evaluate("location.hash = 'cockpit'"); await b.wait(".need[data-task='2'] .need-always", 10000);
   await b.click(".need[data-task='2'] .need-always");
   await b.evaluate("location.hash = 'task-2'"); await b.until("!document.querySelector('#task').hidden", "the task to open from the address");
