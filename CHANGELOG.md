@@ -8,8 +8,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   `antigravity` (Google's Antigravity CLI, `agy acp`), `copilot` (GitHub Copilot CLI, `copilot --acp --stdio`) or `acp`
   (any program that speaks the Agent Client Protocol itself, with `agent.program` and `agent.args`). Each kind brings its
   program, its sign-in file (bound read-only, never opened) and its network list. Turns run behind the same fence, their
-  events show as Claude Code's do, and their permission requests go to your rules by the kind of tool call. No turn of a
-  real model has run with them yet: see [docs/agents.md](docs/agents.md).
+  events show as Claude Code's do, and their permission requests go to your rules by the kind of tool call. These
+  agents see the system's certificate list; Copilot CLI installed with npm runs its native program, with no node; a
+  script whose interpreter the sandbox does not show is refused before the turn. No turn of a real model has run with
+  them yet: see [docs/agents.md](docs/agents.md).
 - Choose the page password in the browser: `workroom start --host ADDRESS` with no password set no longer refuses to
   start. It prints a one-time setup link (`http://ADDRESS:PORT/#setup=CODE`); the browser that opens it chooses the
   password and is signed in, and the link is used up. Until then a browser elsewhere gets only that page.

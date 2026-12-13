@@ -271,9 +271,14 @@ pub fn sections(f: &Facts) -> Vec<(&'static str, String)> {
             f.network.join(", ")
         )
     };
-    let mut shown = "A copy of the project you give it, the system's /usr, and nothing else of this machine: not your \
-                     home folder, your keys or your other projects."
-        .to_string();
+    let mut shown = if claude {
+        "A copy of the project you give it, the system's /usr, and nothing else of this machine: not your home folder, \
+         your keys or your other projects."
+    } else {
+        "A copy of the project you give it, the system's /usr and its list of trusted certificates, and nothing else \
+         of this machine: not your home folder, your keys or your other projects."
+    }
+    .to_string();
     if !f.tools.is_empty() {
         shown.push_str(&format!(
             " Also these tool folders, read-only: {}.",

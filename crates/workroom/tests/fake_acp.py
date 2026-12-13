@@ -153,6 +153,8 @@ def run_prompt(msg):
             except OSError as e:
                 last = f"no sign-in at {link}: {e.strerror}"
             say(sid, last)
+        elif verb == "exists":
+            last = f"exists: {rest} {'yes' if os.path.exists(rest) else 'no'}"; say(sid, last)
         elif verb == "verdict":
             last = f"Findings: none worth holding the change.\n\nVERDICT: {rest.strip()}"; say(sid, last)
     out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})

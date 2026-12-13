@@ -18,6 +18,16 @@ const FENCED_TOOLS_DIR: &str = "/opt/workroom/tools";
 /// Where Debian and its kin keep the links behind `awk`, `cc`, `which` and others: `/usr/bin/cc` leads here, and from
 /// here back into `/usr`. Without it those commands are not found in the fence. It holds links only.
 pub const SYSTEM_LINKS: &str = "/etc/alternatives";
+/// Where systems keep the certificate authorities that programs trust, and OpenSSL's settings file. Claude Code
+/// carries its own list; other agent programs (a Go program such as Antigravity CLI, a program built on the system's
+/// OpenSSL such as Copilot CLI) read the system's, and without it cannot check any server, even to renew their
+/// sign-in. Public data only: `/etc/ssl/private` is never among them.
+pub const SYSTEM_CERTS: [&str; 4] = [
+    "/etc/ssl/certs",
+    "/etc/ssl/openssl.cnf",
+    "/etc/pki/tls/certs",
+    "/etc/pki/ca-trust/extracted",
+];
 /// The programs' places inside the fence when there are no tool folders (the fence sets the same).
 const FENCED_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 /// Folders of a home folder that hold keys or sign-ins of well-known programs. None is shown to an agent as tools.
@@ -150,6 +160,45 @@ impl AgentEntry {
             .collect()
     }
 
+    /// Why the program cannot run in the fence, when it can be told: a script whose interpreter the fence does not
+    /// show (an npm install's `#!/usr/bin/env node` launcher, with node in a home folder). The fence shows the program
+    /// file alone, the system's /usr and the tool folders.
+    pub fn program_problem(&self) -> Option<String> {
+        let mut head = [0u8; 256];
+        let n = std::fs::File::open(&self.program)
+            .and_then(|mut f| std::io::Read::read(&mut f, &mut head))
+            .ok()?;
+        let line = std::str::from_utf8(&head[..n]).ok()?.strip_prefix("#!")?;
+        let line = line.lines().next().unwrap_or("");
+        let mut words = line.split_whitespace();
+        let first = words.next()?;
+        let runner = if first.ends_with("/env") {
+            words.find(|w| !w.starts_with('-'))?
+        } else {
+            first
+        };
+        let seen = if runner.starts_with('/') {
+            Path::new(runner).starts_with("/usr") || Path::new(runner).starts_with("/bin")
+        } else {
+            let mut places: Vec<PathBuf> = FENCED_PATH.split(':').map(PathBuf::from).collect();
+            places.extend(self.tools.iter().map(|t| programs_of(t)));
+            places.iter().any(|d| d.join(runner).is_file())
+        };
+        if seen {
+            return None;
+        }
+        let hint = if self.kind == AgentKind::Copilot {
+            " An npm install of Copilot CLI keeps it at node_modules/@github/copilot-linux-ARCH/copilot."
+        } else {
+            ""
+        };
+        Some(format!(
+            "the agent program {} is a script run by `{runner}`, which the sandbox does not show (it shows the \
+             system's /usr and your tool folders). Set agent.program to the program's own executable.{hint}",
+            self.program.display()
+        ))
+    }
+
     /// PATH inside the fence: each tool folder's `bin` (or the folder itself when it has none), then the system's.
     /// None when there are no tool folders.
     pub fn fenced_path(&self) -> Option<String> {
@@ -166,6 +215,44 @@ impl AgentEntry {
         }
         Some(path + FENCED_PATH)
     }
+}
+
+/// The read-only binds of the system's certificate places that are there (source, destination: the same).
+pub fn cert_binds() -> Vec<(String, String)> {
+    SYSTEM_CERTS
+        .iter()
+        .filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() || m.is_file()))
+        .map(|p| (p.to_string(), p.to_string()))
+        .collect()
+}
+
+/// Copilot CLI installed with npm: the program on PATH is `npm-loader.js`, a node script that starts the real,
+/// native program from the package for this machine. That program, unmodified, is run instead, so the sandbox needs
+/// no node. None when `program` is not that launcher or the native program is not there.
+pub fn copilot_native(program: &Path) -> Option<PathBuf> {
+    if program.file_name()? != "npm-loader.js" {
+        return None;
+    }
+    let package = program.parent()?;
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        other => other,
+    };
+    // Node looks in the package's own node_modules first, then beside the package.
+    let places = [
+        package.join("node_modules/@github"),
+        package.parent()?.to_path_buf(),
+    ];
+    ["linux", "linuxmusl"]
+        .iter()
+        .flat_map(|os| {
+            places
+                .iter()
+                .map(move |d| d.join(format!("copilot-{os}-{arch}")).join("copilot"))
+        })
+        .find(|p| p.is_file())
+        .and_then(|p| std::fs::canonicalize(p).ok())
 }
 
 /// Where a tool folder's programs are: its `bin`, or the folder itself when it has none.
@@ -308,6 +395,10 @@ pub fn agent_from_lookup(
                     .into(),
             )
         }
+    };
+    let program = match kind {
+        AgentKind::Copilot => copilot_native(&program).unwrap_or(program),
+        _ => program,
     };
     let program_named = program_as_named(named.as_deref().or(usual).unwrap_or_default())
         .unwrap_or_else(|| program.clone());
@@ -558,6 +649,61 @@ mod tests {
                 vec![("api.anthropic.com".to_string(), 443)]
             )
         );
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn copilots_npm_launcher_gives_way_to_its_native_program_and_a_script_without_its_runner_is_named(
+    ) {
+        let base = people_home();
+        let me = base.join("me");
+        let data = me.join(".local/share/workroom");
+        let modules = me.join("lib/node_modules/@github");
+        let loader = modules.join("copilot/npm-loader.js");
+        std::fs::create_dir_all(loader.parent().unwrap()).unwrap();
+        std::fs::write(&loader, "#!/usr/bin/env -S nodexyz-not-there --flag\n").unwrap();
+        let look = |kind: &str, program: &Path| {
+            let pairs = [
+                ("WORKROOM_AGENT_KIND".to_string(), kind.to_string()),
+                (
+                    "WORKROOM_AGENT_PROGRAM".to_string(),
+                    program.to_string_lossy().into_owned(),
+                ),
+            ];
+            agent_from_lookup(Some(&me), &data, &move |name| {
+                pairs
+                    .iter()
+                    .find(|(k, _)| k == name)
+                    .map(|(_, v)| v.clone())
+            })
+            .unwrap()
+        };
+        // Without the native program the launcher stays, and the reason it cannot run is told before a turn.
+        let alone = look("copilot", &loader);
+        assert_eq!(alone.program, std::fs::canonicalize(&loader).unwrap());
+        let why = alone.program_problem().expect("node is not in the fence");
+        assert!(
+            why.contains("`nodexyz-not-there`") && why.contains("copilot-linux-ARCH"),
+            "{why}"
+        );
+        // With it, beside the package as npm puts it, the native program is run.
+        let arch = match std::env::consts::ARCH {
+            "x86_64" => "x64",
+            "aarch64" => "arm64",
+            other => other,
+        };
+        let native = modules.join(format!("copilot-linux-{arch}/copilot"));
+        std::fs::create_dir_all(native.parent().unwrap()).unwrap();
+        std::fs::write(&native, "\x7fELF").unwrap();
+        let found = look("copilot", &loader);
+        assert_eq!(found.program, std::fs::canonicalize(&native).unwrap());
+        assert_eq!(found.program_problem(), None);
+        // Another kind keeps the program it is given.
+        assert_eq!(look("acp", &loader).program, alone.program);
+        // A script whose runner is in /usr, or a program that is not a script, has no problem to tell.
+        let script = me.join("agent.py");
+        std::fs::write(&script, "#!/bin/sh\n").unwrap();
+        assert_eq!(look("acp", &script).program_problem(), None);
         std::fs::remove_dir_all(base).unwrap();
     }
 

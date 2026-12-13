@@ -116,6 +116,9 @@ impl Engine {
         let agent = self.agent_of_project(task["project_id"].as_i64().unwrap_or(0))?;
         let task_id = task["id"].as_i64().unwrap_or(0);
         let fail = |what: &str, e: String| no(500, format!("{what}: {e}"));
+        if let Some(why) = agent.program_problem() {
+            return Err(no(409, why));
+        }
         let dir = self.home.join("sessions").join(format!("s{sid}"));
         let pending = self.row("sessions", sid)?["work_pending"]
             .as_str()
@@ -189,6 +192,10 @@ impl Engine {
                 entry::SYSTEM_LINKS.to_string(),
                 entry::SYSTEM_LINKS.to_string(),
             ));
+        }
+        // The system's certificate list, for an agent program that reads it (Claude Code carries its own).
+        if !claude {
+            start.ro_binds.extend(entry::cert_binds());
         }
         let tools = agent.tool_binds();
         start.ro_binds.extend(tools.iter().cloned());

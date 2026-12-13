@@ -1251,7 +1251,7 @@ def acp_flow(base, others):
 
     def one():
         """a task, a follow-up, a review"""
-        prompt = "plan look|write\nthink pondering\nwrite hello.txt hi\nbash echo ran\nsignin\nargv\nenv HOME\nreviewer: write sneaky.txt x\nreviewer: verdict APPROVE"
+        prompt = "plan look|write\nthink pondering\nwrite hello.txt hi\nbash echo ran\nsignin\nargv\nenv HOME\nexists /etc/ssl/certs\nexists /etc/ssl/private\nreviewer: write sneaky.txt x\nreviewer: verdict APPROVE"
         t = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "ACP", "prompt": prompt})["id"]
         h.ok("POST", f"/api/tasks/{t}/start")
         v = h.wait(t, lambda v: v["permissions"])
@@ -1277,6 +1277,8 @@ def acp_flow(base, others):
         check(any(x.startswith("sign-in readable at") and x.endswith("-> /run/workroom-login/credentials.json") for x in said),
               "its sign-in file is shown read-only through a link where the program looks for it", str(said))
         argv = next((x for x in said if x.startswith("args: ")), "")
+        check(("exists: /etc/ssl/certs yes" in said or not os.path.isdir("/etc/ssl/certs")) and "exists: /etc/ssl/private no" in said,
+              "the system's certificate list is shown to an ACP agent, and nothing else of /etc/ssl", str(said))
         check('"terminal": false' in argv and '"readTextFile": false' in argv and '"interactive": true' in argv and "acp --sign-in" in argv,
               "it is started in its ACP mode and offered no file system and no terminal", argv)
         check(any("wall: none for Antigravity CLI" in l for e in v["events"] if e["kind"] == "note" for l in e["data"].get("lines", [])),
@@ -1319,6 +1321,22 @@ def acp_flow(base, others):
               "an agent that is not signed in fails the turn with words to act on", str(turn))
         w.kill(signal.SIGTERM)
 
+    def script():
+        """a program that is a script whose runner the sandbox does not show"""
+        launcher = base / "acp-launcher.js"
+        launcher.write_text("#!/usr/bin/env nodexyz-not-there\n")
+        launcher.chmod(0o755)
+        home4, repo4 = base / "h-acp4", new_repo(base / "repo-acp4")
+        w = Workroom(home4, {**env, "WORKROOM_AGENT_PROGRAM": str(launcher)}).start(); others.append(w)
+        pid = w.ok("POST", "/api/projects", {"path": str(repo4)})["id"]
+        t = w.ok("POST", "/api/tasks", {"project_id": pid, "title": "Script", "prompt": "say hi"})["id"]
+        status, said = w.call("POST", f"/api/tasks/{t}/start")
+        v = w.wait(t, idle) if status == 200 else w.task(t)
+        told = json.dumps(said) + json.dumps(v["events"]) + json.dumps(record_of(w, t, "turn.end"))
+        check("`nodexyz-not-there`" in told and "own executable" in told,
+              "a program that is a script whose runner the sandbox does not show is refused with words to act on", told[-600:])
+        w.kill(signal.SIGTERM)
+
     def three():
         """a project runs another kind of agent than the rest"""
         bin_dir = base / "acp-bin"; bin_dir.mkdir()
@@ -1349,7 +1367,7 @@ def acp_flow(base, others):
         check("runs GitHub Copilot CLI" in text, "\"Before you start\" names the project's agent", text[:600])
         w.kill(signal.SIGTERM)
 
-    for fn in (one, two, three):
+    for fn in (one, two, script, three):
         part(fn)
     h.kill(signal.SIGTERM)
 

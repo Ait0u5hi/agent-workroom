@@ -273,7 +273,7 @@ impl Engine {
                     return fail(
                         end,
                         if sign_in {
-                            format!("the agent is not signed in: {why}. Sign in once with the program itself in a terminal, then send a follow-up")
+                            format!("the agent is not signed in: {why}. If you have not signed in, do it once with the program itself in a terminal; if you have, the program could not renew its sign-in from the sandbox, and its own log says why. Then send a follow-up")
                         } else {
                             format!("the agent did not open a conversation: {why}")
                         },

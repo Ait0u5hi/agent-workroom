@@ -37,6 +37,15 @@ and a link to it is put where the program looks, under the agent's own home fold
 sign-in during a turn cannot write the new one back; sign in again with the program itself when a turn says that the
 agent is not signed in.
 
+These programs also see the system's list of trusted certificates (`/etc/ssl/certs`, and `/etc/pki` where the system
+keeps it there): Antigravity CLI is a Go program and Copilot CLI uses the system's OpenSSL, and neither can check a
+server, even to renew its sign-in, without it. Claude Code carries its own list.
+
+The program must be a program the sandbox can run on its own. Copilot CLI installed with npm puts a node launcher on
+`PATH`; Workroom runs the native program from the npm package for this machine instead
+(`node_modules/@github/copilot-linux-ARCH/copilot`), so the sandbox needs no node. Another script whose interpreter the
+sandbox does not show is refused before the turn, with its interpreter named.
+
 ## How a turn goes
 
 Each turn is one run of the program behind the session's fence, as with Claude Code:
@@ -95,6 +104,9 @@ Each program's maker sets what it may be used for. As read on 2026-12-13:
   in the real sandbox (`make test-flow`, `crates/workroom/tests/fake_acp.py`).
 - Copilot CLI 1.0.125, unmodified, started by Workroom in the sandbox: it answers `initialize` with version 1 and, with
   no sign-in, refuses `session/new` with "Authentication required", which the page shows as a sign-in to do.
+- Antigravity CLI 1.5.30 and Copilot CLI 1.0.121 (npm install), unmodified, on an arm64 machine, before the two fixes
+  above: Antigravity answered `initialize` and found its sign-in, but could not renew it without the certificate list;
+  Copilot's node launcher could not start without node. No prompt reached either model.
 - Not yet: a turn of a real model with Antigravity CLI or Copilot CLI.
 
 [acp]: https://agentclientprotocol.com
