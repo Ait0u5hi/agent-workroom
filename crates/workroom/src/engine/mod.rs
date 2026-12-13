@@ -38,6 +38,7 @@ use agent::wall;
 mod acp;
 mod adding;
 mod check;
+mod decisions;
 mod recover;
 mod restart;
 mod session;

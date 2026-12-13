@@ -392,7 +392,7 @@ try {
 
   // "Always allow" for every task of a project: offered on the request, listed in the project's settings, taken back there.
   const first = await b.evaluate("fetch('/api/state').then((r) => r.json()).then((s) => String(s.projects[0].id))");
-  await b.click("#task-new"); await b.type("#task-title", "Three"); await b.type("#task-prompt", "write b.txt three"); await b.type("#task-project", first); await b.click("#task-create");
+  await b.click("#task-new"); await b.type("#task-title", "Three"); await b.type("#task-prompt", 'write b.txt three\nsay Done.\nsay DECISION: {"area": "naming", "choice": "call it b.txt", "reason": "short", "reversible": true}\nsay DECISION: {"area": "data", "choice": "remove the old file", "reversible": false}'); await b.type("#task-project", first); await b.click("#task-create");
   await b.until("document.querySelector('#t-title').textContent === 'Three' && !document.querySelector('#task').hidden", "the third task to open");
   await b.click("#act-start");
   await b.wait("#asks .perm-always-project", 30000);
@@ -407,7 +407,17 @@ try {
   await b.click("#ps-allowed .allowed-remove");
   await b.until("!document.querySelector('#ps-allowed .allowed-row') && /Nothing yet/.test(document.querySelector('#ps-allowed').textContent)", "the rule to be taken back");
   ok(/project\.rule_removed/.test(await b.evaluate("fetch('/api/record?limit=50').then((r) => r.text())")), "taking it back is in the record");
+  // Decisions: a project's areas are set in its settings; what agents decided shows in the task and in the digest.
+  await b.type("#ps-areas", "Naming, data"); await b.click("#ps-areas-save");
+  await b.until("document.querySelector('#ps-areas').value === 'naming, data'", "the areas to be saved");
+  ok(/project\.decision_areas/.test(await b.evaluate("fetch('/api/record?limit=50').then((r) => r.text())")), "a project's decision areas are saved, as the person's words, and in the record");
   await b.click("#ps-close");
+  await b.evaluate("location.hash = 'decisions'"); await b.wait("#dec-oneway .dec-row", 10000);
+  ok(/remove the old file/.test(await b.text("#dec-oneway")) && /one-way/.test(await b.text("#dec-oneway")) && /call it b\.txt/.test(await b.text("#dec-sample-list")) && /naming/.test(await b.text("table.dec-areas")),
+    "Decisions lists every one-way decision, a sample of the rest and the count of each area", await b.text("#decisions-body"));
+  await shot("decisions.png");
+  await b.click("#dec-oneway .dec-task"); await b.until("!document.querySelector('#task').hidden && !!document.querySelector('#stream .event.decision')", "the task of a decision");
+  ok(await b.evaluate("document.querySelectorAll('#stream .event.decision').length") === 2 && !/DECISION:/.test(await b.text("#stream .msg.agent .say")) && /Done\./.test(await b.text("#stream")), "a decision shows in the task as a row of its own, not as a raw line of the reply", await b.text("#stream"));
   // The sign-in page. A page password is set while the program runs, and the browser asks by another name than
   // 127.0.0.1 (Chromium sends *.localhost to this machine), so it is not taken as this user's own.
   execFileSync(path.resolve(bin), ["password", "set"], { input: "a page password for the browser\n", env: { ...process.env, WORKROOM_CONFIG: `${base}/settings.toml` } });

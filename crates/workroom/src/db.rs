@@ -36,6 +36,10 @@ CREATE TABLE IF NOT EXISTS checks (id INTEGER PRIMARY KEY, task_id INTEGER NOT N
   by TEXT NOT NULL DEFAULT 'workroom', state TEXT NOT NULL, exit_code INTEGER, output TEXT NOT NULL DEFAULT '', why TEXT NOT NULL DEFAULT '',
   started_ts INTEGER NOT NULL, ended_ts INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS checks_task ON checks (task_id, id);
+CREATE TABLE IF NOT EXISTS decisions (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, session_id INTEGER NOT NULL,
+  turn_id INTEGER NOT NULL, area TEXT NOT NULL, choice TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', reversible INTEGER,
+  ts INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS decisions_ts ON decisions (ts);
 ";
 
 fn err(e: rusqlite::Error) -> String {
@@ -66,6 +70,8 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("projects", "check_command"),
         // for a command tool: the words a command must start with for an "always allow" to cover it; empty is all
         ("rules", "prefix"),
+        // the areas the person sorts this project's decisions by, separated by commas; empty is none
+        ("projects", "decision_areas"),
     ] {
         let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?
             .iter()

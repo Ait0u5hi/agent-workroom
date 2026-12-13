@@ -29,6 +29,7 @@
       <button class="nav-item" data-view="cockpit" type="button"><span data-icon="grid"></span>Cockpit</button>
       <button class="nav-item" data-view="needs" type="button"><span data-icon="inbox"></span>Needs you<span id="needs-count" class="count warn" hidden></span></button>
       <button class="nav-item" data-view="tasks" type="button"><span data-icon="check"></span>Tasks<span id="tasks-count" class="count"></span></button>
+      <button class="nav-item" data-view="decisions" type="button"><span data-icon="compass"></span>Decisions</button>
       <button class="nav-item" data-view="record" type="button"><span data-icon="link"></span>Record</button>
       <button class="nav-item" data-view="sandbox" type="button"><span data-icon="shield"></span>Sandbox</button>
       <button id="settings-open" class="nav-item" type="button" title="The settings file: see and change it"><span data-icon="gear"></span>Settings</button>
@@ -100,6 +101,17 @@
       <div class="view-head"><div><h1>Record</h1><p class="dim">Every step, each entry chained to the one before.</p></div></div>
       <div id="record-all-verify"></div>
       <div id="record-all-body"></div>
+    </section>
+
+    <section id="view-decisions" class="view" hidden>
+      <div class="view-head"><div><h1>Decisions</h1><p class="dim">What agents decided as they worked, in their own words: every one that may not be undone easily, and a few of the rest. Each is in the record.</p></div>
+        <div class="row dec-controls">
+          <label class="chip-select" title="Project"><select id="dec-project" aria-label="Project"></select></label>
+          <label class="chip-select" title="Period"><select id="dec-days" aria-label="Period"><option value="1">Today</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option><option value="365">Last year</option></select></label>
+          <label class="chip-select" title="How many of the easily undone decisions to show, picked at random">Sample <select id="dec-sample" aria-label="Sample size"><option value="5">5</option><option value="10" selected>10</option><option value="25">25</option><option value="100">100</option></select></label>
+        </div>
+      </div>
+      <div id="decisions-body"></div>
     </section>
 
     <section id="view-sandbox" class="view" hidden>
@@ -232,6 +244,7 @@
     <input id="more-find" type="search" placeholder="Find a task by number or words" autocomplete="off" spellcheck="false" aria-label="Find a task">
     <div id="more-found" class="more-found"></div>
     <div class="more-list">
+      <button data-view="decisions" type="button"><span data-icon="compass"></span><span class="grow">Decisions</span></button>
       <button data-view="record" type="button"><span data-icon="link"></span><span class="grow">Record</span><span id="more-record" class="dim small"></span></button>
       <button data-view="sandbox" type="button"><span data-icon="shield"></span><span class="grow">Sandbox</span><span id="more-wall" class="dim small"></span></button>
       <button id="more-settings" type="button"><span data-icon="gear"></span><span class="grow">Settings</span></button>

@@ -19,6 +19,7 @@ const ICONS = {
   no: ["M7 7l10 10", "M17 7L7 17"],
   info: ["M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18", "M12 11v6", "M12 7.5v.5"],
   more: ["M5 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2", "M12 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2", "M19 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2"],
+  compass: ["M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18", "M15.5 8.5l-2 5l-5 2l2-5z"],
   branch: ["M6 3v12", "M6 15a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "M18 4a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "M18 10c0 5-6 4-12 6"],
 };
 function icon(name) {
@@ -433,8 +434,20 @@ function renderProjectSettings() {
         save: (value) => saveSetting(`p${v.project}`, r.key, async () => { S.projectSettings = await api("POST", `/api/projects/${v.project}/settings`, value === null ? { key: r.key, unset: true } : { key: r.key, value }); }),
       });
     }))));
-  $("#ps-body").append(projectAllowed(v.project, v.allowed ?? []));
+  $("#ps-body").append(projectAllowed(v.project, v.allowed ?? []), decisionAreasSec(v.project, v.decision_areas ?? ""));
   restartBar("#ps-restart", v.settings.filter((r) => r.restart), v.settings.some((r) => r.restart));
+}
+// The areas a project's decisions are sorted by: the person's own words, told to its agents. None: each agent uses its own.
+function decisionAreasSec(id, areas) {
+  const input = h("input", { type: "text", id: "ps-areas", value: areas, placeholder: "e.g. gameplay, art, sound (none: the agent's own words)", autocomplete: "off" });
+  const save = h("button", { id: "ps-areas-save", type: "button", disabled: true, onclick: async () => {
+    const r = await act(() => api("POST", `/api/projects/${id}/decision-areas`, { areas: input.value }), "Saved: agents of this project are told these areas from their next turn.");
+    if (r) { input.value = r.areas; save.disabled = true; await loadState(); }
+  } }, "Save");
+  input.addEventListener("input", () => (save.disabled = false));
+  return h("section", { class: "settings-sec", "data-section": "decision-areas" }, h("h3", {}, "Decision areas"),
+    h("p", { class: "dim small" }, "Agents report the decisions they make, each with an area. Name this project's areas, separated by commas, to sort them in Decisions."),
+    h("div", { class: "row" }, input, save));
 }
 // What a person allowed for every task of a project, in answer to an agent's request, each with a way to take it back.
 // These are answers, not settings: they hold at once, are written to the record, and do not change "Before you start".
@@ -963,18 +976,19 @@ $("#empty-setup").addEventListener("click", () => openSetup());
 
 // One view at a time beside the left column. The address says which (#cockpit, #needs, #task-7), so a reload or the
 // browser's back button lands where the person was.
-const VIEWS = ["cockpit", "needs", "tasks", "record", "sandbox", "task"];
+const VIEWS = ["cockpit", "needs", "tasks", "decisions", "record", "sandbox", "task"];
 function showView(name) {
   S.viewName = name;
   for (const v of VIEWS) $(`#view-${v}`, document)?.toggleAttribute("hidden", v !== name);
   $("#task").hidden = name !== "task";
   $("#main").classList.toggle("full", name === "task");
   for (const b of $$(".nav-item[data-view], #tabbar [data-view]")) b.classList.toggle("on", b.dataset.view === name);
-  $("#tab-more").classList.toggle("on", ["record", "sandbox"].includes(name));
+  $("#tab-more").classList.toggle("on", ["decisions", "record", "sandbox"].includes(name));
   $("#more").hidden = true; infoSheet(false);
   if (name !== "task") { S.open = null; for (const b of $$(".tnav.open")) b.classList.remove("open"); }
   if (name === "record") renderRecordView();
   if (name === "sandbox") renderSandboxView();
+  if (name === "decisions") renderDecisionsView();
   if (name === "tasks") renderTaskTable();
   if (name === "cockpit" || name === "needs") renderCockpit();
 }
@@ -1121,6 +1135,8 @@ const ACTION_WORDS = {
   "task.discard": () => "discarded", "task.sendback": () => "sent back to the author", "task.update": () => "updated from the base",
   "permission.ask": (d) => (d.tool === "AskUserQuestion" ? `asks: ${d.what ?? "a question"}` : `asks to use ${d.tool ?? "a tool"}${d.what ? `: ${d.what}` : ""}`),
   "permission.answer": (d) => (d.tool === "AskUserQuestion" ? (d.decision === "deny" ? "declined a question" : "answered a question") : `${d.decision === "deny" ? "denied" : d.decision === "allow_always" ? "always allowed" : "allowed"} ${d.prefix ? `commands that start with "${d.prefix}"` : d.tool ?? ""}${d.scope === "project" ? " in this project" : ""}`),
+  decision: (d) => `decided (${d.area}): ${d.choice}${d.reversible === false ? ", which may not be undone easily" : ""}`,
+  "project.decision_areas": (d) => (d.areas ? `set the decision areas of project ${d.project} to ${d.areas}` : `cleared the decision areas of project ${d.project}`),
   "project.rule_removed": (d) => `took back "always allow" ${d.prefix ? `on commands that start with "${d.prefix}"` : `on ${d.tool}`} in project ${d.project}`,
   "permission.rule": (d) => `${d.decision === "deny" ? "refused" : "allowed"} by a rule: ${d.what ?? d.tool ?? ""}`,
   "review.start": () => "review started", "review.verdict": (d) => `review finished · ${d.verdict === "approve" ? "approve" : d.verdict === "request_changes" ? "changes asked" : "no verdict"}`,
@@ -1445,7 +1461,12 @@ function chatEvent(e) {
     if (d.by === "person") return into("you", h("div", { class: "say", "data-kind": k }, d.text));
     return alone(h("div", { class: "event", "data-kind": k }, `Workroom to the agent: ${d.text ?? ""}`));
   }
-  if (k === "say") return into("agent", h("div", { class: "say", "data-kind": k }, d.text));
+  if (k === "say") {
+    // A decision line shows as its own row (below), not as words of the reply.
+    const text = (d.text ?? "").split("\n").filter((l) => !DECISION_LINE.test(l)).join("\n");
+    return text.trim() ? into("agent", h("div", { class: "say", "data-kind": k }, text)) : null;
+  }
+  if (k === "decision") return into("agent", decisionRow(d, "event decision"));
   if (k === "think") return into("agent", h("div", { class: "think v-verbose", "data-kind": k }, d.text));
   if (k === "tool") return into("agent", h("div", { class: "toolrow v-normal", "data-kind": k }, h("span", { class: "verb" }, TOOL_VERB[d.name] ?? d.name), h("span", { class: "arg" }, toolWords(d.name, d.input))));
   if (k === "tool_result") return into("agent", h("div", { class: `toolout ${d.is_error ? "v-normal err" : "v-verbose"}`, "data-kind": k }, `↳ ${local(d.text ?? "").split("\n").slice(0, 8).join("\n")}`));
@@ -1473,6 +1494,44 @@ function chatEvent(e) {
       d.output ? h("pre", { class: `toolout ${passed ? "v-verbose" : ""}` }, d.output.split("\n").slice(-12).join("\n")) : null));
   }
 }
+const DECISION_LINE = /^[\s>*`-]*DECISION:/;
+// One decision: its area, the choice and the reason, marked when it may not be undone easily (or the agent did not say).
+function decisionRow(d, cls, task) {
+  const oneWay = d.reversible !== true && d.reversible !== 1;
+  return h("div", { class: cls, "data-kind": "decision" },
+    h("span", { class: "pill info dec-area" }, d.area ?? ""), " ",
+    h("span", { class: "dec-choice" }, d.choice ?? ""),
+    d.reason ? h("span", { class: "dim" }, ` · ${d.reason}`) : null,
+    oneWay ? h("span", { class: "pill warn dec-oneway", title: d.reversible === false || d.reversible === 0 ? "The agent says this may not be undone easily." : "The agent did not say whether this can be undone." }, d.reversible === false || d.reversible === 0 ? "one-way" : "not said") : null,
+    task ? h("button", { class: "link dec-task", type: "button", onclick: () => go(`task-${task.id}`) }, `T${task.id} ${task.title ?? ""}`) : null,
+    task?.ts ? h("span", { class: "dim small" }, ` ${ago(task.ts)}`) : null);
+}
+// The digest: the count of each area, every decision that may not be undone easily, and a random few of the rest.
+async function renderDecisionsView() {
+  const sel = $("#dec-project");
+  const chosen = sel.value;
+  sel.replaceChildren(h("option", { value: "" }, "Every project"), ...(S.state?.projects ?? []).map((p) => h("option", { value: String(p.id) }, p.name)));
+  sel.value = chosen;
+  const q = new URLSearchParams({ days: $("#dec-days").value, sample: $("#dec-sample").value, ...(sel.value ? { project: sel.value } : {}) });
+  const v = await api("GET", `/api/decisions?${q}`).catch((e) => (toast(e.message, true), null));
+  if (!v || S.viewName !== "decisions") return;
+  const row = (x) => decisionRow(x, "dec-row", { id: x.task_id, title: x.title, ts: x.ts });
+  if (!Number(v.total)) {
+    $("#decisions-body").replaceChildren(emptyState("No decisions reported in this period. Agents report the choices they make as they work; set a project's areas in its settings to sort them.", "Tasks", () => go("tasks")));
+    return;
+  }
+  $("#decisions-body").replaceChildren(
+    h("p", { class: "dim" }, `${v.total} decision${v.total === 1 ? "" : "s"} in this period · ${v.one_way.length} that may not be undone easily · ${v.sample.length} of the rest, picked at random.`),
+    h("h3", {}, "By area"),
+    h("table", { class: "dec-areas" }, h("thead", {}, h("tr", {}, ["area", "project", "decisions", "one-way or not said"].map((x) => h("th", {}, x)))),
+      h("tbody", {}, v.areas.map((a) => h("tr", {}, h("td", {}, a.area, a.named ? null : h("span", { class: "dim small", title: "Not one of the project's own areas: the agent's own word" }, " (agent's word)")),
+        h("td", {}, projectName(a.project_id)), h("td", {}, String(a.n)), h("td", {}, String(a.one_way)))))),
+    h("h3", {}, "May not be undone easily"),
+    v.one_way.length ? h("div", { id: "dec-oneway" }, v.one_way.map(row)) : h("p", { class: "dim" }, "None in this period."),
+    h("h3", {}, "A sample of the rest"),
+    v.sample.length ? h("div", { id: "dec-sample-list" }, v.sample.map(row)) : h("p", { class: "dim" }, "None in this period."));
+}
+for (const id of ["#dec-project", "#dec-days", "#dec-sample"]) $(id).addEventListener("change", () => renderDecisionsView());
 // While an agent works, the last row of the conversation says so: what it is doing now, for how long, and a Stop.
 function noteStep(e) {
   const d = e.data ?? {};
@@ -1723,7 +1782,7 @@ function detailWords(d) {
 
 // ------------------------------------------------------------------ wiring
 
-const STREAM_KINDS = new Set(["prompt", "say", "think", "tool", "tool_result", "ask", "answer", "note", "result", "review", "raw", "check"]);
+const STREAM_KINDS = new Set(["prompt", "say", "think", "tool", "tool_result", "ask", "answer", "note", "result", "review", "raw", "check", "decision"]);
 function onEvent(e) {
   S.lastEvent = Math.max(S.lastEvent, e.id);
   if (e.task_id === S.open && S.open) {
@@ -1836,6 +1895,7 @@ const COMMANDS = [
   ["grid", "Cockpit", "What runs, what waits, what just happened", () => go("cockpit")],
   ["inbox", "Needs you", "Every agent that waits on you", () => go("needs")],
   ["check", "Tasks", "Every task, and the projects' check commands", () => go("tasks")],
+  ["compass", "Decisions", "What agents decided, one-way ones first", () => go("decisions")],
   ["link", "Record", "Every step, and whether it checks out", () => go("record")],
   ["shield", "Sandbox", "Where agents run and what they reach", () => go("sandbox")],
   ["gear", "Settings", "Rules, network, agent, this browser", () => openSettings()],

@@ -619,3 +619,10 @@ table.projects td { vertical-align:middle; }
 .chip.host { color:var(--ink); font-family:var(--mono); font-size:12px; padding:3px 4px 3px 10px; }
 .chip.host .x { border:0; background:none; color:var(--dim); padding:0 6px; font-size:14px; line-height:1; }
 .chip.host .x:hover { color:var(--bad); }
+.dec-controls { flex-wrap:wrap; gap:8px; }
+.dec-row, .event.decision { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 6px; padding:6px 0; border-bottom:1px solid var(--line); }
+.event.decision { border-bottom:none; padding:2px 0; }
+.dec-row .dec-task { margin-left:auto; }
+.dec-choice { font-weight:600; }
+table.dec-areas { border-collapse:collapse; margin-bottom:10px; } table.dec-areas td, table.dec-areas th { padding:4px 14px 4px 0; text-align:left; }
+#ps-areas { flex:1; min-width:16ch; }
