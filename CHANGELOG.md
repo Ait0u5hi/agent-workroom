@@ -8,6 +8,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   program until its conversation is open, then taken out before the prompt is sent, so the agent's tools and commands
   do not find it. The Sandbox tab and "Before you start" say so, and say when it cannot be done (the sign-in on another
   file system than Workroom's data folder). Not yet tried with the real programs.
+- A Copilot CLI reply that is only its own error line (such as "Error: You have exceeded your monthly quota") now
+  fails the turn with those words, instead of showing as a finished answer.
 
 - Starting and answering a task on a phone: the tab bar has New task, a task's next steps (Finish, Ask for review,
   Retry, Stop) are under its title, and the reply box stays at the bottom of the screen above the tab bar instead of

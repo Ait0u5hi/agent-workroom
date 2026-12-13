@@ -1426,6 +1426,26 @@ def acp_flow(base, others):
               "an agent that is not signed in fails the turn with words to act on", str(turn))
         w.kill(signal.SIGTERM)
 
+    def quota():
+        """Copilot's used-up quota, which it sends as its reply"""
+        home5, repo5 = base / "h-acp5", new_repo(base / "repo-acp5")
+        w = Workroom(home5, {**env, "WORKROOM_AGENT_KIND": "copilot", "WORKROOM_AGENT_ARGS": "--acp"}).start(); others.append(w)
+        pid = w.ok("POST", "/api/projects", {"path": str(repo5)})["id"]
+        error = "Error: You have exceeded your monthly quota (Request ID: 0000-test)"
+        t = w.ok("POST", "/api/tasks", {"project_id": pid, "title": "Quota", "prompt": f"only {error}"})["id"]
+        w.ok("POST", f"/api/tasks/{t}/start")
+        v = w.wait(t, idle)
+        turn = record_of(w, t, "turn.end")[-1]
+        result = [e["data"] for e in v["events"] if e["kind"] == "result"]
+        check(turn["state"] == "failed" and "sent an error as its reply" in turn["outcome"] and "monthly quota" in turn["outcome"]
+              and result and result[-1]["is_error"] is True and record_of(w, t, "agent.reply_error"),
+              "Copilot's error sent as its reply (a used-up quota) fails the turn, with its words", str(turn)[:600])
+        t2 = w.ok("POST", "/api/tasks", {"project_id": pid, "title": "Fine", "prompt": "only Errors are now logged."})["id"]
+        w.ok("POST", f"/api/tasks/{t2}/start")
+        w.wait(t2, idle)
+        check(record_of(w, t2, "turn.end")[-1]["state"] == "done", "an answer that only starts like one is still an answer")
+        w.kill(signal.SIGTERM)
+
     def script():
         """a program that is a script whose runner the sandbox does not show"""
         launcher = base / "acp-launcher.js"
@@ -1472,7 +1492,7 @@ def acp_flow(base, others):
         check("runs GitHub Copilot CLI" in text, "\"Before you start\" names the project's agent", text[:600])
         w.kill(signal.SIGTERM)
 
-    for fn in (one, two, script, three):
+    for fn in (one, two, quota, script, three):
         part(fn)
     h.kill(signal.SIGTERM)
 

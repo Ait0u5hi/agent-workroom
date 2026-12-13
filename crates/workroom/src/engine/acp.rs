@@ -296,7 +296,25 @@ impl Engine {
                     Some(e) => json!({"subtype": "error", "is_error": true, "result": said(e)}),
                     None => {
                         let stop = v["result"]["stopReason"].as_str().unwrap_or("end_turn");
-                        json!({"subtype": stop, "is_error": stop == "refusal", "result": end.said})
+                        let kind = self.agent_of_task(task_id).map(|a| a.kind).ok();
+                        if kind
+                            .is_some_and(|k| k.reply_is_error(&end.said, !end.acp.tools.is_empty()))
+                        {
+                            // The program's request to its model service failed, and it sent the error as its reply.
+                            let name = kind.map_or("The agent", |k| k.name());
+                            end.error = Some(format!(
+                                "{name} sent an error as its reply; nothing was done"
+                            ));
+                            self.note(
+                                task_id,
+                                "workroom",
+                                "agent.reply_error",
+                                json!({"session": sid, "text": clip(end.said.trim(), 600)}),
+                            );
+                            json!({"subtype": "error", "is_error": true, "result": end.said.trim()})
+                        } else {
+                            json!({"subtype": stop, "is_error": stop == "refusal", "result": end.said})
+                        }
                     }
                 };
                 self.emit(
