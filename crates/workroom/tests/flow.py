@@ -550,11 +550,18 @@ def harder(base, others):
               and any(e["kind"] == "note" and "starts the turn again" in e["data"]["text"] for e in v["events"])
               and [x["started_again"] for x in record_of(h, t, "turn.end")] == [True, False],
               "a turn that lost its sign-in is started again by Workroom and then finishes", str(v["turns"]))
+        ok_turn = v["task"]["last_turn"]
+        t_done = t
         t = new("Sign-in gone", "authfail always")
         h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, lambda v: idle(v) and len(v["turns"]) >= 2)
         time.sleep(1.0); v = h.task(t)
         check([x["state"] for x in v["turns"]] == ["failed", "failed"] and any(e["kind"] == "note" and "Run `claude` yourself" in e["data"]["text"] for e in v["events"]),
               "when the sign-in stays lost Workroom tries once more and then says what to do, and does not go on trying", str(v["turns"]))
+        listed = {x["id"]: x.get("last_turn") for x in h.ok("GET", "/api/state")["tasks"]}
+        check(ok_turn["state"] == "done" and v["task"]["last_turn"]["state"] == "failed" and "authenticate" in v["task"]["last_turn"]["outcome"]
+              and listed[t_done]["state"] == "done" and listed[t]["state"] == "failed" and v["task"]["state"] == "idle",
+              "a task and the task list say how the author's last turn ended, so a failed turn is not shown as one that finished",
+              f"{ok_turn} {v['task'].get('last_turn')} {listed.get(t)}")
 
     def part10():
         """work that cannot be brought out of the sandbox is not lost, and the turn does not say 'finished'"""

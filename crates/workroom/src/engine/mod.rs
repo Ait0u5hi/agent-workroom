@@ -668,7 +668,12 @@ impl Engine {
                 })
                 .collect::<Result<Vec<_>, String>>()
         })?;
+        let ended = self.last_author_turns()?;
         for (task, (since, act)) in tasks.iter_mut().zip(lately) {
+            task["last_turn"] = ended
+                .get(&task["id"].as_i64().unwrap_or(0))
+                .cloned()
+                .unwrap_or(Value::Null);
             task["state_ts"] = since.map_or(task["created_ts"].clone(), |s| s["ts"].clone());
             task["activity"] = act.map_or(Value::Null, |a| {
                 let data = a["data"].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok());
@@ -777,8 +782,38 @@ impl Engine {
             .collect()
     }
 
+    /// How the last turn of each task's author ended: `state` (`done`, `failed`, `stopped`) and `outcome`, the words
+    /// that say why. A failed turn leaves the task waiting on the person, as a finished one does, but with nothing new to
+    /// finish or review: the page tells the two apart by this. A turn still running is left out.
+    fn last_author_turns(&self) -> R<HashMap<i64, Value>> {
+        let rows = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT s.task_id, t.state, t.outcome, t.ended_ts FROM turns t JOIN sessions s ON s.id = t.session_id \
+                 WHERE t.id IN (SELECT MAX(t2.id) FROM turns t2 JOIN sessions s2 ON s2.id = t2.session_id \
+                 WHERE s2.role = 'author' GROUP BY s2.task_id) AND t.state != 'running'",
+                [],
+            )
+        })?;
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                let id = r["task_id"].as_i64().unwrap_or(0);
+                let outcome = clip(r["outcome"].as_str().unwrap_or(""), 600);
+                (
+                    id,
+                    json!({"state": r["state"], "outcome": outcome, "ended_ts": r["ended_ts"]}),
+                )
+            })
+            .collect())
+    }
+
     pub fn task_view(&self, task_id: i64) -> R<Value> {
-        let task = self.row("tasks", task_id)?;
+        let mut task = self.row("tasks", task_id)?;
+        task["last_turn"] = self
+            .last_author_turns()?
+            .remove(&task_id)
+            .unwrap_or(Value::Null);
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let (sessions, turns, mut perms, events) = self.db(|c| {
             Ok((
