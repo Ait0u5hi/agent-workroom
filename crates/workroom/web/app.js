@@ -146,7 +146,7 @@ function consentNodes(t) {
     h("div", { class: "cs-card" }, h("div", { class: "cs-head" }, "Good to know"), list(t.good_to_know, "info", "info")),
     h("details", { class: "cs-details" }, h("summary", {}, "Show details"),
       h("dl", {}, t.details.map((d) => [h("dt", {}, d.label), h("dd", {}, d.items.map((x) => h("div", { class: d.code ? "mono" : "" }, x)))]))),
-  ];
+  ].filter(Boolean); // replaceChildren would write a left-out card as the word "null"
 }
 function showConsent() {
   const c = S.consent;

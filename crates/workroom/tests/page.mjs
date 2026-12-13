@@ -40,6 +40,7 @@ try {
   ok(/no network at all/.test(await b.text("#consent-body")) && /not a virtual machine/.test(await b.text("#consent-body")), "\"Before you start\" is shown first and says what is true here", await b.text("#consent-body"));
   ok(await b.evaluate("(() => { const d = document.querySelector('#consent-body details'); return !!d && !d.open && /fake_claude/.test(d.textContent) && !/fake_claude/.test(document.querySelector('#consent-body').innerText); })()"),
     "it opens as a summary: the paths are under Show details, folded", await b.text("#consent-body"));
+  ok(!/\bnull\b/.test(await b.evaluate("document.querySelector('#consent-body').textContent")), "a card the text leaves out is not written as \"null\"", await b.text("#consent-body"));
   await shot("before-you-start.png");
   await b.click("#consent-later");
   ok(await b.evaluate("!document.querySelector('#consent-banner').hidden"), "put off, the page says that no agent starts until it is read");
