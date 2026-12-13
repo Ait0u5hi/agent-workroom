@@ -252,9 +252,10 @@ ul.plain { margin:4px 0; padding-left:18px; }
 .restart-bar { display:flex; align-items:center; justify-content:space-between; gap:12px; background:var(--accent-soft); border:1px solid #2c4470; color:#cfe0ff; border-radius:9px; padding:8px 12px; font-size:13px; margin:12px 18px 0; position:sticky; top:0; z-index:1; }
 .bad-text { color:#f6b8b3; }
 @media (max-width: 760px) {
-  .settings-grid { grid-template-columns:minmax(0, 1fr); }
-  .settings-nav { flex-direction:row; overflow-x:auto; border-right:0; border-bottom:1px solid var(--line); }
-  .settings-nav button { flex:none; }
+  .settings-grid { grid-template-columns:minmax(0, 1fr); grid-template-rows:auto 1fr; min-height:0; }
+  .settings-nav { flex-direction:row; align-items:center; overflow-x:auto; gap:0; padding:6px; border-right:0; border-bottom:1px solid var(--line); scrollbar-width:none; }
+  .settings-nav button { flex:none; padding:7px 8px; gap:5px; font-size:13px; }
+  .settings-nav .count { display:none; } .settings-nav .dot { margin-left:0; }
   .setting { grid-template-columns:minmax(0, 1fr); }
   .setting-control { justify-content:flex-start; } .setting-list { align-items:flex-start; } .setting-list .chips { justify-content:flex-start; }
   .setting-fixed { text-align:left; }
@@ -455,6 +456,23 @@ table.projects td { vertical-align:middle; }
   .chat { min-height:50vh; } .msg { grid-template-columns:26px minmax(0, 1fr); gap:8px; } .setup, .event, .turn-end, #asks .ask-card { margin-left:0; }
   .overlay { padding:12px 8px; }
   #toast { margin-bottom:calc(58px + env(safe-area-inset-bottom)); }
+  /* A dialog or setup covers the tab bar: the toast then sits at the very bottom, and no tab bar shows under it. */
+  body:has(> .overlay:not([hidden]), > .setup-screen:not([hidden])) #toast { margin-bottom:env(safe-area-inset-bottom); }
+  body:has(> .overlay:not([hidden]), > .setup-screen:not([hidden])) #tabbar { display:none; }
+  /* Tables become one card a row: a narrow column must not squeeze its words to a letter a line. */
+  table.tasks thead, table.record thead, table.projects thead { display:none; }
+  table.tasks tr, table.record tr, table.projects tr { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; padding:10px 4px; border-bottom:1px solid var(--line); }
+  table.tasks td, table.record td, table.projects td { display:block; border:0; padding:0; }
+  table.tasks td:empty { display:none; }
+  table.tasks .t-key { flex:none; } table.tasks .t-title { flex:1 1 calc(100% - 50px); font-weight:600; font-size:13.5px; }
+  table.tasks .t-project, table.tasks .t-since { color:var(--dim); } table.tasks .t-model { display:none; }
+  table.tasks .t-project { margin-left:36px; }
+  table.tasks .t-review::before, table.tasks .t-model::before, table.projects .p-base::before, table.projects .p-check::before { content:attr(data-label) ": "; color:var(--faint); }
+  table.record .r-seq, table.record .r-when, table.record .r-who { color:var(--dim); font-size:12px; }
+  table.record .r-what { flex:1 1 100%; font-weight:600; }
+  table.record td.detail { flex:1 1 100%; }
+  table.projects .p-name { font-weight:600; } table.projects .p-path, table.projects .p-check { flex:1 1 100%; overflow-wrap:anywhere; }
+  table.projects .p-check .row { flex-wrap:wrap; } table.projects .p-check input { min-width:0; flex:1 1 180px; }
 }
 .sec.spaced { margin-top:22px; }
 

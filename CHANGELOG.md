@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Fixes on a phone: the record and the task list are one card a row instead of columns squeezed to a few letters a
+  line, and the projects table stacks its fields; the settings' sections fit on one line; a toast during setup or in
+  a dialog no longer shows the tab bar beneath it. Everywhere: "Before you start" no longer shows the word "null" when
+  no project has settings of its own, and with no network list set, Settings and setup show the agent's own list
+  (such as api.anthropic.com:443) instead of "the kind's", so adding a place keeps the model's host.
 - Settings in sections (General, Agent, Network, Rules, Advanced), each setting with a plain label, a line of help and
   its key beneath. Rules are Allow / Ask / Deny buttons, places and folders are lists to add to and take from, and a
   change saves at once with "Saved" on its row; a refused value is said on its row. Project settings show what they
