@@ -342,8 +342,10 @@ pub fn text(f: &Facts) -> Value {
     ];
     good.push(match &f.sign_in {
         Some(_) if !claude => format!(
-            "Agents can read your {} sign-in file, which the agent program needs. Nothing keeps their own tools \
-             away from it: a command they run can read it and send it to a place on the network list.",
+            "The agent program reads your {} sign-in file when it starts. Workroom takes the file out of the \
+             sandbox before the agent gets your prompt, so its tools and commands should not find it, but nobody \
+             has yet tested that with the real program. Where your sign-in and Workroom's data folder are on two \
+             different disks, the file stays for the whole turn, and the Sandbox tab says so.",
             f.kind.name()
         ),
         None if !claude => "No sign-in file of the agent program was found, so none is shown to agents.".to_string(),
@@ -865,7 +867,7 @@ mod tests {
         );
         assert!(!text.contains("Reach the network from a command"), "{text}");
         assert!(
-            text.contains("Nothing keeps their own tools away from it"),
+            text.contains("takes the file out of the sandbox before the agent gets your prompt"),
             "{text}"
         );
         assert!(text.contains("over the Agent Client Protocol"), "{text}");

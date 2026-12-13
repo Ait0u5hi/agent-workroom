@@ -264,7 +264,7 @@ impl Engine {
                 }
                 end.acp.session = ctx.resume.clone();
                 end.acp.preamble.clear();
-                self.acp_prompt(live, ctx, end);
+                self.acp_open(live, ctx, end);
             }
             Some(NEW) => {
                 if let Some(e) = error {
@@ -288,7 +288,7 @@ impl Engine {
                     )
                 });
                 end.acp.session = id;
-                self.acp_prompt(live, ctx, end);
+                self.acp_open(live, ctx, end);
             }
             Some(PROMPT) => {
                 self.flush_acp(ctx, end);
@@ -296,7 +296,25 @@ impl Engine {
                     Some(e) => json!({"subtype": "error", "is_error": true, "result": said(e)}),
                     None => {
                         let stop = v["result"]["stopReason"].as_str().unwrap_or("end_turn");
-                        json!({"subtype": stop, "is_error": stop == "refusal", "result": end.said})
+                        let kind = self.agent_of_task(task_id).map(|a| a.kind).ok();
+                        if kind
+                            .is_some_and(|k| k.reply_is_error(&end.said, !end.acp.tools.is_empty()))
+                        {
+                            // The program's request to its model service failed, and it sent the error as its reply.
+                            let name = kind.map_or("The agent", |k| k.name());
+                            end.error = Some(format!(
+                                "{name} sent an error as its reply; nothing was done"
+                            ));
+                            self.note(
+                                task_id,
+                                "workroom",
+                                "agent.reply_error",
+                                json!({"session": sid, "text": clip(end.said.trim(), 600)}),
+                            );
+                            json!({"subtype": "error", "is_error": true, "result": end.said.trim()})
+                        } else {
+                            json!({"subtype": stop, "is_error": stop == "refusal", "result": end.said})
+                        }
                     }
                 };
                 self.emit(
@@ -312,6 +330,25 @@ impl Engine {
             }
             _ => {}
         }
+    }
+
+    /// The conversation is open: the program has its sign-in by now. It is taken out of the sandbox before the
+    /// prompt, so no tool call, which can only follow the prompt, finds it. If it cannot be, the prompt is not sent.
+    fn acp_open(&self, live: &Arc<Live>, ctx: &TurnCtx, end: &mut TurnEnd) {
+        if let Err(why) = self.sign_in_out(live) {
+            end.error = Some(format!("{why}; the prompt was not sent"));
+            self.close_after_result(live);
+            return;
+        }
+        if live.sign_in.is_some() {
+            self.note(
+                ctx.task_id,
+                "workroom",
+                "agent.sign_in_out",
+                json!({"session": ctx.sid, "turn": ctx.turn_id}),
+            );
+        }
+        self.acp_prompt(live, ctx, end);
     }
 
     fn acp_prompt(&self, live: &Arc<Live>, ctx: &TurnCtx, end: &mut TurnEnd) {
