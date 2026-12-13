@@ -8,6 +8,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   and whether it can be undone), and Workroom keeps each in the record. The new Decisions page shows the count of
   each area, every decision that may not be undone easily, and a random few of the rest, for a period and project you
   pick. A project names its own areas in its settings; with none, agents use their own words.
+- Each release also carries `sbom.cdx.json`, a CycloneDX list of the Rust crates the archives are built from, with a
+  signed statement binding it to the archives (`gh attestation verify ... --predicate-type https://cyclonedx.org/bom`).
 - "Always allow" is finer and lasts longer. On a command it holds for the words the command starts with (`cargo test`,
   offered as the program and its subcommand, editable), never for a line that does more than run one program (`;`,
   `&&`, `|`, `$(...)` and the like ask again). It holds for the rest of the task or, new, for every task of the

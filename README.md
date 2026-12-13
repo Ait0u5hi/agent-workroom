@@ -34,6 +34,7 @@ curl -LO https://github.com/Ait0u5hi/agent-workroom/releases/download/vX.Y.Z/wor
 curl -LO https://github.com/Ait0u5hi/agent-workroom/releases/download/vX.Y.Z/SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
 gh attestation verify workroom-X.Y.Z-x86_64-linux.tar.gz --repo Ait0u5hi/agent-workroom   # optional, needs gh
+gh attestation verify workroom-X.Y.Z-x86_64-linux.tar.gz --repo Ait0u5hi/agent-workroom --predicate-type https://cyclonedx.org/bom   # optional: the signed list of crates
 tar -xzf workroom-X.Y.Z-x86_64-linux.tar.gz
 workroom-X.Y.Z-x86_64-linux/workroom setup
 ```
