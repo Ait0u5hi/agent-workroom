@@ -374,7 +374,7 @@ def flow(h, home, repo):
     check(status == 403, "a change from another site's page is refused")
     with urllib.request.urlopen(h.url + "/") as r:
         page = r.read().decode()
-        check("Agent Workroom" in page and "script-src 'self'" in r.headers.get("Content-Security-Policy", ""), "the page is served with its content rules")
+        check("<title>Workroom</title>" in page and "script-src 'self'" in r.headers.get("Content-Security-Policy", ""), "the page is served with its content rules")
 
 
 def adding(h, base, home, repo):

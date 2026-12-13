@@ -4,13 +4,26 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- One name, Workroom, in the tab, the sign-in page and the docs. A light look beside the dark one: the page follows
+  the system, or the choice made in Settings > General > This browser. The sign-in page uses the app's own colours
+  and logo, light or dark as the system is.
+- The top bar says "Sandboxed, no network" (or how many places agents reach) and "Record verified", each with a
+  popover for the detail, instead of the program's own terms. Notifications are turned on in Settings, and offered
+  once when an agent first waits on you.
+- Running work looks alive: a pulse on running tasks, and a last row in the conversation with what the agent does
+  now, for how long, and Stop. The tab's title and icon count what runs and what waits on you.
+- "Before you start" opens with a picture: your machine, the sandbox in it, and the one door to the network. The
+  record reads as sentences ("You set commands to Deny"), each entry folding out to what was written, as written.
+- Empty views say so with one button (Cockpit, Tasks, the board's columns). A question with one answer to pick is
+  answered with one click. On the board a failed turn is marked as failed.
+- On a phone: a More tab with a task finder, the record, the sandbox, settings and Add project; a task's details are
+  a sheet behind an Info button instead of a long scroll below the conversation.
 - Antigravity CLI and Copilot CLI no longer keep their sign-in in the sandbox for the whole turn: it is shown to the
   program until its conversation is open, then taken out before the prompt is sent, so the agent's tools and commands
   do not find it. The Sandbox tab and "Before you start" say so, and say when it cannot be done (the sign-in on another
   file system than Workroom's data folder). Not yet tried with the real programs.
 - A Copilot CLI reply that is only its own error line (such as "Error: You have exceeded your monthly quota") now
   fails the turn with those words, instead of showing as a finished answer.
-
 - Starting and answering a task on a phone: the tab bar has New task, a task's next steps (Finish, Ask for review,
   Retry, Stop) are under its title, and the reply box stays at the bottom of the screen above the tab bar instead of
   after the whole conversation.

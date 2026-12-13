@@ -18,6 +18,7 @@ const ICONS = {
   yes: ["M5 12.5l4.5 4.5L19 7"],
   no: ["M7 7l10 10", "M17 7L7 17"],
   info: ["M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18", "M12 11v6", "M12 7.5v.5"],
+  more: ["M5 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2", "M12 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2", "M19 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2"],
   branch: ["M6 3v12", "M6 15a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "M18 4a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "M18 10c0 5-6 4-12 6"],
 };
 function icon(name) {
@@ -28,6 +29,22 @@ function icon(name) {
   return svg;
 }
 for (const el of $$("[data-icon]")) el.replaceChildren(icon(el.dataset.icon));
+
+// The look: light or dark as the system is, unless this browser chose one in Settings.
+const THEME_KEY = "workroom.theme";
+function themeChoice() { try { return localStorage.getItem(THEME_KEY) ?? "system"; } catch { return "system"; } }
+function setTheme(v) {
+  try { if (v === "system") localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, v); } catch { /* private mode */ }
+  if (v === "light" || v === "dark") document.documentElement.dataset.theme = v; else delete document.documentElement.dataset.theme;
+}
+setTheme(themeChoice());
+// The small window under a button of the top bar, put under that button when it opens.
+for (const pop of $$(".pop")) pop.addEventListener("toggle", (e) => {
+  if (e.newState !== "open") return;
+  const r = document.querySelector(`[popovertarget="${pop.id}"]`).getBoundingClientRect();
+  pop.style.top = `${Math.round(r.bottom + 6)}px`;
+  pop.style.left = `${Math.round(Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8)))}px`;
+});
 
 function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
@@ -116,7 +133,7 @@ function statePill(task) {
   if (task.pending > 0) return h("span", { class: "pill bad" }, "needs your answer");
   if (turnFailed(task)) return h("span", { class: "pill bad", title: task.last_turn.outcome ?? "" }, "turn failed");
   const [word, cls] = STATE_WORDS[task.state] ?? [task.state, ""];
-  return h("span", { class: `pill ${cls}` }, word);
+  return h("span", { class: `pill ${cls} ${["working", "reviewing"].includes(task.state) ? "live" : ""}` }, word);
 }
 const when = (ts) => (ts ? new Date(ts * 1000).toLocaleTimeString() : "");
 const short = (sha) => (sha ?? "").slice(0, 10);
@@ -135,9 +152,27 @@ async function loadConsent(show = true) {
 }
 // The text as a person reads it: what agents can and can't do side by side, their rules, what is good to know, and
 // the paths and per-project settings it rests on folded under "Show details".
+// The same text as a picture: this machine, the sandbox in it with the agent and its copy, and the one way out to
+// the network, a proxy that lets through only the places on the list. Drawn from the text's own details.
+function wallPicture(t) {
+  const items = (label) => t.details.find((d) => d.label === label)?.items ?? [];
+  const net = t.details.find((d) => d.label === "Network");
+  const places = net?.code ? net.items : [];
+  const extra = [...items("Tool folders, read-only"), ...items("Other folders, read-only")].length;
+  return h("div", { class: "cs-picture", role: "img", "aria-label": places.length ? `Agents work in a sandbox on a copy of your project, on this machine. Their only way out is a proxy to ${places.join(", ")}.` : "Agents work in a sandbox on a copy of your project, on this machine, with no network at all." },
+    h("div", { class: "cs-machine" }, h("div", { class: "cs-label" }, "Your machine"),
+      h("div", { class: "cs-unseen" }, icon("no"), "Your home folder, keys and other projects: not seen"),
+      h("div", { class: "cs-box" }, h("div", { class: "cs-label" }, icon("shield"), "Sandbox"),
+        h("div", { class: "cs-agent" }, h("b", {}, "The agent"), h("span", {}, "a copy of the project"), extra ? h("span", {}, "folders you added, read-only") : null))),
+    h("div", { class: `cs-door ${places.length ? "" : "shut"}` }, h("span", { class: "cs-arrow" }), h("span", {}, places.length ? "one door: a proxy" : "no door")),
+    h("div", { class: "cs-out" }, h("div", { class: "cs-label" }, "The network"),
+      places.length ? h("ul", { class: "cs-list ok" }, places.map((x) => h("li", {}, h("span", { class: "cs-mark" }, icon("yes")), h("span", { class: "mono" }, x.replace(/:443$/, ""))))) : null,
+      h("ul", { class: "cs-list no" }, h("li", {}, h("span", { class: "cs-mark" }, icon("no")), h("span", {}, places.length ? "everything else" : "everywhere, the model's service too")))));
+}
 function consentNodes(t) {
   const list = (items, mark, cls) => h("ul", { class: `cs-list ${cls}` }, items.map((x) => h("li", {}, h("span", { class: "cs-mark" }, icon(mark)), h("span", {}, x))));
   return [
+    wallPicture(t),
     h("div", { class: "cs-card cs-two" },
       h("div", {}, h("div", { class: "cs-head ok" }, "Agents can"), list(t.can, "yes", "ok")),
       h("div", {}, h("div", { class: "cs-head no" }, "Agents can't"), list(t.cannot, "no", "no"))),
@@ -146,7 +181,7 @@ function consentNodes(t) {
       t.rules_note.map((n) => h("p", { class: "dim small cs-note" }, n))),
     t.projects ? h("div", { class: "cs-card" }, h("div", { class: "cs-head" }, "Projects with their own settings"), h("p", { class: "cs-note" }, t.projects)) : null,
     h("div", { class: "cs-card" }, h("div", { class: "cs-head" }, "Good to know"), list(t.good_to_know, "info", "info")),
-    h("details", { class: "cs-details" }, h("summary", {}, "Show details"),
+    h("details", { class: "cs-details" }, h("summary", {}, "Read the details"),
       h("dl", {}, t.details.map((d) => [h("dt", {}, d.label), h("dd", {}, d.items.map((x) => h("div", { class: d.code ? "mono" : "" }, x)))]))),
   ].filter(Boolean); // replaceChildren would write a left-out card as the word "null"
 }
@@ -313,13 +348,31 @@ function renderSettings() {
   });
   const advanced = v.settings.filter((r) => r.by === "environment");
   $("#settings-body").replaceChildren(...SECTIONS.map(([k, words]) => h("section", { class: "settings-sec", "data-section": k, hidden: S.settingsSection !== k },
-    h("h3", {}, words), ...rows(k),
+    h("h3", {}, words), ...rows(k), ...(k === "general" ? browserRows() : []),
     k === "advanced" ? h("div", { class: "setting-extra" },
       h("div", { class: "setting-label" }, "Settings file"), h("div", { class: "mono small" }, v.file ?? "None: set HOME or WORKROOM_CONFIG."),
       h("div", { class: "setting-label spaced" }, "Decided by the environment"),
       advanced.length ? h("ul", { class: "plain small" }, advanced.map((r) => h("li", {}, h("span", { class: "mono" }, r.variable), ` sets ${r.key}, over the file`))) : h("div", { class: "dim small" }, "Nothing: the file and the defaults decide every setting."),
       h("p", { class: "dim small" }, "Every change made here is written to the record. In a terminal: workroom config set KEY VALUE")) : null)));
   restartBar("#settings-restart", v.settings.filter((r) => r.restart), v.settings.some((r) => r.restart && r.widening));
+}
+// Two choices kept in this browser, not in the settings file: the look, and notifications.
+function browserRows() {
+  const seg = (key, label, help, choices, current, pick, note) => h("div", { class: "setting", "data-key": key },
+    h("div", { class: "setting-text" }, h("div", { class: "setting-label" }, label), h("div", { class: "setting-help" }, help),
+      h("div", { class: "setting-key" }, "kept in this browser"), note ? h("div", { class: "setting-note" }, note) : null),
+    h("div", { class: "setting-control" }, h("div", { class: "seg setting-seg", role: "group", "aria-label": label },
+      choices.map(([v, words]) => h("button", { type: "button", "data-value": v, "data-fid": `browser:${key}:${v}`, "aria-pressed": String(current === v), class: current === v ? "on" : "",
+        onclick: () => { if (current !== v) pick(v); } }, words)))));
+  const rows = [h("h3", { class: "settings-sub" }, "This browser"),
+    seg("browser.theme", "Look", "Light or dark, or as this device is set.", [["system", "As the system"], ["light", "Light"], ["dark", "Dark"]], themeChoice(),
+      (v) => { setTheme(v); keepFocus(renderSettings); })];
+  if (typeof Notification !== "undefined") {
+    rows.push(seg("browser.notify", "Notifications", "A browser notification when an agent waits on you and this page is not in view.", [["off", "Off"], ["on", "On"]], notifyOn() ? "on" : "off",
+      (v) => (v === "on" ? turnNotifyOn() : turnNotifyOff()).catch((e) => toast(e.message, true)).finally(() => keepFocus(renderSettings)),
+      Notification.permission === "denied" ? "This browser blocks notifications from this page: allow them in its site settings." : null));
+  }
+  return rows;
 }
 // One bar for every change that waits for a restart, with the button that restarts.
 function restartBar(sel, waiting, widening) {
@@ -389,7 +442,7 @@ async function loadState() {
   S.state = await api("GET", "/api/state");
   const st = S.state;
   const net = st.agent.network ?? [];
-  $("#agent-line").replaceChildren(icon("shield"), `${st.agent.sandbox} · net: ${net.length ? net.map((x) => x.replace(/:443$/, "")).join(", ") : "none"}`);
+  renderWall(st.agent, net);
   const sel = $("#task-project");
   const chosen = sel.value;
   fillPicker(sel, projectOptions(st.projects), chosen || st.projects[0]?.id);
@@ -401,6 +454,15 @@ async function loadState() {
   noticeWaiting(st);
 }
 const projectName = (id) => S.state?.projects.find((p) => p.id === id)?.name ?? "";
+// The top bar says where agents run in a few words, and its popover has the detail.
+function renderWall(a, net) {
+  const fenced = !!a.sandbox && a.sandbox !== "not fenced";
+  const b = $("#agent-line");
+  b.replaceChildren(icon("shield"), `${fenced ? "Sandboxed" : "Not sandboxed"}, ${net.length ? `reaches ${net.length} place${net.length === 1 ? "" : "s"}` : "no network"}`);
+  b.className = `chip ${fenced ? "" : "bad"}`;
+  $("#wall-pop").replaceChildren(h("h4", {}, "Where agents run"), sandboxFacts(),
+    h("div", { class: "row spaced" }, h("button", { type: "button", onclick: () => { $("#wall-pop").hidePopover(); go("sandbox"); } }, "Open the Sandbox page")));
+}
 // The left column: where to go, and every task under its project, with a dot for where it stands.
 function renderSide() {
   const st = S.state;
@@ -434,6 +496,14 @@ const TITLE = document.title;
 const NOTIFY_KEY = "workroom.notify";
 const READY_STATES = new Set(["idle", "reviewed"]);
 const seen = { asks: null, states: null };
+// The tab's icon: the logo, with an amber dot while something waits on the person, a green one while agents work.
+let faviconDot;
+function favicon(dot) {
+  if (dot === faviconDot) return;
+  faviconDot = dot;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#3b7be8" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="4"/>${dot ? `<circle cx="19" cy="5" r="5" fill="${dot}" stroke="none"/>` : ""}</svg>`;
+  $("#favicon").href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
 function notifyOn() { return typeof Notification !== "undefined" && Notification.permission === "granted" && localStorage.getItem(NOTIFY_KEY) === "on"; }
 function notify(text, body, taskId, tag) {
   if (!notifyOn() || (!document.hidden && S.open === taskId)) return;
@@ -444,7 +514,9 @@ function notify(text, body, taskId, tag) {
 }
 function noticeWaiting(st) {
   const waiting = st.waiting ?? [];
-  document.title = waiting.length ? `(${waiting.length}) ${TITLE}` : TITLE;
+  const running = (st.tasks ?? []).filter((t) => ["working", "reviewing"].includes(t.state)).length;
+  document.title = `${waiting.length ? `(${waiting.length}) ` : ""}${running ? `${running} running · ` : ""}${TITLE}`;
+  favicon(waiting.length ? "#e8a93b" : running ? "#4cc38a" : null);
   const asks = new Set(waiting.map((w) => w.permission_id));
   const states = new Map((st.tasks ?? []).map((t) => [t.id, t.state]));
   if (seen.asks) {
@@ -461,23 +533,22 @@ function noticeWaiting(st) {
       }
     }
   }
+  if (seen.asks && waiting.some((w) => !seen.asks.has(w.permission_id))) offerNotify();
   seen.asks = asks; seen.states = states;
-  renderNotifyToggle();
 }
-function renderNotifyToggle() {
-  const b = $("#notify-toggle");
-  if (typeof Notification === "undefined") { b.hidden = true; return; }
-  const blocked = Notification.permission === "denied";
-  b.textContent = blocked ? "notifications blocked" : notifyOn() ? "notifications on" : "notify me";
-  b.className = `chip ${notifyOn() ? "on" : ""}`;
-  b.title = blocked ? "This browser blocks notifications from this page; allow them in its site settings" : notifyOn() ? "Click to stop the notifications" : "A browser notification when an agent waits on you and this page is not in view";
+// Notifications are turned on and off in Settings. The first time an agent waits on the person, the page offers them
+// once, in this browser, if the browser has not been asked yet.
+function offerNotify() {
+  if (typeof Notification === "undefined" || Notification.permission !== "default") return;
+  try { if (localStorage.getItem(NOTIFY_KEY) || localStorage.getItem(`${NOTIFY_KEY}.offered`)) return; localStorage.setItem(`${NOTIFY_KEY}.offered`, "1"); } catch { return; }
+  toast("An agent waits on you. Get a browser notification when this page is not in view?", false, { label: "Turn on", run: () => turnNotifyOn().catch((e) => toast(e.message, true)) });
 }
-async function toggleNotify() {
-  if (notifyOn()) { localStorage.setItem(NOTIFY_KEY, "off"); return renderNotifyToggle(); }
+async function turnNotifyOn() {
   const answer = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
   if (answer === "granted") localStorage.setItem(NOTIFY_KEY, "on");
-  renderNotifyToggle();
+  else toast("This browser blocks notifications from this page. Allow them in its site settings.", true);
 }
+async function turnNotifyOff() { localStorage.setItem(NOTIFY_KEY, "off"); }
 // ------------------------------------------------------------------ the project's check
 
 // The command Workroom runs on a task's work after each turn of the agent, set per project. Any command that ends
@@ -887,6 +958,8 @@ function showView(name) {
   $("#task").hidden = name !== "task";
   $("#main").classList.toggle("full", name === "task");
   for (const b of $$(".nav-item[data-view], #tabbar [data-view]")) b.classList.toggle("on", b.dataset.view === name);
+  $("#tab-more").classList.toggle("on", ["record", "sandbox"].includes(name));
+  $("#more").hidden = true; infoSheet(false);
   if (name !== "task") { S.open = null; for (const b of $$(".tnav.open")) b.classList.remove("open"); }
   if (name === "record") renderRecordView();
   if (name === "sandbox") renderSandboxView();
@@ -1001,6 +1074,7 @@ async function renderCockpit() {
   $("#cockpit-sum").textContent = `${tasks.length} task${tasks.length === 1 ? "" : "s"} across ${projects} project${projects === 1 ? "" : "s"} · ${running.length} running · ${needs.length} need${needs.length === 1 ? "s" : ""} you`;
   $("#empty").hidden = st.projects.length > 0;
   $("#cockpit-overview").hidden = $("#board-section").hidden = st.projects.length === 0;
+  $("#no-tasks").hidden = !st.projects.length || tasks.length > 0;
   if (await loadAsks(needs)) return renderCockpit();
   $("#needs-n").textContent = String(needs.length);
   const cards = needs.map(needCard);
@@ -1021,7 +1095,9 @@ async function renderCockpit() {
   col.reviewed = needs.filter((t) => stageOf(t) === "reviewed");
   $("#board").replaceChildren(...BOARD.map(([key, title, cls]) => h("div", { class: "col", "data-col": key },
     h("h5", { class: `sec ${cls}` }, `${title} · ${col[key].length}`),
-    col[key].map((t) => h("div", { class: "bcard", "data-task": t.id, onclick: () => go(`task-${t.id}`) }, h("span", { class: "k" }, `T${t.id} · ${projectName(t.project_id)}`), t.title)))));
+    col[key].length ? col[key].map((t) => h("div", { class: "bcard", "data-task": t.id, "data-stage": stageOf(t), title: stageOf(t) === "failed" ? failWords(t.last_turn) : null, onclick: () => go(`task-${t.id}`) },
+      h("span", { class: "k" }, `T${t.id} · ${projectName(t.project_id)}${stageOf(t) === "failed" ? " · turn failed" : ""}`), t.title))
+      : h("div", { class: "col-empty" }, "Nothing here"))));
   happenedSoon();
 }
 
@@ -1029,12 +1105,18 @@ async function renderCockpit() {
 const ACTION_WORDS = {
   "task.create": (d) => `new task: ${d.title ?? ""}`, "task.start": () => "started", "task.merge": (d) => `finished into ${d.into ?? "the base"}`,
   "task.discard": () => "discarded", "task.sendback": () => "sent back to the author", "task.update": () => "updated from the base",
-  "permission.ask": (d) => `asks: ${d.what ?? d.tool ?? ""}`, "permission.answer": (d) => `${d.decision === "deny" ? "denied" : d.decision === "allow_always" ? "always allowed" : "allowed"} ${d.tool ?? ""}`,
+  "permission.ask": (d) => (d.tool === "AskUserQuestion" ? `asks: ${d.what ?? "a question"}` : `asks to use ${d.tool ?? "a tool"}${d.what ? `: ${d.what}` : ""}`),
+  "permission.answer": (d) => (d.tool === "AskUserQuestion" ? (d.decision === "deny" ? "declined a question" : "answered a question") : `${d.decision === "deny" ? "denied" : d.decision === "allow_always" ? "always allowed" : "allowed"} ${d.tool ?? ""}`),
   "permission.rule": (d) => `${d.decision === "deny" ? "refused" : "allowed"} by a rule: ${d.what ?? d.tool ?? ""}`,
   "review.start": () => "review started", "review.verdict": (d) => `review finished · ${d.verdict === "approve" ? "approve" : d.verdict === "request_changes" ? "changes asked" : "no verdict"}`,
   "prompt.send": (d) => (d.role === "reviewer" ? "asked the reviewer" : `prompt: ${String(d.text ?? "").split("\n")[0]}`), "turn.end": (d) => `turn ended${d.state === "failed" ? " with an error" : ""}`,
   "work.commit": (d) => `committed ${short(d.commit).slice(0, 7)}`, "consent.accept": () => "accepted Before you start", "project.add": (d) => `added a project ${d.name ?? ""}`,
-  "settings.set": (d) => `set ${d.key ?? "a setting"}`, "settings.unset": (d) => `took ${d.key ?? "a setting"} out of the file`, "workroom.start": () => "Workroom started", "session.sandbox": () => "sandbox up", "session.stop": () => "stopped", "work.problem": (d) => `problem: ${d.what ?? ""}`,
+  "settings.set": (d) => `set ${settingNoun(d.key)} to ${settingValue(d.key, d.value)}`, "settings.unset": (d) => `set ${settingNoun(d.key)} back to the default`,
+  "settings.project.set": (d) => `set ${settingNoun(d.key)} to ${settingValue(d.key, d.value)} in ${folderName(d.project)}`,
+  "settings.project.unset": (d) => `set ${settingNoun(d.key)} in ${folderName(d.project)} back to every project's`,
+  "workroom.restart": () => "restarted Workroom", "project.check_command": (d) => (d.command ? `set the check command to ${d.command}` : "took the check command away"),
+  "project.clone": (d) => `cloned ${d.url ?? "a repository"}`, "project.new_folder": (d) => `made a new folder ${folderName(d.path ?? d.folder)}`, "project.track": () => "started tracking a folder with git",
+  "page.password_chosen": () => "chose the page password", "page.sign_in": () => "signed in to the page", "page.sign_out": () => "signed out of the page", "workroom.start": () => "Workroom started", "session.sandbox": () => "sandbox up", "session.stop": () => "stopped", "work.problem": (d) => `problem: ${d.what ?? ""}`,
   "work.takeback": (d) => `brought back ${d.written ?? 0} file${d.written === 1 ? "" : "s"}${d.removed ? `, ${d.removed} removed` : ""}`,
   "work.left_out": (d) => `left out of the commit as build output: ${(d.build_output ?? []).join(", ")}`,
   "check.run": (d) => `check ${d.state === "passed" ? "passed" : d.state === "failed" ? "failed" : "could not run"} on ${short(d.head).slice(0, 7)}`,
@@ -1044,6 +1126,17 @@ const ACTION_WORDS = {
   "agent.sign_in_out": () => "took the agent's sign-in out of the sandbox before the prompt", "agent.sign_in_left": () => "could not take the agent's sign-in out of the sandbox",
   "agent.reply_error": (d) => `the agent's reply was an error: ${d.text ?? ""}`,
 };
+// A setting as a person names it in a sentence ("set commands to Deny"), and its value in the page's words.
+const SETTING_NOUNS = { "rules.edits": "file edits", "rules.commands": "commands", "rules.other_tools": "other tools", "rules.finish_unreviewed": "finishing without a review", "agent.egress": "the network list", "agent.tools": "the tool folders", "agent.extra_ro": "the read-only folders" };
+const settingNoun = (key) => SETTING_NOUNS[key] ?? (SETTING_WORDS[key]?.[1] ?? key ?? "a setting").toLowerCase();
+function settingValue(key, value) {
+  if (value === null || value === undefined) return "the default";
+  if (CHOICE_WORDS[value]) return CHOICE_WORDS[value];
+  if (key === "agent.egress") return value ? value.split(",").map((x) => x.trim().replace(/:443$/, "")).join(", ") : "nothing";
+  const shown = choiceLabel(key, value)[0];
+  return shown.length > 60 ? `${shown.slice(0, 60)}…` : shown;
+}
+const folderName = (dir) => String(dir ?? "").split("/").filter(Boolean).pop() ?? "a project";
 // An action this page has no words for yet is still read as words, not as a key.
 const actionWords = (e) => (ACTION_WORDS[e.action] ?? (() => e.action.replace(/[._]/g, " ")))(e.detail ?? {});
 let happenedTimer = null, happenedAt = 0;
@@ -1056,7 +1149,7 @@ function happenedSoon() {
     $("#happened").replaceChildren(...(rec.entries.length ? [...rec.entries].reverse().flatMap((e) => {
       const task = /^task\/(\d+)$/.exec(e.subject ?? "")?.[1];
       const you = e.actor === "person";
-      const who = you ? "you" : task ? `T${task}` : e.actor;
+      const who = you ? "you" : task ? `T${task}` : whoWords(e);
       const words = local(actionWords(e));
       return [h("span", { class: "ts" }, when(e.ts)), h("span", { class: `who ${you ? "you" : task ? "task" : ""} ${/problem|refus|deny/.test(e.action) ? "bad" : ""}` }, who),
         h("span", { class: "what", title: words }, you && task ? `${words} · T${task}` : words)];
@@ -1064,10 +1157,15 @@ function happenedSoon() {
   }, Math.max(300, 3000 - (Date.now() - happenedAt)));
 }
 
+// A view with nothing in it says so in one line, with the one thing to do next.
+function emptyState(text, label, run) {
+  return h("div", { class: "empty-state" }, h("span", {}, text), label ? h("button", { class: "primary", type: "button", onclick: run }, label) : null);
+}
 function renderTaskTable() {
   const st = S.state;
   if (!st) return;
-  $("#task-table").replaceChildren(h("table", { class: "tasks" }, h("thead", {}, h("tr", {}, ["", "task", "project", "state", "review", "model", "check", "since"].map((x) => h("th", {}, x)))),
+  if (!st.tasks.length) $("#task-table").replaceChildren(st.projects.length ? emptyState("No tasks yet.", "New task", () => newTask()) : emptyState("No tasks yet. A task needs a project first.", "Add a project", openProjectDialog));
+  else $("#task-table").replaceChildren(h("table", { class: "tasks" }, h("thead", {}, h("tr", {}, ["", "task", "project", "state", "review", "model", "check", "since"].map((x) => h("th", {}, x)))),
     h("tbody", {}, st.tasks.map((t) => h("tr", { class: "click", "data-task": t.id, onclick: () => go(`task-${t.id}`) },
       h("td", { class: "dim t-key" }, `T${t.id}`), h("td", { class: "t-title" }, t.title), h("td", { class: "t-project" }, projectName(t.project_id)), h("td", { class: "t-state" }, statePill(t)),
       h("td", { class: "t-review", "data-label": "review" }, t.review ? `${t.review === "approve" ? "approve" : "changes asked"}${t.review_current ? "" : " (out of date)"}` : ""),
@@ -1076,17 +1174,32 @@ function renderTaskTable() {
     h("tbody", {}, st.projects.map((p) => h("tr", { "data-project": p.id }, h("td", { class: "p-name" }, p.name), h("td", { class: "mono dim p-path" }, p.path), h("td", { class: "mono p-base", "data-label": "base" }, p.base_branch), h("td", { class: "p-check", "data-label": "check command" }, checkCommandRow(p)),
       h("td", { class: "p-own" }, h("button", { class: "project-settings-open", type: "button", title: "What this project's agents may reach and do, in place of what every project has", onclick: () => openProjectSettings(p.id) },
         p.own_settings?.length ? `${p.own_settings.length} of its own` : "as every project"))))))
-    : h("p", { class: "empty-note" }, "No project yet."));
+    : emptyState("No project yet.", "Add a project", openProjectDialog));
 }
 function verifyBanner(ver, id) {
   return h("div", { class: `banner ${ver.ok ? "ok" : "bad"}`, id },
     ver.ok ? `The record checks out: ${ver.entries} entries, each chained to the one before, all ${ver.anchored} matched against the second copy.` : `The record does NOT check out: ${(ver.problems ?? []).map((p) => p.problem).join("; ")}`,
     h("div", { class: "small mono" }, ver.command ?? ""));
 }
+// The record as sentences ("You allowed Bash · T2"); each entry's own words, as written, fold out under it.
+const capital = (x) => String(x ?? "").replace(/^./, (c) => c.toUpperCase());
+function whoWords(e) {
+  const [who, name] = String(e.actor ?? "").split(":");
+  if (who === "person") return "You";
+  if (who === "workroom") return "Workroom";
+  if (who === "reviewer") return name ? `Reviewer (${capital(name)})` : "Reviewer";
+  if (who === "agent" || who === "author") return name ? capital(name) : agentName("author");
+  return capital(e.actor);
+}
 function recordTable(entries) {
-  return h("table", { class: "record" }, h("thead", {}, h("tr", {}, ["#", "time", "who", "what", "detail"].map((x) => h("th", {}, x)))),
-    h("tbody", {}, entries.map((e) => h("tr", { "data-action": e.action }, h("td", { class: "r-seq" }, e.seq), h("td", { class: "r-when" }, when(e.ts)), h("td", { class: "r-who" }, e.actor), h("td", { class: "r-what" }, e.action),
-      h("td", { class: "detail" }, detailWords(e.detail))))));
+  return h("table", { class: "record" }, h("thead", {}, h("tr", {}, ["#", "time", "who", "what"].map((x) => h("th", {}, x)))),
+    h("tbody", {}, entries.map((e) => {
+      const task = /^task\/(\d+)$/.exec(e.subject ?? "")?.[1];
+      const words = local(actionWords(e));
+      return h("tr", { "data-action": e.action }, h("td", { class: "r-seq" }, e.seq), h("td", { class: "r-when" }, when(e.ts)), h("td", { class: "r-who" }, whoWords(e)),
+        h("td", { class: "detail r-what" }, h("details", {}, h("summary", {}, words.charAt(0).toUpperCase() + words.slice(1), task ? h("span", { class: "dim" }, ` · T${task}`) : null),
+          h("div", { class: "r-raw" }, h("div", {}, h("span", { class: "dim" }, "entry "), e.action, e.subject ? h("span", { class: "dim" }, ` · ${e.subject}`) : null), detailWords(e.detail)))));
+    })));
 }
 async function renderRecordView() {
   const [rec, ver] = await Promise.all([api("GET", "/api/record?limit=500"), api("GET", "/api/record/verify")]).catch((e) => [{ entries: [] }, { ok: false, problems: [{ problem: e.message }] }]);
@@ -1103,14 +1216,14 @@ function sandboxFacts() {
     h("dt", {}, "Network"), h("dd", {}, (a.network ?? []).length ? `only ${a.network.join(", ")}, through a proxy run for each session` : "none"),
     h("dt", {}, "Sign-in"), h("dd", {}, a.sign_in ?? ""),
     h("dt", {}, "Files"), h("dd", {}, "a copy of the task's worktree with no git metadata; what comes back is checked, then committed on the task's branch"),
-    Object.keys(r).length ? [h("dt", {}, "Your rules"), h("dd", {}, Object.entries(r).map(([k, v]) => `${k.replaceAll("_", " ")}: ${v}`).join(" · "))] : null);
+    Object.keys(r).length ? [h("dt", {}, "Your rules"), h("dd", {}, Object.entries(r).map(([k, v]) => `${RULE_WORDS[`rules.${k}`]?.[0] ?? k.replaceAll("_", " ")}: ${CHOICE_WORDS[v] ?? v}`).join(" · "))] : null);
 }
 function renderSandboxView() { $("#sandbox-all").replaceChildren(h("div", { class: "panel" }, sandboxFacts())); }
 
 // ------------------------------------------------------------------ one task
 
 async function openTask(id) {
-  S.open = id; S.looked = null; S.seen = new Set(); S.tab = "session"; asksKey = null; chatLast = null; S.files = null;
+  S.open = id; S.looked = null; S.seen = new Set(); S.tab = "session"; asksKey = null; chatLast = null; S.files = null; S.step = null;
   $("#stream").replaceChildren(); $("#asks").replaceChildren(); $("#followup").value = "";
   showView("task");
   $("#t-key").textContent = `T${id}`;
@@ -1185,6 +1298,7 @@ function renderMeta() {
   $("#chip-model").textContent = task.model || "agent's default model";
   $("#chip-edits").textContent = rules.edits === "allow" ? "file edits: allowed by your rules" : rules.edits === "deny" ? "file edits: refused by your rules" : task.mode === "accept-edits" ? "file edits: allowed in the sandbox" : "file edits: ask me each time";
   renderAsks(permissions);
+  renderWorking();
   renderDetails();
   phoneActions();
 }
@@ -1344,10 +1458,34 @@ function chatEvent(e) {
       d.output ? h("pre", { class: `toolout ${passed ? "v-verbose" : ""}` }, d.output.split("\n").slice(-12).join("\n")) : null));
   }
 }
+// While an agent works, the last row of the conversation says so: what it is doing now, for how long, and a Stop.
+function noteStep(e) {
+  const d = e.data ?? {};
+  const words = { tool: () => `${TOOL_VERB[d.name] ?? d.name} ${toolWords(d.name, d.input)}`, think: () => "thinking", say: () => null, tool_result: () => S.step?.words,
+    check: () => (d.state === "running" ? "Workroom runs the check" : null), prompt: () => (d.role === "reviewer" ? "reading the change" : "starting the turn"), result: () => null }[e.kind];
+  if (!words) return;
+  S.step = { words: words(), ts: e.ts };
+  renderWorking();
+}
+function renderWorking() {
+  const v = S.view, el = $("#working");
+  const on = !!v && ["working", "reviewing"].includes(v.task.state) && !v.permissions.length;
+  el.hidden = !on;
+  if (!on) return;
+  const turn = [...(v.turns ?? [])].reverse().find((t) => t.state === "running");
+  const since = turn?.started_ts ?? v.task.state_ts ?? Date.now() / 1000;
+  const s = Math.max(0, Math.floor(Date.now() / 1000 - since));
+  const who = v.task.state === "reviewing" ? "The reviewer" : agentName("author");
+  $(".w-what", el).textContent = `${who} is ${S.step?.words ? (/^(thinking|reading|starting)/.test(S.step.words) ? S.step.words : `working: ${S.step.words}`) : "working"}`;
+  $(".w-what", el).title = $(".w-what", el).textContent;
+  $(".w-time", el).textContent = s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+}
+setInterval(() => { if (S.viewName === "task" && !$("#working").hidden) renderWorking(); }, 1000);
 function appendEvent(e) {
   if (S.seen.has(e.id)) return;
   S.seen.add(e.id);
   if (!STREAM_KINDS.has(e.kind)) return;
+  noteStep(e);
   const box = $("#stream");
   const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   $(".chat-empty", box)?.remove();
@@ -1392,15 +1530,20 @@ function permissionCard(p) {
       h("button", { class: "danger perm-deny", type: "button", onclick: () => answer(p.id, { decision: "deny", message: why.value }) }, "Deny")),
     h("label", { class: "why" }, "Why not? (sent to the agent with a deny)", why));
 }
+// One question with one answer to pick: a click on an option is the answer, sent at once. Several questions, or
+// several answers to pick, are sent together with Send answer. Words of the person's own always go with Send.
 function questionCard(p) {
   const chosen = {}, own = {};
-  const blocks = (p.input?.questions ?? []).map((q) => {
+  const questions = p.input?.questions ?? [];
+  const oneClick = questions.length === 1 && !questions[0].multiSelect;
+  const blocks = questions.map((q) => {
     chosen[q.question] = [];
-    const buttons = (q.options ?? []).map((o) => h("button", { class: "q-option", type: "button", title: o.description ?? "", "data-label": o.label, onclick: (ev) => {
+    const buttons = (q.options ?? []).map((o) => h("button", { class: "q-option", type: "button", title: o.description ?? "", "data-label": o.label, "aria-pressed": "false", onclick: (ev) => {
       const list = chosen[q.question];
-      if (q.multiSelect) { const at = list.indexOf(o.label); if (at >= 0) list.splice(at, 1); else list.push(o.label); ev.currentTarget.classList.toggle("on"); }
-      else { chosen[q.question] = [o.label]; for (const b of buttons) b.classList.toggle("on", b === ev.currentTarget); }
-    } }, o.label));
+      if (q.multiSelect) { const at = list.indexOf(o.label); if (at >= 0) list.splice(at, 1); else list.push(o.label); ev.currentTarget.classList.toggle("on"); ev.currentTarget.setAttribute("aria-pressed", String(at < 0)); }
+      else { chosen[q.question] = [o.label]; for (const b of buttons) { b.classList.toggle("on", b === ev.currentTarget); b.setAttribute("aria-pressed", String(b === ev.currentTarget)); } }
+      if (oneClick && !own[q.question].value.trim()) { for (const b of buttons) b.disabled = true; answer(p.id, { decision: "allow", answers: { [q.question]: o.label } }); }
+    } }, o.label, o.description && o.description !== o.label ? h("span", { class: "q-help" }, o.description) : null));
     own[q.question] = h("input", { type: "text", class: "q-own", placeholder: "Or answer in your own words" });
     return h("div", {}, h("h4", {}, q.question), h("div", { class: "row" }, buttons, own[q.question]));
   });
@@ -1413,7 +1556,7 @@ function questionCard(p) {
     }
     answer(p.id, { decision: "allow", answers });
   };
-  return h("div", { class: "ask-card perm question", "data-perm": p.id }, h("div", { class: "dim small" }, "The agent asks you"), blocks,
+  return h("div", { class: "ask-card perm question", "data-perm": p.id }, h("div", { class: "dim small" }, oneClick ? "The agent asks you. Pick an answer, or write your own and send it." : "The agent asks you"), blocks,
     h("div", { class: "row spaced" },
       h("button", { class: "primary q-send", type: "button", onclick: send }, "Send answer"),
       h("button", { class: "danger perm-deny", type: "button", onclick: () => answer(p.id, { decision: "deny", message: "The person did not answer the question." }) }, "Decline")));
@@ -1572,10 +1715,22 @@ async function checkRecord(fresh = false) {
   const pill = $("#record-pill");
   try {
     const v = await api("GET", `/api/record/verify${fresh ? "?fresh=1" : ""}`);
-    S.verified = v; pill.replaceChildren(icon("link"), v.ok ? `record ${v.entries} · checks out` : "record: DOES NOT CHECK OUT"); pill.className = `chip mono ${v.ok ? "ok" : "bad"}`;
-    pill.title = `The record of every step, and whether it checks out. Last checked ${when(v.checked_ts)}; click to check it all again.`;
+    S.verified = v; pill.replaceChildren(icon(v.ok ? "yes" : "no"), v.ok ? "Record verified" : "Record does not check out"); pill.className = `chip ${v.ok ? "ok" : "bad"}`;
+    renderRecordPop();
   }
-  catch (e) { pill.textContent = "record: cannot be read"; pill.className = "chip mono bad"; }
+  catch (e) { pill.replaceChildren(icon("no"), "Record cannot be read"); pill.className = "chip bad"; renderRecordPop(e.message); }
+}
+// The record button's popover: how many entries, whether they check out, when that was checked.
+function renderRecordPop(error) {
+  const v = S.verified;
+  $("#record-pop").replaceChildren(h("h4", {}, "The record of every step"),
+    h("p", { class: "small" }, error ? `It cannot be read: ${error}` : !v ? "Not checked yet."
+      : v.ok ? `${v.entries} entries, each chained to the one before${v.anchored ? `, all ${v.anchored} matched against the second copy` : ""}. It checks out.`
+      : `It does NOT check out: ${(v.problems ?? []).map((p) => p.problem).join("; ")}`),
+    v?.checked_ts ? h("p", { class: "dim small" }, `Last checked ${when(v.checked_ts)}.`) : null,
+    h("div", { class: "row" },
+      h("button", { type: "button", class: "rec-check", onclick: () => checkRecord(true) }, "Check it all again"),
+      h("button", { type: "button", class: "primary rec-open", onclick: () => { $("#record-pop").hidePopover(); go("record"); } }, "Open the record")));
 }
 
 const taskAct = (path, body, ok) => act(() => api("POST", `/api/tasks/${S.open}/${path}`, body ?? {}), ok);
@@ -1600,6 +1755,34 @@ function newTask(projectId) {
 }
 $("#task-new").addEventListener("click", () => newTask());
 $("#tab-new").addEventListener("click", () => newTask());
+// On a phone, what the tab bar has no room for is under More: finding a task, the record, the sandbox, settings.
+function openMore() {
+  $("#more-record").textContent = $("#record-pill").textContent;
+  $("#more-wall").textContent = $("#agent-line").textContent;
+  $("#more-find").value = ""; renderFound();
+  $("#more").hidden = false;
+}
+function renderFound() {
+  const q = $("#more-find").value.trim().toLowerCase();
+  const n = Number(/^t?(\d+)$/.exec(q)?.[1]);
+  const tasks = S.state?.tasks ?? [];
+  const hits = q ? tasks.filter((t) => t.id === n || `t${t.id} ${t.title} ${projectName(t.project_id)}`.toLowerCase().includes(q)) : tasks.filter((t) => t.state !== "merged").slice(0, 5);
+  $("#more-found").replaceChildren(...(hits.length ? hits.slice(0, 8).map((t) => h("button", { class: "mini", type: "button", "data-task": t.id, onclick: () => { $("#more").hidden = true; go(`task-${t.id}`); } },
+    h("span", { class: `dot ${STAGE_DOT[stageOf(t)]}` }), h("span", { class: "t" }, `T${t.id} ${t.title}`), h("span", { class: "dim small" }, projectName(t.project_id))))
+    : [h("div", { class: "empty-note" }, q ? `No task matches "${$("#more-find").value.trim()}".` : "No open tasks.")]));
+}
+$("#tab-more").addEventListener("click", openMore);
+$("#more-find").addEventListener("input", renderFound);
+$("#more-close").addEventListener("click", () => ($("#more").hidden = true));
+$("#more-settings").addEventListener("click", () => { $("#more").hidden = true; openSettings(); });
+$("#more-project").addEventListener("click", () => { $("#more").hidden = true; openProjectDialog(); });
+$("#more").addEventListener("click", (e) => { if (e.target === $("#more")) $("#more").hidden = true; });
+// On a phone a task's details are a sheet behind its Info button, so the conversation comes right after the title.
+function infoSheet(open) { $("#task").classList.toggle("info-open", open); $("#t-info").setAttribute("aria-expanded", String(open)); }
+$("#t-info").addEventListener("click", () => infoSheet(!$("#task").classList.contains("info-open")));
+$("#details-close").addEventListener("click", () => infoSheet(false));
+$("#task").addEventListener("click", (e) => { if (e.target === $("#task")) infoSheet(false); });
+$("#no-tasks-new").addEventListener("click", () => newTask());
 $("#task-cancel").addEventListener("click", () => ($("#task-dialog").hidden = true));
 for (const b of $$("[data-view]")) b.addEventListener("click", () => go(b.dataset.view));
 $("#cockpit-mode").addEventListener("click", (e) => {
@@ -1624,6 +1807,7 @@ window.addEventListener("hashchange", route);
 $("#task-create").addEventListener("click", createTask);
 $("#act-start").addEventListener("click", () => taskAct("start", {}, "The agent is starting in its sandbox."));
 $("#act-stop").addEventListener("click", () => taskAct("stop", {}, "Stopped."));
+$("#working-stop").addEventListener("click", () => $("#act-stop").click());
 $("#act-retry").addEventListener("click", () => retryTurn(S.open));
 $("#act-review").addEventListener("click", () => taskAct("review", {}, "A second agent is reviewing the change."));
 // The commit the person looked at in the Changes tab goes along, or the one this page knows of when they did not look: a
@@ -1679,8 +1863,6 @@ $("#ps-close").addEventListener("click", () => ($("#project-settings").hidden = 
 $("#task-project").addEventListener("change", () => editsChoice(editsRuleOf($("#task-project").value)));
 $("#consent-later").addEventListener("click", () => ($("#consent").hidden = true));
 $("#consent-open").addEventListener("click", () => loadConsent().then(showConsent).catch((e) => toast(e.message, true)));
-$("#notify-toggle").addEventListener("click", () => toggleNotify().catch((e) => toast(e.message, true)));
-$("#record-pill").addEventListener("click", () => { checkRecord(true); go("record"); });
 
 // A consent that cannot be read stops no one from seeing their tasks: an agent's start asks for it again anyway.
 await loadConsent(false).catch((e) => toast(`"Before you start" could not be read: ${e.message}`, true));

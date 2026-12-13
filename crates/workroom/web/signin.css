@@ -1,16 +1,25 @@
-:root { --bg:#f5f6f8; --panel:#fff; --line:#dfe3e8; --ink:#1c2430; --dim:#667085; --accent:#1f5fbf; --bad:#b42318; }
+/* The sign-in page in the app's own colours and type, light or dark as the system is, so it reads as the same product. */
+:root {
+  color-scheme:light dark;
+  --bg:light-dark(#f6f6f6, #121212); --panel:light-dark(#ffffff, #1b1b1b); --panel2:light-dark(#f1f1f1, #202020); --line:light-dark(#e2e2e2, #2b2b2b);
+  --line2:light-dark(#d0d0d0, #363636); --ink:light-dark(#161616, #e8e8e8); --dim:light-dark(#5c5c5c, #9a9a9a); --faint:light-dark(#787878, #6e6e6e);
+  --accent:#3b7be8; --info:light-dark(#2a5fc0, #7aa7f0); --bad:light-dark(#c4362e, #ef6b63);
+  --mono:ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
 * { box-sizing:border-box; }
-body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); padding:16px; }
+body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; font:14px/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); padding:16px; }
 main { width:100%; max-width:380px; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:24px; }
-h1 { font-size:20px; margin:0 0 8px; }
+.brand { display:flex; align-items:center; gap:9px; font-weight:700; font-size:18px; margin:0 0 12px; }
+.logo { width:22px; height:22px; fill:none; stroke:var(--info); stroke-width:1.8; stroke-linecap:round; }
 p { margin:0 0 16px; color:var(--dim); }
 form { display:flex; flex-direction:column; gap:8px; }
-label { font-weight:600; }
-input { font:inherit; padding:10px 12px; border:1px solid var(--line); border-radius:8px; }
-input:focus { outline:2px solid var(--accent); outline-offset:1px; }
-button { font:inherit; font-weight:600; padding:10px 12px; border:0; border-radius:8px; background:var(--accent); color:#fff; cursor:pointer; }
+label { font-size:12.5px; color:var(--dim); }
+input { font:inherit; color:var(--ink); background:var(--panel2); padding:9px 11px; border:1px solid var(--line2); border-radius:7px; }
+input:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+button { font:inherit; font-weight:600; padding:9px 12px; margin-top:4px; border:1px solid var(--accent); border-radius:7px; background:var(--accent); color:#fff; cursor:pointer; }
+button:hover { background:#4a88f0; }
 button:disabled { opacity:.6; cursor:default; }
-#error { color:var(--bad); min-height:1.45em; margin:0; }
-.note { font-size:13px; margin:16px 0 0; }
-code { font-family:ui-monospace, Menlo, Consolas, monospace; font-size:12.5px; }
+#error, #setup-error { color:var(--bad); min-height:1.5em; margin:0; }
+.note { font-size:12.5px; margin:16px 0 0; color:var(--faint); }
+code { font-family:var(--mono); font-size:12px; }
 [hidden] { display:none !important; }

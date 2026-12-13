@@ -149,7 +149,7 @@ What is checked, in this order, and why each is blocking or not:
 
 Shown in the terminal by `workroom setup`, or as the first screen of the page if it was not given there. Nothing that
 starts an agent works until it is accepted. It reads as a summary a person can take in at a glance, built from the
-settings this program runs with; the paths and per-project settings it rests on are folded under "Show details" on
+settings this program runs with; the paths and per-project settings it rests on are folded under "Read the details" on
 the page (and printed at the end in the terminal). With the default settings (version 3 of the text):
 
 > **Before you start**
@@ -173,7 +173,7 @@ the page (and printed at the end in the terminal). With the default settings (ve
 > tested that by trying to get past it. What an agent reads and writes goes to its model's provider; Workroom itself
 > sends nothing. Any program running as you on this machine can use the page; other devices need the page password.
 >
-> ▸ Show details (the agent program's path, the sign-in file, the network list with ports, the data folder, tool
+> ▸ Read the details (the agent program's path, the sign-in file, the network list with ports, the data folder, tool
 > and other folders, and each project with settings of its own)
 >
 > [ I understand, continue ] [ Not now ]
