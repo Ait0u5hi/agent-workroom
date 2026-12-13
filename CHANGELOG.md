@@ -8,6 +8,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   offered as the program and its subcommand, editable), never for a line that does more than run one program (`;`,
   `&&`, `|`, `$(...)` and the like ask again). It holds for the rest of the task or, new, for every task of the
   project. A project's settings list what it always allows, each with Take back. Your rules still win over it.
+- The first-project check finds a tool in a tool folder's `bin`, where the agent's PATH looks, so it no longer warns
+  that cargo (or another tool) is missing when the agent can run it.
 - The jump box is a command menu: focused (or Ctrl K), it lists the open tasks and every place to go and thing to
   do (New task, Add a project, Settings, Record...). Typing narrows it by a task's number, title or project; the
   arrow keys move, Enter takes the marked one, Escape clears and closes, and it says when nothing matches.
