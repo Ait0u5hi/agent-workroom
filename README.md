@@ -189,6 +189,7 @@ added by hand.
 ## Read more
 
 - [docs/architecture.md](docs/architecture.md): how the parts fit, and what they do and do not protect against
+- [docs/first-run.md](docs/first-run.md): what happens the first time you run it, and its commands
 - [docs/roadmap.md](docs/roadmap.md): what is next, and what the first version leaves out
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to set up a clone and propose a change
 - [docs/publishing.md](docs/publishing.md): how a change becomes public, and how a release is made

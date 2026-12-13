@@ -1,0 +1,171 @@
+# First run
+
+What happens the first time you run Workroom, and the commands that go with it. Every step can be run again later on
+its own.
+
+```
+install ──► workroom setup (terminal) ──► workroom start ──► page: before you start ──► first project ──► first task
+              checks, settings, consent                       (only if consent was not
+                                                               given in the terminal)
+```
+
+The terminal does what needs the terminal: the checks, and the fixes that need `sudo`. `workroom setup` runs the
+checks, then the settings, then the consent step, because a setting can change what the consent text says. The page
+shows the consent screen if it was not given in the terminal, then the first project.
+
+Workroom never runs `sudo` itself and never changes a system setting. It prints the exact command and why, and checks
+again afterwards. It never offers to sign anyone in to Claude and never reads the sign-in. It can start the unmodified
+`claude` in the same terminal so you sign in there.
+
+## 1. Checks (`workroom doctor`)
+
+Each line is a result and, when it fails, the fix. A blocking failure stops `workroom start` with a pointer to this
+command. A warning does not.
+
+```
+workroom doctor
+
+  ok    Linux, kernel 6.8
+  ok    git 2.43
+  FAIL  bubblewrap (bwrap) is not installed
+          sudo apt-get install bubblewrap
+  ok    socat 1.8
+  FAIL  bubblewrap cannot make a user namespace: Ubuntu's AppArmor restriction is on
+          The narrow fix lets only /usr/bin/bwrap do it (lasts across reboots):
+            sudo tee /etc/apparmor.d/bwrap  …  (the full file is printed with --fix-text)
+            sudo systemctl reload apparmor
+          The broad fix lets every program do it, until the next reboot:
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+  ok    systemd user session (agents run in their own scopes)
+  ok    claude 2.x found at /usr/local/bin/claude
+  warn  no Claude sign-in found. Run `claude` once and sign in, or answer yes below to start it now
+  ok    data folder ~/.local/share/workroom (will be made; 40 GB free)
+  ok    port 7480 is free on 127.0.0.1
+
+2 problems block the sandbox. Fix them and run `workroom doctor` again.
+```
+
+What is checked, in this order, and why each is blocking or not:
+
+| Check | How | Blocking |
+|---|---|---|
+| Linux | `uname` | Yes. The sandbox is built on Linux namespaces |
+| `git` present and new enough for worktrees | `git --version` | Yes |
+| `bwrap` present, its version, and its features | `workroom-fence describe` | Yes if missing. A version before 0.8.0 is a warning that names the gap ([architecture.md](architecture.md)) |
+| A sandbox actually starts | Start a fenced `true` with no network and read its exit status | Yes. This is the real test; the AppArmor check below only explains a failure |
+| Ubuntu's user-namespace restriction | Read `/proc/sys/kernel/apparmor_restrict_unprivileged_userns` and check for a profile for the `bwrap` on PATH | Explains the failure above; prints the narrow fix first, with the [Ubuntu explanation](https://ubuntu.com/blog/ubuntu-23-10-restricted-unprivileged-user-namespaces) linked |
+| `socat` | `socat -V` | Yes. The agent's one socket to the proxy needs it |
+| systemd user session | The user's systemd manager answers | A warning without one: agents then run without a scope, so no memory or process limit holds them. A failure when `XDG_RUNTIME_DIR` is set and the manager does not answer, because scopes would be tried and fail |
+| The agent program | `WORKROOM_AGENT_PROGRAM` or `claude` on PATH, and `--version` | Yes |
+| A sign-in exists | That the sign-in file exists, without opening it | Warning only. The person may use another way the program supports |
+| Data folder | Can be made and written; free space | Yes if it cannot be written |
+| Port | Free on 127.0.0.1 | Yes for `start`, with the flag to pick another |
+
+`workroom doctor --json` prints the same as data, for the page and for scripts. The exit code is 0 when nothing blocks.
+
+## 2. Before you start
+
+Shown in the terminal by `workroom setup`, or as the first screen of the page if it was not given there. Nothing that
+starts an agent works until it is accepted. It reads as a summary a person can take in at a glance, built from the
+settings this program runs with; the paths and per-project settings it rests on are folded under "Show details" on
+the page (and printed at the end in the terminal). With the default settings (version 3 of the text):
+
+> **Before you start**
+>
+> Workroom runs an AI agent for you, in a sandbox, on a copy of your project. Here is what that means on this machine.
+> You only need to read this once.
+>
+> | Agents can | Agents can't |
+> | --- | --- |
+> | Work on a copy of a project you add, never on the original | See your home folder, your keys or your other projects |
+> | Use your Claude sign-in: their work counts against your Claude plan or API account | Reach the network from a command they run |
+> | Connect to api.anthropic.com, and nowhere else | Change your project's own files: that happens only when you finish a task |
+> | | Push or send your work anywhere |
+> | | Change your rules, or answer a question for you |
+>
+> **Your rules.** Change files: asks you first. Run commands: asks you first. Use other tools: asks you first. Finish
+> a task: only when you press Finish. You can change these in Settings at any time; agents can't.
+>
+> **Good to know.** The sandbox shares this machine's kernel: a strong fence, not a virtual machine. Agents can read
+> your Claude sign-in file, which the agent program needs; their tools are kept away from it, but nobody has yet
+> tested that by trying to get past it. What an agent reads and writes goes to its model's provider; Workroom itself
+> sends nothing. Any program running as you on this machine can use the page; other devices need the page password.
+>
+> ▸ Show details (the agent program's path, the sign-in file, the network list with ports, the data folder, tool
+> and other folders, and each project with settings of its own)
+>
+> [ I understand, continue ] [ Not now ]
+
+How it is kept:
+
+- Accepting writes one entry to the record: what was shown (its version and a hash of the text), when, and how
+  (terminal or page). The record already shows if an entry is changed later.
+- When the text changes in a way that matters (a new place on the network list, a new kind of access, a limit that
+  goes away), its version goes up and the screen is shown again with the changes marked.
+- The facts in the text are read from the running settings, not written once: the agent program's path, the network
+  list and the data folder are the real ones. If a setting changes one of those facts, the screen is shown again.
+- `workroom consent show` prints the text and when it was accepted. `workroom consent withdraw` puts the screen back
+  and stops new tasks until it is accepted again. Neither deletes anything.
+- A script can pass `workroom setup --accept VERSION` or `workroom consent accept VERSION`, which work only with the
+  current version number, so nobody accepts text they have not seen. There is no "yes to everything" flag for this
+  step.
+- Every start of an agent asks first: a task's start, a follow-up, a review, an update and a retry.
+
+## 3. Settings
+
+`workroom setup` shows what it found and asks only what it cannot guess:
+
+```
+Settings, saved to ~/.config/workroom/config.toml
+
+  data folder       ~/.local/share/workroom        (Enter to keep)
+  page              127.0.0.1:7480                 (Enter to keep)
+  agent program     /usr/local/bin/claude          (found on PATH)
+  tool folders      none   Agents get /usr/bin only. Add a Node.js or Rust folder? (path, or Enter for none)
+  network list      api.anthropic.com:443
+
+Start `claude` now to sign in? [y/N]
+```
+
+- The file is `$WORKROOM_CONFIG`, else `$XDG_CONFIG_HOME/workroom/config.toml`, else `~/.config/workroom/config.toml`. Its keys match the
+  environment variables, under plain names: `home`, `port`, `agent.program`, `agent.login_file`,
+  `agent.egress`, `agent.tools`, `agent.extra_ro`.
+- Order of precedence: a flag, then an environment variable, then the file, then the default. The environment variables keep
+  working.
+- `workroom config path | list | get KEY | set KEY VALUE | unset KEY`. `set` checks the value the same way `start`
+  would, so a typo is caught at once and not on the next task. A file with a key the program does not know, or a value
+  that is not a plain string (or a number, for the port), is refused as a whole.
+- A setting that widens what an agent can reach (a tool folder, a read-only bind, a network place) is marked as such
+  when it is set, and changes a fact on the consent screen, which then asks again.
+- `setup` asks two things only: tool folders, when none are set, and whether to start the agent program to sign in,
+  when no sign-in is found. The other values are shown, and `workroom config set` changes them.
+- The page password is kept hashed in its own file beside the settings, never in this file.
+
+## 4. The first project (page)
+
+Adding a project checks that it is a git repository with a commit, and says what would go wrong before it does:
+
+| Check | What the page says |
+|---|---|
+| No `.gitignore`, or one that misses common build output | "A task commits every file the agent leaves. Build output such as `__pycache__`, `node_modules` or `target` would be committed. Add a `.gitignore`?" The page shows a starting file for the languages it sees and commits it on its own branch only when asked |
+| Uncommitted changes | "Tasks start from your last commit. Your uncommitted changes are not in the copy" |
+| Size | "Each task copies the project's files, about 1.2 GB here, once per task" |
+| The project needs tools the agent lacks | Seeing `package.json`, `Cargo.toml`, `pyproject.toml` and the like, it names the tool and how to add its folder |
+| Packages not in the repository | "The agent's commands have no network, so they cannot install packages" |
+| A `CLAUDE.md` | "Passed to the agent" when present; nothing when absent |
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `workroom doctor [--json]` | The checks, and the fix for each failure. Changes nothing |
+| `workroom setup` | Checks, then settings, then consent. Safe to run again: it keeps what is set |
+| `workroom setup --accept VERSION` | Accept the consent text of that version without a prompt |
+| `workroom consent show / accept VERSION / withdraw` | Read, accept, or take back the acceptance |
+| `workroom config path / list / get / set / unset` | Read and change the settings file |
+| `workroom start` | Start the page; refuses when `doctor` finds a blocking failure, and names it |
+| `workroom password set / clear / status` | A password for the page |
+| `workroom start --host ADDRESS` | Listen on an address other than 127.0.0.1. Without a password it prints a one-time setup link where the first browser chooses one |
+
+To reach the page from another machine, use an SSH tunnel, or `--host` with the password behind whatever you already
+use for HTTPS and remote access (a reverse proxy, a VPN). Workroom brings none of its own.

@@ -15,8 +15,8 @@ There are no dates. The order is what the next piece needs.
 
 - **A first real project**: one feature of a real program, driven through Workroom from the task to the person's own
   push.
-- **A first run that checks and explains**, designed in [onboarding.md](onboarding.md): `workroom doctor`, a consent
-  screen, and a settings file first.
+- **An installed program and a service**: a prebuilt release and a systemd user unit, so a first run needs no Rust.
+  The first run itself is in [first-run.md](first-run.md).
 - **A first release**, made by the release workflow described in [publishing.md](publishing.md).
 
 ## Later
