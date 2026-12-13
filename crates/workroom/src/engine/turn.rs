@@ -280,8 +280,8 @@ impl Engine {
             end.error = Some("stopped before the agent's program was started".into());
             return end;
         }
-        // The sign-in of an agent other than Claude Code is shown from here until its conversation is open.
-        if let Some(shown) = live.sign_in.as_ref().filter(|_| acp) {
+        // The sign-in is shown from here: an ACP agent's until its conversation is open, Claude Code's for the turn.
+        if let Some(shown) = live.sign_in.as_ref() {
             if let Err(why) = shown.show() {
                 self.emit(
                     ctx.task_id,
@@ -367,6 +367,29 @@ impl Engine {
                 }
             }
         });
+        // While Claude Code runs, a sign-in that another Claude session renews is shown in place of the old one, whose
+        // token stops working then. Looked at twice a second.
+        let watching = Arc::new(AtomicBool::new(true));
+        let renewed = Arc::new(AtomicUsize::new(0));
+        let watcher = (!acp && live.sign_in.is_some()).then(|| {
+            let (live, watching, renewed) = (live.clone(), watching.clone(), renewed.clone());
+            std::thread::spawn(move || {
+                let mut said = false;
+                while watching.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(500));
+                    match live.sign_in.as_ref().map(|s| s.refresh()) {
+                        Some(Ok(true)) => {
+                            renewed.fetch_add(1, Ordering::SeqCst);
+                        }
+                        Some(Err(why)) if !said => {
+                            said = true;
+                            eprintln!("workroom: {why}");
+                        }
+                        _ => {}
+                    }
+                }
+            })
+        });
         let first = if acp {
             self.acp_first()
         } else {
@@ -412,6 +435,20 @@ impl Engine {
             }
         };
         let _ = errors.join();
+        watching.store(false, Ordering::SeqCst);
+        if let Some(watcher) = watcher {
+            let _ = watcher.join();
+        }
+        let times = renewed.load(Ordering::SeqCst);
+        if times > 0 {
+            self.emit(ctx.task_id, ctx.sid, "note", json!({"text": "Another Claude session renewed the sign-in during this turn. The agent was shown the new one."}));
+            self.note(
+                ctx.task_id,
+                "workroom",
+                "agent.sign_in_renewed",
+                json!({"session": ctx.sid, "turn": ctx.turn_id, "times": times}),
+            );
+        }
         self.take_sign_in_out(live, ctx);
         end.stderr = redact(&lock(&tail)).into_owned();
         if let Some(status) = status {

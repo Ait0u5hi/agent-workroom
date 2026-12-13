@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A Claude turn keeps going when another Claude session renews the sign-in. The sign-in is shown to the agent through
+  a folder of Workroom's, and a renewed one replaces it at once, instead of the turn failing and starting again.
 - Build output no longer sets off the sign-in token alarm. Only files that would be committed fail a turn when they hold
   something shaped like a token. A text file that is ignored or build output is removed with a plain note, and a
   binary one is left alone: compiling a program whose tests hold made-up tokens put that text in its build output.

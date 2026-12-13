@@ -168,20 +168,19 @@ impl Engine {
             agent.program.to_string_lossy().into_owned(),
             agent.fenced_program(),
         ));
-        // An agent other than Claude Code has no wall of its own: its sign-in is shown through a folder of Workroom's,
-        // only until its conversation is open (`entry::SignInShown`). Where that cannot be, the file is shown for the
-        // whole turn, and the sandbox's description says so.
+        // The sign-in is shown through a folder of Workroom's (`entry::SignInShown`). An agent other than Claude Code
+        // has no wall of its own, so for it the file is there only until its conversation is open. Claude Code's stays
+        // for the turn, behind its wall, and a renewed sign-in replaces it while the turn runs. Where a folder cannot
+        // be used, the file itself is shown for the whole turn, and the sandbox's description says so.
         let mut sign_in = None;
         let mut not_taken_out = None;
         if let Some(file) = agent.login_file.as_ref().filter(|f| f.exists()) {
-            if !claude {
-                let shown_dir = self.home.join("sign-in").join(format!("s{sid}"));
-                match make_private_dir(&shown_dir)
-                    .and_then(|()| entry::SignInShown::try_new(file, &shown_dir))
-                {
-                    Ok(shown) => sign_in = Some(shown),
-                    Err(why) => not_taken_out = Some(why),
-                }
+            let shown_dir = self.home.join("sign-in").join(format!("s{sid}"));
+            match make_private_dir(&shown_dir)
+                .and_then(|()| entry::SignInShown::try_new(file, &shown_dir))
+            {
+                Ok(shown) => sign_in = Some(shown),
+                Err(why) => not_taken_out = Some(why),
             }
             match &sign_in {
                 Some(shown) => start.ro_binds.push((
@@ -221,7 +220,13 @@ impl Engine {
         start.ro_binds.extend(tools.iter().cloned());
         start.ro_binds.extend(agent.extra_ro.iter().cloned());
         let wall_lines = if claude {
-            wall::lines(wall::replaced_by(&agent.extra_ro))
+            let mut lines = wall::lines(wall::replaced_by(&agent.extra_ro));
+            if sign_in.is_some() {
+                lines.push("sign-in: shown from Workroom's data folder; when another Claude session renews it during a turn, the agent is shown the new one".into());
+            } else if let Some(why) = &not_taken_out {
+                lines.push(format!("sign-in: the file itself is shown, so a renewal by another Claude session during a turn ends the turn's sign-in, and Workroom starts the turn again once ({why})"));
+            }
+            lines
         } else {
             acp_wall_lines(
                 agent.kind.name(),
@@ -363,8 +368,7 @@ impl Engine {
         }
     }
 
-    /// The sign-in of an agent other than Claude Code is taken out of the sandbox (`entry::SignInShown`). Nothing to
-    /// take out is fine.
+    /// The sign-in is taken out of the sandbox's folder (`entry::SignInShown`). Nothing to take out is fine.
     pub(super) fn sign_in_out(&self, live: &Live) -> Result<(), String> {
         match &live.sign_in {
             Some(shown) => shown.take_out(),

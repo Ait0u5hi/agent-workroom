@@ -17,6 +17,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
   linger SECONDS           after the result, keep running for so long without reading
   argv                     say the arguments this program was started with
   authfail [always]        the first time (or always): end as the real program does when its sign-in was revoked
+  signinwait SECONDS TEXT  read the sign-in through the settings folder's link, as the real program does, until it
+                           holds TEXT or the time is up, and say the first line it held last
   verdict APPROVE          (or REQUEST_CHANGES) end the answer with a verdict line
 A line `reviewer: COMMAND` is a command only when the prompt is a review request, and is ignored otherwise; in a
 review request every other line is ignored. It keeps a count of its turns in its settings folder (CLAUDE_CONFIG_DIR),
@@ -150,6 +152,19 @@ for raw in prompt.split("\n"):
         linger = float(rest)
     elif verb == "argv":
         last = "args: " + " ".join(args); say(last)
+    elif verb == "signinwait":
+        secs, _, want = rest.partition(" ")
+        link = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR", ""), ".credentials.json")
+        held, until = "", time.time() + float(secs)
+        while True:
+            try:
+                held = open(link).read().splitlines()[0]
+            except (OSError, IndexError) as e:
+                held = f"unreadable: {e}"
+            if want in held or time.time() > until:
+                break
+            time.sleep(0.2)
+        last = f"sign-in read: {held}"; say(last)
     elif verb == "authfail":
         marker = os.path.join(store, "authfail-" + sid)
         if rest == "always" or not os.path.exists(marker):
