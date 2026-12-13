@@ -107,7 +107,16 @@ Each program's maker sets what it may be used for. As read on 2026-12-13:
 - Antigravity CLI 1.5.30 and Copilot CLI 1.0.121 (npm install), unmodified, on an arm64 machine, before the two fixes
   above: Antigravity answered `initialize` and found its sign-in, but could not renew it without the certificate list;
   Copilot's node launcher could not start without node. No prompt reached either model.
-- Not yet: a turn of a real model with Antigravity CLI or Copilot CLI.
+- After the fixes, the same programs, one prompt each ("read README.md and reply with its first line"):
+  - Antigravity CLI read the file with its own tool and answered with the line, in about 8 seconds. It renewed its
+    expired sign-in in memory and did not try to write it back; the file was not changed. It also asked for
+    `www.googleapis.com` (its profile lookup), which was refused without harm.
+  - Copilot CLI reached GitHub, which answered that the account's monthly quota was used up. Copilot sends that as its
+    reply, so the turn shows as finished with the error as its text. It also asked for `exp.` and `telemetry.`
+    `individual.githubcopilot.com`, which were refused.
+- Copilot's native program in the npm package can be older than what `copilot --version` reports through the
+  launcher (1.0.117 inside 1.0.121 here): `initialize` names the one that runs.
+- Not yet: a full turn of a real model with Copilot CLI.
 
 [acp]: https://agentclientprotocol.com
 [agy-terms]: https://antigravity.google/terms
