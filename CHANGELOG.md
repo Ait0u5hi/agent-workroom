@@ -61,7 +61,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   CLI; Copilot CLI reached GitHub but the account had no quota left: see [docs/agents.md](docs/agents.md).
 - Adding a project, made easier: the Add a project dialog and the setup step list the git repositories found under
   your home folder (newest first, with a filter and "look in"), let you click through folders, clone a repository from
-  an `https://`, `ssh://` or `user@host:path` address with this machine's own git sign-in, or make a new empty folder.
+  an `https://`, `ssh://` or `user@host:path` address with this machine's own git sign-in, or make a new empty folder. <!-- leak-gate: allow the user@host address form, no real address -->
   A folder git does not track can be added too: the check says adding it starts tracking it with git and names files
   that look like secrets, and the button reads "Start tracking and add". `POST /api/projects/scan`, `POST /api/folders`,
   `POST /api/projects/clone`, `POST /api/projects/new-folder`, and `start_tracking` on `POST /api/projects`;
