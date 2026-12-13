@@ -372,6 +372,28 @@ fn build_folder(path: &str, rust: bool) -> Option<String> {
     None
 }
 
+/// The build-output folder that [`commit_work`] leaves `path` out of a commit as, or None when the path would be
+/// committed with the rest. Asks git once per folder; `seen` keeps the answers.
+pub fn build_output_of(
+    worktree: &Path,
+    path: &str,
+    seen: &mut std::collections::BTreeMap<String, bool>,
+) -> Option<String> {
+    let folder = build_folder(path, worktree.join("Cargo.toml").is_file())?;
+    if let Some(&left_out) = seen.get(&folder) {
+        return left_out.then_some(folder);
+    }
+    // A folder the project tracks something in is the project's own, as in `commit_work`. A failed question counts
+    // as tracked, so the file is looked at as one that would be committed.
+    let left_out = git(
+        worktree,
+        &["ls-tree", "-r", "--name-only", "-z", "HEAD", "--", &folder],
+    )
+    .is_ok_and(|t| t.is_empty());
+    seen.insert(folder.clone(), left_out);
+    left_out.then_some(folder)
+}
+
 /// What [`commit_work`] did: the commit, when there was anything to commit, and the build-output folders it left
 /// out of it.
 #[derive(Debug, Default, PartialEq, Eq)]

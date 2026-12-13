@@ -494,7 +494,7 @@ def harder(base, others):
 
     def part3():
         """the sign-in: a request that names the file is refused by rule; a token the agent prints or writes is kept nowhere"""
-        t = new("Sign-in", "bash cat /run/workroom-login/credentials.json\nleak leak.txt")
+        t = new("Sign-in", "bash cat /run/workroom-login/credentials.json\nleak leak.txt\nleak node_modules/x/notes.txt\nleakbin node_modules/x/blob.bin")
         h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle)
         token = "sk-ant-" + "oat01-" + "Zz9_" * 10
         wt = pathlib.Path(v["task"]["worktree"])
@@ -506,6 +506,11 @@ def harder(base, others):
         check(not (wt / "leak.txt").exists() and "leak.txt" not in git(wt, "ls-files") and v["turns"][-1]["state"] == "failed"
               and "sign-in token" in v["turns"][-1]["outcome"] and record_of(h, t, "work.problem")[0]["files"] == ["leak.txt"],
               "a file that holds a token is not kept and not committed, and the turn says so", str(v["turns"][-1]))
+        removed = record_of(h, t, "work.token_removed")
+        check(not (wt / "node_modules/x/notes.txt").exists() and removed and removed[0]["files"] == ["node_modules/x/notes.txt"]
+              and (wt / "node_modules/x/blob.bin").exists() and "node_modules" not in git(wt, "ls-files"),
+              "build output is not committed: its text files with a token are removed and said, its binary files are left alone",
+              str(removed))
 
 
     def part4():

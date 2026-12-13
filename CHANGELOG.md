@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Build output no longer sets off the sign-in token alarm. Only files that would be committed fail a turn when they hold
+  something shaped like a token. A text file that is ignored or build output is removed with a plain note, and a
+  binary one is left alone: compiling a program whose tests hold made-up tokens put that text in its build output.
 - A follow-up turn costs what it added. Claude Code reports a resumed conversation's cost from its start, and
   Workroom added that whole figure again for every turn after the first.
 - The first-project check finds a tool in a tool folder's `bin`, where the agent's PATH looks, so it no longer warns

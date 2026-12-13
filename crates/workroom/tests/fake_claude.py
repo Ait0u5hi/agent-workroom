@@ -13,6 +13,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
   net HOST PORT            try to reach HOST:PORT through the proxy and say what came back
   fail                     end with exit code 3 and no result
   leak PATH                write a file that holds a made-up sign-in token, and say the token
+  leakbin PATH             write a binary file (with NUL bytes, as a build tool makes) that holds the same token
   linger SECONDS           after the result, keep running for so long without reading
   argv                     say the arguments this program was started with
   authfail [always]        the first time (or always): end as the real program does when its sign-in was revoked
@@ -138,8 +139,13 @@ for raw in prompt.split("\n"):
     elif verb == "leak":
         # Put together here, so the made-up token is in no prompt and no file of the test itself.
         token = "sk-ant-" + "oat01-" + "Zz9_" * 10
+        os.makedirs(os.path.dirname(os.path.join(os.getcwd(), rest)), exist_ok=True)
         open(os.path.join(os.getcwd(), rest), "w").write('{"accessToken": "%s"}\n' % token)
         last = f"I wrote {rest} with {token} in it"; say(last)
+    elif verb == "leakbin":
+        token = "sk-ant-" + "oat01-" + "Zz9_" * 10
+        os.makedirs(os.path.dirname(os.path.join(os.getcwd(), rest)), exist_ok=True)
+        open(os.path.join(os.getcwd(), rest), "wb").write(b"\x7fELF\0\0" + token.encode() + b"\0")
     elif verb == "linger":
         linger = float(rest)
     elif verb == "argv":

@@ -1046,7 +1046,13 @@ impl Engine {
     }
 
     /// Put back every file with new content that holds something shaped like a sign-in token. `also` are files to look
-    /// at that git may ignore. Gives what to say when there were any. An error means that one may still be there.
+    /// at that git may ignore. Gives what to say when a file that would be committed was one. An error means that one
+    /// may still be there.
+    ///
+    /// A file that is not committed (git ignores it, or it is build output) is removed when its text holds a token
+    /// shape, and that is told but does not fail the turn. A binary one that is not committed is not looked at: build
+    /// tools copy the text of the sources into what they make, and a program whose sources hold token-shaped test
+    /// text (Workroom's own) would have its build output called a leak. The sources themselves are looked at.
     pub(super) fn drop_tokens(
         &self,
         task_id: i64,
@@ -1054,17 +1060,49 @@ impl Engine {
         wt: &Path,
         also: &[String],
     ) -> Result<Option<String>, String> {
-        let mut files = worktree::changed(wt)?;
-        files.extend(also.iter().cloned());
-        files.sort();
-        files.dedup();
-        let mut found = Vec::new();
-        for path in files {
-            let file = wt.join(&path);
+        let mut seen = std::collections::BTreeMap::new();
+        let mut committed = worktree::changed(wt)?;
+        committed.retain(|p| worktree::build_output_of(wt, p, &mut seen).is_none());
+        let mut others: Vec<String> = also
+            .iter()
+            .filter(|p| !committed.contains(p))
+            .cloned()
+            .collect();
+        others.sort();
+        others.dedup();
+        let holds_token = |path: &str, text_only: bool| {
+            let file = wt.join(path);
             let small =
                 std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= (8 << 20));
-            if small && std::fs::read(&file).is_ok_and(|b| has_token(&String::from_utf8_lossy(&b)))
-            {
+            small
+                && std::fs::read(&file).is_ok_and(|b| {
+                    !(text_only && b.contains(&0)) && has_token(&String::from_utf8_lossy(&b))
+                })
+        };
+        let mut removed = Vec::new();
+        for path in others {
+            if holds_token(&path, true) {
+                worktree::restore_path(wt, &path)?;
+                removed.push(path);
+            }
+        }
+        if !removed.is_empty() {
+            self.emit(
+                task_id,
+                sid,
+                "note",
+                json!({"text": format!("Removed from the worktree, as they held what looks like a sign-in token: {}. They were not going to be committed (ignored or build output).", removed.join(", "))}),
+            );
+            self.note(
+                task_id,
+                "workroom",
+                "work.token_removed",
+                json!({"session": sid, "files": removed}),
+            );
+        }
+        let mut found = Vec::new();
+        for path in committed {
+            if holds_token(&path, false) {
                 worktree::restore_path(wt, &path)?;
                 found.push(path);
             }
