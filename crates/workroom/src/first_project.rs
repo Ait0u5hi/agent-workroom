@@ -420,6 +420,8 @@ mod tests {
             .args(args)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            // Inside a Workroom task GIT_DIR points nowhere on purpose; these repositories are the tests' own.
+            .env_remove("GIT_DIR")
             .output()
             .unwrap()
             .status
