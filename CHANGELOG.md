@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The first-project check finds a tool in a tool folder's `bin`, where the agent's PATH looks, so it no longer warns
+  that cargo (or another tool) is missing when the agent can run it.
 - The jump box is a command menu: focused (or Ctrl K), it lists the open tasks and every place to go and thing to
   do (New task, Add a project, Settings, Record...). Typing narrows it by a task's number, title or project; the
   arrow keys move, Enter takes the marked one, Escape clears and closes, and it says when nothing matches.
