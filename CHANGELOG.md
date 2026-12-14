@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- On an iPhone the page no longer opens zoomed in. Safari zooms the whole page in when a field with text under 16px
+  gets the focus, and keeps that zoom after a reload or a sign-in; on a phone every field, the sign-in included, is now
+  16px. While you type, the reply box stays above Safari's keyboard instead of under it: the page follows the part of
+  the window the keyboard leaves (`window.visualViewport`), and the task's head keeps only its title meanwhile. Chrome
+  on Android is told to make the page shorter for its keyboard (`interactive-widget=resizes-content`).
 - The check also runs on the project's base branch: when a task starts from (or is updated to) a commit not checked
   yet, when the check changes, and with Check main beside the project. A task whose check fails says whether the same
   check passed where it started, and a reviewer is told, so a base that was already broken is not blamed on the task.

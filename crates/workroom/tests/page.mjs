@@ -422,6 +422,17 @@ try {
     }
     await shot(`phone-${name}-running.png`);
   }
+  // Safari on an iPhone zooms the page in for a field with text under 16px, and keeps the zoom after a reload: on a
+  // phone no field on the page is smaller.
+  const small = await b.evaluate(`[...document.querySelectorAll("input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea, [contenteditable=true]")]
+    .filter((e) => parseFloat(getComputedStyle(e).fontSize) < 16).map((e) => e.id || e.className || e.tagName)`);
+  ok(small.length === 0, "on a phone every field is at least 16px, so Safari does not zoom the page in", JSON.stringify(small));
+  // Safari's keyboard leaves the window as tall as it was and covers its bottom; the page learns the part that shows from
+  // window.visualViewport. With the part that shows set as Safari reports it, the box sits just above the keyboard.
+  await b.evaluate("document.querySelector('#followup [contenteditable]').focus(); document.documentElement.style.setProperty('--vvh', '420px'); document.documentElement.style.setProperty('--vvt', '0px')"); await sleep(400);
+  const kb = await phoneLayout();
+  ok(kb.boxTop >= 0 && kb.boxBottom <= 421 && kb.boxBottom > 360 && kb.chatHeight >= 40 && kb.atEnd, "with Safari's keyboard up, the reply box sits above the keyboard and the chat shows above it", JSON.stringify(kb));
+  await b.evaluate("document.activeElement?.blur(); document.documentElement.style.setProperty('--vvh', `${innerHeight}px`)"); await sleep(300);
   // A task with nothing said yet: the box still sits on the tab bar, with no gap under an empty conversation.
   await b.viewport(390, 844); await b.goto(`${url}#task-${fresh}`); await b.until("!document.querySelector('#task').hidden && document.querySelector('#t-key').textContent !== ''", "the fresh task");
   await b.evaluate("document.querySelector('#toast').hidden = true; document.activeElement?.blur()"); await sleep(500);
@@ -561,6 +572,9 @@ try {
   await b.evaluate(`location.href = ${JSON.stringify(away)}`);
   await b.until("!!document.querySelector('#signin')", "the sign-in page", 20000);
   ok(/Page password/.test(await b.text("main")), "a browser that is not this user's own on the machine gets the sign-in page", await b.text("main"));
+  await b.viewport(390, 844);
+  ok(await b.evaluate("parseFloat(getComputedStyle(document.querySelector('#password')).fontSize) >= 16"), "on a phone the sign-in field is at least 16px, so Safari does not zoom the page in");
+  await b.viewport();
   await b.type("#password", "not the password");
   await b.click("#signin button");
   await b.until("/not the page password/.test(document.querySelector('#error').textContent)", "the refusal", 20000);
