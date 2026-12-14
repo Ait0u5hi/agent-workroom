@@ -1,5 +1,6 @@
 //! `workroom`: the command line. `workroom start` serves the page that runs agents.
 
+mod agent_files;
 mod api;
 mod consent;
 mod db;

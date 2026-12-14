@@ -34,6 +34,7 @@ const ACTION_WORDS: Record<string, (d: any) => string> = {
   "settings.set": (d) => `set ${settingNoun(d.key)} to ${settingValue(d.key, d.value)}`, "settings.unset": (d) => `set ${settingNoun(d.key)} back to the default`,
   "settings.project.set": (d) => `set ${settingNoun(d.key)} to ${settingValue(d.key, d.value)} in ${folderName(d.project)}`,
   "settings.project.unset": (d) => `set ${settingNoun(d.key)} in ${folderName(d.project)} back to every project's`,
+  "named_agent.add": (d) => `added the agent ${d.name ?? d.id ?? ""}`, "named_agent.change": (d) => `changed the agent ${d.name ?? d.id ?? ""}`, "named_agent.remove": (d) => `removed the agent ${d.id ?? ""}`,
   "workroom.restart": () => "restarted Workroom", "project.check_command": (d) => (d.command ? `set the check command to ${d.command}` : "took the check command away"),
   "project.check_prepare": (d) => (d.prepare ? `set the check's prepare step to ${d.prepare}` : "took the check's prepare step away"),
   "check.base": (d) => `checked ${d.branch} at ${short(d.head ?? "").slice(0, 7)}: ${(CHECK_WORDS[d.state] ?? [d.state])[0].replace(/^check /, "")}`,

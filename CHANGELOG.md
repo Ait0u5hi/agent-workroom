@@ -13,6 +13,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   buttons to change rules, network and folders, and each project that differs from the rest. Settings says that its
   settings are every project's, and its last section, now "Files and projects", says what the data folder and the
   settings file hold and where each project and its tasks' copies are.
+- An Agents page. It lists every agent program Workroom knows (Claude Code, Antigravity CLI, Copilot CLI, and an ACP
+  program the settings name): whether it is installed and its version, whether it is signed in, the command that signs
+  it in and the one that installs it. A program that can say whether it is signed in is asked (`claude auth status`,
+  `agy login --status`); Copilot CLI cannot, so the page says whether its sign-in file is there. Workroom still never
+  opens a sign-in. The same page makes named agents: an agent program with its model, thinking level, starting mode
+  and standing instructions chosen once. Each is a Markdown file in `agents/` beside the settings file, which a text
+  editor can change too; each change from the page is in the record. Picking a named agent for a task comes next.
 - What an agent says shows as formatted text, as chat programs show it: bold, `code`, lists (nested too), headings,
   tables, quotes and code blocks, in the conversation, its question to you and the Review screen. Before, the Markdown
   showed as written, with its stars and backticks. HTML in it shows as text, only http(s) and mailto links are links
