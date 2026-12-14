@@ -4,6 +4,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A task can run another agent than its project: name more agents in `agent.kinds` (`claude`, `antigravity`,
+  `copilot`), and the New task form offers them in an Agent menu. The task's sandbox gets that agent's own program,
+  sign-in and network list, with the project's tools and rules. "Before you start" lists each agent offered, so naming
+  one asks again. The Model menu lists the models the chosen agent reported, and names the model its default stands
+  for. An agent whose program is not installed is left out with a warning instead of stopping the start, and a task
+  whose agent is no longer offered gets no check.
 - A finished task keeps its conversation open. A message to it reopens it: its branch starts again from the tip of the
   base branch, which holds the earlier work, and the agent goes on in the same conversation, told what happened, so
   what it does now is a new change to review and finish. A question that changes nothing leaves the task finished. A

@@ -43,6 +43,8 @@ pub struct Facts {
     pub rules: Vec<String>,
     /// Each project that has settings of its own, with them, in words.
     pub projects: Vec<String>,
+    /// Each other agent a person may choose for a task (`agent.kinds`), with what it can reach, in words.
+    pub choices: Vec<String>,
 }
 
 impl Facts {
@@ -76,7 +78,17 @@ impl Facts {
                 .map(|f| f.to_string_lossy().into_owned()),
             rules: rules_facts(&agent.rules),
             projects: vec![],
+            choices: vec![],
         }
+    }
+
+    /// With the other agents a person may choose for a task: one line each, by kind and project.
+    pub fn with_choices(mut self, choices: &crate::settings::TaskAgents) -> Facts {
+        self.choices = choices
+            .iter()
+            .map(|((dir, _), agent)| choice_line(dir, agent))
+            .collect();
+        self
     }
 
     /// With the projects that have settings of their own: `own` holds the keys each one sets, and `agents` the agent
@@ -102,7 +114,7 @@ impl Facts {
         json!({
             "kind": self.kind.word(), "program": self.program, "network": self.network, "data": self.data,
             "tools": self.tools, "extra_ro": self.extra_ro, "sign_in": self.sign_in, "rules": self.rules,
-            "projects": self.projects,
+            "projects": self.projects, "choices": self.choices,
         })
     }
 }
@@ -195,8 +207,40 @@ fn project_line(dir: &str, keys: &[&str], agent: &AgentEntry) -> String {
     format!("{dir}: {}", parts.join("; "))
 }
 
+/// What another agent offered for a task is and reaches, in words: its kind, where it is offered, its program, its
+/// sign-in and its network list.
+fn choice_line(dir: &str, agent: &AgentEntry) -> String {
+    let place = if dir.is_empty() {
+        String::new()
+    } else {
+        format!(" in {dir}")
+    };
+    let sign_in = agent
+        .login_file
+        .as_ref()
+        .filter(|f| f.exists())
+        .map_or("no sign-in file".to_string(), |f| {
+            format!("sign-in {}", f.to_string_lossy())
+        });
+    let network = if agent.egress.is_empty() {
+        "no network at all".to_string()
+    } else {
+        let places: Vec<String> = agent
+            .egress
+            .iter()
+            .map(|(h, p)| format!("{h}:{p}"))
+            .collect();
+        format!("connects only to {}", places.join(", "))
+    };
+    format!(
+        "{}{place}: {}; {sign_in}; {network}",
+        agent.kind.name(),
+        agent.program_named.to_string_lossy()
+    )
+}
+
 /// The names of the facts, as the page shows a change.
-const FACT_NAMES: [(&str, &str); 9] = [
+const FACT_NAMES: [(&str, &str); 10] = [
     ("kind", "which agent program runs"),
     ("program", "the agent program"),
     ("network", "where an agent can connect"),
@@ -206,6 +250,7 @@ const FACT_NAMES: [(&str, &str); 9] = [
     ("sign_in", "the agent's sign-in"),
     ("rules", "your rules"),
     ("projects", "the settings of a project"),
+    ("choices", "the other agents a task can run"),
 ];
 
 /// The line under the title, in the terminal and on the page.
@@ -297,6 +342,14 @@ fn and_list(items: &[String]) -> String {
     }
 }
 
+fn or_list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+    }
+}
+
 /// The last part of a folder's path, to name a project in a sentence.
 fn folder_name(dir: &str) -> String {
     Path::new(dir)
@@ -341,6 +394,24 @@ pub fn text(f: &Facts) -> Value {
         } else {
             can.push("Reach the same places from a command they run".into());
         }
+    }
+    if !f.choices.is_empty() {
+        let mut names: Vec<String> = Vec::new();
+        for line in &f.choices {
+            let who = line.split_once(": ").map_or(line.as_str(), |(who, _)| who);
+            let name = who
+                .split_once(" in /")
+                .map_or(who, |(name, _)| name)
+                .to_string();
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        can.push(format!(
+            "Run {} instead, in a task you choose it for: with your sign-in, reaching that program's own places, as \
+             the details list them",
+            or_list(&names)
+        ));
     }
     if !f.tools.is_empty() || !f.extra_ro.is_empty() {
         can.push("Read the tool and other folders you added, without changing them".into());
@@ -458,6 +529,14 @@ pub fn text(f: &Facts) -> Value {
     }
     if !f.extra_ro.is_empty() {
         details.push(row("Other folders, read-only", f.extra_ro.clone(), true));
+    }
+    for line in &f.choices {
+        let (who, rest) = line.split_once(": ").unwrap_or((line.as_str(), ""));
+        details.push(row(
+            &format!("Also offered for a task: {who}"),
+            rest.split("; ").map(str::to_string).collect(),
+            true,
+        ));
     }
     for line in &f.projects {
         let (dir, rest) = line.split_once(": ").unwrap_or((line.as_str(), ""));
@@ -637,7 +716,7 @@ pub fn status_of(last: Option<&Last>, f: &Facts) -> Value {
         for (key, name) in FACT_NAMES {
             // An acceptance from before projects had settings of their own was of none.
             let then = match l.facts.get(key) {
-                None if key == "projects" => Some(json!([])),
+                None if key == "projects" || key == "choices" => Some(json!([])),
                 then => then.cloned(),
             };
             if then.is_some_and(|then| then != current[key]) {
@@ -722,7 +801,10 @@ pub fn facts_here(home: Option<String>) -> Result<(PathBuf, Facts), String> {
             (dir, values)
         })
         .collect();
-    let facts = Facts::of(&agent, &home).with_projects(&projects, &own);
+    let (choices, _) = settings::task_agents(&settings, user_home.as_deref(), &home)?;
+    let facts = Facts::of(&agent, &home)
+        .with_projects(&projects, &own)
+        .with_choices(&choices);
     Ok((home, facts))
 }
 
@@ -817,6 +899,7 @@ mod tests {
             sign_in: Some("/srv/me/.claude/.credentials.json".into()),
             rules: rules_facts(&Rules::default()),
             projects: vec![],
+            choices: vec![],
         }
     }
 
@@ -1070,6 +1153,63 @@ mod tests {
         assert_eq!(s["accepted"], false);
         assert_eq!(s["changed"], json!(["the settings of a project"]));
         assert_eq!(status_of(Some(&last), &facts())["accepted"], true);
+    }
+
+    #[test]
+    fn another_agent_offered_for_a_task_is_named_with_its_reach_and_asks_again() {
+        let copilot = AgentEntry {
+            id: "copilot".into(),
+            kind: AgentKind::Copilot,
+            args: vec!["--acp".into()],
+            program: "/usr/local/bin/copilot".into(),
+            program_named: "/usr/local/bin/copilot".into(),
+            login_file: None,
+            egress: vec![("api.githubcopilot.com".into(), 443)],
+            extra_ro: vec![],
+            tools: vec![],
+            user_home: None,
+            rules: Rules::default(),
+        };
+        let choices = BTreeMap::from([
+            (("".to_string(), "copilot"), copilot.clone()),
+            (("/srv/game".to_string(), "copilot"), copilot),
+        ]);
+        let f = facts().with_choices(&choices);
+        let text = render(&f).split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            text.contains("Run GitHub Copilot CLI instead, in a task you choose it for")
+                && text.contains(
+                    "Also offered for a task: GitHub Copilot CLI: /usr/local/bin/copilot; no sign-in file; connects \
+                     only to api.githubcopilot.com:443"
+                )
+                && text.contains("Also offered for a task: GitHub Copilot CLI in /srv/game:"),
+            "{text}"
+        );
+        assert_ne!(
+            hash(&f),
+            hash(&facts()),
+            "a task that can run another program, with its own places, asks again"
+        );
+        let last = Last {
+            action: "consent.accept".into(),
+            ts: 1,
+            hash: hash(&facts()),
+            version: VERSION,
+            facts: {
+                // As an acceptance from before tasks could choose their agent wrote its facts.
+                let mut v = facts().to_json();
+                v.as_object_mut().unwrap().remove("choices");
+                v
+            },
+        };
+        let s = status_of(Some(&last), &f);
+        assert_eq!(s["accepted"], false);
+        assert_eq!(s["changed"], json!(["the other agents a task can run"]));
+        assert_eq!(
+            status_of(Some(&last), &facts())["accepted"],
+            true,
+            "with none offered, an earlier acceptance still holds"
+        );
     }
 
     #[test]

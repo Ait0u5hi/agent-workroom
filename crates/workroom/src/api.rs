@@ -1276,6 +1276,10 @@ fn start(words: &[String]) -> Result<(), String> {
     }
     let agent = entry::agent_from_lookup(user_home.as_deref(), &home, &|name| settings.var(name))?;
     let projects = settings::project_agents(&settings, user_home.as_deref(), &home)?;
+    let (choices, left_out) = settings::task_agents(&settings, user_home.as_deref(), &home)?;
+    for why in &left_out {
+        eprintln!("workroom: warning: {why}");
+    }
     let project_settings_at_start = settings
         .project_dirs()
         .into_iter()
@@ -1300,6 +1304,7 @@ fn start(words: &[String]) -> Result<(), String> {
             program_bin: exe,
             agent,
             projects,
+            choices,
             flags,
             settings_at_start,
             project_settings_at_start,

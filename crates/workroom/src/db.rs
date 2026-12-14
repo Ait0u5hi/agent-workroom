@@ -85,6 +85,8 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("rules", "prefix"),
         // the areas the person sorts this project's decisions by, separated by commas; empty is none
         ("projects", "decision_areas"),
+        // the kind of agent chosen for the task, by its word; empty is the one its project runs
+        ("tasks", "kind"),
         // how hard the agent thinks (an effort or thinking level the agent offers); empty leaves it to the agent
         ("tasks", "effort"),
         // what the task's agent last said it offers (models, thinking levels, modes, slash commands), as JSON

@@ -353,6 +353,8 @@ pub struct Config {
     /// The agent of each project that has settings of its own, by the project's folder. A project not named here gets
     /// `agent`.
     pub projects: BTreeMap<String, AgentEntry>,
+    /// The agents a person may choose for a task in place of the one its project runs (`agent.kinds`).
+    pub choices: crate::settings::TaskAgents,
     /// The settings given on the command line (`--home`, `--port`), and every setting as this program started with
     /// it. The Settings panel compares the file with them to say what a restart would change.
     pub flags: Vec<(&'static str, String)>,
@@ -679,11 +681,54 @@ impl Engine {
         self.cfg.projects.get(dir).unwrap_or(&self.cfg.agent)
     }
 
-    /// The agent for a task's work. A task whose project cannot be read gets no agent: a project's rules may be
-    /// narrower than the others', so none are guessed.
+    /// The agents a person may choose for a task on the project in `dir`: the one the project runs first, then the
+    /// others `agent.kinds` names, each built with the project's settings.
+    pub(crate) fn agents_offered(&self, dir: &str) -> Vec<&AgentEntry> {
+        let own = self.agent_for(dir);
+        let key = if self.cfg.projects.contains_key(dir) {
+            dir
+        } else {
+            ""
+        };
+        let mut out = vec![own];
+        out.extend(
+            self.cfg
+                .choices
+                .iter()
+                .filter(|((d, _), _)| d == key)
+                .map(|(_, a)| a),
+        );
+        out
+    }
+
+    /// The agent of the kind named by its word, as offered for a task on the project in `dir`. The empty word is the
+    /// project's own.
+    pub(crate) fn agent_of_kind(&self, dir: &str, kind: &str) -> Option<&AgentEntry> {
+        if kind.is_empty() {
+            return Some(self.agent_for(dir));
+        }
+        self.agents_offered(dir)
+            .into_iter()
+            .find(|a| a.kind.word() == kind)
+    }
+
+    /// The agent for a task's work: the kind chosen for the task, with its project's settings. A task whose project
+    /// cannot be read gets no agent: a project's rules may be narrower than the others', so none are guessed. Nor does
+    /// a task whose kind is no longer offered: it does not run with another's sign-in and network list instead.
     pub(crate) fn agent_of_task(&self, task_id: i64) -> R<&AgentEntry> {
         let task = self.row("tasks", task_id)?;
-        self.agent_of_project(task["project_id"].as_i64().unwrap_or(0))
+        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+        let kind = task["kind"].as_str().unwrap_or("");
+        self.agent_of_kind(project["path"].as_str().unwrap_or(""), kind)
+            .ok_or_else(|| {
+                no(
+                    409,
+                    format!(
+                        "this task was made to run {kind}, which the settings no longer offer: add it to agent.kinds \
+                         and start the program again"
+                    ),
+                )
+            })
     }
 
     /// The name of the agent that works on a task, as sessions, the record and commits name it.
@@ -691,11 +736,6 @@ impl Engine {
         self.agent_of_task(task_id)
             .map(|a| a.id.clone())
             .unwrap_or_else(|_| self.cfg.agent.id.clone())
-    }
-
-    pub(crate) fn agent_of_project(&self, project_id: i64) -> R<&AgentEntry> {
-        let project = self.row("projects", project_id)?;
-        Ok(self.agent_for(project["path"].as_str().unwrap_or("")))
     }
 
     /// What a person allowed for every task of a project, in answer to a request.
@@ -834,6 +874,11 @@ impl Engine {
                     .cloned()
                     .collect(),
             );
+            project["kinds"] = json!(self
+                .agents_offered(&dir)
+                .iter()
+                .map(|o| json!({"word": o.kind.word(), "name": o.kind.name()}))
+                .collect::<Vec<_>>());
             project["agent"] = json!({
                 "id": a.id,
                 "kind": a.kind.name(),
@@ -1131,6 +1176,7 @@ impl Engine {
     fn facts(&self) -> crate::consent::Facts {
         crate::consent::Facts::of(&self.cfg.agent, &self.home)
             .with_projects(&self.cfg.projects, &self.cfg.project_settings_at_start)
+            .with_choices(&self.cfg.choices)
     }
 
     fn record_file(&self) -> PathBuf {

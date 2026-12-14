@@ -992,7 +992,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               "the page's setup gets the machine's checks, without the port this program listens on", json.dumps(d)[:400])
         v = w.ok("GET", "/api/settings")
         rows = {r["key"]: r for r in v["settings"]}
-        check(v["file"] == str(cfg) and len(rows) == 15 and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
+        check(v["file"] == str(cfg) and len(rows) == 16 and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
         check(rows["port"]["by"] == "flag" and rows["port"]["file_value"] == "7999" and rows["agent.program"]["by"] == "environment"
               and rows["agent.tools"]["by"] == "default", "and says what decided each one: a flag, a variable, the file or the default", json.dumps(rows)[:400])
         check(rows["agent.tools"]["widening"] and not rows["port"]["widening"] and not rows["home"]["page_can_change"]
@@ -1917,7 +1917,8 @@ def acp_flow(base, others):
         home3, mine, rest = base / "h-acp3", new_repo(base / "repo-mine"), new_repo(base / "repo-rest")
         cfg = base / "acp-settings.toml"
         cfg.write_text(f'[projects."{mine}"]\nagent.kind = "copilot"\nagent.egress = ""\n')
-        w = Workroom(home3, {"WORKROOM_CONFIG": str(cfg), "HOME": str(fake_home), "PATH": f"{bin_dir}:{os.environ['PATH']}"}).start()
+        w = Workroom(home3, {"WORKROOM_CONFIG": str(cfg), "HOME": str(fake_home), "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                             "WORKROOM_AGENT_KINDS": "copilot"}).start()
         others.append(w)
         pm = w.ok("POST", "/api/projects", {"path": str(mine)})["id"]
         pr = w.ok("POST", "/api/projects", {"path": str(rest)})["id"]
@@ -1937,6 +1938,25 @@ def acp_flow(base, others):
         c = w.ok("GET", "/api/consent")
         text = json.dumps(c)
         check("runs GitHub Copilot CLI" in text, "\"Before you start\" names the project's agent", text[:600])
+        # A task that chooses another agent than its project runs (agent.kinds): that agent's own program and places.
+        offered = {p["id"]: [k["word"] for k in p["kinds"]] for p in w.ok("GET", "/api/state")["projects"]}
+        check(offered[pr] == ["claude", "copilot"] and offered[pm] == ["copilot"],
+              "each project offers the agent it runs first, then the others agent.kinds names", str(offered))
+        status, said = w.call("POST", "/api/tasks", {"project_id": pr, "title": "No", "prompt": "argv", "kind": "antigravity"})
+        check(status == 400 and "copilot" in said.get("error", ""), "an agent the settings do not offer is refused", str(said))
+        tc = w.ok("POST", "/api/tasks", {"project_id": pr, "title": "Chosen", "prompt": "argv\nwritenow c.txt c", "kind": "copilot"})
+        same = w.ok("POST", "/api/tasks", {"project_id": pr, "title": "Same", "prompt": "argv", "kind": "claude"})
+        check(tc["kind"] == "copilot" and same["kind"] == "", "a task keeps the agent chosen for it; the project's own is kept as none")
+        w.ok("POST", f"/api/tasks/{tc['id']}/start")
+        vc = w.wait(tc["id"], idle)
+        ac = next((x for x in "\n".join(says(vc)).splitlines() if x.startswith("args: ")), "")
+        net = lambda v: next((e["data"]["text"] for e in v["events"] if e["kind"] == "note" and "Sandbox ready" in e["data"]["text"]), "")
+        check("--acp --stdio --no-auto-update" in ac and (pathlib.Path(vc["task"]["worktree"]) / "c.txt").exists()
+              and [x["agent"] for x in vc["sessions"]] == ["copilot"],
+              "a task that chose Copilot in a Claude project runs Copilot", ac)
+        check("api.githubcopilot.com:443" in net(vc) and "Network: none" in net(vr),
+              "the task's sandbox reaches its own agent's places, not the project's", net(vc) + " | " + net(vr))
+        check("Also offered for a task: GitHub Copilot CLI" in text, "\"Before you start\" names the agent a task may choose", text[:600])
         w.kill(signal.SIGTERM)
 
     def four():

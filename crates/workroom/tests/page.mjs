@@ -56,7 +56,7 @@ try {
   // Settings: seen and changed on the page, saved to the file, used from the next start.
   fs.mkdirSync(`${base}/tools/bin`, { recursive: true });
   await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
-  ok(await b.evaluate("document.querySelectorAll('#settings .setting:not([data-key^=\"browser.\"])').length") === 15 && /given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "the Settings panel lists every setting and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));
+  ok(await b.evaluate("document.querySelectorAll('#settings .setting:not([data-key^=\"browser.\"])').length") === 16 && /given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "the Settings panel lists every setting and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));
   ok(await b.evaluate("!document.querySelector('[data-key=home] input')"), "the data folder is not changed from the page");
   ok(await b.evaluate("[...document.querySelectorAll('#settings-nav [data-section]')].map((x) => x.textContent.replace(/\\d+$/, '')).join(',')") === "General,Agent,Network,Rules,Advanced"
     && await b.evaluate("document.querySelectorAll('#settings .settings-sec:not([hidden])').length") === 1, "Settings is in sections, one shown at a time", await b.text("#settings-nav"));
@@ -152,6 +152,11 @@ try {
     && await b.evaluate("document.querySelector('#task-mode option .opt-label').textContent") === "Ask me each time"
     && !/\(null\)|null/.test(await b.evaluate("[...document.querySelectorAll('select option')].map((o) => o.textContent).join(' ')")),
     "the lists to choose from explain each choice and show no raw value", await b.evaluate("[...document.querySelectorAll('#task-dialog option')].map((o) => o.textContent).join(' | ')"));
+  // The agent is named even with no other to choose, and the model menu names the agent's default as the agent said it.
+  ok(await b.evaluate("document.querySelector('#task-kind').disabled && [...document.querySelectorAll('#task-kind option .opt-label')].map((o) => o.textContent).join('|') === 'Claude Code'")
+    && /Settings/.test(await b.evaluate("document.querySelector('#task-kind').closest('label').title"))
+    && await b.evaluate("document.querySelector('#task-model option .opt-label').textContent") === "Default (recommended)",
+    "the New task form names its agent, says where more come from, and names the agent's default model", await b.evaluate("[...document.querySelectorAll('#task-dialog option')].map((o) => o.textContent).join(' | ')"));
   await b.type("#task-title", "One"); await b.type("#task-prompt", "say hello"); await b.type("#task-mode", "accept-edits"); await b.click("#task-create");
   await b.until("/Goes ahead\\s*file edits/.test(document.querySelector('#d-facts').textContent)", "the task to open");
   ok(/^One$|One/.test(await b.text("#t-title")) && !/branch|allowed/.test(await b.text("#t-meta")), "a task's header names its project, not its branch or rules", await b.text("#t-meta"));

@@ -203,9 +203,10 @@ impl Engine {
         if let Some(live) = lock(&self.live).get(&sid) {
             return Ok(live.clone());
         }
-        // The project's own network list, tool folders and folders shown, when it has them.
-        let agent = self.agent_of_project(task["project_id"].as_i64().unwrap_or(0))?;
+        // The agent chosen for the task, with the project's own network list, tool folders and folders shown, when it
+        // has them.
         let task_id = task["id"].as_i64().unwrap_or(0);
+        let agent = self.agent_of_task(task_id)?;
         let fail = |what: &str, e: String| no(500, format!("{what}: {e}"));
         if let Some(why) = agent.program_problem() {
             return Err(no(409, why));
