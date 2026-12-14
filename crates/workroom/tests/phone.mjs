@@ -70,7 +70,10 @@ try {
       const page = await ctx.newPage();
       const problems = [];
       page.on("pageerror", (e) => problems.push(`error: ${e.message}`));
-      page.on("console", (m) => { if (m.type() === "error" || /Content Security Policy|Refused to/.test(m.text())) problems.push(`${m.type()}: ${m.text()}`); });
+      // Safari does not know the viewport's interactive-widget key (it is for Chrome on Android) and says so as an
+      // error; that one line is expected. Every other error, and every refusal by the page's rules, counts.
+      const known = /^Viewport argument key "interactive-widget" not recognized and ignored\.$/;
+      page.on("console", (m) => { if ((m.type() === "error" && !known.test(m.text())) || /Content Security Policy|Refused to/.test(m.text())) problems.push(`${m.type()}: ${m.text()}`); });
       const shown = (css) => page.locator(css).first().isVisible();
       const hidden = (css) => page.evaluate((c) => { const e = document.querySelector(c); return !e || e.hidden || e.offsetParent === null; }, css);
       const tap = async (css) => { await page.locator(css).first().tap({ timeout: 5000 }); await sleep(250); };
