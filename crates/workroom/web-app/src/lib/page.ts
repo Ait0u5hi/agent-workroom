@@ -10,19 +10,13 @@ export type PageBridge = {
   addProject(): void;
   openSettings(): void;
   openSetup(): void;
-  sandboxFacts(): Node;
-  // A record entry's action in words ("started", "allowed Bash").
-  actionWords(entry: unknown): string;
   // Draw the projects' table (check commands, each project's own settings) in this element.
   projectTable(el: HTMLElement): void;
-  recordTable(entries: unknown[]): Node;
-  verifyBanner(ver: unknown, id: string): Node;
 };
 declare global { interface Window { WorkroomPage?: PageBridge } }
 
-const none = () => document.createTextNode("");
 const quiet: PageBridge = {
   show: () => {}, reloadSoon: () => {}, loadConsent: async () => null, newTask: () => {}, addProject: () => {}, openSettings: () => {}, openSetup: () => {},
-  sandboxFacts: none, recordTable: none, verifyBanner: none, actionWords: (e) => String((e as { action?: string })?.action ?? ""), projectTable: () => {},
+  projectTable: () => {},
 };
 export const page = (): PageBridge => window.WorkroomPage ?? quiet;

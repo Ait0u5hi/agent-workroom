@@ -8,7 +8,8 @@ import { useAppState } from "../lib/appState";
 import { page } from "../lib/page";
 import { queryClient } from "../lib/query";
 import { go } from "../lib/route";
-import { agentName, ago, capital, failWords, local, short, stageOf, when } from "../lib/words";
+import { ago, failWords, local, short, stageOf, when } from "../lib/words";
+import { actionWords, whoWords } from "../lib/recordWords";
 import { AskNew, AskWrites, COMMAND_TOOLS, useAnswer } from "../task/Asks";
 import { stepWords } from "../task/conversation";
 import { CheckPill, StatePill } from "../task/TaskView";
@@ -125,15 +126,6 @@ function AskCard({ t, p, head, open }: { t: Task; p: any; head: (tag: string, cl
 const Empty = ({ text }: { text: string }) => <div className="empty-note">{text}</div>;
 const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime() / 1000; };
 
-// The record as a person names who did a step ("You", "Workroom", the agent).
-export function whoWords(e: any) {
-  const [who, name] = String(e.actor ?? "").split(":");
-  if (who === "person") return "You";
-  if (who === "workroom") return "Workroom";
-  if (who === "reviewer") return name ? `Reviewer (${capital(name)})` : "Reviewer";
-  if (who === "agent" || who === "author") return name ? capital(name) : agentName("author");
-  return capital(e.actor);
-}
 // The last few entries of the record, in words, read again at most once every few seconds while the state changes.
 function useHappened(st: any) {
   const q = useQuery({ queryKey: ["happened"], queryFn: () => api("GET", "/api/record?limit=8") });
@@ -155,7 +147,7 @@ function Happened({ st }: { st: any }) {
         const task = /^task\/(\d+)$/.exec(e.subject ?? "")?.[1];
         const you = e.actor === "person";
         const who = you ? "you" : task ? `T${task}` : whoWords(e);
-        const words = local(page().actionWords(e));
+        const words = local(actionWords(e));
         return [<span key={`t${e.seq}`} className="ts">{when(e.ts)}</span>,
           <span key={`w${e.seq}`} className={`who ${you ? "you" : task ? "task" : ""} ${/problem|refus|deny/.test(e.action) ? "bad" : ""}`}>{who}</span>,
           <span key={`x${e.seq}`} className="what" title={words}>{you && task ? `${words} · T${task}` : words}</span>];

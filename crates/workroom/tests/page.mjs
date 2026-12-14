@@ -649,7 +649,7 @@ try {
   await b.type("#dec-sample-list .dec-why", "the longer name says what it is"); await b.click("#dec-sample-list .dec-save");
   await b.until("/reversed\\s*now call it three\\.txt/.test(document.querySelector('#dec-sample-list')?.textContent ?? '')", "the reversal to show");
   ok(/"reverses"/.test(await b.evaluate("fetch('/api/record?limit=50').then((r) => r.text())")), "the reversal is in the record, naming the agent's decision");
-  await b.evaluate("const s = document.querySelector('#dec-levels tr[data-area=\"naming\"] select.dec-level'); s.value = 'ask'; s.dispatchEvent(new Event('change'))");
+  await b.evaluate("const s = document.querySelector('#dec-levels tr[data-area=\"naming\"] select.dec-level'); s.value = 'ask'; s.dispatchEvent(new Event('change', { bubbles: true }))");
   await b.until("fetch('/api/record?limit=50').then((r) => r.text()).then((t) => /project\\.decision_level/.test(t))", "the level change to be in the record");
   await shot("decision-levels.png");
   // The sign-in page. A page password is set while the program runs, and the browser asks by another name than

@@ -15,6 +15,8 @@ import { useNoticeWaiting } from "./notify";
 import { checkRecord, recordSoon, useVerified } from "./record";
 import { Toast } from "./toast";
 import { Cockpit, NeedsView, TasksView } from "../views/Cockpit";
+import { DecisionsView } from "../views/Decisions";
+import { RecordView, SandboxFacts, SandboxView } from "../views/Record";
 
 type Task = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const STAGE_DOT: Record<string, string> = { asks: "warn", failed: "bad", yours: "warn", running: "info", reviewed: "ok", finished: "", new: "", other: "" };
@@ -40,7 +42,8 @@ export function Shell() {
   const isReady = useReady();
   const [more, setMore] = useState(0);
   const els = useMemo(() => ({ top: byId("top"), side: byId("side"), tabbar: byId("tabbar"), more: byId("more"), toast: byId("toast"), task: byId("task"),
-    cockpit: byId("view-cockpit"), needs: byId("view-needs"), tasks: byId("view-tasks") }), []);
+    cockpit: byId("view-cockpit"), needs: byId("view-needs"), tasks: byId("view-tasks"),
+    decisions: byId("view-decisions"), record: byId("view-record"), sandbox: byId("view-sandbox") }), []);
   const projectName = (id: number) => st?.projects?.find((p: { id: number }) => p.id === id)?.name ?? "";
   const openId = route.view === "task" ? route.task : null;
   useNoticeWaiting(st, openId);
@@ -75,6 +78,10 @@ export function Shell() {
       {els.cockpit && createPortal(<Cockpit el={els.cockpit} />, els.cockpit)}
       {els.needs && createPortal(<NeedsView />, els.needs)}
       {els.tasks && createPortal(<TasksView shown={isReady && route.view === "tasks"} />, els.tasks)}
+      {/* These read afresh each time they are opened, so each opening draws them anew. */}
+      {els.decisions && isReady && route.view === "decisions" && createPortal(<DecisionsView key={route.n} />, els.decisions)}
+      {els.record && isReady && route.view === "record" && createPortal(<RecordView key={route.n} />, els.record)}
+      {els.sandbox && isReady && route.view === "sandbox" && createPortal(<SandboxView />, els.sandbox)}
       {els.task && isReady && route.view === "task" && route.task !== null && createPortal(<TaskView key={route.task} id={route.task} frame={els.task} want={taskWant} />, els.task)}
     </>
   );
@@ -121,15 +128,13 @@ export function wallWords(st: any) { // eslint-disable-line @typescript-eslint/n
 }
 function WallButton({ st }: { st: any }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const pop = usePlaced("wall-pop");
-  const facts = useRef<HTMLDivElement>(null);
   const { fenced, words } = wallWords(st);
-  useEffect(() => { if (st && facts.current) facts.current.replaceChildren(page().sandboxFacts()); }, [st]);
   return (
     <>
       <button id="agent-line" className={`chip ${!st || fenced ? "" : "bad"}`} type="button" popoverTarget="wall-pop" aria-haspopup="dialog">{st ? <Icon name="shield" /> : null}{words}</button>
       <div id="wall-pop" className="pop" popover="auto" aria-label="Where agents run" ref={pop}>
         <h4>Where agents run</h4>
-        <div className="wall-facts" ref={facts} />
+        {st ? <SandboxFacts /> : null}
         <div className="row spaced"><button type="button" onClick={() => { pop.current?.hidePopover(); go("sandbox"); }}>Open the Sandbox page</button></div>
       </div>
     </>

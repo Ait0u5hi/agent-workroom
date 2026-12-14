@@ -13,6 +13,7 @@ import { toast } from "./shell/toast";
 import { startViewport } from "./shell/viewport";
 import { turnNotifyOn } from "./shell/notify";
 import { checkRecord, useVerified } from "./shell/record";
+import { choiceLabel, CHOICE_WORDS, RULE_WORDS, SECTIONS, sectionOf, SETTING_WORDS } from "./lib/settingWords";
 import "./ui.css";
 
 // Components that add a <style> element (a menu's scroll lock) mark it with this response's nonce, so the page's
@@ -23,6 +24,8 @@ if (nonce && nonce !== "__CSP_NONCE__") setNonce(nonce);
 startViewport();
 const Workroom = {
   live, toast, go, ready: markReady, setState: setAppState, turnNotifyOn,
+  // The settings' and rules' words, which Settings and setup (app.js) still read.
+  words: { SECTIONS, SETTING_WORDS, choiceLabel, sectionOf, CHOICE_WORDS, RULE_WORDS },
   task: { open: openTask, refresh: () => queryClient.invalidateQueries({ queryKey: ["task"] }) },
   record: { check: checkRecord, verified: () => queryClient.getQueryData<ReturnType<typeof useVerified>["data"]>(["verify"]) ?? null },
 };

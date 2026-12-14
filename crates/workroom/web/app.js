@@ -158,32 +158,7 @@ async function acceptConsent() {
 // the file's own key small beneath, and the control that fits the setting (Allow / Ask / Deny for a rule, a list for
 // places and folders, a box for a name). A change saves at once and says "Saved" beside itself; what waits for a
 // restart is gathered in one bar with a Restart button. Errors are shown on the row that caused them.
-const SECTIONS = [["general", "General"], ["agent", "Agent"], ["network", "Network"], ["rules", "Rules"], ["advanced", "Advanced"]];
-// Each setting's section, label and help. A setting this page does not know yet goes by its key's first word.
-const SETTING_WORDS = {
-  host: ["general", "Page address", "Where the page listens. Any address other than this computer's own asks other browsers for the page password."],
-  port: ["general", "Port", "The port of the page."],
-  "agent.program": ["agent", "Agent program", "The program each agent runs."],
-  "agent.login_file": ["agent", "Sign-in file", "The agent program's sign-in, shown to it read-only. none: no sign-in."],
-  "agent.tools": ["agent", "Tool folders", "Folders of tools every agent may use, read-only."],
-  "agent.extra_ro": ["agent", "More read-only folders", "Other folders an agent sees, read-only, each as SOURCE=WHERE IT SEES IT."],
-  "agent.egress": ["network", "Places agents may reach", "Through a proxy run for each session. Everything else is refused."],
-  "rules.edits": ["rules", "Changing a file", "When an agent wants to change a file in its copy of the project."],
-  "rules.commands": ["rules", "Running a command", "Tests, installs and scripts, inside the sandbox."],
-  "rules.read_commands": ["rules", "A command that only reads", "Listing, reading and searching files (ls, cat, grep and the like). Ask: these follow the rule on commands."],
-  "rules.other_tools": ["rules", "Other tools", "Anything else an agent asks to use."],
-  "rules.finish_unreviewed": ["rules", "Finishing without an approving review", "Finishing a change that no review approved as it is."],
-  home: ["advanced", "Data folder", "Where tasks, their copies and the record are kept."],
-  "agent.kind": ["agent", "Kind of agent", "Which agent program runs, and how Workroom talks to it."],
-  "agent.args": ["agent", "Words that start its ACP mode", "For an agent that speaks ACP. Split at spaces."],
-};
-// The words to show for a setting's choices, with a line of help each, where the file's own word would say little.
-const CHOICE_LABELS = {
-  "agent.kind": { claude: ["Claude Code", "The claude program, in its stream mode"], antigravity: ["Antigravity", "The agy program, through ACP"], copilot: ["GitHub Copilot", "The copilot program, through ACP"], acp: ["Another ACP agent", "Any program that speaks the Agent Client Protocol"] },
-};
-const choiceLabel = (key, c) => CHOICE_LABELS[key]?.[c] ?? [c, ""];
-const sectionOf = (key) => SETTING_WORDS[key]?.[0] ?? (key.startsWith("rules.") ? "rules" : key.startsWith("agent.") ? "agent" : "general");
-const CHOICE_WORDS = { allow: "Allow", ask: "Ask", deny: "Deny" };
+const { SECTIONS, SETTING_WORDS, choiceLabel, sectionOf, CHOICE_WORDS, RULE_WORDS } = window.Workroom.words;
 // The lists a setting can be: how its items are joined in the file, and what an item looks like.
 const LISTS = { "agent.egress": [",", "host:port, e.g. registry.npmjs.org:443"], "agent.tools": [":", "a folder, e.g. /opt/tools/bin"], "agent.extra_ro": [",", "SOURCE=WHERE, e.g. /srv/data=/data"] };
 // The default, as the setting's own description gives it: "(default ask)", "(default: `claude` found on PATH)".
@@ -424,7 +399,6 @@ async function loadState() {
   modelChoice(sel.value);
   window.Workroom.setState(st);
 }
-const projectName = (id) => S.state?.projects.find((p) => p.id === id)?.name ?? "";
 // The choices on file edits for a new task, as the person's rules leave them.
 const editsOptions = (rule) => (rule === "allow" ? [["accept-edits", "Allowed by your rules", "Your rules let agents change files without asking"]]
   : rule === "deny" ? [["ask", "Refused by your rules", "Your rules refuse every change to a file"]]
@@ -706,14 +680,6 @@ async function createTask() {
 // endpoints, the same settings file, the same record), so skipping it loses nothing. The page password is not a step
 // yet: the page has no password of its own.
 const STEPS = [["welcome", "Welcome"], ["checks", "Check this machine"], ["rules", "Your rules"], ["network", "Network allow-list"], ["consent", "Before you start"], ["project", "First project"], ["task", "First task"]];
-// Each rule in words, and what each answer means. The words to choose are the settings file's own.
-const RULE_WORDS = {
-  "rules.edits": ["Changing a file", { allow: "goes ahead, inside the task's copy", ask: "asks you first", deny: "is refused" }],
-  "rules.commands": ["Running a command", { allow: "goes ahead, inside the sandbox", ask: "asks you first", deny: "is refused" }],
-  "rules.read_commands": ["Running a command that only reads files (ls, cat, grep)", { allow: "goes ahead, inside the sandbox", ask: "follows the rule above" }],
-  "rules.other_tools": ["Using any other tool", { allow: "goes ahead", ask: "asks you first", deny: "is refused" }],
-  "rules.finish_unreviewed": ["Finishing a change no review approved", { allow: "you may, with a warning", deny: "is refused: a review must approve it first" }],
-};
 const IDEAS = [
   ["Explain this project", "Read-only: a good first run, with no edits to approve.", "Explain how this project is laid out and how its main parts fit together, with file paths. Do not change any file."],
   ["Find one thing that fails", "Runs the project's own checks, then proposes a fix and asks first.", "Find the command this project uses to check itself, run it, and if something fails, propose the smallest fix."],
@@ -884,62 +850,12 @@ function showView(name) {
   for (const v of VIEWS) $(`#view-${v}`, document)?.toggleAttribute("hidden", v !== name);
   $("#task").hidden = name !== "task";
   $("#main").classList.toggle("full", name === "task");
-  if (name === "record") renderRecordView();
-  if (name === "sandbox") renderSandboxView();
-  if (name === "decisions") renderDecisionsView();
 }
 
 const ago = (ts) => {
   const s = Math.max(0, Math.floor(Date.now() / 1000) - (ts || 0));
   return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
 };
-// A record entry's action in words. The Cockpit's "What just happened" (ui.js) borrows these too.
-const ACTION_WORDS = {
-  "task.create": (d) => `new task: ${d.title ?? ""}`, "task.start": () => "started", "task.merge": (d) => `finished into ${d.into ?? "the base"}`,
-  "task.discard": () => "discarded", "task.sendback": () => "sent back to the author", "task.update": () => "updated from the base",
-  "permission.ask": (d) => (d.tool === "AskUserQuestion" ? `asks: ${d.what ?? "a question"}` : `asks to use ${d.tool ?? "a tool"}${d.what ? `: ${d.what}` : ""}`),
-  "permission.answer": (d) => (d.tool === "AskUserQuestion" ? (d.decision === "deny" ? "declined a question" : "answered a question") : `${d.decision === "deny" ? "denied" : d.decision === "allow_always" ? "always allowed" : "allowed"} ${d.prefix ? `commands that start with "${d.prefix}"` : d.tool ?? ""}${d.scope === "project" ? " in this project" : ""}`),
-  decision: (d) => `decided (${d.area}): ${d.choice}${(d.options ?? []).length > 1 ? ` over ${d.options.filter((o) => o !== d.choice).join(", ")}` : ""}${d.reversible === false ? ", which may not be undone easily" : ""}${d.reverses ? `, reversing entry ${d.reverses}` : ""}`,
-  "project.decision_level": (d) => `set how much agents decide alone in ${d.area} (project ${d.project}) from ${AUTONOMY_WORDS[d.from] ?? d.from} to ${AUTONOMY_WORDS[d.to] ?? d.to}${d.because ? `: ${d.because}` : ""}`,
-  "project.decision_proposal_put_off": (d) => `put off the proposal for ${d.area} (project ${d.project}) for 4 weeks`,
-  "project.decision_areas": (d) => (d.areas ? `set the decision areas of project ${d.project} to ${d.areas}` : `cleared the decision areas of project ${d.project}`),
-  "project.rule_removed": (d) => `took back "always allow" ${d.prefix ? `on commands that start with "${d.prefix}"` : `on ${d.tool}`} in project ${d.project}`,
-  "permission.rule": (d) => `${d.decision === "deny" ? "refused" : "allowed"} by a rule: ${d.what ?? d.tool ?? ""}`,
-  "review.start": () => "review started", "review.verdict": (d) => `review finished · ${d.verdict === "approve" ? "approve" : d.verdict === "request_changes" ? "changes asked" : "no verdict"}`,
-  "prompt.steer": (d) => `sent while it worked: ${String(d.text ?? "").split("\n")[0]}`,
-  "prompt.send": (d) => (d.role === "reviewer" ? "asked the reviewer" : `prompt: ${String(d.text ?? "").split("\n")[0]}`), "turn.end": (d) => `turn ended${d.state === "failed" ? " with an error" : ""}`,
-  "work.commit": (d) => `committed ${short(d.commit).slice(0, 7)}`, "consent.accept": () => "accepted Before you start", "project.add": (d) => `added a project ${d.name ?? ""}`,
-  "settings.set": (d) => `set ${settingNoun(d.key)} to ${settingValue(d.key, d.value)}`, "settings.unset": (d) => `set ${settingNoun(d.key)} back to the default`,
-  "settings.project.set": (d) => `set ${settingNoun(d.key)} to ${settingValue(d.key, d.value)} in ${folderName(d.project)}`,
-  "settings.project.unset": (d) => `set ${settingNoun(d.key)} in ${folderName(d.project)} back to every project's`,
-  "workroom.restart": () => "restarted Workroom", "project.check_command": (d) => (d.command ? `set the check command to ${d.command}` : "took the check command away"),
-  "project.check_prepare": (d) => (d.prepare ? `set the check's prepare step to ${d.prepare}` : "took the check's prepare step away"),
-  "check.base": (d) => `checked ${d.branch} at ${short(d.head ?? "").slice(0, 7)}: ${(CHECK_WORDS[d.state] ?? [d.state])[0].replace(/^check /, "")}`,
-  "project.check_carry": (d) => (d.carry ? `let the check carry in ${d.carry.split(",").join(", ")}` : "let the check carry nothing in"),
-  "project.clone": (d) => `cloned ${d.url ?? "a repository"}`, "project.new_folder": (d) => `made a new folder ${folderName(d.path ?? d.folder)}`, "project.track": () => "started tracking a folder with git",
-  "page.password_chosen": () => "chose the page password", "page.sign_in": () => "signed in to the page", "page.sign_out": () => "signed out of the page", "workroom.start": () => "Workroom started", "session.sandbox": () => "sandbox up", "session.stop": () => "stopped", "work.problem": (d) => `problem: ${d.what ?? ""}`,
-  "work.takeback": (d) => `brought back ${d.written ?? 0} file${d.written === 1 ? "" : "s"}${d.removed ? `, ${d.removed} removed` : ""}`,
-  "work.left_out": (d) => `left out of the commit as build output: ${(d.build_output ?? []).join(", ")}`,
-  "check.run": (d) => `check ${d.state === "passed" ? "passed" : d.state === "failed" ? "failed" : "could not run"} on ${short(d.head).slice(0, 7)}`,
-  "consent.withdraw": () => "took back Before you start", "workroom.recover": () => "picked up after a restart",
-  "wall.unsure": () => "the wall may be weaker: the account's own settings outrank it", "task.start_failed": (d) => `the start failed: ${d.why ?? ""}`,
-  "session.settings_removed": (d) => `removed a settings file the agent wrote: ${d.file ?? ""}`,
-  "agent.sign_in_out": () => "took the agent's sign-in out of the sandbox before the prompt", "agent.sign_in_left": () => "could not take the agent's sign-in out of the sandbox",
-  "agent.reply_error": (d) => `the agent's reply was an error: ${d.text ?? ""}`, "agent.no_reply": () => "the agent ended its turn without a reply",
-};
-// A setting as a person names it in a sentence ("set commands to Deny"), and its value in the page's words.
-const SETTING_NOUNS = { "rules.edits": "file edits", "rules.commands": "commands", "rules.other_tools": "other tools", "rules.finish_unreviewed": "finishing without a review", "agent.egress": "the network list", "agent.tools": "the tool folders", "agent.extra_ro": "the read-only folders" };
-const settingNoun = (key) => SETTING_NOUNS[key] ?? (SETTING_WORDS[key]?.[1] ?? key ?? "a setting").toLowerCase();
-function settingValue(key, value) {
-  if (value === null || value === undefined) return "the default";
-  if (CHOICE_WORDS[value]) return CHOICE_WORDS[value];
-  if (key === "agent.egress") return value ? value.split(",").map((x) => x.trim().replace(/:443$/, "")).join(", ") : "nothing";
-  const shown = choiceLabel(key, value)[0];
-  return shown.length > 60 ? `${shown.slice(0, 60)}…` : shown;
-}
-const folderName = (dir) => String(dir ?? "").split("/").filter(Boolean).pop() ?? "a project";
-// An action this page has no words for yet is still read as words, not as a key.
-const actionWords = (e) => (ACTION_WORDS[e.action] ?? (() => e.action.replace(/[._]/g, " ")))(e.detail ?? {});
 // A view with nothing in it says so in one line, with the one thing to do next.
 function emptyState(text, label, run) {
   return h("div", { class: "empty-state" }, h("span", {}, text), label ? h("button", { class: "primary", type: "button", onclick: run }, label) : null);
@@ -954,50 +870,6 @@ function renderProjectTable(el) {
         p.own_settings?.length ? `${p.own_settings.length} of its own` : "as every project"))))))
     : emptyState("No project yet.", "Add a project", openProjectDialog));
 }
-function verifyBanner(ver, id) {
-  return h("div", { class: `banner ${ver.ok ? "ok" : "bad"}`, id },
-    ver.ok ? `The record checks out: ${ver.entries} entries, each chained to the one before, all ${ver.anchored} matched against the second copy.` : `The record does NOT check out: ${(ver.problems ?? []).map((p) => p.problem).join("; ")}`,
-    h("div", { class: "small mono" }, ver.command ?? ""));
-}
-// The record as sentences ("You allowed Bash · T2"); each entry's own words, as written, fold out under it.
-const capital = (x) => String(x ?? "").replace(/^./, (c) => c.toUpperCase());
-function whoWords(e) {
-  const [who, name] = String(e.actor ?? "").split(":");
-  if (who === "person") return "You";
-  if (who === "workroom") return "Workroom";
-  if (who === "reviewer") return name ? `Reviewer (${capital(name)})` : "Reviewer";
-  if (who === "agent" || who === "author") return name ? capital(name) : agentName("author");
-  return capital(e.actor);
-}
-function recordTable(entries) {
-  return h("table", { class: "record" }, h("thead", {}, h("tr", {}, ["#", "time", "who", "what"].map((x) => h("th", {}, x)))),
-    h("tbody", {}, entries.map((e) => {
-      const task = /^task\/(\d+)$/.exec(e.subject ?? "")?.[1];
-      const words = local(actionWords(e));
-      return h("tr", { "data-action": e.action }, h("td", { class: "r-seq" }, e.seq), h("td", { class: "r-when" }, when(e.ts)), h("td", { class: "r-who" }, whoWords(e)),
-        h("td", { class: "detail r-what" }, h("details", {}, h("summary", {}, words.charAt(0).toUpperCase() + words.slice(1), task ? h("span", { class: "dim" }, ` · T${task}`) : null),
-          h("div", { class: "r-raw" }, h("div", {}, h("span", { class: "dim" }, "entry "), e.action, e.subject ? h("span", { class: "dim" }, ` · ${e.subject}`) : null), detailWords(e.detail)))));
-    })));
-}
-async function renderRecordView() {
-  const [rec, ver] = await Promise.all([api("GET", "/api/record?limit=500"), api("GET", "/api/record/verify")]).catch((e) => [{ entries: [] }, { ok: false, problems: [{ problem: e.message }] }]);
-  if (S.viewName !== "record") return;
-  $("#record-all-verify").replaceChildren(verifyBanner(ver, "verify-all-banner"));
-  $("#record-all-body").replaceChildren(recordTable([...rec.entries].reverse()));
-}
-function sandboxFacts() {
-  const a = S.state?.agent ?? {};
-  const r = a.rules ?? {};
-  return h("dl", { class: "facts" },
-    h("dt", {}, "Agent program"), h("dd", { class: "mono" }, a.program ?? ""),
-    h("dt", {}, "Sandbox"), h("dd", {}, a.sandbox ?? ""),
-    h("dt", {}, "Network"), h("dd", {}, (a.network ?? []).length ? `only ${a.network.join(", ")}, through a proxy run for each session` : "none"),
-    h("dt", {}, "Sign-in"), h("dd", {}, a.sign_in ?? ""),
-    h("dt", {}, "Files"), h("dd", {}, "a copy of the task's worktree with no git metadata; what comes back is checked, then committed on the task's branch"),
-    Object.keys(r).length ? [h("dt", {}, "Your rules"), h("dd", {}, Object.entries(r).map(([k, v]) => `${RULE_WORDS[`rules.${k}`]?.[0] ?? k.replaceAll("_", " ")}: ${CHOICE_WORDS[v] ?? v}`).join(" · "))] : null);
-}
-function renderSandboxView() { $("#sandbox-all").replaceChildren(h("div", { class: "panel" }, sandboxFacts())); }
-
 // ------------------------------------------------------------------ one task
 
 // A path inside a session's work copy is shown from the work copy's top: the long folder name in front of it is
@@ -1007,95 +879,6 @@ function local(text) {
   if (!home || typeof text !== "string") return text ?? "";
   return text.replaceAll(new RegExp(`${home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/sessions/s\\d+/work/?`, "g"), "");
 }
-const agentName = (role) => (role === "reviewer" ? "Reviewer" : (S.state?.agent?.id ?? "agent").replace(/^./, (c) => c.toUpperCase()));
-// One decision: its area, the choice over the other options and the reason, marked when it may not be undone easily.
-// A person can reverse it: what they choose instead, and why, kept as their own decision in the record.
-function decisionRow(d, cls, task) {
-  const oneWay = d.reversible !== true && d.reversible !== 1;
-  const others = (d.options ?? []).filter((o) => o !== d.choice);
-  const row = h("div", { class: cls, "data-kind": "decision", ...(d.id ? { "data-decision": String(d.id) } : {}) },
-    h("span", { class: "pill info dec-area" }, d.area ?? ""), " ",
-    h("span", { class: `dec-choice${d.reversed_choice ? " dec-was" : ""}` }, d.choice ?? ""),
-    others.length ? h("span", { class: "dim dec-over" }, ` over ${others.join(", ")}`) : null,
-    d.reason ? h("span", { class: "dim" }, ` · ${d.reason}`) : null,
-    oneWay ? h("span", { class: "pill warn dec-oneway", title: "The agent says this may not be undone easily, or did not say." }, "one-way") : null,
-    d.reversed_choice ? h("span", { class: "dec-reversed" }, h("span", { class: "pill ok" }, "reversed"), ` now ${d.reversed_choice}`, h("span", { class: "dim" }, ` · ${d.reversed_reason ?? ""}`)) : null,
-    task ? h("button", { class: "link dec-task", type: "button", onclick: () => go(`task-${task.id}`) }, `T${task.id} ${task.title ?? ""}`) : null,
-    task?.ts ? h("span", { class: "dim small" }, ` ${ago(task.ts)}`) : null,
-    d.id && !d.reversed_choice ? h("button", { class: "link dec-reverse", type: "button", onclick: () => row.append(reverseForm(d, row)) }, "Reverse") : null);
-  return row;
-}
-function reverseForm(d, row) {
-  row.querySelector(".dec-reverse")?.remove();
-  const others = (d.options ?? []).filter((o) => o !== d.choice);
-  const pick = h("select", { class: "dec-pick", "aria-label": "What you choose instead" }, ...others.map((o) => h("option", { value: o }, o)), h("option", { value: "" }, "Something else…"));
-  const own = h("input", { class: "dec-own", placeholder: "What you choose instead", hidden: others.length > 0 });
-  pick.addEventListener("change", () => { own.hidden = pick.value !== ""; if (!own.hidden) own.focus(); });
-  if (!others.length) pick.hidden = true;
-  const why = h("input", { class: "dec-why", placeholder: "Why, in a sentence" });
-  const form = h("form", { class: "dec-form" }, pick, own, why,
-    h("button", { class: "primary dec-save", type: "submit" }, "Reverse"),
-    h("button", { class: "dec-cancel", type: "button", onclick: () => { form.remove(); if (S.viewName === "decisions") renderDecisionsView(); } }, "Cancel"),
-    h("p", { class: "dim small" }, "Kept in the record as your decision in this area. It counts toward how much agents decide alone here; tell the agent in its task if its work should change."));
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const choice = pick.hidden || pick.value === "" ? own.value : pick.value;
-    const r = await act(() => api("POST", `/api/decisions/${d.id}/reverse`, { choice, reason: why.value }), "Reversed. It is in the record.");
-    if (r && S.viewName === "decisions") renderDecisionsView();
-    else if (r) form.replaceWith(h("span", { class: "dec-reversed" }, h("span", { class: "pill ok" }, "reversed"), ` now ${choice}`));
-  });
-  setTimeout(() => (others.length ? pick : own).focus());
-  return form;
-}
-const AUTONOMY_WORDS = { ask: "Ask first", report: "Decide and report", alone: "Decide alone" };
-const AUTONOMY_HELP = { ask: "The agent asks you before it decides anything in this area.", report: "The agent decides, and each decision shows in the task as it is made.",
-  alone: "The agent decides; its decisions are kept and counted, and show here, but not in the task as they are made, unless one may not be undone easily." };
-// How much agents decide alone in each area, with what the last weeks' reversals propose. Nothing changes until the person picks.
-function levelsSec(levels) {
-  if (!levels.length) return null;
-  const setLevel = (l, level, because) => act(() => api("POST", `/api/projects/${l.project_id}/decision-level`, { area: l.area, level, because }), `${l.area}: ${AUTONOMY_WORDS[level]}.`).then((r) => r && renderDecisionsView());
-  return h("section", { id: "dec-levels" }, h("h3", {}, "How much agents decide alone"),
-    h("p", { class: "dim small" }, "Set for each area of a project. Workroom proposes a change from the last 4 weeks: more room where you reversed nothing, less where you reversed much. You decide; each change is in the record."),
-    h("table", { class: "dec-areas" }, h("thead", {}, h("tr", {}, ["area", "project", "level", "decisions", "reversed", ""].map((x) => h("th", {}, x)))),
-      h("tbody", {}, levels.map((l) => {
-        const sel = h("select", { class: "dec-level", "aria-label": `Level for ${l.area}`, title: AUTONOMY_HELP[l.level] }, ...Object.entries(AUTONOMY_WORDS).map(([k, w]) => h("option", { value: k, title: AUTONOMY_HELP[k] }, w)));
-        sel.value = l.level;
-        sel.addEventListener("change", () => setLevel(l, sel.value, "set by hand"));
-        const p = l.proposal;
-        return h("tr", { "data-area": l.area }, h("td", {}, l.area), h("td", {}, projectName(l.project_id)), h("td", {}, sel), h("td", {}, String(l.decided)), h("td", {}, String(l.reversed)),
-          h("td", { class: "dec-proposal" }, p ? [h("span", {}, `Proposed: ${AUTONOMY_WORDS[p.level]}`), h("span", { class: "dim small" }, ` (${p.why})`), " ",
-            h("button", { class: "primary dec-accept", type: "button", onclick: () => setLevel(l, p.level, `accepted a proposal: ${p.why}`) }, "Accept"), " ",
-            h("button", { class: "dec-later", type: "button", onclick: () => act(() => api("POST", `/api/projects/${l.project_id}/decision-level/put-off`, { area: l.area }), "Put off for 4 weeks.").then((r) => r && renderDecisionsView()) }, "Not now")] : null));
-      }))));
-}
-// The digest: the count of each area, every decision that may not be undone easily, and a random few of the rest.
-async function renderDecisionsView() {
-  const sel = $("#dec-project");
-  const chosen = sel.value;
-  sel.replaceChildren(h("option", { value: "" }, "Every project"), ...(S.state?.projects ?? []).map((p) => h("option", { value: String(p.id) }, p.name)));
-  sel.value = chosen;
-  const q = new URLSearchParams({ days: $("#dec-days").value, sample: $("#dec-sample").value, ...(sel.value ? { project: sel.value } : {}) });
-  const v = await api("GET", `/api/decisions?${q}`).catch((e) => (toast(e.message, true), null));
-  if (!v || S.viewName !== "decisions") return;
-  const row = (x) => decisionRow(x, "dec-row", { id: x.task_id, title: x.title, ts: x.ts });
-  if (!Number(v.total)) {
-    $("#decisions-body").replaceChildren(emptyState("No decisions reported in this period. Agents report the choices they make as they work; set a project's areas in its settings to sort them.", "Tasks", () => go("tasks")),
-      levelsSec(v.levels ?? []) ?? "");
-    return;
-  }
-  $("#decisions-body").replaceChildren(
-    h("p", { class: "dim" }, `${v.total} decision${v.total === 1 ? "" : "s"} in this period · ${v.one_way.length} that may not be undone easily · ${v.sample.length} of the rest, picked at random.`),
-    levelsSec(v.levels ?? []) ?? "",
-    h("h3", {}, "By area"),
-    h("table", { class: "dec-areas" }, h("thead", {}, h("tr", {}, ["area", "project", "decisions", "one-way", "reversed"].map((x) => h("th", {}, x)))),
-      h("tbody", {}, v.areas.map((a) => h("tr", {}, h("td", {}, a.area, a.named ? null : h("span", { class: "dim small", title: "Not one of the project's own areas: the agent's own word" }, " (agent's word)")),
-        h("td", {}, projectName(a.project_id)), h("td", {}, String(a.n)), h("td", {}, String(a.one_way)), h("td", {}, String(a.reversed ?? 0)))))),
-    h("h3", {}, "May not be undone easily"),
-    v.one_way.length ? h("div", { id: "dec-oneway" }, v.one_way.map(row)) : h("p", { class: "dim" }, "None in this period."),
-    h("h3", {}, "A sample of the rest"),
-    v.sample.length ? h("div", { id: "dec-sample-list" }, v.sample.map(row)) : h("p", { class: "dim" }, "None in this period."));
-}
-for (const id of ["#dec-project", "#dec-days", "#dec-sample"]) $(id).addEventListener("change", () => renderDecisionsView());
 // One answer a request: a second tap while the first is on its way sends nothing.
 const answering = new Set();
 async function answer(id, body) {
@@ -1104,15 +887,6 @@ async function answer(id, body) {
   for (const b of document.querySelectorAll(`[data-perm="${id}"] button`)) b.disabled = true;
   try { await act(() => api("POST", `/api/permissions/${id}/answer`, body)); } finally { setTimeout(() => answering.delete(id), 3000); }
 }
-// A record entry's detail, one `name: value` per line, long values cut (the whole entry is in the record file).
-function detailWords(d) {
-  if (!d || typeof d !== "object") return String(d ?? "");
-  return Object.entries(d).filter(([, v]) => v !== "" && v !== null && !(typeof v === "object" && !Object.keys(v).length)).map(([k, v]) => {
-    const t = local(typeof v === "string" ? v : JSON.stringify(v));
-    return `${k}: ${t.length > 200 ? `${t.slice(0, 200)}…` : t}`;
-  }).join("\n");
-}
-
 // ------------------------------------------------------------------ wiring
 
 function onEvent(e) {
@@ -1168,7 +942,7 @@ $("#consent-later").addEventListener("click", () => ($("#consent").hidden = true
 $("#consent-open").addEventListener("click", () => loadConsent().then(showConsent).catch((e) => toast(e.message, true)));
 
 // What the React program (ui.js) asks of this page while both draw it.
-window.WorkroomPage = { show: showView, reloadSoon, loadConsent, newTask, addProject: openProjectDialog, openSettings, openSetup: () => openSetup(), sandboxFacts, recordTable, verifyBanner, actionWords, projectTable: renderProjectTable };
+window.WorkroomPage = { show: showView, reloadSoon, loadConsent, newTask, addProject: openProjectDialog, openSettings, openSetup: () => openSetup(), projectTable: renderProjectTable };
 
 // A consent that cannot be read stops no one from seeing their tasks: an agent's start asks for it again anyway.
 await loadConsent(false).catch((e) => toast(`"Before you start" could not be read: ${e.message}`, true));

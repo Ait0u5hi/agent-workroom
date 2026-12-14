@@ -48,12 +48,14 @@ when they weigh more than the budget in the Makefile. The React program owns the
 (`/api/events`); `app.js` listens to it through `window.Workroom`. The page's shell is React (`web-app/src/shell`): the
 top bar with the jump box and the record and sandbox buttons, the left column, a phone's tab bar and More sheet, the
 toast, the tab's title and notifications, and which view shows. The address says which view (`#cockpit`, `#task-7`), read
-as it is, so links people keep still work. The Cockpit, Needs you and Tasks are React (`web-app/src/views`), and so is a
+as it is, so links people keep still work. The Cockpit, Needs you, Tasks, Decisions, the Record and the Sandbox page are
+React (`web-app/src/views`), and so is a
 task's whole view (its head, conversation, requests, reply box, Review & finish, record and details,
 `web-app/src/task`), which reads the task with [TanStack
 Query](https://tanstack.com/query) and follows the live connection itself. The views not moved yet are `app.js`'s: the
 shell asks it to show one, and `app.js` hands it the page's state. Until those move, the React parts borrow their
-dialogs and the record's table from `app.js` through `window.WorkroomPage`. The task's reply box is on
+dialogs and the projects' table from `app.js` through `window.WorkroomPage`, and `app.js` reads the settings' words
+from React (`web-app/src/lib/settingWords.ts`). The task's reply box is on
 [assistant-ui](https://www.assistant-ui.com/), with a [Lexical](https://lexical.dev/) input that turns `/` commands and
 `@` files into chips, and [Radix](https://www.radix-ui.com/) menus. The licences of the packages in `ui.js` and `ui.css`
 are in `web/ui-licences.txt`, served beside them.
