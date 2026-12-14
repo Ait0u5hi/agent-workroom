@@ -598,17 +598,17 @@ impl Engine {
             LValue::Object(m) => m,
             _ => LMap::new(),
         };
-        self.rec_map(actor, action, subject, detail)
+        self.rec_map(actor, action, subject, detail).map(|_| ())
     }
 
-    /// The same, with a detail already in the record's own form.
+    /// The same, with a detail already in the record's own form; gives the new entry's number.
     pub fn rec_map(
         &self,
         actor: &str,
         action: &str,
         subject: &str,
         detail: LMap,
-    ) -> Result<(), String> {
+    ) -> Result<u64, String> {
         let mut guard = lock(&self.record);
         let (record, store) = &mut *guard;
         record
@@ -622,7 +622,12 @@ impl Engine {
                 },
                 store,
             )
-            .map(|_| ())
+            .and_then(|m| match m.get("seq") {
+                Some(LValue::Int(n)) => n
+                    .parse()
+                    .map_err(|_| "the new entry's number is not a number".into()),
+                _ => Err("the new entry has no number".into()),
+            })
     }
 
     /// Record a step of a running session. Where the record cannot be written the page is told, loudly.

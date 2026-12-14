@@ -1136,6 +1136,8 @@ const ACTION_WORDS = {
   "permission.ask": (d) => (d.tool === "AskUserQuestion" ? `asks: ${d.what ?? "a question"}` : `asks to use ${d.tool ?? "a tool"}${d.what ? `: ${d.what}` : ""}`),
   "permission.answer": (d) => (d.tool === "AskUserQuestion" ? (d.decision === "deny" ? "declined a question" : "answered a question") : `${d.decision === "deny" ? "denied" : d.decision === "allow_always" ? "always allowed" : "allowed"} ${d.prefix ? `commands that start with "${d.prefix}"` : d.tool ?? ""}${d.scope === "project" ? " in this project" : ""}`),
   decision: (d) => `decided (${d.area}): ${d.choice}${(d.options ?? []).length > 1 ? ` over ${d.options.filter((o) => o !== d.choice).join(", ")}` : ""}${d.reversible === false ? ", which may not be undone easily" : ""}${d.reverses ? `, reversing entry ${d.reverses}` : ""}`,
+  "project.decision_level": (d) => `set how much agents decide alone in ${d.area} (project ${d.project}) from ${AUTONOMY_WORDS[d.from] ?? d.from} to ${AUTONOMY_WORDS[d.to] ?? d.to}${d.because ? `: ${d.because}` : ""}`,
+  "project.decision_proposal_put_off": (d) => `put off the proposal for ${d.area} (project ${d.project}) for 4 weeks`,
   "project.decision_areas": (d) => (d.areas ? `set the decision areas of project ${d.project} to ${d.areas}` : `cleared the decision areas of project ${d.project}`),
   "project.rule_removed": (d) => `took back "always allow" ${d.prefix ? `on commands that start with "${d.prefix}"` : `on ${d.tool}`} in project ${d.project}`,
   "permission.rule": (d) => `${d.decision === "deny" ? "refused" : "allowed"} by a rule: ${d.what ?? d.tool ?? ""}`,
@@ -1467,6 +1469,8 @@ function chatEvent(e) {
     return text.trim() ? into("agent", h("div", { class: "say", "data-kind": k }, text)) : null;
   }
   if (k === "decision") return into("agent", decisionRow(d, "event decision"));
+  if (k === "decision_reversed") return into("you", h("div", { class: "event decision", "data-kind": k }, h("span", { class: "pill info dec-area" }, d.area ?? ""),
+    ` You reversed "${d.was ?? ""}": now ${d.choice ?? ""}`, h("span", { class: "dim" }, ` · ${d.reason ?? ""}`)));
   if (k === "think") return into("agent", h("div", { class: "think v-verbose", "data-kind": k }, d.text));
   if (k === "tool") return into("agent", h("div", { class: "toolrow v-normal", "data-kind": k }, h("span", { class: "verb" }, TOOL_VERB[d.name] ?? d.name), h("span", { class: "arg" }, toolWords(d.name, d.input))));
   if (k === "tool_result") return into("agent", h("div", { class: `toolout ${d.is_error ? "v-normal err" : "v-verbose"}`, "data-kind": k }, `↳ ${local(d.text ?? "").split("\n").slice(0, 8).join("\n")}`));
@@ -1496,17 +1500,64 @@ function chatEvent(e) {
 }
 const DECISION_LINE = /^[\s>*`-]*DECISION:/;
 // One decision: its area, the choice over the other options and the reason, marked when it may not be undone easily.
+// A person can reverse it: what they choose instead, and why, kept as their own decision in the record.
 function decisionRow(d, cls, task) {
   const oneWay = d.reversible !== true && d.reversible !== 1;
   const others = (d.options ?? []).filter((o) => o !== d.choice);
-  return h("div", { class: cls, "data-kind": "decision" },
+  const row = h("div", { class: cls, "data-kind": "decision", ...(d.id ? { "data-decision": String(d.id) } : {}) },
     h("span", { class: "pill info dec-area" }, d.area ?? ""), " ",
-    h("span", { class: "dec-choice" }, d.choice ?? ""),
+    h("span", { class: `dec-choice${d.reversed_choice ? " dec-was" : ""}` }, d.choice ?? ""),
     others.length ? h("span", { class: "dim dec-over" }, ` over ${others.join(", ")}`) : null,
     d.reason ? h("span", { class: "dim" }, ` · ${d.reason}`) : null,
     oneWay ? h("span", { class: "pill warn dec-oneway", title: "The agent says this may not be undone easily, or did not say." }, "one-way") : null,
+    d.reversed_choice ? h("span", { class: "dec-reversed" }, h("span", { class: "pill ok" }, "reversed"), ` now ${d.reversed_choice}`, h("span", { class: "dim" }, ` · ${d.reversed_reason ?? ""}`)) : null,
     task ? h("button", { class: "link dec-task", type: "button", onclick: () => go(`task-${task.id}`) }, `T${task.id} ${task.title ?? ""}`) : null,
-    task?.ts ? h("span", { class: "dim small" }, ` ${ago(task.ts)}`) : null);
+    task?.ts ? h("span", { class: "dim small" }, ` ${ago(task.ts)}`) : null,
+    d.id && !d.reversed_choice ? h("button", { class: "link dec-reverse", type: "button", onclick: () => row.append(reverseForm(d, row)) }, "Reverse") : null);
+  return row;
+}
+function reverseForm(d, row) {
+  row.querySelector(".dec-reverse")?.remove();
+  const others = (d.options ?? []).filter((o) => o !== d.choice);
+  const pick = h("select", { class: "dec-pick", "aria-label": "What you choose instead" }, ...others.map((o) => h("option", { value: o }, o)), h("option", { value: "" }, "Something else…"));
+  const own = h("input", { class: "dec-own", placeholder: "What you choose instead", hidden: others.length > 0 });
+  pick.addEventListener("change", () => { own.hidden = pick.value !== ""; if (!own.hidden) own.focus(); });
+  if (!others.length) pick.hidden = true;
+  const why = h("input", { class: "dec-why", placeholder: "Why, in a sentence" });
+  const form = h("form", { class: "dec-form" }, pick, own, why,
+    h("button", { class: "primary dec-save", type: "submit" }, "Reverse"),
+    h("button", { class: "dec-cancel", type: "button", onclick: () => { form.remove(); if (S.viewName === "decisions") renderDecisionsView(); } }, "Cancel"),
+    h("p", { class: "dim small" }, "Kept in the record as your decision in this area. It counts toward how much agents decide alone here; tell the agent in its task if its work should change."));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const choice = pick.hidden || pick.value === "" ? own.value : pick.value;
+    const r = await act(() => api("POST", `/api/decisions/${d.id}/reverse`, { choice, reason: why.value }), "Reversed. It is in the record.");
+    if (r && S.viewName === "decisions") renderDecisionsView();
+    else if (r) form.replaceWith(h("span", { class: "dec-reversed" }, h("span", { class: "pill ok" }, "reversed"), ` now ${choice}`));
+  });
+  setTimeout(() => (others.length ? pick : own).focus());
+  return form;
+}
+const AUTONOMY_WORDS = { ask: "Ask first", report: "Decide and report", alone: "Decide alone" };
+const AUTONOMY_HELP = { ask: "The agent asks you before it decides anything in this area.", report: "The agent decides, and each decision shows in the task as it is made.",
+  alone: "The agent decides; its decisions are kept and counted, and show here, but not in the task as they are made, unless one may not be undone easily." };
+// How much agents decide alone in each area, with what the last weeks' reversals propose. Nothing changes until the person picks.
+function levelsSec(levels) {
+  if (!levels.length) return null;
+  const setLevel = (l, level, because) => act(() => api("POST", `/api/projects/${l.project_id}/decision-level`, { area: l.area, level, because }), `${l.area}: ${AUTONOMY_WORDS[level]}.`).then((r) => r && renderDecisionsView());
+  return h("section", { id: "dec-levels" }, h("h3", {}, "How much agents decide alone"),
+    h("p", { class: "dim small" }, "Set for each area of a project. Workroom proposes a change from the last 4 weeks: more room where you reversed nothing, less where you reversed much. You decide; each change is in the record."),
+    h("table", { class: "dec-areas" }, h("thead", {}, h("tr", {}, ["area", "project", "level", "decisions", "reversed", ""].map((x) => h("th", {}, x)))),
+      h("tbody", {}, levels.map((l) => {
+        const sel = h("select", { class: "dec-level", "aria-label": `Level for ${l.area}`, title: AUTONOMY_HELP[l.level] }, ...Object.entries(AUTONOMY_WORDS).map(([k, w]) => h("option", { value: k, title: AUTONOMY_HELP[k] }, w)));
+        sel.value = l.level;
+        sel.addEventListener("change", () => setLevel(l, sel.value, "set by hand"));
+        const p = l.proposal;
+        return h("tr", { "data-area": l.area }, h("td", {}, l.area), h("td", {}, projectName(l.project_id)), h("td", {}, sel), h("td", {}, String(l.decided)), h("td", {}, String(l.reversed)),
+          h("td", { class: "dec-proposal" }, p ? [h("span", {}, `Proposed: ${AUTONOMY_WORDS[p.level]}`), h("span", { class: "dim small" }, ` (${p.why})`), " ",
+            h("button", { class: "primary dec-accept", type: "button", onclick: () => setLevel(l, p.level, `accepted a proposal: ${p.why}`) }, "Accept"), " ",
+            h("button", { class: "dec-later", type: "button", onclick: () => act(() => api("POST", `/api/projects/${l.project_id}/decision-level/put-off`, { area: l.area }), "Put off for 4 weeks.").then((r) => r && renderDecisionsView()) }, "Not now")] : null));
+      }))));
 }
 // The digest: the count of each area, every decision that may not be undone easily, and a random few of the rest.
 async function renderDecisionsView() {
@@ -1519,15 +1570,17 @@ async function renderDecisionsView() {
   if (!v || S.viewName !== "decisions") return;
   const row = (x) => decisionRow(x, "dec-row", { id: x.task_id, title: x.title, ts: x.ts });
   if (!Number(v.total)) {
-    $("#decisions-body").replaceChildren(emptyState("No decisions reported in this period. Agents report the choices they make as they work; set a project's areas in its settings to sort them.", "Tasks", () => go("tasks")));
+    $("#decisions-body").replaceChildren(emptyState("No decisions reported in this period. Agents report the choices they make as they work; set a project's areas in its settings to sort them.", "Tasks", () => go("tasks")),
+      levelsSec(v.levels ?? []) ?? "");
     return;
   }
   $("#decisions-body").replaceChildren(
     h("p", { class: "dim" }, `${v.total} decision${v.total === 1 ? "" : "s"} in this period · ${v.one_way.length} that may not be undone easily · ${v.sample.length} of the rest, picked at random.`),
+    levelsSec(v.levels ?? []) ?? "",
     h("h3", {}, "By area"),
-    h("table", { class: "dec-areas" }, h("thead", {}, h("tr", {}, ["area", "project", "decisions", "one-way"].map((x) => h("th", {}, x)))),
+    h("table", { class: "dec-areas" }, h("thead", {}, h("tr", {}, ["area", "project", "decisions", "one-way", "reversed"].map((x) => h("th", {}, x)))),
       h("tbody", {}, v.areas.map((a) => h("tr", {}, h("td", {}, a.area, a.named ? null : h("span", { class: "dim small", title: "Not one of the project's own areas: the agent's own word" }, " (agent's word)")),
-        h("td", {}, projectName(a.project_id)), h("td", {}, String(a.n)), h("td", {}, String(a.one_way)))))),
+        h("td", {}, projectName(a.project_id)), h("td", {}, String(a.n)), h("td", {}, String(a.one_way)), h("td", {}, String(a.reversed ?? 0)))))),
     h("h3", {}, "May not be undone easily"),
     v.one_way.length ? h("div", { id: "dec-oneway" }, v.one_way.map(row)) : h("p", { class: "dim" }, "None in this period."),
     h("h3", {}, "A sample of the rest"),
@@ -1784,7 +1837,7 @@ function detailWords(d) {
 
 // ------------------------------------------------------------------ wiring
 
-const STREAM_KINDS = new Set(["prompt", "say", "think", "tool", "tool_result", "ask", "answer", "note", "result", "review", "raw", "check", "decision"]);
+const STREAM_KINDS = new Set(["prompt", "say", "think", "tool", "tool_result", "ask", "answer", "note", "result", "review", "raw", "check", "decision", "decision_reversed"]);
 function onEvent(e) {
   S.lastEvent = Math.max(S.lastEvent, e.id);
   if (e.task_id === S.open && S.open) {
