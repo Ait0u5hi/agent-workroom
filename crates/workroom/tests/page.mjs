@@ -115,10 +115,10 @@ try {
   ok(/No tasks yet/.test(await b.text("#no-tasks")) && /Nothing here/.test(await b.text("#board")), "with a project and no task, the Cockpit says so with a New task button, and the board's columns say they are empty", await b.text("#view-cockpit"));
   await b.evaluate("location.hash = 'tasks'"); await b.wait("#project-table .check-command", 5000);
   ok(/No tasks yet/.test(await b.text("#task-table")) && await b.text("#task-table .empty-state button") === "New task", "the Tasks view with no task says so, with one button", await b.text("#task-table"));
-  await b.evaluate("(() => { const i = document.querySelector('#project-table .check-command'); i.value = 'test -f a.txt'; i.dispatchEvent(new Event('input')); document.querySelector('#project-table .check-save').click(); })()");
+  await b.type("#project-table .check-command", "test -f a.txt"); await b.click("#project-table .check-save");
   await b.until("/runs it after each turn/.test(document.querySelector('#toast').textContent)", "the check command to be saved");
   ok(await b.evaluate("document.querySelector('#project-table .check-command').value") === "test -f a.txt", "a check command is set beside the project");
-  await b.evaluate("(() => { const i = document.querySelector('#project-table .check-carry'); i.value = 'node_modules, web/vendor/'; i.dispatchEvent(new Event('input')); document.querySelector('#project-table .check-save').click(); })()");
+  await b.type("#project-table .check-carry", "node_modules, web/vendor/"); await b.click("#project-table .check-save");
   await b.until("document.querySelector('#project-table .check-carry')?.value === 'node_modules,web/vendor'", "the folders to carry in to be saved");
   ok(true, "beside it, the folders the check carries in from the work are kept, tidied");
   await b.until("/main: check (passed|failed|could not run)/.test(document.querySelector('#project-table .base-row')?.textContent ?? '')", "the base branch's check beside the project", 30000);
@@ -297,7 +297,7 @@ try {
   await shot("setup-checks.png");
   await b.click("#su-next"); await b.wait("#su-rules [data-key='rules.finish_unreviewed'] select", 5000);
   ok(await b.evaluate("document.querySelectorAll('#su-rules .su-rule').length") === 5 && /Running a command/.test(await b.text("#su-rules")), "setup asks for the person's rules, in words", await b.text("#su-rules"));
-  await b.evaluate(`(() => { const s = document.querySelector("#su-rules [data-key='rules.finish_unreviewed'] select"); s.value = "deny"; s.dispatchEvent(new Event("change")); })()`);
+  await b.evaluate(`(() => { const s = document.querySelector("#su-rules [data-key='rules.finish_unreviewed'] select"); s.value = "deny"; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
   await b.until("/finish_unreviewed = \"deny\"/.test(document.querySelector('#su-file').textContent)", "the rule to be saved");
   ok(/finish_unreviewed = "deny"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "a rule chosen in setup is saved to the settings file");
   await b.click("#su-next"); await b.wait("#su-egress", 5000);
@@ -433,7 +433,7 @@ try {
   const kb = await phoneLayout();
   ok(kb.boxTop >= 0 && kb.boxBottom <= 421 && kb.boxBottom > 360 && kb.chatHeight >= 40 && kb.atEnd, "with Safari's keyboard up, the reply box sits above the keyboard and the chat shows above it", JSON.stringify(kb));
   await b.evaluate("document.activeElement?.blur(); document.documentElement.style.setProperty('--vvh', `${innerHeight}px`)"); await sleep(300);
-  // The phone frame (style.css #app): nothing on any phone screen runs off the side. A task with words too long for the
+  // The phone frame (page.css #app): nothing on any phone screen runs off the side. A task with words too long for the
   // screen (one unbroken word, a long title, a changed file with a long line) is opened on every view, sheet and dialog
   // at the smallest and a common phone width. A box that scrolls up and down (a view, the conversation, a dialog) must not
   // scroll sideways; anything else past the edge must be inside a box made to scroll or cut it (a diff, a row of buttons,
@@ -559,7 +559,7 @@ try {
   await b.click("#pc-back");
   // Browse to a plain folder.
   await b.click("#project-picker [data-pick=browse]"); await b.wait("#project-picker [data-role=where]", 5000);
-  await b.evaluate(`(() => { const i = document.querySelector('#project-picker [data-role=where]'); i.value = ${JSON.stringify(base)}; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); })()`);
+  await b.evaluate(`(() => { const i = document.querySelector('#project-picker [data-role=where]'); i.value = ${JSON.stringify(base)}; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
   await b.until(`[...document.querySelectorAll('#project-picker-folders .ap-item')].some((e) => /writing/.test(e.textContent))`, "the test folder's listing");
   ok(/repo[\s\S]*git[\s\S]*added/.test(await b.text("#project-picker-folders")), "browsing marks git repositories and projects", await b.text("#project-picker-folders"));
   await b.evaluate("[...document.querySelectorAll('#project-picker-folders .ap-item')].find((e) => /writing/.test(e.textContent)).click()");

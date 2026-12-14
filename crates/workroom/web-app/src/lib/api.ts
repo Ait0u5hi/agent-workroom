@@ -1,4 +1,5 @@
-import { page } from "./page";
+import { reloadSoon } from "./appState";
+import { loadConsent } from "./consent";
 import { queryClient } from "./query";
 import { toast } from "../shell/toast";
 
@@ -19,10 +20,10 @@ export async function act<T>(fn: () => Promise<T>, okText?: string | null): Prom
   catch (e) {
     const err = e as ApiError;
     toast(err.message, true);
-    if (err.status === 409 && /Before you start/.test(err.message)) page().loadConsent().catch(() => {});
+    if (err.status === 409 && /Before you start/.test(err.message)) loadConsent().catch(() => {});
     return null;
   } finally {
-    page().reloadSoon();
+    reloadSoon();
     void queryClient.invalidateQueries({ queryKey: ["task"] });
   }
 }

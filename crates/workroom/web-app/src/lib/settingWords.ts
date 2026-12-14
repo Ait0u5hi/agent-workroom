@@ -1,6 +1,5 @@
 // The settings and rules in the page's words: each setting's section, label and help, the words for its choices, and
 // each rule as a sentence. The record's sentences, the Sandbox page, Settings and the setup steps all read these.
-// app.js reads them too (window.Workroom.words) until Settings and setup move.
 
 export const SECTIONS: [string, string][] = [["general", "General"], ["agent", "Agent"], ["network", "Network"], ["rules", "Rules"], ["advanced", "Advanced"]];
 // Each setting's section, label and help. A setting this page does not know yet goes by its key's first word.

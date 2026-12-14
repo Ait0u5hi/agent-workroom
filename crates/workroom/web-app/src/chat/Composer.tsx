@@ -1,5 +1,5 @@
 // The task's reply box, on assistant-ui (the composer, its queue, Stop, / and @) with a Lexical input that turns
-// @ files and / commands into chips, and Radix menus for the model, mode, + and context. The page (app.js) stays the
+// @ files and / commands into chips, and Radix menus for the model, mode, + and context. The task view stays the
 // source of truth: it hands this box a view of the task and the actions it may take, and draws the conversation.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {

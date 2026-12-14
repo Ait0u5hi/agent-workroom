@@ -19,7 +19,7 @@ function favicon(dot: string | null) {
   const link = document.getElementById("favicon") as HTMLLinkElement | null;
   if (link) link.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
-const notifyOn = () => typeof Notification !== "undefined" && Notification.permission === "granted" && localStorage.getItem(NOTIFY_KEY) === "on";
+export const notifyOn = () => typeof Notification !== "undefined" && Notification.permission === "granted" && localStorage.getItem(NOTIFY_KEY) === "on";
 function notify(text: string, body: string, taskId: number, tag: string, openId: number | null) {
   if (!notifyOn() || (!document.hidden && openId === taskId)) return;
   try {
@@ -32,6 +32,7 @@ export async function turnNotifyOn() {
   if (answer === "granted") localStorage.setItem(NOTIFY_KEY, "on");
   else toast("This browser blocks notifications from this page. Allow them in its site settings.", true);
 }
+export function turnNotifyOff() { try { localStorage.setItem(NOTIFY_KEY, "off"); } catch { /* private mode */ } }
 // Notifications are turned on and off in Settings. The first time an agent waits on the person, the page offers them
 // once, in this browser, if the browser has not been asked yet.
 function offerNotify() {

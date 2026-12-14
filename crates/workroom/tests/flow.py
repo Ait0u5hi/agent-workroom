@@ -1216,7 +1216,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         away = "workroom.example.test"
         status, page, _ = raw("GET", "/", host=away)
         check(status == 200 and "Page password" in page and "/signin.js" in page, "a request addressed to another name gets the sign-in page", page[:200])
-        check(raw("GET", "/api/state", host=away)[0] == 401 and raw("GET", "/app.js", host=away)[0] == 401
+        check(raw("GET", "/api/state", host=away)[0] == 401 and raw("GET", "/ui.js", host=away)[0] == 401
               and raw("GET", "/api/events", host=away)[0] == 401, "and nothing else until it signs in")
         check(raw("GET", "/api/state", extra={"X-Forwarded-For": "203.0.113.9"})[0] == 401, "a request passed on by a proxy is not taken as this user's own")
         check(raw("POST", "/api/signin", host=away, body={"password": pw}, extra={"Origin": "https://evil.example"})[0] == 403,

@@ -31,13 +31,12 @@ const MAX_HEAD: usize = 64 * 1024;
 const MAX_BODY: usize = 2 * 1024 * 1024;
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
-const APP_JS: &str = include_str!("../web/app.js");
-/// The page's React program, built from `web-app/` and committed, so building Workroom needs no Node.
+/// The page's React program (the whole page but its markup), built from `web-app/` and committed, so building Workroom
+/// needs no Node.
 const UI_JS: &str = include_str!("../web/ui.js");
 const UI_CSS: &str = include_str!("../web/ui.css");
 /// The licences of the packages whose code is in ui.js and ui.css, written by its build.
 const UI_LICENCES: &str = include_str!("../web/ui-licences.txt");
-const STYLE_CSS: &str = include_str!("../web/style.css");
 const SIGNIN_HTML: &str = include_str!("../web/signin.html");
 const SIGNIN_JS: &str = include_str!("../web/signin.js");
 const SIGNIN_CSS: &str = include_str!("../web/signin.css");
@@ -634,11 +633,9 @@ fn events(engine: &Arc<Engine>, req: &Request, stream: &mut TcpStream) {
 fn asset(path: &str) -> Option<(&'static str, &'static str)> {
     match path {
         "/" | "/index.html" => Some(("text/html; charset=utf-8", INDEX_HTML)),
-        "/app.js" => Some(("text/javascript; charset=utf-8", APP_JS)),
         "/ui.js" => Some(("text/javascript; charset=utf-8", UI_JS)),
         "/ui.css" => Some(("text/css; charset=utf-8", UI_CSS)),
         "/ui-licences.txt" => Some(("text/plain; charset=utf-8", UI_LICENCES)),
-        "/style.css" => Some(("text/css; charset=utf-8", STYLE_CSS)),
         "/signin.js" => Some(("text/javascript; charset=utf-8", SIGNIN_JS)),
         "/signin.css" => Some(("text/css; charset=utf-8", SIGNIN_CSS)),
         _ => None,

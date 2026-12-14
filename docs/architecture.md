@@ -40,22 +40,20 @@ Each step goes into the record.
 
 The top of each source file says what it promises and what it does not.
 
-The page is moving to React, one part at a time. Its React program is in `crates/workroom/web-app` (React, TypeScript,
-Vite and Tailwind), built into `web/ui.js` and `web/ui.css`; the parts not moved yet are HTML, CSS and JavaScript in
-`crates/workroom/web` (`index.html`, `app.js`, `style.css`). The built files are committed, so building Workroom still
-needs no Node; `make web` builds them again, and CI fails when the committed files are not what the source builds, or
-when they weigh more than the budget in the Makefile. The React program owns the page's one live connection
-(`/api/events`); `app.js` listens to it through `window.Workroom`. The page's shell is React (`web-app/src/shell`): the
-top bar with the jump box and the record and sandbox buttons, the left column, a phone's tab bar and More sheet, the
-toast, the tab's title and notifications, and which view shows. The address says which view (`#cockpit`, `#task-7`), read
-as it is, so links people keep still work. The Cockpit, Needs you, Tasks, Decisions, the Record and the Sandbox page are
-React (`web-app/src/views`), and so is a
-task's whole view (its head, conversation, requests, reply box, Review & finish, record and details,
-`web-app/src/task`), which reads the task with [TanStack
-Query](https://tanstack.com/query) and follows the live connection itself. The views not moved yet are `app.js`'s: the
-shell asks it to show one, and `app.js` hands it the page's state. Until those move, the React parts borrow their
-dialogs and the projects' table from `app.js` through `window.WorkroomPage`, and `app.js` reads the settings' words
-from React (`web-app/src/lib/settingWords.ts`). The task's reply box is on
+The page is React. Its program is in `crates/workroom/web-app` (React, TypeScript, Vite and Tailwind), built into
+`web/ui.js` and `web/ui.css`; the page's own styles are `web-app/src/page.css`, built into `ui.css` with the rest.
+`web/index.html` only holds the places the program draws into: the frame's parts and the dialogs, each shown by taking
+its `hidden` away. The built files are committed, so building Workroom still needs no Node; `make web` builds them
+again, and CI fails when the committed files are not what the source builds, or when they weigh more than the budget in
+the Makefile. The program owns the page's one live connection (`/api/events`) and reads `/api/state` again after each
+event that changes it. The page's shell (`web-app/src/shell`) is the top bar with the jump box and the record and
+sandbox buttons, the left column, a phone's tab bar and More sheet, the toast, the tab's title and notifications, and
+which view shows. The address says which view (`#cockpit`, `#task-7`), read as it is, so links people keep still work.
+The Cockpit, Needs you, Tasks, Decisions, the Record, the Sandbox page, Settings, a project's settings, Add a project,
+New task, "Before you start" and the setup steps are in `web-app/src/views`; a task's whole view (its head,
+conversation, requests, reply box, Review & finish, record and details) is in `web-app/src/task` and reads the task
+with [TanStack Query](https://tanstack.com/query). The sign-in page (`web/signin.html`, `signin.js`) stays a small page
+of its own: it is served before a browser signs in, when the page's program is not. The task's reply box is on
 [assistant-ui](https://www.assistant-ui.com/), with a [Lexical](https://lexical.dev/) input that turns `/` commands and
 `@` files into chips, and [Radix](https://www.radix-ui.com/) menus. The licences of the packages in `ui.js` and `ui.css`
 are in `web/ui-licences.txt`, served beside them.

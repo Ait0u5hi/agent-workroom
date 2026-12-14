@@ -1,11 +1,10 @@
 // The Cockpit (what runs, what waits on the person, what just happened, a board of all work), Needs you (every agent
-// that waits, oldest first) and Tasks (every task; the projects' table under it is still app.js's).
+// that waits, oldest first) and Tasks (every task, and the projects' table under it, views/Projects.tsx).
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
-import { page } from "../lib/page";
 import { queryClient } from "../lib/query";
 import { go } from "../lib/route";
 import { ago, failWords, local, short, stageOf, when } from "../lib/words";
@@ -15,6 +14,10 @@ import { stepWords } from "../task/conversation";
 import { CheckPill, StatePill } from "../task/TaskView";
 import { toast } from "../shell/toast";
 import { openTask } from "../shell/Shell";
+import { openProjectDialog } from "./AddProject";
+import { newTask } from "./NewTask";
+import { ProjectTable } from "./Projects";
+import { openSetup } from "./Setup";
 
 type Task = any;
 const NEED_STAGES = ["asks", "failed", "yours", "reviewed"];
@@ -190,9 +193,9 @@ export function Cockpit({ el }: { el: HTMLElement }) {
           <div className="tile"><b>You decide</b><span className="dim">Permission asks, questions and finishing come to you. Your rules say what passes without asking.</span></div>
           <div className="tile"><b>Every step is recorded</b><span className="dim">A hash-chained record you can check at any time.</span></div>
         </div>
-        <div className="row"><button id="empty-add" className="primary" type="button" onClick={() => page().addProject()}>Add your first project</button><button id="empty-setup" type="button" onClick={() => page().openSetup()}>Go through setup</button></div>
+        <div className="row"><button id="empty-add" className="primary" type="button" onClick={() => openProjectDialog()}>Add your first project</button><button id="empty-setup" type="button" onClick={() => openSetup()}>Go through setup</button></div>
       </div>
-      <div id="no-tasks" className="empty-state" hidden={!hasProjects || tasks.length > 0}><span>No tasks yet. A task is a prompt plus a project: the agent works on a copy, you decide.</span><button id="no-tasks-new" className="primary" type="button" onClick={() => page().newTask()}>New task</button></div>
+      <div id="no-tasks" className="empty-state" hidden={!hasProjects || tasks.length > 0}><span>No tasks yet. A task is a prompt plus a project: the agent works on a copy, you decide.</span><button id="no-tasks-new" className="primary" type="button" onClick={() => newTask()}>New task</button></div>
       <div id="cockpit-overview" hidden={!!st && !hasProjects}>
         <div id="needs-section">
           <h4 className="sec warn">Needs you · <span id="needs-n">{String(needs.length)}</span></h4>
@@ -256,17 +259,14 @@ export function NeedsView() {
 export function EmptyState({ text, label, run }: { text: string; label?: string; run?: () => void }) {
   return <div className="empty-state"><span>{text}</span>{label ? <button className="primary" type="button" onClick={run}>{label}</button> : null}</div>;
 }
-export function TasksView({ shown }: { shown: boolean }) {
+export function TasksView() {
   const st = useAppState();
-  const projects = useRef<HTMLDivElement>(null);
-  // The projects' table (check commands, each project's own settings) is still drawn by app.js.
-  useEffect(() => { if (shown && st && projects.current) page().projectTable(projects.current); }, [shown, st]);
   const tasks: Task[] = st?.tasks ?? [];
   return (
     <>
       <div className="view-head"><div><h1>Tasks</h1><p className="dim">Every task that is not discarded.</p></div></div>
-      <div id="task-table">{!st ? null : !tasks.length ? (st.projects.length ? <EmptyState text="No tasks yet." label="New task" run={() => page().newTask()} />
-        : <EmptyState text="No tasks yet. A task needs a project first." label="Add a project" run={() => page().addProject()} />)
+      <div id="task-table">{!st ? null : !tasks.length ? (st.projects.length ? <EmptyState text="No tasks yet." label="New task" run={() => newTask()} />
+        : <EmptyState text="No tasks yet. A task needs a project first." label="Add a project" run={() => openProjectDialog()} />)
         : <table className="tasks">
           <thead><tr>{["", "task", "project", "state", "review", "model", "check", "since"].map((x) => <th key={x}>{x}</th>)}</tr></thead>
           <tbody>{tasks.map((t) => (
@@ -279,7 +279,7 @@ export function TasksView({ shown }: { shown: boolean }) {
         </table>}</div>
       <h3 className="sec">Projects</h3>
       <p className="dim small">The check command is what Workroom runs itself on the files of a task's commit after each turn of the agent, and on the base branch, in a sandbox with no network. A prepare step runs first (an install, a build): when it fails, the check could not run, which is not a failure. Any command that ends with 0 when the work is fine: tests, a linter, a build.</p>
-      <div id="project-table" ref={projects}></div>
+      <div id="project-table"><ProjectTable st={st} /></div>
     </>
   );
 }
