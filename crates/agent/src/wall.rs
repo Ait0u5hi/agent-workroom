@@ -173,8 +173,71 @@ pub fn drop_placeholders(work: &Path, worktree: &Path) -> Vec<String> {
             }
         }
     }
+    drop_nested(work, worktree, &mut gone);
     gone.sort();
     gone
+}
+
+/// How many entries of the work copy are looked at for a `.claude` folder below its top.
+const NESTED_LOOKED: usize = 100_000;
+/// How deep.
+const NESTED_DEPTH: usize = 12;
+/// Folders that hold what tools made, not where an agent runs its commands.
+const NOT_ENTERED: [&str; 4] = [".git", "node_modules", "target", ".venv"];
+
+/// The agent program's command sandbox also makes a `.claude` folder in a folder below the top where a command was
+/// started (`crates/.claude`), for its placeholders. Once they are gone the folder is left empty, and an empty
+/// folder in a place a build looks through (Cargo's `members = ["crates/*"]`) breaks the build. Such a folder goes,
+/// with any placeholder in it, when nothing else is in it. A link is never followed.
+fn drop_nested(work: &Path, worktree: &Path, gone: &mut Vec<String>) {
+    let mut looked = 0;
+    let mut stack: Vec<(PathBuf, usize)> = vec![(PathBuf::new(), 0)];
+    let mut found = Vec::new();
+    while let Some((rel, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(work.join(&rel)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            looked += 1;
+            if looked > NESTED_LOOKED {
+                break;
+            }
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if !kind.is_dir() {
+                continue;
+            }
+            let name = entry.file_name();
+            let child = rel.join(&name);
+            if name == ".claude" {
+                if depth > 0 {
+                    found.push(child);
+                }
+            } else if depth < NESTED_DEPTH && !NOT_ENTERED.iter().any(|n| name.as_os_str() == *n) {
+                stack.push((child, depth + 1));
+            }
+        }
+    }
+    for rel in found {
+        let dir = work.join(&rel);
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let Ok(meta) = entry.metadata() else { continue };
+            let inner = rel.join(entry.file_name());
+            if meta.is_file()
+                && meta.len() == 0
+                && meta.permissions().mode() & 0o222 == 0
+                && std::fs::symlink_metadata(worktree.join(&inner)).is_err()
+                && std::fs::remove_file(entry.path()).is_ok()
+            {
+                gone.push(inner.to_string_lossy().into_owned());
+            }
+        }
+        // `remove_dir` takes only an empty folder.
+        if std::fs::remove_dir(&dir).is_ok() {
+            gone.push(format!("{}/", rel.to_string_lossy()));
+        }
+    }
 }
 
 // ---------------------------------------------------------------------- the check before every tool call
@@ -667,6 +730,46 @@ mod tests {
             .iter()
             .all(|n| !n.starts_with(".claude")));
         assert!(tree.join("outside").exists());
+    }
+
+    #[test]
+    fn an_empty_claude_folder_below_the_top_goes() {
+        let r = Room::new("nested");
+        let (work, tree) = (r.0.join("work"), r.0.join("tree"));
+        for dir in [
+            "crates/.claude",
+            "crates/a/.claude",
+            "crates/kept/.claude",
+            "target/x/.claude",
+            ".claude",
+        ] {
+            std::fs::create_dir_all(work.join(dir)).expect("a folder");
+        }
+        std::fs::create_dir_all(&tree).expect("a folder");
+        let placeholder = work.join("crates/a/.claude/settings.json");
+        std::fs::write(&placeholder, "").expect("a file");
+        std::fs::set_permissions(&placeholder, std::fs::Permissions::from_mode(0o444))
+            .expect("its mode");
+        std::fs::write(work.join("crates/kept/.claude/notes.md"), "mine").expect("a file");
+        // A link named `.claude` is not followed nor removed.
+        std::fs::create_dir_all(r.0.join("elsewhere/.claude")).expect("a folder");
+        r.link("work/crates/out", &r.0.join("elsewhere").to_string_lossy());
+        assert_eq!(
+            drop_placeholders(&work, &tree),
+            [
+                "crates/.claude/",
+                "crates/a/.claude/",
+                "crates/a/.claude/settings.json"
+            ]
+        );
+        for kept in [
+            "crates/kept/.claude/notes.md",
+            "target/x/.claude",
+            ".claude",
+        ] {
+            assert!(work.join(kept).exists(), "{kept} is gone");
+        }
+        assert!(r.0.join("elsewhere/.claude").is_dir());
     }
 
     #[test]
