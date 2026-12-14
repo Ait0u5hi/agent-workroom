@@ -161,7 +161,7 @@ try {
   ok(await mode() === "ask", "and not after Cancel either");
 
   await b.type("#task-title", "Two"); await b.type("#task-prompt", "write a.txt <b>hello</b>\nask Which word?|alpha|beta\nsay <img src=x onerror=alert(1)>\nreviewer: verdict APPROVE"); await b.click("#task-create");
-  await b.until("document.querySelector('#t-key').textContent === 'T2' && !document.querySelector('#task').hidden", "the second task to open");
+  await b.until("document.querySelector('#t-key').dataset.id === '2' && !document.querySelector('#task').hidden", "the second task to open");
   // Commands are refused by the rules set above, so nothing goes ahead, not even a command that only reads.
   ok(/Goes ahead\s*nothing: it asks first/.test(await b.text("#d-facts")), "a task's details say what goes ahead without asking", await b.text("#d-facts"));
   // What waits on the person: counted in the tab's title, and a notification when the page is not in view.
@@ -177,10 +177,10 @@ try {
   await b.until("document.title.startsWith('(1) ')", "the title to count the request");
   await b.until("window.__notes.length > 0", "the notification");
   const notes = await b.evaluate("window.__notes");
-  ok(/^T2 asks to use Write$/.test(notes[0][0]) && /a\.txt/.test(notes[0][1]), "a request that waits is counted in the tab's title, and is a notification while the page is not in view", JSON.stringify(notes));
+  ok(/^Two asks to use Write$/.test(notes[0][0]) && /a\.txt/.test(notes[0][1]), "a request that waits is counted in the tab's title, and is a notification while the page is not in view", JSON.stringify(notes));
   await b.evaluate("delete document.hidden");
   ok(/asks to edit/.test(await b.text(".need[data-task='2']")) && /a\.txt/.test(await b.text(".need[data-task='2']")), "the Cockpit says what a waiting agent asks", await b.text("#needs-cards"));
-  ok(/T1/.test(await b.text("[data-col=new]")) && await b.evaluate("document.querySelector('#needs-count').textContent") === "1", "the board and the left column say where each task stands", await b.text("#board"));
+  ok(/One/.test(await b.text("[data-col=new]")) && await b.evaluate("document.querySelector('#needs-count').textContent") === "1", "the board and the left column say where each task stands", await b.text("#board"));
   await shot("cockpit.png");
   // On a phone the page opens on what needs you, with a tab bar instead of the left column.
   await b.viewport(390, 844); await b.evaluate("location.hash = 'needs'");
@@ -215,7 +215,7 @@ try {
   await b.type("#more-find", "two");
   ok(await b.evaluate("document.querySelectorAll('#more-found [data-task]').length") === 1 && /Settings/.test(await b.text("#more .more-list")) && /Sandbox/.test(await b.text("#more .more-list")), "on a phone More finds a task by its words and offers the record, the sandbox and settings", await b.text("#more"));
   await shot("phone-more.png");
-  await b.click("#more-found [data-task='2']"); await b.until("document.querySelector('#more').hidden && document.querySelector('#t-key').textContent === 'T2'", "the task found under More");
+  await b.click("#more-found [data-task='2']"); await b.until("document.querySelector('#more').hidden && document.querySelector('#t-key').dataset.id === '2'", "the task found under More");
   await b.click("#tab-more"); await b.click("#more-settings"); await b.wait("#settings:not([hidden])", 5000);
   ok(true, "Settings opens from More on a phone"); await b.click("#settings-close");
   await b.viewport(); await b.evaluate("location.hash = 'cockpit'"); await b.wait(".need[data-task='2'] .need-always", 10000);
@@ -267,8 +267,14 @@ try {
   ok(fs.existsSync(`${repo}/a.txt`) && fs.existsSync(`${repo}/later.txt`), "looked at again and approved, it is merged");
   await b.evaluate("document.querySelector('[data-tab=record]').click()"); await b.wait("#verify-banner.ok", 10000);
   await shot("record.png");
-  await b.evaluate("location.reload()"); await sleep(500); await b.until("document.readyState === 'complete' && document.querySelector('#t-key').textContent === 'T2' && !document.querySelector('#task').hidden", "the task to open again");
+  await b.evaluate("location.reload()"); await sleep(500); await b.until("document.readyState === 'complete' && document.querySelector('#t-key').dataset.id === '2' && !document.querySelector('#task').hidden", "the task to open again");
   ok(true, "a reload opens the same task again");
+  ok(await b.evaluate("document.querySelector('#t-key').textContent") === await b.evaluate("document.querySelector('#t-meta').textContent.split('  ·  ')[0]"),
+    "the task is called by its project and title, not by a number");
+  await b.evaluate("document.querySelector('[data-tab=session]').click()");
+  await b.until(`/keep going/.test(document.querySelector("${ED}")?.getAttribute('aria-placeholder') ?? '')`, "the finished task's reply box");
+  ok(await b.evaluate(`document.querySelector("${ED}").getAttribute('contenteditable')`) === "true",
+    "a finished task's reply box stays open: a message picks the work up again");
 
   // Jump: a command menu under the box. Typing narrows tasks and commands; arrows move; Enter takes the marked one.
   const key = (k) => b.evaluate(`document.querySelector('#jump').dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true }))`);
@@ -287,7 +293,7 @@ try {
   ok(await b.evaluate("document.querySelector('#jump-menu').hidden && document.querySelector('#jump').value === ''"), "Enter runs the marked command and closes the menu");
   await b.click("#settings-close");
   await b.type("#jump", "t2"); await key("Enter");
-  await b.until("document.querySelector('#t-key').textContent === 'T2' && !document.querySelector('#task').hidden", "the task taken from the menu");
+  await b.until("document.querySelector('#t-key').dataset.id === '2' && !document.querySelector('#task').hidden", "the task taken from the menu");
   ok(true, "a task's number and Enter open that task");
 
   // The setup steps again, from Settings, on a machine that is set up: each step says what is true now.
@@ -310,7 +316,7 @@ try {
   await b.type("#su-path", repo); await b.click("#su-check"); await b.wait("#su-add", 10000);
   ok(/Already a project/.test(await b.text("#su-add")) && await b.evaluate("document.querySelector('#su-add').disabled"), "the project step checks a folder and knows it is already a project");
   await b.click("#su-next"); await b.click(".su-idea"); await b.until("document.querySelector('#su-next').textContent === 'Start the task'", "an idea to fill the prompt");
-  await b.click("#su-next"); await b.until("document.querySelector('#t-key').textContent === 'T3' && /^Explain/.test(document.querySelector('#t-title').textContent)", "the first task to open");
+  await b.click("#su-next"); await b.until("document.querySelector('#t-key').dataset.id === '3' && /^Explain/.test(document.querySelector('#t-title').textContent)", "the first task to open");
   ok(await b.evaluate("document.querySelector('#setup').hidden"), "the last step makes the task and opens it");
 
   // The model menu is full before a task's first turn: Workroom asked the agent when it started.
@@ -476,7 +482,7 @@ try {
   // small and a common phone size: each shows its pane and is marked as the one open.
   for (const [w, h] of [[320, 568], [390, 844]]) {
     await b.viewport(w, h); await b.evaluate(closeAll); await b.evaluate(`location.hash = 'task-${wide}'`);
-    await b.until("!document.querySelector('#task').hidden && document.querySelector('#t-key').textContent !== ''", "the wide task"); await sleep(400);
+    await b.until("!document.querySelector('#task').hidden && document.querySelector('#t-key').dataset.id", "the wide task"); await sleep(400);
     for (const [tab, pane] of [["changes", "#pane-changes"], ["record", "#pane-record"], ["session", "#pane-session"]]) {
       await b.tap(`#tabs [data-tab=${tab}]`); await sleep(400);
       const st = await b.evaluate(`({ shown: !document.querySelector(${JSON.stringify(pane)}).hidden, on: document.querySelector("#tabs [data-tab=${tab}]").classList.contains("on") })`);
@@ -509,7 +515,7 @@ try {
   k = await fitted();
   ok(k.kb === "down" && k.app === 844 && k.head === 0 && k.tab !== "none", "with the keyboard put away the frame is the whole window and the tab bar is back", JSON.stringify(k));
   // A task with nothing said yet: the box still sits on the tab bar, with no gap under an empty conversation.
-  await b.viewport(390, 844); await b.goto(`${url}#task-${fresh}`); await b.until("!document.querySelector('#task').hidden && document.querySelector('#t-key').textContent !== ''", "the fresh task");
+  await b.viewport(390, 844); await b.goto(`${url}#task-${fresh}`); await b.until("!document.querySelector('#task').hidden && document.querySelector('#t-key').dataset.id", "the fresh task");
   await b.evaluate("document.querySelector('#toast').hidden = true; document.activeElement?.blur()"); await sleep(500);
   const empty = await phoneLayout();
   ok(empty.out.length === 0 && empty.boxBottom <= empty.tab + 1 && empty.tab - empty.boxBottom < 40, "on a phone the reply box of a task with an empty conversation sits on the tab bar", JSON.stringify(empty));
@@ -623,7 +629,7 @@ try {
   await shot("always-allow.png");
   await b.click("#asks .perm-always-project"); await ready();
   await b.until("/Write \\(this project\\)/.test(document.querySelector('#d-facts').textContent)", "the details to name the project's always-allow");
-  const own = await b.evaluate("fetch(`/api/tasks/${document.querySelector('#t-key').textContent.slice(1)}`).then((r) => r.json()).then((v) => v.task.project_id)");
+  const own = await b.evaluate("fetch(`/api/tasks/${document.querySelector('#t-key').dataset.id}`).then((r) => r.json()).then((v) => v.task.project_id)");
   await b.evaluate("location.hash = 'tasks'"); await b.wait(`#project-table tr[data-project="${own}"] .project-settings-open`, 5000);
   await b.click(`#project-table tr[data-project="${own}"] .project-settings-open`); await b.wait("#ps-allowed .allowed-row", 5000);
   ok(/Write/.test(await b.text("#ps-allowed .allowed-row")), "the project's settings list what it always allows", await b.text("#ps-allowed"));
@@ -672,9 +678,9 @@ try {
   await b.type("#password", "a page password for the browser");
   await b.click("#signin button");
   // The page's frame is there before its state is read: wait for the tasks themselves.
-  await b.until("/T2/.test(document.querySelector('#side')?.textContent ?? '')", "the page itself after the sign-in, with its tasks", 30000);
+  await b.until("/Two/.test(document.querySelector('#side')?.textContent ?? '')", "the page itself after the sign-in, with its tasks", 30000);
   await shot("signed-in.png");
-  ok(/T2/.test(await b.text("#side")), "the right one brings the page itself, with its tasks");
+  ok(/Two/.test(await b.text("#side")), "the right one brings the page itself, with its tasks");
   ok(b.errors.slice(before).every((e) => !/Content Security Policy|Refused/.test(e)), "the sign-in page breaks none of the page's content rules", b.errors.slice(before).join("; "));
 
   // The one-time setup link. A second Workroom listens on every address with no password: it prints a link, and the

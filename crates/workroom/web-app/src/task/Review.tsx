@@ -129,8 +129,8 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
             </>}
           </div>
           <label className="field spaced">Send back with a note<textarea id="sendback-note" ref={sendbackRef} placeholder="What the author should change (optional)" value={sendback} onChange={(e) => setSendback(e.target.value)} /></label>
-          <button id="act-sendback" className="wide-btn" type="button" disabled={!ready} onClick={() => void actions.sendback()}>{`Send back to T${task.id}`}</button>
-          <h4 className="rv-h spaced" id="rv-record-title">{`Record for T${task.id}`}</h4>
+          <button id="act-sendback" className="wide-btn" type="button" disabled={!ready} onClick={() => void actions.sendback()}>Send back to the agent</button>
+          <h4 className="rv-h spaced" id="rv-record-title">Record for this task</h4>
           <div id="rv-record" className="mono small">
             {((rec.data as any)?.entries ?? []).map((e: any) => <div key={e.seq}>{`#${e.seq} ${e.action}`}</div>)}
             <div className={`spaced ${verified?.ok ? "add" : "del"}`}>{verified ? (verified.ok ? "chain checks out" : "the record does NOT check out") : ""}</div>

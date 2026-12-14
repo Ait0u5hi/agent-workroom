@@ -207,7 +207,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     <>
       <div className="task-main">
         <div className="task-head">
-          <div className="crumbs"><button className="link" data-view="cockpit" type="button" aria-label="Cockpit" onClick={() => go("cockpit")}><span className="l-wide">Cockpit</span><span className="l-phone" aria-hidden="true">‹</span></button><span className="l-wide"> / </span><span id="t-key">{`T${task.id}`}</span></div>
+          <div className="crumbs"><button className="link" data-view="cockpit" type="button" aria-label="Cockpit" onClick={() => go("cockpit")}><span className="l-wide">Cockpit</span><span className="l-phone" aria-hidden="true">‹</span></button><span className="l-wide"> / </span><span id="t-key" data-id={task.id}>{projectName}</span></div>
           <h2 id="t-title">{task.title}</h2>
           <StatePill id="t-state" task={{ ...task, pending: permissions.length }} />
           <button id="t-info" className="phone-only" type="button" aria-controls="details" aria-expanded={info} onClick={() => setInfo(!info)}><Icon name="info" />Info</button>

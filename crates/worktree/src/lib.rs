@@ -714,6 +714,47 @@ pub fn merge_base_in(worktree: &Path, base: &str, message: &str) -> Result<Updat
     Err(format!("git merge failed: {}", said.trim()))
 }
 
+/// Start a finished task's branch again from the tip of the base branch, for more work after its merge. A branch the
+/// base already holds (the usual case: it was merged) moves forward to the base's tip with no commit of its own; one
+/// the base does not hold (the base was rewritten, say) gets the base merged in, as [`merge_base_in`] does.
+pub fn restart_from_base(worktree: &Path, base: &str, message: &str) -> Result<Updated, String> {
+    if let Some(what) = in_progress(worktree) {
+        return Err(format!("the task's worktree has {what} in progress"));
+    }
+    let tip = format!("refs/heads/{base}");
+    let held = run(worktree, &["merge-base", "--is-ancestor", "HEAD", &tip])?.0 == 0;
+    if !held {
+        return merge_base_in(worktree, base, message);
+    }
+    let before = head(worktree)?;
+    git(worktree, &["merge", "--ff-only", "--no-edit", &tip])?;
+    let after = head(worktree)?;
+    Ok(if after == before {
+        Updated::UpToDate
+    } else {
+        Updated::Merged(after)
+    })
+}
+
+/// Make a task's worktree again where it was removed (the task was discarded), on the branch it had, with the work
+/// that branch holds. A branch that is gone is made again from the base branch. Returns the commit it is at.
+pub fn worktree_readd(
+    repo: &Path,
+    worktree: &Path,
+    branch: &str,
+    base: &str,
+) -> Result<String, String> {
+    // A worktree whose folder was removed by hand is still listed until it is pruned, and blocks its branch.
+    let _ = run(repo, &["worktree", "prune"]);
+    if !branch_exists(repo, branch) {
+        worktree_add(repo, worktree, branch, base)?;
+        return head(worktree);
+    }
+    let wt = worktree.to_string_lossy();
+    git(repo, &["worktree", "add", &wt, branch])?;
+    head(worktree)
+}
+
 /// Merge a task's commit into the base branch, in the project's own folder, with a merge commit. The base branch must
 /// be the one checked out there. `commit` is the full hash of what the person read or a reviewer approved: work that
 /// reached the task's branch after it does not come along. A merge that does not go through is taken back.
@@ -1254,6 +1295,42 @@ mod tests {
             "resolved by hand\n",
             "the person's resolution was lost"
         );
+    }
+
+    #[test]
+    fn a_merged_task_branch_starts_again_from_the_base_and_a_removed_worktree_comes_back() {
+        let (_temp, dir, wt) = Temp::repo("restart");
+        worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+        std::fs::write(wt.join("b.txt"), "task\n").unwrap();
+        let work = commit_all(&wt, "task", "agent").unwrap().unwrap();
+        let merged = merge(&dir, "main", &work, "Merge task").unwrap();
+        // The branch is held by the base: it moves forward with no commit of its own.
+        assert_eq!(
+            restart_from_base(&wt, "main", "Restart").unwrap(),
+            Updated::Merged(merged.clone())
+        );
+        assert_eq!(head(&wt).unwrap(), merged);
+        assert_eq!(
+            restart_from_base(&wt, "main", "Restart").unwrap(),
+            Updated::UpToDate
+        );
+
+        // Removed (the task was discarded) and made again: on its branch, with the work the branch holds.
+        std::fs::write(wt.join("c.txt"), "more\n").unwrap();
+        let more = commit_all(&wt, "more", "agent").unwrap().unwrap();
+        worktree_remove(&dir, &wt).unwrap();
+        assert!(!wt.exists());
+        assert_eq!(worktree_readd(&dir, &wt, "task/t1", "main").unwrap(), more);
+        assert!(wt.join("c.txt").exists());
+
+        // A branch the base does not hold gets the base merged in instead.
+        std::fs::write(dir.join("d.txt"), "main moves\n").unwrap();
+        commit_all(&dir, "main moves", "person").unwrap().unwrap();
+        assert!(matches!(
+            restart_from_base(&wt, "main", "Restart").unwrap(),
+            Updated::Merged(_)
+        ));
+        assert!(wt.join("d.txt").exists() && wt.join("c.txt").exists());
     }
 
     #[test]

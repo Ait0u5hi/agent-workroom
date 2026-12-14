@@ -46,7 +46,9 @@ export function chatView(st: any, v: any, textBack: View["textBack"]): View {
   const report = reportOf(st, task);
   const running = ["working", "reviewing"].includes(task.state);
   const steers = steersIn(st, task);
-  const closed = ["merged", "discarded"].includes(task.state);
+  // A finished or discarded task still takes a message: it reopens the task. Only one discarded before it ever ran is shut.
+  const closed = task.state === "discarded" && !(v.turns ?? []).length;
+  const base = v.project?.base_branch ?? "the base branch";
   const failed = turnFailed(task);
   const agent = projectAgent(st, task.project_id).kind ?? st?.agent?.kind ?? "the agent";
   const mode = rules.edits === "deny" && task.mode === "accept-edits" ? "ask" : task.mode;
@@ -59,7 +61,8 @@ export function chatView(st: any, v: any, textBack: View["textBack"]): View {
   return {
     taskId: task.id,
     disabled: closed || task.state === "new", plusDisabled: closed || task.state === "new", closed, running, steers,
-    placeholder: task.state === "new" ? "Start the agent first" : task.state === "merged" ? "This task is finished" : task.state === "discarded" ? "This task is discarded"
+    placeholder: task.state === "new" ? "Start the agent first" : task.state === "merged" ? `Finished. Write to keep going from ${base}`
+      : task.state === "discarded" ? (closed ? "This task was discarded before it started" : "Discarded. A message brings it back, with its work")
       : steers ? "Write now: it goes in when the agent's current step ends" : running ? "Write now: it waits, and goes when this turn ends" : `Reply to ${agentName("author")}, / for commands, @ for files`,
     sendTitle: steers ? "It goes in when the agent's current step ends" : running ? "Queue: it goes when this turn ends" : "Send",
     mode: { ico: MODE_ICON[mode] ?? "◐", words: modeWords, short: MODE_SHORT[modeWords] ?? "", cls: mode === "plan" ? "plan" : mode === "accept-edits" || rules.edits === "allow" ? "edits" : "",

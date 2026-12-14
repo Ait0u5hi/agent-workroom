@@ -255,7 +255,7 @@ function Jump({ st, projectName }: { st: any; projectName: (id: number) => strin
   const row = (it: Item, i: number) => {
     const attrs = { id: `jump-${i}`, key: `jump-${i}`, role: "option", className: `jump-item ${i === on ? "on" : ""}`, "aria-selected": i === on,
       onMouseDown: (e: React.MouseEvent) => e.preventDefault(), onMouseMove: () => { if (at !== i) setAt(i); }, onClick: () => run(i) };
-    if (it.task) { const t = it.task; return <div {...attrs} data-task={t.id}><span className="k">{`T${t.id}`}</span><span className="jt"><b>{t.title}</b><span className="dim">{projectName(t.project_id)}</span></span><StatePill task={t} /></div>; }
+    if (it.task) { const t = it.task; return <div {...attrs} data-task={t.id}><span className="k"><Icon name="inbox" /></span><span className="jt"><b>{t.title}</b><span className="dim">{projectName(t.project_id)}</span></span><StatePill task={t} /></div>; }
     const [ic, words, help] = it.cmd!;
     return <div {...attrs} data-command={words}><span className="k"><Icon name={ic} /></span><span className="jt"><b>{words}</b><span className="dim">{help}</span></span></div>;
   };
@@ -290,7 +290,7 @@ function NavItem({ view, now, icon, words, children }: { view: View; now: View; 
 function TaskLink({ t, openId }: { t: Task; openId: number | null }) {
   return (
     <button className={`tnav ${t.id === openId ? "open" : ""}`} type="button" data-task={t.id} onClick={() => go(`task-${t.id}`)}>
-      <span className={`dot ${STAGE_DOT[stageOf(t)]}`}></span><span className="t">{t.title}</span><span className="k">{`T${t.id}`}</span>
+      <span className={`dot ${STAGE_DOT[stageOf(t)]}`}></span><span className="t">{t.title}</span>
     </button>
   );
 }
@@ -360,11 +360,11 @@ function More({ el, st, projectName }: { el: HTMLElement; st: any; projectName: 
   return (
     <div className="panel" role="dialog" aria-modal="true" aria-labelledby="more-title">
       <div className="row"><h2 id="more-title">More</h2><span className="grow"></span><button id="more-close" className="link" type="button" onClick={close}>Close</button></div>
-      <input id="more-find" type="search" placeholder="Find a task by number or words" autoComplete="off" spellCheck={false} aria-label="Find a task" value={find} onChange={(e) => setFind(e.target.value)} />
+      <input id="more-find" type="search" placeholder="Find a task by its words" autoComplete="off" spellCheck={false} aria-label="Find a task" value={find} onChange={(e) => setFind(e.target.value)} />
       <div id="more-found" className="more-found">
         {hits.length ? hits.slice(0, 8).map((t) => (
           <button key={t.id} className="mini" type="button" data-task={t.id} onClick={() => { close(); go(`task-${t.id}`); }}>
-            <span className={`dot ${STAGE_DOT[stageOf(t)]}`}></span><span className="t">{`T${t.id} ${t.title}`}</span><span className="dim small">{projectName(t.project_id)}</span>
+            <span className={`dot ${STAGE_DOT[stageOf(t)]}`}></span><span className="t">{t.title}</span><span className="dim small">{projectName(t.project_id)}</span>
           </button>
         )) : <div className="empty-note">{q ? `No task matches "${find.trim()}".` : "No open tasks."}</div>}
       </div>

@@ -35,6 +35,9 @@ pub(super) struct Extra {
     pub files: Vec<(String, String)>,
     /// Paths in the work copy the message points at with `@`.
     pub mentions: Vec<String>,
+    /// What Workroom tells the agent before the person's words, and does not show as theirs: that the task was
+    /// reopened, say.
+    pub preface: String,
 }
 
 impl Extra {
@@ -62,6 +65,7 @@ impl Extra {
                 .map(|x| (s(x, "name"), s(x, "text")))
                 .collect(),
             mentions: Vec::new(),
+            preface: String::new(),
         }
     }
 
@@ -82,7 +86,14 @@ impl Extra {
 
     /// The text of the attached files, put after the person's words.
     pub fn text_after(&self, prompt: &str) -> String {
-        let mut text = prompt.to_string();
+        let mut text = if self.preface.is_empty() {
+            prompt.to_string()
+        } else {
+            format!(
+                "[Workroom] {}\n\n[The person's message]\n\n{prompt}",
+                self.preface
+            )
+        };
         for (name, body) in &self.files {
             text.push_str(&format!(
                 "\n\n[File attached by the person: {name}]\n{body}\n[End of {name}]"
@@ -486,9 +497,6 @@ impl Engine {
     /// in the conversation.
     pub fn set_config(&self, task_id: i64, body: &Value) -> R<Value> {
         let task = self.row("tasks", task_id)?;
-        if ["merged", "discarded"].contains(&task["state"].as_str().unwrap_or("")) {
-            return Err(no(409, "this task is closed"));
-        }
         let report: Value = task["agent_report"]
             .as_str()
             .and_then(|s| serde_json::from_str(s).ok())
@@ -609,13 +617,12 @@ impl Engine {
         } else {
             text
         };
-        let task = self.row("tasks", task_id)?;
-        if ["merged", "discarded"].contains(&task["state"].as_str().unwrap_or("")) {
-            return Err(no(
-                409,
-                "this task is closed; make a new task for more work",
-            ));
+        let mut extra = extra;
+        // A finished or discarded task takes more work: the message reopens it, and the agent is told how.
+        if let Some(preface) = self.reopen(task_id)? {
+            extra.preface = preface;
         }
+        let task = self.row("tasks", task_id)?;
         // Messages held back after a turn that failed stay held: one written now, with nothing running, goes now.
         let waiting = self.queued(task_id)?;
         if self.running_session(task_id)?.is_some() {

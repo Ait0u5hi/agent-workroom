@@ -23,6 +23,8 @@ type Task = any;
 const NEED_STAGES = ["asks", "failed", "yours", "reviewed"];
 const ORDER: Record<string, number> = { asks: 0, failed: 1, reviewed: 2, yours: 3 };
 const projectNameOf = (st: any, id: number) => st?.projects?.find((p: any) => p.id === id)?.name ?? "";
+// A task is called by its title; a discarded one is not in the list any more.
+const taskTitleOf = (st: any, id: number) => st?.tasks?.find((t: any) => t.id === id)?.title ?? "";
 
 // What waits on the person: questions first, oldest wait first; then what is ready to finish; then the rest.
 function needsOf(st: any): Task[] {
@@ -74,7 +76,7 @@ async function retryTurn(id: number) {
 // One card for one task that waits on the person, with the buttons that answer it.
 function NeedCard({ t, st, perms }: { t: Task; st: any; perms?: any[] }) {
   const stage = stageOf(t);
-  const head = (tag: string, cls = "warn") => <div className="top"><span>{`T${t.id}`}</span><span>{projectNameOf(st, t.project_id)}</span><span className={`pill ${cls} tag`}>{tag}</span><span className="age">{ago(t.state_ts)}</span></div>;
+  const head = (tag: string, cls = "warn") => <div className="top"><span>{projectNameOf(st, t.project_id)}</span><span className={`pill ${cls} tag`}>{tag}</span><span className="age">{ago(t.state_ts)}</span></div>;
   const open = (label = "Open", tab?: "changes") => <button type="button" onClick={() => openTask(t.id, tab)}>{label}</button>;
   if (stage === "asks") {
     const p = perms?.[0];
@@ -120,7 +122,7 @@ function AskCard({ t, p, head, open }: { t: Task; p: any; head: (tag: string, cl
         <button className="primary need-allow" type="button" disabled={busy} onClick={() => ans({ decision: "allow" })}>Allow</button>
         {COMMAND_TOOLS.includes(p.tool) && !p.prefix ? null
           : <button className="need-always" type="button" disabled={busy} title={p.prefix ? `Allow commands that start with "${p.prefix}" for the rest of this task` : `Allow ${p.tool} for the rest of this task`}
-            onClick={() => ans({ decision: "allow_always", ...(p.prefix ? { prefix: p.prefix } : {}) })}>{p.prefix ? `Always "${p.prefix}" in T${t.id}` : `Always in T${t.id}`}</button>}
+            onClick={() => ans({ decision: "allow_always", ...(p.prefix ? { prefix: p.prefix } : {}) })}>{p.prefix ? `Always "${p.prefix}" here` : "Always in this task"}</button>}
         {open("Deny…")}
       </div>
     </div>
@@ -149,11 +151,12 @@ function Happened({ st }: { st: any }) {
       {!entries ? null : entries.length ? [...entries].reverse().map((e) => {
         const task = /^task\/(\d+)$/.exec(e.subject ?? "")?.[1];
         const you = e.actor === "person";
-        const who = you ? "you" : task ? `T${task}` : whoWords(e);
+        const title = task ? taskTitleOf(st, Number(task)) : "";
+        const who = you ? "you" : whoWords(e);
         const words = local(actionWords(e));
         return [<span key={`t${e.seq}`} className="ts">{when(e.ts)}</span>,
           <span key={`w${e.seq}`} className={`who ${you ? "you" : task ? "task" : ""} ${/problem|refus|deny/.test(e.action) ? "bad" : ""}`}>{who}</span>,
-          <span key={`x${e.seq}`} className="what" title={words}>{you && task ? `${words} · T${task}` : words}</span>];
+          <span key={`x${e.seq}`} className="what" title={words}>{task && title ? `${words} · ${title}` : words}</span>];
       }) : <span className="empty-note">Nothing yet.</span>}
     </div>
   );
@@ -206,7 +209,6 @@ export function Cockpit({ el }: { el: HTMLElement }) {
             <h4 className="sec info">Running now · <span id="running-n">{String(running.length)}</span></h4>
             <div id="running">{running.length ? running.map((t) => (
               <div key={t.id} className="run" data-task={t.id} onClick={() => go(`task-${t.id}`)}>
-                <span className="k">{`T${t.id}`}</span>
                 <div><div className="t">{t.title}</div><div className="sub">{[name(t.project_id), t.model, t.state === "reviewing" ? "reviewer" : ""].filter(Boolean).join(" · ")}</div></div>
                 <div className="act">{activityWords(t.activity) || "starting…"}</div>
                 <div className="el">{ago(t.state_ts)}</div>
@@ -226,7 +228,7 @@ export function Cockpit({ el }: { el: HTMLElement }) {
             <h5 className={`sec ${cls}`}>{`${title} · ${col[key].length}`}</h5>
             {col[key].length ? col[key].map((t) => (
               <div key={t.id} className="bcard" data-task={t.id} data-stage={stageOf(t)} title={stageOf(t) === "failed" ? failWords(t.last_turn) : undefined} onClick={() => go(`task-${t.id}`)}>
-                <span className="k">{`T${t.id} · ${name(t.project_id)}${stageOf(t) === "failed" ? " · turn failed" : ""}`}</span>{t.title}
+                <span className="k">{`${name(t.project_id)}${stageOf(t) === "failed" ? " · turn failed" : ""}`}</span>{t.title}
               </div>
             )) : <div className="col-empty">Nothing here</div>}
           </div>
@@ -248,7 +250,7 @@ export function NeedsView() {
       <h4 className="sec info spaced">Running · <span id="needs-running-n">{String(running.length)}</span></h4>
       <div id="needs-running" className="mini-list">{running.length ? running.map((t) => (
         <button key={t.id} className="mini" type="button" data-task={t.id} onClick={() => go(`task-${t.id}`)}>
-          <span className="dot info"></span><span className="t">{`T${t.id} ${t.title}`}</span><span className="dim">{ago(t.state_ts)}</span>
+          <span className="dot info"></span><span className="t">{t.title}</span><span className="dim">{ago(t.state_ts)}</span>
         </button>
       )) : <Empty text="No agent is working." />}</div>
     </>
@@ -268,10 +270,10 @@ export function TasksView() {
       <div id="task-table">{!st ? null : !tasks.length ? (st.projects.length ? <EmptyState text="No tasks yet." label="New task" run={() => newTask()} />
         : <EmptyState text="No tasks yet. A task needs a project first." label="Add a project" run={() => openProjectDialog()} />)
         : <table className="tasks">
-          <thead><tr>{["", "task", "project", "state", "review", "model", "check", "since"].map((x) => <th key={x}>{x}</th>)}</tr></thead>
+          <thead><tr>{["task", "project", "state", "review", "model", "check", "since"].map((x) => <th key={x}>{x}</th>)}</tr></thead>
           <tbody>{tasks.map((t) => (
             <tr key={t.id} className="click" data-task={t.id} onClick={() => go(`task-${t.id}`)}>
-              <td className="dim t-key">{`T${t.id}`}</td><td className="t-title">{t.title}</td><td className="t-project">{projectNameOf(st, t.project_id)}</td><td className="t-state"><StatePill task={t} /></td>
+              <td className="t-title">{t.title}</td><td className="t-project">{projectNameOf(st, t.project_id)}</td><td className="t-state"><StatePill task={t} /></td>
               <td className="t-review" data-label="review">{t.review ? `${t.review === "approve" ? "approve" : "changes asked"}${t.review_current ? "" : " (out of date)"}` : ""}</td>
               <td className="t-model" data-label="model">{t.model || "default"}</td><td className="t-check"><CheckPill c={t.check} title={t.check?.current ? "on the commit the task is at" : "on an earlier commit"} /></td><td className="dim t-since">{ago(t.state_ts)}</td>
             </tr>

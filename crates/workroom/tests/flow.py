@@ -269,6 +269,36 @@ def flow(h, home, repo):
           and len(approved) == 1 and approved[0]["merged_anyway"] is False, "a person can merge anyway, and that is recorded as such",
           str(merges + approved))
 
+    # 4b. a finished task takes more work: a question leaves it finished, a change reopens it from the base branch
+    tip = git(repo, "rev-parse", "HEAD").strip()
+    turns_before = len(h.task(t_r)["turns"])
+    h.ok("POST", f"/api/tasks/{t_r}/prompt", {"text": "say it is all merged"})
+    v = h.wait(t_r, lambda v: v["task"]["state"] == "merged" and len(v["turns"]) == turns_before + 1 and v["turns"][-1]["state"] != "running")
+    reopened = record_of(h, t_r, "task.reopen")
+    notes = [e["data"]["text"] for e in v["events"] if e["kind"] == "note"]
+    check("it is all merged" in says(v) and len(reopened) == 1 and reopened[0]["was"] == "merged" and reopened[0]["base_sha"] == tip
+          and any(n.startswith("Reopened.") for n in notes) and any("stays finished" in n for n in notes)
+          and git(wt_r, "rev-parse", "HEAD").strip() == tip and (wt_r / "hello.txt").exists(),
+          "a message to a finished task reopens it from the base branch's tip; when nothing changed it is finished again", str(notes[-3:]))
+    h.ok("POST", f"/api/tasks/{t_r}/prompt", {"text": "writenow more.txt more"})
+    v = h.wait(t_r, idle)
+    d = h.ok("GET", f"/api/tasks/{t_r}/diff")
+    check(v["task"]["state"] == "idle" and v["task"]["base_sha"] == tip and [f["path"] for f in d["files"]] == ["more.txt"],
+          "a change to a finished task is a new change on top of what was merged, and waits for the person", str([f["path"] for f in d["files"]]))
+    h.ok("POST", f"/api/tasks/{t_r}/merge", {"anyway": True})
+    check((repo / "more.txt").exists() and h.task(t_r)["task"]["state"] == "merged" and len(record_of(h, t_r, "task.merge")) == 2,
+          "and it is finished again with a merge of its own")
+    t_d = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Discarded then wanted", "mode": "accept-edits", "prompt": "writenow d.txt d"})["id"]
+    h.ok("POST", f"/api/tasks/{t_d}/start"); v = h.wait(t_d, idle)
+    wt_d = pathlib.Path(v["task"]["worktree"])
+    h.ok("POST", f"/api/tasks/{t_d}/discard")
+    gone = not wt_d.exists()
+    h.ok("POST", f"/api/tasks/{t_d}/prompt", {"text": "writenow e.txt e"})
+    v = h.wait(t_d, idle)
+    check(gone and (wt_d / "d.txt").exists() and (wt_d / "e.txt").exists() and record_of(h, t_d, "task.reopen")[0]["worktree_made_again"] is True,
+          "a discarded task takes a message too: its worktree comes back on its branch, with its work")
+    h.ok("POST", f"/api/tasks/{t_d}/discard")
+
     # 5. two tasks at once, each in its own worktree and fence
     a = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "A", "prompt": "write a.txt A\nsleep 1\nbash ls"})["id"]
     b = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "B", "prompt": "write b.txt B\nsleep 1\nbash ls"})["id"]
@@ -667,7 +697,8 @@ def harder(base, others):
         wt_gone = pathlib.Path(v["task"]["worktree"])
         h.ok("POST", f"/api/tasks/{t}/discard")
         check(not wt_gone.exists() and v["task"]["branch"] in git(deep, "branch", "--list") and all(x["id"] != t for x in h.ok("GET", "/api/state")["tasks"])
-              and record_of(h, t, "task.discard")[0]["branch_kept"] is True and h.call("POST", f"/api/tasks/{t}/start")[0] == 409,
+              and record_of(h, t, "task.discard")[0]["branch_kept"] is True and h.call("POST", f"/api/tasks/{t}/start")[0] == 409
+              and h.call("POST", f"/api/tasks/{t}/prompt", {"text": "say hi"})[0] == 409,
               "a task can be discarded: its worktree goes, its branch stays, and it leaves the list")
 
 

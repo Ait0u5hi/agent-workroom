@@ -4,6 +4,14 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A finished task keeps its conversation open. A message to it reopens it: its branch starts again from the tip of the
+  base branch, which holds the earlier work, and the agent goes on in the same conversation, told what happened, so
+  what it does now is a new change to review and finish. A question that changes nothing leaves the task finished. A
+  discarded task takes a message too: its worktree comes back on its branch, with its work. Both are in the record as
+  `task.reopen`. Before, the reply box locked once a task was finished or discarded.
+- Tasks are called by their titles. The "T2" numbers are gone from the page: the Cockpit, the board, the left column,
+  the task list, the jump box, notifications and the record name the task instead, and a task's header shows its
+  project. Addresses (`#task-7`) and branch names keep the number.
 - The whole page is now React: Settings, a project's settings, Add a project, New task, "Before you start" and the
   setup steps moved, the last steps of moving the page to React. They look and read as before. The page's hand-written
   `app.js` is gone and its styles are built with the rest into `ui.css`; the sign-in page stays a small page of its own.
