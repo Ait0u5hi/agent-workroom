@@ -76,14 +76,18 @@ const AUTHOR_NOTE: &str = "You are running inside Workroom, in a sandbox. Your w
 worktree with no git metadata in it: do not run git. When your turn ends Workroom brings your files back, commits them on \
 the task's branch and shows the person the diff. The network is closed except for your own model. Work only inside \
 the working folder. A person answers your permission requests and questions in Workroom's page; when you need a decision \
-from them, ask with the AskUserQuestion tool.";
+from them, ask with the AskUserQuestion tool. Create and change files with your file tools (Edit, Write), not with a \
+shell command that writes them (a heredoc script, sed -i, a redirect): the person sees a file edit as a diff and their \
+rule for edits applies to it, while every shell command waits for their answer.";
 /// The same for an agent spoken to over the Agent Client Protocol, which asks the person through its permission
 /// requests and has no question tool of Workroom's.
 const AUTHOR_NOTE_ACP: &str = "You are running inside Workroom, in a sandbox. Your working folder is a copy of the \
 task's git worktree with no git metadata in it: do not run git. When your turn ends Workroom brings your files back, \
 commits them on the task's branch and shows the person the diff. The network is closed except for your own model. Work \
 only inside the working folder. A person answers your permission requests in Workroom's page; when you need a decision \
-from them, say so in your reply and end your turn.";
+from them, say so in your reply and end your turn. Create and change files with your file editing tool, not with a \
+shell command that writes them (a heredoc script, sed -i, a redirect): the person sees a file edit as a diff and their \
+rule for edits applies to it, while every shell command waits for their answer.";
 const REVIEWER_NOTE: &str = "You are running inside Workroom as the reviewer of another agent's change, in a sandbox of \
 your own. Your working folder is a copy of the task's git worktree with no git metadata in it. You can read files and \
 nothing else: you cannot change files or run commands, and nothing you write comes back.";
@@ -956,7 +960,10 @@ impl Engine {
                 )?,
                 db::rows(
                     c,
-                    "SELECT * FROM permissions WHERE task_id = ?1 AND state = 'pending' ORDER BY id",
+                    // How many requests the same turn made before each one, so the page can show a new request as new and
+                    // not as the last one coming back.
+                    "SELECT p.*, (SELECT COUNT(*) FROM permissions q WHERE q.turn_id = p.turn_id AND q.id < p.id) AS asked_before \
+                     FROM permissions p WHERE p.task_id = ?1 AND p.state = 'pending' ORDER BY p.id",
                     params![task_id],
                 )?,
                 db::rows(

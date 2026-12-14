@@ -594,6 +594,21 @@ try {
   ok(/project\.track/.test(rec) && /project\.new_folder/.test(rec), "starting to track a folder and making a new one are in the record");
   ok(b.errors.length === 0, "no script error, and nothing the page's content rules refused", b.errors.join("; "));
 
+  // An agent that changes one file after another asks for each, and a new request looks like the last one coming back.
+  // A request that follows one answered in the same turn says it is new and its number, in the task and in Needs you.
+  const cmds = await b.evaluate(`fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: 1, title: "One file after another",
+    prompt: "write c1.txt one\\nwrite c2.txt two\\nsay done" }) }).then((r) => r.json()).then((t) => t.id)`);
+  await b.evaluate(`fetch("/api/tasks/${cmds}/start", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then((r) => r.status)`);
+  await b.evaluate(`location.hash = 'task-${cmds}'`); await b.wait("#asks .ask-card .perm-allow", 30000);
+  const firstAsk = await b.evaluate("document.querySelector('#asks .ask-card').dataset.perm");
+  ok(!(await b.evaluate("!!document.querySelector('#asks .ask-new')")), "the turn's first request is not called new", await b.text("#asks .ask-card"));
+  await b.click("#asks .perm-allow");
+  await b.until(`!!document.querySelector('#asks .ask-card') && document.querySelector('#asks .ask-card').dataset.perm !== ${JSON.stringify(firstAsk)}`, "the turn's next request", 30000);
+  ok(/New request, the second in this turn/.test(await b.text("#asks .ask-new")), "the next request in the same turn says it is new, so the Allow does not look ignored", await b.text("#asks .ask-card"));
+  await b.evaluate("location.hash = 'needs'"); await b.wait(`.need[data-task='${cmds}'] .ask-new`, 10000);
+  ok(/second in this turn/.test(await b.text(`.need[data-task='${cmds}'] .ask-new`)), "the Needs you card says so too", await b.text(`.need[data-task='${cmds}']`));
+  await b.evaluate(`location.hash = 'task-${cmds}'`); await b.wait("#asks .perm-allow", 10000); await b.click("#asks .perm-allow");
+  await b.until(`fetch("/api/tasks/${cmds}").then((r) => r.json()).then((v) => v.permissions.length === 0 && v.task.state !== "working")`, "the turn to end", 30000);
   // "Always allow" for every task of a project: offered on the request, listed in the project's settings, taken back there.
   const first = await b.evaluate("fetch('/api/state').then((r) => r.json()).then((s) => String(s.projects[0].id))");
   await b.click("#task-new"); await b.type("#task-title", "Three"); await b.type("#task-prompt", 'write b.txt three\nsay Done.\nsay DECISION: {"area": "naming", "options": ["call it b.txt", "call it three.txt"], "choice": "call it b.txt", "reason": "short", "reversible": true}\nsay DECISION: {"area": "data", "options": ["remove the old file", "keep it"], "choice": "remove the old file", "reason": "unused", "reversible": false}'); await b.type("#task-project", first); await b.click("#task-create");
