@@ -1,5 +1,4 @@
-// Small helpers for the page's words: times, money, plurals, task states, the check. Each is the same as app.js's until
-// that part of the page moves.
+// Small helpers for the page's words: times, money, plurals, task states, the check.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { getAppState } from "./appState";
 

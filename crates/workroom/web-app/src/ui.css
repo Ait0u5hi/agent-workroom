@@ -1,6 +1,5 @@
-/* The React parts' styles: Tailwind's theme and utilities (no reset: style.css still styles the page's elements),
-   with the page's own colours as Tailwind's. style.css is not in a layer, so where both set a rule, style.css wins
-   until its screen has moved. */
+/* Tailwind's theme and utilities (no reset: page.css styles the page's elements), with the page's own colours as
+   Tailwind's. page.css is not in a layer, so where both set a rule, page.css wins. */
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);

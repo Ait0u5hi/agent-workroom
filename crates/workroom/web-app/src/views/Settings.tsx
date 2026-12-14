@@ -1,0 +1,361 @@
+// Settings, and a project's own settings. The settings file, as the server reads it now, in sections a person reads: a
+// plain label and one line of help first, the file's own key small beneath, and the control that fits the setting
+// (Allow / Ask / Deny for a rule, a list for places and folders, a box for a name). A change saves at once and says
+// "Saved" beside itself; what waits for a restart is gathered in one bar with a Restart button. Errors are shown on
+// the row that caused them.
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { useEffect, useRef, useState } from "react";
+import { act, api } from "../lib/api";
+import { getAppState, loadState, useAppState } from "../lib/appState";
+import { byId, hide, show } from "../lib/overlay";
+import { Pick, type Option } from "../lib/Pick";
+import { CHOICE_WORDS, choiceLabel, RULE_WORDS, SECTIONS, sectionOf, SETTING_WORDS } from "../lib/settingWords";
+import { setTheme, themeChoice, type Theme } from "../lib/theme";
+import { ago } from "../lib/words";
+import { notifyOn, turnNotifyOff, turnNotifyOn } from "../shell/notify";
+import { toast } from "../shell/toast";
+
+// The lists a setting can be: how its items are joined in the file, and what an item looks like.
+const LISTS: Record<string, [string, string]> = { "agent.egress": [",", "host:port, e.g. registry.npmjs.org:443"], "agent.tools": [":", "a folder, e.g. /opt/tools/bin"], "agent.extra_ro": [",", "SOURCE=WHERE, e.g. /srv/data=/data"] };
+// The default, as the setting's own description gives it: "(default ask)", "(default: `claude` found on PATH)".
+export function defaultOf(r: any): string | null {
+  const m = /\(default:? ([^);]*)/.exec(r.what ?? "");
+  return m ? m[1].trim() : null;
+}
+const nothing = (key: string) => (key === "agent.egress" ? "Nothing: agents reach no network at all." : "None.");
+
+// Where a row's value lives:
+//   own       the value set here (the file's for every project, the project's for one), null when not set
+//   inherited the value in force when nothing is set here
+//   save(v)   v null takes the value out
+type Scope = { id: string; own: string | null; inherited: string | null; readonly?: boolean; from: string; resetWords: string; unsetWords: string; means?: string; note?: string | null; save: (v: string | null) => void };
+type Marks = { busy: string | null; saved: Record<string, number>; errors: Record<string, string | null> };
+
+// What a dialog's rows share: which one is saving, which saved a moment ago, and what was refused where.
+function useSaver() {
+  const [marks, setMarks] = useState<Marks>({ busy: null, saved: {}, errors: {} });
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useEffect(() => () => { for (const t of timers.current) clearTimeout(t); }, []);
+  const save = async (fid: string, call: () => Promise<void>) => {
+    setMarks((m) => ({ ...m, busy: fid, errors: { ...m.errors, [fid]: null } }));
+    try {
+      await call();
+      setMarks((m) => ({ ...m, saved: { ...m.saved, [fid]: Date.now() } }));
+      const t = setTimeout(() => { timers.current.delete(t); setMarks((m) => { const saved = { ...m.saved }; delete saved[fid]; return { ...m, saved }; }); }, 4000);
+      timers.current.add(t);
+    } catch (e) { setMarks((m) => ({ ...m, errors: { ...m.errors, [fid]: (e as Error).message } })); }
+    finally { setMarks((m) => ({ ...m, busy: null })); }
+  };
+  return { marks, save };
+}
+
+function ListControl({ r, label, items, sep, hint, fid, save }: { r: any; label: string; items: string[]; sep: string; hint: string; fid: (p: string) => string; save: (v: string) => void }) {
+  const [text, setText] = useState("");
+  const add = () => {
+    let x = text.trim();
+    if (!x) return;
+    if (r.key === "agent.egress" && !/:\d+$/.test(x)) x = `${x}:443`;
+    if (!items.includes(x)) save([...items, x].join(sep));
+    setText("");
+  };
+  return (
+    <div className="setting-list">
+      <div className="chips">{items.length ? items.map((x, i) => (
+        <span className="chip host" data-item={x} key={x}>{x}
+          <button className="x" type="button" title={`Take ${x} off`} aria-label={`Take ${x} off`} data-fid={fid(`x${i}`)} onClick={() => save(items.filter((_, j) => j !== i).join(sep))}>×</button></span>
+      )) : <span className="dim small">{nothing(r.key)}</span>}</div>
+      <div className="row">
+        <input type="text" className="mono" placeholder={hint} aria-label={`Add to ${label}`} data-fid={fid("add")} autoComplete="off" spellCheck={false}
+          value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") add(); }} />
+        <button type="button" data-fid={fid("addbtn")} onClick={add}>Add</button>
+      </div>
+    </div>
+  );
+}
+// A name or a number: saved when the box is left or Enter is pressed (the browser's own change event, which React's
+// onChange is not). An empty box takes the value out.
+function TextControl({ own, inherited, label, fid, save }: { own: string | null; inherited: string | null; label: string; fid: string; save: (v: string | null) => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const latest = useRef({ own, save });
+  latest.current = { own, save };
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const commit = () => { const v = el.value.trim(); if (v !== (latest.current.own ?? "")) latest.current.save(v || null); };
+    el.addEventListener("change", commit);
+    return () => el.removeEventListener("change", commit);
+  }, []);
+  return <input ref={ref} type="text" className="mono" defaultValue={own ?? ""} placeholder={inherited ?? ""} aria-label={label} data-fid={fid} autoComplete="off" spellCheck={false}
+    onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />;
+}
+
+// One row: label, help and key on the left, the control on the right.
+function SettingRow({ r, scope, marks }: { r: any; scope: Scope; marks: Marks }) {
+  const [, label, help] = SETTING_WORDS[r.key] ?? [null, r.key, r.what];
+  const own = scope.own;
+  const shown = own ?? scope.inherited;
+  const key = `${scope.id}:${r.key}`;
+  const busy = marks.busy === key;
+  const saved = !!marks.saved[key];
+  const error = marks.errors[key];
+  const fid = (part: string) => `${key}:${part}`;
+  let control: React.ReactNode;
+  if (scope.readonly) {
+    control = <div className="setting-fixed mono small">{shown ?? ""}</div>;
+  } else if (r.choices && r.key.startsWith("rules.")) {
+    // A rule: its words side by side, the one in force pressed.
+    control = <div className="seg setting-seg" role="group" aria-label={label}>
+      {r.choices.map((c: string) => <button key={c} type="button" data-value={c} data-fid={fid(c)} aria-pressed={String(shown === c) as "true" | "false"} className={shown === c ? "on" : undefined} disabled={busy}
+        onClick={() => { if (own !== c) scope.save(c); }}>{CHOICE_WORDS[c] ?? c}</button>)}</div>;
+  } else if (r.choices) {
+    const def = scope.inherited;
+    const options: Option[] = [["", def ? `${scope.unsetWords.replace(/ \(.*\)$/, "")} (${choiceLabel(r.key, def)[0]})` : scope.unsetWords, def ? choiceLabel(r.key, def)[1] : ""],
+      ...r.choices.map((c: string): Option => [c, ...choiceLabel(r.key, c)])];
+    control = <Pick aria-label={label} data-fid={fid("pick")} options={options} value={own ?? ""} onChange={(e) => scope.save(e.target.value || null)} />;
+  } else if (LISTS[r.key]) {
+    const [sep, hint] = LISTS[r.key];
+    // Nothing set anywhere: the network list in force is the agent kind's own, which the description only names in
+    // words ("the kind's, ..."), so the running list stands in for it. Adding to it then keeps the model's own host.
+    const listed = own === null && r.key === "agent.egress" && (shown === null || shown === defaultOf(r)) ? (getAppState()?.agent?.network ?? []).join(sep) : shown;
+    const items = (listed ?? "").split(sep).map((x: string) => x.trim()).filter(Boolean);
+    control = <ListControl r={r} label={label} items={items} sep={sep} hint={hint} fid={fid} save={scope.save} />;
+  } else {
+    control = <TextControl key={own ?? ""} own={own} inherited={scope.inherited} label={label} fid={fid("text")} save={scope.save} />;
+  }
+  return (
+    <div className="setting" data-key={r.key}>
+      <div className="setting-text">
+        <div className="setting-label">{label}{saved ? <span className="saved">✓ Saved</span> : null}{r.restart ? <span className="pill info" title="Saved, and used from the next start">after restart</span> : null}</div>
+        <div className="setting-help">{help}{scope.means ? ` ${scope.means}` : ""}</div>
+        <div className="setting-key"><span className="mono">{r.key}</span>{" · "}{scope.from}
+          {own !== null && !scope.readonly ? <>{" · "}<button className="link" type="button" data-fid={fid("reset")} onClick={() => scope.save(null)}>{scope.resetWords}</button></> : null}</div>
+        {scope.note ? <div className="setting-note">{scope.note}</div> : null}
+        {error ? <div className="setting-error" role="alert">{error}</div> : null}
+      </div>
+      <div className="setting-control">{control}</div>
+    </div>
+  );
+}
+
+// Start Workroom again from the page. The server refuses while an agent or a check is at work, and says why. The
+// page waits for the new start to answer, then loads again.
+let restarting = false;
+function RestartBar({ id, waiting, widening }: { id: string; waiting: number; widening: boolean }) {
+  const [busy, setBusy] = useState(restarting);
+  const [said, setSaid] = useState<{ text: string; bad: boolean } | null>(null);
+  const restart = async () => {
+    setBusy(true); restarting = true; setSaid({ text: "Restarting…", bad: false });
+    let r: any;
+    try { r = await api("POST", "/api/restart", {}); }
+    catch (e) { restarting = false; setBusy(false); setSaid({ text: (e as Error).message, bad: true }); return; }
+    const next = new URL(location.href);
+    if (r.port && String(r.port) !== (next.port || (next.protocol === "https:" ? "443" : "80"))) { next.port = String(r.port); setTimeout(() => (location.href = next.href), 4000); return; }
+    await new Promise((ok) => setTimeout(ok, 1200));
+    for (let i = 0; i < 120; i++) {
+      const up = await fetch("/api/state").then((x) => x.ok || x.status === 401).catch(() => false);
+      if (up) { location.reload(); return; }
+      await new Promise((ok) => setTimeout(ok, 500));
+    }
+    restarting = false; setSaid({ text: "Workroom did not come back. Look where it runs (its terminal or its service).", bad: false });
+  };
+  const words = said?.text ?? `${waiting} saved change${waiting === 1 ? "" : "s"} take${waiting === 1 ? "s" : ""} effect after a restart.${widening ? " \"Before you start\" asks again then." : ""}`;
+  return (
+    <div id={id} className="restart-bar" hidden={!waiting && !busy}>
+      <span className={`rb-text${said?.bad ? " bad-text" : ""}`}>{words}</span>
+      <button className="rb-go primary" type="button" disabled={busy} onClick={() => void restart()}>Restart Workroom</button>
+    </div>
+  );
+}
+
+// Two choices kept in this browser, not in the settings file: the look, and notifications.
+function BrowserRows() {
+  const [theme, setThemeNow] = useState<Theme>(themeChoice());
+  const [notify, setNotify] = useState(notifyOn());
+  const seg = (key: string, label: string, help: string, choices: [string, string][], current: string, pick: (v: string) => void, note?: string | null) => (
+    <div className="setting" data-key={key}>
+      <div className="setting-text"><div className="setting-label">{label}</div><div className="setting-help">{help}</div>
+        <div className="setting-key">kept in this browser</div>{note ? <div className="setting-note">{note}</div> : null}</div>
+      <div className="setting-control"><div className="seg setting-seg" role="group" aria-label={label}>
+        {choices.map(([v, words]) => <button key={v} type="button" data-value={v} data-fid={`browser:${key}:${v}`} aria-pressed={String(current === v) as "true" | "false"} className={current === v ? "on" : undefined}
+          onClick={() => { if (current !== v) pick(v); }}>{words}</button>)}</div></div>
+    </div>
+  );
+  return (
+    <>
+      <h3 className="settings-sub">This browser</h3>
+      {seg("browser.theme", "Look", "Light or dark, or as this device is set.", [["system", "As the system"], ["light", "Light"], ["dark", "Dark"]], theme,
+        (v) => { setTheme(v as Theme); setThemeNow(v as Theme); })}
+      {typeof Notification !== "undefined" ? seg("browser.notify", "Notifications", "A browser notification when an agent waits on you and this page is not in view.", [["off", "Off"], ["on", "On"]], notify ? "on" : "off",
+        (v) => { (v === "on" ? turnNotifyOn() : Promise.resolve(turnNotifyOff())).catch((e) => toast(e.message, true)).finally(() => setNotify(notifyOn())); },
+        Notification.permission === "denied" ? "This browser blocks notifications from this page: allow them in its site settings." : null) : null}
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ every project's settings
+
+const BY_WORDS: Record<string, (r: any) => string> = { flag: (r) => `given with --${r.key} at the start`, environment: (r) => `from ${r.variable}`, file: () => "set in the settings file", default: () => "default" };
+let settingsN = 0;
+let queueSettings: any = null;
+const settingsFns = new Set<() => void>();
+export async function openSettings() {
+  try {
+    queueSettings = await api("GET", "/api/settings");
+    settingsN++;
+    for (const fn of settingsFns) fn();
+    show("settings");
+    setTimeout(() => byId("settings-close")?.focus());
+  } catch (e) { toast((e as Error).message, true); }
+}
+
+export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
+  const [v, setV] = useState<any>(queueSettings);
+  const [section, setSection] = useState("rules");
+  const [n, setN] = useState(settingsN);
+  const { marks, save } = useSaver();
+  useEffect(() => {
+    const fn = () => { setV(queueSettings); setN(settingsN); };
+    settingsFns.add(fn);
+    return () => { settingsFns.delete(fn); };
+  }, []);
+  if (!v) return null;
+  const rows = (k: string) => v.settings.filter((r: any) => sectionOf(r.key) === k).map((r: any) => {
+    const def = defaultOf(r);
+    const wins = ["environment", "flag"].includes(r.by);
+    const rule = RULE_WORDS[r.key]?.[1];
+    const shown = r.file_value ?? (wins ? r.value : r.choices ? def : r.value ?? def);
+    const scope: Scope = {
+      id: "all", own: r.file_value, inherited: wins ? r.value : r.value ?? def, readonly: !r.page_can_change,
+      from: BY_WORDS[r.by]?.(r) ?? r.by, resetWords: "Reset to default", unsetWords: def ? `Default (${def})` : "Default",
+      means: rule && shown && rule[shown] ? `${CHOICE_WORDS[shown] ?? shown}: ${rule[shown]}.` : "",
+      note: !r.page_can_change ? `Changed in a terminal: workroom config set ${r.key} VALUE` : wins && r.file_value !== null ? `The file says "${r.file_value}", but ${r.by === "flag" ? `--${r.key}` : r.variable} wins over it.` : wins ? `${r.by === "flag" ? `--${r.key}` : r.variable} decides this, over the file.` : null,
+      save: (value) => void save(`all:${r.key}`, async () => { setV(await api("POST", "/api/settings", value === null ? { key: r.key, unset: true } : { key: r.key, value })); }),
+    };
+    return <SettingRow key={r.key} r={r} scope={scope} marks={marks} />;
+  });
+  const advanced = v.settings.filter((r: any) => r.by === "environment");
+  const waiting = v.settings.filter((r: any) => r.restart);
+  return (
+    <div className="panel settings" role="dialog" aria-modal="true" aria-labelledby="settings-title" key={n}>
+      <div className="settings-head"><h2 id="settings-title">Settings</h2><span className="grow"></span>
+        <button id="setup-open" className="link" type="button" onClick={openSetup}>Run setup again</button>
+        <button id="settings-close" className="primary" type="button" onClick={() => hide("settings")}>Done</button></div>
+      <RestartBar id="settings-restart" waiting={waiting.length} widening={v.settings.some((r: any) => r.restart && r.widening)} />
+      <div className="settings-grid">
+        <nav id="settings-nav" className="settings-nav" aria-label="Sections of the settings">
+          {SECTIONS.map(([k, words]) => {
+            const count = k === "advanced" ? advanced.length : 0;
+            return <button key={k} type="button" data-section={k} aria-current={String(section === k) as "true" | "false"} className={section === k ? "on" : undefined} onClick={() => setSection(k)}>
+              {words}{waiting.some((r: any) => sectionOf(r.key) === k) ? <span className="dot info" title="a change here waits for a restart"></span> : null}
+              {count ? <span className="count" title="settings decided by the environment">{String(count)}</span> : null}</button>;
+          })}
+        </nav>
+        <div id="settings-body" className="settings-body">
+          {SECTIONS.map(([k, words]) => (
+            <section key={k} className="settings-sec" data-section={k} hidden={section !== k}>
+              <h3>{words}</h3>{rows(k)}{k === "general" ? <BrowserRows /> : null}
+              {k === "advanced" ? <div className="setting-extra">
+                <div className="setting-label">Settings file</div><div className="mono small">{v.file ?? "None: set HOME or WORKROOM_CONFIG."}</div>
+                <div className="setting-label spaced">Decided by the environment</div>
+                {advanced.length ? <ul className="plain small">{advanced.map((r: any) => <li key={r.key}><span className="mono">{r.variable}</span>{` sets ${r.key}, over the file`}</li>)}</ul>
+                  : <div className="dim small">Nothing: the file and the defaults decide every setting.</div>}
+                <p className="dim small">Every change made here is written to the record. In a terminal: workroom config set KEY VALUE</p>
+              </div> : null}
+            </section>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ a project's own settings
+
+// Each setting a project can have, with its own value, or the one every project has and a way back to it.
+let projectQueued: any = null;
+const projectFns = new Set<() => void>();
+export async function openProjectSettings(id: number) {
+  try {
+    projectQueued = await api("GET", `/api/projects/${id}/settings`);
+    for (const fn of projectFns) fn();
+    show("project-settings");
+    setTimeout(() => byId("ps-close")?.focus());
+  } catch (e) { toast((e as Error).message, true); }
+}
+const words = (x: string | null | undefined) => (x === null || x === undefined ? "the default" : x === "" ? "none" : CHOICE_WORDS[x] ?? x);
+
+export function ProjectSettingsDialog() {
+  const st = useAppState();
+  const [v, setV] = useState<any>(projectQueued);
+  const { marks, save } = useSaver();
+  useEffect(() => {
+    const fn = () => setV(projectQueued);
+    projectFns.add(fn);
+    return () => { projectFns.delete(fn); };
+  }, []);
+  if (!v) return null;
+  const name = st?.projects?.find((p: any) => p.id === v.project)?.name ?? v.path;
+  const groups = SECTIONS.filter(([k]) => v.settings.some((r: any) => sectionOf(r.key) === k));
+  return (
+    <div className="panel settings narrow-settings" role="dialog" aria-modal="true" aria-labelledby="ps-title">
+      <div className="settings-head"><h2 id="ps-title">{`Settings of ${name}`}</h2><span className="grow"></span><button id="ps-close" className="primary" type="button" onClick={() => hide("project-settings")}>Done</button></div>
+      <p className="dim small">An agent that works on this project runs with what is set here. What this project does not set, it takes from every project's settings.</p>
+      <RestartBar id="ps-restart" waiting={v.settings.filter((r: any) => r.restart).length} widening={v.settings.some((r: any) => r.restart)} />
+      <div id="ps-body" className="settings-body" key={v.project}>
+        {groups.map(([k, title]) => (
+          <section key={k} className="settings-sec" data-section={k}><h3>{title}</h3>
+            {v.settings.filter((r: any) => sectionOf(r.key) === k).map((r: any) => {
+              const every = r.every_project ?? defaultOf(r);
+              const rule = RULE_WORDS[r.key]?.[1];
+              const shown = r.value ?? every;
+              const scope: Scope = {
+                id: `p${v.project}`, own: r.value, inherited: every,
+                from: r.value === null ? `inherits every project's: ${words(every)}` : "this project's own",
+                resetWords: "Use every project's", unsetWords: `As every project (${words(every)})`,
+                means: rule && shown && rule[shown] ? `${CHOICE_WORDS[shown] ?? shown}: ${rule[shown]}.` : "",
+                save: (value) => void save(`p${v.project}:${r.key}`, async () => { setV(await api("POST", `/api/projects/${v.project}/settings`, value === null ? { key: r.key, unset: true } : { key: r.key, value })); }),
+              };
+              return <SettingRow key={r.key} r={r} scope={scope} marks={marks} />;
+            })}
+          </section>
+        ))}
+        <ProjectAllowed id={v.project} list={v.allowed ?? []} reload={async () => setV(await api("GET", `/api/projects/${v.project}/settings`))} />
+        <DecisionAreas id={v.project} areas={v.decision_areas ?? ""} />
+      </div>
+      <p id="ps-file" className="dim small">{v.file ? `${v.path} · saved in ${v.file}. In a terminal: workroom config project DIR set KEY VALUE` : v.path}</p>
+    </div>
+  );
+}
+
+// The areas a project's decisions are sorted by: the person's own words, told to its agents. None: each agent uses its own.
+function DecisionAreas({ id, areas }: { id: number; areas: string }) {
+  const [text, setText] = useState(areas);
+  const [changed, setChanged] = useState(false);
+  const saveAreas = async () => {
+    const r = await act(() => api("POST", `/api/projects/${id}/decision-areas`, { areas: text }), "Saved: agents of this project are told these areas from their next turn.");
+    if (r) { setText(r.areas); setChanged(false); await loadState().catch(() => {}); }
+  };
+  return (
+    <section className="settings-sec" data-section="decision-areas"><h3>Decision areas</h3>
+      <p className="dim small">Agents report the decisions they make, each with an area. Name this project's areas, separated by commas, to sort them in Decisions.</p>
+      <div className="row"><input type="text" id="ps-areas" value={text} placeholder="e.g. gameplay, art, sound (none: the agent's own words)" autoComplete="off" onChange={(e) => { setText(e.target.value); setChanged(true); }} />
+        <button id="ps-areas-save" type="button" disabled={!changed} onClick={() => void saveAreas()}>Save</button></div>
+    </section>
+  );
+}
+// What a person allowed for every task of a project, in answer to an agent's request, each with a way to take it back.
+// These are answers, not settings: they hold at once, are written to the record, and do not change "Before you start".
+function ProjectAllowed({ id, list, reload }: { id: number; list: any[]; reload: () => Promise<void> }) {
+  return (
+    <section className="settings-sec" data-section="allowed" id="ps-allowed"><h3>Always allowed in this project</h3>
+      <p className="dim small">{list.length ? "Your \"always allow\" answers for every task of this project. The rules above still win: a rule that refuses wins over these." : "Nothing yet. Answer a request with \"Always allow … in this project\" and it shows here."}</p>
+      {list.map((r) => (
+        <div className="row allowed-row" data-rule={r.id} key={r.id}><span className="mono grow">{r.words}</span><span className="dim small">{ago(r.created_ts)}</span>
+          <button className="allowed-remove" type="button" onClick={async () => {
+            const ok = await act(() => api("POST", `/api/projects/${id}/rules/${r.id}/remove`, {}), "Taken back: those requests ask again.");
+            if (ok) await reload();
+          }}>Take back</button></div>
+      ))}
+    </section>
+  );
+}

@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The whole page is now React: Settings, a project's settings, Add a project, New task, "Before you start" and the
+  setup steps moved, the last steps of moving the page to React. They look and read as before. The page's hand-written
+  `app.js` is gone and its styles are built with the rest into `ui.css`; the sign-in page stays a small page of its own.
+- Decisions, the Record and the Sandbox page are drawn by the page's React program, the fifth step of moving the page
+  to React. They look and read as before, and each reads afresh when it is opened.
 - The Cockpit, Needs you and Tasks are drawn by the page's React program, the fourth step of moving the page to React.
   They look and read as before. A request card in the Cockpit reads what the agent asks once per set of open requests,
   and its buttons stay off while an answer is on its way, as in the task view.

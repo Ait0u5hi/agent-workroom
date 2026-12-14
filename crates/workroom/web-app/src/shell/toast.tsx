@@ -14,7 +14,7 @@ export function toast(text: string, bad = false, action: ToastAction = null) {
 }
 const useShown = () => useSyncExternalStore((fn) => { fns.add(fn); return () => fns.delete(fn); }, () => shown);
 
-// The strip's element is the page's own (its place in the frame is set in style.css); this fills it and shows it. Who
+// The strip's element is the page's own (its place in the frame is set in page.css); this fills it and shows it. Who
 // hides it (its close button, the time running out, a test putting it away) only hides it: the next one shows again.
 export function Toast({ el }: { el: HTMLElement }) {
   const t = useShown();

@@ -1,4 +1,5 @@
-/* A dark shell: a top bar, a left column to move around in, and one view beside it. */
+/* The page's own styles, built into ui.css with the rest. A dark shell: a top bar, a left column to move around in, and
+   one view beside it. */
 :root {
   /* One set of names, two values each: light and dark. The page follows the system, or the choice made in Settings. */
   color-scheme:light dark;
@@ -19,8 +20,8 @@
 * { box-sizing:border-box; }
 [hidden] { display:none !important; }
 /* The page never scrolls: the frame (#app) is fixed to the part of the window that shows, and only a view, a sheet or a
-   dialog scrolls inside it. On a phone that part is what the keyboard leaves: app.js keeps --vvh and --vvt from
-   window.visualViewport, so the frame gets shorter instead of slipping under the keyboard. */
+   dialog scrolls inside it. On a phone that part is what the keyboard leaves: shell/viewport.ts keeps --vvh and --vvt
+   from window.visualViewport, so the frame gets shorter instead of slipping under the keyboard. */
 html, body { height:100%; overflow:hidden; overscroll-behavior:none; }
 body { margin:0; font:14px/1.45 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); }
 #app { position:fixed; left:0; right:0; top:0; height:var(--vvh, 100dvh); transform:translateY(var(--vvt, 0px)); display:flex; flex-direction:column;

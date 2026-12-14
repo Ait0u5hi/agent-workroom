@@ -1,13 +1,11 @@
 // The page's shell: the top bar, the left column, a phone's tab bar and More sheet, the toast, and which view shows.
-// Each part fills an element the page already has (index.html keeps their places in the frame), so style.css and the
-// page's checks read them as before. The Cockpit, Needs you, Tasks and a task are drawn here too; the views not moved
-// yet are drawn by app.js, and every view is shown by app.js when this asks.
+// Each part fills an element the page already has (index.html keeps their places in the frame and its dialogs), so the
+// page's styles and checks read them as before. Every view and dialog of the page is drawn from here.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { useAppState } from "../lib/appState";
+import { reloadSoon, useAppState } from "../lib/appState";
 import { Icon } from "../lib/icons";
-import { page } from "../lib/page";
-import { go, useRoute, type View } from "../lib/route";
+import { go, useRoute, VIEWS, type View } from "../lib/route";
 import { stageOf, when } from "../lib/words";
 import { live, type LiveStatus } from "../live";
 import { StatePill, TaskView, type Tab } from "../task/TaskView";
@@ -15,12 +13,19 @@ import { useNoticeWaiting } from "./notify";
 import { checkRecord, recordSoon, useVerified } from "./record";
 import { Toast } from "./toast";
 import { Cockpit, NeedsView, TasksView } from "../views/Cockpit";
+import { DecisionsView } from "../views/Decisions";
+import { RecordView, SandboxFacts, SandboxView } from "../views/Record";
+import { AddProjectDialog, openProjectDialog, ProjectCheckDialog } from "../views/AddProject";
+import { ConsentBanner, ConsentDialog } from "../views/Consent";
+import { newTask, NewTask } from "../views/NewTask";
+import { openSettings, ProjectSettingsDialog, SettingsDialog } from "../views/Settings";
+import { openSetup, Setup } from "../views/Setup";
 
 type Task = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const STAGE_DOT: Record<string, string> = { asks: "warn", failed: "bad", yours: "warn", running: "info", reviewed: "ok", finished: "", new: "", other: "" };
 const byId = (id: string) => document.getElementById(id);
 
-// app.js says when it has read the page's state the first time; until then no view is chosen.
+// The page says when it has read Workroom's state the first time; until then no view is chosen.
 let ready = false;
 const readyFns = new Set<() => void>();
 export function markReady() { ready = true; for (const fn of readyFns) fn(); }
@@ -40,7 +45,10 @@ export function Shell() {
   const isReady = useReady();
   const [more, setMore] = useState(0);
   const els = useMemo(() => ({ top: byId("top"), side: byId("side"), tabbar: byId("tabbar"), more: byId("more"), toast: byId("toast"), task: byId("task"),
-    cockpit: byId("view-cockpit"), needs: byId("view-needs"), tasks: byId("view-tasks") }), []);
+    cockpit: byId("view-cockpit"), needs: byId("view-needs"), tasks: byId("view-tasks"),
+    decisions: byId("view-decisions"), record: byId("view-record"), sandbox: byId("view-sandbox"), main: byId("main"),
+    taskDialog: byId("task-dialog"), projectDialog: byId("project-dialog"), projectCheck: byId("project-check"), consent: byId("consent"),
+    consentBanner: byId("consent-banner"), settings: byId("settings"), projectSettings: byId("project-settings"), setup: byId("setup") }), []);
   const projectName = (id: number) => st?.projects?.find((p: { id: number }) => p.id === id)?.name ?? "";
   const openId = route.view === "task" ? route.task : null;
   useNoticeWaiting(st, openId);
@@ -48,13 +56,25 @@ export function Shell() {
   // The record is checked again a few seconds after a step that writes to it.
   useEffect(() => live.listen({ event: (e) => { if (["state", "ask", "answer", "check"].includes(e.kind)) recordSoon(); } }), []);
 
-  // One view at a time: the address says which. app.js shows its own views; a task is drawn here.
+  // One view at a time beside the left column: the address says which. A task fills the main column.
   useLayoutEffect(() => {
     if (!isReady) return;
-    page().show(route.view);
+    for (const v of VIEWS) byId(`view-${v}`)?.toggleAttribute("hidden", v !== route.view);
+    if (els.task) els.task.hidden = route.view !== "task";
+    els.main?.classList.toggle("full", route.view === "task");
     if (els.more) els.more.hidden = true;
-    if (route.view === "task") page().reloadSoon();
+    if (route.view === "task") reloadSoon();
   }, [isReady, route, els]);
+
+  // Escape closes the open dialogs, but not "Before you start" or the setup steps, which are closed by their buttons.
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      for (const o of document.querySelectorAll<HTMLElement>(".overlay:not([hidden])")) if (o.id !== "consent" && o.id !== "setup") o.hidden = true;
+    };
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, []);
 
   // Ctrl K (Cmd K) goes to the jump box from anywhere.
   useEffect(() => {
@@ -74,8 +94,20 @@ export function Shell() {
       {els.toast && createPortal(<Toast el={els.toast} />, els.toast)}
       {els.cockpit && createPortal(<Cockpit el={els.cockpit} />, els.cockpit)}
       {els.needs && createPortal(<NeedsView />, els.needs)}
-      {els.tasks && createPortal(<TasksView shown={isReady && route.view === "tasks"} />, els.tasks)}
+      {els.tasks && createPortal(<TasksView />, els.tasks)}
+      {/* These read afresh each time they are opened, so each opening draws them anew. */}
+      {els.decisions && isReady && route.view === "decisions" && createPortal(<DecisionsView key={route.n} />, els.decisions)}
+      {els.record && isReady && route.view === "record" && createPortal(<RecordView key={route.n} />, els.record)}
+      {els.sandbox && isReady && route.view === "sandbox" && createPortal(<SandboxView />, els.sandbox)}
       {els.task && isReady && route.view === "task" && route.task !== null && createPortal(<TaskView key={route.task} id={route.task} frame={els.task} want={taskWant} />, els.task)}
+      {els.consentBanner && createPortal(<ConsentBanner el={els.consentBanner} />, els.consentBanner)}
+      {els.taskDialog && createPortal(<NewTask el={els.taskDialog} />, els.taskDialog)}
+      {els.projectDialog && createPortal(<AddProjectDialog />, els.projectDialog)}
+      {els.projectCheck && createPortal(<ProjectCheckDialog />, els.projectCheck)}
+      {els.settings && createPortal(<SettingsDialog openSetup={() => openSetup()} />, els.settings)}
+      {els.projectSettings && createPortal(<ProjectSettingsDialog />, els.projectSettings)}
+      {els.consent && createPortal(<ConsentDialog />, els.consent)}
+      {els.setup && createPortal(<Setup />, els.setup)}
     </>
   );
 }
@@ -121,15 +153,13 @@ export function wallWords(st: any) { // eslint-disable-line @typescript-eslint/n
 }
 function WallButton({ st }: { st: any }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const pop = usePlaced("wall-pop");
-  const facts = useRef<HTMLDivElement>(null);
   const { fenced, words } = wallWords(st);
-  useEffect(() => { if (st && facts.current) facts.current.replaceChildren(page().sandboxFacts()); }, [st]);
   return (
     <>
       <button id="agent-line" className={`chip ${!st || fenced ? "" : "bad"}`} type="button" popoverTarget="wall-pop" aria-haspopup="dialog">{st ? <Icon name="shield" /> : null}{words}</button>
       <div id="wall-pop" className="pop" popover="auto" aria-label="Where agents run" ref={pop}>
         <h4>Where agents run</h4>
-        <div className="wall-facts" ref={facts} />
+        {st ? <SandboxFacts /> : null}
         <div className="row spaced"><button type="button" onClick={() => { pop.current?.hidePopover(); go("sandbox"); }}>Open the Sandbox page</button></div>
       </div>
     </>
@@ -176,16 +206,16 @@ function LiveChip() {
 type Cmd = [icon: string, words: string, help: string, run: () => void, when?: () => boolean];
 function commands(st: any): Cmd[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   return [
-    ["plus", "New task", "A prompt and a project", () => page().newTask(), () => !!st?.projects?.length],
-    ["plus", "Add a project", "A folder agents work in", () => page().addProject()],
+    ["plus", "New task", "A prompt and a project", () => newTask(), () => !!st?.projects?.length],
+    ["plus", "Add a project", "A folder agents work in", () => openProjectDialog()],
     ["grid", "Cockpit", "What runs, what waits, what just happened", () => go("cockpit")],
     ["inbox", "Needs you", "Every agent that waits on you", () => go("needs")],
     ["check", "Tasks", "Every task, and the projects' check commands", () => go("tasks")],
     ["compass", "Decisions", "What agents decided, one-way ones first", () => go("decisions")],
     ["link", "Record", "Every step, and whether it checks out", () => go("record")],
     ["shield", "Sandbox", "Where agents run and what they reach", () => go("sandbox")],
-    ["gear", "Settings", "Rules, network, agent, this browser", () => page().openSettings()],
-    ["gear", "Run setup again", "The first-run steps", () => page().openSetup()],
+    ["gear", "Settings", "Rules, network, agent, this browser", () => void openSettings()],
+    ["gear", "Run setup again", "The first-run steps", () => openSetup()],
   ];
 }
 type Item = { task?: Task; cmd?: Cmd };
@@ -271,7 +301,7 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
   const tasks: Task[] = st?.tasks ?? [];
   return (
     <>
-      <button id="task-new" className="primary wide" type="button" disabled={!projects.length} onClick={() => page().newTask()}><Icon name="plus" />New task</button>
+      <button id="task-new" className="primary wide" type="button" disabled={!projects.length} onClick={() => newTask()}><Icon name="plus" />New task</button>
       <div className="nav">
         <NavItem view="cockpit" now={view} icon="grid" words="Cockpit" />
         <NavItem view="needs" now={view} icon="inbox" words="Needs you"><span id="needs-count" className="count warn" hidden={!needs}>{String(needs)}</span></NavItem>
@@ -279,20 +309,20 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
         <NavItem view="decisions" now={view} icon="compass" words="Decisions" />
         <NavItem view="record" now={view} icon="link" words="Record" />
         <NavItem view="sandbox" now={view} icon="shield" words="Sandbox" />
-        <button id="settings-open" className="nav-item" type="button" title="The settings file: see and change it" onClick={() => page().openSettings()}><Icon name="gear" />Settings</button>
+        <button id="settings-open" className="nav-item" type="button" title="The settings file: see and change it" onClick={() => void openSettings()}><Icon name="gear" />Settings</button>
       </div>
       <h3>Tasks by project</h3>
       <div id="projects">
         {!st ? null : projects.length ? projects.map((p) => (
           <div className="project" data-project={p.id} key={p.id}>
             <div className="pname" title={p.path}><Icon name="branch" /><span>{p.name}</span>
-              <button className="add" type="button" title={`New task in ${p.name}`} aria-label={`New task in ${p.name}`} onClick={() => page().newTask(p.id)}>+</button></div>
+              <button className="add" type="button" title={`New task in ${p.name}`} aria-label={`New task in ${p.name}`} onClick={() => newTask(p.id)}>+</button></div>
             {tasks.filter((t) => t.project_id === p.id && t.state !== "merged").map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
             {tasks.filter((t) => t.project_id === p.id && t.state === "merged").slice(0, 3).map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
           </div>
         )) : <div className="empty-note">No project yet.</div>}
       </div>
-      <button id="project-new" className="nav-item quiet-item" type="button" onClick={() => page().addProject()}><Icon name="plus" />Add project</button>
+      <button id="project-new" className="nav-item quiet-item" type="button" onClick={() => openProjectDialog()}><Icon name="plus" />Add project</button>
     </>
   );
 }
@@ -304,7 +334,7 @@ function TabBar({ st, view, onMore }: { st: any; view: View; onMore: () => void 
     <>
       {tab("needs", "inbox", "Needs you", <span id="tab-needs-n" className="count warn" hidden={!needs}>{String(needs)}</span>)}
       {tab("cockpit", "grid", "Cockpit")}
-      <button id="tab-new" className="tab-new" type="button" disabled={!st?.projects?.length} onClick={() => page().newTask()}><Icon name="plus" />New task</button>
+      <button id="tab-new" className="tab-new" type="button" disabled={!st?.projects?.length} onClick={() => newTask()}><Icon name="plus" />New task</button>
       {tab("tasks", "check", "Tasks")}
       <button id="tab-more" className={["decisions", "record", "sandbox"].includes(view) ? "on" : ""} type="button" aria-haspopup="dialog" onClick={onMore}><Icon name="more" />More</button>
     </>
@@ -342,8 +372,8 @@ function More({ el, st, projectName }: { el: HTMLElement; st: any; projectName: 
         <button data-view="decisions" type="button" onClick={() => to("decisions")}><Icon name="compass" /><span className="grow">Decisions</span></button>
         <button data-view="record" type="button" onClick={() => to("record")}><Icon name="link" /><span className="grow">Record</span><span id="more-record" className="dim small">{record}</span></button>
         <button data-view="sandbox" type="button" onClick={() => to("sandbox")}><Icon name="shield" /><span className="grow">Sandbox</span><span id="more-wall" className="dim small">{wallWords(st).words}</span></button>
-        <button id="more-settings" type="button" onClick={() => { close(); page().openSettings(); }}><Icon name="gear" /><span className="grow">Settings</span></button>
-        <button id="more-project" type="button" onClick={() => { close(); page().addProject(); }}><Icon name="plus" /><span className="grow">Add project</span></button>
+        <button id="more-settings" type="button" onClick={() => { close(); void openSettings(); }}><Icon name="gear" /><span className="grow">Settings</span></button>
+        <button id="more-project" type="button" onClick={() => { close(); openProjectDialog(); }}><Icon name="plus" /><span className="grow">Add project</span></button>
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
 // The part of the window that shows. A phone's keyboard (Safari's always, Chrome's by default) covers the bottom of the
-// window instead of making it shorter, and Safari slides the page up to show the field. The frame (#app in style.css)
+// window instead of making it shorter, and Safari slides the page up to show the field. The frame (#app in page.css)
 // takes this part: --vvh is its height and --vvt how far down it starts. data-keyboard says whether a keyboard is up, so
 // the tab bar can step aside. One writer; the numbers are read fresh on every event, once a frame.
 //
