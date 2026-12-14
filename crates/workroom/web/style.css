@@ -787,3 +787,9 @@ table.dec-areas { border-collapse:collapse; margin-bottom:10px; } table.dec-area
   body:has(#composer:focus-within) .chat { min-height:48px; }
   body:has(#composer:focus-within) .queue-list { max-height:calc(var(--vvh, 100vh) * 0.22); }
 }
+/* A request that follows one just answered says it is new, so an Allow that went through does not look ignored; a
+   command that writes files says which, and offers to ask the agent to edit with its file tool. */
+.ask-new { margin:0 0 8px; padding:5px 9px; border-radius:7px; background:var(--accent-soft); color:var(--info-ink); font-size:12.5px; }
+.ask-writes { margin:6px 0 8px; font-size:12.5px; color:var(--dim); overflow-wrap:anywhere; }
+.ask-writes .link { font-size:12.5px; }
+@media (prefers-reduced-motion: no-preference) { .ask-new { animation:ask-new .6s ease-out; } @keyframes ask-new { from { background:var(--info-line); } } }
