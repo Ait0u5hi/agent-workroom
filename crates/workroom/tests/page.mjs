@@ -54,7 +54,7 @@ try {
   // Settings: seen and changed on the page, saved to the file, used from the next start.
   fs.mkdirSync(`${base}/tools/bin`, { recursive: true });
   await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
-  ok(await b.evaluate("document.querySelectorAll('#settings .setting:not([data-key^=\"browser.\"])').length") === 14 && /given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "the Settings panel lists every setting and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));
+  ok(await b.evaluate("document.querySelectorAll('#settings .setting:not([data-key^=\"browser.\"])').length") === 15 && /given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "the Settings panel lists every setting and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));
   ok(await b.evaluate("!document.querySelector('[data-key=home] input')"), "the data folder is not changed from the page");
   ok(await b.evaluate("[...document.querySelectorAll('#settings-nav [data-section]')].map((x) => x.textContent.replace(/\\d+$/, '')).join(',')") === "General,Agent,Network,Rules,Advanced"
     && await b.evaluate("document.querySelectorAll('#settings .settings-sec:not([hidden])').length") === 1, "Settings is in sections, one shown at a time", await b.text("#settings-nav"));
@@ -127,7 +127,7 @@ try {
   // A project's own settings: beside the project, saved under it in the same file, used from the next start.
   await b.evaluate("location.hash = 'tasks'"); await b.wait("#project-table .project-settings-open", 5000);
   await b.click("#project-table .project-settings-open"); await b.wait("#project-settings:not([hidden]) .setting", 5000);
-  ok(await b.evaluate("document.querySelectorAll('#project-settings .setting').length") === 8 && /inherits every project's: Deny/.test(await b.text("#ps-body")),
+  ok(await b.evaluate("document.querySelectorAll('#project-settings .setting').length") === 9 && /inherits every project's: Deny/.test(await b.text("#ps-body")),
     "a project's settings list what it may set and, where it sets nothing, what every project has", await b.text("#ps-body"));
   await b.click('#ps-body [data-key="rules.commands"] button[data-value="allow"]');
   await b.until("/this project's own/.test(document.querySelector('#ps-body [data-key=\"rules.commands\"]').textContent)", "the project's rule to be saved");
@@ -145,7 +145,8 @@ try {
     && !/\(null\)|null/.test(await b.evaluate("[...document.querySelectorAll('select option')].map((o) => o.textContent).join(' ')")),
     "the lists to choose from explain each choice and show no raw value", await b.evaluate("[...document.querySelectorAll('#task-dialog option')].map((o) => o.textContent).join(' | ')"));
   await b.type("#task-title", "One"); await b.type("#task-prompt", "say hello"); await b.type("#task-mode", "accept-edits"); await b.click("#task-create");
-  await b.until("/allowed without asking: file edits/.test(document.querySelector('#t-meta').textContent)", "the task to open");
+  await b.until("/Goes ahead\\s*file edits/.test(document.querySelector('#d-facts').textContent)", "the task to open");
+  ok(/^One$|One/.test(await b.text("#t-title")) && !/branch|allowed/.test(await b.text("#t-meta")), "a task's header names its project, not its branch or rules", await b.text("#t-meta"));
   await b.click("#task-new");
   ok(await mode() === "ask", "letting an agent edit without asking is not carried over to the next task");
   await b.type("#task-mode", "accept-edits"); await b.click("#task-cancel"); await b.click("#task-new");
@@ -153,7 +154,8 @@ try {
 
   await b.type("#task-title", "Two"); await b.type("#task-prompt", "write a.txt <b>hello</b>\nask Which word?|alpha|beta\nsay <img src=x onerror=alert(1)>\nreviewer: verdict APPROVE"); await b.click("#task-create");
   await b.until("document.querySelector('#t-key').textContent === 'T2' && !document.querySelector('#task').hidden", "the second task to open");
-  ok(/asks before edits and commands/.test(await b.text("#t-meta")), "a task's header says that it asks", await b.text("#t-meta"));
+  // Commands are refused by the rules set above, so nothing goes ahead, not even a command that only reads.
+  ok(/Goes ahead\s*nothing: it asks first/.test(await b.text("#d-facts")), "a task's details say what goes ahead without asking", await b.text("#d-facts"));
   // What waits on the person: counted in the tab's title, and a notification when the page is not in view.
   await b.evaluate(`(() => { window.__notes = []; window.Notification = class { static permission = "default"; static requestPermission() { Notification.permission = "granted"; return Promise.resolve("granted"); } constructor(t, o) { window.__notes.push([t, o?.body ?? ""]); } }; })()`);
   await b.click("#settings-open"); await b.click('#settings-nav [data-section="general"]');
@@ -216,18 +218,22 @@ try {
   ok(true, "a question can be answered in the person's own words");
   await b.until("document.title === 'Workroom'", "the title to have nothing waiting");
   ok(true, "with nothing waiting the title is plain again");
-  await b.until("/allowed without asking: Write/.test(document.querySelector('#t-meta').textContent)", "the header to follow");
+  await b.until("/Goes ahead[\\s\\S]*Write/.test(document.querySelector('#d-facts').textContent)", "the details to follow");
   await b.until("/check passed/.test(document.querySelector('#t-check').textContent)", "the check after the turn", 30000);
-  ok(/test -f a\.txt/.test(await b.text("#t-check")) && /check passed/.test(await b.text("#stream")), "after the turn the task shows the check that Workroom ran, and its result", await b.text("#t-check"));
+  ok(/test -f a\.txt/.test(await b.evaluate("document.querySelector('#t-check .pill').title")) && /The check passed/.test(await b.text("#stream")), "after the turn the task shows how the check went, with the command it ran under the pointer", await b.text("#t-check"));
   ok(/<img src=x/.test(await b.text("#stream")) && await b.evaluate("document.querySelectorAll('#stream img, #stream b').length") === 0, "what an agent writes is shown as text, not as markup");
   // The task as a conversation: what you sent under your name, the agent's steps as rows, and a panel of what it changed.
-  ok(/write a\.txt/.test(await b.text("#stream .msg.you")) && await b.evaluate("document.querySelectorAll('#stream .toolrow').length") >= 2, "the conversation shows what you sent and the agent's steps", await b.text("#stream"));
+  ok(/write a\.txt/.test(await b.text("#stream .msg.you")) && await b.evaluate("document.querySelectorAll('#stream .step').length") >= 1, "the conversation shows what you sent and the agent's steps", await b.text("#stream"));
+  ok(await b.evaluate("(() => { const g = document.querySelector('#stream details.steps'); return !!g && !g.open && !g.querySelector('.step').checkVisibility() && /Wrote a\\.txt/.test(g.querySelector('summary').textContent) && /you allowed it/.test(g.querySelector('.step-tag').textContent); })()")
+    && /<img src=x/.test(await b.text("#stream")) && !/asks to use|allowed by you/.test(await b.text("#stream")),
+    "the agent's steps fold into one line in words; what it said shows in full; a request and its answer are one step",
+    await b.evaluate("JSON.stringify([...document.querySelectorAll('#stream details.steps')].map((g) => [g.open, g.querySelector('summary').textContent, [...g.querySelectorAll('.step')].map((x) => x.textContent)]))"));
+  await b.evaluate("document.querySelector('#stream details.steps').open = true");
+  await b.click("#stream .step.has-out .step-line");
+  ok(/File created/.test(await b.evaluate("document.querySelector('#stream .step.has-out .step-out').textContent")) && await b.evaluate("!document.querySelector('#stream .step.has-out .step-out').hidden"), "a step opens to show what its tool gave back");
   await b.until("/a\\.txt/.test(document.querySelector('#d-files').textContent)", "the details panel to list the changed file");
-  ok(/not yet/.test(await b.text("#d-status")) && /Write/.test(await b.text("#t-meta")), "the details panel says what changed and that there is no review yet", await b.text("#details"));
+  ok(/not yet/.test(await b.text("#d-status")) && /Write/.test(await b.text("#d-facts")), "the details panel says what changed and that there is no review yet", await b.text("#details"));
   await shot("task.png");
-  await b.click("#density [data-density=summary]");
-  ok(await b.evaluate("document.querySelector('#stream .toolrow').offsetParent === null") && /<img src=x/.test(await b.text("#stream")), "Summary hides the steps and keeps what was said");
-  await b.click("#density [data-density=normal]");
 
   await b.evaluate("document.querySelector('[data-tab=changes]').click()"); await b.until("/<b>hello/.test(document.querySelector('#diff').textContent)", "the diff");
   ok(/a\.txt/.test(await b.text("#rv-files")) && /Finishing takes/.test(await b.text(".finish-bar")) && await b.evaluate("document.querySelector('#details').offsetParent === null"), "Review & finish lists the files and says what Finish takes", await b.text("#pane-changes"));
@@ -281,7 +287,7 @@ try {
   ok(/agent program/.test(await b.text("#su-checks")) && !/\bport\b/.test(await b.text("#su-checks")), "setup shows the machine's checks", await b.text("#su-checks"));
   await shot("setup-checks.png");
   await b.click("#su-next"); await b.wait("#su-rules [data-key='rules.finish_unreviewed'] select", 5000);
-  ok(await b.evaluate("document.querySelectorAll('#su-rules .su-rule').length") === 4 && /Running a command/.test(await b.text("#su-rules")), "setup asks for the person's rules, in words", await b.text("#su-rules"));
+  ok(await b.evaluate("document.querySelectorAll('#su-rules .su-rule').length") === 5 && /Running a command/.test(await b.text("#su-rules")), "setup asks for the person's rules, in words", await b.text("#su-rules"));
   await b.evaluate(`(() => { const s = document.querySelector("#su-rules [data-key='rules.finish_unreviewed'] select"); s.value = "deny"; s.dispatchEvent(new Event("change")); })()`);
   await b.until("/finish_unreviewed = \"deny\"/.test(document.querySelector('#su-file').textContent)", "the rule to be saved");
   ok(/finish_unreviewed = "deny"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "a rule chosen in setup is saved to the settings file");
@@ -395,11 +401,13 @@ try {
   await b.click("#task-new"); await b.type("#task-title", "Three"); await b.type("#task-prompt", 'write b.txt three\nsay Done.\nsay DECISION: {"area": "naming", "options": ["call it b.txt", "call it three.txt"], "choice": "call it b.txt", "reason": "short", "reversible": true}\nsay DECISION: {"area": "data", "options": ["remove the old file", "keep it"], "choice": "remove the old file", "reason": "unused", "reversible": false}'); await b.type("#task-project", first); await b.click("#task-create");
   await b.until("document.querySelector('#t-title').textContent === 'Three' && !document.querySelector('#task').hidden", "the third task to open");
   await b.click("#act-start");
-  await b.wait("#asks .perm-always-project", 30000);
-  ok(/Always allow Write/.test(await b.text("#asks .always-row")) && /^in T\d+$/.test(await b.text("#asks .perm-always")), "a request offers to always allow it in this task or in the whole project", await b.text("#asks .always-row"));
+  await b.wait("#asks .perm-more", 30000);
+  ok(/wants to write a file/.test(await b.text("#asks .ask-card h4")) && /Only this task's own copy/.test(await b.text("#asks .ask-card .note")) && await b.evaluate("document.querySelector('#asks .always-row').hidden"), "a request says what the agent wants in words, and keeps the standing answers folded", await b.text("#asks"));
+  await b.click("#asks .perm-more");
+  ok(/change files without asking/.test(await b.text("#asks .always-row")) && await b.text("#asks .perm-always") === "In this task" && /^In every task of /.test(await b.text("#asks .perm-always-project")), "Always allow offers this task or every task of the project", await b.text("#asks .always-row"));
   await shot("always-allow.png");
   await b.click("#asks .perm-always-project"); await ready();
-  await b.until("/Write \\(this project\\)/.test(document.querySelector('#t-meta').textContent)", "the header to name the project's always-allow");
+  await b.until("/Write \\(this project\\)/.test(document.querySelector('#d-facts').textContent)", "the details to name the project's always-allow");
   const own = await b.evaluate("fetch(`/api/tasks/${document.querySelector('#t-key').textContent.slice(1)}`).then((r) => r.json()).then((v) => v.task.project_id)");
   await b.evaluate("location.hash = 'tasks'"); await b.wait(`#project-table tr[data-project="${own}"] .project-settings-open`, 5000);
   await b.click(`#project-table tr[data-project="${own}"] .project-settings-open`); await b.wait("#ps-allowed .allowed-row", 5000);
