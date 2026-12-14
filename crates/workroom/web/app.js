@@ -474,6 +474,7 @@ async function loadState() {
   fillPicker(sel, projectOptions(st.projects), chosen || st.projects[0]?.id);
   $("#task-new").disabled = $("#tab-new").disabled = st.projects.length === 0;
   editsChoice(editsRuleOf(sel.value));
+  modelChoice(sel.value);
   renderSide();
   renderCockpit();
   if (S.viewName === "tasks") renderTaskTable();
@@ -600,6 +601,21 @@ function checkPill(c) {
 function editsRuleOf(projectId) {
   const st = S.state;
   return st?.projects.find((p) => String(p.id) === String(projectId))?.agent?.rules?.edits ?? st?.agent.rules?.edits ?? "ask";
+}
+// The models a new task can name: those the project's agent reported last, or Claude Code's usual ones before it has.
+function modelOptionsFor(projectId) {
+  const agent = S.state?.projects.find((p) => String(p.id) === String(projectId))?.agent ?? S.state?.agent ?? {};
+  const models = modelsOf(S.state?.agent_reports?.[agent.id]);
+  if (models.length) return [MODEL_OPTIONS[0], ...models.map((m) => [m.value, m.name ?? m.value, m.description ?? ""])];
+  return agent.kind && agent.kind !== "Claude Code" ? [MODEL_OPTIONS[0]] : MODEL_OPTIONS;
+}
+function modelChoice(projectId) {
+  const sel = $("#task-model");
+  const options = modelOptionsFor(projectId);
+  const key = options.map((o) => o[0]).join(",");
+  if (sel.dataset.key === key) return;
+  sel.dataset.key = key;
+  fillPicker(sel, options, sel.value);
 }
 function editsChoice(rule) {
   const sel = $("#task-mode");
@@ -1259,7 +1275,7 @@ function renderSandboxView() { $("#sandbox-all").replaceChildren(h("div", { clas
 
 async function openTask(id) {
   S.open = id; S.looked = null; S.seen = new Set(); S.steps = new Map(); S.permCall = new Map(); S.tab = "session"; asksKey = null; chatLast = null; S.files = null; S.step = null;
-  $("#stream").replaceChildren(); $("#asks").replaceChildren(); $("#followup").value = "";
+  $("#stream").replaceChildren(); $("#asks").replaceChildren(); $("#followup").value = ""; CM.attach = []; renderChips(); closeMenu();
   showView("task");
   $("#t-key").textContent = `T${id}`;
   await refreshTask();
@@ -1325,12 +1341,8 @@ function renderMeta() {
   $("#act-update").hidden = !ready;
   $("#act-update").textContent = `Update from ${project.base_branch}`;
   $("#act-discard").hidden = running || ["merged", "discarded"].includes(task.state);
-  const follow = $("#followup");
-  follow.disabled = !ready && !running; $("#followup-send").disabled = !ready && !running;
-  follow.placeholder = task.state === "new" ? "Start the agent first" : task.state === "merged" ? "This task is finished" : task.state === "discarded" ? "This task is discarded" : running ? `${agentName(task.state === "reviewing" ? "reviewer" : "author")} is working…` : `Reply to ${agentName("author")}`;
   $("#act-sendback").disabled = !ready;
-  $("#chip-model").textContent = task.model ? capital(task.model) : "Default model";
-  $("#chip-edits").textContent = rules.edits === "allow" ? "Edits go ahead" : rules.edits === "deny" ? "No edits" : task.mode === "accept-edits" ? "Edits go ahead" : "Asks before edits";
+  renderComposer();
   renderAsks(permissions);
   renderWorking();
   renderDetails();
@@ -1578,7 +1590,11 @@ function chatEvent(e) {
   const into = (kind, node) => block(kind, e).append(node);
   if (k === "prompt") {
     if (d.role === "reviewer") return alone(h("div", { class: "event", "data-kind": k }, "Workroom asked a second agent to review this change (the full request is in the record)."));
-    if (d.by === "person") return into("you", h("div", { class: "say", "data-kind": k }, d.text));
+    if (d.by === "person") {
+      const sent = [...(d.attachments ?? []).map((a) => h("span", { class: "cm-chip", title: `${a.name} · ${Math.max(1, Math.round((a.size ?? 0) / 1024))} KB` }, h("span", { class: "ic" }, /^image\//.test(a.type) ? "img" : (a.name.split(".").pop() ?? "").slice(0, 3)), h("span", { class: "nm" }, a.name))),
+        ...(d.mentions ?? []).map((m) => h("span", { class: "cm-chip", title: "Pointed at in the work copy" }, h("span", { class: "ic" }, "@"), h("span", { class: "nm" }, m)))];
+      return into("you", h("div", { "data-kind": k }, sent.length ? h("div", { class: "sent-with" }, sent) : null, h("div", { class: "say" }, d.text)));
+    }
     return alone(h("div", { class: "event", "data-kind": k }, `Workroom to the agent: ${d.text ?? ""}`));
   }
   if (k === "say") {
@@ -2023,6 +2039,9 @@ const STREAM_KINDS = new Set(["prompt", "say", "think", "tool", "tool_result", "
 function onEvent(e) {
   S.lastEvent = Math.max(S.lastEvent, e.id);
   if (e.task_id === S.open && S.open) {
+    if (e.kind === "agent_report" && S.view) { S.view.task.agent_report = JSON.stringify(e.data); renderComposer(); }
+    if (e.kind === "queue" && S.view) { S.view.queued = e.data?.queued ?? []; renderQueue(); }
+    if (e.kind === "note" && e.data?.text_back && !$("#followup").value) { $("#followup").value = e.data.text_back; grow(); }
     if (!S.roles[e.session_id] && e.session_id) refreshSoon();
     if (STREAM_KINDS.has(e.kind)) appendEvent(e);
     if (["ask", "answer", "state", "review", "result", "note", "check"].includes(e.kind)) refreshSoon();
@@ -2218,21 +2237,281 @@ $("#fin-anyway").addEventListener("click", () => $("#act-anyway").click());
 $("#fin-update").addEventListener("click", () => $("#act-update").click());
 $("#fin-sendback").addEventListener("click", () => { $("#sendback-note").focus(); $("#sendback-note").scrollIntoView({ block: "center" }); });
 $("#act-sendback").addEventListener("click", async () => { const r = await taskAct("sendback", { text: $("#sendback-note").value }, "Sent back to the author."); if (r) { $("#sendback-note").value = ""; showTab("session"); } });
-const SLASH = { stop: "#act-stop", review: "#act-review", finish: "#act-merge", update: "#act-update", start: "#act-start" };
-async function sendFollowup() {
-  const text = $("#followup").value;
-  if (!text.trim()) return;
-  const slash = /^\/(\w+)\s*$/.exec(text.trim());
-  if (slash) {
-    const button = $(SLASH[slash[1]] ?? "#none");
-    if (!button) return toast(`There is no /${slash[1]}. Try /stop, /review, /finish or /update.`, true);
-    if (button.hidden || button.disabled) return toast(`/${slash[1]} cannot be used now.`, true);
-    $("#followup").value = ""; return button.click();
+// ------------------------------------------------------------------ the reply box
+// One box: chips of what goes with the message, the words, and a bar of menus under them. The menus are filled from what
+// the task's agent said it offers (its models, thinking levels and commands), kept by the server with the task. A
+// message written while the agent works waits, and goes when that turn ends.
+const CM = { attach: [], menu: null, hi: 0, items: [], filesAsked: 0 };
+const WORKROOM_COMMANDS = [["review", "Ask a second agent to review the change", "#act-review"], ["finish", "Merge into the base branch, after a review", "#act-merge"],
+  ["update", "Bring the task's branch up to date with the base branch", "#act-update"], ["stop", "Stop the agent's turn", "#act-stop"], ["start", "Start the agent", "#act-start"]];
+const SLASH = Object.fromEntries(WORKROOM_COMMANDS.map(([n, , sel]) => [n, sel]));
+const MODE_WORDS = { ask: ["Asks before edits", "Every change to a file waits for you"], "accept-edits": ["Edits go ahead", "Changes its copy freely; commands still follow your rules"],
+  plan: ["Plan first", "Reads and proposes; changes no file until you switch"] };
+const MODE_ICON = { ask: "◐", "accept-edits": "●", plan: "◇" };
+const MAX_ATTACH = 6;
+const projectAgent = (projectId) => S.state?.projects.find((p) => p.id === projectId)?.agent ?? {};
+// What the task's agent offers: its own last report, else the newest report of the same agent from another task.
+function reportOf(task) {
+  let own = null;
+  try { own = task?.agent_report ? JSON.parse(task.agent_report) : null; } catch { /* an old row */ }
+  return own ?? S.state?.agent_reports?.[projectAgent(task?.project_id).id ?? S.state?.agent?.id] ?? null;
+}
+// The models a menu offers. A model the agent calls "default" is the agent's default, shown once.
+function modelsOf(report) { return (report?.models ?? []).filter((m) => m.value && m.value !== "default"); }
+const modelName = (report, value) => modelsOf(report).find((m) => m.value === value)?.name ?? capital(value);
+function effortsOf(report, model) {
+  if (report?.efforts) return report.efforts.map((e) => [e.value, e.name ?? e.value]);
+  const m = (report?.models ?? []).find((x) => x.value === (model || "default")) ?? (report?.models ?? [])[0];
+  return (m?.efforts ?? []).map((e) => [e, capital(e)]);
+}
+function renderComposer() {
+  const v = S.view; if (!v) return;
+  const { task } = v;
+  const rules = projectAgent(task.project_id).rules ?? S.state?.agent?.rules ?? {};
+  const report = reportOf(task);
+  const running = ["working", "reviewing"].includes(task.state);
+  const closed = ["merged", "discarded"].includes(task.state);
+  const follow = $("#followup");
+  follow.disabled = closed || task.state === "new";
+  follow.placeholder = task.state === "new" ? "Start the agent first" : task.state === "merged" ? "This task is finished" : task.state === "discarded" ? "This task is discarded"
+    : running ? "Write now: it waits, and goes when this turn ends" : `Reply to ${agentName("author")}, / for commands, @ for files`;
+  const label = (btn, ico, main, sub, cls = "") => { btn.className = `cm-tb ${cls}`; btn.replaceChildren(h("span", { "aria-hidden": "true" }, ico), h("span", { class: "lbl" }, main), sub ? h("span", { class: "sub" }, sub) : "", h("span", { "aria-hidden": "true" }, "▾")); };
+  const mode = rules.edits === "deny" && task.mode === "accept-edits" ? "ask" : task.mode;
+  label($("#cm-mode"), MODE_ICON[mode] ?? "◐", rules.edits === "allow" && mode !== "plan" ? "Edits go ahead" : rules.edits === "deny" && mode !== "plan" ? "No edits" : MODE_WORDS[mode]?.[0] ?? mode, "", mode === "plan" ? "plan" : mode === "accept-edits" || rules.edits === "allow" ? "edits" : "");
+  $("#cm-mode").title = "How the agent works in this task. Your rules in Settings still win.";
+  label($("#cm-model"), "", task.model ? modelName(report, task.model) : "Default model", task.effort ? `· ${task.effort}` : "");
+  $("#cm-model").title = "The model and how hard it thinks, from the next turn";
+  for (const b of ["#cm-mode", "#cm-model", "#cm-plus"]) { $(b).disabled = closed; $(b).setAttribute("aria-expanded", String(CM.menu === b.slice(4))); }
+  $("#cm-plus").disabled = closed || task.state === "new";
+  const typed = follow.value.trim() || CM.attach.length;
+  $("#cm-stop").hidden = !running || !!typed;
+  $("#followup-send").hidden = running && !typed;
+  $("#followup-send").disabled = follow.disabled || !typed;
+  $("#followup-send").classList.toggle("queue", running);
+  $("#followup-send").title = running ? "Queue: it goes when this turn ends" : "Send";
+  $("#cm-hint-run").replaceChildren(...(running ? [h("kbd", {}, "Esc"), " stop"] : []));
+  renderQueue();
+}
+function renderQueue() {
+  const q = S.view?.queued ?? [];
+  const running = ["working", "reviewing"].includes(S.view?.task.state);
+  const failed = S.view && turnFailed(S.view.task);
+  $("#queue").replaceChildren(...q.map((x, i) => h("div", { class: "qi", "data-queued": x.id },
+    h("span", { "aria-hidden": "true" }, "⏱"),
+    h("span", { class: "t", title: x.text }, `Queued: “${x.text}”${x.attachments?.length ? ` + ${plural(x.attachments.length, "attachment")}` : ""} · ${x.now ? "goes now" : running ? (i ? "waits its turn" : "goes when this turn ends") : failed ? "held: the last turn failed" : "waits"}`),
+    h("button", { type: "button", class: "q-now", onclick: () => taskAct(`queued/${x.id}/now`, {}, running ? "Stopping this turn; your message goes next." : "Sent.") }, "Send now"),
+    h("button", { type: "button", class: "q-edit", onclick: async () => { const r = await taskAct(`queued/${x.id}/drop`, {}); if (r) { const f = $("#followup"); f.value = [r.text, f.value].filter(Boolean).join("\n"); grow(); f.focus(); } } }, "Edit"))));
+}
+function grow() { const f = $("#followup"); f.style.height = "auto"; f.style.height = `${Math.min(f.scrollHeight + 2, window.innerHeight * 0.4)}px`; if (S.view) renderComposer(); }
+
+// ---- menus
+function closeMenu() { CM.menu = null; CM.items = []; $("#cm-menu").hidden = true; $("#cm-menu").replaceChildren(); if (S.view) renderComposer(); }
+function showMenu(kind, nodes, right = false) {
+  CM.menu = kind; CM.hi = 0;
+  const m = $("#cm-menu");
+  m.className = `cm-menu${right ? " right" : ""}`; m.dataset.menu = kind;
+  m.replaceChildren(...nodes); m.hidden = false;
+  CM.items = $$(".o:not(:disabled)", m);
+  highlight(0);
+  if (S.view) renderComposer();
+}
+function highlight(i) {
+  if (!CM.items.length) return;
+  CM.hi = (i + CM.items.length) % CM.items.length;
+  CM.items.forEach((x, j) => x.classList.toggle("hi", j === CM.hi));
+  CM.items[CM.hi].scrollIntoView({ block: "nearest" });
+}
+const opt = (ico, main, sub, right, onclick, attrs = {}) => h("button", { type: "button", class: "o", role: "option", onclick, ...attrs },
+  ico != null ? h("span", { class: "ico" }, ico) : null, h("div", {}, main, sub ? h("small", {}, sub) : null), right ?? null);
+async function setConfig(body, words) {
+  closeMenu();
+  const r = await act(() => api("POST", `/api/tasks/${S.open}/config`, body), words);
+  if (r) { S.view = { ...S.view, ...r }; renderMeta(); }
+}
+function modelMenu() {
+  const { task } = S.view;
+  const report = reportOf(task);
+  const agent = S.state?.projects.find((p) => p.id === task.project_id)?.agent?.kind ?? S.state?.agent?.kind ?? "the agent";
+  const models = modelsOf(report);
+  const efforts = effortsOf(report, task.model);
+  const pick = (value) => setConfig({ model: value }, value ? `Model: ${modelName(report, value)}, from the next turn.` : "Model: the agent's default, from the next turn.");
+  const nodes = [h("div", { class: "g" }, report ? `${agent}'s models · as it reported them` : `${agent} has not said which models it offers yet`),
+    opt(null, "Agent's default", "Whatever the agent program is set to use", !task.model ? h("span", { class: "ck" }, "✓") : null, () => pick(""), { "data-model": "" }),
+    ...models.map((m) => opt(null, m.name ?? m.value, m.description ?? "", task.model === m.value ? h("span", { class: "ck" }, "✓") : report?.model_now === m.value ? h("span", { class: "r" }, "in use") : null, () => pick(m.value), { "data-model": m.value }))];
+  if (!models.length && !report) nodes.push(h("div", { class: "foot" }, "The list fills in when the agent's first turn starts."));
+  if (efforts.length) {
+    nodes.push(h("hr"), h("div", { class: "g" }, "Thinking"),
+      h("div", { class: "lv" }, h("button", { type: "button", class: task.effort ? "" : "on", "data-effort": "", onclick: () => setConfig({ effort: "" }, "Thinking: the agent's default, from the next turn.") }, "Default"),
+        ...efforts.map(([value, name]) => h("button", { type: "button", class: task.effort === value ? "on" : "", "data-effort": value, onclick: () => setConfig({ effort: value }, `Thinking: ${name}, from the next turn.`) }, name))));
   }
-  const r = await taskAct("prompt", { text }); if (r) $("#followup").value = "";
+  nodes.push(h("hr"), h("div", { class: "foot" }, "A change applies from the next turn. A new model reads the whole conversation again without the cache, so that turn costs more."),
+    h("div", { class: "foot" }, `Agent: ${agent}. It is the project's; a project's settings choose another.`));
+  showMenu("model", nodes, true);
+}
+function modeMenu() {
+  const { task } = S.view;
+  const rules = projectAgent(task.project_id).rules ?? S.state?.agent?.rules ?? {};
+  const nodes = [h("div", { class: "g" }, "How the agent works · your rules in Settings still win"),
+    ...["ask", "accept-edits", "plan"].map((m) => {
+      const denied = m === "accept-edits" && rules.edits === "deny";
+      const sub = denied ? "Your rules refuse every change to a file" : m === "ask" && rules.edits === "allow" ? "Your rules let edits go ahead anyway" : MODE_WORDS[m][1];
+      return opt(MODE_ICON[m], MODE_WORDS[m][0], sub, task.mode === m ? h("span", { class: "ck" }, "✓") : null, () => setConfig({ mode: m }, `${MODE_WORDS[m][0]}, from the next turn.`), { disabled: denied, "data-mode": m });
+    })];
+  showMenu("mode", nodes);
+}
+function plusMenu() {
+  const report = reportOf(S.view.task);
+  showMenu("plus", [h("div", { class: "g" }, "Add to the message"),
+    opt("⇪", "Attach files or images", report?.images === false ? "Text files; this agent does not take images" : "Text files and pictures go with this message; nothing is written to the work copy", null, () => { closeMenu(); $("#cm-file").click(); }),
+    opt("@", "Point at a file in the work copy", "The agent is told where it is; nothing is copied", null, () => { closeMenu(); insertAtCaret("@"); onType(); }),
+    h("div", { class: "foot" }, "You can also paste or drop a picture into the box.")]);
+}
+function slashMenu(word) {
+  const report = reportOf(S.view.task);
+  const w = word.toLowerCase();
+  const ours = WORKROOM_COMMANDS.filter(([n, , sel]) => n.startsWith(w) && !$(sel)?.hidden);
+  const theirs = (report?.commands ?? []).filter((c) => c.name.toLowerCase().includes(w)).sort((a, b) => a.name.toLowerCase().startsWith(w) === b.name.toLowerCase().startsWith(w) ? 0 : a.name.toLowerCase().startsWith(w) ? -1 : 1).slice(0, 40);
+  if (!ours.length && !theirs.length) return closeMenu();
+  showMenu("slash", [
+    ...(ours.length ? [h("div", { class: "g" }, "Workroom"), ...ours.map(([n, d]) => opt("/", `/${n}`, d, null, () => pickSlash(n, true), { "data-cmd": n }))] : []),
+    ...(theirs.length ? [ours.length ? h("hr") : null, h("div", { class: "g" }, `${projectAgent(S.view.task.project_id).kind ?? "The agent"} · as it reported them`),
+      ...theirs.map((c) => opt("/", `/${c.name}`, [c.description, c.hint ? `(${c.hint})` : ""].filter(Boolean).join(" "), null, () => pickSlash(c.name, false), { "data-cmd": c.name }))] : [])]);
+}
+function pickSlash(name, ours) {
+  closeMenu();
+  const f = $("#followup");
+  if (ours) { f.value = `/${name}`; sendFollowup(); return; }
+  f.value = `/${name} `; f.focus(); f.setSelectionRange(f.value.length, f.value.length); grow();
+}
+async function atMenu(word) {
+  const asked = ++CM.filesAsked;
+  const r = await api("GET", `/api/tasks/${S.open}/files?q=${encodeURIComponent(word)}`).catch(() => null);
+  if (asked !== CM.filesAsked || !atWord()) return;
+  const files = r?.files ?? [];
+  showMenu("at", [h("div", { class: "g" }, r?.why ? capital(r.why) : `Files in the work copy${word ? ` · “${word}”` : ""}`),
+    ...(files.length ? files.map((f) => opt(f.path.endsWith("/") ? "▤" : (f.path.split(".").pop() ?? "").slice(0, 3), f.path, f.changed ? "changed in this task" : "", null, () => pickFile(f.path), { "data-path": f.path }))
+      : [h("div", { class: "empty" }, "No file matches.")])]);
+}
+function pickFile(path) {
+  const f = $("#followup");
+  const before = f.value.slice(0, f.selectionStart).replace(/@([^\s@]*)$/, `@${path} `);
+  f.value = before + f.value.slice(f.selectionStart);
+  f.focus(); f.setSelectionRange(before.length, before.length);
+  closeMenu(); grow();
+}
+const atWord = () => { const f = $("#followup"); return /(?:^|\s)@([^\s@]*)$/.exec(f.value.slice(0, f.selectionStart))?.[1] ?? null; };
+function insertAtCaret(text) {
+  const f = $("#followup");
+  const at = f.selectionStart ?? f.value.length;
+  const pad = at && !/\s$/.test(f.value.slice(0, at)) ? " " : "";
+  f.value = f.value.slice(0, at) + pad + text + f.value.slice(at);
+  f.focus(); f.setSelectionRange(at + pad.length + text.length, at + pad.length + text.length);
+}
+let typeTimer;
+function onType() {
+  grow();
+  const f = $("#followup");
+  const slash = /^\/(\S*)$/.exec(f.value.slice(0, f.selectionStart));
+  if (slash) return slashMenu(slash[1]);
+  const word = atWord();
+  if (word !== null) { clearTimeout(typeTimer); typeTimer = setTimeout(() => atMenu(word), 120); return; }
+  if (["slash", "at"].includes(CM.menu)) closeMenu();
+}
+
+// ---- attachments
+function renderChips() {
+  $("#cm-chips").hidden = !CM.attach.length;
+  $("#cm-chips").replaceChildren(...CM.attach.map((a, i) => h("span", { class: "cm-chip", title: `${a.name} · ${Math.round(a.size / 1024)} KB` },
+    a.url ? h("img", { src: a.url, alt: "" }) : h("span", { class: "ic" }, (a.name.split(".").pop() ?? "").slice(0, 3)),
+    h("span", { class: "nm" }, a.name),
+    h("button", { type: "button", "aria-label": `Take ${a.name} off the message`, onclick: () => { CM.attach.splice(i, 1); renderChips(); } }, "×"))));
+  renderComposer();
+}
+// A picture is made smaller before it goes: models read nothing past about 1600 pixels, and the request stays small.
+async function shrink(file) {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 1568 / Math.max(bitmap.width, bitmap.height));
+  if (scale === 1 && file.size < 900_000) return new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(file); });
+  const c = document.createElement("canvas");
+  c.width = Math.round(bitmap.width * scale); c.height = Math.round(bitmap.height * scale);
+  c.getContext("2d").drawImage(bitmap, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.85);
+}
+async function addFiles(list) {
+  const report = reportOf(S.view?.task);
+  for (const file of list) {
+    if (CM.attach.length >= MAX_ATTACH) { toast(`A message takes at most ${MAX_ATTACH} files and images.`, true); break; }
+    try {
+      if (/^image\/(png|jpeg|gif|webp)$/.test(file.type)) {
+        if (report?.images === false) { toast("This agent does not take images. Describe it in words, or attach a text file.", true); continue; }
+        const url = await shrink(file);
+        const data = url.split(",")[1] ?? "";
+        if (data.length > 1_400_000) { toast(`${file.name} is too large, even made smaller.`, true); continue; }
+        CM.attach.push({ name: file.name || "pasted-image.png", type: url.slice(5, url.indexOf(";")), data, url, size: data.length * 0.75 });
+      } else {
+        if (file.size > 200 * 1024) { toast(`${file.name} is larger than 200 KB. Point at it with @ if it is in the project.`, true); continue; }
+        const text = await file.text();
+        if (text.includes("\0")) { toast(`${file.name} is not a text file. Only text files and images can be attached.`, true); continue; }
+        CM.attach.push({ name: file.name, text, size: file.size });
+      }
+    } catch (e) { toast(`${file.name} could not be read: ${e.message}`, true); }
+  }
+  renderChips();
+}
+
+// ---- sending
+async function sendFollowup() {
+  const f = $("#followup");
+  const text = f.value;
+  if (!text.trim() && !CM.attach.length) return;
+  const slash = /^\/([\w:.-]+)\s*$/.exec(text.trim());
+  if (slash && SLASH[slash[1]]) {
+    const button = $(SLASH[slash[1]]);
+    if (button.hidden || button.disabled) return toast(`/${slash[1]} cannot be used now.`, true);
+    f.value = ""; grow(); return button.click();
+  }
+  const report = reportOf(S.view?.task);
+  const word = /^\/([\w:.-]+)/.exec(text.trim())?.[1];
+  if (word && report?.commands && !report.commands.some((c) => c.name === word))
+    return toast(`There is no /${word}. Type / to see Workroom's commands and the agent's.`, true);
+  const body = { text, attachments: CM.attach.length ? CM.attach.map((a) => (a.text != null ? { name: a.name, text: a.text } : { name: a.name, type: a.type, data: a.data })) : undefined };
+  closeMenu();
+  const r = await taskAct("prompt", body, null);
+  if (!r) return;
+  f.value = ""; CM.attach = []; renderChips(); grow();
+  if (r.queued_now) toast("Queued: it goes when this turn ends.");
 }
 $("#followup-send").addEventListener("click", sendFollowup);
-$("#followup").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) sendFollowup(); });
+$("#cm-stop").addEventListener("click", () => $("#act-stop").click());
+$("#followup").addEventListener("input", onType);
+$("#followup").addEventListener("click", () => { if (["slash", "at"].includes(CM.menu)) onType(); });
+$("#followup").addEventListener("keydown", (e) => {
+  if (["slash", "at"].includes(CM.menu) && CM.items.length) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); return highlight(CM.hi + (e.key === "ArrowDown" ? 1 : -1)); }
+    if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); return CM.items[CM.hi].click(); }
+  }
+  if (e.key === "Escape") {
+    if (CM.menu) { e.preventDefault(); e.stopPropagation(); return closeMenu(); }
+    if (!$("#cm-stop").hidden || ["working", "reviewing"].includes(S.view?.task.state)) { e.preventDefault(); return $("#act-stop").click(); }
+  }
+  // Enter sends and Shift+Enter starts a new line; on a touch screen Enter is a new line and the button sends.
+  const touch = matchMedia("(pointer: coarse)").matches;
+  if (e.key === "Enter" && !e.isComposing && ((e.ctrlKey || e.metaKey) || (!e.shiftKey && !touch))) { e.preventDefault(); sendFollowup(); }
+});
+$("#followup").addEventListener("paste", (e) => {
+  const files = [...(e.clipboardData?.files ?? [])];
+  if (files.length) { e.preventDefault(); addFiles(files); }
+});
+$("#composer").addEventListener("dragover", (e) => { if (e.dataTransfer?.types?.includes("Files")) { e.preventDefault(); $("#composer").classList.add("drop"); } });
+$("#composer").addEventListener("dragleave", () => $("#composer").classList.remove("drop"));
+$("#composer").addEventListener("drop", (e) => { $("#composer").classList.remove("drop"); if (e.dataTransfer?.files?.length) { e.preventDefault(); addFiles([...e.dataTransfer.files]); } });
+$("#cm-file").addEventListener("change", (e) => { addFiles([...e.target.files]); e.target.value = ""; });
+const toggle = (kind, open) => () => (CM.menu === kind ? closeMenu() : open());
+$("#cm-model").addEventListener("click", toggle("model", modelMenu));
+$("#cm-mode").addEventListener("click", toggle("mode", modeMenu));
+$("#cm-plus").addEventListener("click", toggle("plus", plusMenu));
+// The path of the click as it was when it happened: a button's label is drawn again by its own click.
+document.addEventListener("click", (e) => { if (CM.menu && !e.composedPath().some((n) => n.id === "composer")) closeMenu(); });
 $("#tabs").addEventListener("click", (e) => { const tab = e.target?.dataset?.tab; if (tab) showTab(tab); });
 fillPicker($("#task-model"), MODEL_OPTIONS, "");
 fillPicker($("#su-model"), MODEL_OPTIONS, "");
@@ -2240,7 +2519,7 @@ $("#consent-accept").addEventListener("click", acceptConsent);
 $("#settings-open").addEventListener("click", openSettings);
 $("#settings-close").addEventListener("click", () => ($("#settings").hidden = true));
 $("#ps-close").addEventListener("click", () => ($("#project-settings").hidden = true));
-$("#task-project").addEventListener("change", () => editsChoice(editsRuleOf($("#task-project").value)));
+$("#task-project").addEventListener("change", () => { editsChoice(editsRuleOf($("#task-project").value)); modelChoice($("#task-project").value); });
 $("#consent-later").addEventListener("click", () => ($("#consent").hidden = true));
 $("#consent-open").addEventListener("click", () => loadConsent().then(showConsent).catch((e) => toast(e.message, true)));
 

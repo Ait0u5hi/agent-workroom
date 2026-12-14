@@ -119,15 +119,16 @@ impl Engine {
             return Err(no(400, "a task needs a title and what the agent should do"));
         }
         let model = body["model"].as_str().unwrap_or("").trim().to_string();
-        if !model
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
-        {
-            return Err(no(400, "a model name is letters, digits, dots and dashes"));
+        let effort = body["effort"].as_str().unwrap_or("").trim().to_string();
+        if !composer::valid_choice(&model) || !composer::valid_choice(&effort) {
+            return Err(no(
+                400,
+                "a model or thinking level is a name the agent offers: letters, digits, dots and dashes",
+            ));
         }
         let mode = body["mode"].as_str().unwrap_or("ask").to_string();
-        if !["ask", "accept-edits"].contains(&mode.as_str()) {
-            return Err(no(400, "mode is ask or accept-edits"));
+        if !composer::MODES.contains(&mode.as_str()) {
+            return Err(no(400, "mode is ask, accept-edits or plan"));
         }
         if mode == "accept-edits"
             && self.agent_of_project(project_id)?.rules.edits == agent::rules::Answer::Deny
@@ -140,15 +141,15 @@ impl Engine {
         let id = self.db(|c| {
             db::insert(
                 c,
-                "INSERT INTO tasks (project_id, title, prompt, state, model, mode, created_ts) VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6)",
-                params![project_id, title, prompt, model, mode, now()],
+                "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, created_ts) VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7)",
+                params![project_id, title, prompt, model, effort, mode, now()],
             )
         })?;
         self.rec(
             "person",
             "task.create",
             &subject(id),
-            json!({"project": project_id, "title": title, "prompt": clip(&prompt, 4000), "model": model, "mode": mode}),
+            json!({"project": project_id, "title": title, "prompt": clip(&prompt, 4000), "model": model, "effort": effort, "mode": mode}),
         )
         .map_err(|e| no(500, e))?;
         self.emit(id, 0, "state", json!({"state": "new"}));
@@ -263,24 +264,6 @@ impl Engine {
                 params![task_id],
             )
         })
-    }
-
-    /// A follow-up to the author's session. After a restart of Workroom this is also how a session is resumed.
-    pub fn prompt(self: &Arc<Self>, task_id: i64, text: &str) -> R<Value> {
-        let text = text.trim();
-        if text.is_empty() {
-            return Err(no(400, "a follow-up needs text"));
-        }
-        let task = self.row("tasks", task_id)?;
-        if task["state"] == "merged" {
-            return Err(no(
-                409,
-                "this task is merged; make a new task for more work",
-            ));
-        }
-        let s = self.author_session(task_id)?;
-        self.begin_turn(s["id"].as_i64().unwrap_or(0), text, "person")?;
-        self.task_view(task_id)
     }
 
     pub fn stop(&self, task_id: i64) -> R<Value> {

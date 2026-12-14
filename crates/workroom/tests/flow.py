@@ -544,12 +544,15 @@ def harder(base, others):
         """two requests at once start one turn, not two"""
         t = new("Two at once", "writenow x.txt x\nreviewer: sleep 1\nreviewer: verdict APPROVE")
         h.ok("POST", f"/api/tasks/{t}/start"); h.wait(t, idle)
-        got = []
-        both = [threading.Thread(target=lambda path=path, body=body: got.append(h.call("POST", f"/api/tasks/{t}/{path}", body)[0]))
+        got = {}
+        both = [threading.Thread(target=lambda path=path, body=body: got.__setitem__(path, h.call("POST", f"/api/tasks/{t}/{path}", body)))
                 for path, body in (("prompt", {"text": "sleep 1"}), ("review", {}))]
         [x.start() for x in both]; [x.join() for x in both]
-        v = h.wait(t, idle)
-        check(sorted(got) == [200, 409], "a follow-up and a review sent together start one turn, and the other is refused", str(got))
+        v = h.wait(t, lambda v: idle(v) and not v["queued"])
+        # A follow-up that comes while the review runs waits for it; a review that comes while the follow-up runs is refused.
+        (ps, pb), (rs, _) = got["prompt"], got["review"]
+        check((ps, rs) == (200, 409) or (ps, rs) == (200, 200) and pb.get("queued_now"),
+              "a follow-up and a review sent together start one turn: the review is refused, or the follow-up waits for it", str(got)[:300])
 
 
     def part7():
@@ -1523,7 +1526,57 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         a.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "allow"}); a.wait(t, idle)
         a.kill(signal.SIGTERM)
 
-    for part in (part32, part31, part30, part29, part19, part20, part21, part23, part24, part25, part27, part28, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
+    def part33():
+        """the reply box: what the agent offers is kept, choices reach the next turn, files go with a message, and a
+        message written while a turn runs waits for it"""
+        t = new("Box", "blocks", mode="ask")
+        h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle)
+        report = json.loads(v["task"]["agent_report"])
+        check([m["value"] for m in report["models"]] == ["default", "opus", "sonnet", "haiku"] and "max" in report["models"][1]["efforts"]
+              and [c["name"] for c in report["commands"]] == ["compact", "init", "fix-tests"] and "account" not in json.dumps(report)
+              and "example.invalid" not in v["task"]["agent_report"],
+              "Claude Code's models, effort levels and commands are kept with the task, and its account is not", v["task"]["agent_report"][:300])
+        check(h.ok("GET", "/api/state")["agent_reports"]["claude"]["models"][0]["value"] == "default", "the newest report of each agent is in the state, for a new task")
+        h.ok("POST", f"/api/tasks/{t}/config", {"model": "opus", "effort": "high", "mode": "plan"})
+        check(record_of(h, t, "task.config")[-1]["model"] == {"from": "", "to": "opus"}, "a change of model is written to the record")
+        status, _ = h.call("POST", f"/api/tasks/{t}/config", {"model": "op us; rm"})
+        status2, _ = h.call("POST", f"/api/tasks/{t}/config", {"mode": "never-ask"})
+        check(status == 400 and status2 == 400, "a model or mode that is not a plain name is refused", f"{status} {status2}")
+        png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "blocks\nwritenow planned.txt x\nwrite planned2.txt y\nsleep 2", "attachments": [
+            {"name": "shot.png", "type": "image/png", "data": png}, {"name": "notes.txt", "text": "remember this"}]})
+        q = h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "say second @README.md"})
+        check(q.get("queued_now") and [x["text"] for x in q["queued"]] == ["say second @README.md"], "a message sent while a turn runs waits", str(q.get("queued")))
+        v = h.wait(t, lambda v: idle(v) and not v["queued"] and len([e for e in v["events"] if e["kind"] == "prompt"]) >= 3)
+        said = says(v)
+        line = ([x for x in said if x.startswith("text parts")] or [""])[-1]
+        check("images: image/png" in line and "model opus, effort high, mode plan" in line,
+              "the next turn starts with the chosen model, effort and plan mode, and the image goes with the message", line)
+        wt = pathlib.Path(v["task"]["worktree"])
+        refused = [e["data"] for e in v["events"] if e["kind"] == "answer" and e["data"]["tool"] == "Write"]
+        check(not (wt / "planned2.txt").exists() and refused and "plan mode" in refused[-1]["message"],
+              "in plan mode a request to change a file is refused before any rule or grant", str(refused)[:300])
+        prompts = [e["data"] for e in v["events"] if e["kind"] == "prompt"]
+        check([a["name"] for a in prompts[1]["attachments"]] == ["shot.png", "notes.txt"] and "iVBOR" not in json.dumps(v["events"])
+              and "iVBOR" not in json.dumps(h.ok("GET", f"/api/record?task={t}")),
+              "the conversation and the record name the attachments, and keep no picture", str(prompts[1])[:300])
+        check(prompts[2]["text"] == "say second @README.md" and prompts[2]["mentions"] == ["README.md"] and "second @README.md" in said,
+              "the waiting message went when the turn ended, with the file it points at", str(prompts[2]))
+        found = h.ok("GET", f"/api/tasks/{t}/files?q=readm")["files"]
+        check(found and found[0]["path"] == "README.md", "files of the work copy are found by a part of their name", str(found))
+        # A waiting message can be taken back, or sent now: the turn is stopped and it goes next.
+        h.ok("POST", f"/api/tasks/{t}/config", {"mode": "ask"})
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "sleep 60"})
+        h.wait(t, lambda v: v["task"]["state"] == "working")
+        a = h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "say dropped"})["queued_now"]
+        b = h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "say jumped the queue"})["queued_now"]
+        back = h.ok("POST", f"/api/tasks/{t}/queued/{a}/drop")
+        h.ok("POST", f"/api/tasks/{t}/queued/{b}/now")
+        v = h.wait(t, lambda v: idle(v) and "jumped the queue" in says(v), secs=40)
+        check(back["text"] == "say dropped" and "dropped" not in says(v) and v["turns"][-2]["state"] == "stopped" and not v["queued"],
+              "a waiting message taken back is not sent; one sent now stops the turn and goes next", str([x["state"] for x in v["turns"]]))
+
+    for part in (part33, part32, part31, part30, part29, part19, part20, part21, part23, part24, part25, part27, part28, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
         try:
             part()
         except Exception as e:
@@ -1729,7 +1782,31 @@ def acp_flow(base, others):
         check("runs GitHub Copilot CLI" in text, "\"Before you start\" names the project's agent", text[:600])
         w.kill(signal.SIGTERM)
 
-    for fn in (one, two, quota, script, three):
+    def four():
+        """the reply box with an ACP agent: its config options and commands are kept, the task's choices are set before the
+        prompt, and an image and a file it points at go as parts of the prompt"""
+        t = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Box", "prompt": "blocks"})["id"]
+        h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle)
+        report = json.loads(v["task"]["agent_report"])
+        check([m["value"] for m in report["models"]] == ["fast", "smart"] and [e["value"] for e in report["efforts"]] == ["low", "high"]
+              and [c["name"] for c in report["commands"]] == ["explain", "tidy"] and report["images"] is True,
+              "an ACP agent's models, thinking levels and commands are kept with the task", str(report)[:400])
+        h.ok("POST", f"/api/tasks/{t}/config", {"model": "smart", "effort": "high", "mode": "plan"})
+        png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "blocks @README.md", "attachments": [{"name": "s.png", "type": "image/png", "data": png}]})
+        v = h.wait(t, idle)
+        line = [x for x in "\n".join(says(v)).splitlines() if x.startswith("parts:")][-1]
+        check("image image/png" in line and "resource_link README.md" in line and "model smart, thinking high, mode plan" in line,
+              "the choices are set before the prompt, and the image and the file it points at are parts of it", line)
+        h.ok("POST", f"/api/tasks/{t}/config", {"mode": "accept-edits", "model": "nothing-like-it"})
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "blocks"})
+        v = h.wait(t, idle)
+        line = [x for x in "\n".join(says(v)).splitlines() if x.startswith("parts:")][-1]
+        notes = [e["data"]["text"] for e in v["events"] if e["kind"] == "note"]
+        check("mode default" in line and "never-ask" not in line and any("does not offer" in n for n in notes),
+              "out of plan mode the agent goes back to its default mode, never to one that does not ask, and a model it does not offer is said", line)
+
+    for fn in (one, four, two, quota, script, three):
         part(fn)
     h.kill(signal.SIGTERM)
 

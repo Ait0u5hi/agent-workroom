@@ -61,16 +61,23 @@ Each turn is one run of the program behind the session's fence, as with Claude C
    own tools, inside the sandbox, on the work copy.
 2. `session/load` of the session's conversation, when there is one and the agent can load it, else `session/new` with
    the work copy as its working folder and no MCP servers. What the agent sends again while it loads is not shown again.
-3. One `session/prompt`. The first prompt of a conversation is led by Workroom's note and the project's `CLAUDE.md`,
-   which Claude Code gets as its system prompt.
-4. What the agent sends becomes the same events as a Claude Code turn: its words (`say`), its thinking (`think`), its
+3. The task's choices, each one request, only when the agent offered it and it is not set already: the model and the
+   thinking level (`session/set_config_option` on the option of category `model` or `thought_level`, or the older
+   `session/set_model`), and plan mode (the option of category `mode`, or `session/set_mode`, to `plan` and back to
+   `default`). No other mode of the agent's is ever chosen: one that acts without asking would take Workroom's rules
+   out of the turn. A choice the agent refuses or does not offer is said in the task.
+4. One `session/prompt`. The first prompt of a conversation is led by Workroom's note and the project's `CLAUDE.md`,
+   which Claude Code gets as its system prompt. Files attached as text follow the person's words; images go as image
+   parts when the agent says it takes them (`promptCapabilities.image`), and a file pointed at with `@` as a
+   `resource_link` to its place in the work copy.
+5. What the agent sends becomes the same events as a Claude Code turn: its words (`say`), its thinking (`think`), its
    tool calls and their results, its plan, and the result.
-5. A tool call it asks about (`session/request_permission`) goes to the person's rules by the kind the agent gives it:
+6. A tool call it asks about (`session/request_permission`) goes to the person's rules by the kind the agent gives it:
    `edit`, `delete` and `move` are file changes, `execute` is a command, `read`, `search` and `think` only read, and the
    rest are other tools. The rules answer, or the person does in the page, and Workroom picks the agent's option that
    allows or refuses once. "Always allow" in the page is remembered for that kind of call in the task, or in every
    task of the project; on `execute` it can hold only for commands that start with the same words.
-6. When the prompt ends, Workroom closes the program's input, brings the work back and commits it.
+7. When the prompt ends, Workroom closes the program's input, brings the work back and commits it.
 
 An author is also told, in Workroom's note, to report the decisions it makes on a line of their own:
 `DECISION:` and one JSON object with `area`, `options`, `choice`, `reason` and `reversible`. Workroom reads those lines
@@ -89,6 +96,25 @@ decision), one step less when two or more, and at least a fifth, were reversed. 
 person accepts it, and can be put off for 28 days; each change is in the record.
 
 A reviewer is refused every call that does more than read.
+
+## The reply box's menus
+
+The page's model, thinking and command menus show what the task's agent said it offers, kept with the task
+(`tasks.agent_report`) and, for a task that has not run yet, the newest report of the same agent:
+
+- **Claude Code** answers an `initialize` control request, sent before the prompt and costing no call to the model,
+  with its models (each with its effort levels) and its commands, the project's own included. Its account, which the
+  same answer holds, is not kept. A task's model and effort go on the next start as `--model` and `--effort`, and
+  plan mode as `--permission-mode plan`. Claude Code 2.1.346 was checked with control requests alone: `initialize`
+  listed Default, Opus, Fable, Sonnet and Haiku with effort low to max, and `set_model` switched a running
+  conversation's model; Workroom starts the program once a turn, so a switch takes effect from the next turn. A new
+  model reads the conversation again without the prompt cache, so that turn costs more.
+- **An ACP agent** sends its config options (or its models and modes the older way) with `session/new` and
+  `session/load`, and its commands in `available_commands_update`; changes come as `config_option_update` and
+  `current_mode_update`.
+
+In plan mode Workroom refuses every request to change a file (`Write`, `Edit` and an ACP `edit`, `delete` or `move`)
+before the rules and grants are read, whatever the agent's own mode. Commands follow the rules as in any mode.
 
 ## What is different from Claude Code
 
@@ -111,7 +137,8 @@ A reviewer is refused every call that does more than read.
   program does in the task's next turns.
 - **No question tool, no refusal message.** ACP version 1 has no question for the person, and a refusal carries no
   reason; an agent says what it needs in its reply.
-- **No model choice yet.** A task's model is not passed on: the program uses the model chosen in its own settings.
+- **Model choice only where offered.** A task's model and thinking level reach the program only through the choices
+  the program itself offers over ACP; one that offers none uses the model in its own settings, and the task says so.
 
 ## Terms
 

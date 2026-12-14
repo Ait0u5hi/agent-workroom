@@ -44,6 +44,9 @@ CREATE TABLE IF NOT EXISTS decision_reversals (decision_id INTEGER PRIMARY KEY, 
   entry INTEGER NOT NULL, ts INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS decision_levels (project_id INTEGER NOT NULL, area TEXT NOT NULL, level TEXT NOT NULL DEFAULT 'report',
   quiet_until INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (project_id, area));
+CREATE TABLE IF NOT EXISTS queued (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, text TEXT NOT NULL,
+  extra TEXT NOT NULL DEFAULT '', now INTEGER NOT NULL DEFAULT 0, created_ts INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS queued_task ON queued (task_id, id);
 ";
 
 fn err(e: rusqlite::Error) -> String {
@@ -78,6 +81,10 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("rules", "prefix"),
         // the areas the person sorts this project's decisions by, separated by commas; empty is none
         ("projects", "decision_areas"),
+        // how hard the agent thinks (an effort or thinking level the agent offers); empty leaves it to the agent
+        ("tasks", "effort"),
+        // what the task's agent last said it offers (models, thinking levels, modes, slash commands), as JSON
+        ("tasks", "agent_report"),
     ] {
         let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?
             .iter()

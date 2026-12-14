@@ -295,6 +295,31 @@ pub fn changed(worktree: &Path) -> Result<Vec<String>, String> {
     Ok(files)
 }
 
+/// The files of a work copy a person can point an agent at: those git tracks and new ones it does not ignore, at most
+/// `max` of them, sorted.
+pub fn files(worktree: &Path, max: usize) -> Result<Vec<String>, String> {
+    let (listed, _) = git_capped(
+        worktree,
+        &[
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "-z",
+        ],
+        64 << 20,
+    )?;
+    let mut files: Vec<String> = listed
+        .split('\0')
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    files.sort();
+    files.dedup();
+    files.truncate(max);
+    Ok(files)
+}
+
 /// The text of a plain file at the top of a commit, up to `max` bytes; nothing when it is not there or is a link.
 pub fn file_at(worktree: &Path, commit: &str, name: &str, max: usize) -> Option<String> {
     let listed = git(worktree, &["ls-tree", "-z", commit, name]).ok()?;

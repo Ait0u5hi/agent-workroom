@@ -1,0 +1,826 @@
+//! The reply box: what the agent says it offers (models, thinking levels, modes, slash commands), the choices a person
+//! makes for the next turn, files of the work copy a message points at, files and images attached to a message, and
+//! messages that wait for the running turn.
+//!
+//! The menus are filled from what the agent program reported, not from a list of Workroom's: Claude Code answers its
+//! `initialize` control request with its models and commands, an ACP agent sends its config options, modes and
+//! commands. The last report is kept with the task, so the menus are there between turns.
+
+use super::*;
+
+/// At most this many files and images go with one message.
+pub(super) const MAX_ATTACHMENTS: usize = 6;
+/// An image as the page sends it, base64: the page scales a picture down before it sends it.
+const MAX_IMAGE_B64: usize = 1_400_000;
+/// A text file attached to a message.
+const MAX_TEXT_FILE: usize = 200 * 1024;
+const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+/// How many files of the work copy one search gives, and how many are looked through.
+const FILES_SHOWN: usize = 50;
+const FILES_LOOKED: usize = 200_000;
+/// At most this many messages wait in a task.
+const MAX_QUEUED: usize = 20;
+
+/// The modes a task can be in. Workroom's rules apply in each; plan mode refuses every change to a file.
+pub(super) const MODES: [&str; 3] = ["ask", "accept-edits", "plan"];
+
+/// What goes with a message besides its words.
+#[derive(Clone, Default, Debug)]
+pub(super) struct Extra {
+    /// Images: media type, base64 data and the name it had.
+    pub images: Vec<(String, String, String)>,
+    /// Text files: name and text.
+    pub files: Vec<(String, String)>,
+    /// Paths in the work copy the message points at with `@`.
+    pub mentions: Vec<String>,
+}
+
+impl Extra {
+    /// The attachments as they are kept with a queued message.
+    fn stored(&self) -> Value {
+        json!({
+            "images": self.images.iter().map(|(t, d, n)| json!({"type": t, "data": d, "name": n})).collect::<Vec<_>>(),
+            "files": self.files.iter().map(|(n, t)| json!({"name": n, "text": t})).collect::<Vec<_>>(),
+        })
+    }
+
+    fn from_stored(v: &Value) -> Extra {
+        let s = |x: &Value, k: &str| x[k].as_str().unwrap_or("").to_string();
+        Extra {
+            images: v["images"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|x| (s(x, "type"), s(x, "data"), s(x, "name")))
+                .collect(),
+            files: v["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|x| (s(x, "name"), s(x, "text")))
+                .collect(),
+            mentions: Vec::new(),
+        }
+    }
+
+    /// What the conversation and the record show of it: names and sizes, never the contents.
+    pub fn shown(&self) -> Value {
+        let mut list: Vec<Value> = self
+            .images
+            .iter()
+            .map(|(t, d, n)| json!({"name": n, "type": t, "size": d.len() / 4 * 3}))
+            .collect();
+        list.extend(
+            self.files
+                .iter()
+                .map(|(n, t)| json!({"name": n, "type": "text/plain", "size": t.len()})),
+        );
+        Value::Array(list)
+    }
+
+    /// The text of the attached files, put after the person's words.
+    pub fn text_after(&self, prompt: &str) -> String {
+        let mut text = prompt.to_string();
+        for (name, body) in &self.files {
+            text.push_str(&format!(
+                "\n\n[File attached by the person: {name}]\n{body}\n[End of {name}]"
+            ));
+        }
+        text
+    }
+}
+
+/// A file's name as given, made safe to show and to put in a prompt: one line, no control characters, not too long.
+fn clean_name(name: &str) -> String {
+    let name: String = name
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .to_string();
+    let name = clip(&name, 160);
+    if name.is_empty() {
+        "attachment".into()
+    } else {
+        name
+    }
+}
+
+fn is_base64(s: &str) -> bool {
+    !s.is_empty()
+        && s.len().is_multiple_of(4)
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=')
+}
+
+/// The attachments of a message as the page sent them: `[{name, type, data}]` for an image (base64), `[{name, text}]`
+/// for a text file.
+pub(super) fn attachments_of(body: &Value) -> R<Extra> {
+    let list = match &body["attachments"] {
+        Value::Null => return Ok(Extra::default()),
+        Value::Array(list) => list,
+        _ => return Err(no(400, "attachments is a list")),
+    };
+    if list.len() > MAX_ATTACHMENTS {
+        return Err(no(
+            400,
+            format!("a message takes at most {MAX_ATTACHMENTS} files and images"),
+        ));
+    }
+    let mut extra = Extra::default();
+    for a in list {
+        let name = clean_name(a["name"].as_str().unwrap_or(""));
+        if let Some(text) = a["text"].as_str() {
+            if text.len() > MAX_TEXT_FILE {
+                return Err(no(
+                    400,
+                    format!(
+                        "{name} is larger than {} KB; attach a smaller file or point at it with @",
+                        MAX_TEXT_FILE / 1024
+                    ),
+                ));
+            }
+            if text.contains('\0') {
+                return Err(no(
+                    400,
+                    format!(
+                        "{name} is not a text file; only text files and images can be attached"
+                    ),
+                ));
+            }
+            extra.files.push((name, text.to_string()));
+            continue;
+        }
+        let kind = a["type"].as_str().unwrap_or("");
+        let data = a["data"].as_str().unwrap_or("");
+        if !IMAGE_TYPES.contains(&kind) {
+            return Err(no(
+                400,
+                format!("{name}: an image is PNG, JPEG, GIF or WebP"),
+            ));
+        }
+        if data.len() > MAX_IMAGE_B64 || !is_base64(data) {
+            return Err(no(
+                400,
+                format!("{name}: the image is too large or not readable"),
+            ));
+        }
+        extra
+            .images
+            .push((kind.to_string(), data.to_string(), name));
+    }
+    Ok(extra)
+}
+
+/// The files of the work copy a message points at: words that start with `@` and name a file or folder in it. A word
+/// that names nothing there is left as it is, as words.
+pub(super) fn mentions_in(text: &str, worktree: &Path) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        let Some(path) = word.strip_prefix('@') else {
+            continue;
+        };
+        let path = path.trim_end_matches(['.', ',', ';', ':', ')', '!', '?', '"', '\'']);
+        if path.is_empty()
+            || path.starts_with('/')
+            || path.split('/').any(|p| p == ".." || p == ".git")
+            || !path
+                .chars()
+                .all(|c| c.is_alphanumeric() || "._-/+@~".contains(c))
+        {
+            continue;
+        }
+        let full = worktree.join(path);
+        let inside = std::fs::canonicalize(&full)
+            .ok()
+            .zip(std::fs::canonicalize(worktree).ok())
+            .is_some_and(|(f, w)| f.starts_with(&w));
+        if inside && !found.iter().any(|f| f == path) {
+            found.push(path.to_string());
+        }
+        if found.len() >= 20 {
+            break;
+        }
+    }
+    found
+}
+
+/// A choice of model or thinking level as an agent names it: letters, digits and a few signs.
+pub(super) fn valid_choice(text: &str) -> bool {
+    text.len() <= 120
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-._:/@[]".contains(c))
+}
+
+/// How well a path matches what was typed: a lower number is better, None is no match.
+fn rank(path: &str, typed: &str) -> Option<usize> {
+    if typed.is_empty() {
+        return Some(path.matches('/').count() * 1000 + path.len());
+    }
+    let p = path.to_lowercase();
+    let t = typed.to_lowercase();
+    let name = p.rsplit('/').next().unwrap_or(&p);
+    if name.starts_with(&t) {
+        return Some(p.len());
+    }
+    if let Some(at) = p.find(&t) {
+        return Some(10_000 + at * 10 + p.len());
+    }
+    // The letters in order, with anything between them.
+    let mut letters = t.chars().filter(|c| !c.is_whitespace());
+    let mut want = letters.next();
+    for c in p.chars() {
+        if Some(c) == want {
+            want = letters.next();
+        }
+    }
+    want.is_none().then(|| 100_000 + p.len())
+}
+
+/// The list of choices an ACP config option gives, its groups made flat.
+fn option_values(option: &Value) -> Vec<Value> {
+    let mut out = Vec::new();
+    for o in option["options"].as_array().into_iter().flatten() {
+        if let Some(inner) = o["options"].as_array() {
+            for i in inner {
+                out.push(json!({"value": i["value"], "name": i["name"], "description": i["description"]}));
+            }
+        } else {
+            out.push(
+                json!({"value": o["value"], "name": o["name"], "description": o["description"]}),
+            );
+        }
+    }
+    out
+}
+
+/// What an ACP agent's config options, modes and models say it offers, in the report's words.
+pub(super) fn acp_offer(result: &Value) -> Value {
+    let mut r = json!({});
+    let options = result["configOptions"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let by = |category: &str| {
+        options
+            .iter()
+            .find(|o| o["category"] == category && o["type"] == "select")
+    };
+    if let Some(o) = by("model") {
+        r["models"] = json!(option_values(o));
+        r["model_now"] = o["currentValue"].clone();
+        r["model_option"] = o["id"].clone();
+    } else if let Some(m) = result["models"].as_object() {
+        // The older, unstable way: a list of models and `session/set_model`.
+        r["models"] = json!(m
+            .get("availableModels")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|x| json!({"value": x["modelId"], "name": x["name"], "description": x["description"]}))
+            .collect::<Vec<_>>());
+        r["model_now"] = m.get("currentModelId").cloned().unwrap_or(Value::Null);
+        r["model_option"] = Value::Null;
+    }
+    if let Some(o) = by("thought_level") {
+        r["efforts"] = json!(option_values(o));
+        r["effort_now"] = o["currentValue"].clone();
+        r["effort_option"] = o["id"].clone();
+    }
+    if let Some(o) = by("mode") {
+        r["modes"] = json!(option_values(o));
+        r["mode_now"] = o["currentValue"].clone();
+        r["mode_option"] = o["id"].clone();
+    } else if let Some(m) = result["modes"].as_object() {
+        r["modes"] = json!(m
+            .get("availableModes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|x| json!({"value": x["id"], "name": x["name"], "description": x["description"]}))
+            .collect::<Vec<_>>());
+        r["mode_now"] = m.get("currentModeId").cloned().unwrap_or(Value::Null);
+        r["mode_option"] = Value::Null;
+    }
+    r
+}
+
+/// The commands an agent lists, in the report's words.
+pub(super) fn commands_of(list: &Value, hint: impl Fn(&Value) -> Value) -> Value {
+    json!(list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["name"].as_str().is_some_and(|n| !n.is_empty()))
+        .take(400)
+        .map(
+            |c| json!({"name": clip(c["name"].as_str().unwrap_or(""), 120),
+            "description": clip(c["description"].as_str().unwrap_or(""), 300), "hint": hint(c)})
+        )
+        .collect::<Vec<_>>())
+}
+
+/// The ACP requests that make the agent's conversation use the task's choices, each once, before the prompt. Only a
+/// model or thinking level the agent itself offered is asked for, and of its modes only plan and back: another mode
+/// could let the agent act without asking, which is how Workroom's rules see what it does.
+pub(super) fn acp_choices(
+    offer: &Value,
+    model: &str,
+    effort: &str,
+    mode: &str,
+) -> Vec<(String, Value)> {
+    let mut out = Vec::new();
+    let offers = |list: &str, value: &str| {
+        offer[list]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|x| x["value"] == value)
+    };
+    let config = |id: &Value, value: &str| {
+        (
+            "session/set_config_option".to_string(),
+            json!({"configId": id, "value": value}),
+        )
+    };
+    if !model.is_empty() && offer["model_now"] != model && offers("models", model) {
+        out.push(if offer["model_option"].is_string() {
+            config(&offer["model_option"], model)
+        } else {
+            ("session/set_model".to_string(), json!({"modelId": model}))
+        });
+    }
+    if !effort.is_empty() && offer["effort_now"] != effort && offers("efforts", effort) {
+        out.push(config(&offer["effort_option"], effort));
+    }
+    let want = if mode == "plan" { "plan" } else { "default" };
+    let now_plan = offer["mode_now"] == "plan";
+    if (mode == "plan") != now_plan && offers("modes", want) {
+        out.push(if offer["mode_option"].is_string() {
+            config(&offer["mode_option"], want)
+        } else {
+            ("session/set_mode".to_string(), json!({"modeId": want}))
+        });
+    }
+    out
+}
+
+impl Engine {
+    /// Keep what the task's agent says it offers. The page is told when it changed.
+    pub(super) fn report(&self, task_id: i64, patch: Value) {
+        let Ok(task) = self.row("tasks", task_id) else {
+            return;
+        };
+        let mut report: Value = task["agent_report"]
+            .as_str()
+            .and_then(|s| serde_json::from_str(s).ok())
+            .filter(Value::is_object)
+            .unwrap_or_else(|| json!({}));
+        let before = report.clone();
+        if let (Some(r), Some(p)) = (report.as_object_mut(), patch.as_object()) {
+            for (k, v) in p {
+                r.insert(k.clone(), v.clone());
+            }
+            r.insert("agent".into(), json!(self.agent_id(task_id)));
+        }
+        if report == before {
+            return;
+        }
+        let text = report.to_string();
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE tasks SET agent_report = ?1 WHERE id = ?2",
+                params![text, task_id],
+            )
+        });
+        self.emit(task_id, 0, "agent_report", report);
+    }
+
+    /// The newest report of each agent, for a task that has none yet.
+    pub(super) fn reports_by_agent(&self) -> Value {
+        let rows = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT agent_report FROM tasks WHERE agent_report != '' ORDER BY id DESC LIMIT 200",
+                    [],
+                )
+            })
+            .unwrap_or_default();
+        let mut out = serde_json::Map::new();
+        for r in rows {
+            let Some(v) = r["agent_report"]
+                .as_str()
+                .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            else {
+                continue;
+            };
+            if let Some(agent) = v["agent"].as_str() {
+                out.entry(agent.to_string()).or_insert(v);
+            }
+        }
+        Value::Object(out)
+    }
+
+    /// The model, thinking level or mode of a task, for its next turn. Each change is written to the record and shown
+    /// in the conversation.
+    pub fn set_config(&self, task_id: i64, body: &Value) -> R<Value> {
+        let task = self.row("tasks", task_id)?;
+        if ["merged", "discarded"].contains(&task["state"].as_str().unwrap_or("")) {
+            return Err(no(409, "this task is closed"));
+        }
+        let report: Value = task["agent_report"]
+            .as_str()
+            .and_then(|s| serde_json::from_str(s).ok())
+            .unwrap_or(Value::Null);
+        // A choice is said by the name the agent gave it.
+        let named = |list: &str, value: &str| {
+            report[list]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|m| m["value"] == value)
+                .and_then(|m| m["name"].as_str())
+                .unwrap_or(value)
+                .to_string()
+        };
+        let mut said = Vec::new();
+        let mut changed = serde_json::Map::new();
+        for key in ["model", "effort", "mode"] {
+            let Some(value) = body.get(key).filter(|v| !v.is_null()) else {
+                continue;
+            };
+            let value = value
+                .as_str()
+                .ok_or_else(|| no(400, format!("{key} is text")))?
+                .trim()
+                .to_string();
+            if key == "mode" {
+                if !MODES.contains(&value.as_str()) {
+                    return Err(no(400, "mode is ask, accept-edits or plan"));
+                }
+                let rule = self.agent_of_task(task_id)?.rules.edits;
+                if value == "accept-edits" && rule == agent::rules::Answer::Deny {
+                    return Err(no(
+                        409,
+                        "your rules do not let an agent change files (rules.edits is deny)",
+                    ));
+                }
+            } else if !valid_choice(&value) {
+                return Err(no(400, format!("{key} is a name the agent offered")));
+            }
+            let before = task[key].as_str().unwrap_or("").to_string();
+            if before == value {
+                continue;
+            }
+            changed.insert(key.into(), json!({"from": before, "to": value}));
+            said.push(match key {
+                "model" if value.is_empty() => "the model to the agent's default".to_string(),
+                "model" => format!("the model to {}", named("models", &value)),
+                "effort" if value.is_empty() => "thinking to the agent's default".to_string(),
+                "effort" => format!("thinking to {value}"),
+                _ => format!(
+                    "the mode to {}",
+                    match value.as_str() {
+                        "accept-edits" => "edits go ahead",
+                        "plan" => "plan first",
+                        _ => "asks before edits",
+                    }
+                ),
+            });
+            let sql = format!("UPDATE tasks SET {key} = ?1 WHERE id = ?2");
+            self.db(|c| db::exec(c, &sql, params![value, task_id]))?;
+        }
+        if changed.is_empty() {
+            return self.task_view(task_id);
+        }
+        self.rec(
+            "person",
+            "task.config",
+            &subject(task_id),
+            Value::Object(changed),
+        )
+        .map_err(|e| no(500, e))?;
+        let running = self.running_session(task_id)?.is_some();
+        self.emit(
+            task_id,
+            0,
+            "note",
+            json!({"text": format!("You set {}. {}", said.join(" and "),
+                if running { "It applies from the next turn, after this one." } else { "It applies from the next turn." }),
+                "config": true}),
+        );
+        self.task_view(task_id)
+    }
+
+    /// Files of the task's work copy that match what was typed after `@`.
+    pub fn task_files(&self, task_id: i64, typed: &str) -> R<Value> {
+        let task = self.row("tasks", task_id)?;
+        let wt = PathBuf::from(task["worktree"].as_str().unwrap_or(""));
+        if !wt.is_dir() {
+            return Ok(json!({"files": [], "why": "the task has no work copy yet"}));
+        }
+        let all = worktree::files(&wt, FILES_LOOKED).map_err(|e| no(500, e))?;
+        let typed = clip(typed.trim(), 200);
+        let mut ranked: Vec<(usize, &String)> = all
+            .iter()
+            .filter_map(|p| rank(p, &typed).map(|r| (r, p)))
+            .collect();
+        ranked.sort();
+        let files: Vec<&String> = ranked.iter().take(FILES_SHOWN).map(|(_, p)| *p).collect();
+        let changed = worktree::changed(&wt).unwrap_or_default();
+        Ok(json!({
+            "files": files.iter().map(|p| json!({"path": p, "changed": changed.contains(p)})).collect::<Vec<_>>(),
+            "total": ranked.len(),
+        }))
+    }
+
+    /// A message for the task's author. While a turn runs it waits, and is sent when that turn ends. After a restart of
+    /// Workroom this is also how a session is resumed.
+    pub fn prompt_or_queue(self: &Arc<Self>, task_id: i64, body: &Value) -> R<Value> {
+        let text = body["text"].as_str().unwrap_or("").trim().to_string();
+        let extra = attachments_of(body)?;
+        if text.is_empty() && extra.images.is_empty() && extra.files.is_empty() {
+            return Err(no(400, "a follow-up needs text"));
+        }
+        let text = if text.is_empty() {
+            "Look at what I attached.".to_string()
+        } else {
+            text
+        };
+        let task = self.row("tasks", task_id)?;
+        if ["merged", "discarded"].contains(&task["state"].as_str().unwrap_or("")) {
+            return Err(no(
+                409,
+                "this task is closed; make a new task for more work",
+            ));
+        }
+        // Messages held back after a turn that failed stay held: one written now, with nothing running, goes now.
+        let waiting = self.queued(task_id)?;
+        if self.running_session(task_id)?.is_some() {
+            if waiting.len() >= MAX_QUEUED {
+                return Err(no(
+                    409,
+                    format!("{MAX_QUEUED} messages wait already; send one now or drop some"),
+                ));
+            }
+            let stored = extra.stored().to_string();
+            let id = self.db(|c| {
+                db::insert(
+                    c,
+                    "INSERT INTO queued (task_id, text, extra, created_ts) VALUES (?1, ?2, ?3, ?4)",
+                    params![task_id, text, stored, now()],
+                )
+            })?;
+            self.rec(
+                "person",
+                "prompt.queue",
+                &subject(task_id),
+                json!({"queued": id, "text": clip(&text, 2000), "attachments": extra.shown()}),
+            )
+            .map_err(|e| no(500, e))?;
+            self.emit(
+                task_id,
+                0,
+                "queue",
+                json!({"queued": self.queued(task_id)?}),
+            );
+            // The turn may have ended while this was stored.
+            self.send_queued(task_id);
+            let mut view = self.task_view(task_id)?;
+            view["queued_now"] = json!(id);
+            return Ok(view);
+        }
+        if task["state"] == "new" {
+            return Err(no(409, "start the agent first"));
+        }
+        let s = self.author_session(task_id)?;
+        self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "person", extra)?;
+        self.task_view(task_id)
+    }
+
+    /// The messages that wait in a task, oldest first, without their attachments' contents.
+    pub(super) fn queued(&self, task_id: i64) -> R<Vec<Value>> {
+        let rows = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT id, text, extra, now, created_ts FROM queued WHERE task_id = ?1 ORDER BY id",
+                params![task_id],
+            )
+        })?;
+        Ok(rows
+            .into_iter()
+            .map(|mut r| {
+                let extra = r["extra"]
+                    .as_str()
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                    .map(|v| Extra::from_stored(&v))
+                    .unwrap_or_default();
+                r["attachments"] = extra.shown();
+                if let Some(o) = r.as_object_mut() {
+                    o.remove("extra");
+                }
+                r
+            })
+            .collect())
+    }
+
+    /// Send a waiting message now: the running turn is stopped, and the message goes when it has ended.
+    pub fn queued_now(self: &Arc<Self>, task_id: i64, id: i64) -> R<Value> {
+        let n = self.db(|c| {
+            c.execute(
+                "UPDATE queued SET now = 1 WHERE id = ?1 AND task_id = ?2",
+                params![id, task_id],
+            )
+            .map_err(|e| e.to_string())
+        })?;
+        if n == 0 {
+            return Err(no(404, "that message is not waiting any more"));
+        }
+        if self.running_session(task_id)?.is_some() {
+            self.stop(task_id)?;
+        } else {
+            self.send_queued(task_id);
+        }
+        self.emit(
+            task_id,
+            0,
+            "queue",
+            json!({"queued": self.queued(task_id)?}),
+        );
+        self.task_view(task_id)
+    }
+
+    /// Take a waiting message back: it is not sent. Its words are given back, for the page to put in the box.
+    pub fn queued_drop(&self, task_id: i64, id: i64) -> R<Value> {
+        let row = self.db(|c| {
+            db::one(
+                c,
+                "SELECT text FROM queued WHERE id = ?1 AND task_id = ?2",
+                params![id, task_id],
+            )
+        })?;
+        let Some(row) = row else {
+            return Err(no(404, "that message is not waiting any more"));
+        };
+        self.db(|c| db::exec(c, "DELETE FROM queued WHERE id = ?1", params![id]))?;
+        self.rec(
+            "person",
+            "prompt.unqueue",
+            &subject(task_id),
+            json!({"queued": id}),
+        )
+        .map_err(|e| no(500, e))?;
+        self.emit(
+            task_id,
+            0,
+            "queue",
+            json!({"queued": self.queued(task_id)?}),
+        );
+        Ok(json!({"text": row["text"]}))
+    }
+
+    /// After a turn: the oldest waiting message is sent, when the task is free for it. A turn that failed holds the
+    /// messages back, unless the person asked for one to go now, so that nothing goes on from a state no one has seen.
+    pub(super) fn send_queued(self: &Arc<Self>, task_id: i64) {
+        let Ok(task) = self.row("tasks", task_id) else {
+            return;
+        };
+        if !["idle", "reviewed"].contains(&task["state"].as_str().unwrap_or(""))
+            || !matches!(self.running_session(task_id), Ok(None))
+        {
+            return;
+        }
+        let Ok(Some(next)) = self.db(|c| {
+            db::one(
+                c,
+                "SELECT * FROM queued WHERE task_id = ?1 ORDER BY now DESC, id LIMIT 1",
+                params![task_id],
+            )
+        }) else {
+            return;
+        };
+        let last = self
+            .last_author_turns()
+            .ok()
+            .and_then(|mut m| m.remove(&task_id));
+        let last_state = last
+            .as_ref()
+            .and_then(|t| t["state"].as_str())
+            .unwrap_or("done")
+            .to_string();
+        if next["now"].as_i64() != Some(1) && last_state != "done" {
+            return;
+        }
+        let id = next["id"].as_i64().unwrap_or(0);
+        let _ = self.db(|c| db::exec(c, "DELETE FROM queued WHERE id = ?1", params![id]));
+        let extra = next["extra"]
+            .as_str()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .map(|v| Extra::from_stored(&v))
+            .unwrap_or_default();
+        let text = next["text"].as_str().unwrap_or("").to_string();
+        let started = self.author_session(task_id).and_then(|s| {
+            self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "person", extra)
+        });
+        if let Err(e) = started {
+            self.emit(task_id, 0, "note", json!({"text": format!("A waiting message could not be sent: {}. It is back in the box.", e.text), "error": true, "text_back": text}));
+        }
+        if let Ok(q) = self.queued(task_id) {
+            self.emit(task_id, 0, "queue", json!({"queued": q}));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_is_found_by_its_name_first_then_anywhere_then_by_its_letters() {
+        assert!(
+            rank("src/auth/session.ts", "ses").unwrap()
+                < rank("docs/sessions-old.md", "ion").unwrap()
+        );
+        assert!(rank("src/auth/session.ts", "auth/s").is_some());
+        assert!(rank("src/auth/session.ts", "sats").is_some());
+        assert!(rank("src/auth/session.ts", "zz").is_none());
+        assert!(rank("README.md", "").unwrap() < rank("a/b/c.md", "").unwrap());
+    }
+
+    #[test]
+    fn only_files_inside_the_work_copy_are_mentions() {
+        let dir = std::env::temp_dir().join(format!("wr-mention-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/a.rs"), "x").unwrap();
+        std::fs::write(dir.join("b.md"), "x").unwrap();
+        let found = mentions_in(
+            "look at @src/a.rs, @b.md. and @nothing.txt @../etc/passwd @/etc/passwd @.git/config me@example",
+            &dir,
+        );
+        assert_eq!(found, vec!["src/a.rs".to_string(), "b.md".to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn attachments_are_images_or_text_and_never_too_many() {
+        let png = json!({"attachments": [{"name": "a\nb.png", "type": "image/png", "data": "iVBORw0KGgo="}, {"name": "n.txt", "text": "hi"}]});
+        let e = attachments_of(&png).unwrap();
+        assert_eq!(e.images[0].2, "ab.png");
+        assert_eq!(e.files[0], ("n.txt".to_string(), "hi".to_string()));
+        assert!(e
+            .text_after("do it")
+            .contains("[File attached by the person: n.txt]\nhi"));
+        let shown = e.shown();
+        assert!(
+            !shown.to_string().contains("iVBOR"),
+            "the record gets no contents"
+        );
+        assert!(attachments_of(
+            &json!({"attachments": [{"name": "x.svg", "type": "image/svg+xml", "data": "AAAA"}]})
+        )
+        .is_err());
+        assert!(attachments_of(
+            &json!({"attachments": [{"name": "x.png", "type": "image/png", "data": "not base64!"}]})
+        )
+        .is_err());
+        assert!(
+            attachments_of(&json!({"attachments": [{"name": "x.bin", "text": "a\u{0}b"}]}))
+                .is_err()
+        );
+        let many: Vec<Value> = (0..7).map(|_| json!({"name": "t", "text": "x"})).collect();
+        assert!(attachments_of(&json!({ "attachments": many })).is_err());
+    }
+
+    #[test]
+    fn acp_offers_are_read_from_config_options_or_the_older_lists() {
+        let config = json!({"configOptions": [
+            {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "fast",
+             "options": [{"group": "g", "name": "G", "options": [{"value": "fast", "name": "Fast"}, {"value": "smart", "name": "Smart"}]}]},
+            {"id": "think", "name": "Thinking", "category": "thought_level", "type": "select", "currentValue": "low",
+             "options": [{"value": "low", "name": "Low"}, {"value": "high", "name": "High"}]},
+            {"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "default",
+             "options": [{"value": "default", "name": "Ask"}, {"value": "plan", "name": "Plan"}, {"value": "yolo", "name": "Never ask"}]}]});
+        let o = acp_offer(&config);
+        assert_eq!(o["models"][1]["value"], "smart");
+        assert_eq!(o["effort_now"], "low");
+        let asks = acp_choices(&o, "smart", "high", "plan");
+        assert_eq!(asks.len(), 3);
+        assert_eq!(asks[0].1, json!({"configId": "model", "value": "smart"}));
+        assert_eq!(asks[2].1, json!({"configId": "mode", "value": "plan"}));
+        // What the agent did not offer is not asked for, and no mode but plan and its default is ever chosen.
+        assert!(acp_choices(&o, "other", "", "ask").is_empty());
+        assert!(acp_choices(&o, "", "", "accept-edits").is_empty());
+        let older = json!({"models": {"currentModelId": "a", "availableModels": [{"modelId": "a", "name": "A"}, {"modelId": "b", "name": "B"}]},
+            "modes": {"currentModeId": "default", "availableModes": [{"id": "default", "name": "Default"}, {"id": "plan", "name": "Plan"}]}});
+        let o = acp_offer(&older);
+        let asks = acp_choices(&o, "b", "", "plan");
+        assert_eq!(asks[0].0, "session/set_model");
+        assert_eq!(
+            asks[1],
+            ("session/set_mode".to_string(), json!({"modeId": "plan"}))
+        );
+    }
+}

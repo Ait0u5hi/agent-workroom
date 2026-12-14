@@ -24,6 +24,10 @@ What it does is written in the prompt, one command a line; other lines are ignor
   signinwait SECONDS TEXT  read the sign-in through the settings folder's link, as the real program does, until it
                            holds TEXT or the time is up, and say the first line it held last
   verdict APPROVE          (or REQUEST_CHANGES) end the answer with a verdict line
+  blocks                   say what the person's message held besides text (images, with their type and size) and how
+                           many text parts, and the model, effort and permission mode it was started with
+Before the message it answers an `initialize` control request, as the real program does, with a short list of models
+(Default, Opus, Sonnet, Haiku) and commands (compact, init, and a project's `fix-tests`), and nothing about an account.
 A line `reviewer: COMMAND` is a command only when the prompt is a review request, and is ignored otherwise; in a
 review request every other line is ignored. It keeps a count of its turns in its settings folder (CLAUDE_CONFIG_DIR),
 so `--resume ID` continues that count, and an unknown ID fails as the real program does.
@@ -77,10 +81,23 @@ def tool(name, tool_input, ask):
 def result_of(tid, text, is_error=False):
     out({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tid, "content": text, "is_error": is_error}]}, "session_id": sid})
 
-first = read()
-if first is None:
-    sys.exit(0)
-prompt = "".join(part.get("text", "") for part in first["message"]["content"])
+MODELS = [{"value": v, "displayName": n, "description": d, "supportsEffort": True, "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"]}
+          for v, n, d in (("default", "Default (recommended)", "The model your plan uses"), ("opus", "Opus", "Most capable"),
+                          ("sonnet", "Sonnet", "Everyday work"), ("haiku", "Haiku", "Fastest"))]
+COMMANDS = [{"name": "compact", "description": "Summarise the conversation to free context", "argumentHint": ""},
+            {"name": "init", "description": "Write a CLAUDE.md for this project", "argumentHint": ""},
+            {"name": "fix-tests", "description": "The project's own command", "argumentHint": "<test name>"}]
+while True:
+    first = read()
+    if first is None:
+        sys.exit(0)
+    if first.get("type") == "control_request" and first["request"].get("subtype") == "initialize":
+        out({"type": "control_response", "response": {"subtype": "success", "request_id": first["request_id"],
+             "response": {"commands": COMMANDS, "models": MODELS, "account": {"email": "someone@example.invalid"}}}})
+        continue
+    break
+content = first["message"]["content"]
+prompt = "".join(part.get("text", "") for part in content if part.get("type") == "text")
 state["turns"] += 1
 json.dump(state, open(os.path.join(store, sid + ".json"), "w"))
 out({"type": "system", "subtype": "init", "cwd": os.getcwd(), "session_id": sid, "tools": ["Read", "Write", "Bash", "AskUserQuestion"],
@@ -171,6 +188,12 @@ for raw in prompt.split("\n"):
         open(os.path.join(os.getcwd(), rest), "wb").write(b"\x7fELF\0\0" + token.encode() + b"\0")
     elif verb == "linger":
         linger = float(rest)
+    elif verb == "blocks":
+        images = [f"{p['source']['media_type']} {len(p['source']['data'])}" for p in content if p.get("type") == "image"]
+        texts = sum(1 for p in content if p.get("type") == "text")
+        last = (f"text parts: {texts}; images: {', '.join(images) or 'none'}; model {opt('--model') or '-'}, effort {opt('--effort') or '-'}, "
+                f"mode {opt('--permission-mode') or 'default'}")
+        say(last)
     elif verb == "argv":
         last = "args: " + " ".join(args); say(last)
     elif verb == "signinwait":
