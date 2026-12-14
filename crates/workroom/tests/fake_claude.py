@@ -5,6 +5,7 @@ read off a real run of Claude Code 2.1.337), calls no model and needs no network
 
 What it does is written in the prompt, one command a line; other lines are ignored:
   say TEXT                 an answer in words
+  md TEXT                  an answer in words over several lines: each \\n in TEXT is a line break (a prompt line is one line)
   write PATH TEXT          ask to use Write, and write the file if allowed
   writenow PATH TEXT       write the file without asking (as under "allow file edits")
   bash COMMAND             ask to use Bash, and run it if allowed
@@ -157,6 +158,8 @@ for raw in prompt.split("\n"):
     steps += 1
     if verb == "say":
         last = rest; say(rest)
+    elif verb == "md":
+        last = rest.replace("\\n", "\n"); say(last)
     elif verb in ("write", "writenow"):
         name, _, text = rest.partition(" ")
         tid, ok, got = tool("Write", {"file_path": os.path.join(os.getcwd(), name), "content": text + "\n"}, ask=(verb == "write"))

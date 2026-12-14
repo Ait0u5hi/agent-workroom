@@ -5,6 +5,7 @@ import { act, api } from "../lib/api";
 import { agentName, ago, hm } from "../lib/words";
 import { sumSteps, type Block, type Item, type Step } from "./conversation";
 import { go } from "../lib/route";
+import { Markdown } from "../lib/Markdown";
 
 function StepRow({ s }: { s: Step }) {
   const [open, setOpen] = useState(s.open);
@@ -101,8 +102,11 @@ function ItemView({ item }: { item: Item }) {
         {item.steered ? <div className="dim small steered">Sent while it worked: it went in after a step</div> : null}
       </div>;
     }
-    case "say": return <div className="say" data-kind={item.kind}>{item.text}</div>;
-    case "asked": return <div className="say asked" data-kind="ask"><span className="asked-label">Asks you</span>{item.question}</div>;
+    // The agent's words are Markdown; an answer the person picked stays as they gave it.
+    case "say": return item.kind === "say"
+      ? <div className="say md-say" data-kind={item.kind}><Markdown text={item.text} /></div>
+      : <div className="say" data-kind={item.kind}>{item.text}</div>;
+    case "asked": return <div className="say asked md-say" data-kind="ask"><span className="asked-label">Asks you</span><Markdown text={item.question} /></div>;
     case "event": return <div className="event" data-kind={item.kind}>{item.text}</div>;
     case "decision": return <DecisionRow d={item.d} cls="event decision" />;
     case "reversed": return <div className="event decision" data-kind="decision_reversed"><span className="pill info dec-area">{item.d.area ?? ""}</span>

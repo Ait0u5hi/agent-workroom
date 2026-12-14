@@ -471,9 +471,23 @@ try {
   // a title with an ellipsis) that is itself on the screen. The page itself never scrolls.
   const word = "x".repeat(300), line = Array.from({ length: 40 }, (_, i) => `field_${i}`).join(",");
   const wide = await b.evaluate(`fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: 1,
-    title: "A title much longer than a phone is wide, about the release notes and every one of their sections", prompt: ${JSON.stringify(`writenow wide.csv ${line}\nsay ${word}`)} }) }).then((r) => r.json()).then((t) => t.id)`);
+    title: "A title much longer than a phone is wide, about the release notes and every one of their sections", prompt: ${JSON.stringify(`writenow wide.csv ${line}\nsay ${word}\nmd ## Plan\\n\\nThe **change** is in \`src/a.rs\`:\\n\\n- first\\n  - nested *one*\\n- [a link](https://example.com/x), [a script](javascript:alert(1)), [a file](src/a.rs) and ![a picture](https://example.com/p.png)\\n\\n| field | value |\\n|---|---|\\n| ${line} | two |\\n\\n\`\`\`sh\\necho ${line}\\n\`\`\`\\n\\nline one\\nline two <b>stays text</b>`)} }) }).then((r) => r.json()).then((t) => t.id)`);
   await b.evaluate(`fetch("/api/tasks/${wide}/start", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then((r) => r.status)`);
   await b.until(`fetch("/api/tasks/${wide}").then((r) => r.json()).then((v) => v.turns.length === 1 && v.turns[0].state !== "running")`, "the wide task's turn", 40000);
+  // The agent's words are Markdown, drawn as chat programs draw them: headings, bold, code, nested lists, tables and code
+  // blocks. Only http(s) links are links, and open in a new tab; a picture is not fetched; HTML shows as the text it is.
+  await b.evaluate(`location.hash = 'task-${wide}'`); await b.wait("#stream .md table", 10000);
+  const md = await b.evaluate(`(() => { const m = [...document.querySelectorAll("#stream .md")].find((e) => e.querySelector("table")); const q = (s) => m.querySelector(s);
+    return { h: q("h2")?.textContent, strong: q("p strong")?.textContent, code: q("p code")?.textContent, nested: q("ul > li > ul > li em")?.textContent,
+      links: [...m.querySelectorAll("a")].map((a) => [a.textContent, a.getAttribute("href"), a.target, a.rel]), imgs: m.querySelectorAll("img").length,
+      th: q("thead th")?.textContent, pre: q("pre.md-pre > code")?.textContent.startsWith("echo field_0"), br: !!q("p br"), b: m.querySelectorAll("b").length, text: m.textContent,
+      stars: /\\*\\*|##|\\|---/.test(m.textContent) }; })()`);
+  ok(md.h === "Plan" && md.strong === "change" && md.code === "src/a.rs" && md.nested === "one" && md.th === "field" && md.pre && md.br && !md.stars,
+    "the agent's Markdown shows as formatted text: heading, bold, code, a nested list, a table, a code block and kept line breaks", JSON.stringify(md));
+  ok(JSON.stringify(md.links) === JSON.stringify([["a link", "https://example.com/x", "_blank", "noopener noreferrer nofollow"], ["[a picture]", "https://example.com/p.png", "_blank", "noopener noreferrer nofollow"]])
+    && md.imgs === 0 && md.b === 0 && /a script/.test(md.text) && /a file/.test(md.text) && /<b>stays text<\/b>/.test(md.text),
+    "in the agent's Markdown only http(s) links are links, a picture is a link and not fetched, and HTML shows as text", JSON.stringify(md));
+  await b.evaluate(`[...document.querySelectorAll("#stream .md")].find((e) => e.querySelector("table"))?.scrollIntoView({ block: "center" })`); await sleep(300); await shot("markdown.png");
   const sideways = () => b.evaluate(`(() => {
     const W = document.documentElement.clientWidth, name = (e) => e.id ? "#" + e.id : e.tagName.toLowerCase() + [...e.classList].map((c) => "." + c).join("");
     const shown = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden";
