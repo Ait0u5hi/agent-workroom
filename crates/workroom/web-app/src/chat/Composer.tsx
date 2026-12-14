@@ -379,3 +379,11 @@ function update(el: Element, bridge: Bridge, view: View) {
   } else m.store.set(view);
 }
 export { update };
+
+// The box as a part of a React page: the page hands it the view and the actions, and it keeps the rest. Give it a key
+// of the task's id, so nothing typed for one task goes to another.
+export function ChatBox({ view, bridge }: { view: View; bridge: Bridge }) {
+  const store = useMemo(() => { const s = new Store(); s.view = view; return s; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { store.set(view); }, [view, store]);
+  return <App store={store} bridge={bridge} />;
+}
