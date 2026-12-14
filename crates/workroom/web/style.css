@@ -607,7 +607,9 @@ kbd { font-family:var(--mono); font-size:11px; border:1px solid var(--line2); bo
   #side, .jump-wrap, #agent-line, #record-pill, kbd { display:none !important; }
   #top { padding:8px 12px; } #top .brand { width:auto; }
   #main { padding:14px 12px 80px; }
-  #main.full { padding:0 0 64px; overflow-y:auto; display:block; }
+  /* A task fills the screen above the tab bar: its conversation scrolls on its own, and the reply box is docked under
+     it, so the box never floats over the conversation or leaves a gap above the tab bar. */
+  #main.full { padding:0 0 calc(58px + env(safe-area-inset-bottom)); overflow:hidden; display:flex; flex-direction:column; }
   .task-main { padding:12px; }
   h1 { font-size:20px; } .view-head { margin-bottom:12px; } #cockpit-mode { display:none; }
   .needs-cards, .needs-cards.column { grid-template-columns:minmax(0, 1fr); gap:10px; }
@@ -625,10 +627,7 @@ kbd { font-family:var(--mono); font-size:11px; border:1px solid var(--line2); bo
   /* A task on a phone: its next steps under the title, and the reply box kept in view above the tab bar. */
   #t-actions:not(:empty) { display:flex; gap:8px; overflow-x:auto; margin-top:10px; scrollbar-width:none; }
   #t-actions button { flex:none; padding:8px 12px; }
-  .task-main { overflow:visible; }
-  /* The box stays at the bottom of the screen, above the tab bar; nothing of the conversation shows under it. */
-  #pane-session .composer { position:sticky; bottom:calc(66px + env(safe-area-inset-bottom)); z-index:4; box-shadow:0 -10px 18px var(--bg); }
-  #pane-session .composer::after { content:""; position:absolute; left:-13px; right:-13px; top:calc(100% + 1px); height:calc(80px + env(safe-area-inset-bottom)); background:var(--bg); pointer-events:none; }
+  #pane-session .composer { margin-top:6px; box-shadow:none; }
   .cm-hint { display:none; }
   /* One row: +, mode, ring, model, send. The two menus give way before the row wraps. */
   .cm-bar { flex-wrap:nowrap; gap:2px; }
@@ -643,17 +642,21 @@ kbd { font-family:var(--mono); font-size:11px; border:1px solid var(--line2); bo
   .queue-list { max-height:32vh; overflow-y:auto; }
   .queue-list .qi { flex-wrap:wrap; } .queue-list .qi .t { flex-basis:calc(100% - 30px); }
   /* The task's head: where it is and Info on one line, the title under it, then how it stands. */
-  .task-head { display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:4px 10px; }
+  .task-head { display:grid; grid-template-columns:auto minmax(0, 1fr) auto; gap:4px 8px; }
   .task-head .crumbs { grid-row:1; grid-column:1; }
-  .task-head #t-info { grid-row:1; grid-column:2; margin-left:0; }
-  .task-head h2 { grid-row:2; grid-column:1 / -1; font-size:17px; }
-  .task-head #t-state { grid-row:3; grid-column:1; justify-self:start; }
+  .task-head #t-state { grid-row:1; grid-column:2; justify-self:start; }
+  .task-head #t-info { grid-row:1; grid-column:3; margin-left:0; padding:3px 9px; }
+  .task-head h2 { grid-row:2; grid-column:1 / -1; font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #t-meta { margin-top:2px; }
+  .task-main > .tabs { margin:8px 0 4px; }
+  .task-main > .tabs button { padding-top:6px; padding-bottom:6px; }
   /* The reply box has its own Stop. */
   #t-actions [data-for=act-stop] { display:none; }
   #t-actions:not(:has(> button:not([data-for=act-stop]))) { display:none; }
   .cm-menu, .cm-menu.right { left:0; right:0; width:auto; }
   #tabbar .count { position:absolute; top:2px; left:calc(50% + 6px); font-size:10px; }
-  #task { display:block; }
+  #task { display:flex; flex-direction:column; flex:1; min-height:0; }
+  #task .task-main { flex:1; min-height:0; overflow-y:auto; padding-bottom:8px; }
   .phone-only { display:flex !important; } #t-info.phone-only { display:inline-flex !important; }
   /* A task's details: a sheet behind its Info button, over the conversation. */
   .details { display:none; }
@@ -661,7 +664,7 @@ kbd { font-family:var(--mono); font-size:11px; border:1px solid var(--line2); bo
   #task.info-open::before { content:""; position:fixed; inset:0; background:rgba(0, 0, 0, .5); z-index:8; }
   .details-head { align-items:center; gap:8px; margin-bottom:6px; }
   .cs-door.shut .cs-arrow { background:repeating-linear-gradient(180deg, var(--bad) 0 6px, transparent 6px 10px); }
-  .chat { min-height:50vh; } .msg { grid-template-columns:26px minmax(0, 1fr); gap:8px; } .setup, .event, .turn-end, #asks .ask-card, .working { margin-left:0; }
+  .chat { min-height:100px; } .msg { grid-template-columns:26px minmax(0, 1fr); gap:8px; } .setup, .event, .turn-end, #asks .ask-card, .working { margin-left:0; }
   .overlay { padding:12px 8px; }
   #toast { margin-bottom:calc(58px + env(safe-area-inset-bottom)); }
   /* A dialog or setup covers the tab bar: the toast then sits at the very bottom, and no tab bar shows under it. */

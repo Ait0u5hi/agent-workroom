@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- On a phone a task fills the screen above the tab bar: its conversation scrolls on its own with the reply box docked
+  under it, so the box no longer floats mid-screen or covers the conversation, and a conversation read to its end
+  stays there when the box or the working row grows. The same answer to an agent's request given twice (a double
+  tap) is taken once, quietly, instead of showing "this request is allowed already"; a different answer after it is
+  still refused.
 - A message written while Claude Code works goes into that turn once a tool call ends, as Claude Code does in a
   terminal, instead of waiting for the turn to end; Send now no longer stops the turn. (Other agents still get it
   when the turn ends.) The context ring now shows Claude Code's own count, against the point where it compacts the

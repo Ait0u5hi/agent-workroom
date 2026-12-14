@@ -10,12 +10,14 @@ impl Engine {
         }
         let p = self.row("permissions", perm_id)?;
         if p["state"] != "pending" {
+            // The same answer again (a double tap, or the same card open in two places) is taken once, quietly.
+            let was = p["state"].as_str().unwrap_or("closed");
+            if (was == "allowed" && decision != "deny") || (was == "denied" && decision == "deny") {
+                return Ok(json!({"ok": true, "already": true}));
+            }
             return Err(no(
                 409,
-                format!(
-                    "this request is {} already",
-                    p["state"].as_str().unwrap_or("closed")
-                ),
+                format!("this request was {was} already, before this answer came"),
             ));
         }
         let (sid, task_id) = (
