@@ -54,13 +54,13 @@ export function useNoticeWaiting(st: any, openId: number | null) { // eslint-dis
       for (const w of waiting) {
         if (seen.asks.has(w.permission_id)) continue;
         const what = w.tool === "AskUserQuestion" ? "asks you a question" : `asks to use ${w.tool}`;
-        notify(`T${w.task_id} ${what}`, `${w.title}: ${w.what}`, w.task_id, `ask-${w.permission_id}`, openId);
+        notify(`${w.title} ${what}`, w.what, w.task_id, `ask-${w.permission_id}`, openId);
       }
       for (const [id, state] of states) {
         const was = seen.states.get(id);
         if (was && was !== state && READY_STATES.has(state) && !waiting.some((w) => w.task_id === id)) {
           const t = st.tasks.find((x: any) => x.id === id); // eslint-disable-line @typescript-eslint/no-explicit-any
-          notify(`T${id} is ready for you`, t?.title ?? "", id, `ready-${id}`, openId);
+          notify(`${t?.title ?? "A task"} is ready for you`, "Open it to see what the agent did.", id, `ready-${id}`, openId);
         }
       }
       if (waiting.some((w) => !seen.asks!.has(w.permission_id))) offerNotify();

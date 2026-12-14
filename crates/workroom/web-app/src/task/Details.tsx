@@ -71,7 +71,7 @@ export function Details({ v, st, files, diffPending, fileCount, onClose, childre
       <div id="d-wall" className="wall">
         <div className="cell" title={sees ? local(sees) : ""}><div className="l">Sees</div><div className="v">{sees ? "its work copy, /usr, the loader's cache" : "a copy of the task's files"}</div></div>
         <div className="cell"><div className="l">Network</div><div className="v ">{(a.network ?? []).length ? a.network.map((x: string) => x.replace(/:443$/, "")).join(", ") : "none"}</div></div>
-        <div className="cell"><div className="l">Denied</div><div className={`v ${denied ? "bad" : ""}`}>{`${denied} in T${task.id}`}</div></div>
+        <div className="cell"><div className="l">Denied</div><div className={`v ${denied ? "bad" : ""}`}>{`${denied} in this task`}</div></div>
         <div className="cell"><div className="l">Sandbox</div><div className="v ok">{a.sandbox ?? ""}</div></div>
       </div>
       <div className="grow" />

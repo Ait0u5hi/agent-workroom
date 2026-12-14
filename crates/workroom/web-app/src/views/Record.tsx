@@ -17,8 +17,10 @@ export function VerifyBanner({ ver, id }: { ver: any; id: string }) {
     </div>
   );
 }
-// The record as sentences ("You allowed Bash · T2"); each entry's own words, as written, fold out under it.
+// The record as sentences ("You allowed Bash · Fix the login page"); each entry's own words, as written, fold out under it.
 export function RecordTable({ entries }: { entries: any[] }) {
+  const st = useAppState();
+  const titleOf = (id: string) => st?.tasks?.find((t: any) => String(t.id) === id)?.title ?? "a task no longer listed";
   return (
     <table className="record">
       <thead><tr>{["#", "time", "who", "what"].map((x) => <th key={x}>{x}</th>)}</tr></thead>
@@ -29,7 +31,7 @@ export function RecordTable({ entries }: { entries: any[] }) {
           <tr key={e.seq} data-action={e.action}>
             <td className="r-seq">{e.seq}</td><td className="r-when">{when(e.ts)}</td><td className="r-who">{whoWords(e)}</td>
             <td className="detail r-what"><details>
-              <summary>{words.charAt(0).toUpperCase() + words.slice(1)}{task ? <span className="dim">{` · T${task}`}</span> : null}</summary>
+              <summary>{words.charAt(0).toUpperCase() + words.slice(1)}{task ? <span className="dim">{` · ${titleOf(task)}`}</span> : null}</summary>
               <div className="r-raw"><div><span className="dim">entry </span>{e.action}{e.subject ? <span className="dim">{` · ${e.subject}`}</span> : null}</div>{detailWords(e.detail)}</div>
             </details></td>
           </tr>
