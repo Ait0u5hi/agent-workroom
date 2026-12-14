@@ -1,8 +1,8 @@
 //! A project's check: one command the person sets for a project (its tests, a linter, a spell check, a build:
 //! anything that ends with 0 when the work is fine). Workroom runs it itself after each turn of the author that
-//! committed work, and when the person asks. It runs in a sandbox of its own, on a fresh copy of the task's worktree,
-//! with no network and no sign-in, and with the agent's tool folders, so its result is Workroom's evidence and not the
-//! agent's word. Each result is tied to the commit it ran on; a reviewer is told it.
+//! committed work, and when the person asks. It runs in a sandbox of its own, on the files of the task's commit (not
+//! its worktree: see `check_copy`), with no network and no sign-in, and with the agent's tool folders, so its result is
+//! Workroom's evidence and not the agent's word. Each result is tied to the commit it ran on; a reviewer is told it.
 //!
 //! What this does not promise: that the check means anything. It is the person's command. Its copy has no git
 //! metadata, as the agent's has none, so a command that runs git finds no repository. It may run for
@@ -184,7 +184,7 @@ impl Engine {
         let clock = std::time::Instant::now();
         // The project's own tool folders, when it has them: the check runs what the agent ran with.
         let agent = self.agent_for(project["path"].as_str().unwrap_or(""));
-        let end = self.check_in_sandbox(cid, agent, &worktree, &command);
+        let end = self.check_in_sandbox(cid, task_id, agent, &worktree, &head, &command);
         let ms = clock.elapsed().as_millis() as i64;
         let output = tail(&redact(&end.output), MAX_CHECK_OUTPUT);
         let _ = self.db(|c| {
@@ -214,8 +214,10 @@ impl Engine {
     fn check_in_sandbox(
         &self,
         cid: i64,
+        task_id: i64,
         agent: &AgentEntry,
         worktree: &Path,
+        head: &str,
         command: &str,
     ) -> CheckEnd {
         let failed = |why: String| CheckEnd {
@@ -223,6 +225,15 @@ impl Engine {
             exit_code: None,
             output: String::new(),
             why,
+        };
+        // The check runs on the commit, not on the worktree: see `check_copy`.
+        let copy = match self.check_copy(task_id, worktree, head) {
+            Ok(copy) => copy,
+            Err(e) => {
+                return failed(format!(
+                    "the commit could not be laid out for the check: {e}"
+                ))
+            }
         };
         let dir = self.home.join("checks").join(format!("c{cid}"));
         if let Err(e) = make_private_dir(&dir) {
@@ -255,13 +266,18 @@ impl Engine {
             Ok(f) => f,
             Err(e) => return failed(format!("the sandbox could not be made: {e}")),
         };
-        let end = match fence.hand_in(worktree) {
+        let end = match fence.hand_in(&copy) {
             Err(e) => failed(format!(
-                "the worktree could not be handed to the sandbox: {e}"
+                "the commit could not be handed to the sandbox: {e}"
             )),
             Ok(_) => self.run_fenced(&mut fence, command),
         };
         fence.stop();
+        // What the check built comes back to the task's check copy, for the next check. A copy that did not come
+        // back whole is not used again.
+        if fence.take_back().is_err() {
+            self.drop_check_copy(task_id);
+        }
         let _ = fence.discard();
         let _ = std::fs::remove_dir(&dir);
         end
@@ -417,6 +433,43 @@ impl Engine {
     }
 
     /// The task's latest check, with whether it was on the commit the task is at now. Null when there was none.
+    /// The task's check copy, made to hold exactly `head`'s files and the build output earlier checks of the task
+    /// left (`worktree::check_copy`). So a check's result is about the commit it is recorded with: a file an agent or
+    /// a tool left in the worktree and did not commit (an empty folder that breaks a build, say), or build output
+    /// the agent made, never reaches it. A copy that cannot be brought to the commit is made again from nothing.
+    fn check_copy(&self, task_id: i64, worktree: &Path, head: &str) -> Result<PathBuf, String> {
+        if head.is_empty() {
+            return Err("the worktree has no commit".into());
+        }
+        let (copy, index) = self.check_copy_paths(task_id);
+        make_private_dir(&copy)?;
+        if worktree::check_copy(worktree, head, &copy, &index).is_ok() {
+            return Ok(copy);
+        }
+        self.drop_check_copy(task_id);
+        make_private_dir(&copy)?;
+        worktree::check_copy(worktree, head, &copy, &index)?;
+        Ok(copy)
+    }
+
+    fn check_copy_paths(&self, task_id: i64) -> (PathBuf, PathBuf) {
+        let base = self.home.join("check-copies");
+        (
+            base.join(format!("t{task_id}")),
+            base.join(format!("t{task_id}.index")),
+        )
+    }
+
+    /// Remove a task's check copy and its index: when it is not to be used again, and when the task ends.
+    pub(super) fn drop_check_copy(&self, task_id: i64) {
+        let (copy, index) = self.check_copy_paths(task_id);
+        if let Ok(top) = fence::sys::open_dir_readable(&copy) {
+            let _ = fence::remove::empty_dir(&top);
+        }
+        let _ = std::fs::remove_dir(&copy);
+        let _ = std::fs::remove_file(&index);
+    }
+
     pub(super) fn last_check(&self, task_id: i64) -> Value {
         let row = self
             .db(|c| {
