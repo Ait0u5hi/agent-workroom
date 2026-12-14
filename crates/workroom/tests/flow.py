@@ -195,8 +195,11 @@ def flow(h, home, repo):
     check(work.is_dir() and (work / "README.md").exists() and not (work / "hello.txt").exists() and not (wt / "hello.txt").exists(),
           "nothing is written before the answer")
     h.ok("POST", f"/api/permissions/{p['id']}/answer", {"decision": "allow"})
-    status, _ = h.call("POST", f"/api/permissions/{p['id']}/answer", {"decision": "allow"})
-    check(status == 409, "a request cannot be answered twice")
+    status, again = h.call("POST", f"/api/permissions/{p['id']}/answer", {"decision": "allow"})
+    status2, _ = h.call("POST", f"/api/permissions/{p['id']}/answer", {"decision": "deny"})
+    answers = [e for e in h.ok("GET", f"/api/tasks/{t1}")["events"] if e["kind"] == "answer" and e["data"].get("permission_id") == p["id"]]
+    check(status == 200 and again.get("already") and status2 == 409 and len(answers) == 1,
+          "the same answer given twice (a double tap) is taken once, quietly; another answer after it is refused", f"{status} {again} {status2} {len(answers)}")
     v = h.wait(t1, lambda v: v["permissions"] and v["permissions"][0]["tool"] == "AskUserQuestion")
     q = v["permissions"][0]
     status, _ = h.call("POST", f"/api/permissions/{q['id']}/answer", {"decision": "allow"})

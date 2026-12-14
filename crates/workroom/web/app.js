@@ -1793,6 +1793,15 @@ function appendEvent(e) {
   if (atEnd) box.scrollTop = box.scrollHeight;
 }
 
+// A conversation read to its end stays at its end when its box gets smaller (the working row, waiting messages or a
+// longer reply under it, a phone's keyboard), so the last message is not hidden under them.
+{
+  const box = $("#stream");
+  let atEnd = true;
+  box.addEventListener("scroll", () => { atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80; }, { passive: true });
+  new ResizeObserver(() => { if (atEnd) box.scrollTop = box.scrollHeight; }).observe(box);
+}
+
 // What the agent waits on: a permission to use a tool, or a question for the person.
 // The cards are built again only when the set of open requests changes, so a reason being typed is not lost.
 let asksKey = null;
@@ -1806,7 +1815,15 @@ function renderAsks(perms) {
   if (perms.length && box.scrollHeight <= box.clientHeight + 1) $("#asks").scrollIntoView({ block: "center" });
   else if (perms.length) box.scrollTop = box.scrollHeight;
 }
-async function answer(id, body) { asksKey = null; await act(() => api("POST", `/api/permissions/${id}/answer`, body)); }
+// One answer a request: a second tap while the first is on its way sends nothing.
+const answering = new Set();
+async function answer(id, body) {
+  if (answering.has(id)) return;
+  answering.add(id);
+  for (const b of document.querySelectorAll(`[data-perm="${id}"] button`)) b.disabled = true;
+  asksKey = null;
+  try { await act(() => api("POST", `/api/permissions/${id}/answer`, body)); } finally { setTimeout(() => answering.delete(id), 3000); }
+}
 const COMMAND_TOOLS = ["Bash", "acp:execute"];
 const CHANGE_TOOLS = [...EDIT_TOOLS, "acp:edit", "acp:delete", "acp:move"];
 // What the agent wants, in a few words: the card's title, and what "always allow" lets it do.
