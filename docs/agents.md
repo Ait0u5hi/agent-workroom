@@ -117,11 +117,26 @@ open a conversation, so for them only what `initialize` says is known before the
   `session/load`, and its commands in `available_commands_update`; changes come as `config_option_update` and
   `current_mode_update`.
 
-How full the conversation is shows as a ring with numbers beside the model menu ("131K / 200K"), orange from 60%
-and red from 80%, with the agent's `/compact` in its menu when the agent offers one. Claude Code's number is what its
-last answer read and wrote (`usage` of its last `assistant` message, subagents left out) of the model's window
-(`modelUsage[...].contextWindow` in its `result`); an ACP agent's is its `usage_update` (`used` of `size`). An agent
-that reports neither shows no ring.
+How full the conversation is shows as a ring with numbers beside the model menu ("131K / 400K"), orange from 60%
+and red from 80%, with the agent's `/compact` in its menu when the agent offers one. Claude Code is asked after its
+answer with a `get_context_usage` control request (`detail: "summary"`, which makes no call to the model), and its
+own count is shown: `totalTokens` of `rawMaxTokens`, the window it measures against. That is the point where it
+compacts the conversation by itself, not the model's whole window: on a model with a 1M window it compacts near 400K
+by default. A program that does not answer within 3 seconds shows what its last answer read and wrote (`usage` of its
+last `assistant` message, subagents left out) of the model's window (`modelUsage[...].contextWindow` in its
+`result`). An ACP agent's number is its `usage_update` (`used` of `size`). An agent that reports neither shows no
+ring.
+
+## Messages written while the agent works
+
+They wait above the box, in an order the person can change, and can be changed in place, sent now or taken back.
+Claude Code gets them in the turn it is working on, as it does in a terminal: once a tool call ends, Workroom writes
+each waiting message to the program's input as a `user` message, and the program reads it in before it asks the model
+again. Send now writes it at once; it goes in when the current tool call ends, and the turn is not stopped. A message
+that comes while the last answer is being written is answered after it in the same turn: the `result` then says
+`queued_turn_count` above 0, and Workroom keeps the program's input open until a `result` says 0. Each answer is
+charged once (the difference from the one before). An ACP agent's turn takes no message until it ends, so for it the
+messages go one a turn, and Send now stops the turn first.
 
 In plan mode Workroom refuses every request to change a file (`Write`, `Edit` and an ACP `edit`, `delete` or `move`)
 before the rules and grants are read, whatever the agent's own mode. Commands follow the rules as in any mode.

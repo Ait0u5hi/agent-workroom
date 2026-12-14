@@ -46,7 +46,7 @@ impl Extra {
         })
     }
 
-    fn from_stored(v: &Value) -> Extra {
+    pub(super) fn from_stored(v: &Value) -> Extra {
         let s = |x: &Value, k: &str| x[k].as_str().unwrap_or("").to_string();
         Extra {
             images: v["images"]
@@ -331,6 +331,16 @@ pub(super) fn context_size(model_usage: &Value, model: &str) -> Value {
         .filter_map(|u| u["contextWindow"].as_i64())
         .max();
     own.or(largest).map_or(Value::Null, |n| json!(n))
+}
+
+/// How full Claude Code says the conversation is, from its answer to `get_context_usage`: what it holds of the
+/// window it is measured against, which is the point where the program compacts it when it does so by itself.
+pub(super) fn claude_context(r: &Value) -> Option<Value> {
+    let used = r["totalTokens"].as_i64()?;
+    let size = r["rawMaxTokens"].as_i64().filter(|n| *n > 0)?;
+    let compacts = r["isAutoCompactEnabled"].as_bool().unwrap_or(false);
+    Some(json!({"used": used, "size": size, "compacts": compacts,
+        "compacts_at": if compacts { r["autoCompactThreshold"].clone() } else { Value::Null }}))
 }
 
 /// What Claude Code's answer to the `initialize` control request offers: its models with their effort levels, and
@@ -689,8 +699,14 @@ impl Engine {
         if n == 0 {
             return Err(no(404, "that message is not waiting any more"));
         }
-        if self.running_session(task_id)?.is_some() {
-            self.stop(task_id)?;
+        if let Some(s) = self.running_session(task_id)? {
+            // Claude Code takes it into the running turn without stopping it; any other agent is stopped first.
+            let live = lock(&self.live)
+                .get(&s["id"].as_i64().unwrap_or(0))
+                .cloned();
+            if live.is_none_or(|live| self.steer(&live, Some(id)) == 0) {
+                self.stop(task_id)?;
+            }
         } else {
             self.send_queued(task_id);
         }
@@ -864,6 +880,23 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_codes_own_count_is_against_where_it_compacts() {
+        let r = json!({"totalTokens": 131000, "maxTokens": 400000, "rawMaxTokens": 400000, "percentage": 33,
+            "isAutoCompactEnabled": true, "autoCompactThreshold": 367000});
+        assert_eq!(
+            claude_context(&r),
+            Some(json!({"used": 131000, "size": 400000, "compacts": true, "compacts_at": 367000}))
+        );
+        let off = json!({"totalTokens": 5, "rawMaxTokens": 1000000, "isAutoCompactEnabled": false, "autoCompactThreshold": 9});
+        assert_eq!(claude_context(&off).unwrap()["compacts_at"], Value::Null);
+        assert_eq!(
+            claude_context(&json!({"totalTokens": 5, "rawMaxTokens": 0})),
+            None
+        );
+        assert_eq!(claude_context(&json!({})), None);
+    }
 
     #[test]
     fn the_context_is_all_an_answer_read_and_wrote_of_the_models_window() {

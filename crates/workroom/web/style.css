@@ -467,6 +467,7 @@ table.projects td { vertical-align:middle; }
 .cm-tb.round { width:32px; padding:0; justify-content:center; border-color:var(--line2); font-size:18px; }
 .cm-tb .lbl { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .cm-tb .sub { color:var(--faint); }
+.cm-tb .lbl-s, .cm-tb.ctx .pct { display:none; }
 .cm-tb.plan { color:var(--violet); } .cm-tb.edits { color:var(--warn); }
 .cm-send { width:34px; height:34px; border-radius:50%; border:0; padding:0; background:var(--ink); color:var(--panel); font-size:17px; font-weight:700; display:grid; place-items:center; flex:none; }
 .cm-send:hover { background:var(--ink2); }
@@ -491,8 +492,8 @@ kbd { font-family:var(--mono); font-size:11px; border:1px solid var(--line2); bo
 .cm-menu .lv button.on { border-color:var(--accent); color:var(--ink); background:var(--accent-soft); }
 .cm-menu .foot { font-size:12px; color:var(--faint); padding:6px 10px 4px; }
 .cm-menu .empty { padding:8px 10px; color:var(--dim); }
-.queue-list { display:grid; gap:6px; } .queue-list:not(:empty) { margin:0 0 8px; }
-.queue-list .qi { display:flex; gap:8px; align-items:center; font-size:13px; background:var(--accent-soft); border:1px solid var(--info-line); border-radius:10px; padding:6px 8px 6px 10px; }
+.queue-list { display:grid; grid-template-columns:minmax(0, 1fr); gap:6px; } .queue-list:not(:empty) { margin:0 0 8px; }
+.queue-list .qi { min-width:0; display:flex; gap:8px; align-items:center; font-size:13px; background:var(--accent-soft); border:1px solid var(--info-line); border-radius:10px; padding:6px 8px 6px 10px; }
 .queue-list .qi .t { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--info-ink); }
 .queue-list .qi button { padding:3px 9px; font-size:12.5px; flex:none; }
 .queue-list .qi button.ic { padding:3px 7px; min-width:26px; }
@@ -500,7 +501,7 @@ kbd { font-family:var(--mono); font-size:11px; border:1px solid var(--line2); bo
 .queue-list .qi .t small { color:var(--dim); }
 .queue-list .qi[draggable=true] { cursor:grab; } .queue-list .qi.dragging { opacity:.5; }
 .queue-list .qi.editing { align-items:flex-start; } .queue-list .qi .q-text { flex:1; min-width:0; font:inherit; resize:vertical; }
-.queue-list .q-head { padding:0 2px; }
+.queue-list .q-head { padding:0 2px; min-width:0; }
 .cm-tb.ctx { gap:6px; font-variant-numeric:tabular-nums; }
 .cm-tb.ctx .ring { width:16px; height:16px; transform:rotate(-90deg); flex:none; }
 .ring circle { fill:none; stroke-width:3; } .ring .track { stroke:var(--line2); } .ring .fill { stroke:var(--info); stroke-linecap:round; }
@@ -625,12 +626,31 @@ kbd { font-family:var(--mono); font-size:11px; border:1px solid var(--line2); bo
   #t-actions:not(:empty) { display:flex; gap:8px; overflow-x:auto; margin-top:10px; scrollbar-width:none; }
   #t-actions button { flex:none; padding:8px 12px; }
   .task-main { overflow:visible; }
-  #pane-session .composer { position:sticky; bottom:8px; z-index:4; box-shadow:0 8px 0 var(--bg), 0 -10px 18px var(--bg); }
+  /* The box stays at the bottom of the screen, above the tab bar; nothing of the conversation shows under it. */
+  #pane-session .composer { position:sticky; bottom:calc(66px + env(safe-area-inset-bottom)); z-index:4; box-shadow:0 -10px 18px var(--bg); }
+  #pane-session .composer::after { content:""; position:absolute; left:-13px; right:-13px; top:calc(100% + 1px); height:calc(80px + env(safe-area-inset-bottom)); background:var(--bg); pointer-events:none; }
   .cm-hint { display:none; }
-  .cm-tb { padding:4px 8px; }
+  /* One row: +, mode, ring, model, send. The two menus give way before the row wraps. */
+  .cm-bar { flex-wrap:nowrap; gap:2px; }
+  .cm-tb { padding:4px 7px; min-width:0; flex:0 1 auto; }
+  .cm-tb.round, .cm-tb.ctx { flex:none; }
+  .cm-tb > span[aria-hidden]:first-child:not(:empty) { display:none; }
+  .cm-tb.round > span[aria-hidden]:first-child { display:inline; }
   .cm-tb .sub { display:none; }
   .cm-tb.ctx .lbl { display:none; }
+  .cm-tb.ctx .pct { display:inline; }
+  .cm-tb.has-short .lbl { display:none; } .cm-tb .lbl-s { display:inline; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .queue-list { max-height:32vh; overflow-y:auto; }
   .queue-list .qi { flex-wrap:wrap; } .queue-list .qi .t { flex-basis:calc(100% - 30px); }
+  /* The task's head: where it is and Info on one line, the title under it, then how it stands. */
+  .task-head { display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:4px 10px; }
+  .task-head .crumbs { grid-row:1; grid-column:1; }
+  .task-head #t-info { grid-row:1; grid-column:2; margin-left:0; }
+  .task-head h2 { grid-row:2; grid-column:1 / -1; font-size:17px; }
+  .task-head #t-state { grid-row:3; grid-column:1; justify-self:start; }
+  /* The reply box has its own Stop. */
+  #t-actions [data-for=act-stop] { display:none; }
+  #t-actions:not(:has(> button:not([data-for=act-stop]))) { display:none; }
   .cm-menu, .cm-menu.right { left:0; right:0; width:auto; }
   #tabbar .count { position:absolute; top:2px; left:calc(50% + 6px); font-size:10px; }
   #task { display:block; }

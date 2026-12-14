@@ -431,6 +431,7 @@ impl Engine {
             turn: Mutex::new(None),
             stop_asked: AtomicBool::new(false),
             lingered: AtomicBool::new(false),
+            steerable: Mutex::new(None),
             sign_in,
         });
         lock(&self.live).insert(sid, live.clone());
