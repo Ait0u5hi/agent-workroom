@@ -1093,15 +1093,20 @@ function activityWords(a) {
 }
 
 // What each waiting task asks, loaded once per set of open requests: the Cockpit shows the command or the question
-// itself, so it can be answered without opening the task.
+// itself, so it can be answered without opening the task. The set is known by the requests' ids, not by how many there
+// are: an agent that asks again right after an answer still has one request open, but a new one, and a card that kept
+// the old one would offer an Allow that answers nothing.
 S.asks = {};
 async function loadAsks(tasks) {
+  const ids = {};
+  for (const w of S.state?.waiting ?? []) (ids[w.task_id] ??= []).push(w.permission_id);
+  const key = (t) => (ids[t.id] ?? []).join(",") || `n${t.pending}`;
   const want = tasks.filter((t) => t.pending > 0);
-  const stale = want.filter((t) => S.asks[t.id]?.n !== t.pending);
+  const stale = want.filter((t) => S.asks[t.id]?.key !== key(t));
   if (!stale.length) return false;
   await Promise.all(stale.map(async (t) => {
     const v = await api("GET", `/api/tasks/${t.id}`).catch(() => null);
-    if (v) S.asks[t.id] = { n: t.pending, perms: v.permissions };
+    if (v) S.asks[t.id] = { key: key(t), perms: v.permissions };
   }));
   return true;
 }
@@ -1126,6 +1131,28 @@ async function retryTurn(id) {
   if (!last) return toast("There is no turn to try again. Send a follow-up instead.", true);
   return act(() => api("POST", `/api/tasks/${id}/prompt`, { text: last.prompt }), "The turn is tried again.");
 }
+// A command that writes files (a heredoc script, sed -i, a redirect, tee, a program's write call) asks every time, where an
+// edit with the agent's file tool would show as a diff and follow the person's rule for edits. The files it names, so
+// the card can say what it changes.
+const WRITES = /<<-?\s*['"]?\w+|\bsed\s+(-\w*\s+)*-i|\btee\b|(^|[^<>&\d=-])>>?(?!\s*\/dev\/)\s*[\w./~-]|\.write(_text|_bytes)?\(|\bwriteFile(Sync)?\(/;
+const commandOf = (p) => { const c = p.input?.command; return Array.isArray(c) ? c.join(" ") : String(c ?? ""); };
+const writesFiles = (p) => COMMAND_TOOLS.includes(p.tool) && WRITES.test(commandOf(p));
+function namedFiles(cmd) {
+  const found = cmd.match(/(?:[\w.~-]+\/)*[\w-]+\.(?:rs|js|mjs|cjs|ts|tsx|jsx|py|rb|go|java|kt|swift|c|h|cc|cpp|hpp|cs|php|lua|luau|sh|toml|ya?ml|json|md|txt|html|css|scss|sql|csv|lock|cfg|ini|xml|svg)\b/g) ?? [];
+  return [...new Set(found)].slice(0, 4);
+}
+// The lines a request card adds when the same turn keeps asking: that this is a new request (with its number), what a
+// file-writing command changes, and an answer that tells the agent to edit with its file tool instead.
+function askContext(p, taskId) {
+  const n = Number(p.asked_before ?? 0);
+  const fresh = n > 0 ? h("div", { class: "ask-new" }, `New request, the ${ordinal(n + 1)} in this turn. Your answer to the last one went through.`) : null;
+  if (!writesFiles(p)) return [fresh, null];
+  const files = namedFiles(commandOf(p));
+  const tell = h("button", { class: "link ask-use-edit", type: "button", onclick: () => answer(p.id, { decision: "deny", message: USE_EDIT }) }, "Ask it to use its edit tool");
+  return [fresh, h("div", { class: "ask-writes" }, files.length ? `This command changes ${files.join(", ")}. ` : "This command writes files. ",
+    "A command asks every time; an edit made with the agent's file tool shows as a diff and follows your rule for edits. ", tell)];
+}
+const USE_EDIT = "Not as a shell command: make this change with your file edit tool (Edit or Write), and change files that way from now on. Every shell command waits for the person's answer; file edits follow their rule for edits and show as a diff.";
 // One card for one task that waits on the person, with the buttons that answer it.
 function needCard(t) {
   const stage = stageOf(t);
@@ -1137,7 +1164,8 @@ function needCard(t) {
     const [tag, what] = askWhat(p);
     const more = t.pending > 1 ? h("div", { class: "dim small" }, `and ${t.pending - 1} more`) : null;
     if (p.tool === "AskUserQuestion") return h("div", { class: "need", "data-task": t.id, "data-perm": p.id }, head(tag), h("h3", {}, t.title), what, more, h("div", { class: "row" }, open("Answer")));
-    return h("div", { class: "need", "data-task": t.id, "data-perm": p.id }, head(tag), h("h3", {}, t.title), what, more,
+    const [fresh, writes] = askContext(p, t.id);
+    return h("div", { class: "need", "data-task": t.id, "data-perm": p.id }, head(tag), h("h3", {}, t.title), fresh, what, writes, more,
       h("div", { class: "row" },
         h("button", { class: "primary need-allow", type: "button", onclick: () => answer(p.id, { decision: "allow" }) }, "Allow"),
         COMMAND_TOOLS.includes(p.tool) && !p.prefix ? null
@@ -1922,10 +1950,13 @@ function permissionCard(p) {
   const denyRow = h("div", { class: "row deny-row", hidden: true }, note, h("button", { class: "danger perm-deny-send", type: "button", onclick: () => answer(p.id, { decision: "deny", message: note.value }) }, "Say no"));
   const more = h("button", { class: "perm-more", type: "button", "aria-expanded": "false", onclick: () => { always.hidden = !always.hidden; denyRow.hidden = true; more.setAttribute("aria-expanded", String(!always.hidden)); } }, "Always allow…");
   const explain = h("button", { class: "link perm-deny-note", type: "button", onclick: () => { denyRow.hidden = !denyRow.hidden; always.hidden = true; more.setAttribute("aria-expanded", "false"); if (!denyRow.hidden) note.focus(); } }, "Say no, and why");
+  const [fresh, writes] = askContext(p, S.view?.task.id);
   return h("div", { class: "ask-card perm", "data-perm": p.id },
     h("div", { class: "head" }, h("h4", {}, `${agentName("author")} ${title}`), wait),
+    fresh,
     why ? h("div", { class: "ask-why" }, why) : null,
     h("pre", {}, lines.join("\n")),
+    writes,
     where ? h("div", { class: "note" }, where) : null,
     h("div", { class: "row ask-buttons" },
       h("button", { class: "primary perm-allow", type: "button", onclick: () => answer(p.id, { decision: "allow" }) }, "Allow"),

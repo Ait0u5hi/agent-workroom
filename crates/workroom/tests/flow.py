@@ -216,8 +216,11 @@ def flow(h, home, repo):
     # 3b. a follow-up resumes the same conversation; "always allow" is remembered; a denial reaches the agent
     h.ok("POST", f"/api/tasks/{t1}/prompt", {"text": "write second.txt two\nbash echo ran-in-sandbox"})
     v = h.wait(t1, lambda v: v["permissions"])
+    check(v["permissions"][0]["asked_before"] == 0, "a turn's first request counts no request before it", str(v["permissions"][0].get("asked_before")))
     h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "allow_always"})
     v = h.wait(t1, lambda v: v["permissions"] and v["permissions"][0]["tool"] == "Bash")
+    check(v["permissions"][0]["asked_before"] == 1, "the next request in the same turn counts the one before it, so the page can call it new",
+          str(v["permissions"][0].get("asked_before")))
     h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "deny", "message": "no shell today"})
     v = h.wait(t1, idle)
     check("turn 2 of this conversation (resumed)" in says(v), "the follow-up continued the agent's own conversation")
