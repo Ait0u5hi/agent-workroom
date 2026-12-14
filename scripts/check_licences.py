@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Refuse a dependency whose licence is not on the allowed list (no GPL, AGPL or LGPL; none without a licence).
 
-Reads `cargo metadata`. Exit 0: every dependency is allowed. Exit 1: one is not, or cargo failed."""
+Reads `cargo metadata` for the Rust program and the npm lock file of the reply box (crates/workroom/web-chat), build
+tools included. Exit 0: every dependency is allowed. Exit 1: one is not, or cargo failed."""
 import json
+import pathlib
 import re
 import subprocess
 import sys
+
+NPM_LOCK = pathlib.Path(__file__).resolve().parent.parent / "crates/workroom/web-chat/package-lock.json"
 
 ALLOWED = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unlicense", "Unicode-3.0", "0BSD",
            "CC0-1.0", "BSL-1.0", "MPL-2.0"}
@@ -27,8 +31,27 @@ def main():
     bad = [d for d in deps if not allowed(d.get("license") or "")]
     for d in bad:
         print(f"FAIL {d['name']} {d['version']}: {d.get('license') or 'no licence stated'}")
-    print(f"check_licences: {len(deps)} dependencies, {len(bad)} refused")
-    return 1 if bad else 0
+    print(f"check_licences: {len(deps)} Rust dependencies, {len(bad)} refused")
+    npm = npm_packages()
+    npm_bad = [(n, v, lic) for n, v, lic in npm if not allowed(lic)]
+    for n, v, lic in npm_bad:
+        print(f"FAIL {n} {v} (npm): {lic or 'no licence stated'}")
+    print(f"check_licences: {len(npm)} npm packages, {len(npm_bad)} refused")
+    return 1 if bad or npm_bad else 0
+
+
+def npm_packages():
+    """Every package in the reply box's lock file: name, version, licence."""
+    if not NPM_LOCK.exists():
+        return []
+    lock = json.loads(NPM_LOCK.read_text())
+    out = []
+    for where, p in lock.get("packages", {}).items():
+        if not where:
+            continue
+        lic = p.get("license") or ""
+        out.append((where.rsplit("node_modules/", 1)[-1], p.get("version", "?"), lic if isinstance(lic, str) else lic.get("type", "")))
+    return out
 
 
 if __name__ == "__main__":
