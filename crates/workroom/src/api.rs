@@ -332,6 +332,7 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "projects", "clone"]) => engine.clone_project(&body),
         ("POST", ["api", "projects", "new-folder"]) => engine.new_folder(&body),
         ("POST", ["api", "folders"]) => engine.list_folders(&body),
+        ("POST", ["api", "projects", id, "check-base"]) => engine.run_base_check(id_of(id)?),
         ("POST", ["api", "projects", id, "check-command"]) => {
             engine.set_check_command(id_of(id)?, &body)
         }

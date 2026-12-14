@@ -75,6 +75,10 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("tasks", "head_sha"),
         // the command Workroom runs to check a task's work, set by the person; empty is none
         ("projects", "check_command"),
+        // folders the check carries in from the task's worktree (ignored ones, such as installed packages), by commas
+        ("projects", "check_carry"),
+        // a command the check runs first (an install, a build): when it fails the work was not checked
+        ("projects", "check_prepare"),
         // what the agent's conversation said it had cost so far, at the end of its last turn; empty is unknown
         ("sessions", "agent_cost"),
         // for a command tool: the words a command must start with for an "always allow" to cover it; empty is all
@@ -103,6 +107,8 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("decisions", "tier", "INTEGER NOT NULL DEFAULT 2"),
         // where a waiting message stands among its task's: they go lowest first; 0 for one kept before there was
         ("queued", "pos", "INTEGER NOT NULL DEFAULT 0"),
+        // the project a check ran for; a check of the project's base branch has task 0
+        ("checks", "project_id", "INTEGER NOT NULL DEFAULT 0"),
     ] {
         let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?
             .iter()

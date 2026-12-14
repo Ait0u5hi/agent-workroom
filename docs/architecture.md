@@ -19,7 +19,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    a linter, anything that ends with 0 when the work is fine), the program runs it on that commit, in a sandbox of its
    own with no network and no sign-in, and shows you the result. The check gets the commit's files, not the worktree:
    nothing the agent or a tool left there and did not commit, and none of the agent's build output. Only the build
-   output of the task's earlier checks is kept beside them, so a build need not start from nothing each time.
+   output of the task's earlier checks is kept beside them, so a build need not start from nothing each time. The same
+   check runs on the base branch, so a task whose check fails shows whether it failed where the task started too. A
+   prepare step that fails, or a program that is not there, means the check could not run: that is not a failure.
 7. You read the diff, ask a second agent for a review if you want one, and merge it or send it back.
 
 Each step goes into the record.
@@ -119,7 +121,8 @@ prints, and any file it has touched.
 - **A weak check.** A passed check says that your command ended with 0 on that commit, and no more. The command runs code
   the agent wrote, so it sees what the agent saw, though not the network or the agent's sign-in. That code also runs
   in the task's earlier checks, and can leave files in the build output they keep for later checks of the same task.
-  A project whose check needs files that are ignored and not committed (installed packages, say) has to make them in
-  the check, which has no network.
+  A project whose check needs files that are ignored and not committed (installed packages, say) names their folders
+  beside the check command, and the check carries those in from the task's worktree as the agent left them: the
+  check's result then also rests on them.
 - **Bad code.** The sandbox limits what an agent can do while it works. It says nothing about what it wrote, so read the
   diff before you merge or run it.

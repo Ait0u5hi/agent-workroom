@@ -580,16 +580,44 @@ async function turnNotifyOff() { localStorage.setItem(NOTIFY_KEY, "off"); }
 
 // The command Workroom runs on a task's work after each turn of the agent, set per project. Any command that ends
 // with 0 when the work is fine: tests, a linter, a build. Empty means no check.
+// The check gets the files of the task's commit; folders named in the second box (ignored ones, such as installed
+// packages) are carried in from the task's worktree.
 function checkCommandRow(p) {
   const input = h("input", { type: "text", class: "check-command mono", value: p.check_command ?? "", placeholder: "check command, e.g. make test (none)", autocomplete: "off", spellcheck: "false" });
+  const prepare = h("input", { type: "text", class: "check-prepare mono", value: p.check_prepare ?? "", placeholder: "prepare first, e.g. npm ci (none)", autocomplete: "off", spellcheck: "false",
+    title: "A command run before the check, such as an install or a build. When it fails, the check could not run: the work was not checked, which is not the same as failing." });
+  const carry = h("input", { type: "text", class: "check-carry mono", value: p.check_carry ?? "", placeholder: "folders it needs from the work, e.g. node_modules (none)", autocomplete: "off", spellcheck: "false",
+    title: "The check gets the files of the task's commit only. Name ignored folders it needs from the task's work, such as installed packages, separated by commas." });
   const save = h("button", { class: "check-save", type: "button", disabled: true, onclick: async () => {
-    const r = await act(() => api("POST", `/api/projects/${p.id}/check-command`, { command: input.value }), input.value.trim() ? "Saved: Workroom runs it after each turn of the agent." : "Saved: no check.");
+    const r = await act(() => api("POST", `/api/projects/${p.id}/check-command`, { command: input.value, prepare: prepare.value, carry: carry.value }), input.value.trim() ? "Saved: Workroom runs it after each turn of the agent." : "Saved: no check.");
     if (r) { await loadState(); if (S.open) await refreshTask(); }
   } }, "Save");
-  input.addEventListener("input", () => (save.disabled = input.value.trim() === (p.check_command ?? "")));
-  return h("div", { class: "row check-row", title: "Workroom runs this command itself on a fresh copy of a task's work after each turn of the agent, in a sandbox with no network. A reviewer is told the result." }, input, save);
+  const changed = () => (save.disabled = input.value.trim() === (p.check_command ?? "") && prepare.value.trim() === (p.check_prepare ?? "") && carry.value.trim() === (p.check_carry ?? ""));
+  for (const box of [input, prepare, carry]) box.addEventListener("input", changed);
+  return h("div", { class: "check-box" },
+    h("div", { class: "row check-row", title: "Workroom runs this command itself on the files of a task's commit after each turn of the agent, in a sandbox with no network. A reviewer is told the result." }, input, save),
+    h("div", { class: "row check-row check-more" }, prepare, carry),
+    p.check_command ? baseCheckRow(p) : "");
 }
-const CHECK_WORDS = { running: ["check running", "info"], passed: ["check passed", "ok"], failed: ["check failed", "bad"], error: ["check could not run", "bad"] };
+// The check on the project's base branch: run when a task starts from a commit not checked yet, when the check
+// changes, and by hand. A base that fails already is seen before a task is blamed for it.
+function baseCheckRow(p) {
+  const c = p.base_check;
+  const run = h("button", { class: "check-base small", type: "button", onclick: async () => {
+    if (await act(() => api("POST", `/api/projects/${p.id}/check-base`), `Checking ${p.base_branch} now.`)) await loadState();
+  } }, `Check ${p.base_branch}`);
+  const said = !c ? h("span", { class: "dim small" }, `${p.base_branch} not checked yet`)
+    : h("span", { class: "small base-said", title: c.why || c.command }, Object.assign(checkPill(c), { textContent: `${p.base_branch}: ${(CHECK_WORDS[c.state] ?? [c.state])[0]}` }),
+      h("span", { class: "dim" }, ` at ${short(c.head).slice(0, 7)}${c.current ? "" : " (not its tip now)"}${c.state === "running" ? "" : ` · ${seconds(c.duration_ms)}`}`));
+  return h("div", { class: "row base-row" }, said, c?.state === "running" ? "" : run);
+}
+// What the check on the commit a task started from says about the task's own result, in a few words.
+function baseWords(c, b) {
+  if (!c || c.state === "passed" || c.state === "running" || !b || b.state === "running" || b.command !== c.command) return "";
+  return b.state === "passed" ? `It passed on ${short(b.head).slice(0, 7)}, where the task started.`
+    : `It did not pass on ${short(b.head).slice(0, 7)} either, where the task started: the failure may not be this task's.`;
+}
+const CHECK_WORDS = { running: ["check running", "info"], passed: ["check passed", "ok"], failed: ["check failed", "bad"], error: ["check could not run", "warn"] };
 function checkPill(c) {
   if (!c) return null;
   const [text, cls] = CHECK_WORDS[c.state] ?? [`check: ${c.state}`, ""];
@@ -1167,6 +1195,9 @@ const ACTION_WORDS = {
   "settings.project.set": (d) => `set ${settingNoun(d.key)} to ${settingValue(d.key, d.value)} in ${folderName(d.project)}`,
   "settings.project.unset": (d) => `set ${settingNoun(d.key)} in ${folderName(d.project)} back to every project's`,
   "workroom.restart": () => "restarted Workroom", "project.check_command": (d) => (d.command ? `set the check command to ${d.command}` : "took the check command away"),
+  "project.check_prepare": (d) => (d.prepare ? `set the check's prepare step to ${d.prepare}` : "took the check's prepare step away"),
+  "check.base": (d) => `checked ${d.branch} at ${short(d.head ?? "").slice(0, 7)}: ${(CHECK_WORDS[d.state] ?? [d.state])[0].replace(/^check /, "")}`,
+  "project.check_carry": (d) => (d.carry ? `let the check carry in ${d.carry.split(",").join(", ")}` : "let the check carry nothing in"),
   "project.clone": (d) => `cloned ${d.url ?? "a repository"}`, "project.new_folder": (d) => `made a new folder ${folderName(d.path ?? d.folder)}`, "project.track": () => "started tracking a folder with git",
   "page.password_chosen": () => "chose the page password", "page.sign_in": () => "signed in to the page", "page.sign_out": () => "signed out of the page", "workroom.start": () => "Workroom started", "session.sandbox": () => "sandbox up", "session.stop": () => "stopped", "work.problem": (d) => `problem: ${d.what ?? ""}`,
   "work.takeback": (d) => `brought back ${d.written ?? 0} file${d.written === 1 ? "" : "s"}${d.removed ? `, ${d.removed} removed` : ""}`,
@@ -1321,7 +1352,7 @@ function renderMeta() {
   // The project's check, once it ran: how it went, with the command it ran in the pill's tooltip. Before it runs, the
   // details column says that it has not.
   $("#t-check").replaceChildren(...(!project.check_command || !check ? []
-    : [Object.assign(checkPill(check), { title: `${check.command} on ${short(check.head).slice(0, 7)}` }), check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`, check.why ? `: ${check.why}` : ""]));
+    : [Object.assign(checkPill(check), { title: `${check.command} on ${short(check.head).slice(0, 7)}` }), check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`, check.why ? `: ${check.why}` : "", baseWords(check, S.view.base_check) ? ` ${baseWords(check, S.view.base_check)}` : ""]));
   const running = ["working", "reviewing"].includes(task.state);
   const ready = ["idle", "reviewed"].includes(task.state);
   const review = lastReview();
@@ -1989,6 +2020,7 @@ async function renderReview(id) {
     : !c ? [h("div", { class: "dim" }, "Check "), h("span", { class: "mono" }, project.check_command), h("span", { class: "dim" }, ": not run yet.")]
     : [h("div", {}, checkPill({ ...c, current: c.head === d.head })), h("div", { class: "mono dim" }, `$ ${c.command}`),
       h("div", { class: "dim" }, `${c.head === d.head ? "on the commit you read" : `on ${short(c.head).slice(0, 7)}, not the commit you read`}${c.state === "running" ? "" : ` · ${seconds(c.duration_ms)}`}${c.why ? ` · ${c.why}` : ""}`),
+      baseWords(c, S.view.base_check) ? h("div", { class: "base-words" }, baseWords(c, S.view.base_check)) : "",
       c.output && c.state !== "passed" ? h("pre", { class: "step-out" }, c.output.split("\n").slice(-12).join("\n")) : ""]));
   // The review, beside the change.
   const running = task.state === "reviewing";
