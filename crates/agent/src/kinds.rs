@@ -217,6 +217,62 @@ impl AgentKind {
             AgentKind::Acp => "the account it is signed in to, under its provider's terms",
         }
     }
+
+    /// How a person installs the program, as lines to show: a command or a page. Taken from each maker's own install
+    /// page (read 2026-12-14).
+    pub fn install_steps(self) -> &'static [&'static str] {
+        match self {
+            AgentKind::Claude => &["curl -fsSL https://claude.ai/install.sh | bash"],
+            AgentKind::Antigravity => {
+                &["Install it from https://antigravity.google/docs/cli/install"]
+            }
+            AgentKind::Copilot => &[
+                "npm install -g @github/copilot",
+                "or: curl -fsSL https://gh.io/copilot-install | bash",
+            ],
+            AgentKind::Acp => {
+                &["Install the program, then set agent.program and agent.args in Settings."]
+            }
+        }
+    }
+
+    /// The program's own command that signs a person in, run by the person in a terminal on this machine. Each one
+    /// keeps the sign-in where the program keeps it; Workroom never sees it.
+    pub fn sign_in_command(self) -> Option<&'static str> {
+        match self {
+            AgentKind::Claude => Some("claude auth login"),
+            // Over SSH, or with no browser on this machine, it prints a link and asks for the code the browser shows.
+            AgentKind::Antigravity => Some("agy login --no-browser"),
+            // On a machine with no display it uses GitHub's device code: a link and a code to type there.
+            AgentKind::Copilot => Some("copilot login"),
+            AgentKind::Acp => None,
+        }
+    }
+
+    /// The program's own question "am I signed in?", when it has one: the words after the program. Its answer is
+    /// read from its exit status (and, for Claude Code, from the JSON it prints). Workroom asks the program; it does
+    /// not open the sign-in itself. Copilot CLI 1.0.126 has no such command.
+    pub fn sign_in_status_args(self) -> Option<&'static [&'static str]> {
+        match self {
+            // Prints JSON with `loggedIn`, and ends with 1 when not signed in (2.1.347).
+            AgentKind::Claude => Some(&["auth", "status"]),
+            // "exits 0 if you're signed in, 1 otherwise" (the maker's install page).
+            AgentKind::Antigravity => Some(&["login", "--status"]),
+            AgentKind::Copilot | AgentKind::Acp => None,
+        }
+    }
+
+    /// The maker's page about the program, for a person who wants more.
+    pub fn docs_url(self) -> Option<&'static str> {
+        match self {
+            AgentKind::Claude => Some("https://code.claude.com/docs/en/authentication"),
+            AgentKind::Antigravity => Some("https://antigravity.google/docs/cli/install"),
+            AgentKind::Copilot => Some(
+                "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
+            ),
+            AgentKind::Acp => Some("https://agentclientprotocol.com"),
+        }
+    }
 }
 
 #[cfg(test)]

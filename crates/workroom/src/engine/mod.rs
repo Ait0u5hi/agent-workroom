@@ -37,6 +37,7 @@ use agent::wall;
 
 mod acp;
 mod adding;
+mod agents_page;
 mod check;
 mod composer;
 mod decisions;

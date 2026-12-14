@@ -938,6 +938,58 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         r = subprocess.run([WORKROOM, "record", "verify", "--home", str(home0)], capture_output=True, text=True)
         check(r.returncode == 0, "the record checks out after all of it", r.stdout[-300:])
 
+    def part35():
+        """the Agents page: named agents as files, and each agent program's version and sign-in, asked of the program"""
+        cfg = base / "settings35" / "config.toml"
+        cfg.parent.mkdir()
+        tools = base / "bin35"; tools.mkdir()
+        # A stand-in Antigravity CLI that says it is signed in, and one of Copilot CLI, which has no way to say.
+        for name, body in (("agy", 'case "$1" in --version) echo "agy 9.9"; exit 0;; login) [ "$2" = --status ] && exit 0;; esac; exit 3'),
+                           ("copilot", 'echo "GitHub Copilot CLI 9.9"')):
+            (tools / name).write_text(f"#!/bin/sh\n{body}\n"); (tools / name).chmod(0o755)
+        (base / "home35" / ".copilot").mkdir(parents=True)
+        (base / "home35" / ".copilot" / "config.json").write_text("not read by Workroom")
+        w = Workroom(base / "h35", {"WORKROOM_CONFIG": str(cfg), "HOME": str(base / "home35")})
+        w.env["PATH"] = f"{tools}:{w.env['PATH']}"
+        w.start(); others.append(w)
+        progs = {p["kind"]: p for p in w.ok("GET", "/api/agent-programs")["agents"]}
+        check(set(progs) >= {"claude", "antigravity", "copilot"} and progs["claude"]["default"] is True, "every agent program Workroom knows is listed, with the default marked", str(list(progs)))
+        a = progs["antigravity"]
+        check(a["found"] and a["version"] == "agy 9.9" and a["sign_in"] == {"known": True, "signed_in": True} and a["sign_in_command"] == "agy login --no-browser",
+              "a program with its own sign-in question is asked, and its version and the command to sign in are shown", json.dumps(a)[:400])
+        c = progs["copilot"]
+        check(c["found"] and c["sign_in"]["known"] is False and c["sign_in_file_there"] is True and c["sign_in_file"] == "~/.copilot/config.json",
+              "a program that cannot say is described by whether its sign-in file is there, written from the home folder", json.dumps(c)[:400])
+        folder = cfg.parent / "agents"
+        check(w.ok("GET", "/api/agents") == {"folder": str(folder), "agents": [], "kinds": w.ok("GET", "/api/agents")["kinds"], "modes": ["ask", "accept-edits", "plan"]},
+              "with no folder there are no named agents")
+        status, d = w.call("POST", "/api/agents", {"name": "Odd", "kind": "gemini"})
+        check(status == 400 and "agent.kind is one of" in d.get("error", "") and not folder.exists(), "a named agent of a program Workroom does not know is refused", str(d))
+        status, d = w.call("POST", "/api/agents", {"name": "Odd", "kind": "claude", "mode": "yolo"})
+        check(status == 400 and "mode is one of" in d.get("error", ""), "and one with a mode that is not one of Workroom's", str(d))
+        got = w.ok("POST", "/api/agents", {"name": "Careful reviewer", "kind": "claude", "model": "opus", "instructions": "Look for what breaks.\r\n"})
+        f = folder / "careful-reviewer.md"
+        check(got["agent"]["id"] == "careful-reviewer" and f.read_text() == "---\nname: Careful reviewer\nkind: claude\nmodel: opus\n---\n\nLook for what breaks.\n",
+              "a named agent is a file named after it, its choices in a header and its instructions after", f.read_text() if f.exists() else "no file")
+        again = w.ok("POST", "/api/agents", {"name": "Careful reviewer", "kind": "copilot"})
+        check(again["agent"]["id"] == "careful-reviewer-2", "a second with the same name gets a file of its own", str(again))
+        w.ok("POST", "/api/agents/careful-reviewer", {"name": "Careful reviewer", "kind": "claude", "model": "fable", "effort": "high", "instructions": "Look for what breaks."})
+        check("model: fable" in f.read_text() and "effort: high" in f.read_text(), "a change writes the file again", f.read_text())
+        (folder / "by-hand.md").write_text("---\nname: By hand\nkind: copilot\ntools: all\n---\n")
+        listed = {x["id"]: x for x in w.ok("GET", "/api/agents")["agents"]}
+        check(listed["by-hand"]["ok"] is False and "tools" in listed["by-hand"]["problem"] and listed["careful-reviewer"]["model"] == "fable",
+              "a file written by hand is read as it is; one with a key Workroom does not know is shown with what is wrong, not quietly used", str(listed.get("by-hand")))
+        w.ok("POST", "/api/agents/careful-reviewer-2/remove")
+        check(not (folder / "careful-reviewer-2.md").exists(), "a named agent can be removed")
+        check(w.call("POST", "/api/agents/..%2Fconfig/remove")[0] == 404 and w.call("POST", "/api/agents/nobody", {"name": "x", "kind": "claude"})[0] == 404 and cfg.parent.exists(),
+              "a name that is not a file of the folder is not found")
+        acts = [(e["action"], e["detail"].get("id")) for e in w.ok("GET", "/api/record?limit=1000")["entries"] if e["action"].startswith("named_agent.")]
+        check(acts == [("named_agent.add", "careful-reviewer"), ("named_agent.add", "careful-reviewer-2"), ("named_agent.change", "careful-reviewer"), ("named_agent.remove", "careful-reviewer-2")],
+              "each change made from the page is in the record", str(acts))
+        removed = [e for e in w.ok("GET", "/api/record?limit=1000")["entries"] if e["action"] == "named_agent.remove"][0]
+        check("kind: copilot" in removed["detail"].get("text", ""), "and a removed one's file is kept there in full", str(removed["detail"]))
+        w.kill(signal.SIGTERM)
+
     def part20():
         """the checks and the settings file"""
         env = Workroom(base / "h20").env
@@ -1733,7 +1785,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(ctx == {"used": 50000, "size": 1000000} and v["turns"][-1]["state"] == "done",
               "a program that does not say how full it is: its last answer's tokens of the model's window, and the turn ends", str(ctx))
 
-    for part in (part34, part33, part32, part31, part30, part29, part19, part20, part21, part23, part24, part25, part27, part28, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
+    for part in (part35, part34, part33, part32, part31, part30, part29, part19, part20, part21, part23, part24, part25, part27, part28, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
         try:
             part()
         except Exception as e:
