@@ -4,7 +4,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := ci
 PYTHON ?= python3
 
-.PHONY: setup ci hooks public test-checks test-chat chat rust test-fence test-flow test-page licences pr run dist
+.PHONY: setup ci hooks public test-checks test-web web rust test-phone test-fence test-flow test-page licences pr run dist
 
 # Turn the git hooks on for this clone. A contributor needs nothing else. A maintainer passes the list of private
 # names and the leak gate:  make setup PRIVATE_NAMES_FILE=/path/to/list LEAK_GATE=/path/to/gate
@@ -26,7 +26,7 @@ setup:
 	@if [ -n "$(LEAK_GATE)" ]; then git config leakgate.path "$(LEAK_GATE)"; fi
 	@echo "setup: hooks are on for this clone"
 
-ci: hooks public test-checks test-chat rust test-fence test-flow test-page licences
+ci: hooks public test-checks test-web rust test-fence test-flow test-page test-phone licences
 	@echo "ci: every check passed"
 
 # A clone without the hooks would push unchecked, so the local check refuses to pass there. CI has no hooks to run.
@@ -43,18 +43,25 @@ public:
 test-checks:
 	$(PYTHON) -m unittest discover -s tests/checks -p 'test_*.py'
 
-# The task's reply box is a React program in crates/workroom/web-chat, built into web/chat.js and committed, so building
-# Workroom needs no Node. After a change there, `make chat` builds it again; commit chat.js and chat-licences.txt with it.
-CHAT = crates/workroom/web-chat
-chat:
-	cd $(CHAT) && npm ci --no-audit --no-fund && npx tsc -p . && npm run build
+# The page's React program is in crates/workroom/web-app, built into web/ui.js and web/ui.css and committed, so building
+# Workroom needs no Node. After a change there, `make web` builds it again; commit ui.js, ui.css and ui-licences.txt.
+WEB = crates/workroom/web-app
+WEB_OUT = crates/workroom/web/ui.js crates/workroom/web/ui.css crates/workroom/web/ui-licences.txt
+# The most the page's program may weigh, gzipped as the server sends it. A phone fetches it on a first visit.
+WEB_BUDGET_KB = 450
+web:
+	cd $(WEB) && npm ci --no-audit --no-fund && npx tsc -p . && npm run build
 
-# The committed chat.js is what its source builds. Needs Node.js 22 and npm; without npm it says so and passes, but not in CI.
-test-chat:
-	@if ! command -v npm >/dev/null; then echo "test-chat: NOT RUN, there is no npm on this machine"; [ -z "$${CI:-}" ]; exit 0; fi
-	$(MAKE) chat
-	@git diff --exit-code --stat -- crates/workroom/web/chat.js crates/workroom/web/chat-licences.txt \
-	  || { echo "test-chat: chat.js is not what $(CHAT) builds: run make chat and commit what it wrote" >&2; exit 1; }
+# The committed files are what the source builds, and within the budget. Needs Node.js 22 and npm; without npm it says
+# so and passes, but not in CI.
+test-web:
+	@if ! command -v npm >/dev/null; then echo "test-web: NOT RUN, there is no npm on this machine"; [ -z "$${CI:-}" ]; exit 0; fi
+	$(MAKE) web
+	@git diff --exit-code --stat -- $(WEB_OUT) \
+	  || { echo "test-web: the page's program is not what $(WEB) builds: run make web and commit what it wrote" >&2; exit 1; }
+	@kb=$$(( $$(cat crates/workroom/web/ui.js crates/workroom/web/ui.css | gzip -9 | wc -c) / 1024 )); \
+	  echo "test-web: ui.js and ui.css weigh $$kb KB gzipped (budget $(WEB_BUDGET_KB) KB)"; \
+	  [ $$kb -le $(WEB_BUDGET_KB) ] || { echo "test-web: over the budget" >&2; exit 1; }
 
 rust:
 	cargo fmt --all --check
@@ -77,6 +84,13 @@ test-flow:
 test-page:
 	cargo build --locked --workspace
 	node crates/workroom/tests/page.mjs target/debug/workroom
+
+# Every tab, button and menu of the page tapped as a finger taps it, on phone sizes, in Chromium and, where it is
+# installed, WebKit (Safari's engine). CI installs WebKit; elsewhere a missing WebKit is said and skipped.
+test-phone:
+	cargo build --locked --workspace
+	@if [ ! -d $(WEB)/node_modules ]; then cd $(WEB) && npm ci --no-audit --no-fund; fi
+	node crates/workroom/tests/phone.mjs target/debug/workroom
 
 # Build the program and serve the page on this machine.
 run:

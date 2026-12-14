@@ -1,11 +1,13 @@
-// Builds the task's reply box into ../web/chat.js, one file the Rust program embeds, so building Workroom needs no
-// Node. `make chat` runs this; CI builds it again and fails when the committed file differs from what this source makes.
+// Builds the page's React program into ../web/ui.js and ../web/ui.css, fixed names the Rust program embeds, so building
+// Workroom needs no Node. `make web` runs this; CI builds it again and fails when the committed files differ from what
+// this source makes.
 import fs from "node:fs";
 import path from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 
-// The licence of every package whose code is in chat.js, written beside it as chat-licences.txt and served with it.
+// The licence of every package whose code is in ui.js or ui.css, written beside them as ui-licences.txt and served too.
 function licences(): Plugin {
   return {
     name: "workroom-licences",
@@ -27,14 +29,14 @@ function licences(): Plugin {
         const text = file ? fs.readFileSync(path.join(dir, file), "utf8").trim() : `${pkg.license} (the package carries no licence file)`;
         return `${pkg.name} ${pkg.version} (${pkg.license})\n\n${text}\n`;
       });
-      this.emitFile({ type: "asset", fileName: "chat-licences.txt",
-        source: `chat.js holds code from these packages, each under the licence that follows its name.\n\n${parts.join("\n" + "-".repeat(72) + "\n\n")}` });
+      this.emitFile({ type: "asset", fileName: "ui-licences.txt",
+        source: `ui.js and ui.css hold code from these packages, each under the licence that follows its name.\n\n${parts.join("\n" + "-".repeat(72) + "\n\n")}` });
     },
   };
 }
 
 export default defineConfig({
-  plugins: [react(), licences()],
-  build: { outDir: "../web", emptyOutDir: false, chunkSizeWarningLimit: 1200, sourcemap: false, modulePreload: false,
-    rolldownOptions: { input: "src/main.tsx", output: { format: "es", entryFileNames: "chat.js", codeSplitting: false } } },
+  plugins: [react(), tailwindcss(), licences()],
+  build: { outDir: "../web", emptyOutDir: false, cssCodeSplit: false, chunkSizeWarningLimit: 1200, sourcemap: false, modulePreload: false,
+    rolldownOptions: { input: "src/main.tsx", output: { format: "es", entryFileNames: "ui.js", assetFileNames: (a) => (a.names?.[0]?.endsWith(".css") ? "ui.css" : "[name][extname]"), codeSplitting: false } } },
 });

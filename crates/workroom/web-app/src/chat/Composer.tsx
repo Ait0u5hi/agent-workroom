@@ -378,5 +378,4 @@ function update(el: Element, bridge: Bridge, view: View) {
     m = { root, store, task: view.taskId }; mounts.set(el, m);
   } else m.store.set(view);
 }
-declare global { interface Window { WorkroomChat?: { update: typeof update } } }
-window.WorkroomChat = { update };
+export { update };

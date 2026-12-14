@@ -39,6 +39,12 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q bubblewrap socat
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Install WebKit, Safari's engine, for the phone checks
+        # Playwright's WebKit and the libraries it needs; the phone checks fail in CI when it cannot start.
+        run: |
+          cd crates/workroom/web-app
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps webkit
       - name: make ci
         env:
           PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}

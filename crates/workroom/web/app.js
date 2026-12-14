@@ -2139,12 +2139,16 @@ function onEvent(e) {
 // The count in the top bar follows the record, at most one check every few seconds.
 let recordTimer = null;
 function recordSoon() { if (recordTimer) return; recordTimer = setTimeout(() => { recordTimer = null; checkRecord(); }, 3000); }
+// The live connection belongs to the page's React program (ui.js), which every part of the page listens to. When it
+// drops, the page asks for the state again before it reconnects from the last event it has.
 function connect() {
-  const es = new EventSource(`/api/events?after=${S.lastEvent}`);
   const live = $("#live");
-  es.onopen = () => { live.textContent = "live"; live.className = "chip on"; };
-  es.onmessage = (m) => { try { onEvent(JSON.parse(m.data)); } catch { /* not ours */ } };
-  es.onerror = () => { live.textContent = "offline"; live.className = "chip off"; es.close(); setTimeout(() => { loadState().then(() => { refreshSoon(); connect(); }).catch(() => connect()); }, 1500); };
+  window.Workroom.live.listen({
+    event: onEvent,
+    status: (s) => { if (s === "connecting") return; live.textContent = s; live.className = `chip ${s === "live" ? "on" : "off"}`; },
+    gap: () => loadState().then(() => refreshSoon()),
+  });
+  window.Workroom.live.start(S.lastEvent);
 }
 // The server answers again from its last check while the record has not changed; `fresh` checks the whole record
 // anyway (the record button). A page that nobody can see does not ask.
@@ -2325,7 +2329,7 @@ $("#fin-update").addEventListener("click", () => $("#act-update").click());
 $("#fin-sendback").addEventListener("click", () => { $("#sendback-note").focus(); $("#sendback-note").scrollIntoView({ block: "center" }); });
 $("#act-sendback").addEventListener("click", async () => { const r = await taskAct("sendback", { text: $("#sendback-note").value }, "Sent back to the author."); if (r) { $("#sendback-note").value = ""; showTab("session"); } });
 // ------------------------------------------------------------------ the reply box
-// The box itself is a small React program on assistant-ui (chat.js, built from web-chat/), as the other agent
+// The box itself is a small React program on assistant-ui (in ui.js, built from web-app/), as the other agent
 // workbenches build theirs: chips of what goes with the message, the words, and a bar of menus under them. This page
 // stays the source of truth. It hands the box a view of the task (chatView) and the actions it may take (chatBridge),
 // and draws the conversation itself. The menus are filled from what the task's agent said it offers (its models,
@@ -2474,8 +2478,8 @@ function renderComposer() {
   if (!S.view) return;
   const running = ["working", "reviewing"].includes(S.view.task.state);
   $("#cm-hint-run").replaceChildren(...(running ? [h("kbd", {}, "Esc"), " stop"] : []));
-  if (!window.WorkroomChat) { $("#composer").textContent = "The reply box did not load. Reload the page."; return; }
-  window.WorkroomChat.update($("#composer"), chatBridge, chatView());
+  if (!window.Workroom) { $("#composer").textContent = "The reply box did not load. Reload the page."; return; }
+  window.Workroom.chat.update($("#composer"), chatBridge, chatView());
 }
 // A tab's words are spans inside its button (a long and a short name), so a tap lands on a span: look up to the button.
 $("#tabs").addEventListener("click", (e) => { const tab = e.target?.closest?.("[data-tab]")?.dataset.tab; if (tab) showTab(tab); });

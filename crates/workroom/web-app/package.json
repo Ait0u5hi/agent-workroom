@@ -1,8 +1,8 @@
 {
-  "name": "workroom-chat",
+  "name": "workroom-ui",
   "private": true,
   "version": "0.0.0",
-  "description": "The task's reply box, built with assistant-ui and Lexical. `npm run build` writes ../web/chat.js and ../web/chat.css, which the program embeds.",
+  "description": "Workroom's page, in React. `npm run build` writes ../web/ui.js, ../web/ui.css and ../web/ui-licences.txt, which the program embeds.",
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
@@ -16,14 +16,18 @@
     "@lexical/react": "0.54.0",
     "@lexical/utils": "0.54.0",
     "@radix-ui/react-dropdown-menu": "2.2.4",
+    "get-nonce": "1.0.1",
     "lexical": "0.54.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
+    "playwright": "1.66.0",
+    "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
     "vite": "8.4.3"
   }
