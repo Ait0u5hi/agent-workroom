@@ -7,7 +7,6 @@ import { ChatBox, type Bridge, type View } from "../chat/Composer";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { live, type LiveEvent } from "../live";
-import { page } from "../lib/page";
 import { queryClient } from "../lib/query";
 import { agentName, baseWords, CHECK_WORDS, failWords, money, short, seconds, stageOf, STATE_WORDS, turnFailed } from "../lib/words";
 import { PermissionCard, QuestionCard } from "./Asks";
@@ -17,6 +16,9 @@ import { buildConversation, nowDoing, STREAM_KINDS, type Ev } from "./conversati
 import { Details } from "./Details";
 import { parsePatch, ReviewPane } from "./Review";
 import { RecordPane } from "./RecordPane";
+import { Icon } from "../lib/icons";
+import { toast } from "../shell/toast";
+import { go } from "../lib/route";
 
 export type Tab = "session" | "changes" | "record";
 
@@ -137,7 +139,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const merge = (anyway: boolean) => taskAct("merge", { anyway, head: looked || task.head_sha || undefined }, "Merged.");
   const retry = async () => {
     const last = [...(v.turns ?? [])].reverse().find((t: any) => roles[t.session_id] === "author");
-    if (!last) return page().toast("There is no turn to try again. Send a follow-up instead.", true);
+    if (!last) return toast("There is no turn to try again. Send a follow-up instead.", true);
     return act(() => api("POST", `/api/tasks/${id}/prompt`, { text: last.prompt }), "The turn is tried again.");
   };
   const actions = {
@@ -149,7 +151,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     update: () => taskAct("update", {}, "Updating from the base branch."),
     discard: async () => {
       if (!window.confirm("Discard this task? Its worktree is removed. Its branch stays in the project.")) return;
-      if (await taskAct("discard", {}, "Task discarded.")) page().go("cockpit");
+      if (await taskAct("discard", {}, "Task discarded.")) go("cockpit");
     },
     sendback: async () => { if (await taskAct("sendback", { text: sendback }, "Sent back to the author.")) { setSendback(""); setTab("session"); } },
   };
@@ -167,7 +169,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const SLASH: Record<string, keyof typeof show> = { review: "review", finish: "merge", update: "update", stop: "stop", start: "start" };
   const ours = (name: string) => {
     const key = SLASH[name];
-    if (!key || !show[key]) { page().toast(`/${name} cannot be used now.`, true); return false; }
+    if (!key || !show[key]) { toast(`/${name} cannot be used now.`, true); return false; }
     void actions[key](); return true;
   };
   const impl: Bridge = {
@@ -178,11 +180,11 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
       const report = reportOf(st, task);
       const word = /^\/([\w:.-]+)/.exec(text.trim())?.[1];
       if (word && report?.commands && !report.commands.some((c: any) => c.name === word)) {
-        page().toast(`There is no /${word}. Type / to see Workroom's commands and the agent's.`, true); return false;
+        toast(`There is no /${word}. Type / to see Workroom's commands and the agent's.`, true); return false;
       }
       const r: any = await taskAct("prompt", { text, attachments: attachments.length ? attachments : undefined }, null);
       if (!r) return false;
-      if (r.queued_now) page().toast(steersIn(st, task) ? "It goes in when the agent's current step ends." : "Queued: it goes when this turn ends.");
+      if (r.queued_now) toast(steersIn(st, task) ? "It goes in when the agent's current step ends." : "Queued: it goes when this turn ends.");
       return true;
     },
     stop: () => void actions.stop(),
@@ -197,7 +199,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     files: (q) => api("GET", `/api/tasks/${id}/files?q=${encodeURIComponent(q)}`).catch(() => null),
     ours: (name) => { ours(name); },
     usable: (name) => !!SLASH[name] && show[SLASH[name]],
-    toast: (text, bad) => page().toast(text, bad),
+    toast: (text, bad) => toast(text, bad),
   };
   latest.current = impl;
 
@@ -205,7 +207,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     <>
       <div className="task-main">
         <div className="task-head">
-          <div className="crumbs"><button className="link" data-view="cockpit" type="button" aria-label="Cockpit" onClick={() => page().go("cockpit")}><span className="l-wide">Cockpit</span><span className="l-phone" aria-hidden="true">‹</span></button><span className="l-wide"> / </span><span id="t-key">{`T${task.id}`}</span></div>
+          <div className="crumbs"><button className="link" data-view="cockpit" type="button" aria-label="Cockpit" onClick={() => go("cockpit")}><span className="l-wide">Cockpit</span><span className="l-phone" aria-hidden="true">‹</span></button><span className="l-wide"> / </span><span id="t-key">{`T${task.id}`}</span></div>
           <h2 id="t-title">{task.title}</h2>
           <StatePill id="t-state" task={{ ...task, pending: permissions.length }} />
           <button id="t-info" className="phone-only" type="button" aria-controls="details" aria-expanded={info} onClick={() => setInfo(!info)}><Icon name="info" />Info</button>
@@ -243,10 +245,6 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   );
 }
 
-const ICONS: Record<string, string[]> = { info: ["M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18", "M12 11v6", "M12 7.5v.5"] };
-export function Icon({ name }: { name: string }) {
-  return <svg viewBox="0 0 24 24" className="i" aria-hidden="true">{(ICONS[name] ?? []).map((d) => <path key={d} d={d} />)}</svg>;
-}
 
 // The Conversation tab: the conversation, what the agent does now, what it waits on, and the reply box.
 function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, bridge, onStop }: {

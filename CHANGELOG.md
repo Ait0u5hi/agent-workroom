@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The page's shell (the top bar, the jump box, the left column, a phone's tab bar and More sheet, the toast, the tab's
+  title and notifications) is drawn by the page's React program, the third step of moving the page to React. It looks
+  and reads as before, and the page's addresses (`#cockpit`, `#task-7`) are unchanged.
 - A task's view (its conversation, the agent's requests and questions, the reply box, Review & finish, the record and
   the details) is drawn by the page's React program, the second step of moving the page to React. It looks and reads as
   before.

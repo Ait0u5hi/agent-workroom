@@ -5,9 +5,9 @@
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
-import { page } from "../lib/page";
 import { baseWords, seconds, short } from "../lib/words";
 import { CheckPill } from "./TaskView";
+import { useVerified } from "../shell/record";
 
 export type DiffFile = { path: string; add: number; del: number; lines: string[] };
 export function parsePatch(patch?: string): DiffFile[] {
@@ -65,7 +65,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
   const r = v.review ?? null;
   const c = v.check;
   const running = task.state === "reviewing";
-  const verified = page().verified();
+  const verified = useVerified().data;
   const head = short(looked ?? "").slice(0, 7);
   const bar = (key: string, cls: string, label: string) => <button id={`fin-${key === "merge" ? "merge" : key}`} className={cls || undefined} type="button" hidden={!show[key]} onClick={() => void actions[key]()}>{label}</button>;
   return (

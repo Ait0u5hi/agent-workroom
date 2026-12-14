@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { act, api } from "../lib/api";
 import { getAppState } from "../lib/appState";
-import { page } from "../lib/page";
 import { ago, agentName, capital, local, ordinal } from "../lib/words";
+import { toast } from "../shell/toast";
 
 export const EDIT_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
 export const COMMAND_TOOLS = ["Bash", "acp:execute"];
@@ -154,7 +154,7 @@ export function QuestionCard({ p }: { p: any }) {
     const answers: Record<string, string> = {};
     for (const q of questions) {
       const all = [...(chosen[q.question] ?? []), (own[q.question] ?? "").trim()].filter(Boolean);
-      if (!all.length) return page().toast("Pick an answer or write one first.", true);
+      if (!all.length) return toast("Pick an answer or write one first.", true);
       answers[q.question] = all.join(", ");
     }
     ans({ decision: "allow", answers });
