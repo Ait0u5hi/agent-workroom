@@ -930,7 +930,7 @@ mod tests {
         std::fs::write(dir.join("src/a.rs"), "x").unwrap();
         std::fs::write(dir.join("b.md"), "x").unwrap();
         let found = mentions_in(
-            "look at @src/a.rs, @b.md. and @nothing.txt @../etc/passwd @/etc/passwd @.git/config me@example",
+            "look at @src/a.rs, @b.md. and @nothing.txt @../etc/passwd @/etc/passwd @.git/config me@example", // leak-gate: allow made-up address
             &dir,
         );
         assert_eq!(found, vec!["src/a.rs".to_string(), "b.md".to_string()]);
