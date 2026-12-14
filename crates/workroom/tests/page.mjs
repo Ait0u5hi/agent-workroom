@@ -329,7 +329,7 @@ try {
 
   // A running agent looks alive: a last row in the conversation with what it does, for how long, and Stop; the tab's
   // title counts what runs.
-  const slow = await b.evaluate(`fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: 1, title: "Slow", prompt: "say thinking it over\\nsleep 40" }) }).then((r) => r.json()).then((t) => t.id)`);
+  const slow = await b.evaluate(`fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: 1, title: "Slow", prompt: "say thinking it over\\nsleep 120" }) }).then((r) => r.json()).then((t) => t.id)`);
   await b.evaluate(`location.hash = 'task-${slow}'`); await b.click("#act-start");
   await b.until("!document.querySelector('#working').hidden && /is working/.test(document.querySelector('#working .w-what').textContent) && /\\ds$/.test(document.querySelector('#working .w-time').textContent)", "the working row", 30000);
   await b.until("/1 running · Workroom/.test(document.title)", "the title to count what runs");
@@ -368,6 +368,55 @@ try {
   ok(!/second, changed/.test(await b.text("#queue")) && /third in line/.test(await b.text("#queue")), "a waiting message is moved with its arrow, changed in place and removed", await b.text("#queue"));
   await b.click("#queue .qi:nth-of-type(3) .q-drop"); await b.until("document.querySelectorAll('#queue .qi').length === 1", "one message left");
   await shot("task-running.png");
+  // Where the reply box and the chat are on a phone: what runs off the side, the box's top and bottom, the tab bar's top,
+  // how much of the chat shows above the box, and whether it is at its end.
+  const phoneLayout = () => b.evaluate(`(() => {
+    const r = (s) => document.querySelector(s).getBoundingClientRect(), W = innerWidth, H = innerHeight;
+    const shown = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden";
+    // Text cut short with an ellipsis lies past the edge but is clipped by a box that is inside the screen: that is fine.
+    const clipped = (e) => { for (let a = e.parentElement; a; a = a.parentElement) { const c = getComputedStyle(a); if (c.overflowX !== "visible") { const x = a.getBoundingClientRect(); return c.textOverflow === "ellipsis" && x.left >= -1 && x.right <= W + 1; } } return false; };
+    const out = [...document.querySelectorAll("#composer *, #working, #working *, .task-head *")].filter(shown)
+      .filter((e) => { const x = e.getBoundingClientRect(); return x.width > 0 && (x.left < -1 || x.right > W + 1) && !clipped(e); }).map((e) => e.id || e.className || e.tagName);
+    const box = r("#composer"), tab = getComputedStyle(document.querySelector("#tabbar")).display === "none" ? H : r("#tabbar").top;
+    const s = document.querySelector("#stream"), chat = s.getBoundingClientRect();
+    return { sideways: document.scrollingElement.scrollWidth > W, out, boxTop: Math.round(box.top), boxBottom: Math.round(box.bottom), tab: Math.round(tab),
+      chatHeight: Math.round(Math.min(chat.bottom, box.top) - Math.max(chat.top, 0)), underBox: chat.bottom > box.top + 1 && getComputedStyle(s).overflowY !== "visible" && chat.bottom - box.top,
+      atEnd: s.scrollHeight - s.scrollTop - s.clientHeight < 4 };
+  })()`);
+  // The same running task on phones, small to large, each opened at its size, then the keyboard going up and down (the
+  // window gets short and tall again): nothing runs off the side, the reply box sits on the tab bar instead of floating
+  // or hiding under it, the chat is at its end and not under the box, and the box's menus open inside the screen. A
+  // layout break here fails the check instead of reaching a phone.
+  const phones = [[320, 568, "small"], [360, 740, "Android"], [430, 932, "large"], [390, 844, "iPhone"], [390, 480, "keyboard-up"], [390, 844, "keyboard-down"]];
+  for (const [w, h, name] of phones) {
+    await b.viewport(w, h);
+    if (!name.startsWith("keyboard")) { await b.goto(`${url}#task-${slow}`); await b.until("!document.querySelector('#task').hidden && !!document.querySelector('#queue .qi')", "the running task"); }
+    // A toast is a passing note: it is put away here so it does not count as the box's place.
+    await b.evaluate("document.querySelector('#toast').hidden = true");
+    // The keyboard comes up for the reply box: it has the focus while the window is short, and not after.
+    await b.evaluate(name === "keyboard-up" ? "document.querySelector('#followup').focus()" : "document.activeElement?.blur()"); await sleep(500);
+    const lay = await phoneLayout();
+    const detail = `${w}x${h} ${JSON.stringify(lay)}`;
+    ok(!lay.sideways && lay.out.length === 0, `on a ${name} screen (${w}x${h}) nothing in the task's head or reply box runs off the side`, detail);
+    ok(lay.boxTop >= 0 && lay.boxBottom <= lay.tab + 1 && lay.tab - lay.boxBottom < 40, `on a ${name} screen the reply box is in view and sits on the tab bar, not floating`, detail);
+    ok(!lay.underBox && lay.atEnd && lay.chatHeight >= (name === "keyboard-up" ? 40 : Math.max(56, h * 0.15)), `on a ${name} screen the chat is at its end, above the box, with room to read`, detail);
+    for (const [open, menu] of [["#cm-model", "model"], ["#cm-mode", "mode"], [null, "slash"]]) {
+      if (open) await b.click(open); else await b.type("#followup", "/");
+      await b.wait(`#cm-menu[data-menu=${menu}]:not([hidden])`, 5000);
+      const m = await b.evaluate("(() => { const x = document.querySelector('#cm-menu').getBoundingClientRect(); return { left: Math.round(x.left), right: Math.round(x.right), top: Math.round(x.top), bottom: Math.round(x.bottom), W: innerWidth, H: innerHeight }; })()");
+      ok(m.left >= 0 && m.right <= m.W && m.top >= 0 && m.bottom <= m.H, `on a ${name} screen the ${menu} menu opens inside the screen`, `${w}x${h} ${JSON.stringify(m)}`);
+      if (pictures && menu === "model") await shot(`phone-${name}-model-menu.png`);
+      if (open) await b.click(open); else { await b.type("#followup", ""); await b.until("document.querySelector('#cm-menu').hidden", "the / menu to close"); }
+    }
+    await shot(`phone-${name}-running.png`);
+  }
+  // A task with nothing said yet: the box still sits on the tab bar, with no gap under an empty conversation.
+  await b.viewport(390, 844); await b.goto(`${url}#task-${fresh}`); await b.until("!document.querySelector('#task').hidden && document.querySelector('#t-key').textContent !== ''", "the fresh task");
+  await b.evaluate("document.querySelector('#toast').hidden = true; document.activeElement?.blur()"); await sleep(500);
+  const empty = await phoneLayout();
+  ok(empty.out.length === 0 && empty.boxBottom <= empty.tab + 1 && empty.tab - empty.boxBottom < 40, "on a phone the reply box of a task with an empty conversation sits on the tab bar", JSON.stringify(empty));
+  await shot("phone-empty-task.png");
+  await b.viewport(); await b.goto(`${url}#task-${slow}`); await b.until("!document.querySelector('#task').hidden && !!document.querySelector('#queue .qi')", "the running task again");
   await b.click("#working-stop"); await b.until("document.querySelector('#working').hidden", "the stop", 20000);
   ok(true, "the working row's Stop stops the agent");
   await b.until("/waits/.test(document.querySelector('#queue').textContent)", "the message to wait after the stop", 10000);
