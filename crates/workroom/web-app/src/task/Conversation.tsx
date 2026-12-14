@@ -2,9 +2,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useRef, useState } from "react";
 import { act, api } from "../lib/api";
-import { page } from "../lib/page";
 import { agentName, ago, hm } from "../lib/words";
 import { sumSteps, type Block, type Item, type Step } from "./conversation";
+import { go } from "../lib/route";
 
 function StepRow({ s }: { s: Step }) {
   const [open, setOpen] = useState(s.open);
@@ -49,7 +49,7 @@ export function DecisionRow({ d, cls, task }: { d: any; cls: string; task?: any 
       {d.reason ? <span className="dim">{` · ${d.reason}`}</span> : null}
       {oneWay ? <span className="pill warn dec-oneway" title="The agent says this may not be undone easily, or did not say.">one-way</span> : null}
       {d.reversed_choice ? <span className="dec-reversed"><span className="pill ok">reversed</span>{` now ${d.reversed_choice}`}<span className="dim">{` · ${d.reversed_reason ?? ""}`}</span></span> : null}
-      {task ? <button className="link dec-task" type="button" onClick={() => page().go(`task-${task.id}`)}>{`T${task.id} ${task.title ?? ""}`}</button> : null}
+      {task ? <button className="link dec-task" type="button" onClick={() => go(`task-${task.id}`)}>{`T${task.id} ${task.title ?? ""}`}</button> : null}
       {task?.ts ? <span className="dim small">{` ${ago(task.ts)}`}</span> : null}
       {done !== null ? <span className="dec-reversed"><span className="pill ok">reversed</span>{` now ${done}`}</span>
         : form ? <ReverseForm d={d} others={others} onCancel={() => setForm(false)} onDone={setDone} />

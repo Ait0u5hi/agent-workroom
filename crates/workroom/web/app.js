@@ -39,13 +39,6 @@ function setTheme(v) {
   if (v === "light" || v === "dark") document.documentElement.dataset.theme = v; else delete document.documentElement.dataset.theme;
 }
 setTheme(themeChoice());
-// The small window under a button of the top bar, put under that button when it opens.
-for (const pop of $$(".pop")) pop.addEventListener("toggle", (e) => {
-  if (e.newState !== "open") return;
-  const r = document.querySelector(`[popovertarget="${pop.id}"]`).getBoundingClientRect();
-  pop.style.top = `${Math.round(r.bottom + 6)}px`;
-  pop.style.left = `${Math.round(Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8)))}px`;
-});
 
 function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
@@ -83,61 +76,10 @@ async function api(method, path, body) {
   return data;
 }
 
-// What the program says back: one short line in a strip at the bottom of the window, which pushes the page up instead
-// of covering it. It goes after 4 seconds; a refusal or an error stays, whole, until it is closed or replaced, since it
-// says what to do next. An action ({ label, run }) adds one link, such as Open.
-let toastTimer;
-function toast(text, bad = false, action = null) {
-  const t = $("#toast");
-  clearTimeout(toastTimer);
-  t.className = bad ? "bad" : "";
-  t.setAttribute("role", bad ? "alert" : "status");
-  $("#toast-text").textContent = text; $("#toast-text").title = bad ? "" : text;
-  $("#toast-act").hidden = !action;
-  if (action) { $("#toast-act").textContent = action.label; $("#toast-act").onclick = () => { t.hidden = true; action.run(); }; }
-  t.hidden = false;
-  if (!bad) toastTimer = setTimeout(() => (t.hidden = true), 4000);
-}
-// Dialogs and setup end where the strip begins, so it covers none of their buttons either: the room is from the toast's
-// top to the bottom of the frame, which is the bottom of the part of the window that shows.
-function toastRoom() {
-  const t = $("#toast"), vv = window.visualViewport, bottom = vv && vv.scale < 1.01 ? vv.offsetTop + vv.height : window.innerHeight;
-  document.documentElement.style.setProperty("--toast-room", t.hidden ? "0px" : `${Math.max(0, Math.round(bottom - t.getBoundingClientRect().top))}px`);
-}
-new MutationObserver(toastRoom).observe($("#toast"), { attributes: true, attributeFilter: ["hidden"], childList: true, subtree: true, characterData: true });
-// On a phone the toast moves down over the tab bar while a dialog or setup is open, so its room changes with them.
-new MutationObserver(() => requestAnimationFrame(toastRoom)).observe(document.body, { attributes: true, attributeFilter: ["hidden"], subtree: true });
-window.addEventListener("resize", toastRoom);
-// The part of the window that shows. A phone's keyboard (Safari's always, Chrome's by default) covers the bottom of the
-// window instead of making it shorter, and Safari slides the page up to show the field. The frame (#app in style.css)
-// takes this part: --vvh is its height and --vvt how far down it starts. data-keyboard says whether a keyboard is up, so
-// the tab bar can step aside. One writer; the numbers are read fresh on every event, once a frame.
-if (window.visualViewport) {
-  const vv = window.visualViewport, root = document.documentElement;
-  const NO_KEYS = /^(checkbox|radio|range|button|submit|reset|file|color|image|hidden)$/;
-  const typing = () => {
-    const e = document.activeElement;
-    return !!e && (e.isContentEditable || e.tagName === "TEXTAREA" || (e.tagName === "INPUT" && !NO_KEYS.test(e.type)));
-  };
-  let queued = false;
-  const fit = () => {
-    queued = false;
-    // Pinched in, the visible part is smaller but no keyboard is up: the frame keeps the whole window.
-    const zoomed = vv.scale > 1.01, h = zoomed ? window.innerHeight : vv.height, top = zoomed ? 0 : vv.offsetTop;
-    root.style.setProperty("--vvh", `${Math.round(h)}px`);
-    root.style.setProperty("--vvt", `${Math.round(top)}px`);
-    root.dataset.keyboard = !zoomed && typing() && window.innerHeight - vv.height - vv.offsetTop > 80 ? "up" : "down";
-    toastRoom();
-  };
-  const soon = () => { if (!queued) { queued = true; requestAnimationFrame(fit); } };
-  vv.addEventListener("resize", soon); vv.addEventListener("scroll", soon);
-  window.addEventListener("focusin", soon);
-  // Leaving a field puts the keyboard away at once, and the numbers are read again a little later: iOS 26 can report
-  // the old ones for a moment after its keyboard closes.
-  window.addEventListener("focusout", () => { root.dataset.keyboard = "down"; soon(); setTimeout(soon, 300); });
-  window.addEventListener("orientationchange", () => setTimeout(soon, 300));
-  fit();
-}
+// What the program says back, in the toast strip the page's shell (ui.js) draws.
+const toast = (text, bad = false, action = null) => window.Workroom.toast(text, bad, action);
+const go = (where) => window.Workroom.go(where);
+const checkRecord = () => window.Workroom.record.check();
 // Run an action; show what the program answered, refusals included, in its own words.
 async function act(fn, okText) {
   try { const r = await fn(); if (okText) toast(okText); return r; }
@@ -160,7 +102,6 @@ function stageOf(t) {
   if (t.state === "merged") return "finished";
   return "other";
 }
-const STAGE_DOT = { asks: "warn", failed: "bad", yours: "warn", running: "info", reviewed: "ok", finished: "", new: "", other: "" };
 function statePill(task) {
   if (task.pending > 0) return h("span", { class: "pill bad" }, "needs your answer");
   if (turnFailed(task)) return h("span", { class: "pill bad", title: task.last_turn.outcome ?? "" }, "turn failed");
@@ -497,47 +438,18 @@ function projectAllowed(id, list) {
 async function loadState() {
   S.state = await api("GET", "/api/state");
   const st = S.state;
-  const net = st.agent.network ?? [];
-  renderWall(st.agent, net);
   const sel = $("#task-project");
   const chosen = sel.value;
   fillPicker(sel, projectOptions(st.projects), chosen || st.projects[0]?.id);
-  $("#task-new").disabled = $("#tab-new").disabled = st.projects.length === 0;
   editsChoice(editsRuleOf(sel.value));
   modelChoice(sel.value);
-  renderSide();
+  window.Workroom.setState(st);
+  const needs = st.tasks.filter((t) => ["asks", "failed", "yours", "reviewed"].includes(stageOf(t))).length;
+  $("#needs-h-n").textContent = String(needs); $("#needs-h-n").hidden = !needs;
   renderCockpit();
   if (S.viewName === "tasks") renderTaskTable();
-  noticeWaiting(st);
-  window.Workroom.setState(st);
 }
 const projectName = (id) => S.state?.projects.find((p) => p.id === id)?.name ?? "";
-// The top bar says where agents run in a few words, and its popover has the detail.
-function renderWall(a, net) {
-  const fenced = !!a.sandbox && a.sandbox !== "not fenced";
-  const b = $("#agent-line");
-  b.replaceChildren(icon("shield"), `${fenced ? "Sandboxed" : "Not sandboxed"}, ${net.length ? `reaches ${net.length} place${net.length === 1 ? "" : "s"}` : "no network"}`);
-  b.className = `chip ${fenced ? "" : "bad"}`;
-  $("#wall-pop").replaceChildren(h("h4", {}, "Where agents run"), sandboxFacts(),
-    h("div", { class: "row spaced" }, h("button", { type: "button", onclick: () => { $("#wall-pop").hidePopover(); go("sandbox"); } }, "Open the Sandbox page")));
-}
-// The left column: where to go, and every task under its project, with a dot for where it stands.
-function renderSide() {
-  const st = S.state;
-  const needs = st.tasks.filter((t) => ["asks", "failed", "yours", "reviewed"].includes(stageOf(t)));
-  for (const c of ["#needs-count", "#tab-needs-n", "#needs-h-n"]) { $(c).textContent = String(needs.length); $(c).hidden = !needs.length; }
-  $("#tasks-count").textContent = String(st.tasks.length);
-  $("#projects").replaceChildren(...(st.projects.length ? st.projects.map((p) => h("div", { class: "project", "data-project": p.id },
-    h("div", { class: "pname", title: p.path }, icon("branch"), h("span", {}, p.name),
-      h("button", { class: "add", type: "button", title: `New task in ${p.name}`, "aria-label": `New task in ${p.name}`, onclick: () => newTask(p.id) }, "+")),
-    st.tasks.filter((t) => t.project_id === p.id && t.state !== "merged").map(taskLink),
-    st.tasks.filter((t) => t.project_id === p.id && t.state === "merged").slice(0, 3).map(taskLink))) : [h("div", { class: "empty-note" }, "No project yet.")]));
-  if (!$("#jump-menu").hidden) renderJump();
-}
-function taskLink(t) {
-  return h("button", { class: `tnav ${t.id === S.open ? "open" : ""}`, type: "button", "data-task": t.id, onclick: () => go(`task-${t.id}`) },
-    h("span", { class: `dot ${STAGE_DOT[stageOf(t)]}` }), h("span", { class: "t" }, t.title), h("span", { class: "k" }, `T${t.id}`));
-}
 // The choices on file edits for a new task, as the person's rules leave them.
 const editsOptions = (rule) => (rule === "allow" ? [["accept-edits", "Allowed by your rules", "Your rules let agents change files without asking"]]
   : rule === "deny" ? [["ask", "Refused by your rules", "Your rules refuse every change to a file"]]
@@ -547,65 +459,10 @@ const MODEL_OPTIONS = [["", "Agent's default", "Whatever the agent program is se
 const projectOptions = (projects) => projects.map((p) => [p.id, p.name, p.path]);
 // ------------------------------------------------------------------ what waits on the person
 
-// The tab's title counts the requests and questions that wait on the person, so a page in another tab still says so.
-// With notifications on, each new one, and each task that becomes ready for the person, is a browser notification
-// too, unless that task is open in a page they are looking at. What was there when the page loaded is not announced.
-const TITLE = document.title;
+// The tab's title and icon, and the notifications, are the shell's (ui.js); Settings turns notifications on and off.
 const NOTIFY_KEY = "workroom.notify";
-const READY_STATES = new Set(["idle", "reviewed"]);
-const seen = { asks: null, states: null };
-// The tab's icon: the logo, with an amber dot while something waits on the person, a green one while agents work.
-let faviconDot;
-function favicon(dot) {
-  if (dot === faviconDot) return;
-  faviconDot = dot;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#3b7be8" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="4"/>${dot ? `<circle cx="19" cy="5" r="5" fill="${dot}" stroke="none"/>` : ""}</svg>`;
-  $("#favicon").href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
-}
 function notifyOn() { return typeof Notification !== "undefined" && Notification.permission === "granted" && localStorage.getItem(NOTIFY_KEY) === "on"; }
-function notify(text, body, taskId, tag) {
-  if (!notifyOn() || (!document.hidden && S.open === taskId)) return;
-  try {
-    const n = new Notification(text, { body, tag });
-    n.onclick = () => { window.focus(); go(`task-${taskId}`); n.close?.(); };
-  } catch { /* the browser said no */ }
-}
-function noticeWaiting(st) {
-  const waiting = st.waiting ?? [];
-  const running = (st.tasks ?? []).filter((t) => ["working", "reviewing"].includes(t.state)).length;
-  document.title = `${waiting.length ? `(${waiting.length}) ` : ""}${running ? `${running} running · ` : ""}${TITLE}`;
-  favicon(waiting.length ? "#e8a93b" : running ? "#4cc38a" : null);
-  const asks = new Set(waiting.map((w) => w.permission_id));
-  const states = new Map((st.tasks ?? []).map((t) => [t.id, t.state]));
-  if (seen.asks) {
-    for (const w of waiting) {
-      if (seen.asks.has(w.permission_id)) continue;
-      const what = w.tool === "AskUserQuestion" ? "asks you a question" : `asks to use ${w.tool}`;
-      notify(`T${w.task_id} ${what}`, `${w.title}: ${w.what}`, w.task_id, `ask-${w.permission_id}`);
-    }
-    for (const [id, state] of states) {
-      const was = seen.states.get(id);
-      if (was && was !== state && READY_STATES.has(state) && !waiting.some((w) => w.task_id === id)) {
-        const t = st.tasks.find((x) => x.id === id);
-        notify(`T${id} is ready for you`, t?.title ?? "", id, `ready-${id}`);
-      }
-    }
-  }
-  if (seen.asks && waiting.some((w) => !seen.asks.has(w.permission_id))) offerNotify();
-  seen.asks = asks; seen.states = states;
-}
-// Notifications are turned on and off in Settings. The first time an agent waits on the person, the page offers them
-// once, in this browser, if the browser has not been asked yet.
-function offerNotify() {
-  if (typeof Notification === "undefined" || Notification.permission !== "default") return;
-  try { if (localStorage.getItem(NOTIFY_KEY) || localStorage.getItem(`${NOTIFY_KEY}.offered`)) return; localStorage.setItem(`${NOTIFY_KEY}.offered`, "1"); } catch { return; }
-  toast("An agent waits on you. Get a browser notification when this page is not in view?", false, { label: "Turn on", run: () => turnNotifyOn().catch((e) => toast(e.message, true)) });
-}
-async function turnNotifyOn() {
-  const answer = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
-  if (answer === "granted") localStorage.setItem(NOTIFY_KEY, "on");
-  else toast("This browser blocks notifications from this page. Allow them in its site settings.", true);
-}
+const turnNotifyOn = () => window.Workroom.turnNotifyOn();
 async function turnNotifyOff() { localStorage.setItem(NOTIFY_KEY, "off"); }
 // ------------------------------------------------------------------ the project's check
 
@@ -1045,39 +902,19 @@ $("#empty-setup").addEventListener("click", () => openSetup());
 
 // ------------------------------------------------------------------ views and the Cockpit
 
-// One view at a time beside the left column. The address says which (#cockpit, #needs, #task-7), so a reload or the
-// browser's back button lands where the person was.
+// One view at a time beside the left column: the shell (ui.js) reads the address and asks for one. A task's frame is
+// shown here and filled by the shell.
 const VIEWS = ["cockpit", "needs", "tasks", "decisions", "record", "sandbox", "task"];
 function showView(name) {
   S.viewName = name;
   for (const v of VIEWS) $(`#view-${v}`, document)?.toggleAttribute("hidden", v !== name);
   $("#task").hidden = name !== "task";
   $("#main").classList.toggle("full", name === "task");
-  for (const b of $$(".nav-item[data-view], #tabbar [data-view]")) b.classList.toggle("on", b.dataset.view === name);
-  $("#tab-more").classList.toggle("on", ["decisions", "record", "sandbox"].includes(name));
-  $("#more").hidden = true;
-  if (name !== "task") { S.open = null; window.Workroom?.task.close(); for (const b of $$(".tnav.open")) b.classList.remove("open"); }
   if (name === "record") renderRecordView();
   if (name === "sandbox") renderSandboxView();
   if (name === "decisions") renderDecisionsView();
   if (name === "tasks") renderTaskTable();
   if (name === "cockpit" || name === "needs") renderCockpit();
-}
-function go(where) { if (location.hash !== `#${where}`) location.hash = where; else route(); }
-// A task is drawn by the page's React program (ui.js, task/TaskView.tsx): this page shows its frame and says which.
-function openTask(id, tab) {
-  S.open = id;
-  showView("task");
-  window.Workroom.task.open($("#task"), id, tab);
-  for (const b of $$(".tnav")) b.classList.toggle("open", Number(b.dataset.task) === id);
-  reloadSoon();
-}
-function route() {
-  const m = /^#task-(\d+)$/.exec(location.hash);
-  if (m) { const id = Number(m[1]); if (id !== S.open || S.viewName !== "task") openTask(id); return; }
-  const name = location.hash.slice(1);
-  const home = matchMedia("(max-width: 640px)").matches ? "needs" : "cockpit";
-  showView(VIEWS.includes(name) && name !== "task" ? name : home);
 }
 
 const ago = (ts) => {
@@ -1159,7 +996,7 @@ const USE_EDIT = "Not as a shell command: make this change with your file edit t
 function needCard(t) {
   const stage = stageOf(t);
   const head = (tag, cls = "warn") => h("div", { class: "top" }, h("span", {}, `T${t.id}`), h("span", {}, projectName(t.project_id)), h("span", { class: `pill ${cls} tag` }, tag), h("span", { class: "age" }, ago(t.state_ts)));
-  const open = (label = "Open", tab) => h("button", { type: "button", onclick: () => { if (tab) openTask(t.id, tab); go(`task-${t.id}`); } }, label);
+  const open = (label = "Open", tab) => h("button", { type: "button", onclick: () => window.Workroom.task.open(t.id, tab) }, label);
   if (stage === "asks") {
     const p = S.asks[t.id]?.perms?.[0];
     if (!p) return h("div", { class: "need", "data-task": t.id }, head("asks you"), h("h3", {}, t.title), h("div", { class: "row" }, open("Answer")));
@@ -1531,46 +1368,14 @@ function onEvent(e) {
     window.Workroom.setState({ ...S.state });
   }
   // The open task follows the live connection itself (ui.js).
-  if (["state", "ask", "answer", "check"].includes(e.kind)) { reloadSoon(); recordSoon(); }
+  if (["state", "ask", "answer", "check"].includes(e.kind)) reloadSoon();
   else if (["tool", "say"].includes(e.kind) && ["cockpit", "needs"].includes(S.viewName)) reloadSoon();
 }
-// The count in the top bar follows the record, at most one check every few seconds.
-let recordTimer = null;
-function recordSoon() { if (recordTimer) return; recordTimer = setTimeout(() => { recordTimer = null; checkRecord(); }, 3000); }
 // The live connection belongs to the page's React program (ui.js), which every part of the page listens to. When it
 // drops, the page asks for the state again before it reconnects from the last event it has.
 function connect() {
-  const live = $("#live");
-  window.Workroom.live.listen({
-    event: onEvent,
-    status: (s) => { if (s === "connecting") return; live.textContent = s; live.className = `chip ${s === "live" ? "on" : "off"}`; },
-    gap: () => loadState(),
-  });
+  window.Workroom.live.listen({ event: onEvent, gap: () => loadState() });
   window.Workroom.live.start(S.lastEvent);
-}
-// The server answers again from its last check while the record has not changed; `fresh` checks the whole record
-// anyway (the record button). A page that nobody can see does not ask.
-async function checkRecord(fresh = false) {
-  if (document.hidden && !fresh) return;
-  const pill = $("#record-pill");
-  try {
-    const v = await api("GET", `/api/record/verify${fresh ? "?fresh=1" : ""}`);
-    S.verified = v; pill.replaceChildren(icon(v.ok ? "yes" : "no"), v.ok ? "Record verified" : "Record does not check out"); pill.className = `chip ${v.ok ? "ok" : "bad"}`;
-    renderRecordPop();
-  }
-  catch (e) { pill.replaceChildren(icon("no"), "Record cannot be read"); pill.className = "chip bad"; renderRecordPop(e.message); }
-}
-// The record button's popover: how many entries, whether they check out, when that was checked.
-function renderRecordPop(error) {
-  const v = S.verified;
-  $("#record-pop").replaceChildren(h("h4", {}, "The record of every step"),
-    h("p", { class: "small" }, error ? `It cannot be read: ${error}` : !v ? "Not checked yet."
-      : v.ok ? `${v.entries} entries, each chained to the one before${v.anchored ? `, all ${v.anchored} matched against the second copy` : ""}. It checks out.`
-      : `It does NOT check out: ${(v.problems ?? []).map((p) => p.problem).join("; ")}`),
-    v?.checked_ts ? h("p", { class: "dim small" }, `Last checked ${when(v.checked_ts)}.`) : null,
-    h("div", { class: "row" },
-      h("button", { type: "button", class: "rec-check", onclick: () => checkRecord(true) }, "Check it all again"),
-      h("button", { type: "button", class: "primary rec-open", onclick: () => { $("#record-pop").hidePopover(); go("record"); } }, "Open the record")));
 }
 
 const openProjectDialog = () => {
@@ -1578,7 +1383,6 @@ const openProjectDialog = () => {
   if (!picker) { picker = makePicker($("#project-picker"), (path) => { $("#project-path").value = path; checkProject(); }); picker.show("found"); }
   else picker.again();
 };
-$("#project-new").addEventListener("click", openProjectDialog);
 $("#empty-add").addEventListener("click", openProjectDialog);
 $("#project-cancel").addEventListener("click", () => ($("#project-dialog").hidden = true));
 $("#project-add").addEventListener("click", checkProject);
@@ -1592,30 +1396,6 @@ function newTask(projectId) {
   if (projectId) $("#task-project").value = String(projectId);
   $("#task-dialog").hidden = false; $("#task-prompt").focus();
 }
-$("#task-new").addEventListener("click", () => newTask());
-$("#tab-new").addEventListener("click", () => newTask());
-// On a phone, what the tab bar has no room for is under More: finding a task, the record, the sandbox, settings.
-function openMore() {
-  $("#more-record").textContent = $("#record-pill").textContent;
-  $("#more-wall").textContent = $("#agent-line").textContent;
-  $("#more-find").value = ""; renderFound();
-  $("#more").hidden = false;
-}
-function renderFound() {
-  const q = $("#more-find").value.trim().toLowerCase();
-  const n = Number(/^t?(\d+)$/.exec(q)?.[1]);
-  const tasks = S.state?.tasks ?? [];
-  const hits = q ? tasks.filter((t) => t.id === n || `t${t.id} ${t.title} ${projectName(t.project_id)}`.toLowerCase().includes(q)) : tasks.filter((t) => t.state !== "merged").slice(0, 5);
-  $("#more-found").replaceChildren(...(hits.length ? hits.slice(0, 8).map((t) => h("button", { class: "mini", type: "button", "data-task": t.id, onclick: () => { $("#more").hidden = true; go(`task-${t.id}`); } },
-    h("span", { class: `dot ${STAGE_DOT[stageOf(t)]}` }), h("span", { class: "t" }, `T${t.id} ${t.title}`), h("span", { class: "dim small" }, projectName(t.project_id))))
-    : [h("div", { class: "empty-note" }, q ? `No task matches "${$("#more-find").value.trim()}".` : "No open tasks.")]));
-}
-$("#tab-more").addEventListener("click", openMore);
-$("#more-find").addEventListener("input", renderFound);
-$("#more-close").addEventListener("click", () => ($("#more").hidden = true));
-$("#more-settings").addEventListener("click", () => { $("#more").hidden = true; openSettings(); });
-$("#more-project").addEventListener("click", () => { $("#more").hidden = true; openProjectDialog(); });
-$("#more").addEventListener("click", (e) => { if (e.target === $("#more")) $("#more").hidden = true; });
 $("#no-tasks-new").addEventListener("click", () => newTask());
 $("#task-cancel").addEventListener("click", () => ($("#task-dialog").hidden = true));
 for (const b of $$("[data-view]")) b.addEventListener("click", () => go(b.dataset.view));
@@ -1625,85 +1405,16 @@ $("#cockpit-mode").addEventListener("click", (e) => {
   for (const b of $("#cockpit-mode").children) b.classList.toggle("on", b.dataset.mode === mode);
   $("#view-cockpit").classList.toggle("board-only", mode === "board");
 });
-// Jump: a command menu under the box. Typing narrows a list of tasks (by number, title or project) and of things to
-// do or go to; the arrow keys move in it, Enter takes the marked one, Escape closes it. With nothing typed it shows
-// the open tasks, newest first, and every command.
-const COMMANDS = [
-  ["plus", "New task", "A prompt and a project", () => newTask(), () => !!S.state?.projects.length],
-  ["plus", "Add a project", "A folder agents work in", () => openProjectDialog()],
-  ["grid", "Cockpit", "What runs, what waits, what just happened", () => go("cockpit")],
-  ["inbox", "Needs you", "Every agent that waits on you", () => go("needs")],
-  ["check", "Tasks", "Every task, and the projects' check commands", () => go("tasks")],
-  ["compass", "Decisions", "What agents decided, one-way ones first", () => go("decisions")],
-  ["link", "Record", "Every step, and whether it checks out", () => go("record")],
-  ["shield", "Sandbox", "Where agents run and what they reach", () => go("sandbox")],
-  ["gear", "Settings", "Rules, network, agent, this browser", () => openSettings()],
-  ["gear", "Run setup again", "The first-run steps", () => openSetup()],
-];
-const J = { at: 0, items: [] };
-function jumpResults(raw) {
-  const q = raw.trim().toLowerCase();
-  const n = Number(/^t?(\d+)$/.exec(q)?.[1]);
-  const all = S.state?.tasks ?? [];
-  const tasks = (q ? all.filter((t) => t.id === n || `t${t.id} ${t.title} ${projectName(t.project_id)}`.toLowerCase().includes(q)) : all.filter((t) => !["merged", "discarded"].includes(t.state)))
-    .sort((a, b) => (b.id === n) - (a.id === n) || (a.state === "merged") - (b.state === "merged") || b.id - a.id).slice(0, q ? 8 : 6);
-  const cmds = COMMANDS.filter(([, words, help, , when]) => (when?.() ?? true) && (!q || `${words} ${help}`.toLowerCase().includes(q)));
-  return [...tasks.map((t) => ({ task: t })), ...cmds.map((c) => ({ cmd: c }))];
-}
-function renderJump() {
-  const input = $("#jump"), menu = $("#jump-menu");
-  J.items = jumpResults(input.value);
-  J.at = Math.max(0, Math.min(J.at, J.items.length - 1));
-  const row = (it, i) => {
-    const on = i === J.at;
-    const attrs = { id: `jump-${i}`, role: "option", class: `jump-item ${on ? "on" : ""}`, "aria-selected": String(on), "data-task": it.task?.id ?? null, "data-command": it.cmd?.[1] ?? null,
-      onmousedown: (e) => e.preventDefault(), onmousemove: () => { if (J.at !== i) { J.at = i; renderJump(); } }, onclick: () => runJump(i) };
-    if (it.task) { const t = it.task; return h("div", attrs, h("span", { class: "k" }, `T${t.id}`), h("span", { class: "jt" }, h("b", {}, t.title), h("span", { class: "dim" }, projectName(t.project_id))), statePill(t)); }
-    const [ic, words, help] = it.cmd;
-    return h("div", attrs, h("span", { class: "k" }, icon(ic)), h("span", { class: "jt" }, h("b", {}, words), h("span", { class: "dim" }, help)), null);
-  };
-  const tasks = J.items.filter((x) => x.task), cmds = J.items.filter((x) => x.cmd);
-  menu.replaceChildren(...(J.items.length ? [
-    tasks.length ? h("div", { class: "jump-sec" }, input.value.trim() ? "Tasks" : "Open tasks") : null, ...tasks.map((it) => row(it, J.items.indexOf(it))),
-    cmds.length ? h("div", { class: "jump-sec" }, "Go to or do") : null, ...cmds.map((it) => row(it, J.items.indexOf(it)))].filter(Boolean)
-    : [h("div", { class: "jump-none" }, `No task or command matches "${input.value.trim()}".`)]));
-  input.setAttribute("aria-activedescendant", J.items.length ? `jump-${J.at}` : "");
-  $(`#jump-${J.at}`)?.scrollIntoView({ block: "nearest" });
-}
-function openJump() { $("#jump-menu").hidden = false; $("#jump").setAttribute("aria-expanded", "true"); renderJump(); }
-function closeJump() { $("#jump-menu").hidden = true; $("#jump").setAttribute("aria-expanded", "false"); $("#jump").removeAttribute("aria-activedescendant"); }
-function runJump(i) {
-  const it = J.items[i];
-  if (!it) return;
-  closeJump(); $("#jump").value = ""; J.at = 0; $("#jump").blur();
-  if (it.task) go(`task-${it.task.id}`); else it.cmd[3]();
-}
-$("#jump").addEventListener("focus", openJump);
-$("#jump").addEventListener("input", () => { J.at = 0; openJump(); });
-$("#jump").addEventListener("blur", closeJump);
-$("#jump").addEventListener("keydown", (e) => {
-  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-    e.preventDefault();
-    if ($("#jump-menu").hidden) return openJump();
-    const n = J.items.length; if (!n) return;
-    J.at = (J.at + (e.key === "ArrowDown" ? 1 : n - 1)) % n; renderJump();
-  } else if (e.key === "Enter") { e.preventDefault(); runJump(J.at); }
-  else if (e.key === "Escape") { e.stopPropagation(); if ($("#jump").value) { $("#jump").value = ""; J.at = 0; renderJump(); } else { closeJump(); $("#jump").blur(); } }
-});
 document.addEventListener("keydown", (e) => {
-  if (e.key === "k" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $("#jump").focus(); }
   if (e.key === "Escape") for (const o of $$(".overlay:not([hidden])")) if (o.id !== "consent" && o.id !== "setup") o.hidden = true;
 });
-window.addEventListener("hashchange", route);
 $("#task-create").addEventListener("click", createTask);
-$("#toast-close").addEventListener("click", () => ($("#toast").hidden = true));
 // The models a menu offers. A model the agent calls "default" is the agent's default, shown once.
 function modelsOf(report) { return (report?.models ?? []).filter((m) => m.value && m.value !== "default"); }
 const ordinal = (n) => ["first", "second", "third", "fourth", "fifth"][n - 1] ?? `${n}th`;
 fillPicker($("#task-model"), MODEL_OPTIONS, "");
 fillPicker($("#su-model"), MODEL_OPTIONS, "");
 $("#consent-accept").addEventListener("click", acceptConsent);
-$("#settings-open").addEventListener("click", openSettings);
 $("#settings-close").addEventListener("click", () => ($("#settings").hidden = true));
 $("#ps-close").addEventListener("click", () => ($("#project-settings").hidden = true));
 $("#task-project").addEventListener("change", () => { editsChoice(editsRuleOf($("#task-project").value)); modelChoice($("#task-project").value); });
@@ -1711,19 +1422,16 @@ $("#consent-later").addEventListener("click", () => ($("#consent").hidden = true
 $("#consent-open").addEventListener("click", () => loadConsent().then(showConsent).catch((e) => toast(e.message, true)));
 
 // What the React program (ui.js) asks of this page while both draw it.
-window.WorkroomPage = { toast, reloadSoon, loadConsent, go, recordTable, verifyBanner, verified: () => S.verified };
+window.WorkroomPage = { show: showView, reloadSoon, loadConsent, newTask, addProject: openProjectDialog, openSettings, openSetup: () => openSetup(), sandboxFacts, recordTable, verifyBanner };
 
 // A consent that cannot be read stops no one from seeing their tasks: an agent's start asks for it again anyway.
 await loadConsent(false).catch((e) => toast(`"Before you start" could not be read: ${e.message}`, true));
 try {
   await loadState();
   S.lastEvent = S.state.last_event ?? 0;
-  route();
 } catch (e) { toast(`The program did not answer: ${e.message}`, true); }
+window.Workroom.ready();
 // A first run (no project yet, setup not done or skipped in this browser) opens the setup steps.
 if (S.state && !S.state.projects.length && !setupDone()) openSetup();
 else if (S.consent && !S.consent.accepted) showConsent();
 connect();
-checkRecord(true);
-setInterval(checkRecord, 20000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) checkRecord(); });

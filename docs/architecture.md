@@ -45,11 +45,14 @@ Vite and Tailwind), built into `web/ui.js` and `web/ui.css`; the parts not moved
 `crates/workroom/web` (`index.html`, `app.js`, `style.css`). The built files are committed, so building Workroom still
 needs no Node; `make web` builds them again, and CI fails when the committed files are not what the source builds, or
 when they weigh more than the budget in the Makefile. The React program owns the page's one live connection
-(`/api/events`); `app.js` listens to it through `window.Workroom`. A task's whole view (its head, conversation,
-requests, reply box, Review & finish, record and details) is React (`web-app/src/task`): `app.js` shows its frame
-(`#task`) and says which task is open, and the React view reads the task with [TanStack
-Query](https://tanstack.com/query) and follows the live connection itself. Until the rest moves, the React parts borrow
-the toast, the record's table and the page's state from `app.js` through `window.WorkroomPage`. The task's reply box is on
+(`/api/events`); `app.js` listens to it through `window.Workroom`. The page's shell is React (`web-app/src/shell`): the
+top bar with the jump box and the record and sandbox buttons, the left column, a phone's tab bar and More sheet, the
+toast, the tab's title and notifications, and which view shows. The address says which view (`#cockpit`, `#task-7`), read
+as it is, so links people keep still work. A task's whole view (its head, conversation, requests, reply box, Review &
+finish, record and details) is React too (`web-app/src/task`), and reads the task with [TanStack
+Query](https://tanstack.com/query) and follows the live connection itself. The views not moved yet are `app.js`'s: the
+shell asks it to show one, and `app.js` hands it the page's state. Until those move, the React parts borrow their
+dialogs and the record's table from `app.js` through `window.WorkroomPage`. The task's reply box is on
 [assistant-ui](https://www.assistant-ui.com/), with a [Lexical](https://lexical.dev/) input that turns `/` commands and
 `@` files into chips, and [Radix](https://www.radix-ui.com/) menus. The licences of the packages in `ui.js` and `ui.css`
 are in `web/ui-licences.txt`, served beside them.

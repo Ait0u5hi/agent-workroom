@@ -1,7 +1,6 @@
 // The task's reply box, on assistant-ui (the composer, its queue, Stop, / and @) with a Lexical input that turns
 // @ files and / commands into chips, and Radix menus for the model, mode, + and context. The page (app.js) stays the
 // source of truth: it hands this box a view of the task and the actions it may take, and draws the conversation.
-import { createRoot, type Root } from "react-dom/client";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AssistantRuntimeProvider, AttachmentPrimitive, ComposerPrimitive, useAui, useAuiState, useExternalStoreRuntime,
@@ -366,19 +365,6 @@ class Store {
   set(v: View) { this.view = v; for (const fn of this.fns) fn(v); }
 }
 
-const mounts = new Map<Element, { root: Root; store: Store; task: number }>();
-function update(el: Element, bridge: Bridge, view: View) {
-  let m = mounts.get(el);
-  // A different task is a fresh box: nothing typed for one task goes to another.
-  if (m && m.task !== view.taskId) { m.root.unmount(); mounts.delete(el); m = undefined; }
-  if (!m) {
-    const store = new Store(); store.view = view;
-    const root = createRoot(el);
-    root.render(<App store={store} bridge={bridge} />);
-    m = { root, store, task: view.taskId }; mounts.set(el, m);
-  } else m.store.set(view);
-}
-export { update };
 
 // The box as a part of a React page: the page hands it the view and the actions, and it keeps the rest. Give it a key
 // of the task's id, so nothing typed for one task goes to another.

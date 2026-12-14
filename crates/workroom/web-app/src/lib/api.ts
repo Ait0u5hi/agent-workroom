@@ -1,5 +1,6 @@
 import { page } from "./page";
 import { queryClient } from "./query";
+import { toast } from "../shell/toast";
 
 export class ApiError extends Error { status = 0; }
 
@@ -14,10 +15,10 @@ export async function api<T = any>(method: "GET" | "POST", path: string, body?: 
 // Run an action; show what the program answered, refusals included, in its own words. Then everything shown is asked
 // for again.
 export async function act<T>(fn: () => Promise<T>, okText?: string | null): Promise<T | null> {
-  try { const r = await fn(); if (okText) page().toast(okText); return r; }
+  try { const r = await fn(); if (okText) toast(okText); return r; }
   catch (e) {
     const err = e as ApiError;
-    page().toast(err.message, true);
+    toast(err.message, true);
     if (err.status === 409 && /Before you start/.test(err.message)) page().loadConsent().catch(() => {});
     return null;
   } finally {
