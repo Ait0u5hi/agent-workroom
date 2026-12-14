@@ -40,6 +40,9 @@ const STYLE_CSS: &str = include_str!("../web/style.css");
 const SIGNIN_HTML: &str = include_str!("../web/signin.html");
 const SIGNIN_JS: &str = include_str!("../web/signin.js");
 const SIGNIN_CSS: &str = include_str!("../web/signin.css");
+/// The design system's colours, faces and sizes: a copy exported from the design source and pinned in
+/// `web/design/DESIGN-SOURCE` (see `web/design/README.md`). Never edited here.
+const DESIGN_TOKENS: &str = include_str!("../web/design/tokens.css");
 
 struct Request {
     method: String,
@@ -514,6 +517,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static str)> {
         "/style.css" => Some(("text/css; charset=utf-8", STYLE_CSS)),
         "/signin.js" => Some(("text/javascript; charset=utf-8", SIGNIN_JS)),
         "/signin.css" => Some(("text/css; charset=utf-8", SIGNIN_CSS)),
+        "/design/tokens.css" => Some(("text/css; charset=utf-8", DESIGN_TOKENS)),
         _ => None,
     }
 }
@@ -870,7 +874,7 @@ fn signed_out(
             "text/html; charset=utf-8",
             SIGNIN_HTML.as_bytes(),
         ),
-        ("GET", "/signin.js" | "/signin.css") => {
+        ("GET", "/signin.js" | "/signin.css" | "/design/tokens.css") => {
             if let Some((kind, text)) = asset(&req.path) {
                 respond(stream, 200, kind, text.as_bytes())
             }
@@ -933,7 +937,7 @@ fn setting_up(
             "text/html; charset=utf-8",
             SIGNIN_HTML.as_bytes(),
         ),
-        ("GET", "/signin.js" | "/signin.css") => {
+        ("GET", "/signin.js" | "/signin.css" | "/design/tokens.css") => {
             if let Some((kind, text)) = asset(&req.path) {
                 respond(stream, 200, kind, text.as_bytes())
             }

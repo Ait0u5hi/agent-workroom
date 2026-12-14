@@ -4,6 +4,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The page's colours, faces and sizes now come from the shared design system, as a pinned copy in
+  `crates/workroom/web/design` (`tokens.css` and `DESIGN-SOURCE`), loaded first on every page, the sign-in page too.
+  `style.css` uses the system's role names (ground, panel, hairline, ink, muted, dim and the rest) and keeps only the
+  shades they do not name. The look is the same except four text greys that move a step so each level of text stays
+  apart from the next: in dark, secondary text #cfcfcf to #bbbbbb, quiet text #9a9a9a to #939393 and the faintest
+  #6e6e6e to #707070; in light, secondary text #333333 to #3a3a3a. `make design` refuses a copy edited here.
 - On a phone, tapping a task's Review or Chat tab opens it again. The tap landed on the tab's short name, which the page
   did not take as the tab.
 - On a phone the page is one frame the size of what shows on the screen, and every bar is a row in it: the header,
