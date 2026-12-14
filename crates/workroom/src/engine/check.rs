@@ -18,6 +18,41 @@ const MAX_CHECK_OUTPUT: usize = 32 * 1024;
 const MAX_REVIEW_CHECK_OUTPUT: usize = 4 * 1024;
 /// The longest command taken.
 const MAX_COMMAND: usize = 2000;
+/// The most folders a check carries in, and the longest path of one.
+const MAX_CARRY: usize = 20;
+const MAX_CARRY_PATH: usize = 200;
+
+/// The folders a project's check carries in from the worktree, as the person wrote them (by commas or lines), each a
+/// path below the project's top: no `..`, no `.git`, not absolute. Doubles go. Empty is none.
+pub(super) fn carry_paths(text: &str) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in text.split([',', '\n']) {
+        let p = raw.trim().trim_end_matches('/');
+        if p.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = p.split('/').collect();
+        if p.starts_with('/')
+            || p.len() > MAX_CARRY_PATH
+            || p.contains('\0')
+            || parts
+                .iter()
+                .any(|c| c.is_empty() || *c == "." || *c == "..")
+            || parts[0] == ".git"
+        {
+            return Err(format!(
+                "{p}: a folder to carry in is a path below the project's top, such as node_modules or web/node_modules"
+            ));
+        }
+        if !out.iter().any(|o| o == p) {
+            out.push(p.to_string());
+        }
+    }
+    if out.len() > MAX_CARRY {
+        return Err(format!("a check carries in at most {MAX_CARRY} folders"));
+    }
+    Ok(out)
+}
 
 /// The end of a text, cut on a character, with what was cut said in front.
 fn tail(text: &str, max: usize) -> String {
@@ -58,8 +93,62 @@ impl Engine {
                 format!("a check command is one shell command of at most {MAX_COMMAND} bytes"),
             ));
         }
+        // The folders the check carries in, when they are sent: checked before anything is changed.
+        let carry = match &body["carry"] {
+            Value::Null => None,
+            Value::String(t) => Some(carry_paths(t).map_err(|e| no(400, e))?.join(",")),
+            Value::Array(list) => {
+                let words: Vec<&str> = list.iter().map(|v| v.as_str().unwrap_or("/")).collect();
+                Some(
+                    carry_paths(&words.join(","))
+                        .map_err(|e| no(400, e))?
+                        .join(","),
+                )
+            }
+            _ => {
+                return Err(no(
+                    400,
+                    "carry is a list of folders, or one text with commas",
+                ))
+            }
+        };
+        if let Some(carry) = carry.filter(|c| project["check_carry"].as_str() != Some(c.as_str())) {
+            self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE projects SET check_carry = ?1 WHERE id = ?2",
+                    params![carry, project_id],
+                )
+            })?;
+            self.rec(
+                "person",
+                "project.check_carry",
+                &format!("project/{project_id}"),
+                json!({"project": project_id, "carry": carry}),
+            )
+            .map_err(|e| {
+                no(
+                    500,
+                    format!("the change could not be written to the record: {e}"),
+                )
+            })?;
+            // What an earlier check carried in stays in a task's check copy as ignored files: start those afresh.
+            let tasks = self.db(|c| {
+                db::rows(
+                    c,
+                    "SELECT id FROM tasks WHERE project_id = ?1",
+                    params![project_id],
+                )
+            })?;
+            for t in tasks {
+                if !lock(&self.checking).contains_key(&t["id"].as_i64().unwrap_or(0)) {
+                    self.drop_check_copy(t["id"].as_i64().unwrap_or(0));
+                }
+            }
+            self.emit(0, 0, "state", json!({"project": project_id}));
+        }
         if project["check_command"].as_str() == Some(command.as_str()) {
-            return Ok(project);
+            return self.row("projects", project_id);
         }
         self.db(|c| {
             db::exec(
@@ -184,7 +273,24 @@ impl Engine {
         let clock = std::time::Instant::now();
         // The project's own tool folders, when it has them: the check runs what the agent ran with.
         let agent = self.agent_for(project["path"].as_str().unwrap_or(""));
-        let end = self.check_in_sandbox(cid, task_id, agent, &worktree, &head, &command);
+        let carry = carry_paths(project["check_carry"].as_str().unwrap_or("")).unwrap_or_default();
+        // The check runs on the commit, not on the worktree: see `check_copy`.
+        let end = match self.check_copy(task_id, &worktree, &head) {
+            Err(e) => CheckEnd {
+                state: "error",
+                exit_code: None,
+                output: String::new(),
+                why: format!("the commit could not be laid out for the check: {e}"),
+            },
+            Ok(copy) => {
+                let carried = carry_in(&worktree, &copy, &carry);
+                let mut end = self.check_in_sandbox(cid, task_id, agent, &copy, &command);
+                if !carried.is_empty() {
+                    end.output = format!("{}\n{}", carried.join("\n"), end.output);
+                }
+                end
+            }
+        };
         let ms = clock.elapsed().as_millis() as i64;
         let output = tail(&redact(&end.output), MAX_CHECK_OUTPUT);
         let _ = self.db(|c| {
@@ -216,8 +322,7 @@ impl Engine {
         cid: i64,
         task_id: i64,
         agent: &AgentEntry,
-        worktree: &Path,
-        head: &str,
+        copy: &Path,
         command: &str,
     ) -> CheckEnd {
         let failed = |why: String| CheckEnd {
@@ -225,15 +330,6 @@ impl Engine {
             exit_code: None,
             output: String::new(),
             why,
-        };
-        // The check runs on the commit, not on the worktree: see `check_copy`.
-        let copy = match self.check_copy(task_id, worktree, head) {
-            Ok(copy) => copy,
-            Err(e) => {
-                return failed(format!(
-                    "the commit could not be laid out for the check: {e}"
-                ))
-            }
         };
         let dir = self.home.join("checks").join(format!("c{cid}"));
         if let Err(e) = make_private_dir(&dir) {
@@ -266,7 +362,7 @@ impl Engine {
             Ok(f) => f,
             Err(e) => return failed(format!("the sandbox could not be made: {e}")),
         };
-        let end = match fence.hand_in(&copy) {
+        let end = match fence.hand_in(copy) {
             Err(e) => failed(format!(
                 "the commit could not be handed to the sandbox: {e}"
             )),
@@ -531,6 +627,73 @@ impl Engine {
 }
 
 /// The SHA-256 of a text, in hex: the record keeps the output's hash, not the output.
+/// Is every folder on the way from `top` to `rel` a folder and not a link? One that is not there counts as
+/// `missing_ok` says.
+fn no_link_on_the_way(top: &Path, rel: &str, missing_ok: bool) -> bool {
+    let mut at = top.to_path_buf();
+    for part in rel.split('/') {
+        at.push(part);
+        match std::fs::symlink_metadata(&at) {
+            Ok(m) if m.is_dir() => {}
+            Ok(_) => return false,
+            Err(_) => return missing_ok,
+        }
+    }
+    true
+}
+
+/// Bring the folders the project names from the worktree into the check's copy, in place of what an earlier check
+/// left there: only a folder the ignore rules leave out and git does not track (installed packages, say), since the
+/// commit holds the rest. Its contents are the agent's, as they are in the worktree; the person chose to let them in.
+/// No link is followed on the way to it, in the worktree or the copy. Returns a line for each, for the output.
+fn carry_in(worktree: &Path, copy: &Path, carry: &[String]) -> Vec<String> {
+    let mut said = Vec::new();
+    for rel in carry {
+        let (src, dst) = (worktree.join(rel), copy.join(rel));
+        let not = |why: &str| format!("Workroom: {rel} not carried in: {why}");
+        if !no_link_on_the_way(worktree, rel, false) {
+            said.push(not("no such folder in the worktree"));
+            continue;
+        }
+        if !worktree::ignored_untracked(worktree, rel) {
+            said.push(not(
+                "the ignore rules do not leave it out, so the commit's files are what count",
+            ));
+            continue;
+        }
+        if !no_link_on_the_way(copy, rel, true) {
+            said.push(not("the commit has a link or a file on its way"));
+            continue;
+        }
+        if std::fs::symlink_metadata(&dst).is_ok() {
+            if let Ok(top) = fence::sys::open_dir_readable(&dst) {
+                let _ = fence::remove::empty_dir(&top);
+            }
+            let _ = std::fs::remove_dir(&dst);
+        }
+        let made = dst
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .map_err(|e| e.to_string())
+            .and_then(|_| {
+                std::process::Command::new("/usr/bin/cp")
+                    .args(["-a", "--no-target-directory", "--"])
+                    .arg(&src)
+                    .arg(&dst)
+                    .output()
+                    .map_err(|e| e.to_string())
+            });
+        said.push(match made {
+            Ok(out) if out.status.success() => {
+                format!("Workroom: carried in {rel} from the worktree")
+            }
+            Ok(out) => not(String::from_utf8_lossy(&out.stderr).trim()),
+            Err(e) => not(&e),
+        });
+    }
+    said
+}
+
 fn ledger_sha(text: &str) -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(text.as_bytes())
@@ -542,6 +705,28 @@ fn ledger_sha(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folders_to_carry_in_stay_below_the_top() {
+        assert_eq!(
+            carry_paths(" node_modules/ ,web/vendor\n\nnode_modules").unwrap(),
+            ["node_modules", "web/vendor"]
+        );
+        assert!(carry_paths("").unwrap().is_empty());
+        for bad in [
+            "/abs",
+            "../up",
+            "a/../b",
+            "./x",
+            ".git",
+            ".git/hooks",
+            "a//b",
+        ] {
+            assert!(carry_paths(bad).is_err(), "{bad}");
+        }
+        let many: Vec<String> = (0..=MAX_CARRY).map(|i| format!("d{i}")).collect();
+        assert!(carry_paths(&many.join(",")).is_err());
+    }
 
     #[test]
     fn the_end_of_a_long_output_is_kept_on_a_character() {

@@ -22,6 +22,8 @@ struct Kind {
     /// The hosts its packages are downloaded from, and the files that list packages.
     registries: &'static [&'static str],
     lists: &'static [&'static str],
+    /// Where its packages are usually installed: ignored, so in no commit and not in a check unless carried in.
+    installed: &'static [&'static str],
 }
 
 const KINDS: [Kind; 5] = [
@@ -32,6 +34,7 @@ const KINDS: [Kind; 5] = [
         programs: &["python3"],
         registries: &["pypi.org", "files.pythonhosted.org"],
         lists: &["requirements.txt", "pyproject.toml"],
+        installed: &[".venv"],
     },
     Kind {
         name: "Node.js",
@@ -40,6 +43,7 @@ const KINDS: [Kind; 5] = [
         programs: &["node"],
         registries: &["registry.npmjs.org"],
         lists: &["package.json"],
+        installed: &["node_modules"],
     },
     Kind {
         name: "Rust",
@@ -48,6 +52,7 @@ const KINDS: [Kind; 5] = [
         programs: &["cargo"],
         registries: &["index.crates.io", "static.crates.io"],
         lists: &["Cargo.toml"],
+        installed: &[],
     },
     Kind {
         name: "Go",
@@ -56,6 +61,7 @@ const KINDS: [Kind; 5] = [
         programs: &["go"],
         registries: &["proxy.golang.org"],
         lists: &["go.mod"],
+        installed: &[],
     },
     Kind {
         name: "Ruby",
@@ -64,6 +70,7 @@ const KINDS: [Kind; 5] = [
         programs: &["ruby"],
         registries: &["rubygems.org"],
         lists: &["Gemfile"],
+        installed: &["vendor/bundle"],
     },
 ];
 
@@ -88,6 +95,7 @@ pub fn checks(dir: &Path, reach: &Reach, track: &Result<(), String>) -> Vec<Chec
     };
     out.extend(tools(&kinds, reach));
     out.extend(packages(dir, &kinds, reach));
+    out.extend(check_packages(&kinds));
     out
 }
 
@@ -400,6 +408,30 @@ fn packages(dir: &Path, kinds: &[&Kind], reach: &Reach) -> Vec<Check> {
     )]
 }
 
+/// A task's check gets the commit's files, so packages an agent installs (ignored, in no commit) are not in it unless the
+/// project names their folder for the check to carry in.
+fn check_packages(kinds: &[&Kind]) -> Vec<Check> {
+    let with: Vec<&&Kind> = kinds.iter().filter(|k| !k.installed.is_empty()).collect();
+    if with.is_empty() {
+        return vec![];
+    }
+    let names: Vec<String> = with.iter().map(|k| k.name.to_string()).collect();
+    let folders: Vec<String> = with
+        .iter()
+        .flat_map(|k| k.installed.iter().map(|f| f.to_string()))
+        .collect();
+    vec![check(
+        "check packages",
+        Level::Ok,
+        format!(
+            "A task's check gets the files of its commit only, with no network. If it needs the {} packages an agent installs, name {} as folders the check carries in, beside the check command",
+            list(&names),
+            list(&folders)
+        ),
+        vec![],
+    )]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -466,6 +498,13 @@ mod tests {
         assert_eq!(out.level, Level::Warn);
         assert!(out.said.contains("__pycache__/"), "{}", out.said);
         assert!(out.fix.iter().any(|l| l == "__pycache__/"));
+        // Packages an agent installs are not in a check unless the project names their folder.
+        let pk = find(&checks, "check packages").expect("a Python project is told about its check");
+        assert!(
+            pk.said.contains(".venv") && pk.said.contains("carries in"),
+            "{}",
+            pk.said
+        );
         // Ignored, it passes.
         std::fs::write(t.0.join(".gitignore"), "__pycache__/\n").unwrap();
         let checks = super::checks(&t.0, &nothing(), &Ok(()));

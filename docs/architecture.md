@@ -110,7 +110,8 @@ prints, and any file it has touched.
 - **A weak check.** A passed check says that your command ended with 0 on that commit, and no more. The command runs code
   the agent wrote, so it sees what the agent saw, though not the network or the agent's sign-in. That code also runs
   in the task's earlier checks, and can leave files in the build output they keep for later checks of the same task.
-  A project whose check needs files that are ignored and not committed (installed packages, say) has to make them in
-  the check, which has no network.
+  A project whose check needs files that are ignored and not committed (installed packages, say) names their folders
+  beside the check command, and the check carries those in from the task's worktree as the agent left them: the
+  check's result then also rests on them.
 - **Bad code.** The sandbox limits what an agent can do while it works. It says nothing about what it wrote, so read the
   diff before you merge or run it.

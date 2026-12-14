@@ -116,6 +116,9 @@ try {
   await b.evaluate("(() => { const i = document.querySelector('#project-table .check-command'); i.value = 'test -f a.txt'; i.dispatchEvent(new Event('input')); document.querySelector('#project-table .check-save').click(); })()");
   await b.until("/runs it after each turn/.test(document.querySelector('#toast').textContent)", "the check command to be saved");
   ok(await b.evaluate("document.querySelector('#project-table .check-command').value") === "test -f a.txt", "a check command is set beside the project");
+  await b.evaluate("(() => { const i = document.querySelector('#project-table .check-carry'); i.value = 'node_modules, web/vendor/'; i.dispatchEvent(new Event('input')); document.querySelector('#project-table .check-save').click(); })()");
+  await b.until("document.querySelector('#project-table .check-carry')?.value === 'node_modules,web/vendor'", "the folders to carry in to be saved");
+  ok(true, "beside it, the folders the check carries in from the work are kept, tidied");
   await b.click("#record-pill"); await b.until("document.querySelector('#record-pop').matches(':popover-open') && /entries, each chained/.test(document.querySelector('#record-pop').textContent)", "the record popover");
   ok(/It checks out/.test(await b.text("#record-pop")), "the record button's popover says how many entries there are and that they check out", await b.text("#record-pop"));
   await b.click("#record-pop .rec-open"); await b.wait("#verify-all-banner", 10000);

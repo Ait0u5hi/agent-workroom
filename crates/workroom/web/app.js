@@ -580,14 +580,20 @@ async function turnNotifyOff() { localStorage.setItem(NOTIFY_KEY, "off"); }
 
 // The command Workroom runs on a task's work after each turn of the agent, set per project. Any command that ends
 // with 0 when the work is fine: tests, a linter, a build. Empty means no check.
+// The check gets the files of the task's commit; folders named in the second box (ignored ones, such as installed
+// packages) are carried in from the task's worktree.
 function checkCommandRow(p) {
   const input = h("input", { type: "text", class: "check-command mono", value: p.check_command ?? "", placeholder: "check command, e.g. make test (none)", autocomplete: "off", spellcheck: "false" });
+  const carry = h("input", { type: "text", class: "check-carry mono", value: p.check_carry ?? "", placeholder: "folders it needs from the work, e.g. node_modules (none)", autocomplete: "off", spellcheck: "false",
+    title: "The check gets the files of the task's commit only. Name ignored folders it needs from the task's work, such as installed packages, separated by commas." });
   const save = h("button", { class: "check-save", type: "button", disabled: true, onclick: async () => {
-    const r = await act(() => api("POST", `/api/projects/${p.id}/check-command`, { command: input.value }), input.value.trim() ? "Saved: Workroom runs it after each turn of the agent." : "Saved: no check.");
+    const r = await act(() => api("POST", `/api/projects/${p.id}/check-command`, { command: input.value, carry: carry.value }), input.value.trim() ? "Saved: Workroom runs it after each turn of the agent." : "Saved: no check.");
     if (r) { await loadState(); if (S.open) await refreshTask(); }
   } }, "Save");
-  input.addEventListener("input", () => (save.disabled = input.value.trim() === (p.check_command ?? "")));
-  return h("div", { class: "row check-row", title: "Workroom runs this command itself on a fresh copy of a task's work after each turn of the agent, in a sandbox with no network. A reviewer is told the result." }, input, save);
+  const changed = () => (save.disabled = input.value.trim() === (p.check_command ?? "") && carry.value.trim() === (p.check_carry ?? ""));
+  input.addEventListener("input", changed);
+  carry.addEventListener("input", changed);
+  return h("div", { class: "row check-row", title: "Workroom runs this command itself on the files of a task's commit after each turn of the agent, in a sandbox with no network. A reviewer is told the result." }, input, carry, save);
 }
 const CHECK_WORDS = { running: ["check running", "info"], passed: ["check passed", "ok"], failed: ["check failed", "bad"], error: ["check could not run", "bad"] };
 function checkPill(c) {
@@ -1167,6 +1173,7 @@ const ACTION_WORDS = {
   "settings.project.set": (d) => `set ${settingNoun(d.key)} to ${settingValue(d.key, d.value)} in ${folderName(d.project)}`,
   "settings.project.unset": (d) => `set ${settingNoun(d.key)} in ${folderName(d.project)} back to every project's`,
   "workroom.restart": () => "restarted Workroom", "project.check_command": (d) => (d.command ? `set the check command to ${d.command}` : "took the check command away"),
+  "project.check_carry": (d) => (d.carry ? `let the check carry in ${d.carry.split(",").join(", ")}` : "let the check carry nothing in"),
   "project.clone": (d) => `cloned ${d.url ?? "a repository"}`, "project.new_folder": (d) => `made a new folder ${folderName(d.path ?? d.folder)}`, "project.track": () => "started tracking a folder with git",
   "page.password_chosen": () => "chose the page password", "page.sign_in": () => "signed in to the page", "page.sign_out": () => "signed out of the page", "workroom.start": () => "Workroom started", "session.sandbox": () => "sandbox up", "session.stop": () => "stopped", "work.problem": (d) => `problem: ${d.what ?? ""}`,
   "work.takeback": (d) => `brought back ${d.written ?? 0} file${d.written === 1 ? "" : "s"}${d.removed ? `, ${d.removed} removed` : ""}`,

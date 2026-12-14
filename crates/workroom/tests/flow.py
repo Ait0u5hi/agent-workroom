@@ -1054,6 +1054,22 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(v["check"]["state"] == "passed" and "fine" in v["check"]["output"],
               "a check runs on the commit's files: a folder or file left in the worktree and not committed is not there", str(v["check"]))
         (wt / "late.txt").unlink()
+        # Ignored folders the check needs from the work (installed packages, say) are carried in only when named.
+        (repo24 / ".gitignore").write_text("deps/\n"); git(repo24, "add", "-A"); git(repo24, "commit", "-q", "-m", "ignore deps")
+        status, d = h.call("POST", f"/api/projects/{p22['id']}/check-command", {"command": "cat deps/lib.txt", "carry": "../up"})
+        check(status == 400 and "below the project's top" in d.get("error", ""), "a folder to carry in outside the project is refused", str(d))
+        h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": "cat deps/lib.txt"})
+        t5 = new("Carried", "writenow deps/lib.txt installed-package", proj=p22)
+        h.ok("POST", f"/api/tasks/{t5}/start"); v = h.wait(t5, done)
+        check((pathlib.Path(v["task"]["worktree"]) / "deps" / "lib.txt").is_file() and v["check"]["state"] == "failed",
+              "an ignored folder the agent made is not in the check unless the project names it", str(v["check"]))
+        got = h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": "cat deps/lib.txt", "carry": ["deps/", "deps"]})
+        check(got.get("check_carry") == "deps" and any(e["action"] == "project.check_carry" for e in h.ok("GET", "/api/record?limit=1000")["entries"]), "the folders to carry in are kept on the project, tidied", str(got.get("check_carry")))
+        n_runs = len(record_of(h, t5, "check.run"))
+        h.ok("POST", f"/api/tasks/{t5}/check")
+        v = h.wait(t5, lambda v: len(record_of(h, t5, "check.run")) > n_runs and v["check"]["state"] != "running" and ended(v))
+        check(v["check"]["state"] == "passed" and "installed-package" in v["check"]["output"] and "carried in deps" in v["check"]["output"],
+              "named, it is carried in from the worktree, and the output says so", str(v["check"]))
         h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": ""})
         status, d = h.call("POST", f"/api/tasks/{t2}/check")
         check(status == 409 and "no check command" in d.get("error", ""), "with no command there is no check", str(d))

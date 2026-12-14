@@ -206,6 +206,14 @@ pub fn ignores(dir: &Path, path: &str) -> bool {
         .is_ok_and(|s| s.code() == Some(0))
 }
 
+/// Is `path` (below `dir`) left out by the ignore rules and tracked in no part: something a commit cannot hold, such
+/// as installed packages, that a check may be told to carry in from the worktree.
+pub fn ignored_untracked(dir: &Path, path: &str) -> bool {
+    ignores(dir, path)
+        && run(dir, &["ls-files", "-z", "--", path])
+            .is_ok_and(|(code, out, _)| code == 0 && out.is_empty())
+}
+
 /// A new worktree on a new branch, from the base branch's commit. Returns the commit it starts from.
 pub fn worktree_add(
     repo: &Path,
