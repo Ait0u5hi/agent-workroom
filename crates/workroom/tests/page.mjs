@@ -373,8 +373,10 @@ try {
   const phoneLayout = () => b.evaluate(`(() => {
     const r = (s) => document.querySelector(s).getBoundingClientRect(), W = innerWidth, H = innerHeight;
     const shown = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden";
+    // Text cut short with an ellipsis lies past the edge but is clipped by a box that is inside the screen: that is fine.
+    const clipped = (e) => { for (let a = e.parentElement; a; a = a.parentElement) { const c = getComputedStyle(a); if (c.overflowX !== "visible") { const x = a.getBoundingClientRect(); return c.textOverflow === "ellipsis" && x.left >= -1 && x.right <= W + 1; } } return false; };
     const out = [...document.querySelectorAll("#composer *, #working, #working *, .task-head *")].filter(shown)
-      .filter((e) => { const x = e.getBoundingClientRect(); return x.width > 0 && (x.left < -1 || x.right > W + 1); }).map((e) => e.id || e.className || e.tagName);
+      .filter((e) => { const x = e.getBoundingClientRect(); return x.width > 0 && (x.left < -1 || x.right > W + 1) && !clipped(e); }).map((e) => e.id || e.className || e.tagName);
     const box = r("#composer"), tab = getComputedStyle(document.querySelector("#tabbar")).display === "none" ? H : r("#tabbar").top;
     const s = document.querySelector("#stream"), chat = s.getBoundingClientRect();
     return { sideways: document.scrollingElement.scrollWidth > W, out, boxTop: Math.round(box.top), boxBottom: Math.round(box.bottom), tab: Math.round(tab),
