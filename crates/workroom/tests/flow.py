@@ -1034,6 +1034,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               "the reviewer is told the check's result on the commit it reviews", (rp or [""])[-1][-400:])
         h.ok("POST", f"/api/tasks/{t}/check")
         v = h.wait(t, lambda v: v.get("check") and v["check"]["by"] == "person" and v["check"]["state"] != "running" and ended(v))
+        v_t = v
         check(v["check"]["state"] == "passed" and len(record_of(h, t, "check.run")) == 2, "the person can run the check again by hand", str(v["check"]))
         t2 = new("Checked, failing", "writenow other.txt x", proj=p22)
         h.ok("POST", f"/api/tasks/{t2}/start"); v = h.wait(t2, done)
@@ -1041,6 +1042,18 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               "a check that ends with another code fails, and says how", str(v["check"]))
         h.ok("POST", f"/api/tasks/{t2}/prompt", {"text": "say nothing changed"}); v = h.wait(t2, idle); time.sleep(1.0)
         check(len(record_of(h, t2, "check.run")) == 1, "a turn that leaves the commit as it was is not checked again")
+        # What is in the worktree and in no commit (an empty folder a tool left, a file written after the commit)
+        # is not the check's: it runs on the commit's files.
+        wt = pathlib.Path(v_t["task"]["worktree"])
+        (wt / "left" / ".claude" / ".cc-writes").mkdir(parents=True)
+        (wt / "late.txt").write_text("not committed\n")
+        h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": "test ! -e left && test ! -e late.txt && cat ok.txt"})
+        n_runs = len(record_of(h, t, "check.run"))
+        h.ok("POST", f"/api/tasks/{t}/check")
+        v = h.wait(t, lambda v: len(record_of(h, t, "check.run")) > n_runs and v["check"]["state"] != "running" and ended(v))
+        check(v["check"]["state"] == "passed" and "fine" in v["check"]["output"],
+              "a check runs on the commit's files: a folder or file left in the worktree and not committed is not there", str(v["check"]))
+        (wt / "late.txt").unlink()
         h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": ""})
         status, d = h.call("POST", f"/api/tasks/{t2}/check")
         check(status == 409 and "no check command" in d.get("error", ""), "with no command there is no check", str(d))

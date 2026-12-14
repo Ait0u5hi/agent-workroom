@@ -4,6 +4,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A check runs on the files of the commit it is recorded with, not on the task's worktree. A file or folder an agent
+  or a tool left in the worktree without committing it (an empty `crates/.claude` that broke a Cargo workspace), and
+  the agent's own build output, no longer reach the check or change its result. The build output of the task's
+  earlier checks is kept beside the commit's files, so a rebuild starts from there; it is removed when the task is
+  merged or discarded. A check that needs ignored files it cannot make without the network (installed packages) now
+  has to make them itself.
 - On a short phone screen (a small phone, or the keyboard up) the reply box no longer slips under the tab bar: the tab
   bar steps aside while you write, the task's head drops its second line, and the box's menus are no taller than the
   room above the box. The page tests now open a running task on five phone sizes, with the keyboard going up and down,
