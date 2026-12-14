@@ -11,6 +11,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   into work, Make it a task opens New task on one of your projects with what was said in the chat. Chats live in a
   repository Workroom keeps in its data folder (`chats`), which is not listed among your projects. Before, the page
   could not start anything without a project.
+- What an agent says shows as formatted text, as chat programs show it: bold, `code`, lists (nested too), headings,
+  tables, quotes and code blocks, in the conversation, its question to you and the Review screen. Before, the Markdown
+  showed as written, with its stars and backticks. HTML in it shows as text, only http(s) and mailto links are links
+  (they open in a new tab), pictures are not fetched (each is a link instead), and a wide table or code block scrolls in
+  its own box. A single line break is kept. What you write still shows as you wrote it.
 - A finished task keeps its conversation open. A message to it reopens it: its branch starts again from the tip of the
   base branch, which holds the earlier work, and the agent goes on in the same conversation, told what happened, so
   what it does now is a new change to review and finish. A question that changes nothing leaves the task finished. A

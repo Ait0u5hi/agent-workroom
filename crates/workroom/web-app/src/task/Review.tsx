@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { baseWords, seconds, short } from "../lib/words";
 import { CheckPill } from "./TaskView";
+import { Markdown } from "../lib/Markdown";
 import { useVerified } from "../shell/record";
 
 export type DiffFile = { path: string; add: number; del: number; lines: string[] };
@@ -76,7 +77,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
         <div className="box rv-summary">
           <div id="rv-by" className="dim small">{diff ? `Worked for ${spent < 60 ? `${Math.round(spent)}s` : `${Math.round(spent / 60)}m`} · written by the agent${chat ? "" : r ? ", checked by the reviewer" : ", not reviewed yet"}` : ""}</div>
           <h4>What the agent said last</h4>
-          <div id="rv-said" className="say">{diff ? said?.data?.text ?? "(the agent said nothing)" : ""}</div>
+          <div id="rv-said" className="say md-say">{diff ? (said?.data?.text ? <Markdown text={said.data.text} /> : "(the agent said nothing)") : ""}</div>
         </div>
         <div className="box rv-edited">
           <div><b id="rv-count">{diff ? `Edited ${count} file${count === 1 ? "" : "s"}` : ""}</b> <span id="rv-lines" className="mono small">{diff ? <><span className="add">{`+${add}`}</span> <span className="del">{`−${del}`}</span></> : null}</span></div>
@@ -131,7 +132,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
             </> : <>
               {r.current ? null : <div className="banner bad" id="review-stale">{`This review is of an earlier state of the change (commit ${short(r.head).slice(0, 7) || "unknown"}). The change has moved on since, so the review does not cover it: review again before you finish.`}</div>}
               <div className="dim small" id="review-verdict">{r.verdict === "approve" ? "The reviewer approves." : r.verdict === "request_changes" ? "The reviewer asks for changes." : "The review ended without a verdict."}</div>
-              <div className="review-text">{r.summary || "(the reviewer wrote nothing)"}</div>
+              <div className="review-text md-say">{r.summary ? <Markdown text={r.summary} /> : "(the reviewer wrote nothing)"}</div>
             </>}
           </div>
           <label className="field spaced">Send back with a note<textarea id="sendback-note" ref={sendbackRef} placeholder="What the author should change (optional)" value={sendback} onChange={(e) => setSendback(e.target.value)} /></label>
