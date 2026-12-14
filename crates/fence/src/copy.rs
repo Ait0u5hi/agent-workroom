@@ -353,9 +353,89 @@ pub struct InReport {
     pub bytes: u64,
     /// What was not handed in, and why.
     pub left_out: Vec<(String, String)>,
+    /// Entries passed over because a [`Chosen`] set did not name them (not listed one by one: a build folder
+    /// alone can hold a hundred thousand).
+    pub not_chosen: u64,
 }
 
-struct InState {
+/// The paths a hand-in is limited to, as a caller chose them (say, the files git would commit). A path is
+/// written below the root with `/` between its parts. A chosen path is handed in whole, also when it is a
+/// folder (a git submodule is one path); a folder above a chosen path is made and entered, and nothing else in
+/// it is taken. Anything the set does not reach is passed over without being opened or counted against the
+/// limits, and an empty folder is not reached at all.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Chosen {
+    paths: std::collections::BTreeSet<String>,
+    folders: std::collections::BTreeSet<String>,
+    whole_names: std::collections::BTreeSet<String>,
+}
+
+impl Chosen {
+    /// The set of `paths`. A path that is empty, absolute, or has an empty, `.` or `..` part names nothing that
+    /// can be reached below the root, and is dropped.
+    pub fn new<I: IntoIterator<Item = String>>(paths: I) -> Chosen {
+        let mut chosen = Chosen::default();
+        for path in paths {
+            if path.is_empty()
+                || path.starts_with('/')
+                || path
+                    .split('/')
+                    .any(|p| p.is_empty() || p == "." || p == "..")
+            {
+                continue;
+            }
+            let mut at = 0;
+            while let Some(i) = path[at..].find('/') {
+                chosen.folders.insert(path[..at + i].to_string());
+                at += i + 1;
+            }
+            chosen.paths.insert(path);
+        }
+        chosen
+    }
+
+    /// Take, besides, every entry named one of `names` that sits in a folder the set reaches by its paths (the top
+    /// one included), whole: an installed dependency folder (`node_modules`) beside a chosen `package.json`, say.
+    pub fn with_whole_names(mut self, names: &[&str]) -> Chosen {
+        self.whole_names = names.iter().map(|n| n.to_string()).collect();
+        self
+    }
+
+    /// How many paths were chosen.
+    pub fn len(&self) -> usize {
+        self.paths.len()
+    }
+
+    /// Whether no path was chosen.
+    pub fn is_empty(&self) -> bool {
+        self.paths.is_empty()
+    }
+
+    /// Whether `rel` is taken: it, or a folder it is in, was chosen or is a whole name in a reached folder, or it is
+    /// a folder above a chosen path.
+    fn reaches(&self, rel: &str) -> bool {
+        if self.folders.contains(rel) {
+            return true;
+        }
+        let mut at = Some(rel);
+        while let Some(path) = at {
+            let (parent, name) = match path.rfind('/') {
+                Some(i) => (&path[..i], &path[i + 1..]),
+                None => ("", path),
+            };
+            if self.paths.contains(path)
+                || (self.whole_names.contains(name)
+                    && (parent.is_empty() || self.folders.contains(parent)))
+            {
+                return true;
+            }
+            at = (!parent.is_empty()).then_some(parent);
+        }
+        false
+    }
+}
+
+struct InState<'a> {
     list: List,
     report: InReport,
     budget: u64,
@@ -364,6 +444,7 @@ struct InState {
     name_bytes: u64,
     max_name_bytes: u64,
     me: u32,
+    chosen: Option<&'a Chosen>,
 }
 
 /// Fill the empty folder `work` from the folder `host` and return the hand-in list.
@@ -374,7 +455,18 @@ struct InState {
 /// through a group this user is in, which is no reason to give it to an agent), a file that cannot be
 /// read, a device, pipe or socket, and a name that is not plain text.
 pub fn copy_in(host: &Path, work: &Path, limits: &Limits) -> Result<(List, InReport), Error> {
-    copy_in_as(host, work, limits, sys::uid())
+    copy_in_as(host, work, limits, sys::uid(), None)
+}
+
+/// [`copy_in`] of only what `chosen` reaches: every other entry is passed over and counted in
+/// [`InReport::not_chosen`]. Every rule of [`copy_in`] still holds for what is taken.
+pub fn copy_in_chosen(
+    host: &Path,
+    work: &Path,
+    limits: &Limits,
+    chosen: &Chosen,
+) -> Result<(List, InReport), Error> {
+    copy_in_as(host, work, limits, sys::uid(), Some(chosen))
 }
 
 /// [`copy_in`] for the user id `me`: only that user's files are handed in. (Its own function so that the rule
@@ -384,6 +476,7 @@ pub fn copy_in_as(
     work: &Path,
     limits: &Limits,
     me: u32,
+    chosen: Option<&Chosen>,
 ) -> Result<(List, InReport), Error> {
     let host_fd = open_root(host, "the host folder")?;
     let work_fd = open_root(work, "the work copy")?;
@@ -404,6 +497,7 @@ pub fn copy_in_as(
         name_bytes: 0,
         max_name_bytes: limits.max_name_bytes,
         me,
+        chosen,
     };
     let mut stack = vec![Frame {
         src: host_fd,
@@ -431,7 +525,7 @@ fn in_step(
     top: &Frame,
     name: &OsStr,
     depth: usize,
-    st: &mut InState,
+    st: &mut InState<'_>,
 ) -> Result<Option<Frame>, Error> {
     let Some(work) = top.other.as_ref() else {
         return refused("no folder to fill");
@@ -446,6 +540,10 @@ fn in_step(
     if is_git_folder(&text) {
         let why = "the repository's own data: never handed in";
         st.report.left_out.push((rel, why.to_string()));
+        return Ok(None);
+    }
+    if st.chosen.is_some_and(|c| !c.reaches(&rel)) {
+        st.report.not_chosen += 1;
         return Ok(None);
     }
     st.count += 1;
@@ -1387,7 +1485,7 @@ mod tests {
         // Every file here is this user's, so the copy is run as if for another user: all of them are "theirs".
         // (The host folder itself is the caller's choice and is not judged by owner; what is in it is.)
         let (list, report) =
-            copy_in_as(&host, &work, &Limits::default(), sys::uid() + 1).expect("runs");
+            copy_in_as(&host, &work, &Limits::default(), sys::uid() + 1, None).expect("runs");
         assert_eq!(
             report.left_out,
             [("theirs.txt".to_string(), "not this user's file".to_string())]
@@ -1409,7 +1507,7 @@ mod tests {
         std::fs::write(host.join("d/e/inside.txt"), "under their folder\n").expect("a file");
         std::os::unix::fs::symlink("d/e/inside.txt", host.join("l")).expect("a link");
         let (list, report) =
-            copy_in_as(&host, &work, &Limits::default(), sys::uid() + 1).expect("runs");
+            copy_in_as(&host, &work, &Limits::default(), sys::uid() + 1, None).expect("runs");
         let mut left = report.left_out.clone();
         left.sort();
         assert_eq!(
@@ -1809,6 +1907,101 @@ mod tests {
         );
         let leftovers = std::fs::read_dir(&base).expect("lists").count();
         assert_eq!(leftovers, 2, "no staging folder is left");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_chosen_hand_in_takes_what_was_chosen_and_passes_over_the_rest() {
+        let base = scratch("chosen");
+        let (host, work) = (base.join("host"), base.join("work"));
+        for d in [
+            "src",
+            "target/debug",
+            "crates/.claude/.cc-writes",
+            "vendor/lib/inner",
+            "work",
+        ] {
+            let at = if d == "work" {
+                work.clone()
+            } else {
+                host.join(d)
+            };
+            std::fs::create_dir_all(at).expect("folders");
+        }
+        std::fs::write(host.join("Cargo.toml"), "[workspace]\n").expect("a file");
+        std::fs::write(host.join("src/main.rs"), "fn main() {}\n").expect("a file");
+        std::fs::write(host.join("src/scratch.rs"), "not chosen\n").expect("a file");
+        std::fs::write(host.join("target/debug/tool"), "built\n").expect("a file");
+        std::fs::write(host.join("vendor/lib/inner/x.c"), "int x;\n").expect("a file");
+        for d in [
+            "src/node_modules/m",
+            "node_modules",
+            "elsewhere/node_modules",
+        ] {
+            std::fs::create_dir_all(host.join(d)).expect("folders");
+        }
+        std::fs::write(host.join("src/node_modules/m/i.js"), "1\n").expect("a file");
+        std::fs::write(host.join("node_modules/top.js"), "1\n").expect("a file");
+        std::fs::write(host.join("elsewhere/node_modules/e.js"), "1\n").expect("a file");
+        std::fs::write(host.join("src/node_modulesx"), "not a whole name\n").expect("a file");
+        let chosen = Chosen::new(
+            [
+                "Cargo.toml",
+                "src/main.rs",
+                "vendor/lib",
+                "gone.txt",
+                "../escape",
+                "/abs",
+                "a//b",
+                "",
+            ]
+            .map(String::from),
+        )
+        .with_whole_names(&["node_modules"]);
+        assert_eq!(
+            chosen.len(),
+            4,
+            "a path that cannot be below the root is dropped"
+        );
+        // A limit of thirteen entries, the number taken, is enough: what is passed over is not counted.
+        let limits = Limits {
+            max_files: 13,
+            ..Limits::default()
+        };
+        let (list, report) = copy_in_chosen(&host, &work, &limits, &chosen).expect("runs");
+        let mut taken: Vec<&str> = list.entries.keys().map(String::as_str).collect();
+        taken.sort();
+        assert_eq!(
+            taken,
+            [
+                "Cargo.toml",
+                "node_modules",
+                "node_modules/top.js",
+                "src",
+                "src/main.rs",
+                "src/node_modules",
+                "src/node_modules/m",
+                "src/node_modules/m/i.js",
+                "vendor",
+                "vendor/lib",
+                "vendor/lib/inner",
+                "vendor/lib/inner/x.c",
+            ],
+            "a chosen folder comes whole, as does a whole name in a reached folder; a folder above a chosen path \
+             comes with that path alone"
+        );
+        assert!(!work.join("target").exists(), "build output stays out");
+        assert!(!work.join("crates").exists(), "an empty folder stays out");
+        assert!(!work.join("src/scratch.rs").exists());
+        assert!(
+            !work.join("elsewhere").exists(),
+            "a whole name counts only in a reached folder"
+        );
+        assert_eq!(
+            report.not_chosen, 5,
+            "target, crates, elsewhere, src/scratch.rs and src/node_modulesx"
+        );
+        assert!(report.left_out.is_empty(), "{:?}", report.left_out);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -17,7 +17,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
 6. The work copy is read back into the worktree, and the program commits it on the task's branch, leaving out build
    output such as `__pycache__` that the project does not track. If you gave the project a check command (`make test`,
    a linter, anything that ends with 0 when the work is fine), the program runs it on that commit, in a sandbox of its
-   own with no network and no sign-in, and shows you the result.
+   own with no network and no sign-in, and shows you the result. The check is handed what a clean checkout would hold, as on a CI
+   service, plus the dependencies the agent installed (`node_modules`, `.venv`, `venv`), since it has no network to
+   fetch them. Build output, other ignored files and empty folders stay out, so the result does not depend on what an
+   earlier build or tool left in the worktree.
 7. You read the diff, ask a second agent for a review if you want one, and merge it or send it back.
 
 Each step goes into the record.

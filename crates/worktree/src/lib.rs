@@ -320,6 +320,50 @@ pub fn files(worktree: &Path, max: usize) -> Result<Vec<String>, String> {
     Ok(files)
 }
 
+/// Installed dependencies: folders a project's own tools fill from the network (`npm install`, a virtualenv). They are
+/// not committed, but a check, which has no network, needs them as the agent left them. [`check_view`] leaves their
+/// contents off its list; the caller takes each such folder whole where it sits beside what the list names (in the
+/// fence: `Chosen::with_whole_names`).
+pub const DEPENDENCIES: [&str; 3] = ["node_modules", ".venv", "venv"];
+
+/// What a check is handed, but the installed dependencies (see [`DEPENDENCIES`]): the files git would carry in a commit
+/// of the work copy as it is now, less the build output [`commit_work`] leaves out. Tracked files come even when deleted
+/// since, which the caller then does not find. Empty folders, ignored files and build output are not among them, so a
+/// check runs on what a clean checkout would hold, as on a CI service, and not on what earlier builds or tools left
+/// lying in the worktree.
+pub fn check_view(worktree: &Path) -> Result<Vec<String>, String> {
+    let list = |args: &[&str]| -> Result<Vec<String>, String> {
+        let (listed, cut) = git_capped(worktree, args, 64 << 20)?;
+        if cut {
+            return Err(format!(
+                "git {} listed more than 64 MiB of file names",
+                verb(args)
+            ));
+        }
+        Ok(listed
+            .split('\0')
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect())
+    };
+    let in_dependency = |path: &str| {
+        let parts: Vec<&str> = path.split('/').collect();
+        parts[..parts.len() - 1]
+            .iter()
+            .any(|p| DEPENDENCIES.contains(p))
+    };
+    let mut view = list(&["ls-files", "--cached", "-z"])?;
+    let mut seen = std::collections::BTreeMap::new();
+    for path in list(&["ls-files", "--others", "--exclude-standard", "-z"])? {
+        if !in_dependency(&path) && build_output_of(worktree, &path, &mut seen).is_none() {
+            view.push(path);
+        }
+    }
+    view.sort();
+    view.dedup();
+    Ok(view)
+}
+
 /// The text of a plain file at the top of a commit, up to `max` bytes; nothing when it is not there or is a link.
 pub fn file_at(worktree: &Path, commit: &str, name: &str, max: usize) -> Option<String> {
     let listed = git(worktree, &["ls-tree", "-z", commit, name]).ok()?;
@@ -1061,6 +1105,44 @@ mod tests {
         let merged = merge(&dir, "main", &sha, "Merge task 1").unwrap();
         assert_ne!(merged, sha);
         assert!(dir.join("b.txt").exists());
+    }
+
+    #[test]
+    fn a_check_sees_a_clean_checkout_and_the_installed_dependencies() {
+        let (_temp, dir, _wt) = Temp::repo("view");
+        std::fs::write(
+            dir.join(".gitignore"),
+            "built/\n.venv/\nweb/node_modules/\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[workspace]\n").unwrap();
+        commit_all(&dir, "ignore", "test").unwrap().unwrap();
+        let mk = |p: &str| {
+            let at = dir.join(p);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, "x\n").unwrap();
+        };
+        mk("built/out.bin"); // ignored: out
+        mk("target/debug/tool"); // build output the project does not ignore: out
+        mk("pkg/__pycache__/m.pyc"); // the same, deeper: out
+        mk("pkg/m.py"); // a new file: in
+        mk("newdir/a.txt"); // a folder of new files: in
+        mk(".venv/bin/python"); // an ignored dependency: not listed
+        mk("node_modules/x/index.js"); // a dependency nothing ignores: not listed either
+        std::fs::create_dir_all(dir.join("crates/.claude/.cc-writes")).unwrap(); // empty: out
+        std::fs::remove_file(dir.join("a.txt")).unwrap(); // tracked, gone: listed
+        let view = check_view(&dir).unwrap();
+        // The dependencies are not on the list: the fence takes them whole by name.
+        assert_eq!(
+            view,
+            [
+                ".gitignore",
+                "Cargo.toml",
+                "a.txt",
+                "newdir/a.txt",
+                "pkg/m.py"
+            ]
+        );
     }
 
     #[test]

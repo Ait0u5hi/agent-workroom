@@ -4,6 +4,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A task's check is handed what a clean checkout would hold, as on a CI service, plus the dependencies the agent
+  installed: the files git tracks, new files it does not ignore, and `node_modules`, `.venv` and `venv` folders, which
+  the check needs as it has no network. Build output, other ignored files and empty folders stay out. Before, it got a
+  copy of the whole worktree: an agent's build output (1.6 GB of `target/` on Workroom itself) made a test take a path
+  it skips on a clean checkout and fail, and an empty folder a tool left behind stopped a Cargo workspace from loading.
+  A check that needs some other ignored file (a generated one, say) now has to make it itself; a Rust check builds
+  from scratch each time, as it already did in practice.
 - On a phone a task fills the screen above the tab bar: its conversation scrolls on its own with the reply box docked
   under it, so the box no longer floats mid-screen or covers the conversation, and a conversation read to its end
   stays there when the box or the working row grows. The same answer to an agent's request given twice (a double

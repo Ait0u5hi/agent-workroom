@@ -1035,6 +1035,26 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         h.ok("POST", f"/api/tasks/{t}/check")
         v = h.wait(t, lambda v: v.get("check") and v["check"]["by"] == "person" and v["check"]["state"] != "running" and ended(v))
         check(v["check"]["state"] == "passed" and len(record_of(h, t, "check.run")) == 2, "the person can run the check again by hand", str(v["check"]))
+        # The check sees what a clean checkout would hold, as on a CI service, and the installed dependencies: build
+        # output (ignored or not), other ignored files and an empty folder (a tool's leftover) stay out; a new file git
+        # does not ignore and node_modules come in.
+        wt = pathlib.Path(v["task"]["worktree"])
+        (wt / ".gitignore").write_text("built/\n")
+        (wt / "built").mkdir(); (wt / "built" / "tool").write_text("from an earlier build\n")
+        (wt / "stray" / "inner").mkdir(parents=True)
+        (wt / "new.txt").write_text("not committed yet\n")
+        (wt / "pkg" / "__pycache__").mkdir(parents=True); (wt / "pkg" / "__pycache__" / "m.pyc").write_text("bytes\n")
+        (wt / "node_modules" / "dep").mkdir(parents=True); (wt / "node_modules" / "dep" / "index.js").write_text("1\n")
+        h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": "find . -mindepth 1 | sort"})
+        h.ok("POST", f"/api/tasks/{t}/check")
+        v = h.wait(t, lambda v: v.get("check") and v["check"]["by"] == "person" and v["check"]["state"] != "running" and ended(v)
+                   and len(record_of(h, t, "check.run")) == 3)
+        seen = v["check"]["output"].split()
+        check(v["check"]["state"] == "passed" and "./ok.txt" in seen and "./new.txt" in seen and "./.gitignore" in seen
+              and "./node_modules/dep/index.js" in seen and not any(x.startswith(("./built", "./stray", "./pkg")) for x in seen),
+              "the check is handed a clean checkout and the installed dependencies: no build output, ignored file or empty folder",
+              str(seen))
+        h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": cmd})
         t2 = new("Checked, failing", "writenow other.txt x", proj=p22)
         h.ok("POST", f"/api/tasks/{t2}/start"); v = h.wait(t2, done)
         check(v["check"]["state"] == "failed" and v["check"]["exit_code"] not in (0, None) and v["check"]["why"],

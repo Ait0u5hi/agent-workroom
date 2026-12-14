@@ -3,7 +3,7 @@
 //! | Job | Call |
 //! |---|---|
 //! | start a session in a fence | [`Session::start`]: the session gets its own folder on the host side and an empty work copy in it |
-//! | pass files in | [`Session::hand_in`]: a host folder into the work copy (`copy::copy_in`) |
+//! | pass files in | [`Session::hand_in`]: a host folder into the work copy (`copy::copy_in`); [`Session::hand_in_chosen`] takes only the paths a caller chose |
 //! | run a command in it | [`Session::command`]: a ready [`Command`] that starts a program behind this session's fence. Its three standard streams are the caller's to wire, so input and output are streams |
 //! | pass files out | [`Session::take_back`]: what the agent wrote comes back (`copy::copy_out`). The [`Receipt`] it returns can be made nowhere else: code that will only act on a folder that came back through this path asks for one |
 //! | stop it | [`Session::stop`] ends what still runs in the session's scopes; [`Session::discard`] removes its folder's contents |
@@ -383,10 +383,32 @@ impl Session {
 
     /// Job 3, in: fill the empty work copy from `host`. Once for a session.
     pub fn hand_in(&mut self, host: &Path) -> Result<copy::InReport, Error> {
+        self.hand_in_from(host, None)
+    }
+
+    /// Job 3, in, of only what `chosen` reaches (see [`copy::Chosen`]): everything else in `host` stays out of
+    /// the work copy. Once for a session, as [`Session::hand_in`].
+    pub fn hand_in_chosen(
+        &mut self,
+        host: &Path,
+        chosen: &copy::Chosen,
+    ) -> Result<copy::InReport, Error> {
+        self.hand_in_from(host, Some(chosen))
+    }
+
+    fn hand_in_from(
+        &mut self,
+        host: &Path,
+        chosen: Option<&copy::Chosen>,
+    ) -> Result<copy::InReport, Error> {
         if self.host.is_some() {
             return refused("this session's work copy has been filled already");
         }
-        let (list, report) = copy::copy_in(host, &self.work, &self.limits).map_err(Error::Copy)?;
+        let (list, report) = match chosen {
+            None => copy::copy_in(host, &self.work, &self.limits),
+            Some(c) => copy::copy_in_chosen(host, &self.work, &self.limits, c),
+        }
+        .map_err(Error::Copy)?;
         write_new(&self.list_path(), &list.render()).map_err(|e| {
             Error::Refused(format!(
                 "the hand-in list could not be written ({e}); discard this session"

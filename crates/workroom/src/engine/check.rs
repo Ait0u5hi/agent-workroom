@@ -1,7 +1,9 @@
 //! A project's check: one command the person sets for a project (its tests, a linter, a spell check, a build:
 //! anything that ends with 0 when the work is fine). Workroom runs it itself after each turn of the author that
-//! committed work, and when the person asks. It runs in a sandbox of its own, on a fresh copy of the task's worktree,
-//! with no network and no sign-in, and with the agent's tool folders, so its result is Workroom's evidence and not the
+//! committed work, and when the person asks. It runs in a sandbox of its own, with no network and no sign-in, and with
+//! the agent's tool folders, on a fresh copy of what a clean checkout of the task's worktree would hold, plus the
+//! installed dependencies (`worktree::check_view`: no build output, no other ignored file and no empty folder, as on a
+//! CI service), so its result is Workroom's evidence and not the
 //! agent's word. Each result is tied to the commit it ran on; a reviewer is told it.
 //!
 //! What this does not promise: that the check means anything. It is the person's command. Its copy has no git
@@ -255,11 +257,23 @@ impl Engine {
             Ok(f) => f,
             Err(e) => return failed(format!("the sandbox could not be made: {e}")),
         };
-        let end = match fence.hand_in(worktree) {
+        // What a clean checkout would hold goes in, as on a CI service, with the installed dependencies, as the
+        // check has no network to fetch them: no build output, no other ignored file and no empty folder, so the
+        // result does not hang on what earlier builds or tools left in the worktree. (The agent's own work copy
+        // still has them all.)
+        let end = match worktree::check_view(worktree) {
             Err(e) => failed(format!(
-                "the worktree could not be handed to the sandbox: {e}"
+                "the files of the worktree could not be listed: {e}"
             )),
-            Ok(_) => self.run_fenced(&mut fence, command),
+            Ok(paths) => match fence.hand_in_chosen(
+                worktree,
+                &fence::copy::Chosen::new(paths).with_whole_names(&worktree::DEPENDENCIES),
+            ) {
+                Err(e) => failed(format!(
+                    "the worktree could not be handed to the sandbox: {e}"
+                )),
+                Ok(_) => self.run_fenced(&mut fence, command),
+            },
         };
         fence.stop();
         let _ = fence.discard();
