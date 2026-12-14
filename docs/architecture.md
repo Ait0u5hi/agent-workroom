@@ -72,6 +72,12 @@ prints, and any file it has touched.
   a sign-in another of your Claude sessions renews during a turn is shown in its place; that name is in Workroom's data
   folder while a turn runs. The wall is meant to keep the agent's tools from it (`workroom wall-settings` prints it). It is built from
   the agent program's own features, and no test with the real program has tried to get past it. Do not count on it yet.
+- **A command that looks like it only reads.** By default a command made only of programs that list, read or search
+  files goes ahead without asking (`rules.read_commands`). It is judged by its shape: a list of programs, and for a
+  few of them (`find`, `rg`, `sort`, `uniq`, `sed`) the options that would write a file or start another program. A
+  program that reads its own settings from the work copy is not on the list, but one that does so where this check
+  cannot see would run unasked. It runs in the sandbox like any other command. Set `rules.read_commands = "ask"` to be
+  asked about every command.
 - **Anything you give the agent.** It can read what it is shown and send it to any place on its network list.
 - **Other programs you run.** `workroom start` answers on 127.0.0.1 and refuses other sites' pages. Any program that
   runs as you on this machine can use it without a password: the password guards every other way in (another account

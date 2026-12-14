@@ -120,11 +120,14 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `agent.extra_ro` | `WORKROOM_AGENT_EXTRA_RO` | More read-only folders, `SRC=DST,...` |
 | `rules.edits` | `WORKROOM_RULES_EDITS` | When an agent asks to change a file: `allow`, `ask` or `deny` (default `ask`) |
 | `rules.commands` | `WORKROOM_RULES_COMMANDS` | When it asks to run a command: `allow`, `ask` or `deny` (default `ask`) |
+| `rules.read_commands` | `WORKROOM_RULES_READ_COMMANDS` | A command that only lists, reads or searches files (`ls`, `cat`, `grep`, `sed -n`, `find` without `-exec`...): `allow`, or `ask` to treat it as any other command (default `allow`) |
 | `rules.other_tools` | `WORKROOM_RULES_OTHER_TOOLS` | When it asks to use another tool: `allow`, `ask` or `deny` (default `ask`) |
 | `rules.finish_unreviewed` | `WORKROOM_RULES_FINISH_UNREVIEWED` | Merging a task no review approved as it is: `allow` or `deny` (default `allow`) |
 
 The `rules.*` settings are yours: Workroom ships no rules of its own beyond the defaults above, which ask you about
-everything. A rule that refuses a kind of request wins over "always allow" given in a task. Two things are not rules
+everything but a command that only reads files, as the agent's own reading tools do not ask either. That command is
+judged by its shape (each program in it, joined by `|`, `;`, `&&` or `||`, with no redirection but to `/dev/null`, no
+`$`, no backquote) and it still runs in the sandbox; a refusal of commands refuses it too. A rule that refuses a kind of request wins over "always allow" given in a task. Two things are not rules
 and do not change: a question an agent puts to you is yours to answer, and a reviewing agent may only read. An agent
 cannot change your rules, since the settings file is outside its sandbox, and a change of rule shows "Before you start"
 again at the next start.

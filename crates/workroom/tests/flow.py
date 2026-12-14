@@ -28,7 +28,7 @@ def check(ok, what, detail=""):
 
 
 # The version of "Before you start" this program shows, as a script that accepts it must name it.
-CONSENT = "3"
+CONSENT = "4"
 
 
 class Workroom:
@@ -36,8 +36,10 @@ class Workroom:
         self.home, self.proc, self.url, self.accept = home, None, None, accept
         self.env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "LANG")}
         # A settings file of the person who runs the checks is not read: each run names one that is not there.
+        # Commands that only read (ls, cat, echo) ask here, as every command did before that rule: the checks below run
+        # such commands to see what a request does. part32 checks the rule's default.
         self.env.update(WORKROOM_AGENT_PROGRAM=FAKE, WORKROOM_AGENT_LOGIN_FILE="none", WORKROOM_AGENT_EGRESS="",
-                        WORKROOM_CONFIG=str(pathlib.Path(home).parent / "no-settings.toml"))
+                        WORKROOM_RULES_READ_COMMANDS="ask", WORKROOM_CONFIG=str(pathlib.Path(home).parent / "no-settings.toml"))
         self.env.update(extra_env or {})
 
     def start(self):
@@ -950,7 +952,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               "the page's setup gets the machine's checks, without the port this program listens on", json.dumps(d)[:400])
         v = w.ok("GET", "/api/settings")
         rows = {r["key"]: r for r in v["settings"]}
-        check(v["file"] == str(cfg) and len(rows) == 14 and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
+        check(v["file"] == str(cfg) and len(rows) == 15 and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
         check(rows["port"]["by"] == "flag" and rows["port"]["file_value"] == "7999" and rows["agent.program"]["by"] == "environment"
               and rows["agent.tools"]["by"] == "default", "and says what decided each one: a flag, a variable, the file or the default", json.dumps(rows)[:400])
         check(rows["agent.tools"]["widening"] and not rows["port"]["widening"] and not rows["home"]["page_can_change"]
@@ -1182,7 +1184,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(rows.get("Change files") == "Goes ahead" and rows.get("Run commands") == "Refused"
               and "after a review approved it" in rows.get("Finish a task", ""), "\"Before you start\" says the person's rules", str(rows))
         w.ok("POST", "/api/consent", {"hash": c["hash"]})
-        check(w.ok("GET", "/api/state")["agent"]["rules"] == {"edits": "allow", "commands": "deny", "other_tools": "ask", "finish_unreviewed": "deny"},
+        check(w.ok("GET", "/api/state")["agent"]["rules"] == {"edits": "allow", "commands": "deny", "other_tools": "ask", "read_commands": "ask", "finish_unreviewed": "deny"},
               "the page is told the rules")
         pid = w.ok("POST", "/api/projects", {"path": str(repo22)})["id"]
         t = w.ok("POST", "/api/tasks", {"project_id": pid, "title": "Rules", "prompt": "write a.txt hello\nbash echo ran > b.txt\nsay done"})["id"]
@@ -1267,7 +1269,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         w.ok("POST", f"/api/tasks/{to}/stop")
         v = w.ok("GET", f"/api/projects/{po}/settings")
         rows = {r["key"]: r for r in v["settings"]}
-        check(v["path"] == str(other) and len(rows) == 8 and rows["rules.commands"]["value"] is None and rows["rules.commands"]["every_project"] is None
+        check(v["path"] == str(other) and len(rows) == 9 and rows["rules.commands"]["value"] is None and rows["rules.commands"]["every_project"] is None
               and not v["restart"], "the page lists the settings a project can have, none of them its own yet", json.dumps(v)[:400])
         status, d = w.call("POST", f"/api/projects/{po}/settings", {"key": "agent.program", "value": "/bin/sh"})
         check(status == 400 and "/bin/sh" not in cfg.read_text(), "the page refuses a setting a project cannot have", str(d))
@@ -1487,7 +1489,41 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         rows = {r["area"]: r for r in json.loads(week.stdout or "{}").get("weeks", [])}
         check(week.returncode == 0 and rows.get("store", {}).get("reversals") == 2, "the weekly count of the record counts the reversals", week.stdout + week.stderr)
 
-    for part in (part31, part30, part29, part19, part20, part21, part23, part24, part25, part27, part28, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
+    def part32():
+        """a command that only reads goes ahead without asking by default, one that does more asks, and the rule turns it off"""
+        w = Workroom(base / "h32")
+        w.env.pop("WORKROOM_RULES_READ_COMMANDS")
+        w.start(); others.append(w)
+        p = w.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo32"))})["id"]
+        check(w.ok("GET", "/api/state")["agent"]["rules"]["read_commands"] == "allow", "by default, commands that only read go ahead")
+        t = w.ok("POST", "/api/tasks", {"project_id": p, "title": "Reads", "mode": "ask",
+                                        "prompt": "bash ls -a | head -5\nbash cat README.md 2>/dev/null; wc -l README.md\nbash ls; touch made.txt\nsay done"})["id"]
+        w.ok("POST", f"/api/tasks/{t}/start")
+        v = w.wait(t, lambda v: v["permissions"])
+        by_rule = [e["data"] for e in v["events"] if e["kind"] == "answer" and e["data"].get("by") == "rule"]
+        check([x["input"]["command"] for x in v["permissions"]] == ["ls; touch made.txt"]
+              and [d["input"]["command"] for d in by_rule] == ["ls -a | head -5", "cat README.md 2>/dev/null; wc -l README.md"]
+              and all("only reads" in d["message"] for d in by_rule),
+              "two commands that only read ran without asking, and one that also writes a file asks", str(v["permissions"]))
+        tools = {e["data"]["id"] for e in v["events"] if e["kind"] == "tool"}
+        check(all(e["data"].get("call") in tools for e in v["events"] if e["kind"] in ("ask", "answer")),
+              "a request and its answer name the tool call they are for, so the page can show them as one step")
+        w.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "deny"}); w.wait(t, idle)
+        rules = [e for e in w.ok("GET", f"/api/record?task={t}")["entries"] if e["action"] == "permission.rule"]
+        check(len(rules) == 2 and all("only reads" in e["detail"]["why"] for e in rules), "each is in the record, with why it went ahead", str(rules)[:300])
+        w.kill(signal.SIGTERM)
+        # Set to ask, a command that only reads is a command like any other.
+        a = Workroom(base / "h32b", {"WORKROOM_RULES_READ_COMMANDS": "ask"}).start(); others.append(a)
+        p = a.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo32b"))})["id"]
+        t = a.ok("POST", "/api/tasks", {"project_id": p, "title": "Asks", "mode": "ask", "prompt": "bash ls"})["id"]
+        a.ok("POST", f"/api/tasks/{t}/start")
+        v = a.wait(t, lambda v: v["permissions"])
+        check(a.ok("GET", "/api/state")["agent"]["rules"]["read_commands"] == "ask" and v["permissions"][0]["input"]["command"] == "ls",
+              "with rules.read_commands set to ask, a command that only reads asks", str(v["permissions"]))
+        a.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "allow"}); a.wait(t, idle)
+        a.kill(signal.SIGTERM)
+
+    for part in (part32, part31, part30, part29, part19, part20, part21, part23, part24, part25, part27, part28, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
         try:
             part()
         except Exception as e:

@@ -819,6 +819,7 @@ impl Engine {
                     "edits": a.rules.edits.word(),
                     "commands": a.rules.commands.word(),
                     "other_tools": a.rules.other_tools.word(),
+                    "read_commands": if a.rules.read_commands { "allow" } else { "ask" },
                     "finish_unreviewed": if a.rules.finish_unreviewed { "allow" } else { "deny" },
                 },
             });
@@ -867,6 +868,7 @@ impl Engine {
                     "edits": agent.rules.edits.word(),
                     "commands": agent.rules.commands.word(),
                     "other_tools": agent.rules.other_tools.word(),
+                    "read_commands": if agent.rules.read_commands { "allow" } else { "ask" },
                     "finish_unreviewed": if agent.rules.finish_unreviewed { "allow" } else { "deny" },
                 },
             },

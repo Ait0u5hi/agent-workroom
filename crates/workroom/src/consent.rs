@@ -24,7 +24,7 @@ use store::Store;
 use crate::settings::{self, Settings};
 
 /// Goes up when the text changes in what it says, not for a typo.
-pub const VERSION: u64 = 3;
+pub const VERSION: u64 = 4;
 const SUBJECT: &str = "consent";
 
 /// What the text says about this machine. Each is named, so a change can be shown by name.
@@ -119,6 +119,10 @@ fn rules_facts(r: &Rules) -> Vec<String> {
         })
         .collect();
     out.push(format!(
+        "read_commands={}",
+        if r.read_commands { "allow" } else { "ask" }
+    ));
+    out.push(format!(
         "finish_unreviewed={}",
         if r.finish_unreviewed { "allow" } else { "deny" }
     ));
@@ -164,6 +168,14 @@ fn project_line(dir: &str, keys: &[&str], agent: &AgentEntry) -> String {
                         .map(|(s, d)| format!("{s} as {d}"))
                         .collect()
                 )
+            ),
+            "rules.read_commands" => format!(
+                "commands that only read: {}",
+                if agent.rules.read_commands {
+                    "allow"
+                } else {
+                    "ask"
+                }
             ),
             "rules.finish_unreviewed" => format!(
                 "finishing a task no review approved: {}",
@@ -231,6 +243,25 @@ fn rules_rows(rules: &[String]) -> (Vec<Value>, Vec<String>) {
             }
         })
         .collect();
+    // Commands that only read follow the rule on commands unless that lets them through or refuses them all.
+    if word("commands") == "ask" || word("commands").is_empty() {
+        rows.insert(
+            2,
+            if word("read_commands") == "ask" {
+                rule_row(
+                    "Run commands that only read files, such as ls, cat or grep",
+                    "Asks you first",
+                    "ask",
+                )
+            } else {
+                rule_row(
+                    "Run commands that only read files, such as ls, cat or grep",
+                    "Goes ahead",
+                    "ok",
+                )
+            },
+        );
+    }
     rows.push(if word("finish_unreviewed") == "deny" {
         rule_row(
             "Finish a task",
@@ -773,7 +804,7 @@ mod tests {
 
     /// The hash of `facts()`'s text. A change to it asks everyone again, so it changes only with VERSION.
     const TEXT_OF_THIS_VERSION: &str =
-        "45e4ef837164d9adf1250a8cb91c09078ab684596b17438299afeebae740410f";
+        "594c363809ca93b1f5f5f090172fb3453f2b1c836b1541c7279da52c4b06de63";
 
     fn facts() -> Facts {
         Facts {
@@ -920,11 +951,23 @@ mod tests {
             "Change files: Asks you first",
             "Run commands: Asks you first",
             "Use other tools, such as fetching a web page: Asks you first",
+            "Run commands that only read files, such as ls, cat or grep: Goes ahead",
             "Finish a task: Only when you press Finish",
         ] {
             assert!(text.contains(rule), "{rule}: {text}");
         }
-        assert!(!text.contains("Goes ahead"), "{text}");
+        assert_eq!(text.matches("Goes ahead").count(), 1, "{text}");
+        let mut asks = facts();
+        asks.rules = rules_facts(&Rules {
+            read_commands: false,
+            ..Rules::default()
+        });
+        assert!(
+            one_line(&asks).contains("such as ls, cat or grep: Asks you first"),
+            "{}",
+            one_line(&asks)
+        );
+        assert_ne!(hash(&asks), hash(&facts()));
         assert!(
             text.contains("you can let it change files without asking"),
             "{text}"
@@ -939,6 +982,10 @@ mod tests {
         let text = one_line(&f);
         assert!(text.contains("Change files: Goes ahead"), "{text}");
         assert!(text.contains("Run commands: Refused"), "{text}");
+        assert!(
+            !text.contains("only read files"),
+            "refused commands are refused, reading or not: {text}"
+        );
         assert!(text.contains("after a review approved it"), "{text}");
         assert!(
             !text.contains("you can let it change files without asking"),

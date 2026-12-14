@@ -106,14 +106,20 @@ impl Kind {
 
 /// The variable of the rule on finishing a task without an approving review.
 pub const FINISH_UNREVIEWED_VAR: &str = "WORKROOM_RULES_FINISH_UNREVIEWED";
+/// The variable of the rule on commands that only read (`reading::only_reads`).
+pub const READ_COMMANDS_VAR: &str = "WORKROOM_RULES_READ_COMMANDS";
 
-/// The person's standing rules. The default of each is what Workroom did before there were rules: every request asks,
-/// and a task may be finished without a review when the person chooses to.
+/// The person's standing rules. Every request asks by default, but for a command that only reads files (listing,
+/// reading, searching), which goes ahead as the agent program's own reading tools do; and a task may be finished
+/// without a review when the person chooses to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rules {
     pub edits: Answer,
     pub commands: Answer,
     pub other_tools: Answer,
+    /// May a command that only reads go ahead without asking? Otherwise it is a command like any other. A refusal of
+    /// commands refuses it too.
+    pub read_commands: bool,
     /// May a person finish a task (merge it, for a git project) that no review approved as it is now?
     pub finish_unreviewed: bool,
 }
@@ -124,6 +130,7 @@ impl Default for Rules {
             edits: Answer::Ask,
             commands: Answer::Ask,
             other_tools: Answer::Ask,
+            read_commands: true,
             finish_unreviewed: true,
         }
     }
@@ -156,6 +163,15 @@ impl Rules {
                 Kind::OtherTools => rules.other_tools = answer,
             }
         }
+        rules.read_commands = match var(READ_COMMANDS_VAR).as_deref().map(str::trim) {
+            None | Some("") | Some("allow") => true,
+            Some("ask") => false,
+            Some(other) => {
+                return Err(format!(
+                    "rules.read_commands is allow or ask (got {other:?})"
+                ))
+            }
+        };
         rules.finish_unreviewed = match var(FINISH_UNREVIEWED_VAR).as_deref().map(str::trim) {
             None | Some("") | Some("allow") => true,
             Some("deny") => false,
@@ -314,9 +330,19 @@ pub fn decide(
         _ if granted(false) => Decision::Allow("allowed for the rest of this task by a person"),
         _ if granted(true) => Decision::Allow("allowed for this project by a person"),
         Answer::Allow => Decision::Allow("allowed by the person's rules"),
+        Answer::Ask
+            if kind == Kind::Commands
+                && rules.read_commands
+                && command.is_some_and(crate::reading::only_reads) =>
+        {
+            Decision::Allow(READS)
+        }
         Answer::Ask => Decision::Ask,
     }
 }
+
+/// Why a command that only reads went ahead.
+pub const READS: &str = "it only reads files, and the person's rules let such commands go ahead";
 
 /// What a reviewer decided: `approve`, `request_changes` or nothing. Its last line that starts with `VERDICT:` counts,
 /// and no earlier one, also when the last one says something else.
@@ -526,6 +552,37 @@ mod tests {
             decide("author", "Bash", Some("cargo test"), &[g], &deny),
             Decision::Deny(_)
         ));
+    }
+
+    #[test]
+    fn a_command_that_only_reads_goes_ahead_unless_the_rules_say_otherwise() {
+        let d = Rules::default();
+        let run = |c: &str, r: &Rules| decide("author", "Bash", Some(c), &[], r);
+        assert_eq!(run("cat a.txt | head -5", &d), Decision::Allow(READS));
+        assert_eq!(
+            decide("author", "acp:execute", Some("ls -la"), &[], &d),
+            Decision::Allow(READS)
+        );
+        assert_eq!(run("cat a.txt; rm a.txt", &d), Decision::Ask);
+        assert_eq!(decide("author", "Bash", None, &[], &d), Decision::Ask);
+        let ask = with(&[(READ_COMMANDS_VAR, "ask")]).unwrap();
+        assert!(!ask.read_commands);
+        assert_eq!(run("ls", &ask), Decision::Ask);
+        let deny = with(&[("WORKROOM_RULES_COMMANDS", "deny")]).unwrap();
+        assert!(
+            matches!(run("ls", &deny), Decision::Deny(_)),
+            "a refusal of commands refuses reading ones too"
+        );
+        assert!(
+            matches!(
+                decide("reviewer", "Bash", Some("ls"), &[], &d),
+                Decision::Deny(_)
+            ),
+            "a reviewer runs nothing"
+        );
+        assert!(with(&[(READ_COMMANDS_VAR, "deny")])
+            .unwrap_err()
+            .contains("allow or ask"));
     }
 
     #[test]
