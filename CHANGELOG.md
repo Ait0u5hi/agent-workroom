@@ -4,6 +4,16 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A task reads as a conversation. What the agent says comes first; its steps between two replies fold into one line
+  in words ("Read 3 files, searched once, ran 2 commands"), and open to one line a step ("Read AGENTS.md", "Ran cargo
+  test"), with the command or the tool's output a click away. A request and its answer are that step's tag ("waiting
+  for you", "you allowed it"), not three more lines. The request card says what the agent wants and why, in its own
+  words, with Allow, Always allow… and Deny; the task's header names the project, and the branch and rules moved to
+  the details column. The Summary / Normal / Verbose switch is gone.
+- A command that only reads files (`ls`, `cat`, `grep`, `head` and the like, also in a pipe) goes ahead without asking
+  by default, as the agent's own reading tools do. `rules.read_commands = "ask"` turns that off. "Before you start"
+  says so, and its text is version 4, so it is shown again.
+
 - Decisions can be reversed and each area has a level: on the Decisions page a person reverses an agent's decision
   (written to the record as their own decision, naming the agent's entry), and sets how much agents decide alone in
   each area of a project: ask first, decide and report, or decide alone. From the last four weeks' reversals Workroom

@@ -510,7 +510,8 @@ impl Engine {
                 task_id,
                 sid,
                 "answer",
-                json!({"tool": tool, "decision": decision, "by": "rule", "message": why, "input": clip_value(&input, 600)}),
+                json!({"tool": tool, "decision": decision, "by": "rule", "message": why, "input": clip_value(&input, 600),
+                    "call": call["toolCallId"]}),
             );
             self.note(
                 task_id,
@@ -580,7 +581,7 @@ impl Engine {
                     sid,
                     "ask",
                     json!({"permission_id": perm_id, "tool": tool, "input": shown, "description": title,
-                        "question": false}),
+                        "question": false, "call": call["toolCallId"]}),
                 );
                 self.note(
                     task_id,

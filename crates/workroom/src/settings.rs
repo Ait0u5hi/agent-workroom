@@ -31,7 +31,7 @@ use agent::entry::AgentEntry;
 use toml_edit::{value, DocumentMut, Item, Table};
 
 /// Every setting: its key in the file, the environment variable that wins over it, and what it is.
-pub const KEYS: [(&str, &str, &str); 14] = [
+pub const KEYS: [(&str, &str, &str); 15] = [
     (
         "home",
         "WORKROOM_HOME",
@@ -93,6 +93,11 @@ pub const KEYS: [(&str, &str, &str); 14] = [
         "when an agent asks to run a command: allow, ask or deny (default ask)",
     ),
     (
+        "rules.read_commands",
+        "WORKROOM_RULES_READ_COMMANDS",
+        "a command that only lists, reads or searches files (ls, cat, grep and the like): allow, or ask as rules.commands says (default allow)",
+    ),
+    (
         "rules.other_tools",
         "WORKROOM_RULES_OTHER_TOOLS",
         "when an agent asks to use another tool: allow, ask or deny (default ask)",
@@ -105,17 +110,18 @@ pub const KEYS: [(&str, &str, &str); 14] = [
 ];
 
 /// Settings with a few words to choose from, as the page offers them. The empty word is the default.
-pub const CHOICES: [(&str, &[&str]); 5] = [
+pub const CHOICES: [(&str, &[&str]); 6] = [
     ("agent.kind", &["claude", "antigravity", "copilot", "acp"]),
     ("rules.edits", &["allow", "ask", "deny"]),
     ("rules.commands", &["allow", "ask", "deny"]),
+    ("rules.read_commands", &["allow", "ask"]),
     ("rules.other_tools", &["allow", "ask", "deny"]),
     ("rules.finish_unreviewed", &["allow", "deny"]),
 ];
 
 /// Settings that change what an agent can reach, run or do without asking. Setting one shows "Before you start"
 /// again.
-pub const WIDENING: [&str; 11] = [
+pub const WIDENING: [&str; 12] = [
     "agent.kind",
     "agent.program",
     "agent.args",
@@ -125,6 +131,7 @@ pub const WIDENING: [&str; 11] = [
     "agent.extra_ro",
     "rules.edits",
     "rules.commands",
+    "rules.read_commands",
     "rules.other_tools",
     "rules.finish_unreviewed",
 ];
@@ -132,13 +139,14 @@ pub const WIDENING: [&str; 11] = [
 /// Settings a project can have of its own. Each takes the place of the setting of the same name for an agent that works
 /// on that project. The rest (the data folder, the port, the agent program and its sign-in) are the same for every
 /// project; a project that runs another kind of agent gets that kind's program and sign-in as they are found.
-pub const PROJECT_KEYS: [&str; 8] = [
+pub const PROJECT_KEYS: [&str; 9] = [
     "agent.kind",
     "agent.egress",
     "agent.tools",
     "agent.extra_ro",
     "rules.edits",
     "rules.commands",
+    "rules.read_commands",
     "rules.other_tools",
     "rules.finish_unreviewed",
 ];
@@ -155,7 +163,7 @@ const FOLLOW_THE_KIND: [&str; 4] = [
 const PROJECTS: &str = "projects";
 
 /// Settings whose empty value means the default, not none.
-const EMPTY_IS_DEFAULT: [&str; 9] = [
+const EMPTY_IS_DEFAULT: [&str; 10] = [
     "agent.kind",
     "home",
     "host",
@@ -163,6 +171,7 @@ const EMPTY_IS_DEFAULT: [&str; 9] = [
     "agent.program",
     "rules.edits",
     "rules.commands",
+    "rules.read_commands",
     "rules.other_tools",
     "rules.finish_unreviewed",
 ];

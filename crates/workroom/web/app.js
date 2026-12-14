@@ -1,6 +1,6 @@
 // The page. Plain browser JavaScript, no build step. It reads the local API and listens to the live event
 // stream. Everything an agent wrote is put on the page as text, never as markup.
-const S = { state: null, open: null, looked: null, view: null, tab: "session", seen: new Set(), lastEvent: 0, roles: {} };
+const S = { state: null, open: null, looked: null, view: null, tab: "session", seen: new Set(), steps: new Map(), permCall: new Map(), lastEvent: 0, roles: {} };
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
@@ -220,6 +220,7 @@ const SETTING_WORDS = {
   "agent.egress": ["network", "Places agents may reach", "Through a proxy run for each session. Everything else is refused."],
   "rules.edits": ["rules", "Changing a file", "When an agent wants to change a file in its copy of the project."],
   "rules.commands": ["rules", "Running a command", "Tests, installs and scripts, inside the sandbox."],
+  "rules.read_commands": ["rules", "A command that only reads", "Listing, reading and searching files (ls, cat, grep and the like). Ask: these follow the rule on commands."],
   "rules.other_tools": ["rules", "Other tools", "Anything else an agent asks to use."],
   "rules.finish_unreviewed": ["rules", "Finishing without an approving review", "Finishing a change that no review approved as it is."],
   home: ["advanced", "Data folder", "Where tasks, their copies and the record are kept."],
@@ -808,6 +809,7 @@ const STEPS = [["welcome", "Welcome"], ["checks", "Check this machine"], ["rules
 const RULE_WORDS = {
   "rules.edits": ["Changing a file", { allow: "goes ahead, inside the task's copy", ask: "asks you first", deny: "is refused" }],
   "rules.commands": ["Running a command", { allow: "goes ahead, inside the sandbox", ask: "asks you first", deny: "is refused" }],
+  "rules.read_commands": ["Running a command that only reads files (ls, cat, grep)", { allow: "goes ahead, inside the sandbox", ask: "follows the rule above" }],
   "rules.other_tools": ["Using any other tool", { allow: "goes ahead", ask: "asks you first", deny: "is refused" }],
   "rules.finish_unreviewed": ["Finishing a change no review approved", { allow: "you may, with a warning", deny: "is refused: a review must approve it first" }],
 };
@@ -1010,8 +1012,8 @@ const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); retur
 function activityWords(a) {
   if (!a) return "";
   const d = a.data ?? {};
-  if (a.kind === "tool") return `${d.name ?? "tool"} · ${toolWords(d.name, d.input)}`;
-  if (a.kind === "ask") return `asks · ${toolWords(d.tool, d.input)}`;
+  if (a.kind === "tool") return stepWords(d.name, d.input, d.kind).done;
+  if (a.kind === "ask") return d.question ? `asks you: ${d.input?.questions?.[0]?.question ?? ""}` : `asks: ${stepWords(d.tool, d.input, d.tool?.startsWith("acp:") ? d.tool : null).done}`;
   return String(d.text ?? "").split("\n")[0];
 }
 
@@ -1062,7 +1064,7 @@ function needCard(t) {
     if (p.tool === "AskUserQuestion") return h("div", { class: "need", "data-task": t.id, "data-perm": p.id }, head(tag), h("h3", {}, t.title), what, more, h("div", { class: "row" }, open("Answer")));
     return h("div", { class: "need", "data-task": t.id, "data-perm": p.id }, head(tag), h("h3", {}, t.title), what, more,
       h("div", { class: "row" },
-        h("button", { class: "primary need-allow", type: "button", onclick: () => answer(p.id, { decision: "allow" }) }, "Allow once"),
+        h("button", { class: "primary need-allow", type: "button", onclick: () => answer(p.id, { decision: "allow" }) }, "Allow"),
         COMMAND_TOOLS.includes(p.tool) && !p.prefix ? null
           : h("button", { class: "need-always", type: "button", title: p.prefix ? `Allow commands that start with "${p.prefix}" for the rest of this task` : `Allow ${p.tool} for the rest of this task`,
             onclick: () => answer(p.id, { decision: "allow_always", ...(p.prefix ? { prefix: p.prefix } : {}) }) }, p.prefix ? `Always "${p.prefix}" in T${t.id}` : `Always in T${t.id}`),
@@ -1256,7 +1258,7 @@ function renderSandboxView() { $("#sandbox-all").replaceChildren(h("div", { clas
 // ------------------------------------------------------------------ one task
 
 async function openTask(id) {
-  S.open = id; S.looked = null; S.seen = new Set(); S.tab = "session"; asksKey = null; chatLast = null; S.files = null; S.step = null;
+  S.open = id; S.looked = null; S.seen = new Set(); S.steps = new Map(); S.permCall = new Map(); S.tab = "session"; asksKey = null; chatLast = null; S.files = null; S.step = null;
   $("#stream").replaceChildren(); $("#asks").replaceChildren(); $("#followup").value = "";
   showView("task");
   $("#t-key").textContent = `T${id}`;
@@ -1291,19 +1293,18 @@ function renderMeta() {
   $("#t-title").textContent = task.title;
   $("#t-key").textContent = `T${task.id}`;
   $("#t-state").replaceWith(Object.assign(statePill({ ...task, pending: permissions.length }), { id: "t-state" }));
-  // What passes without a question in this task: the choice made with it, and every "always allow" since.
   const rules = S.state?.agent?.rules ?? {};
-  const byRule = [["edits", "file edits"], ["commands", "commands"], ["other_tools", "other tools"]].filter(([k]) => rules[k] === "allow").map(([, w]) => `${w} (your rules)`);
-  const free = [...(task.mode === "accept-edits" && rules.edits !== "allow" && rules.edits !== "deny" ? ["file edits"] : []), ...byRule, ...(S.view.rules ?? [])];
   const cost = sessions.reduce((n, s) => n + (s.cost_usd || 0), 0);
-  $("#t-meta").textContent = [project.name, task.branch ? `branch ${task.branch}` : "", task.model ? `model ${task.model}` : "", free.length ? `allowed without asking: ${free.join(", ")}` : "asks before edits and commands", money(cost)].filter(Boolean).join("  ·  ");
+  // The header says which project, and what it cost so far. The branch, the model and what goes ahead without asking
+  // are in the details beside the conversation.
+  $("#t-meta").textContent = [project.name, cost ? `${money(cost)} so far` : ""].filter(Boolean).join("  ·  ");
   $("#t-note").textContent = turnFailed(task) ? failWords(task.last_turn) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
   $("#t-note").classList.toggle("bad", turnFailed(task));
   const check = S.view.check;
-  // The project's check, when it has one: the details column says where to set one.
-  $("#t-check").replaceChildren(...(!project.check_command ? []
-    : !check ? ["Check ", h("span", { class: "mono" }, project.check_command), ": not run yet."]
-    : [checkPill(check), " ", h("span", { class: "mono" }, check.command), ` on ${short(check.head).slice(0, 7)}`, check.state === "running" ? "" : `, ${seconds(check.duration_ms)}`, check.why ? `: ${check.why}` : ""]));
+  // The project's check, once it ran: how it went, with the command it ran in the pill's tooltip. Before it runs, the
+  // details column says that it has not.
+  $("#t-check").replaceChildren(...(!project.check_command || !check ? []
+    : [Object.assign(checkPill(check), { title: `${check.command} on ${short(check.head).slice(0, 7)}` }), check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`, check.why ? `: ${check.why}` : ""]));
   const running = ["working", "reviewing"].includes(task.state);
   const ready = ["idle", "reviewed"].includes(task.state);
   const review = lastReview();
@@ -1326,10 +1327,10 @@ function renderMeta() {
   $("#act-discard").hidden = running || ["merged", "discarded"].includes(task.state);
   const follow = $("#followup");
   follow.disabled = !ready && !running; $("#followup-send").disabled = !ready && !running;
-  follow.placeholder = task.state === "new" ? "Start the agent first" : task.state === "merged" ? "This task is finished" : task.state === "discarded" ? "This task is discarded" : running ? "The agent is working. /stop stops it" : "Send a follow-up to the agent (it resumes its conversation)";
+  follow.placeholder = task.state === "new" ? "Start the agent first" : task.state === "merged" ? "This task is finished" : task.state === "discarded" ? "This task is discarded" : running ? `${agentName(task.state === "reviewing" ? "reviewer" : "author")} is working…` : `Reply to ${agentName("author")}`;
   $("#act-sendback").disabled = !ready;
-  $("#chip-model").textContent = task.model || "agent's default model";
-  $("#chip-edits").textContent = rules.edits === "allow" ? "file edits: allowed by your rules" : rules.edits === "deny" ? "file edits: refused by your rules" : task.mode === "accept-edits" ? "file edits: allowed in the sandbox" : "file edits: ask me each time";
+  $("#chip-model").textContent = task.model ? capital(task.model) : "Default model";
+  $("#chip-edits").textContent = rules.edits === "allow" ? "Edits go ahead" : rules.edits === "deny" ? "No edits" : task.mode === "accept-edits" ? "Edits go ahead" : "Asks before edits";
   renderAsks(permissions);
   renderWorking();
   renderDetails();
@@ -1368,6 +1369,14 @@ async function loadFiles() {
   // Which buttons a task offers depends on whether it changed anything.
   renderMeta(); renderFinishBar();
 }
+// What passes without a question in this task: the person's rules, the choice made with the task, and every "always
+// allow" since.
+function goesAhead(task, rules, granted) {
+  const byRule = [["edits", "file edits"], ["commands", "commands"], ["other_tools", "other tools"]].filter(([k]) => rules[k] === "allow").map(([, w]) => `${w} (your rules)`);
+  const reading = rules.commands !== "allow" && rules.commands !== "deny" && rules.read_commands !== "ask" ? ["commands that only read"] : [];
+  const free = [...(task.mode === "accept-edits" && rules.edits !== "allow" && rules.edits !== "deny" ? ["file edits"] : []), ...byRule, ...reading, ...(granted ?? [])];
+  return free.length ? free.join(", ") : "nothing: it asks first";
+}
 function renderDetails() {
   const v = S.view;
   if (!v) return;
@@ -1383,7 +1392,7 @@ function renderDetails() {
     task.branch ? ["Branch", task.branch, "mono small"] : null,
     ["Base", `${project.base_branch}${task.base_sha ? ` @ ${short(task.base_sha).slice(0, 7)}` : ""}`, "mono small"],
     ["Model", task.model || "agent's default"],
-    ["File edits", rules.edits === "allow" ? "allowed (your rules)" : rules.edits === "deny" ? "refused (your rules)" : task.mode === "accept-edits" ? "allowed in the sandbox" : "ask me each time"],
+    ["Goes ahead", goesAhead(task, rules, v.rules)],
     ["Runtime", `${spent < 60 ? `${Math.round(spent)}s` : `${mins}m`}${cost ? ` · ${money(cost)}` : ""}`]));
   loadFiles();
   const files = S.files?.list ?? [];
@@ -1420,27 +1429,72 @@ function local(text) {
   if (!home || typeof text !== "string") return text ?? "";
   return text.replaceAll(new RegExp(`${home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/sessions/s\\d+/work/?`, "g"), "");
 }
-// One line per event in the dark stream.
-function toolWords(name, input) {
-  const i = input ?? {};
-  if (name === "Bash") return local(i.command ?? "");
-  if (["Write", "Edit", "Read", "MultiEdit", "NotebookEdit"].includes(name)) return local(i.file_path ?? "") || ".";
-  if (name === "AskUserQuestion") return i.questions?.[0]?.question ?? "";
-  const text = JSON.stringify(i);
-  return text.length > 300 ? `${text.slice(0, 300)}…` : text;
+// What an agent did, in the words a person uses: "Read AGENTS.md", "Searched for “provider” in crates", "Ran cargo
+// test". `done` is the step as it shows in the conversation, `doing` the same while it runs, `cat` the kind of step
+// that the line over a run of steps counts, and `key` what makes two steps the same file.
+const EDIT_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
+const PROGRAM_WORDS = { ls: ["Listed files", "listing files"], cat: ["Read a file", "reading a file"], head: ["Read the start of a file", "reading a file"], tail: ["Read the end of a file", "reading a file"],
+  grep: ["Searched the files", "searching the files"], rg: ["Searched the files", "searching the files"], find: ["Looked for files", "looking for files"], wc: ["Counted lines", "counting lines"],
+  sed: ["Read part of a file", "reading a file"], tree: ["Listed files", "listing files"], pwd: ["Checked the folder", "checking the folder"] };
+const ACP_CATS = { "acp:read": "read", "acp:search": "search", "acp:execute": "run", "acp:edit": "edit", "acp:delete": "edit", "acp:move": "edit", "acp:fetch": "web", "acp:think": "think" };
+const quoted = (s) => `“${String(s ?? "").length > 60 ? `${String(s).slice(0, 60)}…` : s ?? ""}”`;
+const lower1 = (s) => String(s ?? "").replace(/^./, (c) => c.toLowerCase());
+// A shell line in words: what its description says, else its first program (after a `cd`), with a plain subcommand.
+function commandWords(command, description) {
+  if (description) return [capital(description), lower1(description)];
+  const first = String(command ?? "").split(/&&|\|\||[;|\n]/).map((s) => s.trim()).find((s) => s && !/^cd(\s|$)/.test(s)) ?? "";
+  const words = first.split(/\s+/).filter((w) => !/=/.test(w));
+  const program = (words[0] ?? "").split("/").pop();
+  if (PROGRAM_WORDS[program]) return PROGRAM_WORDS[program];
+  const sub = words[1] && /^[a-z][\w:-]*$/.test(words[1]) ? ` ${words[1]}` : "";
+  return program ? [`Ran ${program}${sub}`, `running ${program}${sub}`] : ["Ran a command", "running a command"];
 }
+function stepWords(name, input, kind) {
+  const i = input ?? {};
+  const path = local(i.file_path ?? i.notebook_path ?? i.path ?? "") || ".";
+  if (kind?.startsWith("acp:")) return { done: capital(name), doing: lower1(name), cat: ACP_CATS[kind] ?? "other", key: name };
+  switch (name) {
+    case "Read": return { done: `Read ${path}`, doing: `reading ${path}`, cat: "read", key: path };
+    case "Write": return { done: `Wrote ${path}`, doing: `writing ${path}`, cat: "edit", key: path };
+    case "Edit": case "MultiEdit": case "NotebookEdit": return { done: `Edited ${path}`, doing: `editing ${path}`, cat: "edit", key: path };
+    case "Grep": { const where = i.path && local(i.path) ? ` in ${local(i.path)}` : ""; return { done: `Searched for ${quoted(i.pattern)}${where}`, doing: `searching for ${quoted(i.pattern)}`, cat: "search" }; }
+    case "Glob": return { done: `Looked for files named ${i.pattern ?? ""}`, doing: "looking for files", cat: "search" };
+    case "LS": return { done: `Listed ${path}`, doing: `listing ${path}`, cat: "read", key: path };
+    case "Bash": { const [done, doing] = commandWords(i.command, i.description); return { done, doing, cat: "run" }; }
+    case "BashOutput": return { done: "Checked on a running command", doing: "checking on a command", cat: "run" };
+    case "KillShell": case "KillBash": return { done: "Stopped a running command", doing: "stopping a command", cat: "run" };
+    case "WebFetch": return { done: `Read ${i.url ?? "a web page"}`, doing: "reading a web page", cat: "web" };
+    case "WebSearch": return { done: `Searched the web for ${quoted(i.query)}`, doing: "searching the web", cat: "web" };
+    case "TodoWrite": return { done: "Updated its to-do list", doing: "planning", cat: "plan" };
+    case "Task": case "Agent": return { done: `Handed part of the work to a helper${i.description ? `: ${i.description}` : ""}`, doing: "working with a helper", cat: "other" };
+    case "ExitPlanMode": return { done: "Wrote a plan", doing: "planning", cat: "plan" };
+    default: return { done: `Used ${name ?? "a tool"}`, doing: `using ${name ?? "a tool"}`, cat: "other" };
+  }
+}
+// What a step shows when it is opened: the command it ran, or its to-do list.
+function stepDetail(name, input, kind) {
+  const i = input ?? {};
+  if (name === "Bash" || kind === "acp:execute") return i.command ? `$ ${local(Array.isArray(i.command) ? i.command.join(" ") : i.command)}` : "";
+  if (name === "TodoWrite") return (i.todos ?? []).map((t) => `${t.status === "completed" ? "✓" : t.status === "in_progress" ? "›" : "○"} ${t.content ?? ""}`).join("\n");
+  if (name === "Grep" && (i.glob || i.type)) return `only ${i.glob ?? i.type}`;
+  return "";
+}
+
 // The conversation. Each event goes into the block it belongs to: what you sent, what the agent said and did in one
 // turn (under its name), or what Workroom did to set the session up. Events come one at a time, so the last block is
 // kept and grown while the next event belongs to it. What the agent wrote is put in as text, never as markup.
+//
+// Between two things the agent says, its steps (tools, thinking, the answers to its requests) fold into one line that
+// counts them: "Read 3 files, searched 2 times, ran 1 command". Opened, each step is one line in words, and a step
+// with output opens to show it. A step that failed, was refused or waits on you says so on that line.
 let chatLast = null;
 const hm = (ts) => (ts ? new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "");
 const agentName = (role) => (role === "reviewer" ? "Reviewer" : (S.state?.agent?.id ?? "agent").replace(/^./, (c) => c.toUpperCase()));
-const TOOL_VERB = { Read: "read", Write: "write", Edit: "edit", MultiEdit: "edit", NotebookEdit: "edit", Bash: "run", Grep: "grep", Glob: "find", WebFetch: "fetch", WebSearch: "search", Task: "subagent", TodoWrite: "todo" };
 function block(kind, e) {
   const role = S.roles[e.session_id] ?? "author";
   if (chatLast && chatLast.kind === kind && (kind !== "agent" || chatLast.session === e.session_id)) return chatLast.body;
   let el, body;
-  if (kind === "setup") { el = body = h("div", { class: "setup" }, h("div", { class: "head" }, `Workroom · ${hm(e.ts)}`)); }
+  if (kind === "setup") { body = h("div", { class: "setup-list" }); el = h("details", { class: "setup" }, h("summary", {}, h("span", { class: "setup-sum" }, "Workroom set up the sandbox"), h("span", { class: "dim" }, ` · ${hm(e.ts)}`)), body); }
   else {
     const you = kind === "you";
     const name = you ? "You" : agentName(role);
@@ -1454,12 +1508,76 @@ function block(kind, e) {
 }
 // A line that stands alone ends the block before it.
 function alone(node) { $("#stream").append(node); chatLast = null; }
+
+// The run of steps at the end of an agent's block, or a new one.
+function stepsOf(body) {
+  const last = body.lastElementChild;
+  if (last?.classList.contains("steps")) return last.group;
+  const g = { steps: [], sum: h("span", { class: "steps-sum" }), state: h("span", { class: "steps-state" }), list: h("div", { class: "steps-list" }) };
+  g.el = h("details", { class: "steps", "data-kind": "steps" }, h("summary", {}, g.sum, g.state), g.list);
+  g.el.group = g;
+  body.append(g.el);
+  return g;
+}
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+function sumSteps(g) {
+  const steps = g.steps;
+  const of = (cat) => steps.filter((s) => s.cat === cat);
+  const files = (cat) => new Set(of(cat).map((s) => s.key ?? s.done)).size;
+  const parts = [
+    of("read").length && `read ${plural(files("read"), "file")}`,
+    of("search").length && `searched ${of("search").length === 1 ? "once" : `${of("search").length} times`}`,
+    of("run").length && `ran ${plural(of("run").length, "command")}`,
+    of("edit").length && `changed ${plural(files("edit"), "file")}`,
+    of("web").length && `looked at ${plural(of("web").length, "web page")}`,
+    of("plan").length && "planned",
+    of("other").length && `used ${plural(of("other").length, "other tool")}`,
+  ].filter(Boolean);
+  const real = steps.filter((s) => s.cat !== "think");
+  g.sum.textContent = real.length === 1 ? real[0].done : parts.length ? capital(parts.join(", ")) : "Thought it over";
+  const waiting = steps.filter((s) => s.state === "waiting").length, refused = steps.filter((s) => s.state === "refused").length, failed = steps.filter((s) => s.state === "failed").length;
+  g.state.replaceChildren(...[waiting && h("span", { class: "pill warn" }, "waiting for you"), refused && h("span", { class: "bad" }, `${refused} refused`), failed && h("span", { class: "bad" }, `${failed} failed`)].filter(Boolean));
+}
+function addStep(g, { id, name, kind, input, think }) {
+  const w = think ? { done: "Thought it over", doing: "thinking", cat: "think" } : stepWords(name, input, kind);
+  const s = { id, name, tool: kind ?? name, ...w, state: "", g };
+  const detail = think ? "" : stepDetail(name, input, kind);
+  s.text = h("span", { class: "step-text" }, w.done);
+  s.tag = h("span", { class: "step-tag" });
+  s.out = h("pre", { class: "step-out", hidden: true });
+  s.line = h("button", { type: "button", class: "step-line", "aria-expanded": "false", onclick: () => { if (!s.out.textContent) return; s.out.hidden = !s.out.hidden; s.line.setAttribute("aria-expanded", String(!s.out.hidden)); } },
+    h("span", { class: "step-dot", "aria-hidden": "true" }), s.text, s.tag);
+  s.el = h("div", { class: "step", "data-cat": w.cat, "data-kind": think ? "think" : "tool" }, s.line, detail ? h("div", { class: "step-cmd mono" }, detail) : null, s.out);
+  g.steps.push(s); g.list.append(s.el);
+  if (id) S.steps.set(id, s);
+  sumSteps(g);
+  return s;
+}
+function setOut(s, text, open = false) {
+  s.out.textContent = local(text ?? "").split("\n").slice(0, 40).join("\n");
+  s.el.classList.toggle("has-out", !!s.out.textContent);
+  if (open) { s.out.hidden = false; s.line.setAttribute("aria-expanded", "true"); }
+}
+function setState(s, state, tag = "", title = "") {
+  s.state = state; s.el.dataset.state = state; s.tag.textContent = tag; s.tag.className = `step-tag ${state}`;
+  if (title) s.line.title = title;
+  sumSteps(s.g);
+}
+// The step a request or its answer is for: the tool call it names, else the last step of that tool with no answer yet.
+function stepFor(e, d, body) {
+  const byId = d.call && S.steps.get(d.call);
+  if (byId) return byId;
+  const g = stepsOf(body);
+  const open = [...g.steps].reverse().find((s) => s.tool === d.tool && !s.answered && s.state !== "waiting");
+  return open ?? addStep(g, { id: d.call, name: d.tool, kind: d.tool?.startsWith("acp:") ? d.tool : null, input: d.input });
+}
+const SCOPE_WORDS = { project: "in every task of this project", task: "for the rest of this task" };
 function chatEvent(e) {
   const d = e.data ?? {};
   const k = e.kind;
   const into = (kind, node) => block(kind, e).append(node);
   if (k === "prompt") {
-    if (d.role === "reviewer") return alone(h("div", { class: "event v-normal", "data-kind": k }, "Workroom asked a second agent to review this change (the full request is in the record)."));
+    if (d.role === "reviewer") return alone(h("div", { class: "event", "data-kind": k }, "Workroom asked a second agent to review this change (the full request is in the record)."));
     if (d.by === "person") return into("you", h("div", { class: "say", "data-kind": k }, d.text));
     return alone(h("div", { class: "event", "data-kind": k }, `Workroom to the agent: ${d.text ?? ""}`));
   }
@@ -1471,31 +1589,66 @@ function chatEvent(e) {
   if (k === "decision") return into("agent", decisionRow(d, "event decision"));
   if (k === "decision_reversed") return into("you", h("div", { class: "event decision", "data-kind": k }, h("span", { class: "pill info dec-area" }, d.area ?? ""),
     ` You reversed "${d.was ?? ""}": now ${d.choice ?? ""}`, h("span", { class: "dim" }, ` · ${d.reason ?? ""}`)));
-  if (k === "think") return into("agent", h("div", { class: "think v-verbose", "data-kind": k }, d.text));
-  if (k === "tool") return into("agent", h("div", { class: "toolrow v-normal", "data-kind": k }, h("span", { class: "verb" }, TOOL_VERB[d.name] ?? d.name), h("span", { class: "arg" }, toolWords(d.name, d.input))));
-  if (k === "tool_result") return into("agent", h("div", { class: `toolout ${d.is_error ? "v-normal err" : "v-verbose"}`, "data-kind": k }, `↳ ${local(d.text ?? "").split("\n").slice(0, 8).join("\n")}`));
-  if (k === "ask") return into("agent", h("div", { class: "event ask v-normal", "data-kind": k }, d.question ? `asks you: ${toolWords(d.tool, d.input)}` : `asks to use ${d.tool}: ${toolWords(d.tool, d.input)}`));
+  if (k === "think") { const s = addStep(stepsOf(block("agent", e)), { think: true }); return setOut(s, d.text); }
+  // A question to the person is a part of the conversation, not a step: the question under the agent, the answer under you.
+  if (k === "tool" && d.name === "AskUserQuestion") return null;
+  if (k === "tool") return addStep(stepsOf(block("agent", e)), { id: d.id, name: d.name, kind: d.kind, input: d.input });
+  if (k === "tool_result") {
+    const s = S.steps.get(d.id);
+    if (!s) return null;
+    s.answered = true;
+    if (s.state === "refused") return null;
+    setOut(s, d.text, d.is_error);
+    if (d.is_error) setState(s, "failed", "failed");
+    return null;
+  }
+  if (k === "ask") {
+    if (d.question) {
+      const q = d.input?.questions?.[0]?.question ?? "";
+      S.permCall.set(d.permission_id, "question");
+      return into("agent", h("div", { class: "say asked", "data-kind": k }, h("span", { class: "asked-label" }, "Asks you"), q));
+    }
+    const s = stepFor(e, d, block("agent", e));
+    S.permCall.set(d.permission_id, s);
+    return setState(s, "waiting", "waiting for you");
+  }
   if (k === "answer") {
-    const by = d.by === "person" ? "you" : "a rule";
-    if (d.decision === "deny") return into("agent", h("div", { class: "event bad", "data-kind": k }, `✕ ${d.tool}: refused by ${by}${d.message ? ` (${d.message})` : ""}`));
-    const answers = Object.values(d.answers ?? {}).join(", ");
-    return into("agent", h("div", { class: "event ok", "data-kind": k }, `✓ ${d.tool}: ${answers ? `answered "${answers}"` : "allowed"} by ${by}${d.by !== "person" && d.message ? ` (${d.message})` : ""}${d.decision === "allow_always" ? `, and ${d.prefix ? `commands that start with "${d.prefix}" ` : ""}${d.scope === "project" ? "in every task of this project" : "for the rest of this task"}` : ""}`));
+    if (d.tool === "AskUserQuestion" || S.permCall.get(d.permission_id) === "question") {
+      if (d.decision === "deny") return into("you", h("div", { class: "event", "data-kind": k }, "You did not answer the question."));
+      return into("you", h("div", { class: "say", "data-kind": k }, Object.values(d.answers ?? {}).join(", ")));
+    }
+    const s = (d.permission_id && S.permCall.get(d.permission_id)) || stepFor(e, d, block("agent", e));
+    s.answered = true;
+    const you = d.by === "person";
+    if (d.decision === "deny") {
+      setState(s, "refused", you ? "you said no" : "refused by your rules");
+      return setOut(s, d.message ? (you ? `You said: ${d.message}` : d.message) : "", !!d.message);
+    }
+    const always = d.decision === "allow_always" ? ` · from now on${d.prefix ? ` for "${d.prefix}"` : ""} ${SCOPE_WORDS[d.scope] ?? SCOPE_WORDS.task}` : "";
+    return setState(s, you ? "allowed" : "", you ? `you allowed it${always}` : "", you ? "" : `Went ahead: ${d.message ?? "a rule allowed it"}`);
   }
   if (k === "note") {
-    const ready = /^Sandbox ready/.test(d.text ?? "");
-    return into("setup", h("div", { "data-kind": k }, h("div", { class: `step ${d.error ? "bad" : ""}` }, d.text),
-      (d.lines ?? []).map((x) => h("div", { class: `sub ${ready ? "v-verbose" : ""}` }, x))));
+    const body = block("setup", e);
+    const lines = d.lines ?? [];
+    const row = h("div", { "data-kind": k }, h("div", { class: `step ${d.error ? "bad" : ""}` }, d.text),
+      lines.length ? h("div", { class: "sub" }, lines.map((x) => h("div", {}, x))) : null);
+    body.append(row);
+    const box = body.closest("details");
+    $(".setup-sum", box).textContent = d.error ? d.text : /^Sandbox ready/.test(d.text ?? "") ? "Workroom set up the sandbox" : d.text;
+    if (d.error) { box.open = true; box.classList.add("bad"); }
+    return row;
   }
-  if (k === "result") return alone(h("div", { class: `turn-end v-normal ${d.is_error ? "bad" : ""}`, "data-kind": k }, `turn ended${d.is_error ? " with an error" : ""}${d.num_turns ? ` · ${d.num_turns} steps` : ""}${d.cost_usd ? ` · ${money(d.cost_usd)}` : ""}`));
+  if (k === "result") return alone(h("div", { class: `turn-end ${d.is_error ? "bad" : ""}`, "data-kind": k }, `${d.is_error ? "Stopped with an error" : "Done"}${d.num_turns ? ` · ${plural(d.num_turns, "step")}` : ""}${d.cost_usd ? ` · ${money(d.cost_usd)}` : ""}`));
   if (k === "review") return alone(h("div", { class: `event ${d.verdict === "approve" ? "ok" : "bad"}`, "data-kind": k }, `Review verdict: ${d.verdict === "approve" ? "approve" : d.verdict === "request_changes" ? "changes asked" : "none given"}`));
-  if (k === "raw") return into("agent", h("div", { class: "toolout v-verbose", "data-kind": k }, d.text));
+  if (k === "raw") { const s = addStep(stepsOf(block("agent", e)), { name: "Other output" }); s.text.textContent = "Wrote something Workroom could not read"; return setOut(s, d.text); }
   // The project's check, run by Workroom itself after the turn: its result always shows, its output when it failed.
   if (k === "check") {
-    if (d.state === "running") return alone(h("div", { class: "event v-normal", "data-kind": k }, "Workroom runs the check: ", h("span", { class: "mono" }, d.command ?? "")));
+    if (d.state === "running") return alone(h("div", { class: "event", "data-kind": k, title: d.command ?? "" }, "Workroom is running the project's check…"));
     const passed = d.state === "passed";
-    return alone(h("div", { class: `event ${passed ? "ok" : "bad"}`, "data-kind": k },
-      `${passed ? "✓" : "✕"} check ${passed ? "passed" : d.state === "failed" ? `failed${d.exit_code != null ? ` (exit ${d.exit_code})` : ""}` : "could not run"} on ${short(d.head).slice(0, 7)}${d.why ? `: ${d.why}` : ""} · ${seconds(d.duration_ms)}`,
-      d.output ? h("pre", { class: `toolout ${passed ? "v-verbose" : ""}` }, d.output.split("\n").slice(-12).join("\n")) : null));
+    const words = `${passed ? "✓ The check passed" : d.state === "failed" ? `✕ The check failed${d.exit_code != null ? ` (exit ${d.exit_code})` : ""}` : "✕ The check could not run"}${d.why ? `: ${d.why}` : ""} · ${seconds(d.duration_ms)}`;
+    return alone(h("details", { class: `event check ${passed ? "ok" : "bad"}`, "data-kind": k, open: !passed && !!d.output },
+      h("summary", {}, words), h("div", { class: "mono small dim" }, `$ ${d.command ?? ""} on ${short(d.head).slice(0, 7)}`),
+      d.output ? h("pre", { class: "step-out" }, d.output.split("\n").slice(-12).join("\n")) : null));
   }
 }
 const DECISION_LINE = /^[\s>*`-]*DECISION:/;
@@ -1590,8 +1743,8 @@ for (const id of ["#dec-project", "#dec-days", "#dec-sample"]) $(id).addEventLis
 // While an agent works, the last row of the conversation says so: what it is doing now, for how long, and a Stop.
 function noteStep(e) {
   const d = e.data ?? {};
-  const words = { tool: () => `${TOOL_VERB[d.name] ?? d.name} ${toolWords(d.name, d.input)}`, think: () => "thinking", say: () => null, tool_result: () => S.step?.words,
-    check: () => (d.state === "running" ? "Workroom runs the check" : null), prompt: () => (d.role === "reviewer" ? "reading the change" : "starting the turn"), result: () => null }[e.kind];
+  const words = { tool: () => (d.name === "AskUserQuestion" ? "asking you a question" : stepWords(d.name, d.input, d.kind).doing), think: () => "thinking", say: () => null, tool_result: () => S.step?.words,
+    check: () => (d.state === "running" ? "check" : null), prompt: () => (d.role === "reviewer" ? "reading the change" : "getting started"), result: () => null }[e.kind];
   if (!words) return;
   S.step = { words: words(), ts: e.ts };
   renderWorking();
@@ -1605,7 +1758,7 @@ function renderWorking() {
   const since = turn?.started_ts ?? v.task.state_ts ?? Date.now() / 1000;
   const s = Math.max(0, Math.floor(Date.now() / 1000 - since));
   const who = v.task.state === "reviewing" ? "The reviewer" : agentName("author");
-  $(".w-what", el).textContent = `${who} is ${S.step?.words ? (/^(thinking|reading|starting)/.test(S.step.words) ? S.step.words : `working: ${S.step.words}`) : "working"}`;
+  $(".w-what", el).textContent = S.step?.words === "check" ? "Workroom is running the project's check" : `${who} is ${S.step?.words ?? "working"}`;
   $(".w-what", el).title = $(".w-what", el).textContent;
   $(".w-time", el).textContent = s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
 }
@@ -1636,49 +1789,78 @@ function renderAsks(perms) {
   else if (perms.length) box.scrollTop = box.scrollHeight;
 }
 async function answer(id, body) { asksKey = null; await act(() => api("POST", `/api/permissions/${id}/answer`, body)); }
+const COMMAND_TOOLS = ["Bash", "acp:execute"];
+const CHANGE_TOOLS = [...EDIT_TOOLS, "acp:edit", "acp:delete", "acp:move"];
+// What the agent wants, in a few words: the card's title, and what "always allow" lets it do.
+function askTitle(p) {
+  if (COMMAND_TOOLS.includes(p.tool)) return ["wants to run a command", "run commands"];
+  if (p.tool === "Write") return ["wants to write a file", "change files"];
+  if (CHANGE_TOOLS.includes(p.tool)) return ["wants to change a file", "change files"];
+  if (["WebFetch", "acp:fetch"].includes(p.tool)) return ["wants to read a web page", "read web pages"];
+  if (p.tool === "WebSearch") return ["wants to search the web", "search the web"];
+  const name = p.tool.replace(/^acp:/, "");
+  return [`wants to use ${name}`, `use ${name}`];
+}
+const placesWords = (net) => net.map((x) => x.replace(/:443$/, "")).join(", ");
+// One request, one card: what the agent wants and why (its own words, when it gave some), what exactly would run or
+// change, and three answers. "Always allow…" opens the standing answers; "Say no, and why" opens a note for the agent.
 function permissionCard(p) {
   const i = p.input ?? {};
+  const command = COMMAND_TOOLS.includes(p.tool);
   const lines = [];
-  if (p.tool === "Bash") lines.push(`$ ${local(i.command ?? "")}`);
+  if (command && i.command) lines.push(`$ ${local(Array.isArray(i.command) ? i.command.join(" ") : i.command)}`);
   else if (i.file_path) {
     lines.push(local(i.file_path));
     if (typeof i.content === "string") lines.push("", i.content);
     if (typeof i.old_string === "string") lines.push("", "- " + i.old_string, "+ " + (i.new_string ?? ""));
   } else lines.push(JSON.stringify(i, null, 2));
-  const what = p.tool === "Bash" ? "asks to run a command" : ["Write", "Edit", "MultiEdit", "NotebookEdit"].includes(p.tool) ? "asks to change a file" : `asks to use ${p.tool}`;
+  const [title] = askTitle(p);
+  const why = command && i.description ? capital(i.description) : p.description && p.description !== p.tool ? p.description : "";
   const net = S.state?.agent?.network ?? [];
-  const why = h("input", { type: "text", placeholder: "e.g. run only the tests of one part", class: "perm-why" });
+  const where = command ? `It runs in the sandbox, on this task's own copy of the project, and can reach ${net.length ? `only ${placesWords(net)}` : "no network"}.`
+    : CHANGE_TOOLS.includes(p.tool) ? "Only this task's own copy of the project changes. Your project changes when you finish the task." : "";
   const wait = h("span", { class: "wait" }, `waiting ${ago(p.asked_ts)}`);
+  const always = alwaysRow(p);
+  const note = h("input", { type: "text", class: "perm-why", placeholder: "What should it do instead? (optional)" });
+  const denyRow = h("div", { class: "row deny-row", hidden: true }, note, h("button", { class: "danger perm-deny-send", type: "button", onclick: () => answer(p.id, { decision: "deny", message: note.value }) }, "Say no"));
+  const more = h("button", { class: "perm-more", type: "button", "aria-expanded": "false", onclick: () => { always.hidden = !always.hidden; denyRow.hidden = true; more.setAttribute("aria-expanded", String(!always.hidden)); } }, "Always allow…");
+  const explain = h("button", { class: "link perm-deny-note", type: "button", onclick: () => { denyRow.hidden = !denyRow.hidden; always.hidden = true; more.setAttribute("aria-expanded", "false"); if (!denyRow.hidden) note.focus(); } }, "Say no, and why");
   return h("div", { class: "ask-card perm", "data-perm": p.id },
-    h("div", { class: "head" }, h("h4", {}, `${agentName("author")} ${what}`), wait),
+    h("div", { class: "head" }, h("h4", {}, `${agentName("author")} ${title}`), wait),
+    why ? h("div", { class: "ask-why" }, why) : null,
     h("pre", {}, lines.join("\n")),
-    h("div", { class: "note" }, `Runs inside the sandbox on the work copy · network: ${net.length ? net.join(", ") : "none"}`),
-    h("div", { class: "row" },
-      h("button", { class: "primary perm-allow", type: "button", onclick: () => answer(p.id, { decision: "allow" }) }, "Allow once"),
-      h("button", { class: "danger perm-deny", type: "button", onclick: () => answer(p.id, { decision: "deny", message: why.value }) }, "Deny")),
-    alwaysRow(p),
-    h("label", { class: "why" }, "Why not? (sent to the agent with a deny)", why));
+    where ? h("div", { class: "note" }, where) : null,
+    h("div", { class: "row ask-buttons" },
+      h("button", { class: "primary perm-allow", type: "button", onclick: () => answer(p.id, { decision: "allow" }) }, "Allow"),
+      more,
+      h("button", { class: "danger perm-deny", type: "button", onclick: () => answer(p.id, { decision: "deny", message: "" }) }, "Deny"),
+      h("span", { class: "grow" }), explain),
+    always, denyRow);
 }
-const COMMAND_TOOLS = ["Bash", "acp:execute"];
 // "Always allow", for the rest of this task or for every task of its project. On a command it holds for commands that
 // start with the words in the box (the program and its subcommand, to begin with), and only for one simple command:
-// "cargo test" never allows "cargo test; curl ...". Emptied, the box allows every command.
+// "cargo test" never allows "cargo test; curl ...". A command of several parts has no such words: its box starts
+// empty, and every command is offered apart.
 function alwaysRow(p) {
   const project = projectName(S.view?.task?.project_id ?? S.state?.tasks.find((t) => t.id === p.task_id)?.project_id);
   const send = (scope, prefix) => answer(p.id, { decision: "allow_always", scope, ...(prefix ? { prefix } : {}) });
+  const [, doing] = askTitle(p);
+  const scopes = (prefix) => [
+    h("button", { class: "perm-always", type: "button", onclick: () => send("task", prefix()) }, "In this task"),
+    h("button", { class: "perm-always-project", type: "button", onclick: () => send("project", prefix()) }, `In every task of ${project}`)];
   if (!COMMAND_TOOLS.includes(p.tool)) {
-    return h("div", { class: "row always-row" }, h("span", { class: "dim small" }, `Always allow ${p.tool}:`),
-      h("button", { class: "perm-always", type: "button", onclick: () => send("task") }, `in T${p.task_id}`),
-      h("button", { class: "perm-always-project", type: "button", onclick: () => send("project") }, `in project ${project}`));
+    return h("div", { class: "always-row", hidden: true }, h("div", { class: "dim small" }, `Let ${agentName("author")} ${doing} without asking:`), h("div", { class: "row" }, scopes(() => "")));
   }
-  const box = h("input", { type: "text", class: "perm-prefix mono", value: p.prefix ?? "", placeholder: "every command", autocomplete: "off", spellcheck: "false",
+  const box = h("input", { type: "text", class: "perm-prefix mono", value: p.prefix ?? "", placeholder: "e.g. cargo test", autocomplete: "off", spellcheck: "false",
     title: "The words a command must start with. A command with ; & | $ > or the like is never covered, and asks." });
-  const what = () => (box.value.trim() ? `commands that start with "${box.value.trim()}"` : "every command");
-  const t = h("button", { class: "perm-always", type: "button", onclick: () => send("task", box.value.trim()) }, `in T${p.task_id}`);
-  const pr = h("button", { class: "perm-always-project", type: "button", onclick: () => send("project", box.value.trim()) }, `in project ${project}`);
-  const title = () => { t.title = `Allow ${what()} for the rest of T${p.task_id}`; pr.title = `Allow ${what()} in every task of ${project}`; };
-  box.addEventListener("input", title); title();
-  return h("div", { class: "row always-row" }, h("label", { class: "dim small" }, "Always allow commands that start with", box), t, pr);
+  const buttons = scopes(() => box.value.trim());
+  const ready = () => { for (const b of buttons) b.disabled = !box.value.trim(); };
+  box.addEventListener("input", ready); ready();
+  return h("div", { class: "always-row", hidden: true },
+    p.prefix ? null : h("div", { class: "dim small" }, "This command has several parts, so no rule covers it alone. You can still allow the commands that start with some words:"),
+    h("label", { class: "small" }, "Commands that start with", box),
+    h("div", { class: "row" }, buttons,
+      h("button", { class: "link perm-always-all", type: "button", title: "Every command, whatever it is, for the rest of this task", onclick: () => send("task", "") }, "or every command, in this task")));
 }
 // One question with one answer to pick: a click on an option is the answer, sent at once. Several questions, or
 // several answers to pick, are sent together with Send answer. Words of the person's own always go with Send.
@@ -1772,7 +1954,7 @@ async function renderReview(id) {
     : !c ? [h("div", { class: "dim" }, "Check "), h("span", { class: "mono" }, project.check_command), h("span", { class: "dim" }, ": not run yet.")]
     : [h("div", {}, checkPill({ ...c, current: c.head === d.head })), h("div", { class: "mono dim" }, `$ ${c.command}`),
       h("div", { class: "dim" }, `${c.head === d.head ? "on the commit you read" : `on ${short(c.head).slice(0, 7)}, not the commit you read`}${c.state === "running" ? "" : ` · ${seconds(c.duration_ms)}`}${c.why ? ` · ${c.why}` : ""}`),
-      c.output && c.state !== "passed" ? h("pre", { class: "toolout" }, c.output.split("\n").slice(-12).join("\n")) : ""]));
+      c.output && c.state !== "passed" ? h("pre", { class: "step-out" }, c.output.split("\n").slice(-12).join("\n")) : ""]));
   // The review, beside the change.
   const running = task.state === "reviewing";
   $("#rv-verdict").className = `pill ${r ? (r.verdict === "approve" && r.current ? "ok" : "bad") : ""}`;
@@ -2051,15 +2233,6 @@ async function sendFollowup() {
 }
 $("#followup-send").addEventListener("click", sendFollowup);
 $("#followup").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) sendFollowup(); });
-// How much of the conversation shows: what was said, or the steps too, or everything (thinking and tool output).
-$("#density").addEventListener("click", (e) => {
-  const d = e.target?.dataset?.density;
-  if (!d) return;
-  for (const b of $$("#density button")) b.classList.toggle("on", b.dataset.density === d);
-  $("#stream").className = `chat ${d}`;
-  try { localStorage.setItem("workroom.density", d); } catch { /* private mode */ }
-});
-try { const d = localStorage.getItem("workroom.density"); if (d) $(`#density [data-density="${d}"]`)?.click(); } catch { /* private mode */ }
 $("#tabs").addEventListener("click", (e) => { const tab = e.target?.dataset?.tab; if (tab) showTab(tab); });
 fillPicker($("#task-model"), MODEL_OPTIONS, "");
 fillPicker($("#su-model"), MODEL_OPTIONS, "");

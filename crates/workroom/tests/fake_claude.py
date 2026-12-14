@@ -8,6 +8,10 @@ What it does is written in the prompt, one command a line; other lines are ignor
   write PATH TEXT          ask to use Write, and write the file if allowed
   writenow PATH TEXT       write the file without asking (as under "allow file edits")
   bash COMMAND             ask to use Bash, and run it if allowed
+  bashd WHAT|COMMAND       the same, with WHAT as the request's description (as the real program writes one)
+  read PATH                read a file with Read, without asking (as the real program reads its work copy)
+  grep PATTERN             search the work copy with Grep, without asking
+  quiet                    from here on, say nothing after each step (the real program mostly does not)
   ask QUESTION|A|B         ask the person a question with options A and B
   sleep SECONDS
   net HOST PORT            try to reach HOST:PORT through the proxy and say what came back
@@ -83,9 +87,11 @@ out({"type": "system", "subtype": "init", "cwd": os.getcwd(), "session_id": sid,
      "model": opt("--model") or "stand-in", "permissionMode": opt("--permission-mode") or "default", "claude_code_version": "stand-in"})
 reviewing = prompt.startswith("You are the reviewer")
 last = f"turn {state['turns']} of this conversation" + (" (resumed)" if resume else "")
-say(last)
+if not prompt.startswith("quiet"):
+    say(last)
 steps = 0
 linger = 0.0
+quiet = False
 for raw in prompt.split("\n"):
     line = raw.strip()
     if reviewing:
@@ -108,15 +114,30 @@ for raw in prompt.split("\n"):
                 result_of(tid, f"could not write: {e}", True); last = f"could not write {name}: {e}"
         else:
             result_of(tid, got, True); last = f"not allowed to write {name}: {got}"
-        say(last)
-    elif verb == "bash":
-        tid, ok, got = tool("Bash", {"command": rest}, ask=True)
+        if not quiet:
+            say(last)
+    elif verb in ("bash", "bashd"):
+        what, _, command = rest.partition("|") if verb == "bashd" else ("", "", rest)
+        tid, ok, got = tool("Bash", {"command": command, **({"description": what} if what else {})}, ask=True)
         if ok:
             r = subprocess.run(["/bin/sh", "-c", got["command"]], capture_output=True, text=True)
-            result_of(tid, (r.stdout + r.stderr).strip() or f"(exit {r.returncode})", r.returncode != 0); last = f"ran: {rest}"
+            result_of(tid, (r.stdout + r.stderr).strip() or f"(exit {r.returncode})", r.returncode != 0); last = f"ran: {command}"
         else:
             result_of(tid, got, True); last = f"not allowed to run it: {got}"
-        say(last)
+        if not quiet:
+            say(last)
+    elif verb == "read":
+        tid, _, _ = tool("Read", {"file_path": os.path.join(os.getcwd(), rest)}, ask=False)
+        try:
+            result_of(tid, open(os.path.join(os.getcwd(), rest)).read()[:2000])
+        except OSError as e:
+            result_of(tid, f"could not read: {e}", True)
+    elif verb == "grep":
+        tid, _, _ = tool("Grep", {"pattern": rest, "path": os.getcwd()}, ask=False)
+        r = subprocess.run(["grep", "-rln", "--", rest, "."], capture_output=True, text=True)
+        result_of(tid, r.stdout.strip() or "No files found")
+    elif verb == "quiet":
+        quiet = True
     elif verb == "ask":
         parts = rest.split("|")
         q = {"question": parts[0], "header": "Choice", "multiSelect": False, "options": [{"label": p, "description": p} for p in parts[1:]]}

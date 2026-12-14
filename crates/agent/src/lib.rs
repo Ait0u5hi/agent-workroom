@@ -5,5 +5,6 @@ pub mod decisions;
 pub mod entry;
 pub mod guards;
 pub mod kinds;
+pub mod reading;
 pub mod rules;
 pub mod wall;

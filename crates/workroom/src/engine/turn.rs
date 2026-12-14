@@ -609,6 +609,8 @@ impl Engine {
         }
         let tool = req["tool_name"].as_str().unwrap_or("?").to_string();
         let input = req["input"].clone();
+        // The tool call this request is for, as the conversation showed it: the page puts the answer on that step.
+        let call = req["tool_use_id"].clone();
         let (task_id, sid) = (ctx.task_id, ctx.sid);
         let auto = |allowed: bool, why: &str| {
             let response = if allowed {
@@ -622,7 +624,7 @@ impl Engine {
                 task_id,
                 sid,
                 "answer",
-                json!({"tool": tool, "decision": decision, "by": "rule", "message": why, "input": clip_value(&input, 600)}),
+                json!({"tool": tool, "decision": decision, "by": "rule", "message": why, "input": clip_value(&input, 600), "call": call}),
             );
             self.note(
                 task_id,
@@ -682,7 +684,7 @@ impl Engine {
                     sid,
                     "ask",
                     json!({"permission_id": perm_id, "tool": tool, "input": shown, "description": req["description"],
-                        "question": tool == rules::QUESTION_TOOL}),
+                        "question": tool == rules::QUESTION_TOOL, "call": call}),
                 );
                 self.note(
                     task_id,

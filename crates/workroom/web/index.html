@@ -137,7 +137,7 @@
           <button data-tab="record" type="button">Record</button>
         </div>
         <section id="pane-session" class="pane-chat">
-          <div id="stream" class="chat normal" aria-live="polite"></div>
+          <div id="stream" class="chat" aria-live="polite"></div>
           <div id="working" class="working" role="status" hidden><span class="spin" aria-hidden="true"></span><span class="w-what"></span><span class="w-time mono"></span><button id="working-stop" type="button">Stop</button></div>
           <div id="asks"></div>
           <div class="composer">
@@ -146,11 +146,7 @@
               <span id="chip-model" class="pill"></span>
               <span id="chip-edits" class="pill"></span>
               <span class="grow"></span>
-              <span class="small dim" id="density">View:
-                <button class="link" data-density="summary" type="button">Summary</button>
-                <button class="link on" data-density="normal" type="button">Normal</button>
-                <button class="link" data-density="verbose" type="button">Verbose</button>
-              </span>
+              <span class="small dim wide-only">/ for stop, review, finish</span>
               <button id="followup-send" class="primary" type="button">Send</button>
             </div>
           </div>
