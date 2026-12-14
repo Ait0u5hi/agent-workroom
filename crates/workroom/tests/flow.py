@@ -1070,6 +1070,43 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         v = h.wait(t5, lambda v: len(record_of(h, t5, "check.run")) > n_runs and v["check"]["state"] != "running" and ended(v))
         check(v["check"]["state"] == "passed" and "installed-package" in v["check"]["output"] and "carried in deps" in v["check"]["output"],
               "named, it is carried in from the worktree, and the output says so", str(v["check"]))
+        # The base branch is checked too: on its tip after the check changed, so a base that fails shows first.
+        def base_of(pid, want, secs=40):
+            end = time.time() + secs
+            while time.time() < end:
+                p = next(x for x in h.ok("GET", "/api/state")["projects"] if x["id"] == pid)
+                if want(p.get("base_check")):
+                    return p["base_check"]
+                time.sleep(0.2)
+            raise AssertionError(f"timed out on the base check of project {pid}: {p.get('base_check')}")
+        tip = git(repo24, "rev-parse", "HEAD").strip()
+        b = base_of(p22["id"], lambda b: b and b["head"] == tip and b["command"] == "cat deps/lib.txt" and b["state"] != "running")
+        check(b["state"] == "failed" and b["current"] and b["task_id"] == 0,
+              "after the check changes, Workroom runs it on the base branch's tip too, and its result is beside the project", str(b))
+        check(any(e["action"] == "check.base" and e["detail"]["head"] == tip for e in h.ok("GET", "/api/record?limit=1000")["entries"]),
+              "the base branch's check is in the record")
+        v = h.task(t5)
+        check(v.get("base_check") and v["base_check"]["head"] == v["task"]["base_sha"] and v["base_check"]["state"] == "failed",
+              "a task shows the check on the commit it started from", str(v.get("base_check")))
+        n_base = len([e for e in h.ok("GET", "/api/record?limit=1000")["entries"] if e["action"] == "check.base"])
+        h.ok("POST", f"/api/projects/{p22['id']}/check-base")
+        base_of(p22["id"], lambda b: b and b["by"] == "person" and b["state"] != "running")
+        check(len([e for e in h.ok("GET", "/api/record?limit=1000")["entries"] if e["action"] == "check.base"]) == n_base + 1,
+              "the person can check the base branch by hand")
+        # A check that could not run is not a failure: a prepare step that fails, or a program that is not there.
+        h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": "cat deps/lib.txt", "prepare": "echo preparing; exit 3"})
+        n_runs = len(record_of(h, t5, "check.run"))
+        h.ok("POST", f"/api/tasks/{t5}/check")
+        v = h.wait(t5, lambda v: len(record_of(h, t5, "check.run")) > n_runs and v["check"]["state"] != "running" and ended(v))
+        check(v["check"]["state"] == "error" and "prepare step" in v["check"]["why"] and "not checked" in v["check"]["why"] and "preparing" in v["check"]["output"],
+              "a prepare step that fails means the check could not run, and it says the work was not checked", str(v["check"]))
+        h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": "no-such-program-here", "prepare": "true"})
+        n_runs = len(record_of(h, t5, "check.run"))
+        h.ok("POST", f"/api/tasks/{t5}/check")
+        v = h.wait(t5, lambda v: len(record_of(h, t5, "check.run")) > n_runs and v["check"]["state"] != "running" and ended(v))
+        check(v["check"]["state"] == "error" and v["check"]["exit_code"] == 127 and "not there" in v["check"]["why"],
+              "a check whose program is not there could not run; it did not fail", str(v["check"]))
+        h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": "cat deps/lib.txt", "prepare": ""})
         h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": ""})
         status, d = h.call("POST", f"/api/tasks/{t2}/check")
         check(status == 409 and "no check command" in d.get("error", ""), "with no command there is no check", str(d))

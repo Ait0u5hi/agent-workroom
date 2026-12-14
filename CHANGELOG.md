@@ -4,6 +4,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The check also runs on the project's base branch: when a task starts from (or is updated to) a commit not checked
+  yet, when the check changes, and with Check main beside the project. A task whose check fails says whether the same
+  check passed where it started, and a reviewer is told, so a base that was already broken is not blamed on the task.
+- A check that could not run is told apart from one that failed: a project can set a prepare step (an install, a
+  build) that runs first, and when it fails, or the check names a program that is not there (exit 126 or 127), the
+  check "could not run" and says the work was not checked. The reviewer is told to judge the work by reading it.
 - A check runs on the files of the commit it is recorded with, not on the task's worktree. A file or folder an agent
   or a tool left in the worktree without committing it (an empty `crates/.claude` that broke a Cargo workspace), and
   the agent's own build output, no longer reach the check or change its result. The build output of the task's

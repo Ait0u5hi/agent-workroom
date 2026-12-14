@@ -93,7 +93,7 @@
       <div class="view-head"><div><h1>Tasks</h1><p class="dim">Every task that is not discarded.</p></div></div>
       <div id="task-table"></div>
       <h3 class="sec">Projects</h3>
-      <p class="dim small">The check command is what Workroom runs itself on a fresh copy of a task's work after each turn of the agent, in a sandbox with no network. Any command that ends with 0 when the work is fine: tests, a linter, a build.</p>
+      <p class="dim small">The check command is what Workroom runs itself on the files of a task's commit after each turn of the agent, and on the base branch, in a sandbox with no network. A prepare step runs first (an install, a build): when it fails, the check could not run, which is not a failure. Any command that ends with 0 when the work is fine: tests, a linter, a build.</p>
       <div id="project-table"></div>
     </section>
 

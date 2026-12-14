@@ -75,7 +75,7 @@ struct CheckEnd {
 
 impl Engine {
     /// Set or clear a project's check command. An empty command means no check.
-    pub fn set_check_command(&self, project_id: i64, body: &Value) -> R<Value> {
+    pub fn set_check_command(self: &Arc<Self>, project_id: i64, body: &Value) -> R<Value> {
         let project = self.row("projects", project_id)?;
         let command = body["command"]
             .as_str()
@@ -93,6 +93,20 @@ impl Engine {
                 format!("a check command is one shell command of at most {MAX_COMMAND} bytes"),
             ));
         }
+        // The prepare step, when it is sent: one shell command like the check's.
+        let prepare = match &body["prepare"] {
+            Value::Null => None,
+            Value::String(t) if t.trim().len() <= MAX_COMMAND && !t.contains('\0') => {
+                Some(t.trim().to_string())
+            }
+            _ => {
+                return Err(no(
+                    400,
+                    format!("a prepare step is one shell command of at most {MAX_COMMAND} bytes"),
+                ))
+            }
+        };
+        let mut changed = false;
         // The folders the check carries in, when they are sent: checked before anything is changed.
         let carry = match &body["carry"] {
             Value::Null => None,
@@ -141,13 +155,46 @@ impl Engine {
                 )
             })?;
             for t in tasks {
-                if !lock(&self.checking).contains_key(&t["id"].as_i64().unwrap_or(0)) {
-                    self.drop_check_copy(t["id"].as_i64().unwrap_or(0));
+                let id = t["id"].as_i64().unwrap_or(0);
+                if !lock(&self.checking).contains_key(&id) {
+                    self.drop_check_copy(&format!("t{id}"));
                 }
             }
+            if !lock(&self.checking).contains_key(&-project_id) {
+                self.drop_check_copy(&format!("p{project_id}"));
+            }
+            changed = true;
             self.emit(0, 0, "state", json!({"project": project_id}));
         }
+        if let Some(prepare) =
+            prepare.filter(|p| project["check_prepare"].as_str() != Some(p.as_str()))
+        {
+            self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE projects SET check_prepare = ?1 WHERE id = ?2",
+                    params![prepare, project_id],
+                )
+            })?;
+            self.rec(
+                "person",
+                "project.check_prepare",
+                &format!("project/{project_id}"),
+                json!({"project": project_id, "prepare": prepare}),
+            )
+            .map_err(|e| {
+                no(
+                    500,
+                    format!("the change could not be written to the record: {e}"),
+                )
+            })?;
+            self.emit(0, 0, "state", json!({"project": project_id}));
+            changed = true;
+        }
         if project["check_command"].as_str() == Some(command.as_str()) {
+            if changed {
+                self.check_base_again(project_id);
+            }
             return self.row("projects", project_id);
         }
         self.db(|c| {
@@ -170,7 +217,169 @@ impl Engine {
             )
         })?;
         self.emit(0, 0, "state", json!({"project": project_id}));
+        self.check_base_again(project_id);
         self.row("projects", project_id)
+    }
+
+    /// The person asks for the check on the project's base branch now, at its tip.
+    pub fn run_base_check(self: &Arc<Self>, project_id: i64) -> R<Value> {
+        let project = self.row("projects", project_id)?;
+        if project["check_command"].as_str().unwrap_or("").is_empty() {
+            return Err(no(
+                409,
+                "this project has no check command; set one beside the project",
+            ));
+        }
+        self.start_base_check(project_id, "person")?;
+        self.row("projects", project_id)
+    }
+
+    /// Check the base branch's tip again after the check changed (when there is a command to run).
+    fn check_base_again(self: &Arc<Self>, project_id: i64) {
+        let has = self
+            .row("projects", project_id)
+            .is_ok_and(|p| !p["check_command"].as_str().unwrap_or("").is_empty());
+        if has {
+            let _ = self.start_base_check(project_id, "workroom");
+        }
+    }
+
+    /// Check `sha` of the project's base branch, unless it has been checked with the project's command already: a task
+    /// started or updated from it then says whether its base was already broken.
+    pub(super) fn check_base_if_new(self: &Arc<Self>, project_id: i64, sha: &str) {
+        let Ok(project) = self.row("projects", project_id) else {
+            return;
+        };
+        let command = project["check_command"].as_str().unwrap_or("");
+        if command.is_empty() || sha.is_empty() {
+            return;
+        }
+        let seen = self
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT id FROM checks WHERE task_id = 0 AND project_id = ?1 AND head = ?2 AND command = ?3 AND state != 'running'",
+                    params![project_id, sha, command],
+                )
+            })
+            .ok()
+            .flatten()
+            .is_some();
+        if !seen {
+            let _ = self.start_base_check(project_id, "workroom");
+        }
+    }
+
+    /// Like `start_check`, for the project's base branch. One at a time per project; the `checking` map keeps it
+    /// under the project's id made negative.
+    fn start_base_check(self: &Arc<Self>, project_id: i64, by: &str) -> R<()> {
+        {
+            let mut checking = lock(&self.checking);
+            if let Some(again) = checking.get_mut(&-project_id) {
+                *again = true;
+                return Ok(());
+            }
+            checking.insert(-project_id, false);
+        }
+        let me = self.clone();
+        let by = by.to_string();
+        let started = std::thread::Builder::new()
+            .name(format!("check-base-{project_id}"))
+            .spawn(move || loop {
+                me.base_check_once(project_id, &by);
+                let mut checking = lock(&me.checking);
+                if checking.get(&-project_id) == Some(&true) {
+                    checking.insert(-project_id, false);
+                    continue;
+                }
+                checking.remove(&-project_id);
+                break;
+            });
+        if let Err(e) = started {
+            lock(&self.checking).remove(&-project_id);
+            return Err(no(500, format!("the check could not be started: {e}")));
+        }
+        Ok(())
+    }
+
+    /// Run the project's check once on the tip of its base branch, in the project's own copy, and keep and record it.
+    fn base_check_once(&self, project_id: i64, by: &str) {
+        let Ok(project) = self.row("projects", project_id) else {
+            return;
+        };
+        let command = project["check_command"].as_str().unwrap_or("").to_string();
+        let repo = PathBuf::from(project["path"].as_str().unwrap_or(""));
+        let base = project["base_branch"].as_str().unwrap_or("").to_string();
+        if command.is_empty() || !repo.is_dir() {
+            return;
+        }
+        let head = worktree::head_of(&repo, &base).unwrap_or_default();
+        let Ok(cid) = self.db(|c| {
+            db::insert(
+                c,
+                "INSERT INTO checks (task_id, project_id, head, command, by, state, started_ts) VALUES (0, ?1, ?2, ?3, ?4, 'running', ?5)",
+                params![project_id, head, command, by, now()],
+            )
+        }) else {
+            return;
+        };
+        self.emit(0, 0, "state", json!({"project": project_id}));
+        let clock = std::time::Instant::now();
+        let end = self.check_commit(cid, &project, &repo, &head, &format!("p{project_id}"));
+        let ms = clock.elapsed().as_millis() as i64;
+        let output = tail(&redact(&end.output), MAX_CHECK_OUTPUT);
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE checks SET state = ?1, exit_code = ?2, output = ?3, why = ?4, ended_ts = ?5, duration_ms = ?6 WHERE id = ?7",
+                params![end.state, end.exit_code, output, end.why, now(), ms, cid],
+            )
+        });
+        let _ = self.rec(
+            "workroom",
+            "check.base",
+            &format!("project/{project_id}"),
+            json!({"check": cid, "by": by, "command": command, "branch": base, "head": head, "state": end.state,
+                   "exit_code": end.exit_code, "duration_ms": ms, "why": clip(&end.why, 600), "output_sha256": ledger_sha(&output)}),
+        );
+        self.emit(0, 0, "state", json!({"project": project_id}));
+    }
+
+    /// The latest check of the project's base branch: at `sha` when one is given, else at any commit, with whether
+    /// it is at the branch's tip now. Null when there was none.
+    pub(super) fn base_check(&self, project_id: i64, sha: Option<&str>) -> Value {
+        let row = self
+            .db(|c| match sha {
+                Some(sha) => db::one(
+                    c,
+                    "SELECT * FROM checks WHERE task_id = 0 AND project_id = ?1 AND head = ?2 ORDER BY id DESC LIMIT 1",
+                    params![project_id, sha],
+                ),
+                None => db::one(
+                    c,
+                    "SELECT * FROM checks WHERE task_id = 0 AND project_id = ?1 ORDER BY id DESC LIMIT 1",
+                    params![project_id],
+                ),
+            })
+            .ok()
+            .flatten();
+        let Some(mut row) = row else {
+            return Value::Null;
+        };
+        let tip = self
+            .row("projects", project_id)
+            .ok()
+            .and_then(|p| {
+                worktree::head_of(
+                    Path::new(p["path"].as_str().unwrap_or("")),
+                    p["base_branch"].as_str().unwrap_or(""),
+                )
+                .ok()
+            })
+            .unwrap_or_default();
+        row["current"] = json!(!tip.is_empty() && row["head"].as_str() == Some(tip.as_str()));
+        row["output"] = json!(tail(row["output"].as_str().unwrap_or(""), 4000));
+        row
     }
 
     /// The person asks for the check now, on the task's branch as it is.
@@ -258,8 +467,8 @@ impl Engine {
         let Ok(cid) = self.db(|c| {
             db::insert(
                 c,
-                "INSERT INTO checks (task_id, head, command, by, state, started_ts) VALUES (?1, ?2, ?3, ?4, 'running', ?5)",
-                params![task_id, head, command, by, started],
+                "INSERT INTO checks (task_id, project_id, head, command, by, state, started_ts) VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6)",
+                params![task_id, project["id"].as_i64().unwrap_or(0), head, command, by, started],
             )
         }) else {
             return;
@@ -271,26 +480,7 @@ impl Engine {
             json!({"check": cid, "state": "running", "command": command, "head": head, "by": by}),
         );
         let clock = std::time::Instant::now();
-        // The project's own tool folders, when it has them: the check runs what the agent ran with.
-        let agent = self.agent_for(project["path"].as_str().unwrap_or(""));
-        let carry = carry_paths(project["check_carry"].as_str().unwrap_or("")).unwrap_or_default();
-        // The check runs on the commit, not on the worktree: see `check_copy`.
-        let end = match self.check_copy(task_id, &worktree, &head) {
-            Err(e) => CheckEnd {
-                state: "error",
-                exit_code: None,
-                output: String::new(),
-                why: format!("the commit could not be laid out for the check: {e}"),
-            },
-            Ok(copy) => {
-                let carried = carry_in(&worktree, &copy, &carry);
-                let mut end = self.check_in_sandbox(cid, task_id, agent, &copy, &command);
-                if !carried.is_empty() {
-                    end.output = format!("{}\n{}", carried.join("\n"), end.output);
-                }
-                end
-            }
-        };
+        let end = self.check_commit(cid, &project, &worktree, &head, &format!("t{task_id}"));
         let ms = clock.elapsed().as_millis() as i64;
         let output = tail(&redact(&end.output), MAX_CHECK_OUTPUT);
         let _ = self.db(|c| {
@@ -317,12 +507,47 @@ impl Engine {
         );
     }
 
+    /// Run the project's check on `head` of the repository whose worktree (or folder) is `repo`: lay the commit out
+    /// in the check copy named `key`, carry in what the project names, and run the prepare step and the command in a
+    /// sandbox. The project's own tool folders are there: the check runs what the agent ran with.
+    fn check_commit(
+        &self,
+        cid: i64,
+        project: &Value,
+        repo: &Path,
+        head: &str,
+        key: &str,
+    ) -> CheckEnd {
+        let agent = self.agent_for(project["path"].as_str().unwrap_or(""));
+        let carry = carry_paths(project["check_carry"].as_str().unwrap_or("")).unwrap_or_default();
+        let prepare = project["check_prepare"].as_str().unwrap_or("");
+        let command = project["check_command"].as_str().unwrap_or("");
+        // The check runs on the commit, not on the worktree: see `check_copy`.
+        match self.check_copy(key, repo, head) {
+            Err(e) => CheckEnd {
+                state: "error",
+                exit_code: None,
+                output: String::new(),
+                why: format!("the commit could not be laid out for the check: {e}"),
+            },
+            Ok(copy) => {
+                let carried = carry_in(repo, &copy, &carry);
+                let mut end = self.check_in_sandbox(cid, key, agent, &copy, prepare, command);
+                if !carried.is_empty() {
+                    end.output = format!("{}\n{}", carried.join("\n"), end.output);
+                }
+                end
+            }
+        }
+    }
+
     fn check_in_sandbox(
         &self,
         cid: i64,
-        task_id: i64,
+        key: &str,
         agent: &AgentEntry,
         copy: &Path,
+        prepare: &str,
         command: &str,
     ) -> CheckEnd {
         let failed = |why: String| CheckEnd {
@@ -366,16 +591,44 @@ impl Engine {
             Err(e) => failed(format!(
                 "the commit could not be handed to the sandbox: {e}"
             )),
-            Ok(_) => self.run_fenced(&mut fence, command),
+            Ok(_) => self.prepare_and_run(&mut fence, prepare, command),
         };
         fence.stop();
         // What the check built comes back to the task's check copy, for the next check. A copy that did not come
         // back whole is not used again.
         if fence.take_back().is_err() {
-            self.drop_check_copy(task_id);
+            self.drop_check_copy(key);
         }
         let _ = fence.discard();
         let _ = std::fs::remove_dir(&dir);
+        end
+    }
+
+    /// The prepare step, when the project has one, then the check. A prepare step that does not end with 0 (an
+    /// install or a build that failed) means the work was not checked: the check "could not run", which is not "failed".
+    fn prepare_and_run(&self, fence: &mut Session, prepare: &str, command: &str) -> CheckEnd {
+        if prepare.is_empty() {
+            return self.run_fenced(fence, command);
+        }
+        let ready = self.run_fenced(fence, prepare);
+        let said = format!("$ {prepare}\n{}", ready.output);
+        if ready.state != "passed" {
+            return CheckEnd {
+                state: "error",
+                exit_code: ready.exit_code,
+                output: said,
+                why: format!(
+                    "the prepare step `{prepare}` did not end with 0 ({}), so the work was not checked",
+                    ready.why
+                ),
+            };
+        }
+        let mut end = self.run_fenced(fence, command);
+        end.output = format!(
+            "{}\n$ {command}\n{}",
+            tail(&said, MAX_CHECK_OUTPUT / 4),
+            end.output
+        );
         end
     }
 
@@ -497,6 +750,20 @@ impl Engine {
                 output,
                 why: String::new(),
             },
+            // The shell's words for a program it could not find or start: nothing was checked.
+            Outcome::Program(code @ (126 | 127)) => CheckEnd {
+                state: "error",
+                exit_code: Some(code),
+                output,
+                why: format!(
+                    "it ended with {code}: a program it names {}, so nothing was checked",
+                    if code == 127 {
+                        "is not there"
+                    } else {
+                        "could not be started"
+                    }
+                ),
+            },
             Outcome::Program(code) => CheckEnd {
                 state: "failed",
                 exit_code: Some(code),
@@ -533,32 +800,30 @@ impl Engine {
     /// left (`worktree::check_copy`). So a check's result is about the commit it is recorded with: a file an agent or
     /// a tool left in the worktree and did not commit (an empty folder that breaks a build, say), or build output
     /// the agent made, never reaches it. A copy that cannot be brought to the commit is made again from nothing.
-    fn check_copy(&self, task_id: i64, worktree: &Path, head: &str) -> Result<PathBuf, String> {
+    /// `key` names the copy: `tN` for task N, `pN` for project N's base branch.
+    fn check_copy(&self, key: &str, worktree: &Path, head: &str) -> Result<PathBuf, String> {
         if head.is_empty() {
             return Err("the worktree has no commit".into());
         }
-        let (copy, index) = self.check_copy_paths(task_id);
+        let (copy, index) = self.check_copy_paths(key);
         make_private_dir(&copy)?;
         if worktree::check_copy(worktree, head, &copy, &index).is_ok() {
             return Ok(copy);
         }
-        self.drop_check_copy(task_id);
+        self.drop_check_copy(key);
         make_private_dir(&copy)?;
         worktree::check_copy(worktree, head, &copy, &index)?;
         Ok(copy)
     }
 
-    fn check_copy_paths(&self, task_id: i64) -> (PathBuf, PathBuf) {
+    fn check_copy_paths(&self, key: &str) -> (PathBuf, PathBuf) {
         let base = self.home.join("check-copies");
-        (
-            base.join(format!("t{task_id}")),
-            base.join(format!("t{task_id}.index")),
-        )
+        (base.join(key), base.join(format!("{key}.index")))
     }
 
-    /// Remove a task's check copy and its index: when it is not to be used again, and when the task ends.
-    pub(super) fn drop_check_copy(&self, task_id: i64) {
-        let (copy, index) = self.check_copy_paths(task_id);
+    /// Remove a check copy and its index: when it is not to be used again, and when its task ends.
+    pub(super) fn drop_check_copy(&self, key: &str) {
+        let (copy, index) = self.check_copy_paths(key);
         if let Ok(top) = fence::sys::open_dir_readable(&copy) {
             let _ = fence::remove::empty_dir(&top);
         }
@@ -606,12 +871,33 @@ impl Engine {
             "failed" => format!("failed: {}", c["why"].as_str().unwrap_or("")),
             _ => format!("could not run: {}", c["why"].as_str().unwrap_or("")),
         };
-        format!(
+        let mut said = format!(
             "\n\nWorkroom itself ran the project's check on this commit, in a sandbox of its own: `{}`. It {result}. The end of \
              its output:\n\n```\n{}\n```\n",
             c["command"].as_str().unwrap_or(""),
             tail(c["output"].as_str().unwrap_or(""), MAX_REVIEW_CHECK_OUTPUT)
-        )
+        );
+        if c["state"] == "error" {
+            said.push_str("The check could not run, so it says nothing about whether the work is right or wrong; judge the work by reading it.\n");
+        }
+        // Did the same check pass on the commit the task started from? A failure there is not this work's.
+        let task = self.row("tasks", task_id).unwrap_or(Value::Null);
+        let b = self.base_check(
+            task["project_id"].as_i64().unwrap_or(0),
+            task["base_sha"].as_str(),
+        );
+        if c["state"] != "passed" && b["command"] == c["command"] {
+            let short =
+                &b["head"].as_str().unwrap_or("")[..b["head"].as_str().unwrap_or("").len().min(10)];
+            match b["state"].as_str().unwrap_or("") {
+                "passed" => said.push_str(&format!("On the commit the task started from ({short}) the same check passed.\n")),
+                "failed" | "error" => said.push_str(&format!(
+                    "On the commit the task started from ({short}) the same check did not pass either, so its failure may not be this work's.\n"
+                )),
+                _ => {}
+            }
+        }
+        said
     }
 
     /// A check that was running when this program last ended did not finish.

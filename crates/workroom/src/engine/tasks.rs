@@ -223,6 +223,7 @@ impl Engine {
                 "note",
                 json!({"text": format!("Worktree made on branch {branch}, from {base} at {}.", &base_sha[..base_sha.len().min(10)])}),
             );
+            self.check_base_if_new(project["id"].as_i64().unwrap_or(0), &base_sha);
             sid
         };
         if let Err(e) = self.begin_turn(sid, task["prompt"].as_str().unwrap_or(""), "person") {
@@ -613,7 +614,7 @@ impl Engine {
         );
         self.set_task(task_id, "merged", "merged");
         self.drop_task_lives(task_id);
-        self.drop_check_copy(task_id);
+        self.drop_check_copy(&format!("t{task_id}"));
         recorded.map_err(|e| {
             no(
                 500,
@@ -669,6 +670,7 @@ impl Engine {
                 &format!("Merge {base} into {branch} (Workroom)"),
             )
             .map_err(|e| no(409, e))?;
+            self.check_base_if_new(project["id"].as_i64().unwrap_or(0), &base_tip);
             match outcome {
                 worktree::Updated::UpToDate => {
                     self.emit(task_id, 0, "note", json!({"text": format!("The task's branch already has everything from {base}.")}));
@@ -757,7 +759,7 @@ impl Engine {
                 .map_err(|e| no(409, format!("the worktree could not be removed: {e}")))?;
             removed = true;
         }
-        self.drop_check_copy(task_id);
+        self.drop_check_copy(&format!("t{task_id}"));
         self.rec(
             "person",
             "task.discard",

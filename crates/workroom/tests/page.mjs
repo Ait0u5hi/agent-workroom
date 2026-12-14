@@ -119,6 +119,9 @@ try {
   await b.evaluate("(() => { const i = document.querySelector('#project-table .check-carry'); i.value = 'node_modules, web/vendor/'; i.dispatchEvent(new Event('input')); document.querySelector('#project-table .check-save').click(); })()");
   await b.until("document.querySelector('#project-table .check-carry')?.value === 'node_modules,web/vendor'", "the folders to carry in to be saved");
   ok(true, "beside it, the folders the check carries in from the work are kept, tidied");
+  await b.until("/main: check (passed|failed|could not run)/.test(document.querySelector('#project-table .base-row')?.textContent ?? '')", "the base branch's check beside the project", 30000);
+  ok(/Check main/.test(await b.text("#project-table .base-row")), "the project shows its base branch's check, with a button to run it again", await b.text("#project-table .base-row"));
+  await shot("project-check.png");
   await b.click("#record-pill"); await b.until("document.querySelector('#record-pop').matches(':popover-open') && /entries, each chained/.test(document.querySelector('#record-pop').textContent)", "the record popover");
   ok(/It checks out/.test(await b.text("#record-pop")), "the record button's popover says how many entries there are and that they check out", await b.text("#record-pop"));
   await b.click("#record-pop .rec-open"); await b.wait("#verify-all-banner", 10000);

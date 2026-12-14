@@ -820,6 +820,8 @@ impl Engine {
                 .unwrap_or_default();
             let a = self.agent_for(&dir);
             project["own_settings"] = json!(own);
+            // The last check of its base branch, so a broken base shows before any task runs.
+            project["base_check"] = self.base_check(project["id"].as_i64().unwrap_or(0), None);
             // What a person allowed for every task of this project, in answer to a request.
             project["allowed"] = allowed_rows(
                 granted
@@ -992,6 +994,8 @@ impl Engine {
             "rules": self.grants(task_id).iter().map(|g| if g.project { format!("{} (this project)", g.words()) } else { g.words() }).collect::<Vec<_>>(),
             "review": review,
             "check": self.last_check(task_id),
+            // The check of the commit the task started from (or was last updated to), when it ran.
+            "base_check": self.base_check(project["id"].as_i64().unwrap_or(0), task["base_sha"].as_str()),
             "queued": self.queued(task_id)?,
             "events_cut": events.len() >= MAX_VIEW_EVENTS,
             "events": Self::parse_events(events),
