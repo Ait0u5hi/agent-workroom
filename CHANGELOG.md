@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The Cockpit, Needs you and Tasks are drawn by the page's React program, the fourth step of moving the page to React.
+  They look and read as before. A request card in the Cockpit reads what the agent asks once per set of open requests,
+  and its buttons stay off while an answer is on its way, as in the task view.
 - The page's shell (the top bar, the jump box, the left column, a phone's tab bar and More sheet, the toast, the tab's
   title and notifications) is drawn by the page's React program, the third step of moving the page to React. It looks
   and reads as before, and the page's addresses (`#cockpit`, `#task-7`) are unchanged.

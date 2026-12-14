@@ -333,7 +333,9 @@ try {
   await b.click(`.need[data-task='${failing}'] .need-retry`);
   await b.until(`fetch("/api/tasks/${failing}").then((r) => r.json()).then((v) => v.turns.length === 2 && v.turns[1].prompt === "fail" && v.turns[1].state !== "running")`, "the retried turn", 40000);
   ok(true, "Retry sends the failed turn's prompt again");
-  await b.evaluate("location.hash = 'cockpit'"); await b.wait(`#board .bcard[data-task="${failing}"][data-stage]`, 10000);
+  // The page hears of the retried turn's end from the live connection and reads its state again: wait for that.
+  await b.evaluate("location.hash = 'cockpit'");
+  await b.until(`document.querySelector('#board .bcard[data-task="${failing}"]')?.dataset.stage === "failed"`, "the board to show the retried turn's end", 10000);
   ok(await b.evaluate(`document.querySelector('#board .bcard[data-task="${failing}"]')?.dataset.stage`) === "failed" && /turn failed/.test(await b.text(`#board .bcard[data-task="${failing}"]`)), "on the board a failed turn is marked as failed, not as your turn", await b.text("#board"));
 
   // A running agent looks alive: a last row in the conversation with what it does, for how long, and Stop; the tab's
@@ -669,7 +671,8 @@ try {
   ok(true, "a wrong password is refused on the page");
   await b.type("#password", "a page password for the browser");
   await b.click("#signin button");
-  await b.until("!!document.querySelector('#project-add')", "the page itself after the sign-in", 30000);
+  // The page's frame is there before its state is read: wait for the tasks themselves.
+  await b.until("/T2/.test(document.querySelector('#side')?.textContent ?? '')", "the page itself after the sign-in, with its tasks", 30000);
   await shot("signed-in.png");
   ok(/T2/.test(await b.text("#side")), "the right one brings the page itself, with its tasks");
   ok(b.errors.slice(before).every((e) => !/Content Security Policy|Refused/.test(e)), "the sign-in page breaks none of the page's content rules", b.errors.slice(before).join("; "));

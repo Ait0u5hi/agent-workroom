@@ -1,0 +1,293 @@
+// The Cockpit (what runs, what waits on the person, what just happened, a board of all work), Needs you (every agent
+// that waits, oldest first) and Tasks (every task; the projects' table under it is still app.js's).
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { act, api } from "../lib/api";
+import { useAppState } from "../lib/appState";
+import { page } from "../lib/page";
+import { queryClient } from "../lib/query";
+import { go } from "../lib/route";
+import { agentName, ago, capital, failWords, local, short, stageOf, when } from "../lib/words";
+import { AskNew, AskWrites, COMMAND_TOOLS, useAnswer } from "../task/Asks";
+import { stepWords } from "../task/conversation";
+import { CheckPill, StatePill } from "../task/TaskView";
+import { toast } from "../shell/toast";
+import { openTask } from "../shell/Shell";
+
+type Task = any;
+const NEED_STAGES = ["asks", "failed", "yours", "reviewed"];
+const ORDER: Record<string, number> = { asks: 0, failed: 1, reviewed: 2, yours: 3 };
+const projectNameOf = (st: any, id: number) => st?.projects?.find((p: any) => p.id === id)?.name ?? "";
+
+// What waits on the person: questions first, oldest wait first; then what is ready to finish; then the rest.
+function needsOf(st: any): Task[] {
+  return (st?.tasks ?? []).filter((t: Task) => NEED_STAGES.includes(stageOf(t)))
+    .sort((a: Task, b: Task) => ORDER[stageOf(a)] - ORDER[stageOf(b)] || (a.state_ts ?? 0) - (b.state_ts ?? 0));
+}
+
+// What each waiting task asks, read once per set of open requests: the Cockpit shows the command or the question
+// itself, so it can be answered without opening the task. The set is known by the requests' ids, not by how many there
+// are: an agent that asks again right after an answer still has one request open, but a new one, and a card that kept
+// the old one would offer an Allow that answers nothing.
+function useAsks(st: any, needs: Task[]) {
+  const ids: Record<number, number[]> = {};
+  for (const w of st?.waiting ?? []) (ids[w.task_id] ??= []).push(w.permission_id);
+  const asking = needs.filter((t) => t.pending > 0);
+  const qs = useQueries({
+    queries: asking.map((t) => ({ queryKey: ["asks", t.id, (ids[t.id] ?? []).join(",") || `n${t.pending}`], queryFn: () => api("GET", `/api/tasks/${t.id}`) })),
+  });
+  const out: Record<number, any[] | undefined> = {};
+  asking.forEach((t, i) => (out[t.id] = qs[i].data?.permissions));
+  return out;
+}
+
+// The last thing an agent did, in one line.
+function activityWords(a: any) {
+  if (!a) return "";
+  const d = a.data ?? {};
+  if (a.kind === "tool") return stepWords(d.name, d.input, d.kind).done;
+  if (a.kind === "ask") return d.question ? `asks you: ${d.input?.questions?.[0]?.question ?? ""}` : `asks: ${stepWords(d.tool, d.input, d.tool?.startsWith("acp:") ? d.tool : null).done}`;
+  return String(d.text ?? "").split("\n")[0];
+}
+function askWhat(p: any): [string, ReactNode] {
+  const i = p.input ?? {};
+  if (p.tool === "AskUserQuestion") return ["has a question", <div className="what">{`“${i.questions?.[0]?.question ?? "a question"}”`}</div>];
+  if (p.tool === "Bash") return ["asks to run", <pre>{`$ ${local(i.command ?? "")}`}</pre>];
+  if (i.file_path) return [`asks to ${p.tool === "Read" ? "read" : "edit"}`, <pre>{local(i.file_path)}</pre>];
+  return [`asks to use ${p.tool}`, <pre>{JSON.stringify(i).slice(0, 300)}</pre>];
+}
+// A failed turn is tried again by sending its prompt once more: the agent resumes its conversation and the work so far.
+async function retryTurn(id: number) {
+  const v = await api("GET", `/api/tasks/${id}`).catch((e) => (toast(e.message, true), null));
+  if (!v) return;
+  const roles = Object.fromEntries(v.sessions.map((s: any) => [s.id, s.role]));
+  const last = [...(v.turns ?? [])].reverse().find((t: any) => roles[t.session_id] === "author");
+  if (!last) return toast("There is no turn to try again. Send a follow-up instead.", true);
+  return act(() => api("POST", `/api/tasks/${id}/prompt`, { text: last.prompt }), "The turn is tried again.");
+}
+
+// One card for one task that waits on the person, with the buttons that answer it.
+function NeedCard({ t, st, perms }: { t: Task; st: any; perms?: any[] }) {
+  const stage = stageOf(t);
+  const head = (tag: string, cls = "warn") => <div className="top"><span>{`T${t.id}`}</span><span>{projectNameOf(st, t.project_id)}</span><span className={`pill ${cls} tag`}>{tag}</span><span className="age">{ago(t.state_ts)}</span></div>;
+  const open = (label = "Open", tab?: "changes") => <button type="button" onClick={() => openTask(t.id, tab)}>{label}</button>;
+  if (stage === "asks") {
+    const p = perms?.[0];
+    if (!p) return <div className="need" data-task={t.id}>{head("asks you")}<h3>{t.title}</h3><div className="row">{open("Answer")}</div></div>;
+    return <AskCard t={t} p={p} head={head} open={open} />;
+  }
+  if (stage === "failed") {
+    return (
+      <div className="need changes" data-task={t.id}>{head("turn failed", "bad")}<h3>{t.title}</h3>
+        <div className="what">{failWords(t.last_turn)}</div>
+        <div className="row"><button className="primary need-retry" type="button" onClick={() => void retryTurn(t.id)}>Retry the turn</button>{open("Open")}</div>
+      </div>
+    );
+  }
+  if (stage === "reviewed") {
+    const approve = t.review === "approve";
+    return (
+      <div className={`need ${approve ? "ready" : "changes"}`} data-task={t.id}>
+        {head(approve ? "ready to finish" : "changes asked", approve ? "ok" : "bad")}<h3>{t.title}</h3>
+        <div className="what">{approve ? `The reviewer approves commit ${short(t.head_sha).slice(0, 7)}.` : "The reviewer asks for changes."}</div>
+        <div className="row">{approve ? open("Review & finish", "changes") : open("Read the review", "changes")}{approve ? open("Send back", "changes") : null}</div>
+      </div>
+    );
+  }
+  return (
+    <div className="need" data-task={t.id}>{head(t.review && !t.review_current ? "changed since review" : "your turn")}<h3>{t.title}</h3>
+      <div className="what">{activityWords(t.activity) || "The agent's turn ended."}</div>
+      <div className="row">
+        <button className="primary" type="button" onClick={() => void act(() => api("POST", `/api/tasks/${t.id}/review`, {}), "A second agent is reviewing the change.")}>{t.review ? "Ask for review again" : "Ask for review"}</button>
+        {open("Open")}
+      </div>
+    </div>
+  );
+}
+function AskCard({ t, p, head, open }: { t: Task; p: any; head: (tag: string, cls?: string) => ReactNode; open: (label?: string, tab?: "changes") => ReactNode }) {
+  const [busy, ans] = useAnswer(p.id);
+  const [tag, what] = askWhat(p);
+  const more = t.pending > 1 ? <div className="dim small">{`and ${t.pending - 1} more`}</div> : null;
+  if (p.tool === "AskUserQuestion") return <div className="need" data-task={t.id} data-perm={p.id}>{head(tag)}<h3>{t.title}</h3>{what}{more}<div className="row">{open("Answer")}</div></div>;
+  return (
+    <div className="need" data-task={t.id} data-perm={p.id}>{head(tag)}<h3>{t.title}</h3><AskNew p={p} />{what}<AskWrites p={p} busy={busy} ans={ans} />{more}
+      <div className="row">
+        <button className="primary need-allow" type="button" disabled={busy} onClick={() => ans({ decision: "allow" })}>Allow</button>
+        {COMMAND_TOOLS.includes(p.tool) && !p.prefix ? null
+          : <button className="need-always" type="button" disabled={busy} title={p.prefix ? `Allow commands that start with "${p.prefix}" for the rest of this task` : `Allow ${p.tool} for the rest of this task`}
+            onClick={() => ans({ decision: "allow_always", ...(p.prefix ? { prefix: p.prefix } : {}) })}>{p.prefix ? `Always "${p.prefix}" in T${t.id}` : `Always in T${t.id}`}</button>}
+        {open("Deny…")}
+      </div>
+    </div>
+  );
+}
+const Empty = ({ text }: { text: string }) => <div className="empty-note">{text}</div>;
+const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime() / 1000; };
+
+// The record as a person names who did a step ("You", "Workroom", the agent).
+export function whoWords(e: any) {
+  const [who, name] = String(e.actor ?? "").split(":");
+  if (who === "person") return "You";
+  if (who === "workroom") return "Workroom";
+  if (who === "reviewer") return name ? `Reviewer (${capital(name)})` : "Reviewer";
+  if (who === "agent" || who === "author") return name ? capital(name) : agentName("author");
+  return capital(e.actor);
+}
+// The last few entries of the record, in words, read again at most once every few seconds while the state changes.
+function useHappened(st: any) {
+  const q = useQuery({ queryKey: ["happened"], queryFn: () => api("GET", "/api/record?limit=8") });
+  const at = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (!st || timer.current) return;
+    timer.current = setTimeout(() => { timer.current = null; at.current = Date.now(); void queryClient.invalidateQueries({ queryKey: ["happened"] }); },
+      Math.max(300, 3000 - (Date.now() - at.current)));
+  }, [st]);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  return q.data?.entries as any[] | undefined;
+}
+function Happened({ st }: { st: any }) {
+  const entries = useHappened(st);
+  return (
+    <div id="happened" className="happened">
+      {!entries ? null : entries.length ? [...entries].reverse().map((e) => {
+        const task = /^task\/(\d+)$/.exec(e.subject ?? "")?.[1];
+        const you = e.actor === "person";
+        const who = you ? "you" : task ? `T${task}` : whoWords(e);
+        const words = local(page().actionWords(e));
+        return [<span key={`t${e.seq}`} className="ts">{when(e.ts)}</span>,
+          <span key={`w${e.seq}`} className={`who ${you ? "you" : task ? "task" : ""} ${/problem|refus|deny/.test(e.action) ? "bad" : ""}`}>{who}</span>,
+          <span key={`x${e.seq}`} className="what" title={words}>{you && task ? `${words} · T${task}` : words}</span>];
+      }) : <span className="empty-note">Nothing yet.</span>}
+    </div>
+  );
+}
+
+const BOARD: [string, string, string][] = [["new", "Not started", ""], ["needs", "Needs you", "warn"], ["running", "Running", "info"], ["reviewed", "Reviewed", "ok"], ["finished", "Finished today", "dim"]];
+export function Cockpit({ el }: { el: HTMLElement }) {
+  const st = useAppState();
+  const [mode, setMode] = useState<"overview" | "board">("overview");
+  useEffect(() => { el.classList.toggle("board-only", mode === "board"); }, [el, mode]);
+  const tasks: Task[] = st?.tasks ?? [];
+  const needs = useMemo(() => needsOf(st), [st]);
+  const asks = useAsks(st, needs);
+  const running = tasks.filter((t) => stageOf(t) === "running");
+  const projects = new Set(tasks.map((t) => t.project_id)).size;
+  const hasProjects = (st?.projects ?? []).length > 0;
+  const today = startOfToday();
+  const col: Record<string, Task[]> = {
+    new: tasks.filter((t) => stageOf(t) === "new"), needs: needs.filter((t) => stageOf(t) !== "reviewed"), running,
+    reviewed: needs.filter((t) => stageOf(t) === "reviewed"), finished: tasks.filter((t) => t.state === "merged" && (t.state_ts ?? 0) >= today),
+  };
+  const name = (id: number) => projectNameOf(st, id);
+  return (
+    <>
+      <div className="view-head">
+        <div><h1>Cockpit</h1><p id="cockpit-sum" className="dim">{st ? `${tasks.length} task${tasks.length === 1 ? "" : "s"} across ${projects} project${projects === 1 ? "" : "s"} · ${running.length} running · ${needs.length} need${needs.length === 1 ? "s" : ""} you` : ""}</p></div>
+        <div className="seg" id="cockpit-mode" role="tablist">
+          <button data-mode="overview" className={mode === "overview" ? "on" : ""} type="button" onClick={() => setMode("overview")}>Overview</button>
+          <button data-mode="board" className={mode === "board" ? "on" : ""} type="button" onClick={() => setMode("board")}>Board</button>
+        </div>
+      </div>
+      <div id="empty" className="panel welcome" hidden={!st || hasProjects}>
+        <h2>Your agents work, you decide</h2>
+        <p className="dim">Add a project, make a task in it, and start the agent. Each task gets a git worktree and a branch of its own. The agent runs in a sandbox: it sees a copy of the worktree, and reaches the network only where the Sandbox page says.</p>
+        <div className="tiles">
+          <div className="tile"><b>Agents work behind a wall</b><span className="dim">Each task runs in a sandbox on a copy of your project. Its only network is a proxy you control.</span></div>
+          <div className="tile"><b>You decide</b><span className="dim">Permission asks, questions and finishing come to you. Your rules say what passes without asking.</span></div>
+          <div className="tile"><b>Every step is recorded</b><span className="dim">A hash-chained record you can check at any time.</span></div>
+        </div>
+        <div className="row"><button id="empty-add" className="primary" type="button" onClick={() => page().addProject()}>Add your first project</button><button id="empty-setup" type="button" onClick={() => page().openSetup()}>Go through setup</button></div>
+      </div>
+      <div id="no-tasks" className="empty-state" hidden={!hasProjects || tasks.length > 0}><span>No tasks yet. A task is a prompt plus a project: the agent works on a copy, you decide.</span><button id="no-tasks-new" className="primary" type="button" onClick={() => page().newTask()}>New task</button></div>
+      <div id="cockpit-overview" hidden={!!st && !hasProjects}>
+        <div id="needs-section">
+          <h4 className="sec warn">Needs you · <span id="needs-n">{String(needs.length)}</span></h4>
+          <div id="needs-cards" className="needs-cards">{needs.length ? needs.map((t) => <NeedCard key={t.id} t={t} st={st} perms={asks[t.id]} />) : <Empty text="Nothing waits on you." />}</div>
+        </div>
+        <div className="split">
+          <div className="box">
+            <h4 className="sec info">Running now · <span id="running-n">{String(running.length)}</span></h4>
+            <div id="running">{running.length ? running.map((t) => (
+              <div key={t.id} className="run" data-task={t.id} onClick={() => go(`task-${t.id}`)}>
+                <span className="k">{`T${t.id}`}</span>
+                <div><div className="t">{t.title}</div><div className="sub">{[name(t.project_id), t.model, t.state === "reviewing" ? "reviewer" : ""].filter(Boolean).join(" · ")}</div></div>
+                <div className="act">{activityWords(t.activity) || "starting…"}</div>
+                <div className="el">{ago(t.state_ts)}</div>
+              </div>
+            )) : <Empty text="No agent is working." />}</div>
+          </div>
+          <div className="box">
+            <h4 className="sec">What just happened</h4>
+            <Happened st={st} />
+          </div>
+        </div>
+      </div>
+      <div id="board-section" hidden={!!st && !hasProjects}>
+        <h4 className="sec">All work · board view</h4>
+        <div id="board" className="board">{BOARD.map(([key, title, cls]) => (
+          <div key={key} className="col" data-col={key}>
+            <h5 className={`sec ${cls}`}>{`${title} · ${col[key].length}`}</h5>
+            {col[key].length ? col[key].map((t) => (
+              <div key={t.id} className="bcard" data-task={t.id} data-stage={stageOf(t)} title={stageOf(t) === "failed" ? failWords(t.last_turn) : undefined} onClick={() => go(`task-${t.id}`)}>
+                <span className="k">{`T${t.id} · ${name(t.project_id)}${stageOf(t) === "failed" ? " · turn failed" : ""}`}</span>{t.title}
+              </div>
+            )) : <div className="col-empty">Nothing here</div>}
+          </div>
+        ))}</div>
+      </div>
+    </>
+  );
+}
+
+export function NeedsView() {
+  const st = useAppState();
+  const needs = useMemo(() => needsOf(st), [st]);
+  const asks = useAsks(st, needs);
+  const running: Task[] = (st?.tasks ?? []).filter((t: Task) => stageOf(t) === "running");
+  return (
+    <>
+      <div className="view-head"><div><h1>Needs you <span id="needs-h-n" className="count warn" hidden={!needs.length}>{String(needs.length)}</span></h1><p className="dim">Every agent that waits on you, oldest first.</p></div></div>
+      <div id="needs-list" className="needs-cards column">{needs.length ? needs.map((t) => <NeedCard key={t.id} t={t} st={st} perms={asks[t.id]} />) : <Empty text="Nothing waits on you." />}</div>
+      <h4 className="sec info spaced">Running · <span id="needs-running-n">{String(running.length)}</span></h4>
+      <div id="needs-running" className="mini-list">{running.length ? running.map((t) => (
+        <button key={t.id} className="mini" type="button" data-task={t.id} onClick={() => go(`task-${t.id}`)}>
+          <span className="dot info"></span><span className="t">{`T${t.id} ${t.title}`}</span><span className="dim">{ago(t.state_ts)}</span>
+        </button>
+      )) : <Empty text="No agent is working." />}</div>
+    </>
+  );
+}
+
+// A view with nothing in it says so in one line, with the one thing to do next.
+export function EmptyState({ text, label, run }: { text: string; label?: string; run?: () => void }) {
+  return <div className="empty-state"><span>{text}</span>{label ? <button className="primary" type="button" onClick={run}>{label}</button> : null}</div>;
+}
+export function TasksView({ shown }: { shown: boolean }) {
+  const st = useAppState();
+  const projects = useRef<HTMLDivElement>(null);
+  // The projects' table (check commands, each project's own settings) is still drawn by app.js.
+  useEffect(() => { if (shown && st && projects.current) page().projectTable(projects.current); }, [shown, st]);
+  const tasks: Task[] = st?.tasks ?? [];
+  return (
+    <>
+      <div className="view-head"><div><h1>Tasks</h1><p className="dim">Every task that is not discarded.</p></div></div>
+      <div id="task-table">{!st ? null : !tasks.length ? (st.projects.length ? <EmptyState text="No tasks yet." label="New task" run={() => page().newTask()} />
+        : <EmptyState text="No tasks yet. A task needs a project first." label="Add a project" run={() => page().addProject()} />)
+        : <table className="tasks">
+          <thead><tr>{["", "task", "project", "state", "review", "model", "check", "since"].map((x) => <th key={x}>{x}</th>)}</tr></thead>
+          <tbody>{tasks.map((t) => (
+            <tr key={t.id} className="click" data-task={t.id} onClick={() => go(`task-${t.id}`)}>
+              <td className="dim t-key">{`T${t.id}`}</td><td className="t-title">{t.title}</td><td className="t-project">{projectNameOf(st, t.project_id)}</td><td className="t-state"><StatePill task={t} /></td>
+              <td className="t-review" data-label="review">{t.review ? `${t.review === "approve" ? "approve" : "changes asked"}${t.review_current ? "" : " (out of date)"}` : ""}</td>
+              <td className="t-model" data-label="model">{t.model || "default"}</td><td className="t-check"><CheckPill c={t.check} title={t.check?.current ? "on the commit the task is at" : "on an earlier commit"} /></td><td className="dim t-since">{ago(t.state_ts)}</td>
+            </tr>
+          ))}</tbody>
+        </table>}</div>
+      <h3 className="sec">Projects</h3>
+      <p className="dim small">The check command is what Workroom runs itself on the files of a task's commit after each turn of the agent, and on the base branch, in a sandbox with no network. A prepare step runs first (an install, a build): when it fails, the check could not run, which is not a failure. Any command that ends with 0 when the work is fine: tests, a linter, a build.</p>
+      <div id="project-table" ref={projects}></div>
+    </>
+  );
+}

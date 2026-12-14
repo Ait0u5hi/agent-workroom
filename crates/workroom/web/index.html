@@ -21,61 +21,11 @@
   <main id="main">
     <div id="consent-banner" class="banner bad" hidden>No agent starts until you read "Before you start". <button id="consent-open" type="button">Read it</button></div>
 
-    <section id="view-cockpit" class="view">
-      <div class="view-head">
-        <div><h1>Cockpit</h1><p id="cockpit-sum" class="dim"></p></div>
-        <div class="seg" id="cockpit-mode" role="tablist">
-          <button data-mode="overview" class="on" type="button">Overview</button>
-          <button data-mode="board" type="button">Board</button>
-        </div>
-      </div>
-      <div id="empty" class="panel welcome" hidden>
-        <h2>Your agents work, you decide</h2>
-        <p class="dim">Add a project, make a task in it, and start the agent. Each task gets a git worktree and a branch of its own. The agent runs in a sandbox: it sees a copy of the worktree, and reaches the network only where the Sandbox page says.</p>
-        <div class="tiles">
-          <div class="tile"><b>Agents work behind a wall</b><span class="dim">Each task runs in a sandbox on a copy of your project. Its only network is a proxy you control.</span></div>
-          <div class="tile"><b>You decide</b><span class="dim">Permission asks, questions and finishing come to you. Your rules say what passes without asking.</span></div>
-          <div class="tile"><b>Every step is recorded</b><span class="dim">A hash-chained record you can check at any time.</span></div>
-        </div>
-        <div class="row"><button id="empty-add" class="primary" type="button">Add your first project</button><button id="empty-setup" type="button">Go through setup</button></div>
-      </div>
-      <div id="no-tasks" class="empty-state" hidden><span>No tasks yet. A task is a prompt plus a project: the agent works on a copy, you decide.</span><button id="no-tasks-new" class="primary" type="button">New task</button></div>
-      <div id="cockpit-overview">
-        <div id="needs-section">
-          <h4 class="sec warn">Needs you · <span id="needs-n">0</span></h4>
-          <div id="needs-cards" class="needs-cards"></div>
-        </div>
-        <div class="split">
-          <div class="box">
-            <h4 class="sec info">Running now · <span id="running-n">0</span></h4>
-            <div id="running"></div>
-          </div>
-          <div class="box">
-            <h4 class="sec">What just happened</h4>
-            <div id="happened" class="happened"></div>
-          </div>
-        </div>
-      </div>
-      <div id="board-section">
-        <h4 class="sec">All work · board view</h4>
-        <div id="board" class="board"></div>
-      </div>
-    </section>
+    <section id="view-cockpit" class="view"></section>
 
-    <section id="view-needs" class="view" hidden>
-      <div class="view-head"><div><h1>Needs you <span id="needs-h-n" class="count warn"></span></h1><p class="dim">Every agent that waits on you, oldest first.</p></div></div>
-      <div id="needs-list" class="needs-cards column"></div>
-      <h4 class="sec info spaced">Running · <span id="needs-running-n">0</span></h4>
-      <div id="needs-running" class="mini-list"></div>
-    </section>
+    <section id="view-needs" class="view" hidden></section>
 
-    <section id="view-tasks" class="view" hidden>
-      <div class="view-head"><div><h1>Tasks</h1><p class="dim">Every task that is not discarded.</p></div></div>
-      <div id="task-table"></div>
-      <h3 class="sec">Projects</h3>
-      <p class="dim small">The check command is what Workroom runs itself on the files of a task's commit after each turn of the agent, and on the base branch, in a sandbox with no network. A prepare step runs first (an install, a build): when it fails, the check could not run, which is not a failure. Any command that ends with 0 when the work is fine: tests, a linter, a build.</p>
-      <div id="project-table"></div>
-    </section>
+    <section id="view-tasks" class="view" hidden></section>
 
     <section id="view-record" class="view" hidden>
       <div class="view-head"><div><h1>Record</h1><p class="dim">Every step, each entry chained to the one before.</p></div></div>

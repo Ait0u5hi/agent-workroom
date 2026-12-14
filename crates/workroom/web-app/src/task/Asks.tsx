@@ -19,7 +19,7 @@ export async function answer(id: string | number, body: Record<string, unknown>)
 }
 
 // The answer a card sends; its buttons are off while it is on its way, and until the card goes.
-function useAnswer(id: string | number): [boolean, (body: Record<string, unknown>) => void] {
+export function useAnswer(id: string | number): [boolean, (body: Record<string, unknown>) => void] {
   const [busy, setBusy] = useState(false);
   return [busy, (body) => { setBusy(true); void answer(id, body).finally(() => setTimeout(() => setBusy(false), 3000)); }];
 }
@@ -48,11 +48,11 @@ function namedFiles(cmd: string) {
 const USE_EDIT = "Not as a shell command: make this change with your file edit tool (Edit or Write), and change files that way from now on. Every shell command waits for the person's answer; file edits follow their rule for edits and show as a diff.";
 // The lines a card adds when the same turn keeps asking: that this is a new request (with its number), and what a
 // file-writing command changes, with an answer that tells the agent to edit with its file tool instead.
-function AskNew({ p }: { p: any }) {
+export function AskNew({ p }: { p: any }) {
   const n = Number(p.asked_before ?? 0);
   return n > 0 ? <div className="ask-new">New request, the {ordinal(n + 1)} in this turn. Your answer to the last one went through.</div> : null;
 }
-function AskWrites({ p, busy, ans }: { p: any; busy: boolean; ans: (body: Record<string, unknown>) => void }) {
+export function AskWrites({ p, busy, ans }: { p: any; busy: boolean; ans: (body: Record<string, unknown>) => void }) {
   if (!writesFiles(p)) return null;
   const files = namedFiles(commandOf(p));
   return <div className="ask-writes">{files.length ? `This command changes ${files.join(", ")}. ` : "This command writes files. "}
