@@ -8,7 +8,7 @@ import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { live, type LiveEvent } from "../live";
 import { queryClient } from "../lib/query";
-import { agentName, baseWords, CHECK_WORDS, failWords, money, short, seconds, stageOf, STATE_WORDS, turnFailed } from "../lib/words";
+import { agentName, baseWords, CHAT_IDLE, CHECK_WORDS, failWords, money, short, seconds, stageOf, STATE_WORDS, turnFailed } from "../lib/words";
 import { PermissionCard, QuestionCard } from "./Asks";
 import { chatView, reportOf, steersIn } from "./chatView";
 import { BlockView } from "./Conversation";
@@ -19,13 +19,14 @@ import { RecordPane } from "./RecordPane";
 import { Icon } from "../lib/icons";
 import { toast } from "../shell/toast";
 import { go } from "../lib/route";
+import { CHAT_WORDS, carryChat } from "../lib/chats";
 
 export type Tab = "session" | "changes" | "record";
 
 export function StatePill({ task, id }: { task: any; id?: string }) {
   if (task.pending > 0) return <span id={id} className="pill bad">needs your answer</span>;
   if (turnFailed(task)) return <span id={id} className="pill bad" title={task.last_turn.outcome ?? ""}>turn failed</span>;
-  const [word, cls] = STATE_WORDS[task.state] ?? [task.state, ""];
+  const [word, cls] = task.chat && ["idle", "reviewed"].includes(task.state) ? CHAT_IDLE : STATE_WORDS[task.state] ?? [task.state, ""];
   return <span id={id} className={`pill ${cls} ${["working", "reviewing"].includes(task.state) ? "live" : ""}`}>{word}</span>;
 }
 export function CheckPill({ c, title }: { c: any; title?: string }) {
@@ -121,18 +122,22 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const unchanged = !!diff.data && (diff.data.files?.length ?? 0) === 0;
   const failed = turnFailed(task);
   const check = v.check;
+  // A quick chat: no project of the person's, so nothing to review, check, update or finish; it can become a task.
+  const chat = !!v.chat;
   const show = {
     start: task.state === "new", stop: running, retry: failed,
-    review: ready && !unchanged,
-    merge: ready && approved && !unchanged,
-    anyway: ready && !approved && !unchanged && rules.finish_unreviewed !== "deny",
-    check: !!project.check_command && !!task.worktree && !["merged", "discarded"].includes(task.state) && check?.state !== "running",
-    update: ready, discard: !running && !["merged", "discarded"].includes(task.state),
+    review: !chat && ready && !unchanged,
+    merge: !chat && ready && approved && !unchanged,
+    anyway: !chat && ready && !approved && !unchanged && rules.finish_unreviewed !== "deny",
+    check: !chat && !!project.check_command && !!task.worktree && !["merged", "discarded"].includes(task.state) && check?.state !== "running",
+    update: !chat && ready, discard: !running && !["merged", "discarded"].includes(task.state),
+    carry: chat && task.state !== "new",
   };
   const words = {
     merge: `Finish: merge into ${project.base_branch}`,
     anyway: !review ? "Finish without a review" : !review.current ? "Finish anyway (changed since the review)" : "Finish anyway (the review did not approve)",
     update: `Update from ${project.base_branch}`,
+    carry: "Make it a task",
   };
   // The commit the person read in Review goes along, or the one this page knows of when they did not look: a merge of
   // anything else is refused.
@@ -150,20 +155,21 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     check: () => taskAct("check", {}, "The check runs."),
     update: () => taskAct("update", {}, "Updating from the base branch."),
     discard: async () => {
-      if (!window.confirm("Discard this task? Its worktree is removed. Its branch stays in the project.")) return;
-      if (await taskAct("discard", {}, "Task discarded.")) go("cockpit");
+      if (!window.confirm(chat ? "Discard this chat? Its scratch folder is removed." : "Discard this task? Its worktree is removed. Its branch stays in the project.")) return;
+      if (await taskAct("discard", {}, chat ? "Chat discarded." : "Task discarded.")) go("cockpit");
     },
+    carry: () => carryChat(id),
     sendback: async () => { if (await taskAct("sendback", { text: sendback }, "Sent back to the author.")) { setSendback(""); setTab("session"); } },
   };
   const button = (key: keyof typeof show, cls: string, label: string, title?: string) =>
     <button id={`act-${key}`} className={cls || undefined} type="button" hidden={!show[key]} title={title} onClick={() => void actions[key]()}>{label}</button>;
-  const phoneButtons = (["start", "retry", "stop", "merge", "anyway", "review"] as const).filter((k) => show[k]);
-  const phoneWords: Record<string, string> = { start: "Start the agent", retry: "Retry the turn", stop: "Stop", merge: words.merge, anyway: words.anyway, review: "Ask for review" };
-  const phoneCls: Record<string, string> = { start: "primary", retry: "primary", stop: "", merge: "primary", anyway: "", review: "" };
+  const phoneButtons = (["start", "retry", "stop", "merge", "anyway", "review", "carry"] as const).filter((k) => show[k]);
+  const phoneWords: Record<string, string> = { start: "Start the agent", retry: "Retry the turn", stop: "Stop", merge: words.merge, anyway: words.anyway, review: "Ask for review", carry: words.carry };
+  const phoneCls: Record<string, string> = { start: "primary", retry: "primary", stop: "", merge: "primary", anyway: "", review: "", carry: "" };
 
   const cost = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
   const note = turnFailed(task) ? failWords(task.last_turn) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
-  const projectName = st?.projects?.find((p: any) => p.id === task.project_id)?.name ?? project.name;
+  const projectName = chat ? CHAT_WORDS : st?.projects?.find((p: any) => p.id === task.project_id)?.name ?? project.name;
 
   // The reply box: the page's own commands are the task's buttons.
   const SLASH: Record<string, keyof typeof show> = { review: "review", finish: "merge", update: "update", stop: "stop", start: "start" };
@@ -212,7 +218,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           <StatePill id="t-state" task={{ ...task, pending: permissions.length }} />
           <button id="t-info" className="phone-only" type="button" aria-controls="details" aria-expanded={info} onClick={() => setInfo(!info)}><Icon name="info" />Info</button>
         </div>
-        <div id="t-meta" className="dim small">{[project.name, cost ? `${money(cost)} so far` : ""].filter(Boolean).join("  ·  ")}</div>
+        <div id="t-meta" className="dim small">{[projectName, cost ? `${money(cost)} so far` : ""].filter(Boolean).join("  ·  ")}</div>
         <div id="t-note" className={`dim small${failed ? " bad" : ""}`}>{note}</div>
         <div id="t-check" className="dim small">{!project.check_command || !check ? null : <>
           <CheckPill c={check} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${check.why}` : ""}{baseWords(check, v.base_check) ? ` ${baseWords(check, v.base_check)}` : ""}</>}</div>
@@ -221,7 +227,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         </div>
         <div className="tabs" id="tabs">
           <button data-tab="session" className={tab === "session" ? "on" : undefined} type="button" onClick={() => setTab("session")}><span className="l-wide">Conversation</span><span className="l-phone">Chat</span></button>
-          <button data-tab="changes" className={tab === "changes" ? "on" : undefined} type="button" onClick={() => setTab("changes")}><span className="l-wide">Review &amp; finish</span><span className="l-phone">Review</span> <span id="tab-changes-n" className="dim">{diff.data?.files?.length ? String(diff.data.files.length) : ""}</span></button>
+          <button data-tab="changes" className={tab === "changes" ? "on" : undefined} type="button" onClick={() => setTab("changes")}><span className="l-wide">{chat ? "Files" : <>Review &amp; finish</>}</span><span className="l-phone">{chat ? "Files" : "Review"}</span> <span id="tab-changes-n" className="dim">{diff.data?.files?.length ? String(diff.data.files.length) : ""}</span></button>
           <button data-tab="record" className={tab === "record" ? "on" : undefined} type="button" onClick={() => setTab("record")}>Record</button>
         </div>
         <SessionPane hidden={tab !== "session"} v={v} st={st} events={events} blocks={blocks} doing={doing} projectName={projectName}
@@ -239,6 +245,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         {button("check", "", "Run the check", "Run the project's check command on this task's work now, in a sandbox of its own")}
         {button("update", "", words.update, "Merge the base branch into this task's branch. Where both changed the same lines, the agent is asked to resolve it.")}
         {button("review", "", "Ask for review")}
+        {button("carry", "", words.carry, "Start a task on one of your projects with what was said in this chat")}
         {button("discard", "danger", "Discard", "Give this task up: its worktree is removed, its branch stays in the project.")}
       </Details>
     </>
@@ -295,7 +302,7 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
     <section id="pane-session" className="pane-chat" hidden={hidden}>
       <div id="stream" className="chat" aria-live="polite" ref={box}>
         {v.events_cut ? <div className="cutnote">Earlier output of this task is not shown here. The Record tab has every step.</div> : null}
-        {!any ? <div className="chat-empty"><p>The agent has not started. Start the agent, and it gets its own branch, a copy of the project and a sandbox. It will be asked:</p>
+        {!any ? <div className="chat-empty"><p>{v.chat ? "The chat has not started. Start the agent, and it gets a scratch folder of its own in a sandbox. It will be asked:" : "The agent has not started. Start the agent, and it gets its own branch, a copy of the project and a sandbox. It will be asked:"}</p>
           <div className="say prompt-preview">{task.prompt ?? ""}</div></div> : null}
         {blocks.map((b) => <BlockView key={b.key} b={b} />)}
       </div>

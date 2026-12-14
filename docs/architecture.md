@@ -26,6 +26,13 @@ copy of your files. What it wrote comes back through one checked path, and you r
 
 Each step goes into the record.
 
+A quick chat is a task with no project of the person's. Workroom keeps one repository of its own for them, `chats` in
+its data folder, made on the first chat with one empty commit, and not listed among the projects. Each chat is a task
+of it: steps 2 to 6 are the same, so the agent has the same sandbox, network and rules, on a work copy that starts
+empty. Step 7 is not there: a chat is never reviewed, checked, updated or merged. A chat that turns into work is carried
+into a new task on one of the person's projects, whose prompt holds what was said in the chat; the files stay with
+the chat.
+
 ## The parts
 
 | Where | What it does |

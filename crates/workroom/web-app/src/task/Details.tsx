@@ -2,7 +2,8 @@
 // phone it opens over the task from Info.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { ReactNode } from "react";
-import { CHECK_WORDS, local, money, short, stageOf } from "../lib/words";
+import { CHAT_IDLE, CHECK_WORDS, local, money, short, stageOf } from "../lib/words";
+import { CHAT_WORDS } from "../lib/chats";
 import type { DiffFile } from "./Review";
 
 // What passes without a question in this task: the person's rules, the choice made with the task, and every "always
@@ -31,13 +32,14 @@ export function Details({ v, st, files, diffPending, fileCount, onClose, childre
   const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
   const pending = v.permissions.length;
   const stage = stageOf({ ...task, pending, review: v.review?.verdict ?? "", review_current: v.review?.current });
-  const agentWords: [string, string] = ({ asks: ["waiting on you", "warn"], failed: ["turn failed", "bad"], running: [task.state === "reviewing" ? "reviewing" : "working", "ok"], yours: ["your turn", "warn"], reviewed: ["review done", "ok"], finished: ["finished", ""], new: ["not started", ""], other: [task.state, ""] } as Record<string, [string, string]>)[stage];
+  const agentWords: [string, string] = ({ asks: ["waiting on you", "warn"], failed: ["turn failed", "bad"], running: [task.state === "reviewing" ? "reviewing" : "working", "ok"], yours: ["your turn", "warn"], reviewed: ["review done", "ok"], finished: ["finished", ""], chat: ["answered", ""], new: ["not started", ""], other: [task.state, ""] } as Record<string, [string, string]>)[stage];
   const r = v.review;
   const denied = v.events.filter((e: any) => e.kind === "answer" && e.data?.decision === "deny").length;
   const a = st?.agent ?? {};
   const fence: string[] = [...v.events].reverse().find((e: any) => e.kind === "note" && /^Sandbox ready/.test(e.data?.text ?? ""))?.data?.lines ?? [];
   const sees = fence.find((l) => /sees/.test(l));
-  const [word, cls] = ({ new: ["not started", ""], working: ["agent working", "info"], reviewing: ["under review", "info"], idle: ["ready for you", "warn"], reviewed: ["reviewed", "ok"], merged: ["finished", "ok"], discarded: ["discarded", ""] } as Record<string, [string, string]>)[task.state] ?? [task.state, ""];
+  const chat = !!v.chat;
+  const [word, cls] = chat && ["idle", "reviewed"].includes(task.state) ? CHAT_IDLE : ({ new: ["not started", ""], working: ["agent working", "info"], reviewing: ["under review", "info"], idle: ["ready for you", "warn"], reviewed: ["reviewed", "ok"], merged: ["finished", "ok"], discarded: ["discarded", ""] } as Record<string, [string, string]>)[task.state] ?? [task.state, ""];
   const pill = pending > 0 ? <span className="pill bad">needs your answer</span>
     : ["idle", "reviewed"].includes(task.state) && task.last_turn?.state === "failed" ? <span className="pill bad" title={task.last_turn.outcome ?? ""}>turn failed</span>
     : <span className={`pill ${cls} ${["working", "reviewing"].includes(task.state) ? "live" : ""}`}>{word}</span>;
@@ -47,9 +49,9 @@ export function Details({ v, st, files, diffPending, fileCount, onClose, childre
       <div className="phone-only details-head"><b>Details</b><span className="grow" /><button id="details-close" className="link" type="button" onClick={onClose}>Close</button></div>
       <KV id="d-facts" className="kv" pairs={[
         ["State", pill],
-        ["Project", project.name],
-        task.branch ? ["Branch", task.branch, "mono small"] : null,
-        ["Base", `${project.base_branch}${task.base_sha ? ` @ ${short(task.base_sha).slice(0, 7)}` : ""}`, "mono small"],
+        ["Project", chat ? CHAT_WORDS : project.name],
+        !chat && task.branch ? ["Branch", task.branch, "mono small"] : null,
+        !chat && ["Base", `${project.base_branch}${task.base_sha ? ` @ ${short(task.base_sha).slice(0, 7)}` : ""}`, "mono small"],
         ["Model", task.model || "agent's default"],
         ["Goes ahead", goesAhead(task, rules, v.rules)],
         ["Runtime", `${spent < 60 ? `${Math.round(spent)}s` : `${mins}m`}${cost ? ` · ${money(cost)}` : ""}`]]} />
@@ -57,11 +59,11 @@ export function Details({ v, st, files, diffPending, fileCount, onClose, childre
       <KV id="d-status" className="kv mono small" pairs={[
         ["agent", agentWords[0], agentWords[1]],
         ["diff", diffPending ? "…" : files.length ? `+${add} −${del} · ${fileCount} file${fileCount === 1 ? "" : "s"}` : "no change yet"],
-        ["review", r ? `${r.verdict === "approve" ? "approve" : r.verdict === "request_changes" ? "changes asked" : "no verdict"}${r.current ? "" : " (out of date)"}` : "not yet", r ? (r.verdict === "approve" && r.current ? "ok" : "warn") : ""],
-        ["check", !project.check_command ? "none set (Tasks, under Projects)" : !c ? "not run yet" : `${(CHECK_WORDS[c.state] ?? [c.state])[0].replace(/^check /, "")}${c.current || c.state === "running" ? "" : " (earlier commit)"}`,
+        !chat && ["review", r ? `${r.verdict === "approve" ? "approve" : r.verdict === "request_changes" ? "changes asked" : "no verdict"}${r.current ? "" : " (out of date)"}` : "not yet", r ? (r.verdict === "approve" && r.current ? "ok" : "warn") : ""],
+        !chat && ["check", !project.check_command ? "none set (Tasks, under Projects)" : !c ? "not run yet" : `${(CHECK_WORDS[c.state] ?? [c.state])[0].replace(/^check /, "")}${c.current || c.state === "running" ? "" : " (earlier commit)"}`,
           !c ? "" : c.state === "passed" && c.current ? "ok" : c.state === "running" ? "" : c.state === "passed" ? "warn" : "bad"],
         ["denied", String(denied), denied ? "bad" : ""]]} />
-      <h4 className="sec">Changed so far</h4>
+      <h4 className="sec">{chat ? "Files" : "Changed so far"}</h4>
       <div id="d-files" className="files mono small">
         {files.length ? files.slice(0, 12).map((f) => <div key={f.path} className="f"><span className="p" title={f.path}>{f.path}</span><span className="add">{`+${f.add}`}</span>{f.del ? <span className="del">{`−${f.del}`}</span> : null}</div>)
           : <div className="dim">nothing yet</div>}

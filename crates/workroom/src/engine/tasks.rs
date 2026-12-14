@@ -112,7 +112,22 @@ impl Engine {
         let project_id = body["project_id"]
             .as_i64()
             .ok_or_else(|| no(400, "a task belongs to a project"))?;
-        self.row("projects", project_id)?;
+        let project = self.row("projects", project_id)?;
+        // A chat is made by create_chat, which names the chats' project itself; the page names a person's project.
+        let chat = project["kind"] == chats::CHATS;
+        if chat && body["chat"] != json!(true) {
+            return Err(no(400, "start a quick chat without a project instead"));
+        }
+        // A task carried from a quick chat: the chat says where it went once the task is made.
+        let from_chat = match body["from_chat"].as_i64() {
+            Some(c) if chat || !self.is_chat(c) => {
+                return Err(no(
+                    400,
+                    "a task is carried from a quick chat into a project",
+                ))
+            }
+            other => other,
+        };
         let title = body["title"].as_str().unwrap_or("").trim().to_string();
         let prompt = body["prompt"].as_str().unwrap_or("").trim().to_string();
         if title.is_empty() || prompt.is_empty() {
@@ -153,7 +168,11 @@ impl Engine {
         )
         .map_err(|e| no(500, e))?;
         self.emit(id, 0, "state", json!({"state": "new"}));
-        self.row("tasks", id)
+        let task = self.row("tasks", id)?;
+        if let Some(c) = from_chat {
+            self.carried_from_chat(c, &task);
+        }
+        Ok(task)
     }
 
     /// Make the task's worktree and branch, and start the agent on it. A start that failed part-way (the sandbox
@@ -217,12 +236,15 @@ impl Engine {
                 json!({"branch": branch, "worktree": shown, "base": base, "base_sha": base_sha, "session": sid}),
             )
             .map_err(|e| no(500, e))?;
-            self.emit(
-                task_id,
-                sid,
-                "note",
-                json!({"text": format!("Worktree made on branch {branch}, from {base} at {}.", &base_sha[..base_sha.len().min(10)])}),
-            );
+            let made = if project["kind"] == chats::CHATS {
+                "The chat has a scratch folder of its own, empty, in the sandbox.".to_string()
+            } else {
+                format!(
+                    "Worktree made on branch {branch}, from {base} at {}.",
+                    &base_sha[..base_sha.len().min(10)]
+                )
+            };
+            self.emit(task_id, sid, "note", json!({ "text": made }));
             self.check_base_if_new(project["id"].as_i64().unwrap_or(0), &base_sha);
             sid
         };
@@ -314,6 +336,7 @@ impl Engine {
     // ------------------------------------------------------------------ review, send back, merge
 
     pub fn review(self: &Arc<Self>, task_id: i64) -> R<Value> {
+        self.not_for_a_chat(task_id, "review")?;
         // Before the record says a review started: no review runs without consent.
         self.require_consent()?;
         let task = self.row("tasks", task_id)?;
@@ -459,6 +482,7 @@ impl Engine {
 
     /// Send the last review's findings, and a note from the person, back to the author.
     pub fn send_back(self: &Arc<Self>, task_id: i64, note: &str) -> R<Value> {
+        self.not_for_a_chat(task_id, "send back")?;
         self.require_consent()?;
         let task = self.row("tasks", task_id)?;
         if task["state"] == "merged" {
@@ -506,6 +530,7 @@ impl Engine {
     /// Merge the task into its base branch. `seen` is the commit the page showed the person, when it says one: a merge of
     /// anything else is refused.
     pub fn merge(&self, task_id: i64, anyway: bool, seen: Option<&str>) -> R<Value> {
+        self.not_for_a_chat(task_id, "finish")?;
         // The same lock a turn starts under: no turn of this task starts while it is being merged.
         let _one_at_a_time = lock(&self.starting);
         let task = self.row("tasks", task_id)?;
@@ -627,6 +652,7 @@ impl Engine {
     /// Bring the base branch into the task's branch, in the task's worktree. Where both changed the same lines
     /// the author is asked to resolve it, and the commit at the end of that turn concludes the merge.
     pub fn update(self: &Arc<Self>, task_id: i64) -> R<Value> {
+        self.not_for_a_chat(task_id, "update from")?;
         // Before the merge: an update with conflicts starts the author, and a refusal after the merge would leave
         // the worktree in a merge nobody concludes.
         self.require_consent()?;

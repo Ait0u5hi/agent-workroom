@@ -56,6 +56,8 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
   useEffect(() => { if (diff) setLooked(diff.head || null); }, [diff, setLooked]);
   useEffect(() => { if (file && !files.some((f) => f.path === file)) setFile(null); }, [files, file]);
   const { task, project } = v;
+  // A quick chat has files to read and nothing to finish: no base branch, check, review or send back.
+  const chat = !!v.chat;
   const ready = ["idle", "reviewed"].includes(task.state);
   const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
   const count = diff?.files?.length ?? 0;
@@ -72,7 +74,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
     <section id="pane-changes" className="review-screen">
       <div className="rv-top">
         <div className="box rv-summary">
-          <div id="rv-by" className="dim small">{diff ? `Worked for ${spent < 60 ? `${Math.round(spent)}s` : `${Math.round(spent / 60)}m`} · written by the agent${r ? ", checked by the reviewer" : ", not reviewed yet"}` : ""}</div>
+          <div id="rv-by" className="dim small">{diff ? `Worked for ${spent < 60 ? `${Math.round(spent)}s` : `${Math.round(spent / 60)}m`} · written by the agent${chat ? "" : r ? ", checked by the reviewer" : ", not reviewed yet"}` : ""}</div>
           <h4>What the agent said last</h4>
           <div id="rv-said" className="say">{diff ? said?.data?.text ?? "(the agent said nothing)" : ""}</div>
         </div>
@@ -81,7 +83,10 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
           <div id="rv-short" className="mono small">{files.slice(0, 2).map((f) => <div key={f.path}>{`${f.path} +${f.add}${f.del ? ` −${f.del}` : ""}`}</div>)}{files.length > 2 ? <div className="dim">{`+${files.length - 2} more`}</div> : null}</div>
         </div>
       </div>
-      <div className="box finish-bar">
+      {chat ? <div className="box finish-bar">
+        <div className="fb-text"><div>The files the chat's agent left in its scratch folder. A chat has nothing to finish: carry it into a task on a project to work on one.</div></div>
+        <div className="row">{bar("carry", "primary", words.carry)}</div>
+      </div> : <div className="box finish-bar">
         <div className="fb-text">
           <div>Finishing takes <b>the commit you read</b>, not whatever the branch is at later.</div>
           <div id="diff-head" className="mono small dim">{diffError ? diffError.message : !diff ? "" : diff.head ? `${diff.branch} @ ${short(diff.head).slice(0, 7)} → ${project.base_branch} @ ${short(diff.base).slice(0, 7)} · ${count} file${count === 1 ? "" : "s"} +${add} −${del}` : "The task has no worktree yet."}</div>
@@ -92,7 +97,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
           {bar("anyway", "", words.anyway)}
           {bar("merge", "primary", head && show.merge ? `Finish ${head}` : words.merge)}
         </div>
-      </div>
+      </div>}
       <div className="rv-grid">
         <div className="box rv-files">
           <h4 className="sec">Changes · <span id="rv-n">{String(count)}</span></h4>
@@ -107,6 +112,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
           {diff ? <Diff files={files} file={file} patch={diff.patch} /> : <div id="diff" className="diff numbered" />}
         </div>
         <div className="box rv-review">
+          {chat ? null : <>
           <h4 className="rv-h">How it was tested</h4>
           <div id="rv-tested" className="small">
             {!project.check_command ? <div className="dim">No check command for this project. Set one in Tasks, under Projects, and Workroom runs it on the work after each turn.</div>
@@ -130,6 +136,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
           </div>
           <label className="field spaced">Send back with a note<textarea id="sendback-note" ref={sendbackRef} placeholder="What the author should change (optional)" value={sendback} onChange={(e) => setSendback(e.target.value)} /></label>
           <button id="act-sendback" className="wide-btn" type="button" disabled={!ready} onClick={() => void actions.sendback()}>Send back to the agent</button>
+          </>}
           <h4 className="rv-h spaced" id="rv-record-title">Record for this task</h4>
           <div id="rv-record" className="mono small">
             {((rec.data as any)?.entries ?? []).map((e: any) => <div key={e.seq}>{`#${e.seq} ${e.action}`}</div>)}

@@ -384,6 +384,7 @@ impl Engine {
 
     /// The person asks for the check now, on the task's branch as it is.
     pub fn run_check(self: &Arc<Self>, task_id: i64) -> R<Value> {
+        self.not_for_a_chat(task_id, "check")?;
         self.start_check(task_id, "person")?;
         self.task_view(task_id)
     }

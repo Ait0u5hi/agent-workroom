@@ -4,6 +4,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Quick chats: ask an agent anything without a project. New task offers "No project: quick chat", and the left column
+  has a Quick chats list with its own +. A chat starts at once and runs as a task does, in the same sandbox and under the
+  same rules, in a scratch folder of its own that starts empty; it picks its model and file edits like a task. Its
+  files are kept after each turn and shown under Files. A chat has nothing to review, check or finish; when it turns
+  into work, Make it a task opens New task on one of your projects with what was said in the chat. Chats live in a
+  repository Workroom keeps in its data folder (`chats`), which is not listed among your projects. Before, the page
+  could not start anything without a project.
 - A finished task keeps its conversation open. A message to it reopens it: its branch starts again from the tip of the
   base branch, which holds the earlier work, and the agent goes on in the same conversation, told what happened, so
   what it does now is a new change to review and finish. A question that changes nothing leaves the task finished. A

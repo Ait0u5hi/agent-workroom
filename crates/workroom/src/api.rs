@@ -480,6 +480,8 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
             engine.decision_digest(num("days", 7), num("sample", 10), project)
         }
         ("POST", ["api", "tasks"]) => engine.create_task(&body),
+        ("POST", ["api", "chats"]) => engine.create_chat(&body),
+        ("GET", ["api", "tasks", id, "carry"]) => engine.carry_chat(id_of(id)?),
         ("GET", ["api", "tasks", id]) => engine.task_view(id_of(id)?),
         ("GET", ["api", "tasks", id, "diff"]) => engine.diff(id_of(id)?),
         ("POST", ["api", "tasks", id, "start"]) => engine.start_task(id_of(id)?),

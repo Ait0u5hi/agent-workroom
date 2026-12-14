@@ -1,5 +1,6 @@
 // What the agent waits on: a permission to use a tool, or a question for the person. One card a request.
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { CHAT_WORDS } from "../lib/chats";
 import { useEffect, useRef, useState } from "react";
 import { act, api } from "../lib/api";
 import { getAppState } from "../lib/appState";
@@ -119,7 +120,7 @@ function AlwaysRow({ p, hidden, projectName, busy, ans }: { p: any; hidden: bool
       <div className="dim small">{`Let ${agentName("author")} ${doing} without asking:`}</div>
       <div className="row">
         <button className="perm-always" type="button" disabled={busy} onClick={() => send("task", "")}>In this task</button>
-        <button className="perm-always-project" type="button" disabled={busy} onClick={() => send("project", "")}>{`In every task of ${projectName}`}</button>
+        <button className="perm-always-project" type="button" disabled={busy} onClick={() => send("project", "")}>{projectName === CHAT_WORDS ? "In every quick chat" : `In every task of ${projectName}`}</button>
       </div>
     </div>;
   }
@@ -130,7 +131,7 @@ function AlwaysRow({ p, hidden, projectName, busy, ans }: { p: any; hidden: bool
       title="The words a command must start with. A command with ; & | $ > or the like is never covered, and asks." /></label>
     <div className="row">
       <button className="perm-always" type="button" disabled={busy || none} onClick={() => send("task", prefix.trim())}>In this task</button>
-      <button className="perm-always-project" type="button" disabled={busy || none} onClick={() => send("project", prefix.trim())}>{`In every task of ${projectName}`}</button>
+      <button className="perm-always-project" type="button" disabled={busy || none} onClick={() => send("project", prefix.trim())}>{projectName === CHAT_WORDS ? "In every quick chat" : `In every task of ${projectName}`}</button>
       <button className="link perm-always-all" type="button" disabled={busy} title="Every command, whatever it is, for the rest of this task" onClick={() => send("task", "")}>or every command, in this task</button>
     </div>
   </div>;

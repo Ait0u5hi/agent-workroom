@@ -1,4 +1,6 @@
-// New task: a prompt plus a project, with the model and the choice on file edits the person's rules leave them.
+// New task: a prompt plus a project, with the model and the choice on file edits the person's rules leave them. The
+// project can be none: a quick chat, which starts at once in a scratch folder of its own. A chat carried into a task
+// opens the dialog on the person's projects with what was said in the chat.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useRef, useState } from "react";
 import { act, api } from "../lib/api";
@@ -25,12 +27,17 @@ export function modelOptionsFor(st: any, projectId: string): Option[] {
   return agent.kind && agent.kind !== "Claude Code" ? [MODEL_OPTIONS[0]] : MODEL_OPTIONS;
 }
 
+// The project picker's value for "no project": a quick chat.
+export const CHAT = "chat";
+const CHAT_OPTION: Option = [CHAT, "No project: quick chat", "A scratch folder of its own, nothing to review or finish"];
+type Carry = { from: number; title: string; prompt: string };
+
 // Letting an agent edit without asking is chosen for one task: the form never carries it over to the next one.
-let asked: { project?: number; n: number } = { n: 0 };
+let asked: { project?: string; carry?: Carry; n: number } = { n: 0 };
 const askFns = new Set<() => void>();
-export function newTask(projectId?: number) {
+export function newTask(projectId?: number | typeof CHAT, carry?: Carry) {
   const el = byId("task-dialog");
-  asked = { project: projectId, n: el?.hidden ? asked.n + 1 : asked.n };
+  asked = { project: projectId === undefined ? undefined : String(projectId), carry, n: el?.hidden || carry ? asked.n + 1 : asked.n };
   for (const fn of askFns) fn();
   show("task-dialog");
   setTimeout(() => byId("task-prompt")?.focus());
@@ -44,17 +51,23 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const [project, setProject] = useState("");
   const [model, setModel] = useState("");
   const [mode, setMode] = useState("");
+  const [carry, setCarry] = useState<Carry | null>(null);
   const seen = useRef(-1);
   const projects: any[] = st?.projects ?? [];
-  const chosen = project && projects.some((p) => String(p.id) === project) ? project : String(projects[0]?.id ?? "");
+  const options: Option[] = [...(carry ? [] : [CHAT_OPTION]), ...projects.map((p): Option => [String(p.id), p.name, p.path])];
+  const chosen = options.some(([v]) => v === project) ? project : String(projects[0]?.id ?? CHAT);
+  const chat = chosen === CHAT;
   const rule = editsRuleOf(st, chosen);
   const edits = editsOptions(rule);
   const models = modelOptionsFor(st, chosen);
   // Opened afresh: the file-edits choice starts at the first; a project asked for is chosen.
   useEffect(() => {
     const take = () => {
-      if (asked.project) setProject(String(asked.project));
-      if (asked.n !== seen.current) { seen.current = asked.n; setMode(""); }
+      if (asked.project) setProject(asked.project);
+      if (asked.n !== seen.current) {
+        seen.current = asked.n; setMode(""); setCarry(asked.carry ?? null);
+        if (asked.carry) { setPrompt(asked.carry.prompt); setTitle(asked.carry.title); }
+      }
     };
     take();
     askFns.add(take);
@@ -63,27 +76,30 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const modeNow = edits.some(([v]) => v === mode) ? mode : edits[0][0];
   const modelNow = models.some(([v]) => v === model) ? model : "";
   const create = async () => {
-    const body = { project_id: Number(chosen), title: title.trim() || prompt.trim().split("\n")[0].slice(0, 80), prompt, model: modelNow, mode: modeNow };
-    const t = await act(() => api("POST", "/api/tasks", body), null);
+    const body = chat ? { title: title.trim(), prompt, model: modelNow, mode: modeNow }
+      : { project_id: Number(chosen), title: title.trim() || prompt.trim().split("\n")[0].slice(0, 80), prompt, model: modelNow, mode: modeNow, from_chat: carry?.from };
+    const t = await act(() => api("POST", chat ? "/api/chats" : "/api/tasks", body), null);
     if (!t) return;
-    setTitle(""); setPrompt(""); hide("task-dialog");
+    setTitle(""); setPrompt(""); setCarry(null); hide("task-dialog");
     await loadState().catch(() => {});
     go(`task-${t.id}`);
   };
   return (
     <div className="panel narrow" role="dialog" aria-modal="true" aria-labelledby="task-dialog-title">
-      <div className="row"><h2 id="task-dialog-title">New task</h2></div>
-      <p className="dim small">A task is a prompt plus a project. You watch it, answer what it asks, then read the change.</p>
+      <div className="row"><h2 id="task-dialog-title">{carry ? "Make a task from this chat" : chat ? "New quick chat" : "New task"}</h2></div>
+      <p id="task-dialog-help" className="dim small">{carry ? "Pick the project. The prompt holds what was said in the chat: say what to do now at its end."
+        : chat ? "Ask an agent anything, with no project. It works in a scratch folder of its own, in the sandbox. A chat that turns into work can become a task on a project later."
+        : "A task is a prompt plus a project. You watch it, answer what it asks, then read the change."}</p>
       <div id="task-form" className="stack">
-        <label className="field">What should the agent do?<textarea id="task-prompt" placeholder="Describe the work" value={prompt} onChange={(e) => setPrompt(e.target.value)} /></label>
-        <label className="field">Title<input id="task-title" type="text" placeholder="A few words for the list" autoComplete="off" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
+        <label className="field">{chat ? "What do you want to ask?" : "What should the agent do?"}<textarea id="task-prompt" placeholder={chat ? "Ask or describe anything" : "Describe the work"} value={prompt} onChange={(e) => setPrompt(e.target.value)} /></label>
+        <label className="field">{chat ? "Title (optional)" : "Title"}<input id="task-title" type="text" placeholder="A few words for the list" autoComplete="off" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
         <div className="row chips">
-          <label className="chip-select" title="Project"><Icon name="branch" /><Pick id="task-project" aria-label="Project" value={chosen} onChange={(e) => setProject(e.target.value)} options={projects.map((p): Option => [String(p.id), p.name, p.path])} /></label>
+          <label className="chip-select" title="Project"><Icon name={chat ? "chat" : "branch"} /><Pick id="task-project" aria-label="Project" value={chosen} onChange={(e) => setProject(e.target.value)} options={options} /></label>
           <label className="chip-select" title="Model">Model <Pick id="task-model" aria-label="Model" value={modelNow} onChange={(e) => setModel(e.target.value)} options={models} /></label>
           <label className="chip-select" title="File edits"><Icon name="shield" />File edits <Pick id="task-mode" aria-label="File edits" value={modeNow} disabled={rule !== "ask"} onChange={(e) => setMode(e.target.value)} options={edits} /></label>
         </div>
         <div className="row spaced">
-          <button id="task-create" className="primary" type="button" disabled={!open} onClick={() => void create()}>Create task</button>
+          <button id="task-create" className="primary" type="button" disabled={!open || (carry !== null && !projects.length)} onClick={() => void create()}>{chat ? "Start chat" : "Create task"}</button>
           <button id="task-cancel" type="button" onClick={() => hide("task-dialog")}>Cancel</button>
         </div>
       </div>
