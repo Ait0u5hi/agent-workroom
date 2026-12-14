@@ -2224,7 +2224,7 @@ $("#no-tasks-new").addEventListener("click", () => newTask());
 $("#task-cancel").addEventListener("click", () => ($("#task-dialog").hidden = true));
 for (const b of $$("[data-view]")) b.addEventListener("click", () => go(b.dataset.view));
 $("#cockpit-mode").addEventListener("click", (e) => {
-  const mode = e.target?.dataset?.mode;
+  const mode = e.target?.closest?.("[data-mode]")?.dataset.mode;
   if (!mode) return;
   for (const b of $("#cockpit-mode").children) b.classList.toggle("on", b.dataset.mode === mode);
   $("#view-cockpit").classList.toggle("board-only", mode === "board");
@@ -2477,7 +2477,8 @@ function renderComposer() {
   if (!window.WorkroomChat) { $("#composer").textContent = "The reply box did not load. Reload the page."; return; }
   window.WorkroomChat.update($("#composer"), chatBridge, chatView());
 }
-$("#tabs").addEventListener("click", (e) => { const tab = e.target?.dataset?.tab; if (tab) showTab(tab); });
+// A tab's words are spans inside its button (a long and a short name), so a tap lands on a span: look up to the button.
+$("#tabs").addEventListener("click", (e) => { const tab = e.target?.closest?.("[data-tab]")?.dataset.tab; if (tab) showTab(tab); });
 fillPicker($("#task-model"), MODEL_OPTIONS, "");
 fillPicker($("#su-model"), MODEL_OPTIONS, "");
 $("#consent-accept").addEventListener("click", acceptConsent);

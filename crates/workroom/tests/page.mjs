@@ -470,6 +470,17 @@ try {
     }
     await b.evaluate(closeAll);
   }
+  // A task's tabs, tapped as a finger taps (a touch at the middle of the tab, which lands on the words inside it), at a
+  // small and a common phone size: each shows its pane and is marked as the one open.
+  for (const [w, h] of [[320, 568], [390, 844]]) {
+    await b.viewport(w, h); await b.evaluate(closeAll); await b.evaluate(`location.hash = 'task-${wide}'`);
+    await b.until("!document.querySelector('#task').hidden && document.querySelector('#t-key').textContent !== ''", "the wide task"); await sleep(400);
+    for (const [tab, pane] of [["changes", "#pane-changes"], ["record", "#pane-record"], ["session", "#pane-session"]]) {
+      await b.tap(`#tabs [data-tab=${tab}]`); await sleep(400);
+      const st = await b.evaluate(`({ shown: !document.querySelector(${JSON.stringify(pane)}).hidden, on: document.querySelector("#tabs [data-tab=${tab}]").classList.contains("on") })`);
+      ok(st.shown && st.on, `at ${w}x${h} tapping the task's ${tab} tab opens it`, JSON.stringify(st));
+    }
+  }
   ok(/x{300}/.test(await b.evaluate(`location.hash = 'task-${wide}'; new Promise((r) => setTimeout(() => r(document.querySelector('#stream').textContent), 800))`)), "the unbroken word was in the conversation the check looked at");
   // A stand-in for Safari's keyboard, which no Chromium has: window.visualViewport reports the part of the window that
   // shows (as Safari does, 336px of an 844px window under the keyboard, then slid down 120px), and the page must fit its

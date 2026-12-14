@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- On a phone, tapping a task's Review or Chat tab opens it again. The tap landed on the tab's short name, which the page
+  did not take as the tab.
 - On a phone the page is one frame the size of what shows on the screen, and every bar is a row in it: the header,
   the view, the toast, the reply box and the tab bar. With a keyboard up, the frame gets shorter instead of the
   keyboard covering it, so the header stays and the reply box sits on the keyboard with Send in view; the tab bar steps
