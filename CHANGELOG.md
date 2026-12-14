@@ -4,6 +4,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The reply box is now built on assistant-ui, a React library for chat boxes, with a Lexical input and Radix menus,
+  as most agent workbenches build theirs, instead of code written for Workroom alone. `/` commands and `@` files show
+  as chips in the message, the menus place themselves inside the window on any screen, and a message the page refuses
+  comes back into the box. What it does is unchanged: the same model, thinking and mode menus, attachments, Stop,
+  steering and the waiting messages. Its source is `crates/workroom/web-chat`; the built `chat.js` is committed, so
+  building Workroom needs no Node, and `make ci` checks that it matches its source. This reverses the page's earlier
+  rule of no build step, for the reply box only.
 - On a short phone screen (a small phone, or the keyboard up) the reply box no longer slips under the tab bar: the tab
   bar steps aside while you write, the task's head drops its second line, and the box's menus are no taller than the
   room above the box. The page tests now open a running task on five phone sizes, with the keyboard going up and down,

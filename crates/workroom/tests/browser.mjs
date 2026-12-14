@@ -70,6 +70,29 @@ export async function openBrowser(profileParent) {
     visible: (css) => evaluate(`(() => { const e = document.querySelector(${q(css)}); return !!e && !e.hidden && e.offsetParent !== null; })()`),
     async click(css, ms) { await until(`(() => { const e = document.querySelector(${q(css)}); return !!e && !e.hidden && !e.disabled; })()`, `${css} to be there to click`, ms); await evaluate(`document.querySelector(${q(css)}).click()`); await sleep(200); },
     async type(css, text) { await until(`!!document.querySelector(${q(css)})`, css); await evaluate(`(() => { const el = document.querySelector(${q(css)}); el.focus(); el.value = ${JSON.stringify(text)}; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); })()`); },
+    // A press of the mouse as a person makes it, for controls that answer the pointer and not a bare click (the reply
+    // box's menus open on the press).
+    async tap(css, ms) {
+      await until(`(() => { const e = document.querySelector(${q(css)}); return !!e && !e.hidden && !e.disabled && e.getClientRects().length > 0; })()`, `${css} to be there to tap`, ms);
+      const { x, y } = await evaluate(`(() => { const r = document.querySelector(${q(css)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 });
+      await sleep(200);
+    },
+    // Typing into a field the browser edits itself (the reply box): what is there is replaced by the words, typed as
+    // a keyboard would, so the box's own / and @ lists open.
+    async write(css, text) {
+      await until(`!!document.querySelector(${q(css)})`, css);
+      await evaluate(`(() => { const el = document.querySelector(${q(css)}); el.focus(); getSelection().selectAllChildren(el); })()`);
+      await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
+      await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
+      for (const ch of text) await send("Input.insertText", { text: ch });
+      await sleep(150);
+    },
+    async key(key, code = key, keyCode = { Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38, Tab: 9 }[key] ?? 0) {
+      await send("Input.dispatchKeyEvent", { type: "keyDown", key, code, windowsVirtualKeyCode: keyCode, ...(key === "Enter" ? { text: "\r" } : {}) });
+      await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode });
+      await sleep(150);
+    },
     text: (css) => evaluate(`[...document.querySelectorAll(${q(css)})].map((e) => e.innerText.trim()).join('\\n')`),
     async shot(file) { fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true }); const r = await send("Page.captureScreenshot", { format: "png" }); fs.writeFileSync(file, Buffer.from(r.data, "base64")); return file; },
     // A narrower window, as a phone has; with no size, the window as it was opened.

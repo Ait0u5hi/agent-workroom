@@ -140,22 +140,7 @@
           <div id="stream" class="chat" aria-live="polite"></div>
           <div id="working" class="working" role="status" hidden><span class="spin" aria-hidden="true"></span><span class="w-what"></span><span class="w-time mono"></span><button id="working-stop" type="button">Stop</button></div>
           <div id="asks"></div>
-          <div class="composer" id="composer">
-            <div id="queue" class="queue-list" aria-live="polite"></div>
-            <div id="cm-menu" class="cm-menu" role="listbox" hidden></div>
-            <div id="cm-chips" class="cm-chips" hidden></div>
-            <textarea id="followup" rows="1" placeholder="Reply, / for commands, @ for files" aria-label="Message"></textarea>
-            <div class="cm-bar">
-              <button id="cm-plus" class="cm-tb round" type="button" aria-label="Attach a file or image, or point at a file" aria-haspopup="listbox" title="Attach or point at a file">+</button>
-              <button id="cm-mode" class="cm-tb" type="button" aria-haspopup="listbox"></button>
-              <span class="grow"></span>
-              <button id="cm-ctx" class="cm-tb ctx" type="button" aria-haspopup="listbox" hidden></button>
-              <button id="cm-model" class="cm-tb" type="button" aria-haspopup="listbox"></button>
-              <button id="followup-send" class="cm-send" type="button" aria-label="Send" title="Send">↑</button>
-              <button id="cm-stop" class="cm-send stop" type="button" aria-label="Stop the agent" title="Stop the agent (Esc)" hidden><i></i></button>
-            </div>
-            <input id="cm-file" type="file" multiple hidden>
-          </div>
+          <div class="composer" id="composer"></div>
           <div class="cm-hint dim small"><span><kbd>Enter</kbd> send</span><span><kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span><span><kbd>/</kbd> commands</span><span><kbd>@</kbd> files</span><span id="cm-hint-run"></span></div>
         </section>
         <section id="pane-changes" class="review-screen" hidden>
@@ -407,6 +392,7 @@
   </div>
 </div>
 <div id="toast" hidden><span id="toast-text"></span><button id="toast-act" class="link" type="button" hidden></button><button id="toast-close" class="x" type="button" aria-label="Close">×</button></div>
+<script type="module" src="/chat.js"></script>
 <script type="module" src="/app.js"></script>
 </body>
 </html>
