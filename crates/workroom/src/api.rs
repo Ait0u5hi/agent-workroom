@@ -32,10 +32,11 @@ const MAX_BODY: usize = 2 * 1024 * 1024;
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const APP_JS: &str = include_str!("../web/app.js");
-/// The task's reply box: a React program built from `web-chat/` and committed, so building Workroom needs no Node.
-const CHAT_JS: &str = include_str!("../web/chat.js");
-/// The licences of the packages whose code is in chat.js, written by its build.
-const CHAT_LICENCES: &str = include_str!("../web/chat-licences.txt");
+/// The page's React program, built from `web-app/` and committed, so building Workroom needs no Node.
+const UI_JS: &str = include_str!("../web/ui.js");
+const UI_CSS: &str = include_str!("../web/ui.css");
+/// The licences of the packages whose code is in ui.js and ui.css, written by its build.
+const UI_LICENCES: &str = include_str!("../web/ui-licences.txt");
 const STYLE_CSS: &str = include_str!("../web/style.css");
 const SIGNIN_HTML: &str = include_str!("../web/signin.html");
 const SIGNIN_JS: &str = include_str!("../web/signin.js");
@@ -180,36 +181,161 @@ fn respond_with(stream: &mut TcpStream, status: u16, content_type: &str, body: &
     let _ = stream.flush();
 }
 
-/// The reply box's program, near a megabyte: a browser keeps it and asks each time whether it changed, so a page load
-/// on a phone does not fetch it again. It changes only with a new build of Workroom.
-fn respond_kept(stream: &mut TcpStream, req: &Request, content_type: &str, body: &str) {
-    static TAG: OnceLock<String> = OnceLock::new();
-    let tag = TAG.get_or_init(|| {
+/// The page's own files change only with a new build of Workroom. A browser keeps each one and asks each time
+/// whether it changed (the ETag), so a page load on a phone does not fetch them again; one that takes gzip gets a copy
+/// made once, about a quarter of the size.
+struct Kept {
+    tag: String,
+    gz: Vec<u8>,
+}
+
+fn kept(body: &'static str) -> &'static Kept {
+    static ALL: OnceLock<Mutex<HashMap<usize, &'static Kept>>> = OnceLock::new();
+    let mut all = ALL
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    all.entry(body.as_ptr() as usize).or_insert_with(|| {
         use sha2::{Digest, Sha256};
         let sum = Sha256::digest(body.as_bytes());
-        format!(
-            "\"{}\"",
-            sum.iter()
-                .take(12)
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>()
-        )
-    });
+        let tag = sum.iter().take(12).map(|b| format!("{b:02x}")).collect();
+        Box::leak(Box::new(Kept {
+            tag,
+            gz: gzip(body.as_bytes()),
+        }))
+    })
+}
+
+/// Does the browser take gzip? `gzip;q=0` says it does not.
+fn takes_gzip(req: &Request) -> bool {
+    req.headers.get("accept-encoding").is_some_and(|v| {
+        v.split(',').any(|part| {
+            let mut bits = part.split(';').map(str::trim);
+            let gzip = bits.next().is_some_and(|n| n.eq_ignore_ascii_case("gzip"));
+            let q = bits
+                .find_map(|b| {
+                    b.strip_prefix("q=")
+                        .and_then(|q| q.trim().parse::<f32>().ok())
+                })
+                .unwrap_or(1.0);
+            gzip && q > 0.0
+        })
+    })
+}
+
+/// What a request for one of the page's own files gets: the status, the extra header lines and the body.
+fn kept_reply(req: &Request, body: &'static str) -> (u16, String, &'static [u8]) {
+    let k = kept(body);
+    let gz = takes_gzip(req);
+    let tag = if gz {
+        format!("\"{}-gz\"", k.tag)
+    } else {
+        format!("\"{}\"", k.tag)
+    };
     let same = req
         .headers
         .get("if-none-match")
         .is_some_and(|t| t.split(',').any(|t| t.trim() == tag));
-    let (status, body) = if same { (304, "") } else { (200, body) };
+    let mut more = format!("Cache-Control: no-cache\r\nETag: {tag}\r\nVary: Accept-Encoding\r\n");
+    if gz {
+        more.push_str("Content-Encoding: gzip\r\n");
+    }
+    let body: &'static [u8] = match (same, gz) {
+        (true, _) => b"",
+        (false, true) => &k.gz,
+        (false, false) => body.as_bytes(),
+    };
+    (if same { 304 } else { 200 }, more, body)
+}
+
+fn respond_kept(stream: &mut TcpStream, req: &Request, content_type: &str, body: &'static str) {
+    let (status, more, body) = kept_reply(req, body);
+    respond_cached(stream, status, content_type, body, &more, PAGE_RULES)
+}
+
+/// Like respond_with, but the caller says how long it may be kept and under which page rules.
+fn respond_cached(
+    stream: &mut TcpStream,
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+    more: &str,
+    rules: &str,
+) {
     let head = format!(
-        "HTTP/1.1 {status} {}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-cache\r\nETag: {tag}\r\n\
-         X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: {PAGE_RULES}\r\n\
-         Connection: close\r\n\r\n",
+        "HTTP/1.1 {status} {}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\
+         X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: {rules}\r\n\
+         {more}Connection: close\r\n\r\n",
         reason(status),
         body.len()
     );
     let _ = stream.write_all(head.as_bytes());
-    let _ = stream.write_all(body.as_bytes());
+    let _ = stream.write_all(body);
     let _ = stream.flush();
+}
+
+/// gzip (RFC 1952) around the deflate miniz_oxide makes: a fixed header, then the CRC-32 and the length.
+fn gzip(data: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
+    out.extend(miniz_oxide::deflate::compress_to_vec(data, 9));
+    out.extend(crc32(data).to_le_bytes());
+    out.extend((data.len() as u32).to_le_bytes());
+    out
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    static TABLE: OnceLock<[u32; 256]> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let mut t = [0u32; 256];
+        for (i, slot) in t.iter_mut().enumerate() {
+            let mut c = i as u32;
+            for _ in 0..8 {
+                c = if c & 1 != 0 {
+                    0xedb8_8320 ^ (c >> 1)
+                } else {
+                    c >> 1
+                };
+            }
+            *slot = c;
+        }
+        t
+    });
+    !data.iter().fold(!0u32, |c, &b| {
+        table[((c ^ b as u32) & 0xff) as usize] ^ (c >> 8)
+    })
+}
+
+/// The page itself, with a fresh number used once (a nonce) for this response. The page's components may add
+/// `<style>` elements (a menu's scroll lock, for one); only elements carrying this response's nonce are applied.
+/// Inline `style="…"` attributes stay refused.
+fn page_with_nonce(nonce: &str) -> (String, String) {
+    let rules = PAGE_RULES.replacen(
+        "style-src 'self';",
+        &format!("style-src 'self'; style-src-elem 'self' 'nonce-{nonce}';"),
+        1,
+    );
+    (INDEX_HTML.replace("__CSP_NONCE__", nonce), rules)
+}
+
+fn respond_page(stream: &mut TcpStream) {
+    let Ok(bytes) = password::random::<16>() else {
+        return respond(
+            stream,
+            500,
+            "text/plain; charset=utf-8",
+            b"no random bytes for the page\n",
+        );
+    };
+    let nonce: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let (page, rules) = page_with_nonce(&nonce);
+    respond_cached(
+        stream,
+        200,
+        "text/html; charset=utf-8",
+        page.as_bytes(),
+        "Cache-Control: no-store\r\n",
+        &rules,
+    )
 }
 
 fn respond_json(stream: &mut TcpStream, status: u16, body: &Value) {
@@ -509,8 +635,9 @@ fn asset(path: &str) -> Option<(&'static str, &'static str)> {
     match path {
         "/" | "/index.html" => Some(("text/html; charset=utf-8", INDEX_HTML)),
         "/app.js" => Some(("text/javascript; charset=utf-8", APP_JS)),
-        "/chat.js" => Some(("text/javascript; charset=utf-8", CHAT_JS)),
-        "/chat-licences.txt" => Some(("text/plain; charset=utf-8", CHAT_LICENCES)),
+        "/ui.js" => Some(("text/javascript; charset=utf-8", UI_JS)),
+        "/ui.css" => Some(("text/css; charset=utf-8", UI_CSS)),
+        "/ui-licences.txt" => Some(("text/plain; charset=utf-8", UI_LICENCES)),
         "/style.css" => Some(("text/css; charset=utf-8", STYLE_CSS)),
         "/signin.js" => Some(("text/javascript; charset=utf-8", SIGNIN_JS)),
         "/signin.css" => Some(("text/css; charset=utf-8", SIGNIN_CSS)),
@@ -835,8 +962,8 @@ fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, port: u16
         };
     }
     match asset(&req.path).filter(|_| req.method == "GET") {
-        Some((kind, text)) if req.path == "/chat.js" => respond_kept(&mut stream, &req, kind, text),
-        Some((kind, text)) => respond(&mut stream, 200, kind, text.as_bytes()),
+        Some(_) if matches!(req.path.as_str(), "/" | "/index.html") => respond_page(&mut stream),
+        Some((kind, text)) => respond_kept(&mut stream, &req, kind, text),
         None => respond(
             &mut stream,
             404,
@@ -1572,6 +1699,62 @@ mod tests {
         let c = session_cookie(&req("POST", &[("x-forwarded-proto", "https")]), "abc");
         assert!(c.contains("; Secure"), "{c}");
         assert!(session_cookie(&req("POST", &[]), "").contains("Max-Age=0"));
+    }
+
+    #[test]
+    fn the_page_gets_a_fresh_nonce_that_only_style_elements_may_use() {
+        let (page, rules) = page_with_nonce("abc123");
+        assert!(page.contains(r#"<meta name="csp-nonce" content="abc123">"#));
+        assert!(!page.contains("__CSP_NONCE__"));
+        assert!(rules.contains("style-src-elem 'self' 'nonce-abc123';"));
+        assert!(
+            rules.contains("style-src 'self';"),
+            "inline style attributes stay refused"
+        );
+        assert!(
+            rules.contains("script-src 'self';"),
+            "scripts never take the nonce"
+        );
+        assert!(!rules.contains("unsafe"));
+    }
+
+    #[test]
+    fn the_pages_files_are_kept_and_sent_gzipped_to_a_browser_that_takes_it() {
+        let r = |h: &[(&str, &str)]| req("GET", h);
+        let (status, more, body) = kept_reply(&r(&[]), UI_JS);
+        assert_eq!((status, body), (200, UI_JS.as_bytes()));
+        assert!(!more.contains("gzip") && more.contains("Vary: Accept-Encoding"));
+        let (status, more, gz) = kept_reply(&r(&[("accept-encoding", "gzip, deflate, br")]), UI_JS);
+        assert_eq!(status, 200);
+        assert!(more.contains("Content-Encoding: gzip"));
+        assert!(
+            gz.len() < UI_JS.len() / 2,
+            "{} of {}",
+            gz.len(),
+            UI_JS.len()
+        );
+        assert_eq!(gz[..3], [0x1f, 0x8b, 8]);
+        let raw = miniz_oxide::inflate::decompress_to_vec(&gz[10..gz.len() - 8]).unwrap();
+        assert_eq!(raw, UI_JS.as_bytes());
+        let tail = &gz[gz.len() - 8..];
+        assert_eq!(tail[..4], crc32(UI_JS.as_bytes()).to_le_bytes());
+        assert_eq!(tail[4..], (UI_JS.len() as u32).to_le_bytes());
+        assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+        // the gzip copy and the plain copy each answer only to their own tag
+        let tag = more
+            .lines()
+            .find_map(|l| l.strip_prefix("ETag: "))
+            .unwrap()
+            .to_string();
+        let (status, _, body) = kept_reply(
+            &r(&[("accept-encoding", "gzip"), ("if-none-match", &tag)]),
+            UI_JS,
+        );
+        assert_eq!((status, body.len()), (304, 0));
+        let (status, _, _) = kept_reply(&r(&[("if-none-match", &tag)]), UI_JS);
+        assert_eq!(status, 200);
+        let (_, more, _) = kept_reply(&r(&[("accept-encoding", "gzip;q=0, identity")]), UI_JS);
+        assert!(!more.contains("Content-Encoding"));
     }
 
     #[test]

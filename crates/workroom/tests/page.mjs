@@ -525,7 +525,7 @@ try {
   ok(/of 400,000 tokens/.test(await b.text("#cm-menu")) && /by itself at about 367,000/.test(await b.text("#cm-menu")),
     "the context menu says the numbers, where the agent compacts by itself, and offers the agent's /compact", await b.text("#cm-menu"));
   await b.tap("#cm-ctx"); await b.gone("#cm-menu", 5000);
-  ok(await b.evaluate(`fetch("/chat.js").then(async (r) => { const tag = r.headers.get("etag"); const again = await fetch("/chat.js", { headers: { "if-none-match": tag } }); return r.headers.get("cache-control") === "no-cache" && !!tag && again.status === 304; })`),
+  ok(await b.evaluate(`fetch("/ui.js").then(async (r) => { const tag = r.headers.get("etag"); const again = await fetch("/ui.js", { headers: { "if-none-match": tag } }); return r.headers.get("cache-control") === "no-cache" && !!tag && again.status === 304; })`),
     "the reply box's program is kept by the browser, and fetched again only when it changed");
 
   // A question with one answer to pick is answered with one click.

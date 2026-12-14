@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The page loads faster on a phone: its files are sent gzipped (the page's program goes from about 900 KB to about
+  280 KB) and kept by the browser between visits. The page's React program now holds its live connection, the first
+  step of moving the whole page to React (`crates/workroom/web-app`, built with `make web`).
+- A new check, `make test-phone`, taps every tab, button and menu of the page as a finger does, at phone sizes, in
+  Chromium and WebKit (Safari's engine).
 - On a phone, tapping a task's Review or Chat tab opens it again. The tap landed on the tab's short name, which the page
   did not take as the tab.
 - On a phone the page is one frame the size of what shows on the screen, and every bar is a row in it: the header,

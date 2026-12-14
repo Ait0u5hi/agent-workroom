@@ -1,0 +1,35 @@
+/* The React parts' styles: Tailwind's theme and utilities (no reset: style.css still styles the page's elements),
+   with the page's own colours as Tailwind's. style.css is not in a layer, so where both set a rule, style.css wins
+   until its screen has moved. */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@source "./";
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-side: var(--side);
+  --color-panel: var(--panel);
+  --color-panel2: var(--panel2);
+  --color-line: var(--line);
+  --color-line2: var(--line2);
+  --color-line3: var(--line3);
+  --color-ink: var(--ink);
+  --color-ink2: var(--ink2);
+  --color-dim: var(--dim);
+  --color-faint: var(--faint);
+  --color-hover: var(--hover);
+  --color-hover2: var(--hover2);
+  --color-well: var(--well);
+  --color-menu: var(--menu);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-info: var(--info);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --font-mono: var(--mono);
+}

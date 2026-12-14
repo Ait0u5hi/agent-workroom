@@ -40,89 +40,18 @@ Each step goes into the record.
 
 The top of each source file says what it promises and what it does not.
 
-The page is HTML, CSS and JavaScript in `crates/workroom/web`, built into the program, with no build step of its own,
-except for one part. The task's reply box (`web/chat.js`) is a small React program on
+The page is moving to React, one part at a time. Its React program is in `crates/workroom/web-app` (React, TypeScript,
+Vite and Tailwind), built into `web/ui.js` and `web/ui.css`; the parts not moved yet are HTML, CSS and JavaScript in
+`crates/workroom/web` (`index.html`, `app.js`, `style.css`). The built files are committed, so building Workroom still
+needs no Node; `make web` builds them again, and CI fails when the committed files are not what the source builds, or
+when they weigh more than the budget in the Makefile. The React program owns the page's one live connection
+(`/api/events`); `app.js` listens to it through `window.Workroom`. The task's reply box is on
 [assistant-ui](https://www.assistant-ui.com/), with a [Lexical](https://lexical.dev/) input that turns `/` commands and
-`@` files into chips, and [Radix](https://www.radix-ui.com/) menus: the parts most agent workbenches build their reply
-box from. Its source is `crates/workroom/web-chat`. The built file is committed, so building Workroom still needs no
-Node; `make chat` builds it again, and CI fails when the committed file is not what the source builds. The page stays the
-source of truth: it hands the box a view of the task and the actions it may take, and draws the conversation itself.
-The licences of the packages in `chat.js` are in `web/chat-licences.txt`, served beside it.
+`@` files into chips, and [Radix](https://www.radix-ui.com/) menus. The licences of the packages in `ui.js` and `ui.css`
+are in `web/ui-licences.txt`, served beside them.
 
-## What is trusted
+The page's rules (its Content-Security-Policy) let it load only scripts and styles from this server, and refuse inline
+`style="…"` attributes. One exception: each response of the page carries a fresh nonce, and a `<style>` element with that
+nonce applies (a menu's scroll lock adds one). Scripts never take it. The page's own files are kept by the browser and
+checked by their ETag, and sent gzipped to a browser that takes it.
 
-Trusted: you, your user account, the kernel, bubblewrap, git, and this program. **Not** trusted: what an agent writes or
-prints, and any file it has touched.
-
-| An agent might | What stands against it |
-|---|---|
-| Read your files or keys | The sandbox shows `/usr`, a minimal `/etc`, the work copy and what the caller adds by name |
-| Find a credential in its environment | It starts with a list of allowed variables, not a copy of yours |
-| Send data away | The sandbox has no network of its own, only the socket it is given, and the proxy there passes listed places only |
-| Plant a git hook or a link that acts on your side | No link is followed and no git metadata is taken back |
-| Overwrite what you changed meanwhile | A file that changed on your side is left alone and named in the report |
-| Add work after you read the diff | A merge takes the commit you read, not whatever the branch is at by then |
-| Write its reviewer's instructions | A reviewer gets the project's `CLAUDE.md` as it was before the change |
-| Say its work passes when it does not | Your check command is run by the program, not the agent, on the commit you will read, and a reviewer is shown that result |
-| Keep running | It ends when its launcher ends, and stopping a session ends what is left in its scopes and its process group |
-
-## What this does not protect against
-
-- **A kernel fault.** The sandbox shares your kernel. It is not a virtual machine.
-- **The agent program itself, when Workroom starts.** To fill the reply box's menus before a task's first turn,
-  Workroom asks each agent program once, at its start, what it offers (Claude Code's `initialize` control request, an
-  ACP agent's `initialize` and `session/new`). That run is outside the sandbox: no prompt, no sign-in, no project, an
-  empty new home and working folder in the system's temporary folder that are removed afterwards, the same short list of
-  variables a turn gets, and an end when Workroom ends. It trusts the program as installed, as `workroom doctor`'s
-  `--version` does; it does not hold back what that program might do on its own at its start, such as reach the network.
-- **An old bubblewrap.** Before 0.8.0, a sandboxed program can make user namespaces of its own, which exposes more of the
-  kernel. `workroom-fence describe` says what your version offers.
-- **An agent other than Claude Code, after its own sign-in.** Its sign-in file is shown only until the program has
-  opened its conversation, and is taken out of the sandbox before the prompt ([agents.md](agents.md)). That rests on
-  the program not reading the file again in the turn, which one real turn of Antigravity CLI 1.5.30 bore out. The
-  program holds the sign-in in its memory, and its commands run in the same sandbox: where the kernel lets a program
-  read another's memory (`kernel.yama.ptrace_scope` 0), a command could look for it there. Where the sign-in and
-  Workroom's data folder are on two file systems, the file stays for the whole turn. Its commands reach its network
-  list. It also reads settings and hooks from its work copy, so what it wrote there can change what it does without
-  asking in the task's next turns, inside the sandbox. A tool call it makes without asking is shown as it is
-  reported, not before.
-- **An agent after its own sign-in.** The agent program needs its sign-in file, so the file is inside the sandbox,
-  read-only. Claude Code's is shown through a folder of Workroom's, by a second name of the file (not a copy), so that
-  a sign-in another of your Claude sessions renews during a turn is shown in its place; that name is in Workroom's data
-  folder while a turn runs. The wall is meant to keep the agent's tools from it (`workroom wall-settings` prints it). It is built from
-  the agent program's own features, and no test with the real program has tried to get past it. Do not count on it yet.
-- **A command that looks like it only reads.** By default a command made only of programs that list, read or search
-  files goes ahead without asking (`rules.read_commands`). It is judged by its shape: a list of programs, and for a
-  few of them (`find`, `rg`, `sort`, `uniq`, `sed`) the options that would write a file or start another program. A
-  program that reads its own settings from the work copy is not on the list, but one that does so where this check
-  cannot see would run unasked. It runs in the sandbox like any other command. Set `rules.read_commands = "ask"` to be
-  asked about every command.
-- **Anything you give the agent.** It can read what it is shown and send it to any place on its network list.
-- **Other programs you run.** `workroom start` answers on 127.0.0.1 and refuses other sites' pages. Any program that
-  runs as you on this machine can use it without a password: the password guards every other way in (another account
-  here, a proxy, another machine), not this one.
-- **The network, when the page listens on it.** With `--host` and a page password, the page is plain HTTP: the password
-  and the session cookie cross the network as they are. Put HTTPS in front of it (a reverse proxy, a VPN) on any
-  network you do not trust. Sign-ins are written to the record; sessions live in memory and end when the program
-  stops or the password changes.
-- **The setup link, before there is a password.** `--host` with no password set starts anyway and prints a one-time
-  link with a random code (128 bits) in the terminal; until the code is used, a browser elsewhere gets only the page
-  that chooses the password, and nothing else. Whoever reads that terminal, or its log when Workroom runs as a
-  service, can choose the password; anyone else is refused, with wrong codes limited as wrong passwords are. The code
-  is never written to the record, sits after `#` so a browser does not send it in the address, and is gone once used
-  or when the program stops. Over plain HTTP the code crosses the network once, as the password does.
-- **Someone with your account.** They can rewrite the record and its second copy together. The record shows changes made
-  to one of them, not a careful change to both.
-- **Filters and merge drivers in the repository's own `.git/config`.** Those run, and an agent's `.gitattributes` file can
-  choose which files they run on. Your global git settings and the repository's hooks are not used, with two
-  exceptions you ask for: a merge carries your git name, and a clone uses your git sign-in (it runs no hook either).
-- **What "Before you start" cannot do.** It makes sure a person was told what an agent can reach before one runs, and
-  keeps when they accepted. It is not a boundary: anyone who can run this program as you can accept it.
-- **A weak check.** A passed check says that your command ended with 0 on that commit, and no more. The command runs code
-  the agent wrote, so it sees what the agent saw, though not the network or the agent's sign-in. That code also runs
-  in the task's earlier checks, and can leave files in the build output they keep for later checks of the same task.
-  A project whose check needs files that are ignored and not committed (installed packages, say) names their folders
-  beside the check command, and the check carries those in from the task's worktree as the agent left them: the
-  check's result then also rests on them.
-- **Bad code.** The sandbox limits what an agent can do while it works. It says nothing about what it wrote, so read the
-  diff before you merge or run it.
