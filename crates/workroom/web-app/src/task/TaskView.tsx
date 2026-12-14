@@ -1,0 +1,317 @@
+// One task: its head, the next steps, the Conversation / Review & finish / Record tabs, and the details beside them
+// (behind Info on a phone). It reads the task from /api/tasks/:id and follows it on the live connection.
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { ChatBox, type Bridge, type View } from "../chat/Composer";
+import { act, api } from "../lib/api";
+import { useAppState } from "../lib/appState";
+import { live, type LiveEvent } from "../live";
+import { page } from "../lib/page";
+import { queryClient } from "../lib/query";
+import { agentName, baseWords, CHECK_WORDS, failWords, money, short, seconds, stageOf, STATE_WORDS, turnFailed } from "../lib/words";
+import { PermissionCard, QuestionCard } from "./Asks";
+import { chatView, reportOf, steersIn } from "./chatView";
+import { BlockView } from "./Conversation";
+import { buildConversation, nowDoing, STREAM_KINDS, type Ev } from "./conversation";
+import { Details } from "./Details";
+import { parsePatch, ReviewPane } from "./Review";
+import { RecordPane } from "./RecordPane";
+
+export type Tab = "session" | "changes" | "record";
+
+export function StatePill({ task, id }: { task: any; id?: string }) {
+  if (task.pending > 0) return <span id={id} className="pill bad">needs your answer</span>;
+  if (turnFailed(task)) return <span id={id} className="pill bad" title={task.last_turn.outcome ?? ""}>turn failed</span>;
+  const [word, cls] = STATE_WORDS[task.state] ?? [task.state, ""];
+  return <span id={id} className={`pill ${cls} ${["working", "reviewing"].includes(task.state) ? "live" : ""}`}>{word}</span>;
+}
+export function CheckPill({ c, title }: { c: any; title?: string }) {
+  if (!c) return null;
+  const [text, cls] = CHECK_WORDS[c.state] ?? [`check: ${c.state}`, ""];
+  return <span className={`pill ${c.current || c.state === "running" ? cls : ""}`} title={title ?? (c.current ? "on the commit the task is at" : "on an earlier commit")}>{c.current || c.state === "running" ? text : `${text} (earlier commit)`}</span>;
+}
+
+// The task, and every event of it the page has seen: what /api/tasks/:id said, and what came live since.
+function useTask(id: number) {
+  const q = useQuery({ queryKey: ["task", id], queryFn: () => api("GET", `/api/tasks/${id}`) });
+  const [extra, setExtra] = useState<Ev[]>([]);
+  const [textBack, setTextBack] = useState<View["textBack"]>(null);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const soon = () => { clearTimeout(timer); timer = setTimeout(() => void queryClient.invalidateQueries({ queryKey: ["task", id] }), 100); };
+    const off = live.listen({
+      event: (e: LiveEvent) => {
+        if (e.kind === "agent_offer") return; // the state's reports change; the page's state comes again
+        if (e.task_id !== id) return;
+        const cached: any = queryClient.getQueryData(["task", id]);
+        if (cached) {
+          if (e.kind === "agent_report") queryClient.setQueryData(["task", id], { ...cached, task: { ...cached.task, agent_report: JSON.stringify(e.data) } });
+          if (e.kind === "queue") queryClient.setQueryData(["task", id], { ...cached, queued: e.data?.queued ?? [] });
+          const roles = new Set((cached.sessions ?? []).map((s: any) => s.id));
+          if (e.session_id && !roles.has(e.session_id)) soon();
+        }
+        if (e.kind === "note" && e.data?.text_back) setTextBack({ n: e.id, text: e.data.text_back });
+        if (STREAM_KINDS.has(e.kind)) setExtra((xs) => [...xs, e as Ev]);
+        if (["ask", "answer", "state", "review", "result", "note", "check"].includes(e.kind)) soon();
+      },
+      gap: async () => { await queryClient.invalidateQueries({ queryKey: ["task", id] }); },
+    });
+    return () => { off(); clearTimeout(timer); };
+  }, [id]);
+  const v: any = q.data;
+  const events = useMemo(() => {
+    const all = new Map<number, Ev>();
+    for (const e of v?.events ?? []) all.set(e.id, e);
+    for (const e of extra) all.set(e.id, e);
+    return [...all.values()].sort((a, b) => a.id - b.id);
+  }, [v?.events, extra]);
+  return { v, events, error: q.error as Error | null, textBack };
+}
+
+// The diff of the task's branch, read again when the branch moves.
+export function useDiff(id: number, head: string | undefined, on: boolean) {
+  return useQuery({ queryKey: ["diff", id, head ?? ""], queryFn: () => api("GET", `/api/tasks/${id}/diff`), enabled: on });
+}
+
+export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; want?: { tab: Tab; n: number } }) {
+  const st = useAppState();
+  const { v, events, error, textBack } = useTask(id);
+  const [tab, setTab] = useState<Tab>(want?.tab ?? "session");
+  useEffect(() => { if (want) setTab(want.tab); }, [want?.n]);
+  const [info, setInfo] = useState(false);
+  const [looked, setLooked] = useState<string | null>(null);
+  const [sendback, setSendback] = useState("");
+  const sendbackRef = useRef<HTMLTextAreaElement>(null);
+  const task = v?.task;
+  const diff = useDiff(id, task?.head_sha, !!task);
+  const files = useMemo(() => (diff.data ? parsePatch(diff.data.patch) : []), [diff.data]);
+  const roles = useMemo(() => Object.fromEntries((v?.sessions ?? []).map((s: any) => [s.id, s.role])), [v?.sessions]);
+  const blocks = useMemo(() => buildConversation(events, roles), [events, roles]);
+  const doing = useMemo(() => nowDoing(events), [events]);
+
+  // The frame around the task (#task) says which tab shows and whether the details are open over it (a phone).
+  useEffect(() => { frame.classList.toggle("reviewing", tab === "changes"); }, [frame, tab]);
+  useEffect(() => { frame.classList.toggle("info-open", info); }, [frame, info]);
+  useEffect(() => {
+    const close = (e: MouseEvent) => { if (e.target === frame) setInfo(false); };
+    frame.addEventListener("click", close);
+    return () => { frame.removeEventListener("click", close); frame.classList.remove("reviewing", "info-open"); };
+  }, [frame]);
+
+  // The reply box keeps one bridge for its life; each call goes to what this render knows.
+  const latest = useRef<Bridge | null>(null);
+  const bridge = useMemo<Bridge>(() => ({
+    send: (t, a) => latest.current!.send(t, a), stop: () => latest.current!.stop(), queue: (q, a, b) => latest.current!.queue(q, a, b),
+    config: (b, w) => latest.current!.config(b, w), files: (q) => latest.current!.files(q), ours: (n) => latest.current!.ours(n),
+    usable: (n) => latest.current!.usable(n), toast: (t, b) => latest.current!.toast(t, b),
+  }), []);
+  const taskAct = useCallback((path: string, body?: unknown, ok?: string | null) => act(() => api("POST", `/api/tasks/${id}/${path}`, body ?? {}), ok), [id]);
+
+  if (!v) return <div className="task-main"><div className="dim small">{error ? `The task could not be read: ${error.message}` : ""}</div></div>;
+  const { project, sessions, permissions } = v;
+  const rules = st?.agent?.rules ?? {};
+  const running = ["working", "reviewing"].includes(task.state);
+  const ready = ["idle", "reviewed"].includes(task.state);
+  const review = v.review ?? null;
+  const approved = review?.verdict === "approve" && review.current;
+  // Nothing to review or finish while the branch holds no change. Until the diff is read, the buttons stay as they were.
+  const unchanged = !!diff.data && (diff.data.files?.length ?? 0) === 0;
+  const failed = turnFailed(task);
+  const check = v.check;
+  const show = {
+    start: task.state === "new", stop: running, retry: failed,
+    review: ready && !unchanged,
+    merge: ready && approved && !unchanged,
+    anyway: ready && !approved && !unchanged && rules.finish_unreviewed !== "deny",
+    check: !!project.check_command && !!task.worktree && !["merged", "discarded"].includes(task.state) && check?.state !== "running",
+    update: ready, discard: !running && !["merged", "discarded"].includes(task.state),
+  };
+  const words = {
+    merge: `Finish: merge into ${project.base_branch}`,
+    anyway: !review ? "Finish without a review" : !review.current ? "Finish anyway (changed since the review)" : "Finish anyway (the review did not approve)",
+    update: `Update from ${project.base_branch}`,
+  };
+  // The commit the person read in Review goes along, or the one this page knows of when they did not look: a merge of
+  // anything else is refused.
+  const merge = (anyway: boolean) => taskAct("merge", { anyway, head: looked || task.head_sha || undefined }, "Merged.");
+  const retry = async () => {
+    const last = [...(v.turns ?? [])].reverse().find((t: any) => roles[t.session_id] === "author");
+    if (!last) return page().toast("There is no turn to try again. Send a follow-up instead.", true);
+    return act(() => api("POST", `/api/tasks/${id}/prompt`, { text: last.prompt }), "The turn is tried again.");
+  };
+  const actions = {
+    start: () => taskAct("start", {}, "The agent is starting in its sandbox."),
+    stop: () => taskAct("stop", {}, "Stopped."),
+    retry, review: () => taskAct("review", {}, "A second agent is reviewing the change."),
+    merge: () => merge(false), anyway: () => merge(true),
+    check: () => taskAct("check", {}, "The check runs."),
+    update: () => taskAct("update", {}, "Updating from the base branch."),
+    discard: async () => {
+      if (!window.confirm("Discard this task? Its worktree is removed. Its branch stays in the project.")) return;
+      if (await taskAct("discard", {}, "Task discarded.")) page().go("cockpit");
+    },
+    sendback: async () => { if (await taskAct("sendback", { text: sendback }, "Sent back to the author.")) { setSendback(""); setTab("session"); } },
+  };
+  const button = (key: keyof typeof show, cls: string, label: string, title?: string) =>
+    <button id={`act-${key}`} className={cls || undefined} type="button" hidden={!show[key]} title={title} onClick={() => void actions[key]()}>{label}</button>;
+  const phoneButtons = (["start", "retry", "stop", "merge", "anyway", "review"] as const).filter((k) => show[k]);
+  const phoneWords: Record<string, string> = { start: "Start the agent", retry: "Retry the turn", stop: "Stop", merge: words.merge, anyway: words.anyway, review: "Ask for review" };
+  const phoneCls: Record<string, string> = { start: "primary", retry: "primary", stop: "", merge: "primary", anyway: "", review: "" };
+
+  const cost = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
+  const note = turnFailed(task) ? failWords(task.last_turn) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
+  const projectName = st?.projects?.find((p: any) => p.id === task.project_id)?.name ?? project.name;
+
+  // The reply box: the page's own commands are the task's buttons.
+  const SLASH: Record<string, keyof typeof show> = { review: "review", finish: "merge", update: "update", stop: "stop", start: "start" };
+  const ours = (name: string) => {
+    const key = SLASH[name];
+    if (!key || !show[key]) { page().toast(`/${name} cannot be used now.`, true); return false; }
+    void actions[key](); return true;
+  };
+  const impl: Bridge = {
+    async send(text, attachments) {
+      if (!text.trim() && !attachments.length) return false;
+      const slash = /^\/([\w:.-]+)\s*$/.exec(text.trim());
+      if (slash && SLASH[slash[1]] && !attachments.length) return ours(slash[1]);
+      const report = reportOf(st, task);
+      const word = /^\/([\w:.-]+)/.exec(text.trim())?.[1];
+      if (word && report?.commands && !report.commands.some((c: any) => c.name === word)) {
+        page().toast(`There is no /${word}. Type / to see Workroom's commands and the agent's.`, true); return false;
+      }
+      const r: any = await taskAct("prompt", { text, attachments: attachments.length ? attachments : undefined }, null);
+      if (!r) return false;
+      if (r.queued_now) page().toast(steersIn(st, task) ? "It goes in when the agent's current step ends." : "Queued: it goes when this turn ends.");
+      return true;
+    },
+    stop: () => void actions.stop(),
+    async queue(qid, action, body) {
+      const w = { now: steersIn(st, task) ? "It goes in as soon as the agent's current step ends." : running ? "Stopping this turn; your message goes next." : "Sent.", drop: "Removed.", edit: "Changed.", move: null }[action];
+      return !!(await taskAct(`queued/${qid}/${action}`, body ?? {}, w));
+    },
+    config: async (body, w) => {
+      const r: any = await act(() => api("POST", `/api/tasks/${id}/config`, body), w);
+      if (r) queryClient.setQueryData(["task", id], (old: any) => (old ? { ...old, ...r } : old));
+    },
+    files: (q) => api("GET", `/api/tasks/${id}/files?q=${encodeURIComponent(q)}`).catch(() => null),
+    ours: (name) => { ours(name); },
+    usable: (name) => !!SLASH[name] && show[SLASH[name]],
+    toast: (text, bad) => page().toast(text, bad),
+  };
+  latest.current = impl;
+
+  return (
+    <>
+      <div className="task-main">
+        <div className="task-head">
+          <div className="crumbs"><button className="link" data-view="cockpit" type="button" aria-label="Cockpit" onClick={() => page().go("cockpit")}><span className="l-wide">Cockpit</span><span className="l-phone" aria-hidden="true">‹</span></button><span className="l-wide"> / </span><span id="t-key">{`T${task.id}`}</span></div>
+          <h2 id="t-title">{task.title}</h2>
+          <StatePill id="t-state" task={{ ...task, pending: permissions.length }} />
+          <button id="t-info" className="phone-only" type="button" aria-controls="details" aria-expanded={info} onClick={() => setInfo(!info)}><Icon name="info" />Info</button>
+        </div>
+        <div id="t-meta" className="dim small">{[project.name, cost ? `${money(cost)} so far` : ""].filter(Boolean).join("  ·  ")}</div>
+        <div id="t-note" className={`dim small${failed ? " bad" : ""}`}>{note}</div>
+        <div id="t-check" className="dim small">{!project.check_command || !check ? null : <>
+          <CheckPill c={check} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${check.why}` : ""}{baseWords(check, v.base_check) ? ` ${baseWords(check, v.base_check)}` : ""}</>}</div>
+        <div id="t-actions" className="phone-actions" aria-label="What you can do with this task">
+          {phoneButtons.map((k) => <button key={k} type="button" className={phoneCls[k] || undefined} data-for={`act-${k}`} onClick={() => void actions[k]()}>{phoneWords[k]}</button>)}
+        </div>
+        <div className="tabs" id="tabs">
+          <button data-tab="session" className={tab === "session" ? "on" : undefined} type="button" onClick={() => setTab("session")}><span className="l-wide">Conversation</span><span className="l-phone">Chat</span></button>
+          <button data-tab="changes" className={tab === "changes" ? "on" : undefined} type="button" onClick={() => setTab("changes")}><span className="l-wide">Review &amp; finish</span><span className="l-phone">Review</span> <span id="tab-changes-n" className="dim">{diff.data?.files?.length ? String(diff.data.files.length) : ""}</span></button>
+          <button data-tab="record" className={tab === "record" ? "on" : undefined} type="button" onClick={() => setTab("record")}>Record</button>
+        </div>
+        <SessionPane hidden={tab !== "session"} v={v} st={st} events={events} blocks={blocks} doing={doing} projectName={projectName}
+          view={chatView(st, v, textBack)} bridge={bridge} onStop={() => void actions.stop()} />
+        {tab === "changes" ? <ReviewPane id={id} v={v} diff={diff.data} diffError={diff.error as Error | null} files={files} setLooked={setLooked}
+          show={show} words={words} actions={actions} looked={looked} sendback={sendback} setSendback={setSendback} sendbackRef={sendbackRef} /> : <section id="pane-changes" className="review-screen" hidden />}
+        {tab === "record" ? <RecordPane id={id} /> : <section id="pane-record" hidden />}
+      </div>
+      <Details v={v} st={st} files={files} diffPending={diff.isPending} fileCount={diff.data?.files?.length ?? 0} onClose={() => setInfo(false)}>
+        {button("start", "primary", "Start the agent")}
+        {button("merge", "primary", words.merge)}
+        {button("anyway", "", words.anyway)}
+        {button("retry", "primary", "Retry the turn", "Send the failed turn's prompt again: the agent resumes its conversation")}
+        {button("stop", "", "Stop")}
+        {button("check", "", "Run the check", "Run the project's check command on this task's work now, in a sandbox of its own")}
+        {button("update", "", words.update, "Merge the base branch into this task's branch. Where both changed the same lines, the agent is asked to resolve it.")}
+        {button("review", "", "Ask for review")}
+        {button("discard", "danger", "Discard", "Give this task up: its worktree is removed, its branch stays in the project.")}
+      </Details>
+    </>
+  );
+}
+
+const ICONS: Record<string, string[]> = { info: ["M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18", "M12 11v6", "M12 7.5v.5"] };
+export function Icon({ name }: { name: string }) {
+  return <svg viewBox="0 0 24 24" className="i" aria-hidden="true">{(ICONS[name] ?? []).map((d) => <path key={d} d={d} />)}</svg>;
+}
+
+// The Conversation tab: the conversation, what the agent does now, what it waits on, and the reply box.
+function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, bridge, onStop }: {
+  hidden: boolean; v: any; st: any; events: Ev[]; blocks: ReturnType<typeof buildConversation>; doing: ReturnType<typeof nowDoing>; projectName: string;
+  view: View; bridge: Bridge; onStop: () => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const asks = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
+  const [, tick] = useState(0);
+  const task = v.task;
+  const perms: any[] = v.permissions ?? [];
+  const working = ["working", "reviewing"].includes(task.state) && !perms.length;
+  // A conversation read to its end stays at its end as it grows and as its box gets smaller (the working row, waiting
+  // messages or a longer reply under it, a phone's keyboard), so the last message is not hidden under them.
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const onScroll = () => { atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    const ro = new ResizeObserver(() => { if (atEnd.current) el.scrollTop = el.scrollHeight; });
+    ro.observe(el);
+    return () => { el.removeEventListener("scroll", onScroll); ro.disconnect(); };
+  }, []);
+  useLayoutEffect(() => { const el = box.current; if (el && atEnd.current) el.scrollTop = el.scrollHeight; }, [blocks]);
+  useLayoutEffect(() => { if (!hidden && box.current) { box.current.scrollTop = box.current.scrollHeight; atEnd.current = true; } }, [hidden]);
+  // A new request is brought into view: where the conversation has no scroll of its own (a phone), the cards are.
+  const askKey = perms.map((p) => p.id).join(",");
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!askKey || !el) return;
+    if (el.scrollHeight <= el.clientHeight + 1) asks.current?.scrollIntoView({ block: "center" });
+    else el.scrollTop = el.scrollHeight;
+  }, [askKey]);
+  useEffect(() => {
+    if (!working) return;
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, [working]);
+  const any = events.some((e) => STREAM_KINDS.has(e.kind));
+  const turn = [...(v.turns ?? [])].reverse().find((t: any) => t.state === "running");
+  const since = turn?.started_ts ?? task.state_ts ?? Date.now() / 1000;
+  const s = Math.max(0, Math.floor(Date.now() / 1000 - since));
+  const who = task.state === "reviewing" ? "The reviewer" : agentName("author");
+  const what = doing?.words === "check" ? "Workroom is running the project's check" : `${who} is ${doing?.words ?? "working"}`;
+  void st;
+  return (
+    <section id="pane-session" className="pane-chat" hidden={hidden}>
+      <div id="stream" className="chat" aria-live="polite" ref={box}>
+        {v.events_cut ? <div className="cutnote">Earlier output of this task is not shown here. The Record tab has every step.</div> : null}
+        {!any ? <div className="chat-empty"><p>The agent has not started. Start the agent, and it gets its own branch, a copy of the project and a sandbox. It will be asked:</p>
+          <div className="say prompt-preview">{task.prompt ?? ""}</div></div> : null}
+        {blocks.map((b) => <BlockView key={b.key} b={b} />)}
+      </div>
+      <div id="working" className="working" role="status" hidden={!working}>
+        <span className="spin" aria-hidden="true" /><span className="w-what" title={what}>{what}</span>
+        <span className="w-time mono">{s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`}</span>
+        <button id="working-stop" type="button" onClick={onStop}>Stop</button>
+      </div>
+      <div id="asks" ref={asks}>{perms.map((p) => (p.tool === "AskUserQuestion" ? <QuestionCard key={p.id} p={p} /> : <PermissionCard key={p.id} p={p} projectName={projectName} />))}</div>
+      <div className="composer" id="composer"><ChatBox key={task.id} view={view} bridge={bridge} /></div>
+      <div className="cm-hint dim small"><span><kbd>Enter</kbd> send</span><span><kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span><span><kbd>/</kbd> commands</span><span><kbd>@</kbd> files</span>
+        <span id="cm-hint-run">{["working", "reviewing"].includes(task.state) ? <><kbd>Esc</kbd> stop</> : null}</span></div>
+    </section>
+  );
+}
+
+export { stageOf };

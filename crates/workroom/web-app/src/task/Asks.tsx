@@ -1,0 +1,184 @@
+// What the agent waits on: a permission to use a tool, or a question for the person. One card a request.
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { useEffect, useRef, useState } from "react";
+import { act, api } from "../lib/api";
+import { getAppState } from "../lib/appState";
+import { page } from "../lib/page";
+import { ago, agentName, capital, local, ordinal } from "../lib/words";
+
+export const EDIT_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
+export const COMMAND_TOOLS = ["Bash", "acp:execute"];
+const CHANGE_TOOLS = [...EDIT_TOOLS, "acp:edit", "acp:delete", "acp:move"];
+
+// One answer a request: a second tap while the first is on its way sends nothing.
+const answering = new Set<string | number>();
+export async function answer(id: string | number, body: Record<string, unknown>) {
+  if (answering.has(id)) return;
+  answering.add(id);
+  try { await act(() => api("POST", `/api/permissions/${id}/answer`, body)); } finally { setTimeout(() => answering.delete(id), 3000); }
+}
+
+// The answer a card sends; its buttons are off while it is on its way, and until the card goes.
+function useAnswer(id: string | number): [boolean, (body: Record<string, unknown>) => void] {
+  const [busy, setBusy] = useState(false);
+  return [busy, (body) => { setBusy(true); void answer(id, body).finally(() => setTimeout(() => setBusy(false), 3000)); }];
+}
+
+// What the agent wants, in a few words: the card's title, and what "always allow" lets it do.
+export function askTitle(p: any): [string, string] {
+  if (COMMAND_TOOLS.includes(p.tool)) return ["wants to run a command", "run commands"];
+  if (p.tool === "Write") return ["wants to write a file", "change files"];
+  if (CHANGE_TOOLS.includes(p.tool)) return ["wants to change a file", "change files"];
+  if (["WebFetch", "acp:fetch"].includes(p.tool)) return ["wants to read a web page", "read web pages"];
+  if (p.tool === "WebSearch") return ["wants to search the web", "search the web"];
+  const name = String(p.tool).replace(/^acp:/, "");
+  return [`wants to use ${name}`, `use ${name}`];
+}
+const placesWords = (net: string[]) => net.map((x) => x.replace(/:443$/, "")).join(", ");
+
+// A command that writes files asks every time; one the agent's file tool makes shows as a diff and follows the rule
+// for edits.
+const WRITES = /<<-?\s*['"]?\w+|\bsed\s+(-\w*\s+)*-i|\btee\b|(^|[^<>&\d=-])>>?(?!\s*\/dev\/)\s*[\w./~-]|\.write(_text|_bytes)?\(|\bwriteFile(Sync)?\(/;
+const commandOf = (p: any) => { const c = p.input?.command; return Array.isArray(c) ? c.join(" ") : String(c ?? ""); };
+const writesFiles = (p: any) => COMMAND_TOOLS.includes(p.tool) && WRITES.test(commandOf(p));
+function namedFiles(cmd: string) {
+  const found = cmd.match(/(?:[\w.~-]+\/)*[\w-]+\.(?:rs|js|mjs|cjs|ts|tsx|jsx|py|rb|go|java|kt|swift|c|h|cc|cpp|hpp|cs|php|lua|luau|sh|toml|ya?ml|json|md|txt|html|css|scss|sql|csv|lock|cfg|ini|xml|svg)\b/g) ?? [];
+  return [...new Set(found)].slice(0, 4);
+}
+const USE_EDIT = "Not as a shell command: make this change with your file edit tool (Edit or Write), and change files that way from now on. Every shell command waits for the person's answer; file edits follow their rule for edits and show as a diff.";
+// The lines a card adds when the same turn keeps asking: that this is a new request (with its number), and what a
+// file-writing command changes, with an answer that tells the agent to edit with its file tool instead.
+function AskNew({ p }: { p: any }) {
+  const n = Number(p.asked_before ?? 0);
+  return n > 0 ? <div className="ask-new">New request, the {ordinal(n + 1)} in this turn. Your answer to the last one went through.</div> : null;
+}
+function AskWrites({ p, busy, ans }: { p: any; busy: boolean; ans: (body: Record<string, unknown>) => void }) {
+  if (!writesFiles(p)) return null;
+  const files = namedFiles(commandOf(p));
+  return <div className="ask-writes">{files.length ? `This command changes ${files.join(", ")}. ` : "This command writes files. "}
+    A command asks every time; an edit made with the agent's file tool shows as a diff and follows your rule for edits.{" "}
+    <button className="link ask-use-edit" type="button" disabled={busy} onClick={() => ans({ decision: "deny", message: USE_EDIT })}>Ask it to use its edit tool</button></div>;
+}
+
+// One request, one card: what the agent wants and why (its own words, when it gave some), what exactly would run or
+// change, and three answers. "Always allow…" opens the standing answers; "Say no, and why" opens a note for the agent.
+export function PermissionCard({ p, projectName }: { p: any; projectName: string }) {
+  const [open, setOpen] = useState<"" | "always" | "deny">("");
+  const [note, setNote] = useState("");
+  const [busy, ans] = useAnswer(p.id);
+  const noteRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (open === "deny") noteRef.current?.focus(); }, [open]);
+  const i = p.input ?? {};
+  const command = COMMAND_TOOLS.includes(p.tool);
+  const lines: string[] = [];
+  if (command && i.command) lines.push(`$ ${local(Array.isArray(i.command) ? i.command.join(" ") : i.command)}`);
+  else if (i.file_path) {
+    lines.push(local(i.file_path));
+    if (typeof i.content === "string") lines.push("", i.content);
+    if (typeof i.old_string === "string") lines.push("", "- " + i.old_string, "+ " + (i.new_string ?? ""));
+  } else lines.push(JSON.stringify(i, null, 2));
+  const [title] = askTitle(p);
+  const why = command && i.description ? capital(i.description) : p.description && p.description !== p.tool ? p.description : "";
+  const net: string[] = getAppState()?.agent?.network ?? [];
+  const where = command ? `It runs in the sandbox, on this task's own copy of the project, and can reach ${net.length ? `only ${placesWords(net)}` : "no network"}.`
+    : CHANGE_TOOLS.includes(p.tool) ? "Only this task's own copy of the project changes. Your project changes when you finish the task." : "";
+  return (
+    <div className="ask-card perm" data-perm={p.id}>
+      <div className="head"><h4>{`${agentName("author")} ${title}`}</h4><span className="wait">{`waiting ${ago(p.asked_ts)}`}</span></div>
+      <AskNew p={p} />
+      {why ? <div className="ask-why">{why}</div> : null}
+      <pre>{lines.join("\n")}</pre>
+      <AskWrites p={p} busy={busy} ans={ans} />
+      {where ? <div className="note">{where}</div> : null}
+      <div className="row ask-buttons">
+        <button className="primary perm-allow" type="button" disabled={busy} onClick={() => ans({ decision: "allow" })}>Allow</button>
+        <button className="perm-more" type="button" disabled={busy} aria-expanded={open === "always"} onClick={() => setOpen(open === "always" ? "" : "always")}>Always allow…</button>
+        <button className="danger perm-deny" type="button" disabled={busy} onClick={() => ans({ decision: "deny", message: "" })}>Deny</button>
+        <span className="grow" />
+        <button className="link perm-deny-note" type="button" disabled={busy} onClick={() => setOpen(open === "deny" ? "" : "deny")}>Say no, and why</button>
+      </div>
+      <AlwaysRow p={p} hidden={open !== "always"} projectName={projectName} busy={busy} ans={ans} />
+      <div className="row deny-row" hidden={open !== "deny"}>
+        <input ref={noteRef} type="text" className="perm-why" placeholder="What should it do instead? (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+        <button className="danger perm-deny-send" type="button" disabled={busy} onClick={() => ans({ decision: "deny", message: note })}>Say no</button>
+      </div>
+    </div>
+  );
+}
+
+// "Always allow", for the rest of this task or for every task of its project. On a command it holds for commands that
+// start with the words in the box (the program and its subcommand, to begin with), and only for one simple command:
+// "cargo test" never allows "cargo test; curl ...". A command of several parts has no such words: its box starts
+// empty, and every command is offered apart.
+function AlwaysRow({ p, hidden, projectName, busy, ans }: { p: any; hidden: boolean; projectName: string; busy: boolean; ans: (body: Record<string, unknown>) => void }) {
+  const [prefix, setPrefix] = useState<string>(p.prefix ?? "");
+  const send = (scope: string, words: string) => ans({ decision: "allow_always", scope, ...(words ? { prefix: words } : {}) });
+  const [, doing] = askTitle(p);
+  if (!COMMAND_TOOLS.includes(p.tool)) {
+    return <div className="always-row" hidden={hidden}>
+      <div className="dim small">{`Let ${agentName("author")} ${doing} without asking:`}</div>
+      <div className="row">
+        <button className="perm-always" type="button" disabled={busy} onClick={() => send("task", "")}>In this task</button>
+        <button className="perm-always-project" type="button" disabled={busy} onClick={() => send("project", "")}>{`In every task of ${projectName}`}</button>
+      </div>
+    </div>;
+  }
+  const none = !prefix.trim();
+  return <div className="always-row" hidden={hidden}>
+    {p.prefix ? null : <div className="dim small">This command has several parts, so no rule covers it alone. You can still allow the commands that start with some words:</div>}
+    <label className="small">Commands that start with<input type="text" className="perm-prefix mono" value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder="e.g. cargo test" autoComplete="off" spellCheck={false}
+      title="The words a command must start with. A command with ; & | $ > or the like is never covered, and asks." /></label>
+    <div className="row">
+      <button className="perm-always" type="button" disabled={busy || none} onClick={() => send("task", prefix.trim())}>In this task</button>
+      <button className="perm-always-project" type="button" disabled={busy || none} onClick={() => send("project", prefix.trim())}>{`In every task of ${projectName}`}</button>
+      <button className="link perm-always-all" type="button" disabled={busy} title="Every command, whatever it is, for the rest of this task" onClick={() => send("task", "")}>or every command, in this task</button>
+    </div>
+  </div>;
+}
+
+// One question with one answer to pick: a tap on an option is the answer, sent at once. Several questions, or several
+// answers to pick, are sent together with Send answer. Words of the person's own always go with Send.
+export function QuestionCard({ p }: { p: any }) {
+  const questions: any[] = p.input?.questions ?? [];
+  const oneClick = questions.length === 1 && !questions[0].multiSelect;
+  const [chosen, setChosen] = useState<Record<string, string[]>>(() => Object.fromEntries(questions.map((q) => [q.question, []])));
+  const [own, setOwn] = useState<Record<string, string>>({});
+  const [busy, ans] = useAnswer(p.id);
+  const pick = (q: any, label: string) => {
+    const list = chosen[q.question] ?? [];
+    const next = q.multiSelect ? (list.includes(label) ? list.filter((x) => x !== label) : [...list, label]) : [label];
+    setChosen({ ...chosen, [q.question]: next });
+    if (oneClick && !(own[q.question] ?? "").trim()) ans({ decision: "allow", answers: { [q.question]: label } });
+  };
+  const send = () => {
+    const answers: Record<string, string> = {};
+    for (const q of questions) {
+      const all = [...(chosen[q.question] ?? []), (own[q.question] ?? "").trim()].filter(Boolean);
+      if (!all.length) return page().toast("Pick an answer or write one first.", true);
+      answers[q.question] = all.join(", ");
+    }
+    ans({ decision: "allow", answers });
+  };
+  return (
+    <div className="ask-card perm question" data-perm={p.id}>
+      <div className="dim small">{oneClick ? "The agent asks you. Pick an answer, or write your own and send it." : "The agent asks you"}</div>
+      {questions.map((q) => (
+        <div key={q.question}>
+          <h4>{q.question}</h4>
+          <div className="row">
+            {(q.options ?? []).map((o: any) => {
+              const on = (chosen[q.question] ?? []).includes(o.label);
+              return <button key={o.label} className={`q-option${on ? " on" : ""}`} type="button" title={o.description ?? ""} data-label={o.label} aria-pressed={on} disabled={busy} onClick={() => pick(q, o.label)}>
+                {o.label}{o.description && o.description !== o.label ? <span className="q-help">{o.description}</span> : null}</button>;
+            })}
+            <input type="text" className="q-own" placeholder="Or answer in your own words" value={own[q.question] ?? ""} onChange={(e) => setOwn({ ...own, [q.question]: e.target.value })} />
+          </div>
+        </div>
+      ))}
+      <div className="row spaced">
+        <button className="primary q-send" type="button" disabled={busy} onClick={send}>Send answer</button>
+        <button className="danger perm-deny" type="button" disabled={busy} onClick={() => ans({ decision: "deny", message: "The person did not answer the question." })}>Decline</button>
+      </div>
+    </div>
+  );
+}

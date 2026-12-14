@@ -705,7 +705,7 @@ try {
   ok(b.errors.slice(before2).every((e) => !/Content Security Policy|Refused/.test(e)), "choosing the password breaks none of the page's content rules", b.errors.slice(before2).join("; "));
 } catch (e) {
   ok(false, "the walk through the page ran to its end", e.message);
-  if (process.env.PAGE_DUMP) console.log(await b?.evaluate("document.querySelector('#composer')?.outerHTML + ' STATE ' + document.querySelector('#t-state')?.textContent").catch(() => ""));
+  if (process.env.PAGE_DUMP) console.log(await b?.evaluate("'HASH ' + location.hash + ' STATE ' + document.querySelector('#t-state')?.textContent + ' ASKS ' + document.querySelector('#asks')?.textContent + ' TASK ' + document.querySelector('#task')?.innerHTML.length").catch(() => ""), b?.errors.join("\n"));
 } finally {
   await b?.close(); server.kill("SIGTERM"); second?.kill("SIGTERM"); await sleep(500); fs.rmSync(base, { recursive: true, force: true });
 }

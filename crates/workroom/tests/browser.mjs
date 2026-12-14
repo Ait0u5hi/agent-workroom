@@ -69,7 +69,9 @@ export async function openBrowser(profileParent) {
     gone: (css, ms) => until(`!document.querySelector(${q(css)})`, `${css} to go away`, ms),
     visible: (css) => evaluate(`(() => { const e = document.querySelector(${q(css)}); return !!e && !e.hidden && e.offsetParent !== null; })()`),
     async click(css, ms) { await until(`(() => { const e = document.querySelector(${q(css)}); return !!e && !e.hidden && !e.disabled; })()`, `${css} to be there to click`, ms); await evaluate(`document.querySelector(${q(css)}).click()`); await sleep(200); },
-    async type(css, text) { await until(`!!document.querySelector(${q(css)})`, css); await evaluate(`(() => { const el = document.querySelector(${q(css)}); el.focus(); el.value = ${JSON.stringify(text)}; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); })()`); },
+    // The value goes in through the field's own setter, as typing puts it there, so a page that keeps the field's value
+    // itself (React) sees the change.
+    async type(css, text) { await until(`!!document.querySelector(${q(css)})`, css); await evaluate(`(() => { const el = document.querySelector(${q(css)}); el.focus(); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, ${JSON.stringify(text)}); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); })()`); },
     // A press of the mouse as a person makes it, for controls that answer the pointer and not a bare click (the reply
     // box's menus open on the press).
     async tap(css, ms) {
