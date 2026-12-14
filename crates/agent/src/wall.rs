@@ -184,6 +184,8 @@ const NESTED_LOOKED: usize = 100_000;
 const NESTED_DEPTH: usize = 12;
 /// Folders that hold what tools made, not where an agent runs its commands.
 const NOT_ENTERED: [&str; 4] = [".git", "node_modules", "target", ".venv"];
+/// The empty folder the agent program leaves in such a `.claude` folder besides its placeholders.
+const CC_WRITES: &str = ".cc-writes";
 
 /// The agent program's command sandbox also makes a `.claude` folder in a folder below the top where a command was
 /// started (`crates/.claude`), for its placeholders. Once they are gone the folder is left empty, and an empty
@@ -222,8 +224,17 @@ fn drop_nested(work: &Path, worktree: &Path, gone: &mut Vec<String>) {
     for rel in found {
         let dir = work.join(&rel);
         for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-            let Ok(meta) = entry.metadata() else { continue };
             let inner = rel.join(entry.file_name());
+            // The agent program also leaves an empty `.cc-writes` folder there. Empty, it holds nothing of anyone's,
+            // so it goes even when the worktree has it already (it came back before this was done). Never a link.
+            if entry.file_name() == CC_WRITES
+                && entry.file_type().is_ok_and(|t| t.is_dir())
+                && std::fs::remove_dir(entry.path()).is_ok()
+            {
+                gone.push(format!("{}/", inner.to_string_lossy()));
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else { continue };
             if meta.is_file()
                 && meta.len() == 0
                 && meta.permissions().mode() & 0o222 == 0
@@ -751,6 +762,12 @@ mod tests {
         std::fs::set_permissions(&placeholder, std::fs::Permissions::from_mode(0o444))
             .expect("its mode");
         std::fs::write(work.join("crates/kept/.claude/notes.md"), "mine").expect("a file");
+        // The agent program's empty `.cc-writes` folder goes too, even when the worktree has it (it came back
+        // before), and then so does its `.claude` folder. One with something in it stays, and so does its folder.
+        std::fs::create_dir_all(work.join("lib/.claude/.cc-writes")).expect("a folder");
+        std::fs::create_dir_all(tree.join("lib/.claude/.cc-writes")).expect("a folder");
+        std::fs::create_dir_all(work.join("app/.claude/.cc-writes")).expect("a folder");
+        std::fs::write(work.join("app/.claude/.cc-writes/x"), "mine").expect("a file");
         // A link named `.claude` is not followed nor removed.
         std::fs::create_dir_all(r.0.join("elsewhere/.claude")).expect("a folder");
         r.link("work/crates/out", &r.0.join("elsewhere").to_string_lossy());
@@ -759,11 +776,14 @@ mod tests {
             [
                 "crates/.claude/",
                 "crates/a/.claude/",
-                "crates/a/.claude/settings.json"
+                "crates/a/.claude/settings.json",
+                "lib/.claude/",
+                "lib/.claude/.cc-writes/"
             ]
         );
         for kept in [
             "crates/kept/.claude/notes.md",
+            "app/.claude/.cc-writes/x",
             "target/x/.claude",
             ".claude",
         ] {
