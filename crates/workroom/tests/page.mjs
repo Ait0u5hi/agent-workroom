@@ -478,7 +478,9 @@ try {
   await b.click("#dec-oneway .dec-task"); await b.until("!document.querySelector('#task').hidden && !!document.querySelector('#stream .event.decision')", "the task of a decision");
   ok(await b.evaluate("document.querySelectorAll('#stream .event.decision').length") === 2 && !/DECISION:/.test(await b.text("#stream .msg.agent .say")) && /Done\./.test(await b.text("#stream")), "a decision shows in the task as a row of its own, not as a raw line of the reply", await b.text("#stream"));
   // A person reverses a decision from the digest, and sets how much agents decide alone in an area.
-  await b.evaluate("location.hash = 'decisions'"); await b.wait("#dec-sample-list .dec-reverse", 10000);
+  // The list from the first visit is still in the page until the new one comes: wait for the new one, or a click can
+  // land on a row that the new list then replaces.
+  await b.evaluate("document.querySelector('#dec-sample-list')?.replaceChildren(); location.hash = 'decisions'"); await b.wait("#dec-sample-list .dec-reverse", 10000);
   ok(/Decide and report/.test(await b.text("#dec-levels")) && !!(await b.evaluate("!!document.querySelector('#dec-levels tr[data-area=\"naming\"] select.dec-level')")),
     "Decisions shows each area's level, to be set by the person", await b.text("#decisions-body"));
   await b.click("#dec-sample-list .dec-reverse"); await b.wait("#dec-sample-list .dec-form", 5000);
