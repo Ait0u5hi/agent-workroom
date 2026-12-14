@@ -2,13 +2,16 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="color-scheme" content="light dark">
 <title>Workroom</title>
 <link id="favicon" rel="icon" href='data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%233b7be8" stroke-width="2.2" stroke-linecap="round"%3E%3Cpath d="M12 3v4M12 17v4M3 12h4M17 12h4"/%3E%3Ccircle cx="12" cy="12" r="4"/%3E%3C/svg%3E'>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<!-- The frame: the one fixed thing on the page, always the part of the window that shows (above a phone's keyboard
+     too). The header, the side column and view, the toast and a phone's tab bar are rows in it. -->
+<div id="app">
 <header id="top">
   <div class="brand"><span class="logo" data-icon="logo"></span>Workroom</div>
   <div class="jump-wrap">
@@ -122,7 +125,7 @@
     <div id="task" class="view" hidden>
       <div class="task-main">
         <div class="task-head">
-          <div class="crumbs"><button class="link" data-view="cockpit" type="button">Cockpit</button> / <span id="t-key"></span></div>
+          <div class="crumbs"><button class="link" data-view="cockpit" type="button" aria-label="Cockpit"><span class="l-wide">Cockpit</span><span class="l-phone" aria-hidden="true">‹</span></button><span class="l-wide"> / </span><span id="t-key"></span></div>
           <h2 id="t-title"></h2>
           <span id="t-state" class="pill"></span>
           <button id="t-info" class="phone-only" type="button" aria-controls="details" aria-expanded="false"><span data-icon="info"></span>Info</button>
@@ -132,8 +135,8 @@
         <div id="t-check" class="dim small"></div>
         <div id="t-actions" class="phone-actions" aria-label="What you can do with this task"></div>
         <div class="tabs" id="tabs">
-          <button data-tab="session" class="on" type="button">Conversation</button>
-          <button data-tab="changes" type="button">Review &amp; finish <span id="tab-changes-n" class="dim"></span></button>
+          <button data-tab="session" class="on" type="button"><span class="l-wide">Conversation</span><span class="l-phone">Chat</span></button>
+          <button data-tab="changes" type="button"><span class="l-wide">Review &amp; finish</span><span class="l-phone">Review</span> <span id="tab-changes-n" class="dim"></span></button>
           <button data-tab="record" type="button">Record</button>
         </div>
         <section id="pane-session" class="pane-chat">
@@ -219,6 +222,7 @@
     </div>
   </main>
 </div>
+<div id="toast" hidden><span id="toast-text"></span><button id="toast-act" class="link" type="button" hidden></button><button id="toast-close" class="x" type="button" aria-label="Close">×</button></div>
 <nav id="tabbar" aria-label="Workroom on a phone">
   <button data-view="needs" type="button"><span data-icon="inbox"></span>Needs you<span id="tab-needs-n" class="count warn" hidden></span></button>
   <button data-view="cockpit" type="button"><span data-icon="grid"></span>Cockpit</button>
@@ -226,6 +230,7 @@
   <button data-view="tasks" type="button"><span data-icon="check"></span>Tasks</button>
   <button id="tab-more" type="button" aria-haspopup="dialog"><span data-icon="more"></span>More</button>
 </nav>
+</div>
 <div id="more" class="overlay sheet" hidden>
   <div class="panel" role="dialog" aria-modal="true" aria-labelledby="more-title">
     <div class="row"><h2 id="more-title">More</h2><span class="grow"></span><button id="more-close" class="link" type="button">Close</button></div>
@@ -391,7 +396,6 @@
     </aside>
   </div>
 </div>
-<div id="toast" hidden><span id="toast-text"></span><button id="toast-act" class="link" type="button" hidden></button><button id="toast-close" class="x" type="button" aria-label="Close">×</button></div>
 <script type="module" src="/chat.js"></script>
 <script type="module" src="/app.js"></script>
 </body>

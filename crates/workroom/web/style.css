@@ -18,8 +18,15 @@
 :root[data-theme=light] { color-scheme:light; } :root[data-theme=dark] { color-scheme:dark; }
 * { box-sizing:border-box; }
 [hidden] { display:none !important; }
-html, body { height:100%; }
-body { margin:0; font:14px/1.45 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); display:flex; flex-direction:column; }
+/* The page never scrolls: the frame (#app) is fixed to the part of the window that shows, and only a view, a sheet or a
+   dialog scrolls inside it. On a phone that part is what the keyboard leaves: app.js keeps --vvh and --vvt from
+   window.visualViewport, so the frame gets shorter instead of slipping under the keyboard. */
+html, body { height:100%; overflow:hidden; overscroll-behavior:none; }
+body { margin:0; font:14px/1.45 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); }
+#app { position:fixed; left:0; right:0; top:0; height:var(--vvh, 100dvh); transform:translateY(var(--vvt, 0px)); display:flex; flex-direction:column;
+  padding:0 env(safe-area-inset-right) 0 env(safe-area-inset-left); background:var(--bg); }
+/* Words that change with the width: the long form beside a side column, the short one on a phone. */
+.l-phone { display:none; }
 a { color:var(--info); }
 select, input, textarea, button { font:inherit; color:inherit; }
 select, input, textarea { border:1px solid var(--line2); border-radius:7px; padding:7px 9px; background:var(--panel2); color:var(--ink); min-width:0; }
@@ -223,7 +230,8 @@ ul.plain { margin:4px 0; padding-left:18px; }
 #toast .x { border:0; background:none; color:inherit; padding:0 4px; font-size:16px; line-height:1; opacity:.7; }
 #toast .x:hover { opacity:1; }
 #toast-act { flex:none; }
-.overlay, .setup-screen { bottom:var(--toast-room, 0px) !important; }
+/* Dialogs and setup fill the frame's part of the window and end where the toast begins. */
+.overlay, .setup-screen { top:var(--vvt, 0px) !important; bottom:auto !important; height:calc(var(--vvh, 100dvh) - var(--toast-room, 0px)); }
 .overlay { position:fixed; inset:0; background:rgba(0,0,0,.6); display:flex; align-items:flex-start; justify-content:center; overflow-y:auto; padding:40px 16px; z-index:8; }
 .overlay .panel { width:100%; }
 .panel.narrow { max-width:640px; }
@@ -615,11 +623,12 @@ kbd { font-family:var(--mono); font-size:11px; border:1px solid var(--line2); bo
 .mini:hover { background:var(--hover); } .mini .t { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 @media (max-width: 640px) {
   #side, .jump-wrap, #agent-line, #record-pill, kbd { display:none !important; }
-  #top { padding:8px 12px; } #top .brand { width:auto; }
-  #main { padding:14px 12px 80px; }
-  /* A task fills the screen above the tab bar: its conversation scrolls on its own, and the reply box is docked under
+  #top { padding:max(8px, env(safe-area-inset-top)) 12px 8px; } #top .brand { width:auto; }
+  .l-wide { display:none; } .l-phone { display:inline; }
+  #main { padding:14px 12px 20px; }
+  /* A task fills the frame above the tab bar: its conversation scrolls on its own, and the reply box is docked under
      it, so the box never floats over the conversation or leaves a gap above the tab bar. */
-  #main.full { padding:0 0 calc(58px + env(safe-area-inset-bottom)); overflow:hidden; display:flex; flex-direction:column; }
+  #main.full { padding:0; overflow:hidden; display:flex; flex-direction:column; }
   .task-main { padding:12px; }
   h1 { font-size:20px; } .view-head { margin-bottom:12px; } #cockpit-mode { display:none; }
   .needs-cards, .needs-cards.column { grid-template-columns:minmax(0, 1fr); gap:10px; }
@@ -630,8 +639,9 @@ kbd { font-family:var(--mono); font-size:11px; border:1px solid var(--line2); bo
   .board { grid-template-columns:minmax(0, 1fr); }
   .run { grid-template-columns:30px minmax(0, 1fr) 40px; } .run .act { display:none; }
   .happened { grid-template-columns:auto minmax(0, 1fr); } .happened .ts { display:none; }
-  #tabbar { display:grid; grid-template-columns:repeat(5, 1fr); position:fixed; left:0; right:0; bottom:0; background:var(--side); border-top:1px solid var(--line); z-index:7; padding:4px 0 max(4px, env(safe-area-inset-bottom)); }
-  #tabbar button { display:flex; flex-direction:column; align-items:center; gap:3px; border:0; background:none; color:var(--dim); font-size:11px; padding:6px 0; position:relative; }
+  /* The tab bar is the frame's last row, not pinned on its own: whatever is above it makes room by being above it. */
+  #tabbar { display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); flex:none; background:var(--side); border-top:1px solid var(--line); padding:0 0 env(safe-area-inset-bottom); }
+  #tabbar button { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; border:0; background:none; color:var(--dim); font-size:11px; padding:6px 0; min-height:52px; min-width:0; position:relative; }
   #tabbar button.on { color:var(--ink); }
   #tabbar .tab-new { color:var(--info); } #tabbar .tab-new:disabled { color:var(--faint); }
   /* A task on a phone: its next steps under the title, and the reply box kept in view above the tab bar. */
@@ -651,13 +661,15 @@ kbd { font-family:var(--mono); font-size:11px; border:1px solid var(--line2); bo
   .cm-tb.has-short .lbl { display:none; } .cm-tb .lbl-s { display:inline; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .queue-list { max-height:32vh; overflow-y:auto; }
   .queue-list .qi { flex-wrap:wrap; } .queue-list .qi .t { flex-basis:calc(100% - 30px); }
-  /* The task's head: where it is and Info on one line, the title under it, then how it stands. */
-  .task-head { display:grid; grid-template-columns:auto minmax(0, 1fr) auto; gap:4px 8px; }
-  .task-head .crumbs { grid-row:1; grid-column:1; }
-  .task-head #t-state { grid-row:1; grid-column:2; justify-self:start; }
-  .task-head #t-info { grid-row:1; grid-column:3; margin-left:0; padding:3px 9px; }
-  .task-head h2 { grid-row:2; grid-column:1 / -1; font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  #t-meta { margin-top:2px; }
+  /* The task's head is one line: back, its number, the title, how it stands, Info. How much it cost and its check
+     follow on one short line each; the rest is behind Info. */
+  .task-head { display:grid; grid-template-columns:auto minmax(0, 1fr) auto auto; align-items:center; gap:8px; flex-wrap:nowrap; }
+  .task-head .crumbs { grid-column:1; white-space:nowrap; display:flex; align-items:center; gap:4px; }
+  .task-head .crumbs button { font-size:22px; line-height:1; text-decoration:none; min-width:28px; min-height:36px; }
+  .task-head h2 { grid-column:2; font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+  .task-head #t-state { grid-column:3; white-space:nowrap; }
+  .task-head #t-info { grid-column:4; margin-left:0; padding:3px 9px; min-height:36px; }
+  #t-meta, #t-check { margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .task-main > .tabs { margin:8px 0 4px; }
   .task-main > .tabs button { padding-top:6px; padding-bottom:6px; }
   /* The reply box has its own Stop. */
@@ -670,16 +682,16 @@ kbd { font-family:var(--mono); font-size:11px; border:1px solid var(--line2); bo
   .phone-only { display:flex !important; } #t-info.phone-only { display:inline-flex !important; }
   /* A task's details: a sheet behind its Info button, over the conversation. */
   .details { display:none; }
-  #task.info-open .details { display:flex; position:fixed; left:0; right:0; bottom:var(--toast-room, 0px); max-height:82vh; z-index:9; border:1px solid var(--line2); border-bottom:0; border-radius:16px 16px 0 0; box-shadow:0 -12px 30px var(--shadow); padding-bottom:max(16px, env(safe-area-inset-bottom)); }
+  #task.info-open .details { display:flex; position:fixed; left:0; right:0; bottom:var(--toast-room, 0px); max-height:calc(var(--vvh, 100dvh) - 56px); z-index:9; border:1px solid var(--line2); border-bottom:0; border-radius:16px 16px 0 0; box-shadow:0 -12px 30px var(--shadow); padding-bottom:max(16px, env(safe-area-inset-bottom)); }
   #task.info-open::before { content:""; position:fixed; inset:0; background:rgba(0, 0, 0, .5); z-index:8; }
   .details-head { align-items:center; gap:8px; margin-bottom:6px; }
   .cs-door.shut .cs-arrow { background:repeating-linear-gradient(180deg, var(--bad) 0 6px, transparent 6px 10px); }
   .chat { min-height:100px; } .msg { grid-template-columns:26px minmax(0, 1fr); gap:8px; } .setup, .event, .turn-end, #asks .ask-card, .working { margin-left:0; }
-  .overlay { padding:12px 8px; }
-  #toast { margin-bottom:calc(58px + env(safe-area-inset-bottom)); }
-  /* A dialog or setup covers the tab bar: the toast then sits at the very bottom, and no tab bar shows under it. */
-  body:has(> .overlay:not([hidden]), > .setup-screen:not([hidden])) #toast { margin-bottom:env(safe-area-inset-bottom); }
+  .overlay { padding:max(12px, env(safe-area-inset-top)) 8px 12px; }
+  .su-top { padding-top:max(12px, env(safe-area-inset-top)); }
+  /* A dialog or setup covers the tab bar: the toast then sits at the bottom of the frame, and no tab bar shows. */
   body:has(> .overlay:not([hidden]), > .setup-screen:not([hidden])) #tabbar { display:none; }
+  body:has(> .overlay:not([hidden]), > .setup-screen:not([hidden])) #toast { padding-bottom:max(7px, env(safe-area-inset-bottom)); }
   /* Tables become one card a row: a narrow column must not squeeze its words to a letter a line. */
   table.tasks thead, table.record thead, table.projects thead { display:none; }
   table.tasks tr, table.record tr, table.projects tr { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; padding:10px 4px; border-bottom:1px solid var(--line); }
@@ -697,9 +709,7 @@ kbd { font-family:var(--mono); font-size:11px; border:1px solid var(--line2); bo
 }
 /* Writing on a phone: the keyboard takes the bottom of the screen, so the tab bar steps aside for the reply box. */
 @media (max-width: 640px) {
-  body:has(#composer:focus-within) #tabbar { display:none; }
-  body:has(#composer:focus-within) #main.full { padding-bottom:env(safe-area-inset-bottom); }
-  body:has(#composer:focus-within) #toast { margin-bottom:env(safe-area-inset-bottom); }
+  body:has(#composer:focus-within) #tabbar, :root[data-keyboard=up] #tabbar { display:none; }
 }
 /* A short screen (a small phone, or the keyboard up): the chat and the reply box come before the task's details, which
    stay behind Info. */
@@ -767,11 +777,9 @@ table.dec-areas { border-collapse:collapse; margin-bottom:10px; } table.dec-area
 @media (max-width: 640px), (pointer: coarse) {
   input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea, [contenteditable=true] { font-size:16px !important; }
 }
-/* The keyboard, on a phone: Safari does not make the page shorter for it, so while the reply box has the focus the page
-   takes the part of the window left above the keyboard (app.js keeps --vvh and --vvt from window.visualViewport), and
-   the box stays docked on top of the keyboard instead of under it. */
+/* The keyboard, on a phone: the frame already takes the part of the window left above it (#app), so the box stays docked
+   on top of the keyboard instead of under it. */
 @media (max-width: 640px) {
-  body:has(#composer:focus-within) { position:fixed; left:0; right:0; top:var(--vvt, 0px); height:var(--vvh, 100%); }
   /* What is left above the keyboard is short: the task's head keeps its title, and the tabs and the working row step
      aside (the box has its own Stop) until the box is left. */
   body:has(#composer:focus-within) :is(#t-meta, #t-check, #t-actions, .task-main > .tabs, #working) { display:none !important; }

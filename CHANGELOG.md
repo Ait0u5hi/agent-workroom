@@ -4,6 +4,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- On a phone the page is one frame the size of what shows on the screen, and every bar is a row in it: the header,
+  the view, the toast, the reply box and the tab bar. With a keyboard up, the frame gets shorter instead of the
+  keyboard covering it, so the header stays and the reply box sits on the keyboard with Send in view; the tab bar steps
+  aside while you type. Bars no longer keep room for each other by hand. A task's head on a phone is one line (back,
+  number, title, state, Info), and its tabs read Chat, Review and Record. The page takes the screen's safe areas
+  (`viewport-fit=cover`), and the sign-in field waits for a tap on a touch screen instead of pulling the keyboard up.
 - On an iPhone the page no longer opens zoomed in. Safari zooms the whole page in when a field with text under 16px
   gets the focus, and keeps that zoom after a reload or a sign-in; on a phone every field, the sign-in included, is now
   16px. While you type, the reply box stays above Safari's keyboard instead of under it: the page follows the part of

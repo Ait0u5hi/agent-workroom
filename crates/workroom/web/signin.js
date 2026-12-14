@@ -53,8 +53,10 @@ function show(part) {
   for (const id of ["signin-part", "setup-part", "waiting-part"]) {
     document.getElementById(id).hidden = id !== part;
   }
+  // With a mouse, the cursor waits in the first field. On a touch screen a field that takes the focus by itself pulls the
+  // keyboard up over the page before anything is read: the field waits for a tap there.
   const first = document.querySelector(`#${part} input`);
-  if (first) first.focus();
+  if (first && matchMedia("(pointer: fine)").matches) first.focus();
 }
 
 fetch("/api/signin")

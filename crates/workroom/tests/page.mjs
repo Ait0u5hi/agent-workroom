@@ -433,6 +433,68 @@ try {
   const kb = await phoneLayout();
   ok(kb.boxTop >= 0 && kb.boxBottom <= 421 && kb.boxBottom > 360 && kb.chatHeight >= 40 && kb.atEnd, "with Safari's keyboard up, the reply box sits above the keyboard and the chat shows above it", JSON.stringify(kb));
   await b.evaluate("document.activeElement?.blur(); document.documentElement.style.setProperty('--vvh', `${innerHeight}px`)"); await sleep(300);
+  // The phone frame (style.css #app): nothing on any phone screen runs off the side. A task with words too long for the
+  // screen (one unbroken word, a long title, a changed file with a long line) is opened on every view, sheet and dialog
+  // at the smallest and a common phone width. A box that scrolls up and down (a view, the conversation, a dialog) must not
+  // scroll sideways; anything else past the edge must be inside a box made to scroll or cut it (a diff, a row of buttons,
+  // a title with an ellipsis) that is itself on the screen. The page itself never scrolls.
+  const word = "x".repeat(300), line = Array.from({ length: 40 }, (_, i) => `field_${i}`).join(",");
+  const wide = await b.evaluate(`fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: 1,
+    title: "A title much longer than a phone is wide, about the release notes and every one of their sections", prompt: ${JSON.stringify(`writenow wide.csv ${line}\nsay ${word}`)} }) }).then((r) => r.json()).then((t) => t.id)`);
+  await b.evaluate(`fetch("/api/tasks/${wide}/start", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then((r) => r.status)`);
+  await b.until(`fetch("/api/tasks/${wide}").then((r) => r.json()).then((v) => v.turns.length === 1 && v.turns[0].state !== "running")`, "the wide task's turn", 40000);
+  const sideways = () => b.evaluate(`(() => {
+    const W = document.documentElement.clientWidth, name = (e) => e.id ? "#" + e.id : e.tagName.toLowerCase() + [...e.classList].map((c) => "." + c).join("");
+    const shown = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden";
+    const frames = "#main, .task-main, #stream, .overlay, .overlay > .panel, .details, .setup-screen, .more-found, .su-main";
+    const wider = [...document.querySelectorAll(frames)].filter(shown).filter((e) => e.scrollWidth > e.clientWidth + 1).map(name);
+    const held = (e) => { for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) { if (a.matches(frames)) continue;
+      if (getComputedStyle(a).overflowX !== "visible") { const x = a.getBoundingClientRect(); return x.left >= -1 && x.right <= W + 1; } } return false; };
+    const out = [...document.querySelectorAll("body *")].filter(shown).filter((e) => { const x = e.getBoundingClientRect(); return x.width > 0 && x.height > 0 && (x.left < -1 || x.right > W + 1) && !held(e); }).map(name);
+    return { page: document.scrollingElement.scrollWidth > W || document.scrollingElement.scrollTop !== 0, wider: [...new Set(wider)], out: [...new Set(out)].slice(0, 8) };
+  })()`);
+  const closeAll = "document.querySelectorAll('.overlay').forEach((o) => (o.hidden = true)); document.querySelector('#task')?.classList.remove('info-open'); document.querySelector('#toast').hidden = true; document.activeElement?.blur()";
+  for (const [w, h] of [[320, 568], [390, 844]]) {
+    await b.viewport(w, h);
+    const places = [["needs", "location.hash = 'needs'"], ["cockpit", "location.hash = 'cockpit'"], ["tasks", "location.hash = 'tasks'"], ["decisions", "location.hash = 'decisions'"],
+      ["record", "location.hash = 'record'"], ["sandbox", "location.hash = 'sandbox'"],
+      ["the task's conversation", `location.hash = 'task-${wide}'`], ["the task's review", "document.querySelector('#tabs [data-tab=changes]').click()"],
+      ["the task's record", "document.querySelector('#tabs [data-tab=record]').click()"], ["the task's details", "document.querySelector('#tabs [data-tab=session]').click(); document.querySelector('#t-info').click()"],
+      ["More", "document.querySelector('#tab-more').click()"], ["New task", "document.querySelector('#tab-new').click()"], ["Settings", "document.querySelector('#settings-open').click()"]];
+    for (const [where, go] of places) {
+      if (!where.startsWith("the task's") || where === "the task's conversation") await b.evaluate(closeAll);
+      await b.evaluate(go); await sleep(where === "the task's conversation" ? 1500 : 600);
+      const x = await sideways();
+      ok(!x.page && x.wider.length === 0 && x.out.length === 0, `at ${w}x${h} nothing on ${where} runs off the side, and the page itself does not scroll`, JSON.stringify(x));
+      if (w === 390 && ["the task's conversation", "the task's review", "the task's details"].includes(where)) await shot(`phone-wide-${where.split(" ").pop()}.png`);
+    }
+    await b.evaluate(closeAll);
+  }
+  ok(/x{300}/.test(await b.evaluate(`location.hash = 'task-${wide}'; new Promise((r) => setTimeout(() => r(document.querySelector('#stream').textContent), 800))`)), "the unbroken word was in the conversation the check looked at");
+  // A stand-in for Safari's keyboard, which no Chromium has: window.visualViewport reports the part of the window that
+  // shows (as Safari does, 336px of an 844px window under the keyboard, then slid down 120px), and the page must fit its
+  // frame to that part on its own: the header and the whole reply box with its Send in view, the tab bar out of the way,
+  // the conversation at its end, the page not scrolled. Put away, the frame is the whole window again.
+  await b.viewport(390, 844); await b.evaluate(`location.hash = 'task-${slow}'`); await b.until("!document.querySelector('#task').hidden && !!document.querySelector('#composer [contenteditable]')", "the running task");
+  await b.evaluate(closeAll); await sleep(400);
+  await b.evaluate(`(() => { const vv = visualViewport;
+    window.__keyboard = (h, top) => { Object.defineProperty(vv, "height", { get: () => h, configurable: true }); Object.defineProperty(vv, "offsetTop", { get: () => top, configurable: true }); vv.dispatchEvent(new Event("resize")); };
+    window.__noKeyboard = () => { delete vv.height; delete vv.offsetTop; vv.dispatchEvent(new Event("resize")); }; })()`);
+  const fitted = () => b.evaluate(`(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(), s = document.querySelector("#stream");
+    const send = document.querySelector("#composer .cm-send");
+    return { kb: document.documentElement.dataset.keyboard, head: Math.round(r("#top").top), box: Math.round(r("#composer").bottom), send: send ? Math.round(send.getBoundingClientRect().bottom) : null,
+      tab: getComputedStyle(document.querySelector("#tabbar")).display, app: Math.round((document.querySelector("#app") || document.body).getBoundingClientRect().height), page: document.scrollingElement.scrollTop, atEnd: s.scrollHeight - s.scrollTop - s.clientHeight < 4 }; })()`);
+  await b.evaluate(`document.querySelector(${JSON.stringify(ED)}).focus(); window.__keyboard(508, 0)`); await sleep(400);
+  let k = await fitted();
+  ok(k.kb === "up" && k.head >= 0 && k.box <= 509 && k.box >= 440 && k.send !== null && k.send <= 509 && k.tab === "none" && k.page === 0 && k.atEnd,
+    "with a keyboard over the bottom of the window, the frame fits what shows: header, reply box and Send in view, no tab bar", JSON.stringify(k));
+  await shot("phone-keyboard-stand-in.png");
+  await b.evaluate("window.__keyboard(508, 120)"); await sleep(400);
+  k = await fitted();
+  ok(k.head >= 119 && k.box <= 629 && k.box >= 560 && k.page === 0, "when Safari slides the page up to show the field, the frame moves with what shows", JSON.stringify(k));
+  await b.evaluate("document.activeElement?.blur(); window.__noKeyboard()"); await sleep(500);
+  k = await fitted();
+  ok(k.kb === "down" && k.app === 844 && k.head === 0 && k.tab !== "none", "with the keyboard put away the frame is the whole window and the tab bar is back", JSON.stringify(k));
   // A task with nothing said yet: the box still sits on the tab bar, with no gap under an empty conversation.
   await b.viewport(390, 844); await b.goto(`${url}#task-${fresh}`); await b.until("!document.querySelector('#task').hidden && document.querySelector('#t-key').textContent !== ''", "the fresh task");
   await b.evaluate("document.querySelector('#toast').hidden = true; document.activeElement?.blur()"); await sleep(500);
