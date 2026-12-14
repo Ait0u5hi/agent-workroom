@@ -321,14 +321,37 @@ try {
 
   // A running agent looks alive: a last row in the conversation with what it does, for how long, and Stop; the tab's
   // title counts what runs.
-  const slow = await b.evaluate(`fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: 1, title: "Slow", prompt: "say thinking it over\\nsleep 8" }) }).then((r) => r.json()).then((t) => t.id)`);
+  const slow = await b.evaluate(`fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: 1, title: "Slow", prompt: "say thinking it over\\nsleep 40" }) }).then((r) => r.json()).then((t) => t.id)`);
   await b.evaluate(`location.hash = 'task-${slow}'`); await b.click("#act-start");
   await b.until("!document.querySelector('#working').hidden && /is working/.test(document.querySelector('#working .w-what').textContent) && /\\ds$/.test(document.querySelector('#working .w-time').textContent)", "the working row", 30000);
   await b.until("/1 running · Workroom/.test(document.title)", "the title to count what runs");
   ok(true, "while the agent works, the conversation ends with a row that says so and how long, and the title counts it");
+  // The reply box: its menus come from what the agent reported, and a message written while it works waits.
+  await b.click("#cm-model"); await b.wait("#cm-menu[data-menu=model] [data-model=opus]", 5000);
+  ok(/Opus/.test(await b.text("#cm-menu")) && /Haiku/.test(await b.text("#cm-menu")) && /Thinking/.test(await b.text("#cm-menu")) && /Max/.test(await b.text("#cm-menu")),
+    "the model menu lists the models and thinking levels the agent reported", await b.text("#cm-menu"));
+  await b.click("#cm-menu [data-model=opus]"); await b.until("/Opus/.test(document.querySelector('#cm-model').textContent)", "the model to change");
+  await b.until("/You set the model to Opus/.test(document.querySelector('#stream').textContent)", "the change in the conversation");
+  ok(true, "a model picked in the menu is the task's from the next turn, and the conversation says so");
+  await b.click("#cm-mode"); await b.wait("#cm-menu[data-menu=mode] [data-mode=plan]", 5000);
+  ok(/Asks before edits/.test(await b.text("#cm-menu")) && /Edits go ahead/.test(await b.text("#cm-menu")) && /Plan first/.test(await b.text("#cm-menu")),
+    "the mode is a menu: asks before edits, edits go ahead, plan first", await b.text("#cm-menu"));
+  await b.click("#cm-mode");
+  await b.type("#followup", "/"); await b.wait("#cm-menu[data-menu=slash]", 5000);
+  ok(/\/stop/.test(await b.text("#cm-menu")) && /\/compact/.test(await b.text("#cm-menu")) && /\/fix-tests/.test(await b.text("#cm-menu")),
+    "/ lists Workroom's own commands and the ones the agent reported", await b.text("#cm-menu"));
+  await b.type("#followup", "@READ"); await b.wait("#cm-menu[data-menu=at] [data-path='README.md']", 5000);
+  await b.click("#cm-menu [data-path='README.md']");
+  ok(await b.evaluate("document.querySelector('#followup').value") === "@README.md ", "@ finds a file of the work copy and puts its path in the message", await b.evaluate("document.querySelector('#followup').value"));
+  await b.type("#followup", "say from the queue"); await b.click("#followup-send");
+  await b.wait("#queue .qi", 5000);
+  ok(/Queued/.test(await b.text("#queue")) && await b.visible("#cm-stop") && !(await b.visible("#followup-send")), "a message sent while the agent works waits in the box, and Stop takes Send's place", await b.text("#queue"));
   await shot("task-running.png");
   await b.click("#working-stop"); await b.until("document.querySelector('#working').hidden", "the stop", 20000);
   ok(true, "the working row's Stop stops the agent");
+  await b.until("/waits/.test(document.querySelector('#queue').textContent)", "the message to wait after the stop", 10000);
+  await b.click("#queue .q-now"); await b.until("/from the queue/.test(document.querySelector('#stream').textContent)", "the waiting message to go", 30000);
+  ok(await b.evaluate("document.querySelector('#queue').children.length") === 0, "after a stop a waiting message is held, and Send now sends it");
 
   // A question with one answer to pick is answered with one click.
   const asking = await b.evaluate(`fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: 1, title: "Asks", prompt: "ask Round how?|half up|half even" }) }).then((r) => r.json()).then((t) => t.id)`);

@@ -4,6 +4,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The reply box is one box with menus. Model and thinking level are a menu filled from what the task's agent says it
+  offers (Claude Code's models and effort levels, an ACP agent's config options), and a change applies from the next
+  turn and is written to the record. The mode is a menu too: asks before edits, edits go ahead, or the new plan first,
+  in which Workroom refuses every change to a file. `/` lists Workroom's commands and the agent's own, `@` finds files
+  of the task's work copy, and text files and pictures (pasted, dropped or picked) go with a message. Enter sends and
+  Shift+Enter starts a new line. While the agent works, Send becomes Stop and a message waits in the box until the turn
+  ends; Send now stops the turn and sends it next, Edit takes it back. A turn that fails or is stopped holds what waits.
 - A task reads as a conversation. What the agent says comes first; its steps between two replies fold into one line
   in words ("Read 3 files, searched once, ran 2 commands"), and open to one line a step ("Read AGENTS.md", "Ran cargo
   test"), with the command or the tool's output a click away. A request and its answer are that step's tag ("waiting
