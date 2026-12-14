@@ -150,9 +150,10 @@ impl Engine {
         let projects =
             self.db(|c| db::rows(c, "SELECT id, name, path FROM projects ORDER BY id", []))?;
         let reports = self.reports_by_agent();
-        let user_home = self
-            .cfg
-            .agent
+        // The agents as the settings file says now.
+        let now = self.agents();
+        let user_home = now
+            .every
             .user_home
             .clone()
             .or_else(|| std::env::var_os("HOME").map(PathBuf::from));
@@ -162,12 +163,12 @@ impl Engine {
             for kind in AgentKind::ALL {
                 // The settings' own agents of this kind: the one every project gets, and each project's own.
                 let mut used: Vec<&AgentEntry> = Vec::new();
-                let default = self.cfg.agent.kind == kind;
+                let default = now.every.kind == kind;
                 if default {
-                    used.push(&self.cfg.agent);
+                    used.push(&now.every);
                 }
                 let mut in_projects = Vec::new();
-                for (dir, a) in &self.cfg.projects {
+                for (dir, a) in &now.projects {
                     if a.kind == kind {
                         used.push(a);
                         if let Some(p) = projects.iter().find(|p| p["path"].as_str() == Some(dir)) {

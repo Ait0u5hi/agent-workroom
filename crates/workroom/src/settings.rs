@@ -653,6 +653,45 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
     Ok(())
 }
 
+/// Every agent as the settings say: the one every project has, each project's own, and what each project sets of its
+/// own. Workroom reads them when it starts and again whenever the settings file changes, so a change is used from the
+/// next turn of an agent without a restart.
+#[derive(Debug, Clone)]
+pub struct Agents {
+    pub every: AgentEntry,
+    pub projects: BTreeMap<String, AgentEntry>,
+    pub own: BTreeMap<String, Vec<(&'static str, String)>>,
+}
+
+impl Agents {
+    pub fn of(
+        settings: &Settings,
+        user_home: Option<&Path>,
+        data: &Path,
+    ) -> Result<Agents, String> {
+        let every = agent::entry::agent_from_lookup(user_home, data, &|name| settings.var(name))?;
+        let projects = project_agents(settings, user_home, data)?;
+        let own = settings
+            .project_dirs()
+            .into_iter()
+            .map(|dir| {
+                let values = settings.project_values(&dir);
+                (dir, values)
+            })
+            .collect();
+        Ok(Agents {
+            every,
+            projects,
+            own,
+        })
+    }
+
+    /// The agent for work on the project in `dir`: with the project's own settings, when it has some.
+    pub fn for_dir(&self, dir: &str) -> &AgentEntry {
+        self.projects.get(dir).unwrap_or(&self.every)
+    }
+}
+
 /// The agent for each project that has settings of its own, as `start` runs it: the project's values in place of the
 /// ones every other project gets.
 pub fn project_agents(
@@ -807,6 +846,10 @@ fn project_main(settings: &mut Settings, dir: &str, words: &[&str]) -> ExitCode 
     }
 }
 
+/// What a running Workroom does with a saved change of what agents run with.
+const LIVE_NOTE: &str = "A running Workroom uses it from the next turn of an agent, with no restart. If it lets agents \
+                         do more than you accepted, \"Before you start\" will ask you again first.";
+
 fn change_project(settings: &mut Settings, dir: &str, key: &str, new: Option<&str>) -> ExitCode {
     settings.put_project(dir, key, new);
     if let Err(why) = check_all(settings, None) {
@@ -823,9 +866,7 @@ fn change_project(settings: &mut Settings, dir: &str, key: &str, new: Option<&st
                 ),
                 None => println!("{key} of the project {dir} removed from {}", path.display()),
             }
-            println!(
-                "This changes what an agent can reach or run. \"Before you start\" will ask you again."
-            );
+            println!("{LIVE_NOTE}");
             ExitCode::SUCCESS
         }
         Err(why) => {
@@ -853,10 +894,10 @@ fn change(settings: &mut Settings, key: &str, new: Option<&str>) -> ExitCode {
             {
                 println!("note: {var} is set in this environment, and it wins over the file");
             }
-            if WIDENING.contains(&key) {
-                println!(
-                    "This changes what an agent can reach or run. \"Before you start\" will ask you again."
-                );
+            if ["home", "host", "port"].contains(&key) {
+                println!("A running Workroom uses it from its next start.");
+            } else {
+                println!("{LIVE_NOTE}");
             }
             ExitCode::SUCCESS
         }

@@ -818,6 +818,17 @@ table.dec-areas { border-collapse:collapse; margin-bottom:10px; } table.dec-area
 .ask-writes .link { font-size:12.5px; }
 @media (prefers-reduced-motion: no-preference) { .ask-new { animation:ask-new .6s ease-out; } @keyframes ask-new { from { background:var(--info-line); } } }
 
+/* The Sandbox page: "Before you start" as it reads now, where to change each part, and each project that differs. */
+.sandbox-page { display:flex; flex-direction:column; gap:14px; max-width:880px; }
+.sandbox-page .consent-body { display:flex; flex-direction:column; gap:14px; }
+.sandbox-change { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.sandbox-project { padding:8px 0; border-top:1px solid var(--line); } .sandbox-project:first-child { border-top:0; }
+/* Settings: whose settings these are, and each project with its own. */
+.settings-scope { margin:10px 18px 0; }
+.own-list li { padding:8px 0; border-top:1px solid var(--line); } .own-list li:first-child { border-top:0; }
+.consent-bar .rb-text { flex:1; }
+.cs-rule .pill { white-space:normal; max-width:100%; text-align:right; }
+.sandbox-page > * { min-width:0; }
 /* Agents: named agents and agent programs, as cards. */
 #view-agents section { margin-bottom:26px; max-width:1100px; }
 #view-agents h2 { font-size:16px; margin:0; }

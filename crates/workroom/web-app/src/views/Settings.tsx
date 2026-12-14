@@ -1,11 +1,14 @@
 // Settings, and a project's own settings. The settings file, as the server reads it now, in sections a person reads: a
 // plain label and one line of help first, the file's own key small beneath, and the control that fits the setting
 // (Allow / Ask / Deny for a rule, a list for places and folders, a box for a name). A change saves at once and says
-// "Saved" beside itself; what waits for a restart is gathered in one bar with a Restart button. Errors are shown on
+// "Saved" beside itself, with when it is used: a rule at once, the rest from an agent's next turn. Only where the page
+// is served from waits for a restart, gathered in one bar with a Restart button. A change that lets agents do more
+// than "Before you start" said when it was accepted is said in a bar of its own, which opens it. Errors are shown on
 // the row that caused them.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useRef, useState } from "react";
 import { act, api } from "../lib/api";
+import { loadConsent, showConsent } from "../lib/consent";
 import { getAppState, loadState, useAppState } from "../lib/appState";
 import { byId, hide, show } from "../lib/overlay";
 import { Pick, type Option } from "../lib/Pick";
@@ -89,6 +92,13 @@ function TextControl({ own, inherited, label, fid, save }: { own: string | null;
     onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />;
 }
 
+// When a saved change is used, in a few words after "Saved". The server says it in full in its answer.
+function savedWhen(r: any): string {
+  if (r.at_start) return "";
+  if (r.key.startsWith("rules.")) return ", used now";
+  return ", used from the next turn";
+}
+
 // One row: label, help and key on the left, the control on the right.
 function SettingRow({ r, scope, marks }: { r: any; scope: Scope; marks: Marks }) {
   const [, label, help] = SETTING_WORDS[r.key] ?? [null, r.key, r.what];
@@ -125,7 +135,7 @@ function SettingRow({ r, scope, marks }: { r: any; scope: Scope; marks: Marks })
   return (
     <div className="setting" data-key={r.key}>
       <div className="setting-text">
-        <div className="setting-label">{label}{saved ? <span className="saved">✓ Saved</span> : null}{r.restart ? <span className="pill info" title="Saved, and used from the next start">after restart</span> : null}</div>
+        <div className="setting-label">{label}{saved ? <span className="saved">{`✓ Saved${savedWhen(r)}`}</span> : null}{r.restart ? <span className="pill info" title="Saved, and used from the next start of Workroom">after restart</span> : null}</div>
         <div className="setting-help">{help}{scope.means ? ` ${scope.means}` : ""}</div>
         <div className="setting-key"><span className="mono">{r.key}</span>{" · "}{scope.from}
           {own !== null && !scope.readonly ? <>{" · "}<button className="link" type="button" data-fid={fid("reset")} onClick={() => scope.save(null)}>{scope.resetWords}</button></> : null}</div>
@@ -140,7 +150,7 @@ function SettingRow({ r, scope, marks }: { r: any; scope: Scope; marks: Marks })
 // Start Workroom again from the page. The server refuses while an agent or a check is at work, and says why. The
 // page waits for the new start to answer, then loads again.
 let restarting = false;
-function RestartBar({ id, waiting, widening }: { id: string; waiting: number; widening: boolean }) {
+function RestartBar({ id, waiting }: { id: string; waiting: number }) {
   const [busy, setBusy] = useState(restarting);
   const [said, setSaid] = useState<{ text: string; bad: boolean } | null>(null);
   const restart = async () => {
@@ -158,12 +168,49 @@ function RestartBar({ id, waiting, widening }: { id: string; waiting: number; wi
     }
     restarting = false; setSaid({ text: "Workroom did not come back. Look where it runs (its terminal or its service).", bad: false });
   };
-  const words = said?.text ?? `${waiting} saved change${waiting === 1 ? "" : "s"} take${waiting === 1 ? "s" : ""} effect after a restart.${widening ? " \"Before you start\" asks again then." : ""}`;
+  const words = said?.text ?? `Where the page is served from changed. ${waiting === 1 ? "It is" : "These are"} used from the next start of Workroom; everything else is used without one.`;
   return (
     <div id={id} className="restart-bar" hidden={!waiting && !busy}>
       <span className={`rb-text${said?.bad ? " bad-text" : ""}`}>{words}</span>
       <button className="rb-go primary" type="button" disabled={busy} onClick={() => void restart()}>Restart Workroom</button>
     </div>
+  );
+}
+
+// A saved change lets agents do more than "Before you start" said when it was accepted: no agent starts until it is
+// read again. A change that only lets them do less needs nothing.
+function ConsentBar({ id, needed }: { id: string; needed: boolean }) {
+  return (
+    <div id={id} className="restart-bar consent-bar" hidden={!needed}>
+      <span className="rb-text">Agents may now do more than you accepted. "Before you start" asks you again before the next agent starts.</span>
+      <button className="primary" type="button" onClick={() => { hide("settings"); hide("project-settings"); void loadConsent(false).then(() => showConsent()); }}>Read it now</button>
+    </div>
+  );
+}
+// After a save: the page's picture of what agents run with, and whether "Before you start" holds, as the server has them now.
+function afterSave() {
+  void loadState().catch(() => {});
+  void loadConsent(false).catch(() => {});
+}
+
+// The projects, each with its folder and what it sets of its own, and a way to its settings. Settings that are not
+// a project's own are every project's.
+function ProjectsOwn({ onOpen }: { onOpen: (id: number) => void }) {
+  const st = useAppState();
+  const projects: any[] = st?.projects ?? [];
+  if (!projects.length) return <p className="dim small">No projects yet.</p>;
+  return (
+    <ul className="plain own-list">{projects.map((p) => {
+      const own: string[] = p.own_settings ?? [];
+      return (
+        <li key={p.id} data-project={p.id}>
+          <div className="row"><b className="grow">{p.name ?? p.path}</b>
+            <button type="button" className="link" data-open-project={p.id} onClick={() => onOpen(p.id)}>Settings of this project</button></div>
+          <div className="mono small dim">{p.path}</div>
+          <div className="small">{own.length ? `Its own: ${own.map((k) => SETTING_WORDS[k]?.[1] ?? k).join(", ")}. The rest as every project.` : "Nothing of its own: as every project."}</div>
+        </li>
+      );
+    })}</ul>
   );
 }
 
@@ -197,10 +244,12 @@ function BrowserRows() {
 const BY_WORDS: Record<string, (r: any) => string> = { flag: (r) => `given with --${r.key} at the start`, environment: (r) => `from ${r.variable}`, file: () => "set in the settings file", default: () => "default" };
 let settingsN = 0;
 let queueSettings: any = null;
+let queueSection = "rules";
 const settingsFns = new Set<() => void>();
-export async function openSettings() {
+export async function openSettings(section?: string) {
   try {
     queueSettings = await api("GET", "/api/settings");
+    if (section) queueSection = section;
     settingsN++;
     for (const fn of settingsFns) fn();
     show("settings");
@@ -210,11 +259,11 @@ export async function openSettings() {
 
 export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
   const [v, setV] = useState<any>(queueSettings);
-  const [section, setSection] = useState("rules");
+  const [section, setSection] = useState(queueSection);
   const [n, setN] = useState(settingsN);
   const { marks, save } = useSaver();
   useEffect(() => {
-    const fn = () => { setV(queueSettings); setN(settingsN); };
+    const fn = () => { setV(queueSettings); setN(settingsN); setSection(queueSection); };
     settingsFns.add(fn);
     return () => { settingsFns.delete(fn); };
   }, []);
@@ -229,7 +278,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
       from: BY_WORDS[r.by]?.(r) ?? r.by, resetWords: "Reset to default", unsetWords: def ? `Default (${def})` : "Default",
       means: rule && shown && rule[shown] ? `${CHOICE_WORDS[shown] ?? shown}: ${rule[shown]}.` : "",
       note: !r.page_can_change ? `Changed in a terminal: workroom config set ${r.key} VALUE` : wins && r.file_value !== null ? `The file says "${r.file_value}", but ${r.by === "flag" ? `--${r.key}` : r.variable} wins over it.` : wins ? `${r.by === "flag" ? `--${r.key}` : r.variable} decides this, over the file.` : null,
-      save: (value) => void save(`all:${r.key}`, async () => { setV(await api("POST", "/api/settings", value === null ? { key: r.key, unset: true } : { key: r.key, value })); }),
+      save: (value) => void save(`all:${r.key}`, async () => { setV(await api("POST", "/api/settings", value === null ? { key: r.key, unset: true } : { key: r.key, value })); afterSave(); }),
     };
     return <SettingRow key={r.key} r={r} scope={scope} marks={marks} />;
   });
@@ -240,7 +289,10 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
       <div className="settings-head"><h2 id="settings-title">Settings</h2><span className="grow"></span>
         <button id="setup-open" className="link" type="button" onClick={openSetup}>Run setup again</button>
         <button id="settings-close" className="primary" type="button" onClick={() => hide("settings")}>Done</button></div>
-      <RestartBar id="settings-restart" waiting={waiting.length} widening={v.settings.some((r: any) => r.restart && r.widening)} />
+      <RestartBar id="settings-restart" waiting={waiting.length} />
+      <ConsentBar id="settings-consent" needed={!!v.consent_needed} />
+      {v.problem ? <div className="banner bad" role="alert">{`The settings file changed but cannot be used, so agents keep the settings from before: ${v.problem}`}</div> : null}
+      <p className="dim small settings-scope">These are every project's settings. A project can have its own rules, network and tools, in place of these: <button type="button" className="link" id="settings-to-projects" onClick={() => setSection("advanced")}>see each project</button>.</p>
       <div className="settings-grid">
         <nav id="settings-nav" className="settings-nav" aria-label="Sections of the settings">
           {SECTIONS.map(([k, words]) => {
@@ -255,12 +307,13 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
             <section key={k} className="settings-sec" data-section={k} hidden={section !== k}>
               <h3>{words}</h3>{rows(k)}{k === "general" ? <BrowserRows /> : null}
               {k === "advanced" ? <div className="setting-extra">
-                <div className="setting-label">Settings file</div><div className="mono small">{v.file ?? "None: set HOME or WORKROOM_CONFIG."}</div>
-                <div className="setting-label spaced">Decided by the environment</div>
-                {advanced.length ? <ul className="plain small">{advanced.map((r: any) => <li key={r.key}><span className="mono">{r.variable}</span>{` sets ${r.key}, over the file`}</li>)}</ul>
-                  : <div className="dim small">Nothing: the file and the defaults decide every setting.</div>}
-                <p className="dim small">Every change made here is written to the record. In a terminal: workroom config set KEY VALUE</p>
-              </div> : null}
+                <div className="setting-label">Settings file</div>
+                <div className="setting-help">Every setting on this page, and each project's own settings, each project in a section of its own. One file for all projects, in the usual place for settings on Linux.</div>
+                <div className="mono small">{v.file ?? "None: set HOME or WORKROOM_CONFIG."}</div>
+                <div className="setting-label spaced">Projects</div>
+                <div className="setting-help">Each project stays in its own folder. Workroom keeps its tasks' working copies in the data folder above, under worktrees, never in the project's folder.</div>
+                <ProjectsOwn onOpen={(id) => { hide("settings"); void openProjectSettings(id); }} />
+                <div className="setting-label spaced">Decided by the environment</div>              </div> : null}
             </section>
           ))}
         </div>
@@ -299,8 +352,9 @@ export function ProjectSettingsDialog() {
   return (
     <div className="panel settings narrow-settings" role="dialog" aria-modal="true" aria-labelledby="ps-title">
       <div className="settings-head"><h2 id="ps-title">{`Settings of ${name}`}</h2><span className="grow"></span><button id="ps-close" className="primary" type="button" onClick={() => hide("project-settings")}>Done</button></div>
-      <p className="dim small">An agent that works on this project runs with what is set here. What this project does not set, it takes from every project's settings.</p>
-      <RestartBar id="ps-restart" waiting={v.settings.filter((r: any) => r.restart).length} widening={v.settings.some((r: any) => r.restart)} />
+      <p className="dim small">An agent that works on this project runs with what is set here. What this project does not set, it takes from every project's settings. A change is used without a restart: a rule at once, the rest from the agent's next turn.</p>
+      <ConsentBar id="ps-consent" needed={!!v.consent_needed} />
+      {v.problem ? <div className="banner bad" role="alert">{`The settings file changed but cannot be used, so agents keep the settings from before: ${v.problem}`}</div> : null}
       <div id="ps-body" className="settings-body" key={v.project}>
         {groups.map(([k, title]) => (
           <section key={k} className="settings-sec" data-section={k}><h3>{title}</h3>
@@ -313,7 +367,7 @@ export function ProjectSettingsDialog() {
                 from: r.value === null ? `inherits every project's: ${words(every)}` : "this project's own",
                 resetWords: "Use every project's", unsetWords: `As every project (${words(every)})`,
                 means: rule && shown && rule[shown] ? `${CHOICE_WORDS[shown] ?? shown}: ${rule[shown]}.` : "",
-                save: (value) => void save(`p${v.project}:${r.key}`, async () => { setV(await api("POST", `/api/projects/${v.project}/settings`, value === null ? { key: r.key, unset: true } : { key: r.key, value })); }),
+                save: (value) => void save(`p${v.project}:${r.key}`, async () => { setV(await api("POST", `/api/projects/${v.project}/settings`, value === null ? { key: r.key, unset: true } : { key: r.key, value })); afterSave(); }),
               };
               return <SettingRow key={r.key} r={r} scope={scope} marks={marks} />;
             })}
@@ -322,7 +376,12 @@ export function ProjectSettingsDialog() {
         <ProjectAllowed id={v.project} list={v.allowed ?? []} reload={async () => setV(await api("GET", `/api/projects/${v.project}/settings`))} />
         <DecisionAreas id={v.project} areas={v.decision_areas ?? ""} />
       </div>
-      <p id="ps-file" className="dim small">{v.file ? `${v.path} · saved in ${v.file}. In a terminal: workroom config project DIR set KEY VALUE` : v.path}</p>
+      <dl id="ps-file" className="facts small">
+        <dt>The project</dt><dd className="mono">{v.path}</dd>
+        <dt>Its own settings</dt><dd>{v.file ? <>in the settings file, <span className="mono">{v.file}</span>, under <span className="mono">{`[projects."${v.path}"]`}</span></> : "nowhere yet"}</dd>
+        <dt>Its tasks' copies</dt><dd>{v.worktrees ? <>in Workroom's data folder, <span className="mono">{v.worktrees}</span>, one folder per task</> : ""}</dd>
+        <dt>In a terminal</dt><dd className="mono">workroom config project DIR set KEY VALUE</dd>
+      </dl>
     </div>
   );
 }

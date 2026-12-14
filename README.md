@@ -129,8 +129,9 @@ everything but a command that only reads files, as the agent's own reading tools
 judged by its shape (each program in it, joined by `|`, `;`, `&&` or `||`, with no redirection but to `/dev/null`, no
 `$`, no backquote) and it still runs in the sandbox; a refusal of commands refuses it too. A rule that refuses a kind of request wins over "always allow" given in a task. Two things are not rules
 and do not change: a question an agent puts to you is yours to answer, and a reviewing agent may only read. An agent
-cannot change your rules, since the settings file is outside its sandbox, and a change of rule shows "Before you start"
-again at the next start.
+cannot change your rules, since the settings file is outside its sandbox. A rule made stricter holds at once, from the
+agent's next request, even in a turn that runs; a rule that lets agents do more is used from their next turn, and
+"Before you start" asks you again first.
 
 A project can have its own `agent.egress`, `agent.tools`, `agent.extra_ro` and `rules.*`, used for its agents in place
 of the ones above, whatever decided those. They go in the same file, under the project's folder:
@@ -151,10 +152,15 @@ start" names each project that has settings of its own.
 refused as a whole, so a typo never leaves a setting at its default without a word.
 
 The **settings** button on the page shows the same list and changes the same file, with the same checks; each change
-made there is written to the record. The data folder is changed in a terminal only. A saved setting is used from the
-next start of Workroom, and one that widens what an agent can reach puts "Before you start" back at that start. The
-Settings panel gathers what waits for a start in one bar with a **Restart Workroom** button, which starts the program
-again in place once no agent is at work.
+made there is written to the record. The data folder is changed in a terminal only. A running Workroom reads the
+settings file again whenever it changes, from the page, `workroom config` or a text editor, so a saved setting needs no
+restart: a rule is used at once (a stricter one from the agent's next request, a looser one from its next turn), and
+every other setting from an agent's next turn, in a new sandbox. A change that lets agents do more than "Before you
+start" said when you accepted it (a place on the network, a tool folder, a rule that asks less) shows that screen
+again before the next agent starts; a change that only takes away does not. Only the data folder, the address and the
+port are used from the next start: the Settings panel shows a change of them in one bar with a **Restart Workroom**
+button, which starts the program again in place once no agent is at work. A settings file that cannot be used (a
+typo) leaves agents with the settings from before, and the panel says why.
 
 ## Use it
 

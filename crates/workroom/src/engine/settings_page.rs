@@ -1,12 +1,14 @@
 //! The Settings panel: the settings file, shown and changed from the page.
 //!
 //! A change is checked as `workroom config set` checks it, written to the file, and written to the record. It is used
-//! from the next start: the running program keeps the settings it started with, so an agent at work is not changed
-//! under it, and a change that widens what an agent can reach meets "Before you start" again at that start.
+//! without a restart: the engine reads the file again when it changes (`Engine::agents`). A turn that runs keeps what
+//! it started with, but for a rule made stricter, which holds from the agent's next request; the next turn runs with
+//! the change. A change that lets agents do more than "Before you start" said when it was accepted meets that screen
+//! again before the next agent starts. Only where the page itself is served from waits for a restart (`AT_START`).
 //!
 //! A project's own settings are shown and changed the same way, beside the project. They are in the same file.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 
@@ -17,6 +19,21 @@ use crate::settings::{self, Settings, CHOICES, KEYS, PROJECT_KEYS, WIDENING};
 /// here, the page would come back empty after a restart. Who may reach the page is decided at the machine, not from
 /// a browser.
 const TERMINAL_ONLY: [&str; 2] = ["home", "host"];
+
+/// Settings used only when Workroom starts: the data folder it opens and the address and port it listens on. Every
+/// other setting is used from the next turn of an agent.
+const AT_START: [&str; 3] = ["home", "host", "port"];
+
+/// When a saved setting is used, in words.
+fn used_from(key: &str) -> &'static str {
+    if AT_START.contains(&key) {
+        "It is used from the next start of Workroom."
+    } else if key.starts_with("rules.") {
+        "Agents use it now: a stricter rule from their next request, even in a turn that runs; a looser one from their next turn."
+    } else {
+        "Agents use it from their next turn. A turn that runs now keeps what it started with."
+    }
+}
 
 /// The longest value taken from the page.
 const MAX_VALUE: usize = 4096;
@@ -65,21 +82,25 @@ impl Engine {
                     "file_value": s.file_value(key),
                     "widening": WIDENING.contains(key),
                     "page_can_change": !TERMINAL_ONLY.contains(key),
-                    "restart": started.is_some_and(|x| x.value != r.value),
+                    "restart": AT_START.contains(key) && started.is_some_and(|x| x.value != r.value),
+                    "at_start": AT_START.contains(key),
                     "choices": CHOICES.iter().find(|(k, _)| k == key).map(|(_, c)| c.to_vec()),
                 })
             })
             .collect();
         Ok(json!({
             "file": s.path.as_ref().map(|p| p.display().to_string()),
+            "home": self.home.display().to_string(),
             "restart": rows.iter().any(|r| r["restart"] == true),
+            "problem": self.agents_problem(),
+            "consent_needed": self.require_consent().is_err(),
             "settings": rows,
         }))
     }
 
     /// Set a setting in the file, or take it out of the file (`value` none). Refused before anything is written when
     /// the value would stop the next start, as `workroom config set` refuses it.
-    pub fn change_setting(&self, key: &str, value: Option<&str>) -> R<Value> {
+    pub fn change_setting(self: &Arc<Self>, key: &str, value: Option<&str>) -> R<Value> {
         if !KEYS.iter().any(|(k, _, _)| *k == key) {
             return Err(no(400, format!("there is no setting {key}")));
         }
@@ -136,6 +157,8 @@ impl Engine {
                 ),
             ));
         }
+        // Another agent program asked of what it offers (models, modes), as at a start.
+        self.probe_agents();
         let mut view = self.settings_view()?;
         let row = view["settings"]
             .as_array()
@@ -156,36 +179,33 @@ impl Engine {
             )),
             _ => {}
         }
-        if row["restart"] == true {
-            said.push("It is used from the next start of Workroom.".into());
-            if WIDENING.contains(&key) {
-                said.push("It changes what an agent can reach or run, so \"Before you start\" will ask again then.".into());
-            }
+        if row["by"].as_str() == Some("file") || row["by"].as_str() == Some("default") {
+            said.push(used_from(key).into());
+        }
+        if !AT_START.contains(&key) && view["consent_needed"] == true {
+            said.push("Agents may now do more than \"Before you start\" said when you accepted it, so it asks you again before the next agent starts.".into());
         }
         view["said"] = json!(said.join(" "));
         Ok(view)
     }
 
-    /// A project's own settings: for each one a project can have, the project's value (if it has one), the value
-    /// every project has, and whether a restart would change what its agents run with.
+    /// A project's own settings: for each one a project can have, the project's value (if it has one) and the value
+    /// every project has. All of them are used from the next turn, as every project's are.
     pub fn project_settings_view(&self, project_id: i64) -> R<Value> {
         let project = self.row("projects", project_id)?;
         let dir = project["path"].as_str().unwrap_or("").to_string();
         let s = Settings::load().map_err(unusable)?;
         let every = s.resolve(&self.cfg.flags);
-        let started = self.cfg.project_settings_at_start.get(&dir);
         let rows: Vec<Value> = PROJECT_KEYS
             .iter()
             .map(|key| {
                 let (_, _, what) = KEYS.iter().find(|(k, _, _)| k == key).copied().unwrap_or_default();
                 let own = s.project_value(&dir, key);
-                let at_start = started.and_then(|v| v.iter().find(|(k, _)| k == key)).map(|(_, v)| v.clone());
                 json!({
                     "key": key,
                     "what": what,
                     "value": own,
                     "every_project": every.iter().find(|r| r.key == *key).and_then(|r| r.value.clone()),
-                    "restart": at_start != own,
                     "choices": CHOICES.iter().find(|(k, _)| k == key).map(|(_, c)| c.to_vec()),
                 })
             })
@@ -196,7 +216,9 @@ impl Engine {
             "allowed": self.project_allowed(project_id)?,
             "decision_areas": self.row("projects", project_id)?["decision_areas"],
             "file": s.path.as_ref().map(|p| p.display().to_string()),
-            "restart": rows.iter().any(|r| r["restart"] == true),
+            "worktrees": self.home.join("worktrees").display().to_string(),
+            "problem": self.agents_problem(),
+            "consent_needed": self.require_consent().is_err(),
             "settings": rows,
         }))
     }
@@ -204,7 +226,7 @@ impl Engine {
     /// Give a project its own value of a setting, or take it out so the project has the one every project has.
     /// Checked as the next start would check it, written to the file and to the record.
     pub fn change_project_setting(
-        &self,
+        self: &Arc<Self>,
         project_id: i64,
         key: &str,
         value: Option<&str>,
@@ -256,6 +278,7 @@ impl Engine {
                 ),
             ));
         }
+        self.probe_agents();
         let mut view = self.project_settings_view(project_id)?;
         let mut said = vec![match value {
             Some(_) => format!("{key} of this project saved to {}.", file.display()),
@@ -264,12 +287,9 @@ impl Engine {
                 file.display()
             ),
         }];
-        if view["restart"] == true {
-            said.push(
-                "It is used from the next start of Workroom. It changes what an agent can reach or run, so \"Before you \
-                 start\" will ask again then."
-                    .into(),
-            );
+        said.push(used_from(key).into());
+        if view["consent_needed"] == true {
+            said.push("Agents may now do more than \"Before you start\" said when you accepted it, so it asks you again before the next agent starts.".into());
         }
         view["said"] = json!(said.join(" "));
         Ok(view)
