@@ -87,27 +87,6 @@ async function act(fn, okText) {
   finally { reloadSoon(); window.Workroom?.task.refresh(); }
 }
 
-// Finishing a task ends its work; in a git project it merges the task's branch into the base branch.
-const STATE_WORDS = { new: ["not started", ""], working: ["agent working", "info"], reviewing: ["under review", "info"], idle: ["ready for you", "warn"], reviewed: ["reviewed", "ok"], merged: ["finished", "ok"], discarded: ["discarded", ""] };
-// Where a task stands for the person: what the Cockpit and the left column sort by. A task whose agent asks something
-// waits on the person, whatever its state says. A turn that failed leaves the task waiting too, but with nothing new in
-// it to review or finish: it is told apart from a turn that ended well.
-const turnFailed = (t) => ["idle", "reviewed"].includes(t.state) && t.last_turn?.state === "failed";
-function stageOf(t) {
-  if (t.pending > 0) return "asks";
-  if (t.state === "new") return "new";
-  if (["working", "reviewing"].includes(t.state)) return "running";
-  if (turnFailed(t)) return "failed";
-  if (t.state === "idle" || t.state === "reviewed") return t.review && t.review_current ? "reviewed" : "yours";
-  if (t.state === "merged") return "finished";
-  return "other";
-}
-function statePill(task) {
-  if (task.pending > 0) return h("span", { class: "pill bad" }, "needs your answer");
-  if (turnFailed(task)) return h("span", { class: "pill bad", title: task.last_turn.outcome ?? "" }, "turn failed");
-  const [word, cls] = STATE_WORDS[task.state] ?? [task.state, ""];
-  return h("span", { class: `pill ${cls} ${["working", "reviewing"].includes(task.state) ? "live" : ""}` }, word);
-}
 const when = (ts) => (ts ? new Date(ts * 1000).toLocaleTimeString() : "");
 const short = (sha) => (sha ?? "").slice(0, 10);
 const seconds = (ms) => `${Math.round((ms ?? 0) / 100) / 10} s`;
@@ -444,10 +423,6 @@ async function loadState() {
   editsChoice(editsRuleOf(sel.value));
   modelChoice(sel.value);
   window.Workroom.setState(st);
-  const needs = st.tasks.filter((t) => ["asks", "failed", "yours", "reviewed"].includes(stageOf(t))).length;
-  $("#needs-h-n").textContent = String(needs); $("#needs-h-n").hidden = !needs;
-  renderCockpit();
-  if (S.viewName === "tasks") renderTaskTable();
 }
 const projectName = (id) => S.state?.projects.find((p) => p.id === id)?.name ?? "";
 // The choices on file edits for a new task, as the person's rules leave them.
@@ -898,7 +873,6 @@ $("#su-path").addEventListener("keydown", (e) => { if (e.key === "Enter") suChec
 $("#su-prompt").addEventListener("input", suTaskLabel);
 $("#setup-skip").addEventListener("click", () => { closeSetup(); if (S.consent && !S.consent.accepted) showConsent(); });
 $("#setup-open").addEventListener("click", () => openSetup());
-$("#empty-setup").addEventListener("click", () => openSetup());
 
 // ------------------------------------------------------------------ views and the Cockpit
 
@@ -913,167 +887,13 @@ function showView(name) {
   if (name === "record") renderRecordView();
   if (name === "sandbox") renderSandboxView();
   if (name === "decisions") renderDecisionsView();
-  if (name === "tasks") renderTaskTable();
-  if (name === "cockpit" || name === "needs") renderCockpit();
 }
 
 const ago = (ts) => {
   const s = Math.max(0, Math.floor(Date.now() / 1000) - (ts || 0));
   return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
 };
-const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime() / 1000; };
-// The last thing an agent did, in one line.
-function activityWords(a) {
-  if (!a) return "";
-  const d = a.data ?? {};
-  if (a.kind === "tool") return stepWords(d.name, d.input, d.kind).done;
-  if (a.kind === "ask") return d.question ? `asks you: ${d.input?.questions?.[0]?.question ?? ""}` : `asks: ${stepWords(d.tool, d.input, d.tool?.startsWith("acp:") ? d.tool : null).done}`;
-  return String(d.text ?? "").split("\n")[0];
-}
-
-// What each waiting task asks, loaded once per set of open requests: the Cockpit shows the command or the question
-// itself, so it can be answered without opening the task. The set is known by the requests' ids, not by how many there
-// are: an agent that asks again right after an answer still has one request open, but a new one, and a card that kept
-// the old one would offer an Allow that answers nothing.
-S.asks = {};
-async function loadAsks(tasks) {
-  const ids = {};
-  for (const w of S.state?.waiting ?? []) (ids[w.task_id] ??= []).push(w.permission_id);
-  const key = (t) => (ids[t.id] ?? []).join(",") || `n${t.pending}`;
-  const want = tasks.filter((t) => t.pending > 0);
-  const stale = want.filter((t) => S.asks[t.id]?.key !== key(t));
-  if (!stale.length) return false;
-  await Promise.all(stale.map(async (t) => {
-    const v = await api("GET", `/api/tasks/${t.id}`).catch(() => null);
-    if (v) S.asks[t.id] = { key: key(t), perms: v.permissions };
-  }));
-  return true;
-}
-function askWhat(p) {
-  const i = p.input ?? {};
-  if (p.tool === "AskUserQuestion") return ["has a question", h("div", { class: "what" }, `“${i.questions?.[0]?.question ?? "a question"}”`)];
-  if (p.tool === "Bash") return ["asks to run", h("pre", {}, `$ ${local(i.command ?? "")}`)];
-  if (i.file_path) return [`asks to ${p.tool === "Read" ? "read" : "edit"}`, h("pre", {}, local(i.file_path))];
-  return [`asks to use ${p.tool}`, h("pre", {}, JSON.stringify(i).slice(0, 300))];
-}
-// Why a turn failed, in one line: the first part of what Workroom wrote, which names the cause.
-function failWords(turn) {
-  const why = String(turn?.outcome ?? "").split("; ")[0];
-  return why ? `The agent's last turn failed: ${why}.` : "The agent's last turn failed.";
-}
-// A failed turn is tried again by sending its prompt once more: the agent resumes its conversation and the work so far.
-async function retryTurn(id) {
-  const v = await api("GET", `/api/tasks/${id}`).catch((e) => (toast(e.message, true), null));
-  if (!v) return;
-  const roles = Object.fromEntries(v.sessions.map((s) => [s.id, s.role]));
-  const last = [...(v.turns ?? [])].reverse().find((t) => roles[t.session_id] === "author");
-  if (!last) return toast("There is no turn to try again. Send a follow-up instead.", true);
-  return act(() => api("POST", `/api/tasks/${id}/prompt`, { text: last.prompt }), "The turn is tried again.");
-}
-// A command that writes files (a heredoc script, sed -i, a redirect, tee, a program's write call) asks every time, where an
-// edit with the agent's file tool would show as a diff and follow the person's rule for edits. The files it names, so
-// the card can say what it changes.
-const WRITES = /<<-?\s*['"]?\w+|\bsed\s+(-\w*\s+)*-i|\btee\b|(^|[^<>&\d=-])>>?(?!\s*\/dev\/)\s*[\w./~-]|\.write(_text|_bytes)?\(|\bwriteFile(Sync)?\(/;
-const commandOf = (p) => { const c = p.input?.command; return Array.isArray(c) ? c.join(" ") : String(c ?? ""); };
-const writesFiles = (p) => COMMAND_TOOLS.includes(p.tool) && WRITES.test(commandOf(p));
-function namedFiles(cmd) {
-  const found = cmd.match(/(?:[\w.~-]+\/)*[\w-]+\.(?:rs|js|mjs|cjs|ts|tsx|jsx|py|rb|go|java|kt|swift|c|h|cc|cpp|hpp|cs|php|lua|luau|sh|toml|ya?ml|json|md|txt|html|css|scss|sql|csv|lock|cfg|ini|xml|svg)\b/g) ?? [];
-  return [...new Set(found)].slice(0, 4);
-}
-// The lines a request card adds when the same turn keeps asking: that this is a new request (with its number), what a
-// file-writing command changes, and an answer that tells the agent to edit with its file tool instead.
-function askContext(p, taskId) {
-  const n = Number(p.asked_before ?? 0);
-  const fresh = n > 0 ? h("div", { class: "ask-new" }, `New request, the ${ordinal(n + 1)} in this turn. Your answer to the last one went through.`) : null;
-  if (!writesFiles(p)) return [fresh, null];
-  const files = namedFiles(commandOf(p));
-  const tell = h("button", { class: "link ask-use-edit", type: "button", onclick: () => answer(p.id, { decision: "deny", message: USE_EDIT }) }, "Ask it to use its edit tool");
-  return [fresh, h("div", { class: "ask-writes" }, files.length ? `This command changes ${files.join(", ")}. ` : "This command writes files. ",
-    "A command asks every time; an edit made with the agent's file tool shows as a diff and follows your rule for edits. ", tell)];
-}
-const USE_EDIT = "Not as a shell command: make this change with your file edit tool (Edit or Write), and change files that way from now on. Every shell command waits for the person's answer; file edits follow their rule for edits and show as a diff.";
-// One card for one task that waits on the person, with the buttons that answer it.
-function needCard(t) {
-  const stage = stageOf(t);
-  const head = (tag, cls = "warn") => h("div", { class: "top" }, h("span", {}, `T${t.id}`), h("span", {}, projectName(t.project_id)), h("span", { class: `pill ${cls} tag` }, tag), h("span", { class: "age" }, ago(t.state_ts)));
-  const open = (label = "Open", tab) => h("button", { type: "button", onclick: () => window.Workroom.task.open(t.id, tab) }, label);
-  if (stage === "asks") {
-    const p = S.asks[t.id]?.perms?.[0];
-    if (!p) return h("div", { class: "need", "data-task": t.id }, head("asks you"), h("h3", {}, t.title), h("div", { class: "row" }, open("Answer")));
-    const [tag, what] = askWhat(p);
-    const more = t.pending > 1 ? h("div", { class: "dim small" }, `and ${t.pending - 1} more`) : null;
-    if (p.tool === "AskUserQuestion") return h("div", { class: "need", "data-task": t.id, "data-perm": p.id }, head(tag), h("h3", {}, t.title), what, more, h("div", { class: "row" }, open("Answer")));
-    const [fresh, writes] = askContext(p, t.id);
-    return h("div", { class: "need", "data-task": t.id, "data-perm": p.id }, head(tag), h("h3", {}, t.title), fresh, what, writes, more,
-      h("div", { class: "row" },
-        h("button", { class: "primary need-allow", type: "button", onclick: () => answer(p.id, { decision: "allow" }) }, "Allow"),
-        COMMAND_TOOLS.includes(p.tool) && !p.prefix ? null
-          : h("button", { class: "need-always", type: "button", title: p.prefix ? `Allow commands that start with "${p.prefix}" for the rest of this task` : `Allow ${p.tool} for the rest of this task`,
-            onclick: () => answer(p.id, { decision: "allow_always", ...(p.prefix ? { prefix: p.prefix } : {}) }) }, p.prefix ? `Always "${p.prefix}" in T${t.id}` : `Always in T${t.id}`),
-        open("Deny…")));
-  }
-  if (stage === "failed") {
-    return h("div", { class: "need changes", "data-task": t.id }, head("turn failed", "bad"), h("h3", {}, t.title),
-      h("div", { class: "what" }, failWords(t.last_turn)),
-      h("div", { class: "row" },
-        h("button", { class: "primary need-retry", type: "button", onclick: () => retryTurn(t.id) }, "Retry the turn"),
-        open("Open")));
-  }
-  if (stage === "reviewed") {
-    const approve = t.review === "approve";
-    return h("div", { class: `need ${approve ? "ready" : "changes"}`, "data-task": t.id },
-      head(approve ? "ready to finish" : "changes asked", approve ? "ok" : "bad"), h("h3", {}, t.title),
-      h("div", { class: "what" }, approve ? `The reviewer approves commit ${short(t.head_sha).slice(0, 7)}.` : "The reviewer asks for changes."),
-      h("div", { class: "row" }, approve ? open("Review & finish", "changes") : open("Read the review", "changes"), approve ? open("Send back", "changes") : null));
-  }
-  return h("div", { class: "need", "data-task": t.id }, head(t.review && !t.review_current ? "changed since review" : "your turn"), h("h3", {}, t.title),
-    h("div", { class: "what" }, activityWords(t.activity) || "The agent's turn ended."),
-    h("div", { class: "row" },
-      h("button", { class: "primary", type: "button", onclick: () => act(() => api("POST", `/api/tasks/${t.id}/review`, {}), "A second agent is reviewing the change.") }, t.review ? "Ask for review again" : "Ask for review"),
-      open("Open")));
-}
-const BOARD = [["new", "Not started", ""], ["needs", "Needs you", "warn"], ["running", "Running", "info"], ["reviewed", "Reviewed", "ok"], ["finished", "Finished today", "dim"]];
-async function renderCockpit() {
-  const st = S.state;
-  if (!st) return;
-  const tasks = st.tasks;
-  const needs = tasks.filter((t) => ["asks", "failed", "yours", "reviewed"].includes(stageOf(t)));
-  // Questions first, oldest wait first; then what is ready to finish; then the rest.
-  const order = { asks: 0, failed: 1, reviewed: 2, yours: 3 };
-  needs.sort((a, b) => order[stageOf(a)] - order[stageOf(b)] || (a.state_ts ?? 0) - (b.state_ts ?? 0));
-  const running = tasks.filter((t) => stageOf(t) === "running");
-  const projects = new Set(tasks.map((t) => t.project_id)).size;
-  $("#cockpit-sum").textContent = `${tasks.length} task${tasks.length === 1 ? "" : "s"} across ${projects} project${projects === 1 ? "" : "s"} · ${running.length} running · ${needs.length} need${needs.length === 1 ? "s" : ""} you`;
-  $("#empty").hidden = st.projects.length > 0;
-  $("#cockpit-overview").hidden = $("#board-section").hidden = st.projects.length === 0;
-  $("#no-tasks").hidden = !st.projects.length || tasks.length > 0;
-  if (await loadAsks(needs)) return renderCockpit();
-  $("#needs-n").textContent = String(needs.length);
-  const cards = needs.map(needCard);
-  $("#needs-cards").replaceChildren(...(cards.length ? cards : [h("div", { class: "empty-note" }, "Nothing waits on you.")]));
-  $("#needs-list").replaceChildren(...(needs.length ? needs.map(needCard) : [h("div", { class: "empty-note" }, "Nothing waits on you.")]));
-  $("#running-n").textContent = $("#needs-running-n").textContent = String(running.length);
-  $("#needs-running").replaceChildren(...(running.length ? running.map((t) => h("button", { class: "mini", type: "button", "data-task": t.id, onclick: () => go(`task-${t.id}`) },
-    h("span", { class: "dot info" }), h("span", { class: "t" }, `T${t.id} ${t.title}`), h("span", { class: "dim" }, ago(t.state_ts)))) : [h("div", { class: "empty-note" }, "No agent is working.")]));
-  $("#running").replaceChildren(...(running.length ? running.map((t) => h("div", { class: "run", "data-task": t.id, onclick: () => go(`task-${t.id}`) },
-    h("span", { class: "k" }, `T${t.id}`),
-    h("div", {}, h("div", { class: "t" }, t.title), h("div", { class: "sub" }, [projectName(t.project_id), t.model, t.state === "reviewing" ? "reviewer" : ""].filter(Boolean).join(" · "))),
-    h("div", { class: "act" }, activityWords(t.activity) || "starting…"),
-    h("div", { class: "el" }, ago(t.state_ts)))) : [h("div", { class: "empty-note" }, "No agent is working.")]));
-  const today = startOfToday();
-  const col = { new: [], needs: needs, running, reviewed: [], finished: tasks.filter((t) => t.state === "merged" && (t.state_ts ?? 0) >= today) };
-  col.new = tasks.filter((t) => stageOf(t) === "new");
-  col.needs = needs.filter((t) => stageOf(t) !== "reviewed");
-  col.reviewed = needs.filter((t) => stageOf(t) === "reviewed");
-  $("#board").replaceChildren(...BOARD.map(([key, title, cls]) => h("div", { class: "col", "data-col": key },
-    h("h5", { class: `sec ${cls}` }, `${title} · ${col[key].length}`),
-    col[key].length ? col[key].map((t) => h("div", { class: "bcard", "data-task": t.id, "data-stage": stageOf(t), title: stageOf(t) === "failed" ? failWords(t.last_turn) : null, onclick: () => go(`task-${t.id}`) },
-      h("span", { class: "k" }, `T${t.id} · ${projectName(t.project_id)}${stageOf(t) === "failed" ? " · turn failed" : ""}`), t.title))
-      : h("div", { class: "col-empty" }, "Nothing here"))));
-  happenedSoon();
-}
-
-// The last few entries of the record, in words. Read at most once every few seconds.
+// A record entry's action in words. The Cockpit's "What just happened" (ui.js) borrows these too.
 const ACTION_WORDS = {
   "task.create": (d) => `new task: ${d.title ?? ""}`, "task.start": () => "started", "task.merge": (d) => `finished into ${d.into ?? "the base"}`,
   "task.discard": () => "discarded", "task.sendback": () => "sent back to the author", "task.update": () => "updated from the base",
@@ -1120,38 +940,15 @@ function settingValue(key, value) {
 const folderName = (dir) => String(dir ?? "").split("/").filter(Boolean).pop() ?? "a project";
 // An action this page has no words for yet is still read as words, not as a key.
 const actionWords = (e) => (ACTION_WORDS[e.action] ?? (() => e.action.replace(/[._]/g, " ")))(e.detail ?? {});
-let happenedTimer = null, happenedAt = 0;
-function happenedSoon() {
-  if (happenedTimer) return;
-  happenedTimer = setTimeout(async () => {
-    happenedTimer = null; happenedAt = Date.now();
-    const rec = await api("GET", "/api/record?limit=8").catch(() => null);
-    if (!rec) return;
-    $("#happened").replaceChildren(...(rec.entries.length ? [...rec.entries].reverse().flatMap((e) => {
-      const task = /^task\/(\d+)$/.exec(e.subject ?? "")?.[1];
-      const you = e.actor === "person";
-      const who = you ? "you" : task ? `T${task}` : whoWords(e);
-      const words = local(actionWords(e));
-      return [h("span", { class: "ts" }, when(e.ts)), h("span", { class: `who ${you ? "you" : task ? "task" : ""} ${/problem|refus|deny/.test(e.action) ? "bad" : ""}` }, who),
-        h("span", { class: "what", title: words }, you && task ? `${words} · T${task}` : words)];
-    }) : [h("span", { class: "empty-note" }, "Nothing yet.")]));
-  }, Math.max(300, 3000 - (Date.now() - happenedAt)));
-}
-
 // A view with nothing in it says so in one line, with the one thing to do next.
 function emptyState(text, label, run) {
   return h("div", { class: "empty-state" }, h("span", {}, text), label ? h("button", { class: "primary", type: "button", onclick: run }, label) : null);
 }
-function renderTaskTable() {
+// The projects' table under Tasks (ui.js draws the rest of the view and asks for this one).
+function renderProjectTable(el) {
   const st = S.state;
   if (!st) return;
-  if (!st.tasks.length) $("#task-table").replaceChildren(st.projects.length ? emptyState("No tasks yet.", "New task", () => newTask()) : emptyState("No tasks yet. A task needs a project first.", "Add a project", openProjectDialog));
-  else $("#task-table").replaceChildren(h("table", { class: "tasks" }, h("thead", {}, h("tr", {}, ["", "task", "project", "state", "review", "model", "check", "since"].map((x) => h("th", {}, x)))),
-    h("tbody", {}, st.tasks.map((t) => h("tr", { class: "click", "data-task": t.id, onclick: () => go(`task-${t.id}`) },
-      h("td", { class: "dim t-key" }, `T${t.id}`), h("td", { class: "t-title" }, t.title), h("td", { class: "t-project" }, projectName(t.project_id)), h("td", { class: "t-state" }, statePill(t)),
-      h("td", { class: "t-review", "data-label": "review" }, t.review ? `${t.review === "approve" ? "approve" : "changes asked"}${t.review_current ? "" : " (out of date)"}` : ""),
-      h("td", { class: "t-model", "data-label": "model" }, t.model || "default"), h("td", { class: "t-check" }, checkPill(t.check) ?? ""), h("td", { class: "dim t-since" }, ago(t.state_ts)))))));
-  $("#project-table").replaceChildren(st.projects.length ? h("table", { class: "projects" }, h("thead", {}, h("tr", {}, ["project", "folder", "base", "check command", "its own settings"].map((x) => h("th", {}, x)))),
+  el.replaceChildren(st.projects.length ? h("table", { class: "projects" }, h("thead", {}, h("tr", {}, ["project", "folder", "base", "check command", "its own settings"].map((x) => h("th", {}, x)))),
     h("tbody", {}, st.projects.map((p) => h("tr", { "data-project": p.id }, h("td", { class: "p-name" }, p.name), h("td", { class: "mono dim p-path" }, p.path), h("td", { class: "mono p-base", "data-label": "base" }, p.base_branch), h("td", { class: "p-check", "data-label": "check command" }, checkCommandRow(p)),
       h("td", { class: "p-own" }, h("button", { class: "project-settings-open", type: "button", title: "What this project's agents may reach and do, in place of what every project has", onclick: () => openProjectSettings(p.id) },
         p.own_settings?.length ? `${p.own_settings.length} of its own` : "as every project"))))))
@@ -1209,47 +1006,6 @@ function local(text) {
   const home = S.state?.home;
   if (!home || typeof text !== "string") return text ?? "";
   return text.replaceAll(new RegExp(`${home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/sessions/s\\d+/work/?`, "g"), "");
-}
-// What an agent did, in the words a person uses: "Read AGENTS.md", "Searched for “provider” in crates", "Ran cargo
-// test". `done` is the step as it shows in the conversation, `doing` the same while it runs, `cat` the kind of step
-// that the line over a run of steps counts, and `key` what makes two steps the same file.
-const PROGRAM_WORDS = { ls: ["Listed files", "listing files"], cat: ["Read a file", "reading a file"], head: ["Read the start of a file", "reading a file"], tail: ["Read the end of a file", "reading a file"],
-  grep: ["Searched the files", "searching the files"], rg: ["Searched the files", "searching the files"], find: ["Looked for files", "looking for files"], wc: ["Counted lines", "counting lines"],
-  sed: ["Read part of a file", "reading a file"], tree: ["Listed files", "listing files"], pwd: ["Checked the folder", "checking the folder"] };
-const ACP_CATS = { "acp:read": "read", "acp:search": "search", "acp:execute": "run", "acp:edit": "edit", "acp:delete": "edit", "acp:move": "edit", "acp:fetch": "web", "acp:think": "think" };
-const quoted = (s) => `“${String(s ?? "").length > 60 ? `${String(s).slice(0, 60)}…` : s ?? ""}”`;
-const lower1 = (s) => String(s ?? "").replace(/^./, (c) => c.toLowerCase());
-// A shell line in words: what its description says, else its first program (after a `cd`), with a plain subcommand.
-function commandWords(command, description) {
-  if (description) return [capital(description), lower1(description)];
-  const first = String(command ?? "").split(/&&|\|\||[;|\n]/).map((s) => s.trim()).find((s) => s && !/^cd(\s|$)/.test(s)) ?? "";
-  const words = first.split(/\s+/).filter((w) => !/=/.test(w));
-  const program = (words[0] ?? "").split("/").pop();
-  if (PROGRAM_WORDS[program]) return PROGRAM_WORDS[program];
-  const sub = words[1] && /^[a-z][\w:-]*$/.test(words[1]) ? ` ${words[1]}` : "";
-  return program ? [`Ran ${program}${sub}`, `running ${program}${sub}`] : ["Ran a command", "running a command"];
-}
-function stepWords(name, input, kind) {
-  const i = input ?? {};
-  const path = local(i.file_path ?? i.notebook_path ?? i.path ?? "") || ".";
-  if (kind?.startsWith("acp:")) return { done: capital(name), doing: lower1(name), cat: ACP_CATS[kind] ?? "other", key: name };
-  switch (name) {
-    case "Read": return { done: `Read ${path}`, doing: `reading ${path}`, cat: "read", key: path };
-    case "Write": return { done: `Wrote ${path}`, doing: `writing ${path}`, cat: "edit", key: path };
-    case "Edit": case "MultiEdit": case "NotebookEdit": return { done: `Edited ${path}`, doing: `editing ${path}`, cat: "edit", key: path };
-    case "Grep": { const where = i.path && local(i.path) ? ` in ${local(i.path)}` : ""; return { done: `Searched for ${quoted(i.pattern)}${where}`, doing: `searching for ${quoted(i.pattern)}`, cat: "search" }; }
-    case "Glob": return { done: `Looked for files named ${i.pattern ?? ""}`, doing: "looking for files", cat: "search" };
-    case "LS": return { done: `Listed ${path}`, doing: `listing ${path}`, cat: "read", key: path };
-    case "Bash": { const [done, doing] = commandWords(i.command, i.description); return { done, doing, cat: "run" }; }
-    case "BashOutput": return { done: "Checked on a running command", doing: "checking on a command", cat: "run" };
-    case "KillShell": case "KillBash": return { done: "Stopped a running command", doing: "stopping a command", cat: "run" };
-    case "WebFetch": return { done: `Read ${i.url ?? "a web page"}`, doing: "reading a web page", cat: "web" };
-    case "WebSearch": return { done: `Searched the web for ${quoted(i.query)}`, doing: "searching the web", cat: "web" };
-    case "TodoWrite": return { done: "Updated its to-do list", doing: "planning", cat: "plan" };
-    case "Task": case "Agent": return { done: `Handed part of the work to a helper${i.description ? `: ${i.description}` : ""}`, doing: "working with a helper", cat: "other" };
-    case "ExitPlanMode": return { done: "Wrote a plan", doing: "planning", cat: "plan" };
-    default: return { done: `Used ${name ?? "a tool"}`, doing: `using ${name ?? "a tool"}`, cat: "other" };
-  }
 }
 const agentName = (role) => (role === "reviewer" ? "Reviewer" : (S.state?.agent?.id ?? "agent").replace(/^./, (c) => c.toUpperCase()));
 // One decision: its area, the choice over the other options and the reason, marked when it may not be undone easily.
@@ -1348,7 +1104,6 @@ async function answer(id, body) {
   for (const b of document.querySelectorAll(`[data-perm="${id}"] button`)) b.disabled = true;
   try { await act(() => api("POST", `/api/permissions/${id}/answer`, body)); } finally { setTimeout(() => answering.delete(id), 3000); }
 }
-const COMMAND_TOOLS = ["Bash", "acp:execute"];
 // A record entry's detail, one `name: value` per line, long values cut (the whole entry is in the record file).
 function detailWords(d) {
   if (!d || typeof d !== "object") return String(d ?? "");
@@ -1383,7 +1138,6 @@ const openProjectDialog = () => {
   if (!picker) { picker = makePicker($("#project-picker"), (path) => { $("#project-path").value = path; checkProject(); }); picker.show("found"); }
   else picker.again();
 };
-$("#empty-add").addEventListener("click", openProjectDialog);
 $("#project-cancel").addEventListener("click", () => ($("#project-dialog").hidden = true));
 $("#project-add").addEventListener("click", checkProject);
 $("#project-path").addEventListener("keydown", (e) => { if (e.key === "Enter") checkProject(); });
@@ -1396,22 +1150,14 @@ function newTask(projectId) {
   if (projectId) $("#task-project").value = String(projectId);
   $("#task-dialog").hidden = false; $("#task-prompt").focus();
 }
-$("#no-tasks-new").addEventListener("click", () => newTask());
 $("#task-cancel").addEventListener("click", () => ($("#task-dialog").hidden = true));
 for (const b of $$("[data-view]")) b.addEventListener("click", () => go(b.dataset.view));
-$("#cockpit-mode").addEventListener("click", (e) => {
-  const mode = e.target?.closest?.("[data-mode]")?.dataset.mode;
-  if (!mode) return;
-  for (const b of $("#cockpit-mode").children) b.classList.toggle("on", b.dataset.mode === mode);
-  $("#view-cockpit").classList.toggle("board-only", mode === "board");
-});
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") for (const o of $$(".overlay:not([hidden])")) if (o.id !== "consent" && o.id !== "setup") o.hidden = true;
 });
 $("#task-create").addEventListener("click", createTask);
 // The models a menu offers. A model the agent calls "default" is the agent's default, shown once.
 function modelsOf(report) { return (report?.models ?? []).filter((m) => m.value && m.value !== "default"); }
-const ordinal = (n) => ["first", "second", "third", "fourth", "fifth"][n - 1] ?? `${n}th`;
 fillPicker($("#task-model"), MODEL_OPTIONS, "");
 fillPicker($("#su-model"), MODEL_OPTIONS, "");
 $("#consent-accept").addEventListener("click", acceptConsent);
@@ -1422,7 +1168,7 @@ $("#consent-later").addEventListener("click", () => ($("#consent").hidden = true
 $("#consent-open").addEventListener("click", () => loadConsent().then(showConsent).catch((e) => toast(e.message, true)));
 
 // What the React program (ui.js) asks of this page while both draw it.
-window.WorkroomPage = { show: showView, reloadSoon, loadConsent, newTask, addProject: openProjectDialog, openSettings, openSetup: () => openSetup(), sandboxFacts, recordTable, verifyBanner };
+window.WorkroomPage = { show: showView, reloadSoon, loadConsent, newTask, addProject: openProjectDialog, openSettings, openSetup: () => openSetup(), sandboxFacts, recordTable, verifyBanner, actionWords, projectTable: renderProjectTable };
 
 // A consent that cannot be read stops no one from seeing their tasks: an agent's start asks for it again anyway.
 await loadConsent(false).catch((e) => toast(`"Before you start" could not be read: ${e.message}`, true));

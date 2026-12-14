@@ -1,6 +1,7 @@
 // The page's shell: the top bar, the left column, a phone's tab bar and More sheet, the toast, and which view shows.
 // Each part fills an element the page already has (index.html keeps their places in the frame), so style.css and the
-// page's checks read them as before. The views not moved yet are drawn by app.js, which this asks to show one.
+// page's checks read them as before. The Cockpit, Needs you, Tasks and a task are drawn here too; the views not moved
+// yet are drawn by app.js, and every view is shown by app.js when this asks.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useAppState } from "../lib/appState";
@@ -13,6 +14,7 @@ import { StatePill, TaskView, type Tab } from "../task/TaskView";
 import { useNoticeWaiting } from "./notify";
 import { checkRecord, recordSoon, useVerified } from "./record";
 import { Toast } from "./toast";
+import { Cockpit, NeedsView, TasksView } from "../views/Cockpit";
 
 type Task = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const STAGE_DOT: Record<string, string> = { asks: "warn", failed: "bad", yours: "warn", running: "info", reviewed: "ok", finished: "", new: "", other: "" };
@@ -37,7 +39,8 @@ export function Shell() {
   const route = useRoute();
   const isReady = useReady();
   const [more, setMore] = useState(0);
-  const els = useMemo(() => ({ top: byId("top"), side: byId("side"), tabbar: byId("tabbar"), more: byId("more"), toast: byId("toast"), task: byId("task") }), []);
+  const els = useMemo(() => ({ top: byId("top"), side: byId("side"), tabbar: byId("tabbar"), more: byId("more"), toast: byId("toast"), task: byId("task"),
+    cockpit: byId("view-cockpit"), needs: byId("view-needs"), tasks: byId("view-tasks") }), []);
   const projectName = (id: number) => st?.projects?.find((p: { id: number }) => p.id === id)?.name ?? "";
   const openId = route.view === "task" ? route.task : null;
   useNoticeWaiting(st, openId);
@@ -69,6 +72,9 @@ export function Shell() {
       {els.tabbar && createPortal(<TabBar st={st} view={route.view} onMore={openMore} />, els.tabbar)}
       {els.more && createPortal(<More key={more} el={els.more} st={st} projectName={projectName} />, els.more)}
       {els.toast && createPortal(<Toast el={els.toast} />, els.toast)}
+      {els.cockpit && createPortal(<Cockpit el={els.cockpit} />, els.cockpit)}
+      {els.needs && createPortal(<NeedsView />, els.needs)}
+      {els.tasks && createPortal(<TasksView shown={isReady && route.view === "tasks"} />, els.tasks)}
       {els.task && isReady && route.view === "task" && route.task !== null && createPortal(<TaskView key={route.task} id={route.task} frame={els.task} want={taskWant} />, els.task)}
     </>
   );
