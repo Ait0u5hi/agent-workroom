@@ -30,6 +30,8 @@ pub struct Places {
     pub systemctl: PathBuf,
     pub systemd_run: PathBuf,
     pub userns_switch: PathBuf,
+    /// Where the sandbox trial makes its folder. Not under /tmp: the sandbox puts an empty /tmp of its own.
+    pub trial_base: PathBuf,
 }
 
 impl Places {
@@ -41,6 +43,10 @@ impl Places {
             systemctl: SYSTEMCTL.into(),
             systemd_run: SYSTEMD_RUN.into(),
             userns_switch: "/proc/sys/kernel/apparmor_restrict_unprivileged_userns".into(),
+            trial_base: std::env::var_os("TMPDIR")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute() && !p.starts_with("/tmp"))
+                .unwrap_or_else(|| PathBuf::from("/var/tmp")),
         }
     }
 }
@@ -213,14 +219,9 @@ fn apparmor_fix() -> Vec<String> {
 }
 
 /// Start a fenced `true`, with no network, as a task's agent would be started, and say how it ended.
-fn sandbox_trial(fence_bin: &Path, bwrap: &Path) -> Result<(), String> {
+fn sandbox_trial(fence_bin: &Path, bwrap: &Path, base: &Path) -> Result<(), String> {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    // Not under /tmp: the sandbox puts an empty /tmp of its own.
-    let base = std::env::var_os("TMPDIR")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute() && !p.starts_with("/tmp"))
-        .unwrap_or_else(|| PathBuf::from("/var/tmp"));
     let dir = base.join(format!("workroom-doctor-{}-{n}", std::process::id()));
     std::fs::DirBuilder::new()
         .mode(0o700)
@@ -349,7 +350,7 @@ pub fn machine(fence_bin: &Path, at: &Places) -> Vec<Check> {
             vec![],
         )
     } else {
-        match sandbox_trial(fence_bin, bwrap) {
+        match sandbox_trial(fence_bin, bwrap, &at.trial_base) {
             Ok(()) => check(
                 "sandbox",
                 Level::Ok,
@@ -782,6 +783,9 @@ mod tests {
         let at = Places {
             bwrap: dir.join("bwrap"),
             userns_switch: dir.join("switch"),
+            // The trial's folder goes in this test's own scratch folder, so the test does not need /var/tmp (a
+            // task's check sandbox has none).
+            trial_base: dir.clone(),
             ..Places::system()
         };
         let fence = fence_bin_for_tests();
