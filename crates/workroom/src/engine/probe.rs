@@ -1,0 +1,330 @@
+//! What an agent offers before any task has run it: its models, thinking levels, modes and commands, so that the
+//! reply box's menus are full from the start.
+//!
+//! When Workroom starts, each agent of its settings (every project's own, and the one for the rest) is asked once,
+//! with no prompt: Claude Code answers its `initialize` control request, an ACP agent its `initialize` and
+//! `session/new`. No model is called, so nothing is charged. The program is started without its sign-in, in a new
+//! empty folder of the system's temporary folder, with an empty home folder, both removed afterwards; it ends when
+//! Workroom does. It gets only the variables a turn gives it besides `PATH` and `HOME`: it sees no project and no
+//! sign-in, so there is nothing it could spend or read. An ACP agent that wants a sign-in before it opens a
+//! conversation (Antigravity and Copilot do) says only what `initialize` says, and its menus fill at its first turn. A task's own report, from its turns, comes before this one.
+
+use super::*;
+use std::io::{BufRead, BufReader};
+use std::os::unix::fs::DirBuilderExt;
+use std::process::Child;
+use std::sync::mpsc;
+use std::time::Instant;
+
+/// How long one agent is given to answer.
+const PROBE_TIME: Duration = Duration::from_secs(30);
+/// Once an ACP agent has opened its conversation, its list of commands may follow in a moment.
+const COMMANDS_TIME: Duration = Duration::from_millis(1500);
+/// A line longer than this is not read.
+const MAX_PROBE_LINE: usize = 4 << 20;
+
+/// The places the program is started in, removed afterwards.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn kill(child: &mut Child) {
+    // Its own process group: whatever it started ends with it.
+    if let Ok(pid) = i32::try_from(child.id()) {
+        if let Some(pid) = rustix::process::Pid::from_raw(pid) {
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Ask one agent what it offers. `scratch` is made new first and removed after.
+pub(super) fn probe(
+    agent: &AgentEntry,
+    scratch: &Path,
+    first_acp: &Value,
+) -> Result<Value, String> {
+    let _ = std::fs::remove_dir_all(scratch);
+    // Made new, by this process, for its owner alone: a folder someone else made there is not used.
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(scratch)
+        .map_err(|e| format!("could not make {}: {e}", scratch.display()))?;
+    let room = Scratch(scratch.to_path_buf());
+    let (home, work) = (room.0.join("home"), room.0.join("work"));
+    for dir in [&home, &work] {
+        std::fs::create_dir(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
+    }
+    let acp = agent.protocol() == Protocol::Acp;
+    let mut cmd = Command::new(&agent.program);
+    if acp {
+        cmd.args(&agent.args);
+    } else {
+        // Settings from nowhere but the (empty) user folder, and no MCP servers: as a turn starts it.
+        cmd.args([
+            "-p",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--setting-sources",
+            "user",
+            "--strict-mcp-config",
+        ]);
+    }
+    let mut path: Vec<PathBuf> = agent.tools.iter().map(|t| t.join("bin")).collect();
+    path.extend(agent.tools.iter().cloned());
+    path.extend(["/usr/local/bin", "/usr/bin", "/bin"].map(PathBuf::from));
+    let path = std::env::join_paths(path).map_err(|e| e.to_string())?;
+    cmd.env_clear()
+        .env("PATH", path)
+        .env("HOME", &home)
+        .env("LANG", "C.UTF-8")
+        .envs(agent.kind.env().iter().copied())
+        .current_dir(&work)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0);
+    if !acp {
+        cmd.env("CLAUDE_CONFIG_DIR", home.join(".claude"));
+    }
+    // SAFETY: the closure runs in the child between fork and exec and makes one system call (prctl), which is
+    // async-signal-safe; it touches no memory of the parent's. The program ends when Workroom does.
+    #[allow(unsafe_code)]
+    unsafe {
+        cmd.pre_exec(|| {
+            rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::KILL))?;
+            Ok(())
+        });
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("{} could not be started: {e}", agent.program.display()))?;
+    let mut stdin = child.stdin.take().ok_or("no input")?;
+    let stdout = child.stdout.take().ok_or("no output")?;
+    let (tx, rx) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            match (&mut reader)
+                .take(MAX_PROBE_LINE as u64 + 1)
+                .read_until(b'\n', &mut buf)
+            {
+                Ok(0) | Err(_) => break,
+                Ok(_) if buf.len() > MAX_PROBE_LINE => break,
+                Ok(_) => {
+                    if tx.send(String::from_utf8_lossy(&buf).into_owned()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    let mut send = |v: &Value| writeln!(stdin, "{v}").and_then(|()| stdin.flush());
+    let first = if acp {
+        first_acp.clone()
+    } else {
+        json!({"type": "control_request", "request_id": "workroom-probe", "request": {"subtype": "initialize"}})
+    };
+    if let Err(e) = send(&first) {
+        kill(&mut child);
+        return Err(format!("it did not take its first message: {e}"));
+    }
+    let deadline = Instant::now() + PROBE_TIME;
+    let mut report = json!({});
+    let mut done_at: Option<Instant> = None;
+    let outcome = loop {
+        let until = done_at.map_or(deadline, |d| d.min(deadline));
+        let Some(left) = until.checked_duration_since(Instant::now()) else {
+            break if done_at.is_some() {
+                Ok(())
+            } else {
+                Err("it did not answer in time".to_string())
+            };
+        };
+        let line = match rx.recv_timeout(left) {
+            Ok(line) => line,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                break if done_at.is_some() || report.get("protocol").is_some() {
+                    Ok(())
+                } else {
+                    Err("it ended without answering".to_string())
+                };
+            }
+        };
+        let Ok(v) = serde_json::from_str::<Value>(line.trim()) else {
+            continue;
+        };
+        if !acp {
+            if v["type"] == "control_response" && v["response"]["request_id"] == "workroom-probe" {
+                if v["response"]["subtype"] != "success" {
+                    break Err(format!(
+                        "it refused: {}",
+                        clip(
+                            v["response"]["error"].as_str().unwrap_or("no reason given"),
+                            300
+                        )
+                    ));
+                }
+                report = composer::claude_offer(&v["response"]["response"]);
+                break Ok(());
+            }
+            continue;
+        }
+        // ACP: the answers to `initialize` (id 1) and `session/new` (id 2), and the updates that follow.
+        if v["method"] == "session/update" {
+            let u = &v["params"]["update"];
+            match u["sessionUpdate"].as_str().unwrap_or("") {
+                "available_commands_update" => {
+                    report["commands"] = composer::commands_of(&u["availableCommands"], |c| {
+                        c["input"]["hint"].clone()
+                    });
+                }
+                "current_mode_update" => report["mode_now"] = u["currentModeId"].clone(),
+                _ => {}
+            }
+            continue;
+        }
+        if v["method"].is_string() && v["id"].is_number() {
+            // A request of the agent's: none is answered yes here.
+            let _ = send(
+                &json!({"jsonrpc": "2.0", "id": v["id"], "error": {"code": -32601, "message": "not now"}}),
+            );
+            continue;
+        }
+        match v["id"].as_i64() {
+            Some(1) => {
+                if v.get("error").is_some() {
+                    break Err(format!(
+                        "it refused to start: {}",
+                        clip(&v["error"].to_string(), 300)
+                    ));
+                }
+                let r = &v["result"];
+                report["protocol"] = json!("acp");
+                report["images"] = json!(r["agentCapabilities"]["promptCapabilities"]["image"]
+                    .as_bool()
+                    .unwrap_or(false));
+                let new = json!({"jsonrpc": "2.0", "id": 2, "method": "session/new",
+                    "params": {"cwd": work.to_string_lossy(), "mcpServers": []}});
+                if send(&new).is_err() {
+                    break Ok(());
+                }
+            }
+            Some(2) => {
+                if v.get("error").is_some() {
+                    // Most likely: no sign-in. What `initialize` said is kept; the rest comes at the first turn.
+                    report["why"] = json!(clip(
+                        v["error"]["message"].as_str().unwrap_or("refused"),
+                        200
+                    ));
+                    break Ok(());
+                }
+                let offer = composer::acp_offer(&v["result"]);
+                if let (Some(r), Some(o)) = (report.as_object_mut(), offer.as_object()) {
+                    for (k, val) in o {
+                        r.insert(k.clone(), val.clone());
+                    }
+                }
+                done_at = Some(Instant::now() + COMMANDS_TIME);
+            }
+            _ => {}
+        }
+    };
+    drop(stdin);
+    kill(&mut child);
+    drop(room);
+    outcome.map(|()| report)
+}
+
+/// Scratch folders of an earlier Workroom that was ended while it asked: a folder of this user's, named for a
+/// process that is gone.
+fn drop_stale_scratch() {
+    use std::os::unix::fs::MetadataExt;
+    let me = rustix::process::getuid().as_raw();
+    for entry in std::fs::read_dir(std::env::temp_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(pid) = name
+            .strip_prefix("workroom-probe-")
+            .and_then(|rest| rest.split('-').next())
+            .and_then(|p| p.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
+        if meta.is_dir()
+            && meta.uid() == me
+            && pid != std::process::id()
+            && !Path::new(&format!("/proc/{pid}")).exists()
+        {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+impl Engine {
+    /// Ask every agent of the settings what it offers, one after another, in the background. Each answer is kept
+    /// until Workroom stops, and the page is told.
+    pub(super) fn probe_agents(self: &Arc<Self>) {
+        let mut agents: Vec<AgentEntry> = vec![self.cfg.agent.clone()];
+        for a in self.cfg.projects.values() {
+            if !agents
+                .iter()
+                .any(|b| b.id == a.id && b.program == a.program && b.args == a.args)
+            {
+                agents.push(a.clone());
+            }
+        }
+        let me = Arc::clone(self);
+        let _ = std::thread::Builder::new()
+            .name("workroom-probe".into())
+            .spawn(move || {
+                drop_stale_scratch();
+                let first = me.acp_first();
+                for (i, agent) in agents.iter().enumerate() {
+                    // One answer per agent name: the first agent of a name stands for the rest.
+                    if lock(&me.offers).contains_key(&agent.id) {
+                        continue;
+                    }
+                    // Not under Workroom's home: nothing of a task or of the record is near it.
+                    let scratch = std::env::temp_dir()
+                        .join(format!("workroom-probe-{}-{i}", std::process::id()));
+                    match probe(agent, &scratch, &first) {
+                        Ok(mut report) => {
+                            report["agent"] = json!(agent.id);
+                            report["probed"] = json!(true);
+                            lock(&me.offers).insert(agent.id.clone(), report.clone());
+                            me.emit(
+                                0,
+                                0,
+                                "agent_offer",
+                                json!({"agent": agent.id, "report": report}),
+                            );
+                        }
+                        Err(why) => {
+                            eprintln!(
+                                "workroom: could not ask the agent {} what it offers: {why}",
+                                agent.id
+                            );
+                        }
+                    }
+                }
+            });
+    }
+}

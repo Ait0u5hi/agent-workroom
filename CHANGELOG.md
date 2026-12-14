@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The model menu is full before a task's first turn: when Workroom starts it asks each agent what it offers, with no
+  prompt and no sign-in (Claude Code answers so; Antigravity and Copilot want their sign-in first, so theirs fill at
+  the first turn). An empty `.claude` folder that the agent program's command sandbox leaves below the top of the work
+  copy (`crates/.claude`, which breaks a Cargo workspace) no longer comes back into the worktree.
 - The reply box is one box with menus. Model and thinking level are a menu filled from what the task's agent says it
   offers (Claude Code's models and effort levels, an ACP agent's config options), and a change applies from the next
   turn and is written to the record. The mode is a menu too: asks before edits, edits go ahead, or the new plan first,

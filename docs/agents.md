@@ -100,7 +100,11 @@ A reviewer is refused every call that does more than read.
 ## The reply box's menus
 
 The page's model, thinking and command menus show what the task's agent said it offers, kept with the task
-(`tasks.agent_report`) and, for a task that has not run yet, the newest report of the same agent:
+(`tasks.agent_report`). For a task that has not run yet they show what the agent said when Workroom started: each agent
+of the settings is asked once then, with no prompt and no sign-in, in an empty folder (see "The agent program itself,
+when Workroom starts" in [architecture.md](architecture.md)), and, if that did not work, the newest report of a task of
+the same agent. Claude Code answers without a sign-in. Antigravity CLI and Copilot CLI want their sign-in before they
+open a conversation, so for them only what `initialize` says is known before their first turn.
 
 - **Claude Code** answers an `initialize` control request, sent before the prompt and costing no call to the model,
   with its models (each with its effort levels) and its commands, the project's own included. Its account, which the
