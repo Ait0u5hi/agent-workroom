@@ -353,13 +353,32 @@ try {
   ok(await b.evaluate("document.querySelector('#followup').value") === "@README.md ", "@ finds a file of the work copy and puts its path in the message", await b.evaluate("document.querySelector('#followup').value"));
   await b.type("#followup", "say from the queue"); await b.click("#followup-send");
   await b.wait("#queue .qi", 5000);
-  ok(/Queued/.test(await b.text("#queue")) && await b.visible("#cm-stop") && !(await b.visible("#followup-send")), "a message sent while the agent works waits in the box, and Stop takes Send's place", await b.text("#queue"));
+  ok(/goes when this turn ends/.test(await b.text("#queue")) && await b.visible("#cm-stop") && !(await b.visible("#followup-send")), "a message sent while the agent works waits in the box, and Stop takes Send's place", await b.text("#queue"));
+  // More can wait: they show in their order, and can be moved, changed in place and removed.
+  for (const words of ["say second in line", "say third in line"]) { await b.type("#followup", words); await b.click("#followup-send"); await b.until(`/${words.slice(4)}/.test(document.querySelector("#queue").textContent)`, "the message to wait"); }
+  await b.until("document.querySelectorAll('#queue .qi').length === 3", "three waiting messages");
+  ok(/3 waiting/.test(await b.text("#queue .q-head")), "several waiting messages are listed with how many there are", await b.text("#queue"));
+  await b.click("#queue .qi:nth-of-type(4) .q-up");
+  await b.until("/third in line/.test(document.querySelector('#queue .qi:nth-of-type(3) .t').textContent)", "the third message to move up");
+  await b.click("#queue .qi:nth-of-type(4) .q-edit"); await b.wait("#queue .qi.editing .q-text", 5000);
+  await b.evaluate("document.querySelector('#queue .qi.editing .q-text').value = 'say second, changed'"); await b.click("#queue .qi.editing .q-save");
+  await b.until("/second, changed/.test(document.querySelector('#queue').textContent)", "the change to show");
+  await b.click("#queue .qi:nth-of-type(4) .q-drop");
+  await b.until("document.querySelectorAll('#queue .qi').length === 2", "the removed message to go");
+  ok(!/second, changed/.test(await b.text("#queue")) && /third in line/.test(await b.text("#queue")), "a waiting message is moved with its arrow, changed in place and removed", await b.text("#queue"));
+  await b.click("#queue .qi:nth-of-type(3) .q-drop"); await b.until("document.querySelectorAll('#queue .qi').length === 1", "one message left");
   await shot("task-running.png");
   await b.click("#working-stop"); await b.until("document.querySelector('#working').hidden", "the stop", 20000);
   ok(true, "the working row's Stop stops the agent");
   await b.until("/waits/.test(document.querySelector('#queue').textContent)", "the message to wait after the stop", 10000);
   await b.click("#queue .q-now"); await b.until("/from the queue/.test(document.querySelector('#stream').textContent)", "the waiting message to go", 30000);
   ok(await b.evaluate("document.querySelector('#queue').children.length") === 0, "after a stop a waiting message is held, and Send now sends it");
+  // How full the conversation is: numbers by a ring, and words in its menu.
+  await b.until("!document.querySelector('#cm-ctx').hidden", "the context ring", 30000);
+  ok(/K \/ 200K/.test(await b.text("#cm-ctx")), "the context ring says the tokens in the conversation and the model's window", await b.text("#cm-ctx"));
+  await b.click("#cm-ctx"); await b.wait("#cm-menu[data-menu=ctx] [data-compact]", 5000);
+  ok(/of 200,000 tokens/.test(await b.text("#cm-menu")), "the context menu says the numbers and offers the agent's /compact", await b.text("#cm-menu"));
+  await b.click("#cm-ctx");
 
   // A question with one answer to pick is answered with one click.
   const asking = await b.evaluate(`fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: 1, title: "Asks", prompt: "ask Round how?|half up|half even" }) }).then((r) => r.json()).then((t) => t.id)`);

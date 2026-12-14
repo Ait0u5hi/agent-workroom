@@ -101,6 +101,8 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("decisions", "entry", "INTEGER NOT NULL DEFAULT 0"),
         // the record's tier for it: 1 made alone, 2 made and reported, 3 asked before acting
         ("decisions", "tier", "INTEGER NOT NULL DEFAULT 2"),
+        // where a waiting message stands among its task's: they go lowest first; 0 for one kept before there was
+        ("queued", "pos", "INTEGER NOT NULL DEFAULT 0"),
     ] {
         let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?
             .iter()

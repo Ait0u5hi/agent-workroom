@@ -2246,7 +2246,7 @@ $("#act-sendback").addEventListener("click", async () => { const r = await taskA
 // One box: chips of what goes with the message, the words, and a bar of menus under them. The menus are filled from what
 // the task's agent said it offers (its models, thinking levels and commands), kept by the server with the task. A
 // message written while the agent works waits, and goes when that turn ends.
-const CM = { attach: [], menu: null, hi: 0, items: [], filesAsked: 0 };
+const CM = { attach: [], menu: null, hi: 0, items: [], filesAsked: 0, editing: null };
 const WORKROOM_COMMANDS = [["review", "Ask a second agent to review the change", "#act-review"], ["finish", "Merge into the base branch, after a review", "#act-merge"],
   ["update", "Bring the task's branch up to date with the base branch", "#act-update"], ["stop", "Stop the agent's turn", "#act-stop"], ["start", "Start the agent", "#act-start"]];
 const SLASH = Object.fromEntries(WORKROOM_COMMANDS.map(([n, , sel]) => [n, sel]));
@@ -2295,18 +2295,51 @@ function renderComposer() {
   $("#followup-send").classList.toggle("queue", running);
   $("#followup-send").title = running ? "Queue: it goes when this turn ends" : "Send";
   $("#cm-hint-run").replaceChildren(...(running ? [h("kbd", {}, "Esc"), " stop"] : []));
+  renderContext(report, closed);
   renderQueue();
 }
+// Messages written while the agent works wait here, in the order they go: one each time a turn ends. Each can be
+// sent now (the turn stops first), changed in place, moved (its arrows, or by dragging) or removed.
 function renderQueue() {
   const q = S.view?.queued ?? [];
   const running = ["working", "reviewing"].includes(S.view?.task.state);
   const failed = S.view && turnFailed(S.view.task);
-  $("#queue").replaceChildren(...q.map((x, i) => h("div", { class: "qi", "data-queued": x.id },
-    h("span", { "aria-hidden": "true" }, "⏱"),
-    h("span", { class: "t", title: x.text }, `Queued: “${x.text}”${x.attachments?.length ? ` + ${plural(x.attachments.length, "attachment")}` : ""} · ${x.now ? "goes now" : running ? (i ? "waits its turn" : "goes when this turn ends") : failed ? "held: the last turn failed" : "waits"}`),
-    h("button", { type: "button", class: "q-now", onclick: () => taskAct(`queued/${x.id}/now`, {}, running ? "Stopping this turn; your message goes next." : "Sent.") }, "Send now"),
-    h("button", { type: "button", class: "q-edit", onclick: async () => { const r = await taskAct(`queued/${x.id}/drop`, {}); if (r) { const f = $("#followup"); f.value = [r.text, f.value].filter(Boolean).join("\n"); grow(); f.focus(); } } }, "Edit"))));
+  const when = (x, i) => (x.now ? "goes now" : i ? `goes ${ordinal(i + 1)}` : running ? "goes when this turn ends" : failed ? "held: the last turn failed" : "waits");
+  const move = (x, to) => taskAct(`queued/${x.id}/move`, { to }, null);
+  const row = (x, i) => {
+    if (CM.editing === x.id) {
+      const box = h("textarea", { class: "q-text", rows: 2, "aria-label": "The waiting message" });
+      box.value = x.text;
+      const save = async () => { if (await taskAct(`queued/${x.id}/edit`, { text: box.value }, "Changed.")) { CM.editing = null; renderQueue(); } };
+      box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); save(); } if (e.key === "Escape") { e.stopPropagation(); CM.editing = null; renderQueue(); } });
+      setTimeout(() => box.focus(), 0);
+      return h("div", { class: "qi editing", "data-queued": x.id }, h("span", { class: "n" }, String(i + 1)), box,
+        h("button", { type: "button", class: "q-save", onclick: save }, "Save"),
+        h("button", { type: "button", class: "q-cancel", onclick: () => { CM.editing = null; renderQueue(); } }, "Cancel"));
+    }
+    const el = h("div", { class: "qi", "data-queued": x.id, draggable: q.length > 1 ? "true" : "false" },
+      h("span", { class: "n", title: "Its place in the line" }, String(i + 1)),
+      h("span", { class: "t", title: x.text }, `“${x.text}”${x.attachments?.length ? ` + ${plural(x.attachments.length, "attachment")}` : ""}`, h("small", {}, ` · ${when(x, i)}`)),
+      q.length > 1 ? h("button", { type: "button", class: "q-up ic", "aria-label": "Move up", title: "Move up", disabled: i === 0, onclick: () => move(x, i - 1) }, "↑") : null,
+      q.length > 1 ? h("button", { type: "button", class: "q-down ic", "aria-label": "Move down", title: "Move down", disabled: i === q.length - 1, onclick: () => move(x, i + 1) }, "↓") : null,
+      h("button", { type: "button", class: "q-now", onclick: () => taskAct(`queued/${x.id}/now`, {}, running ? "Stopping this turn; your message goes next." : "Sent.") }, "Send now"),
+      h("button", { type: "button", class: "q-edit", onclick: () => { CM.editing = x.id; renderQueue(); } }, "Edit"),
+      h("button", { type: "button", class: "q-drop ic", "aria-label": "Remove", title: "Remove: it is not sent", onclick: () => taskAct(`queued/${x.id}/drop`, {}, "Removed.") }, "✕"));
+    el.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/x-workroom-queued", String(x.id)); el.classList.add("dragging"); });
+    el.addEventListener("dragend", () => el.classList.remove("dragging"));
+    el.addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes("text/x-workroom-queued")) { e.preventDefault(); e.stopPropagation(); } });
+    el.addEventListener("drop", (e) => {
+      const id = Number(e.dataTransfer.getData("text/x-workroom-queued"));
+      if (!id) return;
+      e.preventDefault(); e.stopPropagation();
+      if (id !== x.id) taskAct(`queued/${id}/move`, { to: i }, null);
+    });
+    return el;
+  };
+  const head = q.length > 1 ? [h("div", { class: "q-head dim small" }, `${q.length} waiting · they go one at a time, in this order, as each turn ends`)] : [];
+  $("#queue").replaceChildren(...head, ...q.map(row));
 }
+const ordinal = (n) => ["first", "second", "third", "fourth", "fifth"][n - 1] ?? `${n}th`;
 function grow() { const f = $("#followup"); f.style.height = "auto"; f.style.height = `${Math.min(f.scrollHeight + 2, window.innerHeight * 0.4)}px`; if (S.view) renderComposer(); }
 
 // ---- menus
@@ -2352,6 +2385,56 @@ function modelMenu() {
   nodes.push(h("hr"), h("div", { class: "foot" }, "A change applies from the next turn. A new model reads the whole conversation again without the cache, so that turn costs more."),
     h("div", { class: "foot" }, `Agent: ${agent}. It is the project's; a project's settings choose another.`));
   showMenu("model", nodes, true);
+}
+// How full the conversation is, after the agent's last answer: a ring that turns orange from 60% and red from 80%,
+// with the numbers beside it, and a menu that says them in words and offers the agent's /compact when it has one.
+const kTokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : String(n));
+function contextOf(report) {
+  const c = report?.context;
+  if (!c || !Number.isFinite(c.used)) return null;
+  const size = Number.isFinite(c.size) && c.size > 0 ? c.size : null;
+  const pct = size ? Math.round((100 * c.used) / size) : null;
+  return { used: c.used, size, pct, level: pct == null ? "" : pct >= 80 ? "full" : pct >= 60 ? "warn" : "" };
+}
+function ring(pct) {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 20 20"); svg.setAttribute("class", "ring"); svg.setAttribute("aria-hidden", "true");
+  const arc = (cls, len) => {
+    const c = document.createElementNS(NS, "circle");
+    c.setAttribute("cx", "10"); c.setAttribute("cy", "10"); c.setAttribute("r", "8"); c.setAttribute("class", cls);
+    c.setAttribute("pathLength", "100");
+    if (len != null) c.setAttribute("stroke-dasharray", `${len} 100`);
+    return c;
+  };
+  svg.append(arc("track"), arc("fill", Math.max(0, Math.min(100, pct ?? 0))));
+  return svg;
+}
+function renderContext(report, closed) {
+  const b = $("#cm-ctx");
+  const c = contextOf(report);
+  b.hidden = !c || closed;
+  if (!c) return;
+  b.className = `cm-tb ctx ${c.level}`;
+  const words = c.size ? `${kTokens(c.used)} / ${kTokens(c.size)}` : `${kTokens(c.used)} tokens`;
+  b.replaceChildren(ring(c.pct), h("span", { class: "lbl" }, words));
+  b.title = c.size ? `The conversation holds about ${c.used.toLocaleString()} of ${c.size.toLocaleString()} tokens (${c.pct}%), after the agent's last answer`
+    : `The conversation holds about ${c.used.toLocaleString()} tokens, after the agent's last answer`;
+  b.setAttribute("aria-label", b.title);
+  b.setAttribute("aria-expanded", String(CM.menu === "ctx"));
+}
+function contextMenu() {
+  const report = reportOf(S.view.task);
+  const c = contextOf(report);
+  if (!c) return;
+  const compact = report?.commands?.find((x) => x.name === "compact");
+  const nodes = [h("div", { class: "g" }, "Context · after the agent's last answer"),
+    h("div", { class: `ctx-big ${c.level}` }, c.size ? `${c.used.toLocaleString()} of ${c.size.toLocaleString()} tokens` : `${c.used.toLocaleString()} tokens`, c.pct != null ? h("b", {}, ` · ${c.pct}%`) : null),
+    c.size ? h("div", { class: `ctx-bar ${c.level}` }, h("i", { "data-pct": String(Math.min(100, c.pct)) })) : null,
+    h("div", { class: "foot" }, c.level === "full" ? "Nearly full: the agent will soon have to summarise the conversation, and may lose detail." : c.level === "warn" ? "Filling up: a summary now keeps what matters while there is room." : "Room to spare.")];
+  if (compact) nodes.push(h("hr"), opt("⇲", "Compact the conversation", compact.description || "The agent summarises it to free room", null, () => { closeMenu(); $("#followup").value = "/compact"; sendFollowup(); }, { "data-compact": "" }));
+  showMenu("ctx", nodes, true);
+  for (const bar of $("#cm-menu").querySelectorAll(".ctx-bar i")) bar.style.width = `${bar.dataset.pct}%`;
 }
 function modeMenu() {
   const { task } = S.view;
@@ -2513,6 +2596,7 @@ $("#composer").addEventListener("drop", (e) => { $("#composer").classList.remove
 $("#cm-file").addEventListener("change", (e) => { addFiles([...e.target.files]); e.target.value = ""; });
 const toggle = (kind, open) => () => (CM.menu === kind ? closeMenu() : open());
 $("#cm-model").addEventListener("click", toggle("model", modelMenu));
+$("#cm-ctx").addEventListener("click", toggle("ctx", contextMenu));
 $("#cm-mode").addEventListener("click", toggle("mode", modeMenu));
 $("#cm-plus").addEventListener("click", toggle("plus", plusMenu));
 // The path of the click as it was when it happened: a button's label is drawn again by its own click.

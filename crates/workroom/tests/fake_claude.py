@@ -24,6 +24,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
   signinwait SECONDS TEXT  read the sign-in through the settings folder's link, as the real program does, until it
                            holds TEXT or the time is up, and say the first line it held last
   verdict APPROVE          (or REQUEST_CHANGES) end the answer with a verdict line
+  context TOKENS           report a conversation of so many tokens (by default 3000 and 2000 more each turn, of a
+                           200000-token window)
   blocks                   say what the person's message held besides text (images, with their type and size) and how
                            many text parts, and the model, effort and permission mode it was started with
 Before the message it answers an `initialize` control request, as the real program does, with a short list of models
@@ -57,8 +59,18 @@ def read():
     line = sys.stdin.readline()
     return json.loads(line) if line else None
 
+# The conversation's size, as the real program's answers report it (usage) and its result's window (modelUsage).
+context = {"used": 0}
+MODEL_ID = "stand-in-model"
+WINDOW = 200_000
+
+def usage():
+    context["used"] = context["used"] or 3_000 + 2_000 * state["turns"]
+    return {"input_tokens": 12, "cache_creation_input_tokens": 500, "cache_read_input_tokens": context["used"] - 812, "output_tokens": 300}
+
 def say(text):
-    out({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}, "session_id": sid})
+    out({"type": "assistant", "message": {"role": "assistant", "model": MODEL_ID, "usage": usage(), "content": [{"type": "text", "text": text}]},
+         "parent_tool_use_id": None, "session_id": sid})
 
 def tool(name, tool_input, ask):
     """Show the tool call; when `ask`, wait for the host's answer. Returns (allowed, input or message)."""
@@ -188,6 +200,8 @@ for raw in prompt.split("\n"):
         open(os.path.join(os.getcwd(), rest), "wb").write(b"\x7fELF\0\0" + token.encode() + b"\0")
     elif verb == "linger":
         linger = float(rest)
+    elif verb == "context":
+        context["used"] = int(rest)
     elif verb == "blocks":
         images = [f"{p['source']['media_type']} {len(p['source']['data'])}" for p in content if p.get("type") == "image"]
         texts = sum(1 for p in content if p.get("type") == "text")
@@ -227,6 +241,7 @@ for raw in prompt.split("\n"):
 # Like the real program, a resumed conversation reports what it has cost since it began: 0.001 a turn here.
 out({"type": "result", "subtype": "success", "is_error": False, "result": last, "session_id": sid,
      "total_cost_usd": round(0.001 * state["turns"], 6),
+     "modelUsage": {"other-small-model": {"contextWindow": 100_000}, MODEL_ID: {"contextWindow": WINDOW}},
      "num_turns": max(steps, 1), "duration_ms": 1})
 if linger:
     time.sleep(linger)

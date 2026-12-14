@@ -422,6 +422,8 @@ struct TurnEnd {
     error: Option<String>,
     said: String,
     init_seen: bool,
+    /// Claude Code: the tokens of its conversation after its last answer, and the model that gave it.
+    context: Option<(i64, String)>,
     /// Where an ACP agent's turn stands.
     acp: acp::AcpTurn,
 }
