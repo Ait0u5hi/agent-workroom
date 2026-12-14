@@ -669,7 +669,8 @@ try {
   ok(true, "a wrong password is refused on the page");
   await b.type("#password", "a page password for the browser");
   await b.click("#signin button");
-  await b.until("!!document.querySelector('#project-add')", "the page itself after the sign-in", 30000);
+  // The page's frame is there before its state is read: wait for the tasks themselves.
+  await b.until("/T2/.test(document.querySelector('#side')?.textContent ?? '')", "the page itself after the sign-in, with its tasks", 30000);
   await shot("signed-in.png");
   ok(/T2/.test(await b.text("#side")), "the right one brings the page itself, with its tasks");
   ok(b.errors.slice(before).every((e) => !/Content Security Policy|Refused/.test(e)), "the sign-in page breaks none of the page's content rules", b.errors.slice(before).join("; "));
