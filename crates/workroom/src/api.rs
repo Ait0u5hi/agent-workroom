@@ -24,7 +24,6 @@ use crate::doctor;
 use crate::engine::{no, now, Config, Engine, Refusal, R};
 use crate::password;
 use crate::settings::{self, Settings};
-use agent::entry;
 
 pub const DEFAULT_PORT: u16 = 7480;
 const MAX_HEAD: usize = 64 * 1024;
@@ -1274,16 +1273,7 @@ fn start(words: &[String]) -> Result<(), String> {
             doctor::render(&failed)
         ));
     }
-    let agent = entry::agent_from_lookup(user_home.as_deref(), &home, &|name| settings.var(name))?;
-    let projects = settings::project_agents(&settings, user_home.as_deref(), &home)?;
-    let project_settings_at_start = settings
-        .project_dirs()
-        .into_iter()
-        .map(|dir| {
-            let values = settings.project_values(&dir);
-            (dir, values)
-        })
-        .collect();
+    let agents = settings::Agents::of(&settings, user_home.as_deref(), &home)?;
     let listener = TcpListener::bind((host, port)).map_err(|e| {
         format!(
             "cannot listen on {}: {e} (is another Workroom running? try --port)",
@@ -1292,17 +1282,15 @@ fn start(words: &[String]) -> Result<(), String> {
     })?;
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
     let _ = STARTED.set((words.to_vec(), port));
-    let program = agent.program.display().to_string();
+    let program = agents.every.program.display().to_string();
     let engine = Engine::open(
         home.clone(),
         Config {
             fence_bin,
             program_bin: exe,
-            agent,
-            projects,
+            agents,
             flags,
             settings_at_start,
-            project_settings_at_start,
         },
     )?;
     // 0.0.0.0 takes 127.0.0.1 as well, so this machine's own browser keeps its usual address.

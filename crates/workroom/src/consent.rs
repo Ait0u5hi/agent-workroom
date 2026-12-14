@@ -2,9 +2,11 @@
 //!
 //! The text is built from the settings Workroom runs with (the agent program, its network list, the folders it is
 //! shown, the data folder, and the person's own rules), so what a person accepts is what is true on this machine. Accepting writes one entry to
-//! the record with the text's version and hash and the facts it was built from. When those facts change (a place on
-//! the network list, a tool folder) or the text's version goes up, the hash changes and the screen asks again,
-//! naming what changed. Withdrawing writes an entry too. Nothing is deleted.
+//! the record with the text's version and hash and the facts it was built from. When those facts change so that an
+//! agent can do more than was accepted (a place added to the network list, a tool folder, a rule that asks less) or
+//! the text's version goes up, the screen asks again, naming what changed. A change that only lets agents do less (a
+//! place taken off, a rule that asks more or refuses) is covered by what was accepted, and asks nothing
+//! (`covers`). Withdrawing writes an entry too. Nothing is deleted.
 //!
 //!   workroom consent show | accept VERSION | withdraw   [--home DIR]
 
@@ -43,6 +45,9 @@ pub struct Facts {
     pub rules: Vec<String>,
     /// Each project that has settings of its own, with them, in words.
     pub projects: Vec<String>,
+    /// What an agent of each of those projects can reach and do, as `reach` gives it, by the project's folder. Kept
+    /// with an acceptance so that a later change can be weighed against it (`covers`); not part of the text.
+    pub each_project: BTreeMap<String, Value>,
 }
 
 impl Facts {
@@ -76,7 +81,19 @@ impl Facts {
                 .map(|f| f.to_string_lossy().into_owned()),
             rules: rules_facts(&agent.rules),
             projects: vec![],
+            each_project: BTreeMap::new(),
         }
+    }
+
+    /// What an agent can reach and do: these facts but the data folder and the projects.
+    fn reach(&self) -> Value {
+        let mut v = self.to_json();
+        if let Some(o) = v.as_object_mut() {
+            for key in ["data", "projects", "each_project"] {
+                o.remove(key);
+            }
+        }
+        v
     }
 
     /// With the projects that have settings of their own: `own` holds the keys each one sets, and `agents` the agent
@@ -95,6 +112,12 @@ impl Facts {
                 Some(project_line(dir, &keys, agent))
             })
             .collect();
+        let data = PathBuf::from(&self.data);
+        self.each_project = own
+            .iter()
+            .filter(|(_, keys)| !keys.is_empty())
+            .filter_map(|(dir, _)| Some((dir.clone(), Facts::of(agents.get(dir)?, &data).reach())))
+            .collect();
         self
     }
 
@@ -102,9 +125,90 @@ impl Facts {
         json!({
             "kind": self.kind.word(), "program": self.program, "network": self.network, "data": self.data,
             "tools": self.tools, "extra_ro": self.extra_ro, "sign_in": self.sign_in, "rules": self.rules,
-            "projects": self.projects,
+            "projects": self.projects, "each_project": self.each_project,
         })
     }
+}
+
+/// How much a rule's word lets through, from a refusal to a "go ahead".
+fn reach_of(word: &str) -> Option<u8> {
+    match word {
+        "deny" => Some(0),
+        "ask" => Some(1),
+        "allow" => Some(2),
+        _ => None,
+    }
+}
+
+/// Every item of `now` is in `then`.
+fn within(then: &Value, now: &Value) -> bool {
+    match (then.as_array(), now.as_array()) {
+        (Some(t), Some(n)) => n.iter().all(|x| t.contains(x)),
+        _ => false,
+    }
+}
+
+/// Each rule of `now` lets through no more than the same rule of `then`.
+fn rules_within(then: &Value, now: &Value) -> bool {
+    let (Some(t), Some(n)) = (then.as_array(), now.as_array()) else {
+        return false;
+    };
+    let word = |list: &[Value], name: &str| {
+        list.iter()
+            .filter_map(Value::as_str)
+            .find_map(|r| r.strip_prefix(name)?.strip_prefix('=').and_then(reach_of))
+    };
+    n.iter().filter_map(Value::as_str).all(|r| {
+        let name = r.split('=').next().unwrap_or("");
+        matches!((word(t, name), word(n, name)), (Some(was), Some(is)) if is <= was)
+    })
+}
+
+/// What an agent can reach and do now (`Facts::reach`) is no more than it could then: the same program, no place,
+/// folder or sign-in it was not shown then, and no rule that asks less.
+fn reach_within(then: &Value, now: &Value) -> bool {
+    let same = |k: &str| then.get(k).is_some() && then[k] == now[k];
+    same("kind")
+        && same("program")
+        && (now["sign_in"].is_null() || same("sign_in"))
+        && ["network", "tools", "extra_ro"]
+            .iter()
+            .all(|k| within(&then[*k], &now[*k]))
+        && rules_within(&then["rules"], &now["rules"])
+}
+
+/// Does an acceptance of the facts `then` (as `to_json` wrote them) cover the facts `now`? It does when no agent, of
+/// any project, can do more now than it could then: a change that only takes away needs no new acceptance.
+pub fn covers(then: &Value, now: &Facts) -> bool {
+    let now_json = now.to_json();
+    if then.get("data") != Some(&now_json["data"]) || !reach_within(then, &now.reach()) {
+        return false;
+    }
+    if then.get("projects").unwrap_or(&json!([])) == &now_json["projects"] {
+        return true;
+    }
+    // An acceptance from before each project's reach was kept says nothing a change can be weighed against.
+    let Some(was) = then.get("each_project").and_then(Value::as_object) else {
+        return false;
+    };
+    let every_then = {
+        let mut v = then.clone();
+        if let Some(o) = v.as_object_mut() {
+            for key in ["data", "projects", "each_project"] {
+                o.remove(key);
+            }
+        }
+        v
+    };
+    let every_now = now.reach();
+    let dirs: std::collections::BTreeSet<&String> =
+        was.keys().chain(now.each_project.keys()).collect();
+    dirs.into_iter().all(|dir| {
+        reach_within(
+            was.get(dir).unwrap_or(&every_then),
+            now.each_project.get(dir).unwrap_or(&every_now),
+        )
+    })
 }
 
 fn rules_facts(r: &Rules) -> Vec<String> {
@@ -627,7 +731,7 @@ pub fn status(record_file: &Path, f: &Facts) -> Result<Value, String> {
 /// `status`, from the last word already read.
 pub fn status_of(last: Option<&Last>, f: &Facts) -> Value {
     let now = hash(f);
-    let accepted = last.is_some_and(|l| l.action == "consent.accept" && l.hash == now);
+    let accepted = accepts(last, f);
     let mut changed = Vec::new();
     if let Some(l) = last.filter(|l| l.action == "consent.accept" && !accepted) {
         if l.version != VERSION {
@@ -656,6 +760,8 @@ pub fn status_of(last: Option<&Last>, f: &Facts) -> Value {
         "changed": changed,
         "withdrawn": last.is_some_and(|l| l.action == "consent.withdraw"),
         "accepted_at": last.filter(|_| accepted).map(|l| l.ts),
+        // Accepted as it read then, which let agents do more than this text does now.
+        "covered": accepted && last.is_some_and(|l| l.hash != now),
     })
 }
 
@@ -664,8 +770,12 @@ pub fn is_accepted(record_file: &Path, f: &Facts) -> Result<bool, String> {
 }
 
 /// Does this last word accept the text as it reads with these facts?
+/// It does when it accepted this text, or a text of this version whose facts let agents do at least as much.
 pub fn accepts(last: Option<&Last>, f: &Facts) -> bool {
-    last.is_some_and(|l| l.action == "consent.accept" && l.hash == hash(f))
+    last.is_some_and(|l| {
+        l.action == "consent.accept"
+            && (l.hash == hash(f) || (l.version == VERSION && covers(&l.facts, f)))
+    })
 }
 
 /// The detail of an acceptance entry.
@@ -711,18 +821,8 @@ pub fn facts_here(home: Option<String>) -> Result<(PathBuf, Facts), String> {
     let home =
         std::fs::canonicalize(&home).map_err(|e| format!("cannot use {}: {e}", home.display()))?;
     let user_home = std::env::var_os("HOME").map(PathBuf::from);
-    let agent =
-        agent::entry::agent_from_lookup(user_home.as_deref(), &home, &|name| settings.var(name))?;
-    let projects = settings::project_agents(&settings, user_home.as_deref(), &home)?;
-    let own = settings
-        .project_dirs()
-        .into_iter()
-        .map(|dir| {
-            let values = settings.project_values(&dir);
-            (dir, values)
-        })
-        .collect();
-    let facts = Facts::of(&agent, &home).with_projects(&projects, &own);
+    let agents = settings::Agents::of(&settings, user_home.as_deref(), &home)?;
+    let facts = Facts::of(&agents.every, &home).with_projects(&agents.projects, &agents.own);
     Ok((home, facts))
 }
 
@@ -817,6 +917,7 @@ mod tests {
             sign_in: Some("/srv/me/.claude/.credentials.json".into()),
             rules: rules_facts(&Rules::default()),
             projects: vec![],
+            each_project: BTreeMap::new(),
         }
     }
 
@@ -1089,6 +1190,190 @@ mod tests {
             "another file shown as the sign-in asks again"
         );
         assert_eq!(hash(&facts()), before, "the same facts give the same hash");
+    }
+
+    #[test]
+    fn an_acceptance_covers_a_change_that_only_takes_away() {
+        let accepted = |f: &Facts| Last {
+            action: "consent.accept".into(),
+            ts: 1,
+            hash: hash(f),
+            version: VERSION,
+            facts: f.to_json(),
+        };
+        let with_rules = |r: Rules| Facts {
+            rules: rules_facts(&r),
+            ..facts()
+        };
+        let open = with_rules(Rules {
+            edits: agent::rules::Answer::Allow,
+            ..Rules::default()
+        });
+        let last = accepted(&open);
+        // Stricter rules, fewer places, no sign-in: covered, and nothing asks again.
+        for narrower in [
+            facts(),
+            with_rules(Rules {
+                edits: agent::rules::Answer::Deny,
+                commands: agent::rules::Answer::Deny,
+                read_commands: false,
+                finish_unreviewed: false,
+                ..Rules::default()
+            }),
+            Facts {
+                network: vec![],
+                sign_in: None,
+                ..open.clone()
+            },
+        ] {
+            assert!(accepts(Some(&last), &narrower), "{:?}", narrower.to_json());
+            let s = status_of(Some(&last), &narrower);
+            assert_eq!(s["accepted"], true);
+            assert_eq!(s["covered"], hash(&narrower) != hash(&open));
+        }
+        // Back to what was accepted: covered too.
+        assert!(!accepts(Some(&accepted(&facts())), &open));
+        assert!(accepts(Some(&last), &open));
+        // Anything that lets an agent do more asks again.
+        for wider in [
+            with_rules(Rules {
+                edits: agent::rules::Answer::Allow,
+                commands: agent::rules::Answer::Allow,
+                ..Rules::default()
+            }),
+            Facts {
+                network: vec!["api.anthropic.com:443".into(), "example.com:443".into()],
+                ..open.clone()
+            },
+            Facts {
+                tools: vec!["/opt/node".into()],
+                ..open.clone()
+            },
+            Facts {
+                sign_in: Some("/srv/me/.ssh/id_ed25519".into()),
+                ..open.clone()
+            },
+            Facts {
+                program: "/usr/local/bin/other".into(),
+                ..open.clone()
+            },
+            Facts {
+                data: "/srv/elsewhere".into(),
+                ..open.clone()
+            },
+        ] {
+            assert!(!accepts(Some(&last), &wider), "{:?}", wider.to_json());
+        }
+        // Another version of the text is never covered, nor is a withdrawal.
+        let old = Last {
+            version: VERSION - 1,
+            ..accepted(&open)
+        };
+        assert!(!accepts(Some(&old), &facts()));
+        let gone = Last {
+            action: "consent.withdraw".into(),
+            ..accepted(&open)
+        };
+        assert!(!accepts(Some(&gone), &facts()));
+    }
+
+    #[test]
+    fn a_project_may_take_away_but_not_add_without_asking() {
+        // No sign-in file here, so a project's agent is shown none either.
+        let base = || Facts {
+            sign_in: None,
+            ..facts()
+        };
+        let agent = |egress: Vec<(&str, u16)>, commands| AgentEntry {
+            id: "claude".into(),
+            kind: AgentKind::Claude,
+            args: vec![],
+            program: "/usr/local/bin/claude".into(),
+            program_named: "/usr/local/bin/claude".into(),
+            login_file: None,
+            egress: egress
+                .into_iter()
+                .map(|(h, p)| (h.to_string(), p))
+                .collect(),
+            extra_ro: vec![],
+            tools: vec![],
+            user_home: None,
+            rules: Rules {
+                commands,
+                ..Rules::default()
+            },
+        };
+        let own = |keys: &[&'static str]| {
+            BTreeMap::from([(
+                "/srv/game".to_string(),
+                keys.iter().map(|k| (*k, String::new())).collect::<Vec<_>>(),
+            )])
+        };
+        let with = |a: AgentEntry, keys: &[&'static str]| {
+            base().with_projects(&BTreeMap::from([("/srv/game".to_string(), a)]), &own(keys))
+        };
+        let accepted = |f: &Facts| Last {
+            action: "consent.accept".into(),
+            ts: 1,
+            hash: hash(f),
+            version: VERSION,
+            facts: f.to_json(),
+        };
+        let api = ("api.anthropic.com", 443);
+        let roblox = ("apis.roblox.com", 443);
+        let game = with(
+            agent(vec![api, roblox], agent::rules::Answer::Allow),
+            &["agent.egress", "rules.commands"],
+        );
+        let last = accepted(&game);
+        // The project asks before commands now, and reaches one place fewer: covered.
+        let narrower = with(
+            agent(vec![api], agent::rules::Answer::Ask),
+            &["agent.egress", "rules.commands"],
+        );
+        assert!(accepts(Some(&last), &narrower));
+        // Its own settings taken out: it is as every project, which was accepted, and reaches less than it did.
+        assert!(accepts(Some(&last), &base()));
+        // A place added for it asks again.
+        let wider = with(
+            agent(
+                vec![api, roblox, ("example.com", 443)],
+                agent::rules::Answer::Allow,
+            ),
+            &["agent.egress", "rules.commands"],
+        );
+        assert!(!accepts(Some(&last), &wider));
+        // A project that had none of its own and now refuses commands: covered. One that now allows them: not.
+        let plain = accepted(&base());
+        assert!(accepts(
+            Some(&plain),
+            &with(
+                agent(vec![api], agent::rules::Answer::Deny),
+                &["rules.commands"]
+            )
+        ));
+        assert!(!accepts(
+            Some(&plain),
+            &with(
+                agent(vec![api], agent::rules::Answer::Allow),
+                &["rules.commands"]
+            )
+        ));
+        // An acceptance from before each project's reach was kept covers no change of the projects.
+        let mut older = base().to_json();
+        older.as_object_mut().unwrap().remove("each_project");
+        let older = Last {
+            facts: older,
+            ..accepted(&base())
+        };
+        assert!(accepts(Some(&older), &base()));
+        assert!(!accepts(
+            Some(&older),
+            &with(
+                agent(vec![api], agent::rules::Answer::Deny),
+                &["rules.commands"]
+            )
+        ));
     }
 
     #[test]

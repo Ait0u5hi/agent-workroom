@@ -536,7 +536,7 @@ impl Engine {
             },
             Ok(copy) => {
                 let carried = carry_in(repo, &copy, &carry);
-                let mut end = self.check_in_sandbox(cid, key, agent, &copy, prepare, command);
+                let mut end = self.check_in_sandbox(cid, key, &agent, &copy, prepare, command);
                 if !carried.is_empty() {
                     end.output = format!("{}\n{}", carried.join("\n"), end.output);
                 }

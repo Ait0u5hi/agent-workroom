@@ -135,8 +135,10 @@ Start `claude` now to sign in? [y/N]
 - `workroom config path | list | get KEY | set KEY VALUE | unset KEY`. `set` checks the value the same way `start`
   would, so a typo is caught at once and not on the next task. A file with a key the program does not know, or a value
   that is not a plain string (or a number, for the port), is refused as a whole.
-- A setting that widens what an agent can reach (a tool folder, a read-only bind, a network place) is marked as such
-  when it is set, and changes a fact on the consent screen, which then asks again.
+- A setting that widens what an agent can reach (a tool folder, a read-only bind, a network place, a rule that asks
+  less) is marked as such when it is set, and changes a fact on the consent screen, which then asks again before the
+  next agent starts, with no restart. A change that only takes away (a place off the list, a rule that asks more) is
+  covered by what was accepted, and asks nothing.
 - `setup` asks two things only: tool folders, when none are set, and whether to start the agent program to sign in,
   when no sign-in is found. The other values are shown, and `workroom config set` changes them.
 - The page password is kept hashed in its own file beside the settings, never in this file.

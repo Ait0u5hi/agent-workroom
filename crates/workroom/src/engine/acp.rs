@@ -650,7 +650,7 @@ impl Engine {
             &tool,
             command.as_deref(),
             &self.grants(task_id),
-            &agent.rules,
+            &agent.rules.stricter(&ctx.rules),
         ) {
             // A task started to accept edits does so here as Claude Code's `acceptEdits` mode does, unless the rules
             // refuse edits.
