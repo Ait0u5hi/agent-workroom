@@ -107,6 +107,17 @@ new MutationObserver(toastRoom).observe($("#toast"), { attributes: true, attribu
 // On a phone the toast moves down over the tab bar while a dialog or setup is open, so its room changes with them.
 new MutationObserver(() => requestAnimationFrame(toastRoom)).observe(document.body, { attributes: true, attributeFilter: ["hidden"], subtree: true });
 window.addEventListener("resize", toastRoom);
+// The part of the window that shows, for a phone's keyboard: Safari keeps the page as tall as the window while its
+// keyboard covers the bottom, so the page reads the visible part here and the CSS fits the task to it.
+if (window.visualViewport) {
+  const vv = window.visualViewport;
+  const fit = () => {
+    const root = document.documentElement.style;
+    root.setProperty("--vvh", `${Math.round(vv.height)}px`);
+    root.setProperty("--vvt", `${Math.round(vv.offsetTop)}px`);
+  };
+  vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); fit();
+}
 // Run an action; show what the program answered, refusals included, in its own words.
 async function act(fn, okText) {
   try { const r = await fn(); if (okText) toast(okText); return r; }

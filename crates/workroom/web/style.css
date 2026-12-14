@@ -762,3 +762,20 @@ kbd { font-family:var(--mono); font-size:11px; border:1px solid var(--line2); bo
 .dec-proposal button { padding:2px 10px; }
 table.dec-areas { border-collapse:collapse; margin-bottom:10px; } table.dec-areas td, table.dec-areas th { padding:4px 14px 4px 0; text-align:left; }
 #ps-areas { flex:1; min-width:16ch; }
+/* Safari on an iPhone zooms the whole page in when a field with text under 16px gets the focus, and keeps that zoom
+   after a reload: on a phone every field is 16px. */
+@media (max-width: 640px), (pointer: coarse) {
+  input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea, [contenteditable=true] { font-size:16px !important; }
+}
+/* The keyboard, on a phone: Safari does not make the page shorter for it, so while the reply box has the focus the page
+   takes the part of the window left above the keyboard (app.js keeps --vvh and --vvt from window.visualViewport), and
+   the box stays docked on top of the keyboard instead of under it. */
+@media (max-width: 640px) {
+  body:has(#composer:focus-within) { position:fixed; left:0; right:0; top:var(--vvt, 0px); height:var(--vvh, 100%); }
+  /* What is left above the keyboard is short: the task's head keeps its title, and the tabs and the working row step
+     aside (the box has its own Stop) until the box is left. */
+  body:has(#composer:focus-within) :is(#t-meta, #t-check, #t-actions, .task-main > .tabs, #working) { display:none !important; }
+  body:has(#composer:focus-within) .task-head h2 { font-size:15px; }
+  body:has(#composer:focus-within) .chat { min-height:48px; }
+  body:has(#composer:focus-within) .queue-list { max-height:calc(var(--vvh, 100vh) * 0.22); }
+}

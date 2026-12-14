@@ -23,3 +23,8 @@ button:disabled { opacity:.6; cursor:default; }
 .note { font-size:12.5px; margin:16px 0 0; color:var(--faint); }
 code { font-family:var(--mono); font-size:12px; }
 [hidden] { display:none !important; }
+/* Safari on an iPhone zooms the whole page in when a field with text under 16px gets the focus, and keeps that zoom
+   after a reload: on a phone every field is 16px. */
+@media (max-width: 640px), (pointer: coarse) {
+  input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea, [contenteditable=true] { font-size:16px !important; }
+}
