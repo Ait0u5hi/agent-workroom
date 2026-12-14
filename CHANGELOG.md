@@ -4,6 +4,16 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Settings are used without a restart. A running Workroom reads the settings file again whenever it changes: a rule
+  holds at once (a stricter one from the agent's next request, even mid-turn; a looser one from its next turn), and
+  every other agent setting from the next turn, in a new sandbox. Only the data folder, the address and the port wait
+  for a start. "Before you start" asks again only when a change lets agents do more than what was accepted; one that
+  only takes away needs nothing. Before, every saved change waited for a restart, and the restart asked again.
+- The Sandbox page says what agents can and can't do in the words of "Before you start", with whether it is accepted,
+  buttons to change rules, network and folders, and each project that differs from the rest. Settings says that its
+  settings are every project's, and its last section, now "Files and projects", says what the data folder and the
+  settings file hold and where each project and its tasks' copies are.
+
 - A finished task keeps its conversation open. A message to it reopens it: its branch starts again from the tip of the
   base branch, which holds the earlier work, and the agent goes on in the same conversation, told what happened, so
   what it does now is a new change to review and finish. A question that changes nothing leaves the task finished. A
