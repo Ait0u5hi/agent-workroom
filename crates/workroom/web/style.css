@@ -685,6 +685,21 @@ kbd { font-family:var(--mono); font-size:11px; border:1px solid var(--line2); bo
   table.projects .p-name { font-weight:600; } table.projects .p-path, table.projects .p-check { flex:1 1 100%; overflow-wrap:anywhere; }
   table.projects .p-check .row { flex-wrap:wrap; } table.projects .p-check input { min-width:0; flex:1 1 180px; }
 }
+/* Writing on a phone: the keyboard takes the bottom of the screen, so the tab bar steps aside for the reply box. */
+@media (max-width: 640px) {
+  body:has(#composer:focus-within) #tabbar { display:none; }
+  body:has(#composer:focus-within) #main.full { padding-bottom:env(safe-area-inset-bottom); }
+  body:has(#composer:focus-within) #toast { margin-bottom:env(safe-area-inset-bottom); }
+}
+/* A short screen (a small phone, or the keyboard up): the chat and the reply box come before the task's details, which
+   stay behind Info. */
+@media (max-width: 640px) and (max-height: 640px) {
+  #t-meta, #t-check { display:none; }
+  .task-head h2 { font-size:15px; }
+  .task-main > .tabs { margin:4px 0 2px; }
+  .chat { min-height:56px; }
+  .queue-list { max-height:24vh; }
+}
 .sec.spaced { margin-top:22px; }
 
 /* ------------------------------------------------------------ setup */
