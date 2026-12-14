@@ -393,6 +393,10 @@ impl Engine {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };
+        // A question to a finished task that changed nothing leaves it finished, with nothing new to check.
+        if ["merged", "discarded"].contains(&task["state"].as_str().unwrap_or("")) {
+            return;
+        }
         let head =
             worktree::head(Path::new(task["worktree"].as_str().unwrap_or(""))).unwrap_or_default();
         let last = self.last_check(task_id);

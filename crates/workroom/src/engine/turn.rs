@@ -1257,12 +1257,47 @@ impl Engine {
             ),
             _ => ("idle", clip(&outcome, 300)),
         };
+        // A finished task that was asked something, and changed nothing, is finished still: nothing waits for the person.
+        if task_state == "idle"
+            && ctx.role == "author"
+            && state == "done"
+            && self.nothing_since_merge(task_id)
+        {
+            self.emit(
+                task_id,
+                sid,
+                "note",
+                json!({"text": "Nothing changed in this turn, so the task stays finished. Ask for a change and it reopens again."}),
+            );
+            self.set_task(task_id, "merged", "merged");
+            self.drop_live(sid, true);
+            self.drop_check_copy(&format!("t{task_id}"));
+            return None;
+        }
         self.set_task(task_id, task_state, &note);
         // A review is one turn: its sandbox and its copy of the worktree are of no more use.
         if ctx.role == "reviewer" {
             self.drop_live(sid, true);
         }
         None
+    }
+
+    /// Whether a task that was merged and reopened holds nothing beyond what was merged: no commit since it started again
+    /// from the base, no merge under way, nothing left uncommitted, and no message
+    /// waiting.
+    fn nothing_since_merge(&self, task_id: i64) -> bool {
+        let Ok(task) = self.row("tasks", task_id) else {
+            return false;
+        };
+        let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
+        let base = task["base_sha"].as_str().unwrap_or("");
+        !task["merge_sha"].as_str().unwrap_or("").is_empty()
+            && !base.is_empty()
+            && worktree::head(wt).is_ok_and(|h| h == base)
+            && worktree::merge_head(wt).is_none()
+            && worktree::uncommitted(wt).is_ok_and(|n| n == 0)
+            // A message that waits goes next, into a task that is open.
+            && self.queued(task_id).is_ok_and(|q| q.is_empty())
     }
 
     /// Put back every file with new content that holds something shaped like a sign-in token. `also` are files to look

@@ -269,6 +269,10 @@ try {
   await shot("record.png");
   await b.evaluate("location.reload()"); await sleep(500); await b.until("document.readyState === 'complete' && document.querySelector('#t-key').textContent === 'T2' && !document.querySelector('#task').hidden", "the task to open again");
   ok(true, "a reload opens the same task again");
+  await b.evaluate("document.querySelector('[data-tab=session]').click()");
+  await b.until(`/keep going/.test(document.querySelector("${ED}")?.getAttribute('aria-placeholder') ?? '')`, "the finished task's reply box");
+  ok(await b.evaluate(`document.querySelector("${ED}").getAttribute('contenteditable')`) === "true",
+    "a finished task's reply box stays open: a message picks the work up again");
 
   // Jump: a command menu under the box. Typing narrows tasks and commands; arrows move; Enter takes the marked one.
   const key = (k) => b.evaluate(`document.querySelector('#jump').dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true }))`);

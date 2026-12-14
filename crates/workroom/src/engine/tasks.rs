@@ -724,6 +724,119 @@ impl Engine {
         self.task_view(task_id)
     }
 
+    /// Take a finished or discarded task up again, for a message the person sends it. A finished task's branch starts
+    /// again from the tip of the base branch, which holds its earlier work, so what comes now is a new change on top
+    /// of it; a discarded task gets its worktree back, on its branch, with the work it had. The agent's conversation
+    /// goes on where it ended. Gives what the agent is told about it, or nothing when the task was not closed.
+    pub(super) fn reopen(self: &Arc<Self>, task_id: i64) -> R<Option<String>> {
+        let _one_at_a_time = lock(&self.starting);
+        let task = self.row("tasks", task_id)?;
+        let state = task["state"].as_str().unwrap_or("").to_string();
+        if !["merged", "discarded"].contains(&state.as_str()) {
+            return Ok(None);
+        }
+        let branch = task["branch"].as_str().unwrap_or("").to_string();
+        let turns = self.db(|c| {
+            db::one(
+                c,
+                "SELECT COUNT(*) AS n FROM turns WHERE session_id IN (SELECT id FROM sessions WHERE task_id = ?1 AND role = 'author')",
+                params![task_id],
+            )
+        })?;
+        if branch.is_empty() || turns.is_none_or(|t| t["n"].as_i64().unwrap_or(0) == 0) {
+            return Err(no(
+                409,
+                "this task was discarded before it started; make a new task for the work",
+            ));
+        }
+        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+        let repo = PathBuf::from(project["path"].as_str().unwrap_or(""));
+        let base = project["base_branch"].as_str().unwrap_or("").to_string();
+        let wt = PathBuf::from(task["worktree"].as_str().unwrap_or(""));
+        if wt.as_os_str().is_empty() {
+            return Err(no(409, "this task has no worktree to go back to"));
+        }
+        // Sandboxes made before this hold the files as they were.
+        self.drop_task_lives(task_id);
+        let brought_back = !wt.is_dir();
+        if brought_back {
+            worktree::worktree_readd(&repo, &wt, &branch, &base).map_err(|e| {
+                no(
+                    409,
+                    format!("the task's worktree could not be made again: {e}"),
+                )
+            })?;
+        }
+        let short = |s: &str| s[..s.len().min(10)].to_string();
+        let (note, preface, base_sha, conflicts) = if state == "merged" {
+            let base_tip = worktree::head_of(&repo, &base).map_err(|e| no(409, e))?;
+            let outcome = worktree::restart_from_base(
+                &wt,
+                &base,
+                &format!("Merge {base} into {branch} (Workroom)"),
+            )
+            .map_err(|e| no(409, format!("the task could not be reopened: {e}")))?;
+            let conflicts = match outcome {
+                worktree::Updated::Conflicts(files) => files,
+                _ => Vec::new(),
+            };
+            let mut preface = format!(
+                "Your earlier work in this task was merged into {base}. The task's branch now starts again from {base} \
+                 at {}, which holds that work and anything else merged since: what you change now is a new change on top \
+                 of it.",
+                short(&base_tip)
+            );
+            if !conflicts.is_empty() {
+                preface.push_str(&format!(
+                    " Bringing {base} in left conflicts in: {}. Resolve them first (keep what both sides meant, remove every \
+                     marker line, do not run git).",
+                    conflicts.join(", ")
+                ));
+            }
+            (
+                format!(
+                    "Reopened. The branch starts again from {base} at {}, which has the earlier work; what the agent does now is a new change.",
+                    short(&base_tip)
+                ),
+                preface,
+                base_tip,
+                conflicts,
+            )
+        } else {
+            let base_sha = task["base_sha"].as_str().unwrap_or("").to_string();
+            (
+                format!("Reopened. The worktree is back on {branch}, with the work it had when the task was discarded."),
+                "This task was discarded and is now taken up again: its working folder is back on its branch, with the \
+                 work it had then."
+                    .to_string(),
+                base_sha,
+                Vec::new(),
+            )
+        };
+        let head = worktree::head(&wt).map_err(|e| no(500, e))?;
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE tasks SET base_sha = ?1, head_sha = ?2 WHERE id = ?3",
+                params![base_sha, head, task_id],
+            )
+        })?;
+        self.rec(
+            "person",
+            "task.reopen",
+            &subject(task_id),
+            json!({"was": state, "branch": branch, "base": base, "base_sha": base_sha, "head": head,
+                "worktree_made_again": brought_back, "conflicts": conflicts}),
+        )
+        .map_err(|e| no(500, e))?;
+        self.emit(task_id, 0, "note", json!({"text": note, "reopened": true}));
+        self.set_task(task_id, "idle", "reopened");
+        if state == "merged" {
+            self.check_base_if_new(project["id"].as_i64().unwrap_or(0), &base_sha);
+        }
+        Ok(Some(preface))
+    }
+
     /// Give a task up: its sandboxes and its worktree go, its branch stays in the project. For a task that
     /// cannot be started, or whose work is not wanted.
     pub fn discard(&self, task_id: i64) -> R<Value> {
