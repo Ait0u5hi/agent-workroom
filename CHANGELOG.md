@@ -10,6 +10,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - A check that could not run is told apart from one that failed: a project can set a prepare step (an install, a
   build) that runs first, and when it fails, or the check names a program that is not there (exit 126 or 127), the
   check "could not run" and says the work was not checked. The reviewer is told to judge the work by reading it.
+- The reply box is now built on assistant-ui, a React library for chat boxes, with a Lexical input and Radix menus,
+  as most agent workbenches build theirs, instead of code written for Workroom alone. `/` commands and `@` files show
+  as chips in the message, the menus place themselves inside the window on any screen, and a message the page refuses
+  comes back into the box. What it does is unchanged: the same model, thinking and mode menus, attachments, Stop,
+  steering and the waiting messages. Its source is `crates/workroom/web-chat`; the built `chat.js` is committed, so
+  building Workroom needs no Node, and `make ci` checks that it matches its source. This reverses the page's earlier
+  rule of no build step, for the reply box only.
 - A check runs on the files of the commit it is recorded with, not on the task's worktree. A file or folder an agent
   or a tool left in the worktree without committing it (an empty `crates/.claude` that broke a Cargo workspace), and
   the agent's own build output, no longer reach the check or change its result. The build output of the task's

@@ -4,7 +4,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := ci
 PYTHON ?= python3
 
-.PHONY: setup ci hooks public test-checks rust test-fence test-flow test-page licences pr run dist
+.PHONY: setup ci hooks public test-checks test-chat chat rust test-fence test-flow test-page licences pr run dist
 
 # Turn the git hooks on for this clone. A contributor needs nothing else. A maintainer passes the list of private
 # names and the leak gate:  make setup PRIVATE_NAMES_FILE=/path/to/list LEAK_GATE=/path/to/gate
@@ -26,7 +26,7 @@ setup:
 	@if [ -n "$(LEAK_GATE)" ]; then git config leakgate.path "$(LEAK_GATE)"; fi
 	@echo "setup: hooks are on for this clone"
 
-ci: hooks public test-checks rust test-fence test-flow test-page licences
+ci: hooks public test-checks test-chat rust test-fence test-flow test-page licences
 	@echo "ci: every check passed"
 
 # A clone without the hooks would push unchecked, so the local check refuses to pass there. CI has no hooks to run.
@@ -42,6 +42,19 @@ public:
 # The checks' own tests: each rule must refuse a planted example.
 test-checks:
 	$(PYTHON) -m unittest discover -s tests/checks -p 'test_*.py'
+
+# The task's reply box is a React program in crates/workroom/web-chat, built into web/chat.js and committed, so building
+# Workroom needs no Node. After a change there, `make chat` builds it again; commit chat.js and chat-licences.txt with it.
+CHAT = crates/workroom/web-chat
+chat:
+	cd $(CHAT) && npm ci --no-audit --no-fund && npx tsc -p . && npm run build
+
+# The committed chat.js is what its source builds. Needs Node.js 22 and npm; without npm it says so and passes, but not in CI.
+test-chat:
+	@if ! command -v npm >/dev/null; then echo "test-chat: NOT RUN, there is no npm on this machine"; [ -z "$${CI:-}" ]; exit 0; fi
+	$(MAKE) chat
+	@git diff --exit-code --stat -- crates/workroom/web/chat.js crates/workroom/web/chat-licences.txt \
+	  || { echo "test-chat: chat.js is not what $(CHAT) builds: run make chat and commit what it wrote" >&2; exit 1; }
 
 rust:
 	cargo fmt --all --check

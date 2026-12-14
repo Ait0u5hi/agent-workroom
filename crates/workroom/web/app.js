@@ -1307,7 +1307,7 @@ function renderSandboxView() { $("#sandbox-all").replaceChildren(h("div", { clas
 
 async function openTask(id) {
   S.open = id; S.looked = null; S.seen = new Set(); S.steps = new Map(); S.permCall = new Map(); S.tab = "session"; asksKey = null; chatLast = null; S.files = null; S.step = null;
-  $("#stream").replaceChildren(); $("#asks").replaceChildren(); $("#followup").value = ""; CM.attach = []; renderChips(); closeMenu();
+  $("#stream").replaceChildren(); $("#asks").replaceChildren(); CM.textBack = null;
   showView("task");
   $("#t-key").textContent = `T${id}`;
   await refreshTask();
@@ -2096,8 +2096,8 @@ function onEvent(e) {
   }
   if (e.task_id === S.open && S.open) {
     if (e.kind === "agent_report" && S.view) { S.view.task.agent_report = JSON.stringify(e.data); renderComposer(); }
-    if (e.kind === "queue" && S.view) { S.view.queued = e.data?.queued ?? []; renderQueue(); }
-    if (e.kind === "note" && e.data?.text_back && !$("#followup").value) { $("#followup").value = e.data.text_back; grow(); }
+    if (e.kind === "queue" && S.view) { S.view.queued = e.data?.queued ?? []; renderComposer(); }
+    if (e.kind === "note" && e.data?.text_back && S.view) { CM.textBack = { n: e.id, text: e.data.text_back }; renderComposer(); }
     if (!S.roles[e.session_id] && e.session_id) refreshSoon();
     if (STREAM_KINDS.has(e.kind)) appendEvent(e);
     if (["ask", "answer", "state", "review", "result", "note", "check"].includes(e.kind)) refreshSoon();
@@ -2294,10 +2294,12 @@ $("#fin-update").addEventListener("click", () => $("#act-update").click());
 $("#fin-sendback").addEventListener("click", () => { $("#sendback-note").focus(); $("#sendback-note").scrollIntoView({ block: "center" }); });
 $("#act-sendback").addEventListener("click", async () => { const r = await taskAct("sendback", { text: $("#sendback-note").value }, "Sent back to the author."); if (r) { $("#sendback-note").value = ""; showTab("session"); } });
 // ------------------------------------------------------------------ the reply box
-// One box: chips of what goes with the message, the words, and a bar of menus under them. The menus are filled from what
-// the task's agent said it offers (its models, thinking levels and commands), kept by the server with the task. A
-// message written while the agent works waits, and goes when that turn ends.
-const CM = { attach: [], menu: null, hi: 0, items: [], filesAsked: 0, editing: null };
+// The box itself is a small React program on assistant-ui (chat.js, built from web-chat/), as the other agent
+// workbenches build theirs: chips of what goes with the message, the words, and a bar of menus under them. This page
+// stays the source of truth. It hands the box a view of the task (chatView) and the actions it may take (chatBridge),
+// and draws the conversation itself. The menus are filled from what the task's agent said it offers (its models,
+// thinking levels and commands), kept by the server with the task. A message written while the agent works waits, and
+// goes when that turn ends.
 const WORKROOM_COMMANDS = [["review", "Ask a second agent to review the change", "#act-review"], ["finish", "Merge into the base branch, after a review", "#act-merge"],
   ["update", "Bring the task's branch up to date with the base branch", "#act-update"], ["stop", "Stop the agent's turn", "#act-stop"], ["start", "Start the agent", "#act-start"]];
 const SLASH = Object.fromEntries(WORKROOM_COMMANDS.map(([n, , sel]) => [n, sel]));
@@ -2321,136 +2323,12 @@ function effortsOf(report, model) {
   const m = (report?.models ?? []).find((x) => x.value === (model || "default")) ?? (report?.models ?? [])[0];
   return (m?.efforts ?? []).map((e) => [e, capital(e)]);
 }
-function renderComposer() {
-  const v = S.view; if (!v) return;
-  const { task } = v;
-  const rules = projectAgent(task.project_id).rules ?? S.state?.agent?.rules ?? {};
-  const report = reportOf(task);
-  const running = ["working", "reviewing"].includes(task.state);
-  const steers = steersIn(task);
-  const closed = ["merged", "discarded"].includes(task.state);
-  const follow = $("#followup");
-  follow.disabled = closed || task.state === "new";
-  follow.placeholder = task.state === "new" ? "Start the agent first" : task.state === "merged" ? "This task is finished" : task.state === "discarded" ? "This task is discarded"
-    : steers ? "Write now: it goes in when the agent's current step ends" : running ? "Write now: it waits, and goes when this turn ends" : `Reply to ${agentName("author")}, / for commands, @ for files`;
-  // A phone shows the shorter words.
-  const label = (btn, ico, main, sub, cls = "", short = "") => { btn.className = `cm-tb ${cls}${short ? " has-short" : ""}`; btn.replaceChildren(h("span", { "aria-hidden": "true" }, ico), h("span", { class: "lbl" }, main), short ? h("span", { class: "lbl-s" }, short) : "", sub ? h("span", { class: "sub" }, sub) : "", h("span", { "aria-hidden": "true" }, "▾")); };
-  const mode = rules.edits === "deny" && task.mode === "accept-edits" ? "ask" : task.mode;
-  const modeWords = rules.edits === "allow" && mode !== "plan" ? "Edits go ahead" : rules.edits === "deny" && mode !== "plan" ? "No edits" : MODE_WORDS[mode]?.[0] ?? mode;
-  label($("#cm-mode"), MODE_ICON[mode] ?? "◐", modeWords, "", mode === "plan" ? "plan" : mode === "accept-edits" || rules.edits === "allow" ? "edits" : "", MODE_SHORT[modeWords] ?? "");
-  $("#cm-mode").title = "How the agent works in this task. Your rules in Settings still win.";
-  label($("#cm-model"), "", task.model ? modelName(report, task.model) : "Default model", task.effort ? `· ${task.effort}` : "", "", task.model ? "" : "Default");
-  $("#cm-model").title = "The model and how hard it thinks, from the next turn";
-  for (const b of ["#cm-mode", "#cm-model", "#cm-plus"]) { $(b).disabled = closed; $(b).setAttribute("aria-expanded", String(CM.menu === b.slice(4))); }
-  $("#cm-plus").disabled = closed || task.state === "new";
-  const typed = follow.value.trim() || CM.attach.length;
-  $("#cm-stop").hidden = !running || !!typed;
-  $("#followup-send").hidden = running && !typed;
-  $("#followup-send").disabled = follow.disabled || !typed;
-  $("#followup-send").classList.toggle("queue", running);
-  $("#followup-send").title = steers ? "It goes in when the agent's current step ends" : running ? "Queue: it goes when this turn ends" : "Send";
-  $("#cm-hint-run").replaceChildren(...(running ? [h("kbd", {}, "Esc"), " stop"] : []));
-  renderContext(report, closed);
-  renderQueue();
-}
 // Claude Code takes a message into the turn it is working on once its current step (a tool call) ends, as it does
 // in a terminal; any other agent gets it when the turn ends.
 function steersIn(task) {
   return task?.state === "working" && reportOf(task)?.protocol === "claude";
 }
-// Messages written while the agent works wait here, in the order they go: into Claude Code's running turn after its
-// current step, else one each time a turn ends. Each can be sent now (another agent's turn stops first), changed in
-// place, moved (its arrows, or by dragging) or removed.
-function renderQueue() {
-  const q = S.view?.queued ?? [];
-  const running = ["working", "reviewing"].includes(S.view?.task.state);
-  const steers = S.view && steersIn(S.view.task);
-  const failed = S.view && turnFailed(S.view.task);
-  const when = (x, i) => (x.now ? "goes now" : steers ? (i ? `goes in ${ordinal(i + 1)}` : "goes in after this step") : i ? `goes ${ordinal(i + 1)}` : running ? "goes when this turn ends" : failed ? "held: the last turn failed" : "waits");
-  const move = (x, to) => taskAct(`queued/${x.id}/move`, { to }, null);
-  const row = (x, i) => {
-    if (CM.editing === x.id) {
-      const box = h("textarea", { class: "q-text", rows: 2, "aria-label": "The waiting message" });
-      box.value = x.text;
-      const save = async () => { if (await taskAct(`queued/${x.id}/edit`, { text: box.value }, "Changed.")) { CM.editing = null; renderQueue(); } };
-      box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); save(); } if (e.key === "Escape") { e.stopPropagation(); CM.editing = null; renderQueue(); } });
-      setTimeout(() => box.focus(), 0);
-      return h("div", { class: "qi editing", "data-queued": x.id }, h("span", { class: "n" }, String(i + 1)), box,
-        h("button", { type: "button", class: "q-save", onclick: save }, "Save"),
-        h("button", { type: "button", class: "q-cancel", onclick: () => { CM.editing = null; renderQueue(); } }, "Cancel"));
-    }
-    const el = h("div", { class: "qi", "data-queued": x.id, draggable: q.length > 1 ? "true" : "false" },
-      h("span", { class: "n", title: "Its place in the line" }, String(i + 1)),
-      h("span", { class: "t", title: x.text }, `“${x.text}”${x.attachments?.length ? ` + ${plural(x.attachments.length, "attachment")}` : ""}`, h("small", {}, ` · ${when(x, i)}`)),
-      q.length > 1 ? h("button", { type: "button", class: "q-up ic", "aria-label": "Move up", title: "Move up", disabled: i === 0, onclick: () => move(x, i - 1) }, "↑") : null,
-      q.length > 1 ? h("button", { type: "button", class: "q-down ic", "aria-label": "Move down", title: "Move down", disabled: i === q.length - 1, onclick: () => move(x, i + 1) }, "↓") : null,
-      h("button", { type: "button", class: "q-now", onclick: () => taskAct(`queued/${x.id}/now`, {}, steers ? "It goes in as soon as the agent's current step ends." : running ? "Stopping this turn; your message goes next." : "Sent.") }, "Send now"),
-      h("button", { type: "button", class: "q-edit", onclick: () => { CM.editing = x.id; renderQueue(); } }, "Edit"),
-      h("button", { type: "button", class: "q-drop ic", "aria-label": "Remove", title: "Remove: it is not sent", onclick: () => taskAct(`queued/${x.id}/drop`, {}, "Removed.") }, "✕"));
-    el.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/x-workroom-queued", String(x.id)); el.classList.add("dragging"); });
-    el.addEventListener("dragend", () => el.classList.remove("dragging"));
-    el.addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes("text/x-workroom-queued")) { e.preventDefault(); e.stopPropagation(); } });
-    el.addEventListener("drop", (e) => {
-      const id = Number(e.dataTransfer.getData("text/x-workroom-queued"));
-      if (!id) return;
-      e.preventDefault(); e.stopPropagation();
-      if (id !== x.id) taskAct(`queued/${id}/move`, { to: i }, null);
-    });
-    return el;
-  };
-  const head = q.length > 1 ? [h("div", { class: "q-head dim small" }, steers ? `${q.length} waiting · they go in, in this order, when the agent's current step ends` : `${q.length} waiting · they go one at a time, in this order, as each turn ends`)] : [];
-  $("#queue").replaceChildren(...head, ...q.map(row));
-}
 const ordinal = (n) => ["first", "second", "third", "fourth", "fifth"][n - 1] ?? `${n}th`;
-function grow() { const f = $("#followup"); f.style.height = "auto"; f.style.height = `${Math.min(f.scrollHeight + 2, window.innerHeight * 0.4)}px`; if (S.view) renderComposer(); }
-
-// ---- menus
-function closeMenu() { CM.menu = null; CM.items = []; $("#cm-menu").hidden = true; $("#cm-menu").replaceChildren(); if (S.view) renderComposer(); }
-function showMenu(kind, nodes, right = false) {
-  CM.menu = kind; CM.hi = 0;
-  const m = $("#cm-menu");
-  m.className = `cm-menu${right ? " right" : ""}`; m.dataset.menu = kind;
-  m.replaceChildren(...nodes); m.hidden = false;
-  // The menu opens upward from the box: it is no taller than the room above the box, so on a short screen it does not
-  // run off the top.
-  m.style.maxHeight = `${Math.max(120, Math.min(460, Math.round($("#composer").getBoundingClientRect().top) - 12))}px`;
-  CM.items = $$(".o:not(:disabled)", m);
-  highlight(0);
-  if (S.view) renderComposer();
-}
-function highlight(i) {
-  if (!CM.items.length) return;
-  CM.hi = (i + CM.items.length) % CM.items.length;
-  CM.items.forEach((x, j) => x.classList.toggle("hi", j === CM.hi));
-  CM.items[CM.hi].scrollIntoView({ block: "nearest" });
-}
-const opt = (ico, main, sub, right, onclick, attrs = {}) => h("button", { type: "button", class: "o", role: "option", onclick, ...attrs },
-  ico != null ? h("span", { class: "ico" }, ico) : null, h("div", {}, main, sub ? h("small", {}, sub) : null), right ?? null);
-async function setConfig(body, words) {
-  closeMenu();
-  const r = await act(() => api("POST", `/api/tasks/${S.open}/config`, body), words);
-  if (r) { S.view = { ...S.view, ...r }; renderMeta(); }
-}
-function modelMenu() {
-  const { task } = S.view;
-  const report = reportOf(task);
-  const agent = S.state?.projects.find((p) => p.id === task.project_id)?.agent?.kind ?? S.state?.agent?.kind ?? "the agent";
-  const models = modelsOf(report);
-  const efforts = effortsOf(report, task.model);
-  const pick = (value) => setConfig({ model: value }, value ? `Model: ${modelName(report, value)}, from the next turn.` : "Model: the agent's default, from the next turn.");
-  const nodes = [h("div", { class: "g" }, report ? `${agent}'s models · as it reported them` : `${agent} has not said which models it offers yet`),
-    opt(null, "Agent's default", "Whatever the agent program is set to use", !task.model ? h("span", { class: "ck" }, "✓") : null, () => pick(""), { "data-model": "" }),
-    ...models.map((m) => opt(null, m.name ?? m.value, m.description ?? "", task.model === m.value ? h("span", { class: "ck" }, "✓") : report?.model_now === m.value ? h("span", { class: "r" }, "in use") : null, () => pick(m.value), { "data-model": m.value }))];
-  if (!models.length && !report) nodes.push(h("div", { class: "foot" }, "Workroom asks the agent when it starts; an agent that wants its sign-in first fills this at its first turn."));
-  if (efforts.length) {
-    nodes.push(h("hr"), h("div", { class: "g" }, "Thinking"),
-      h("div", { class: "lv" }, h("button", { type: "button", class: task.effort ? "" : "on", "data-effort": "", onclick: () => setConfig({ effort: "" }, "Thinking: the agent's default, from the next turn.") }, "Default"),
-        ...efforts.map(([value, name]) => h("button", { type: "button", class: task.effort === value ? "on" : "", "data-effort": value, onclick: () => setConfig({ effort: value }, `Thinking: ${name}, from the next turn.`) }, name))));
-  }
-  nodes.push(h("hr"), h("div", { class: "foot" }, "A change applies from the next turn. A new model reads the whole conversation again without the cache, so that turn costs more."),
-    h("div", { class: "foot" }, `Agent: ${agent}. It is the project's; a project's settings choose another.`));
-  showMenu("model", nodes, true);
-}
 // How full the conversation is, after the agent's last answer: a ring that turns orange from 60% and red from 80%,
 // with the numbers beside it, and a menu that says them in words and offers the agent's /compact when it has one.
 const kTokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : String(n));
@@ -2462,212 +2340,112 @@ function contextOf(report) {
   // Claude Code counts against the point where it summarises the conversation by itself (compacts_at is about there).
   return { used: c.used, size, pct, compactsAt: c.compacts && Number.isFinite(c.compacts_at) ? c.compacts_at : null, level: pct == null ? "" : pct >= 80 ? "full" : pct >= 60 ? "warn" : "" };
 }
-function ring(pct) {
-  const NS = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(NS, "svg");
-  svg.setAttribute("viewBox", "0 0 20 20"); svg.setAttribute("class", "ring"); svg.setAttribute("aria-hidden", "true");
-  const arc = (cls, len) => {
-    const c = document.createElementNS(NS, "circle");
-    c.setAttribute("cx", "10"); c.setAttribute("cy", "10"); c.setAttribute("r", "8"); c.setAttribute("class", cls);
-    c.setAttribute("pathLength", "100");
-    if (len != null) c.setAttribute("stroke-dasharray", `${len} 100`);
-    return c;
-  };
-  svg.append(arc("track"), arc("fill", Math.max(0, Math.min(100, pct ?? 0))));
-  return svg;
-}
-function renderContext(report, closed) {
-  const b = $("#cm-ctx");
-  const c = contextOf(report);
-  b.hidden = !c || closed;
-  if (!c) return;
-  b.className = `cm-tb ctx ${c.level}`;
-  const words = c.size ? `${kTokens(c.used)} / ${kTokens(c.size)}` : `${kTokens(c.used)} tokens`;
-  b.replaceChildren(ring(c.pct), h("span", { class: "lbl" }, words), c.pct != null ? h("span", { class: "pct" }, `${c.pct}%`) : "");
-  b.title = c.size ? `The conversation holds about ${c.used.toLocaleString()} of ${c.size.toLocaleString()} tokens (${c.pct}%), after the agent's last answer`
-    : `The conversation holds about ${c.used.toLocaleString()} tokens, after the agent's last answer`;
-  b.setAttribute("aria-label", b.title);
-  b.setAttribute("aria-expanded", String(CM.menu === "ctx"));
-}
-function contextMenu() {
-  const report = reportOf(S.view.task);
-  const c = contextOf(report);
-  if (!c) return;
-  const compact = report?.commands?.find((x) => x.name === "compact");
-  const nodes = [h("div", { class: "g" }, "Context · after the agent's last answer"),
-    h("div", { class: `ctx-big ${c.level}` }, c.size ? `${c.used.toLocaleString()} of ${c.size.toLocaleString()} tokens` : `${c.used.toLocaleString()} tokens`, c.pct != null ? h("b", {}, ` · ${c.pct}%`) : null),
-    c.size ? h("div", { class: `ctx-bar ${c.level}` }, h("i", { "data-pct": String(Math.min(100, c.pct)) })) : null,
-    h("div", { class: "foot" }, c.level === "full" ? "Nearly full: the agent will soon have to summarise the conversation, and may lose detail." : c.level === "warn" ? "Filling up: a summary now keeps what matters while there is room." : "Room to spare."),
-    c.compactsAt ? h("div", { class: "foot" }, `The agent summarises it by itself at about ${c.compactsAt.toLocaleString()} tokens, so this counts up to its own limit, not the model's whole window.`) : null];
-  if (compact) nodes.push(h("hr"), opt("⇲", "Compact the conversation", compact.description || "The agent summarises it to free room", null, () => { closeMenu(); $("#followup").value = "/compact"; sendFollowup(); }, { "data-compact": "" }));
-  showMenu("ctx", nodes, true);
-  for (const bar of $("#cm-menu").querySelectorAll(".ctx-bar i")) bar.style.width = `${bar.dataset.pct}%`;
-}
-function modeMenu() {
+// Words the agent sent back (a turn that was stopped before it began) go into an empty box once.
+const CM = { textBack: null };
+// Everything the box shows, in this page's words.
+function chatView() {
   const { task } = S.view;
   const rules = projectAgent(task.project_id).rules ?? S.state?.agent?.rules ?? {};
-  const nodes = [h("div", { class: "g" }, "How the agent works · your rules in Settings still win"),
-    ...["ask", "accept-edits", "plan"].map((m) => {
+  const report = reportOf(task);
+  const running = ["working", "reviewing"].includes(task.state);
+  const steers = steersIn(task);
+  const closed = ["merged", "discarded"].includes(task.state);
+  const failed = turnFailed(task);
+  const agent = projectAgent(task.project_id).kind ?? S.state?.agent?.kind ?? "the agent";
+  const mode = rules.edits === "deny" && task.mode === "accept-edits" ? "ask" : task.mode;
+  const modeWords = rules.edits === "allow" && mode !== "plan" ? "Edits go ahead" : rules.edits === "deny" && mode !== "plan" ? "No edits" : MODE_WORDS[mode]?.[0] ?? mode;
+  const models = modelsOf(report);
+  const c = contextOf(report);
+  const compact = report?.commands?.find((x) => x.name === "compact");
+  const q = S.view.queued ?? [];
+  const when = (x, i) => (x.now ? "goes now" : steers ? (i ? `goes in ${ordinal(i + 1)}` : "goes in after this step") : i ? `goes ${ordinal(i + 1)}` : running ? "goes when this turn ends" : failed ? "held: the last turn failed" : "waits");
+  return {
+    taskId: task.id,
+    disabled: closed || task.state === "new", plusDisabled: closed || task.state === "new", closed, running, steers,
+    placeholder: task.state === "new" ? "Start the agent first" : task.state === "merged" ? "This task is finished" : task.state === "discarded" ? "This task is discarded"
+      : steers ? "Write now: it goes in when the agent's current step ends" : running ? "Write now: it waits, and goes when this turn ends" : `Reply to ${agentName("author")}, / for commands, @ for files`,
+    sendTitle: steers ? "It goes in when the agent's current step ends" : running ? "Queue: it goes when this turn ends" : "Send",
+    mode: { ico: MODE_ICON[mode] ?? "◐", words: modeWords, short: MODE_SHORT[modeWords] ?? "", cls: mode === "plan" ? "plan" : mode === "accept-edits" || rules.edits === "allow" ? "edits" : "",
+      title: "How the agent works in this task. Your rules in Settings still win." },
+    modeMenu: { head: "How the agent works · your rules in Settings still win", items: ["ask", "accept-edits", "plan"].map((m) => {
       const denied = m === "accept-edits" && rules.edits === "deny";
-      const sub = denied ? "Your rules refuse every change to a file" : m === "ask" && rules.edits === "allow" ? "Your rules let edits go ahead anyway" : MODE_WORDS[m][1];
-      return opt(MODE_ICON[m], MODE_WORDS[m][0], sub, task.mode === m ? h("span", { class: "ck" }, "✓") : null, () => setConfig({ mode: m }, `${MODE_WORDS[m][0]}, from the next turn.`), { disabled: denied, "data-mode": m });
-    })];
-  showMenu("mode", nodes);
+      return { value: m, ico: MODE_ICON[m], name: MODE_WORDS[m][0], on: task.mode === m, disabled: denied,
+        sub: denied ? "Your rules refuse every change to a file" : m === "ask" && rules.edits === "allow" ? "Your rules let edits go ahead anyway" : MODE_WORDS[m][1] };
+    }) },
+    model: { main: task.model ? modelName(report, task.model) : "Default model", sub: task.effort ? `· ${task.effort}` : "", short: task.model ? "" : "Default", title: "The model and how hard it thinks, from the next turn" },
+    modelMenu: {
+      head: report ? `${agent}'s models · as it reported them` : `${agent} has not said which models it offers yet`,
+      items: [{ value: "", name: "Agent's default", sub: "Whatever the agent program is set to use", on: !task.model },
+        ...models.map((m) => ({ value: m.value, name: m.name ?? m.value, sub: m.description ?? "", on: task.model === m.value, inUse: report?.model_now === m.value }))],
+      note: !models.length && !report ? "Workroom asks the agent when it starts; an agent that wants its sign-in first fills this at its first turn." : "",
+      efforts: (() => { const e = effortsOf(report, task.model); return e.length ? [{ value: "", name: "Default", on: !task.effort }, ...e.map(([value, name]) => ({ value, name, on: task.effort === value }))] : []; })(),
+      foot: ["A change applies from the next turn. A new model reads the whole conversation again without the cache, so that turn costs more.", `Agent: ${agent}. It is the project's; a project's settings choose another.`],
+    },
+    ctx: !c || closed ? null : {
+      cls: c.level, level: c.level, bar: c.size ? c.pct : null,
+      words: c.size ? `${kTokens(c.used)} / ${kTokens(c.size)}` : `${kTokens(c.used)} tokens`, pct: c.pct != null ? `${c.pct}%` : "",
+      title: c.size ? `The conversation holds about ${c.used.toLocaleString()} of ${c.size.toLocaleString()} tokens (${c.pct}%), after the agent's last answer`
+        : `The conversation holds about ${c.used.toLocaleString()} tokens, after the agent's last answer`,
+      head: "Context · after the agent's last answer",
+      big: c.size ? `${c.used.toLocaleString()} of ${c.size.toLocaleString()} tokens` : `${c.used.toLocaleString()} tokens`, bigPct: c.pct != null ? ` · ${c.pct}%` : "",
+      foot: [c.level === "full" ? "Nearly full: the agent will soon have to summarise the conversation, and may lose detail." : c.level === "warn" ? "Filling up: a summary now keeps what matters while there is room." : "Room to spare.",
+        ...(c.compactsAt ? [`The agent summarises it by itself at about ${c.compactsAt.toLocaleString()} tokens, so this counts up to its own limit, not the model's whole window.`] : [])],
+      compact: compact ? compact.description || "The agent summarises it to free room" : null,
+    },
+    plus: { attachSub: report?.images === false ? "Text files; this agent does not take images" : "Text files and pictures go with this message; nothing is written to the work copy" },
+    queue: { head: steers ? `${q.length} waiting · they go in, in this order, when the agent's current step ends` : `${q.length} waiting · they go one at a time, in this order, as each turn ends`,
+      items: q.map((x, i) => ({ id: x.id, text: x.text, when: when(x, i), label: `“${x.text}”${x.attachments?.length ? ` + ${plural(x.attachments.length, "attachment")}` : ""}` })) },
+    slash: { ours: WORKROOM_COMMANDS.map(([name, desc]) => ({ name, desc })),
+      theirs: (report?.commands ?? []).map((x) => ({ name: x.name, desc: [x.description, x.hint ? `(${x.hint})` : ""].filter(Boolean).join(" ") })),
+      theirsHead: `${projectAgent(task.project_id).kind ?? "The agent"} · as it reported them` },
+    images: report?.images !== false, maxAttach: MAX_ATTACH,
+    textBack: CM.textBack,
+  };
 }
-function plusMenu() {
-  const report = reportOf(S.view.task);
-  showMenu("plus", [h("div", { class: "g" }, "Add to the message"),
-    opt("⇪", "Attach files or images", report?.images === false ? "Text files; this agent does not take images" : "Text files and pictures go with this message; nothing is written to the work copy", null, () => { closeMenu(); $("#cm-file").click(); }),
-    opt("@", "Point at a file in the work copy", "The agent is told where it is; nothing is copied", null, () => { closeMenu(); insertAtCaret("@"); onType(); }),
-    h("div", { class: "foot" }, "You can also paste or drop a picture into the box.")]);
+// What the box may do. Each answers in the page's own toast, refusals included.
+const ourCommand = (name) => {
+  const button = $(SLASH[name]);
+  if (!button || button.hidden || button.disabled) { toast(`/${name} cannot be used now.`, true); return false; }
+  button.click(); return true;
+};
+const chatBridge = {
+  async send(text, attachments) {
+    if (!text.trim() && !attachments.length) return false;
+    const slash = /^\/([\w:.-]+)\s*$/.exec(text.trim());
+    if (slash && SLASH[slash[1]] && !attachments.length) return ourCommand(slash[1]);
+    const report = reportOf(S.view?.task);
+    const word = /^\/([\w:.-]+)/.exec(text.trim())?.[1];
+    if (word && report?.commands && !report.commands.some((c) => c.name === word)) {
+      toast(`There is no /${word}. Type / to see Workroom's commands and the agent's.`, true); return false;
+    }
+    const r = await taskAct("prompt", { text, attachments: attachments.length ? attachments : undefined }, null);
+    if (!r) return false;
+    if (r.queued_now) toast(steersIn(S.view?.task ?? {}) ? "It goes in when the agent's current step ends." : "Queued: it goes when this turn ends.");
+    return true;
+  },
+  stop: () => $("#act-stop").click(),
+  async queue(id, action, body) {
+    const running = ["working", "reviewing"].includes(S.view?.task.state);
+    const words = { now: steersIn(S.view?.task) ? "It goes in as soon as the agent's current step ends." : running ? "Stopping this turn; your message goes next." : "Sent.", drop: "Removed.", edit: "Changed.", move: null }[action];
+    return !!(await taskAct(`queued/${id}/${action}`, body ?? {}, words));
+  },
+  config: (body, words) => setConfig(body, words),
+  files: (q) => api("GET", `/api/tasks/${S.open}/files?q=${encodeURIComponent(q)}`).catch(() => null),
+  ours: (name) => { ourCommand(name); },
+  usable: (name) => { const button = $(SLASH[name]); return !!button && !button.hidden && !button.disabled; },
+  toast: (text, bad) => toast(text, bad),
+};
+async function setConfig(body, words) {
+  const r = await act(() => api("POST", `/api/tasks/${S.open}/config`, body), words);
+  if (r) { S.view = { ...S.view, ...r }; renderMeta(); }
 }
-function slashMenu(word) {
-  const report = reportOf(S.view.task);
-  const w = word.toLowerCase();
-  const ours = WORKROOM_COMMANDS.filter(([n, , sel]) => n.startsWith(w) && !$(sel)?.hidden);
-  const theirs = (report?.commands ?? []).filter((c) => c.name.toLowerCase().includes(w)).sort((a, b) => a.name.toLowerCase().startsWith(w) === b.name.toLowerCase().startsWith(w) ? 0 : a.name.toLowerCase().startsWith(w) ? -1 : 1).slice(0, 40);
-  if (!ours.length && !theirs.length) return closeMenu();
-  showMenu("slash", [
-    ...(ours.length ? [h("div", { class: "g" }, "Workroom"), ...ours.map(([n, d]) => opt("/", `/${n}`, d, null, () => pickSlash(n, true), { "data-cmd": n }))] : []),
-    ...(theirs.length ? [ours.length ? h("hr") : null, h("div", { class: "g" }, `${projectAgent(S.view.task.project_id).kind ?? "The agent"} · as it reported them`),
-      ...theirs.map((c) => opt("/", `/${c.name}`, [c.description, c.hint ? `(${c.hint})` : ""].filter(Boolean).join(" "), null, () => pickSlash(c.name, false), { "data-cmd": c.name }))] : [])]);
+function renderComposer() {
+  if (!S.view) return;
+  const running = ["working", "reviewing"].includes(S.view.task.state);
+  $("#cm-hint-run").replaceChildren(...(running ? [h("kbd", {}, "Esc"), " stop"] : []));
+  if (!window.WorkroomChat) { $("#composer").textContent = "The reply box did not load. Reload the page."; return; }
+  window.WorkroomChat.update($("#composer"), chatBridge, chatView());
 }
-function pickSlash(name, ours) {
-  closeMenu();
-  const f = $("#followup");
-  if (ours) { f.value = `/${name}`; sendFollowup(); return; }
-  f.value = `/${name} `; f.focus(); f.setSelectionRange(f.value.length, f.value.length); grow();
-}
-async function atMenu(word) {
-  const asked = ++CM.filesAsked;
-  const r = await api("GET", `/api/tasks/${S.open}/files?q=${encodeURIComponent(word)}`).catch(() => null);
-  if (asked !== CM.filesAsked || !atWord()) return;
-  const files = r?.files ?? [];
-  showMenu("at", [h("div", { class: "g" }, r?.why ? capital(r.why) : `Files in the work copy${word ? ` · “${word}”` : ""}`),
-    ...(files.length ? files.map((f) => opt(f.path.endsWith("/") ? "▤" : (f.path.split(".").pop() ?? "").slice(0, 3), f.path, f.changed ? "changed in this task" : "", null, () => pickFile(f.path), { "data-path": f.path }))
-      : [h("div", { class: "empty" }, "No file matches.")])]);
-}
-function pickFile(path) {
-  const f = $("#followup");
-  const before = f.value.slice(0, f.selectionStart).replace(/@([^\s@]*)$/, `@${path} `);
-  f.value = before + f.value.slice(f.selectionStart);
-  f.focus(); f.setSelectionRange(before.length, before.length);
-  closeMenu(); grow();
-}
-const atWord = () => { const f = $("#followup"); return /(?:^|\s)@([^\s@]*)$/.exec(f.value.slice(0, f.selectionStart))?.[1] ?? null; };
-function insertAtCaret(text) {
-  const f = $("#followup");
-  const at = f.selectionStart ?? f.value.length;
-  const pad = at && !/\s$/.test(f.value.slice(0, at)) ? " " : "";
-  f.value = f.value.slice(0, at) + pad + text + f.value.slice(at);
-  f.focus(); f.setSelectionRange(at + pad.length + text.length, at + pad.length + text.length);
-}
-let typeTimer;
-function onType() {
-  grow();
-  const f = $("#followup");
-  const slash = /^\/(\S*)$/.exec(f.value.slice(0, f.selectionStart));
-  if (slash) return slashMenu(slash[1]);
-  const word = atWord();
-  if (word !== null) { clearTimeout(typeTimer); typeTimer = setTimeout(() => atMenu(word), 120); return; }
-  if (["slash", "at"].includes(CM.menu)) closeMenu();
-}
-
-// ---- attachments
-function renderChips() {
-  $("#cm-chips").hidden = !CM.attach.length;
-  $("#cm-chips").replaceChildren(...CM.attach.map((a, i) => h("span", { class: "cm-chip", title: `${a.name} · ${Math.round(a.size / 1024)} KB` },
-    a.url ? h("img", { src: a.url, alt: "" }) : h("span", { class: "ic" }, (a.name.split(".").pop() ?? "").slice(0, 3)),
-    h("span", { class: "nm" }, a.name),
-    h("button", { type: "button", "aria-label": `Take ${a.name} off the message`, onclick: () => { CM.attach.splice(i, 1); renderChips(); } }, "×"))));
-  renderComposer();
-}
-// A picture is made smaller before it goes: models read nothing past about 1600 pixels, and the request stays small.
-async function shrink(file) {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, 1568 / Math.max(bitmap.width, bitmap.height));
-  if (scale === 1 && file.size < 900_000) return new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(file); });
-  const c = document.createElement("canvas");
-  c.width = Math.round(bitmap.width * scale); c.height = Math.round(bitmap.height * scale);
-  c.getContext("2d").drawImage(bitmap, 0, 0, c.width, c.height);
-  return c.toDataURL("image/jpeg", 0.85);
-}
-async function addFiles(list) {
-  const report = reportOf(S.view?.task);
-  for (const file of list) {
-    if (CM.attach.length >= MAX_ATTACH) { toast(`A message takes at most ${MAX_ATTACH} files and images.`, true); break; }
-    try {
-      if (/^image\/(png|jpeg|gif|webp)$/.test(file.type)) {
-        if (report?.images === false) { toast("This agent does not take images. Describe it in words, or attach a text file.", true); continue; }
-        const url = await shrink(file);
-        const data = url.split(",")[1] ?? "";
-        if (data.length > 1_400_000) { toast(`${file.name} is too large, even made smaller.`, true); continue; }
-        CM.attach.push({ name: file.name || "pasted-image.png", type: url.slice(5, url.indexOf(";")), data, url, size: data.length * 0.75 });
-      } else {
-        if (file.size > 200 * 1024) { toast(`${file.name} is larger than 200 KB. Point at it with @ if it is in the project.`, true); continue; }
-        const text = await file.text();
-        if (text.includes("\0")) { toast(`${file.name} is not a text file. Only text files and images can be attached.`, true); continue; }
-        CM.attach.push({ name: file.name, text, size: file.size });
-      }
-    } catch (e) { toast(`${file.name} could not be read: ${e.message}`, true); }
-  }
-  renderChips();
-}
-
-// ---- sending
-async function sendFollowup() {
-  const f = $("#followup");
-  const text = f.value;
-  if (!text.trim() && !CM.attach.length) return;
-  const slash = /^\/([\w:.-]+)\s*$/.exec(text.trim());
-  if (slash && SLASH[slash[1]]) {
-    const button = $(SLASH[slash[1]]);
-    if (button.hidden || button.disabled) return toast(`/${slash[1]} cannot be used now.`, true);
-    f.value = ""; grow(); return button.click();
-  }
-  const report = reportOf(S.view?.task);
-  const word = /^\/([\w:.-]+)/.exec(text.trim())?.[1];
-  if (word && report?.commands && !report.commands.some((c) => c.name === word))
-    return toast(`There is no /${word}. Type / to see Workroom's commands and the agent's.`, true);
-  const body = { text, attachments: CM.attach.length ? CM.attach.map((a) => (a.text != null ? { name: a.name, text: a.text } : { name: a.name, type: a.type, data: a.data })) : undefined };
-  closeMenu();
-  const r = await taskAct("prompt", body, null);
-  if (!r) return;
-  f.value = ""; CM.attach = []; renderChips(); grow();
-  if (r.queued_now) toast(steersIn(S.view?.task ?? {}) ? "It goes in when the agent's current step ends." : "Queued: it goes when this turn ends.");
-}
-$("#followup-send").addEventListener("click", sendFollowup);
-$("#cm-stop").addEventListener("click", () => $("#act-stop").click());
-$("#followup").addEventListener("input", onType);
-$("#followup").addEventListener("click", () => { if (["slash", "at"].includes(CM.menu)) onType(); });
-$("#followup").addEventListener("keydown", (e) => {
-  if (["slash", "at"].includes(CM.menu) && CM.items.length) {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); return highlight(CM.hi + (e.key === "ArrowDown" ? 1 : -1)); }
-    if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); return CM.items[CM.hi].click(); }
-  }
-  if (e.key === "Escape") {
-    if (CM.menu) { e.preventDefault(); e.stopPropagation(); return closeMenu(); }
-    if (!$("#cm-stop").hidden || ["working", "reviewing"].includes(S.view?.task.state)) { e.preventDefault(); return $("#act-stop").click(); }
-  }
-  // Enter sends and Shift+Enter starts a new line; on a touch screen Enter is a new line and the button sends.
-  const touch = matchMedia("(pointer: coarse)").matches;
-  if (e.key === "Enter" && !e.isComposing && ((e.ctrlKey || e.metaKey) || (!e.shiftKey && !touch))) { e.preventDefault(); sendFollowup(); }
-});
-$("#followup").addEventListener("paste", (e) => {
-  const files = [...(e.clipboardData?.files ?? [])];
-  if (files.length) { e.preventDefault(); addFiles(files); }
-});
-$("#composer").addEventListener("dragover", (e) => { if (e.dataTransfer?.types?.includes("Files")) { e.preventDefault(); $("#composer").classList.add("drop"); } });
-$("#composer").addEventListener("dragleave", () => $("#composer").classList.remove("drop"));
-$("#composer").addEventListener("drop", (e) => { $("#composer").classList.remove("drop"); if (e.dataTransfer?.files?.length) { e.preventDefault(); addFiles([...e.dataTransfer.files]); } });
-$("#cm-file").addEventListener("change", (e) => { addFiles([...e.target.files]); e.target.value = ""; });
-const toggle = (kind, open) => () => (CM.menu === kind ? closeMenu() : open());
-$("#cm-model").addEventListener("click", toggle("model", modelMenu));
-$("#cm-ctx").addEventListener("click", toggle("ctx", contextMenu));
-$("#cm-mode").addEventListener("click", toggle("mode", modeMenu));
-$("#cm-plus").addEventListener("click", toggle("plus", plusMenu));
-// The path of the click as it was when it happened: a button's label is drawn again by its own click.
-document.addEventListener("click", (e) => { if (CM.menu && !e.composedPath().some((n) => n.id === "composer")) closeMenu(); });
 $("#tabs").addEventListener("click", (e) => { const tab = e.target?.dataset?.tab; if (tab) showTab(tab); });
 fillPicker($("#task-model"), MODEL_OPTIONS, "");
 fillPicker($("#su-model"), MODEL_OPTIONS, "");

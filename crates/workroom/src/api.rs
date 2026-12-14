@@ -32,6 +32,10 @@ const MAX_BODY: usize = 2 * 1024 * 1024;
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const APP_JS: &str = include_str!("../web/app.js");
+/// The task's reply box: a React program built from `web-chat/` and committed, so building Workroom needs no Node.
+const CHAT_JS: &str = include_str!("../web/chat.js");
+/// The licences of the packages whose code is in chat.js, written by its build.
+const CHAT_LICENCES: &str = include_str!("../web/chat-licences.txt");
 const STYLE_CSS: &str = include_str!("../web/style.css");
 const SIGNIN_HTML: &str = include_str!("../web/signin.html");
 const SIGNIN_JS: &str = include_str!("../web/signin.js");
@@ -139,6 +143,7 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'static str)> 
 fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
+        304 => "Not Modified",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
@@ -172,6 +177,38 @@ fn respond_with(stream: &mut TcpStream, status: u16, content_type: &str, body: &
     );
     let _ = stream.write_all(head.as_bytes());
     let _ = stream.write_all(body);
+    let _ = stream.flush();
+}
+
+/// The reply box's program, near a megabyte: a browser keeps it and asks each time whether it changed, so a page load
+/// on a phone does not fetch it again. It changes only with a new build of Workroom.
+fn respond_kept(stream: &mut TcpStream, req: &Request, content_type: &str, body: &str) {
+    static TAG: OnceLock<String> = OnceLock::new();
+    let tag = TAG.get_or_init(|| {
+        use sha2::{Digest, Sha256};
+        let sum = Sha256::digest(body.as_bytes());
+        format!(
+            "\"{}\"",
+            sum.iter()
+                .take(12)
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        )
+    });
+    let same = req
+        .headers
+        .get("if-none-match")
+        .is_some_and(|t| t.split(',').any(|t| t.trim() == tag));
+    let (status, body) = if same { (304, "") } else { (200, body) };
+    let head = format!(
+        "HTTP/1.1 {status} {}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-cache\r\nETag: {tag}\r\n\
+         X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: {PAGE_RULES}\r\n\
+         Connection: close\r\n\r\n",
+        reason(status),
+        body.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(body.as_bytes());
     let _ = stream.flush();
 }
 
@@ -472,6 +509,8 @@ fn asset(path: &str) -> Option<(&'static str, &'static str)> {
     match path {
         "/" | "/index.html" => Some(("text/html; charset=utf-8", INDEX_HTML)),
         "/app.js" => Some(("text/javascript; charset=utf-8", APP_JS)),
+        "/chat.js" => Some(("text/javascript; charset=utf-8", CHAT_JS)),
+        "/chat-licences.txt" => Some(("text/plain; charset=utf-8", CHAT_LICENCES)),
         "/style.css" => Some(("text/css; charset=utf-8", STYLE_CSS)),
         "/signin.js" => Some(("text/javascript; charset=utf-8", SIGNIN_JS)),
         "/signin.css" => Some(("text/css; charset=utf-8", SIGNIN_CSS)),
@@ -796,6 +835,7 @@ fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, port: u16
         };
     }
     match asset(&req.path).filter(|_| req.method == "GET") {
+        Some((kind, text)) if req.path == "/chat.js" => respond_kept(&mut stream, &req, kind, text),
         Some((kind, text)) => respond(&mut stream, 200, kind, text.as_bytes()),
         None => respond(
             &mut stream,

@@ -21,6 +21,8 @@ let out = "", checks = 0, bad = 0;
 server.stdout.on("data", (d) => (out += d)); server.stderr.on("data", (d) => (out += d));
 const ok = (c, what, detail = "") => { checks++; console.log(`${c ? "ok    " : "FAILED"} ${what} ${c ? "" : `[${detail}]`}`); if (!c) bad++; };
 let b, second;
+// The reply box's words: a field the browser edits itself, inside the box's #followup.
+const ED = "#followup [contenteditable]";
 try {
   for (let i = 0; i < 100 && !/is at (\S+)/.test(out); i++) await sleep(100);
   const url = out.match(/is at (\S+)/)?.[1];
@@ -252,7 +254,8 @@ try {
   await b.click("#act-anyway"); await b.until("/not the one you were looking at/.test(document.querySelector('#toast').textContent)", "the refusal");
   ok(!fs.existsSync(`${repo}/a.txt`), "a merge is refused when the change moved on after the person looked at it");
 
-  await b.type("#followup", "/review"); await b.click("#followup-send"); await b.until("!document.querySelector('#act-merge').hidden", "the approval", 40000);
+  await b.evaluate("document.querySelector('[data-tab=session]').click()");
+  await b.write(ED, "/review"); await b.click("#followup-send"); await b.until("!document.querySelector('#act-merge').hidden", "the approval", 40000);
   ok(true, "/review in the follow-up box asks for a review");
   await b.evaluate("document.querySelector('[data-tab=changes]').click()"); await b.until("/later.txt/.test(document.querySelector('#diff').textContent)", "the new diff");
   await b.until("document.querySelector('#rv-verdict').textContent === 'approve' && /^Finish [0-9a-f]{7}$/.test(document.querySelector('#fin-merge').textContent)", "the review screen to show the approval");
@@ -313,10 +316,10 @@ try {
   // The model menu is full before a task's first turn: Workroom asked the agent when it started.
   const fresh = await b.evaluate(`fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: 1, title: "Fresh", prompt: "say hi" }) }).then((r) => r.json()).then((t) => t.id)`);
   await b.evaluate(`location.hash = 'task-${fresh}'`); await b.wait("#cm-model", 5000);
-  await b.click("#cm-model"); await b.wait("#cm-menu[data-menu=model] [data-model=opus]", 10000);
+  await b.tap("#cm-model"); await b.wait("#cm-menu[data-menu=model] [data-model=opus]", 10000);
   ok(await b.evaluate(`fetch("/api/state").then((r) => r.json()).then((s) => s.agent_reports.claude.probed === true)`) && /Haiku/.test(await b.text("#cm-menu")),
     "before a task's first turn the model menu lists what the agent said when Workroom started", await b.text("#cm-menu"));
-  await b.click("#cm-model");
+  await b.tap("#cm-model"); await b.gone("#cm-menu", 5000);
 
   // A turn that fails is not shown as one that finished: no "ready for you", nothing to finish or review, a way to retry.
   const failing = await b.evaluate(`fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: 1, title: "Fails", prompt: "fail" }) }).then((r) => r.json()).then((t) => t.id)`);
@@ -341,33 +344,35 @@ try {
   await b.until("/1 running · Workroom/.test(document.title)", "the title to count what runs");
   ok(true, "while the agent works, the conversation ends with a row that says so and how long, and the title counts it");
   // The reply box: its menus come from what the agent reported, and a message written while it works waits.
-  await b.click("#cm-model"); await b.wait("#cm-menu[data-menu=model] [data-model=opus]", 5000);
+  await b.tap("#cm-model"); await b.wait("#cm-menu[data-menu=model] [data-model=opus]", 5000);
   ok(/Opus/.test(await b.text("#cm-menu")) && /Haiku/.test(await b.text("#cm-menu")) && /Thinking/.test(await b.text("#cm-menu")) && /Max/.test(await b.text("#cm-menu")),
     "the model menu lists the models and thinking levels the agent reported", await b.text("#cm-menu"));
   await b.click("#cm-menu [data-model=opus]"); await b.until("/Opus/.test(document.querySelector('#cm-model').textContent)", "the model to change");
   await b.until("/You set the model to Opus/.test(document.querySelector('#stream').textContent)", "the change in the conversation");
   ok(true, "a model picked in the menu is the task's from the next turn, and the conversation says so");
-  await b.click("#cm-mode"); await b.wait("#cm-menu[data-menu=mode] [data-mode=plan]", 5000);
+  await b.tap("#cm-mode"); await b.wait("#cm-menu[data-menu=mode] [data-mode=plan]", 5000);
   ok(/Asks before edits/.test(await b.text("#cm-menu")) && /Edits go ahead/.test(await b.text("#cm-menu")) && /Plan first/.test(await b.text("#cm-menu")),
     "the mode is a menu: asks before edits, edits go ahead, plan first", await b.text("#cm-menu"));
-  await b.click("#cm-mode");
-  await b.type("#followup", "/"); await b.wait("#cm-menu[data-menu=slash]", 5000);
+  await b.tap("#cm-mode"); await b.gone("#cm-menu", 5000);
+  await b.write(ED, "/"); await b.wait("#cm-menu[data-menu=slash]", 5000);
   ok(/\/stop/.test(await b.text("#cm-menu")) && /\/compact/.test(await b.text("#cm-menu")) && /\/fix-tests/.test(await b.text("#cm-menu")),
     "/ lists Workroom's own commands and the ones the agent reported", await b.text("#cm-menu"));
-  await b.type("#followup", "@READ"); await b.wait("#cm-menu[data-menu=at] [data-path='README.md']", 5000);
+  await b.write(ED, "@READ"); await b.wait("#cm-menu[data-menu=at] [data-path='README.md']", 5000);
   await b.click("#cm-menu [data-path='README.md']");
-  ok(await b.evaluate("document.querySelector('#followup').value") === "@README.md ", "@ finds a file of the work copy and puts its path in the message", await b.evaluate("document.querySelector('#followup').value"));
-  await b.type("#followup", "say from the queue"); await b.click("#followup-send");
+  ok(await b.text("#followup .cm-dir") === "README.md" && !(await b.evaluate("!!document.querySelector('#cm-menu')")), "@ finds a file of the work copy and puts it in the message as a chip", await b.text("#followup"));
+  await b.write(ED, "say from the queue"); await b.click("#followup-send");
   await b.wait("#queue .qi", 5000);
   ok(/goes in after this step/.test(await b.text("#queue")) && await b.visible("#cm-stop") && !(await b.visible("#followup-send")), "a message sent while the agent works waits in the box, and Stop takes Send's place", await b.text("#queue"));
   // More can wait: they show in their order, and can be moved, changed in place and removed.
-  for (const words of ["say second in line", "say third in line"]) { await b.type("#followup", words); await b.click("#followup-send"); await b.until(`/${words.slice(4)}/.test(document.querySelector("#queue").textContent)`, "the message to wait"); }
+  for (const words of ["say second in line", "say third in line"]) { await b.write(ED, words); await b.click("#followup-send"); await b.until(`/${words.slice(4)}/.test(document.querySelector("#queue").textContent)`, "the message to wait"); }
   await b.until("document.querySelectorAll('#queue .qi').length === 3", "three waiting messages");
   ok(/3 waiting/.test(await b.text("#queue .q-head")), "several waiting messages are listed with how many there are", await b.text("#queue"));
   await b.click("#queue .qi:nth-of-type(4) .q-up");
   await b.until("/third in line/.test(document.querySelector('#queue .qi:nth-of-type(3) .t').textContent)", "the third message to move up");
   await b.click("#queue .qi:nth-of-type(4) .q-edit"); await b.wait("#queue .qi.editing .q-text", 5000);
-  await b.evaluate("document.querySelector('#queue .qi.editing .q-text').value = 'say second, changed'"); await b.click("#queue .qi.editing .q-save");
+  // Typed as a person would: the box keeps its own copy of the words, which a bare change of the field's value skips.
+  await b.evaluate("(() => { const t = document.querySelector('#queue .qi.editing .q-text'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'say second, changed'); t.dispatchEvent(new Event('input', { bubbles: true })); })()");
+  await b.click("#queue .qi.editing .q-save");
   await b.until("/second, changed/.test(document.querySelector('#queue').textContent)", "the change to show");
   await b.click("#queue .qi:nth-of-type(4) .q-drop");
   await b.until("document.querySelectorAll('#queue .qi').length === 2", "the removed message to go");
@@ -400,19 +405,20 @@ try {
     // A toast is a passing note: it is put away here so it does not count as the box's place.
     await b.evaluate("document.querySelector('#toast').hidden = true");
     // The keyboard comes up for the reply box: it has the focus while the window is short, and not after.
-    await b.evaluate(name === "keyboard-up" ? "document.querySelector('#followup').focus()" : "document.activeElement?.blur()"); await sleep(500);
+    await b.evaluate(name === "keyboard-up" ? "document.querySelector('#followup [contenteditable]').focus()" : "document.activeElement?.blur()"); await sleep(500);
     const lay = await phoneLayout();
     const detail = `${w}x${h} ${JSON.stringify(lay)}`;
     ok(!lay.sideways && lay.out.length === 0, `on a ${name} screen (${w}x${h}) nothing in the task's head or reply box runs off the side`, detail);
     ok(lay.boxTop >= 0 && lay.boxBottom <= lay.tab + 1 && lay.tab - lay.boxBottom < 40, `on a ${name} screen the reply box is in view and sits on the tab bar, not floating`, detail);
     ok(!lay.underBox && lay.atEnd && lay.chatHeight >= (name === "keyboard-up" ? 40 : Math.max(56, h * 0.15)), `on a ${name} screen the chat is at its end, above the box, with room to read`, detail);
     for (const [open, menu] of [["#cm-model", "model"], ["#cm-mode", "mode"], [null, "slash"]]) {
-      if (open) await b.click(open); else await b.type("#followup", "/");
-      await b.wait(`#cm-menu[data-menu=${menu}]:not([hidden])`, 5000);
+      if (open) await b.tap(open); else await b.write(ED, "/");
+      await b.wait(`#cm-menu[data-menu=${menu}]`, 5000); await sleep(200);
       const m = await b.evaluate("(() => { const x = document.querySelector('#cm-menu').getBoundingClientRect(); return { left: Math.round(x.left), right: Math.round(x.right), top: Math.round(x.top), bottom: Math.round(x.bottom), W: innerWidth, H: innerHeight }; })()");
       ok(m.left >= 0 && m.right <= m.W && m.top >= 0 && m.bottom <= m.H, `on a ${name} screen the ${menu} menu opens inside the screen`, `${w}x${h} ${JSON.stringify(m)}`);
       if (pictures && menu === "model") await shot(`phone-${name}-model-menu.png`);
-      if (open) await b.click(open); else { await b.type("#followup", ""); await b.until("document.querySelector('#cm-menu').hidden", "the / menu to close"); }
+      if (open) await b.tap(open); else await b.write(ED, "");
+      await b.gone("#cm-menu", 5000);
     }
     await shot(`phone-${name}-running.png`);
   }
@@ -431,10 +437,12 @@ try {
   // How full the conversation is: numbers by a ring, and words in its menu.
   await b.until("!document.querySelector('#cm-ctx').hidden", "the context ring", 30000);
   ok(/K \/ 400K/.test(await b.text("#cm-ctx")), "the context ring says the tokens in the conversation and the model's window", await b.text("#cm-ctx"));
-  await b.click("#cm-ctx"); await b.wait("#cm-menu[data-menu=ctx] [data-compact]", 5000);
+  await b.tap("#cm-ctx"); await b.wait("#cm-menu[data-menu=ctx] [data-compact]", 5000);
   ok(/of 400,000 tokens/.test(await b.text("#cm-menu")) && /by itself at about 367,000/.test(await b.text("#cm-menu")),
     "the context menu says the numbers, where the agent compacts by itself, and offers the agent's /compact", await b.text("#cm-menu"));
-  await b.click("#cm-ctx");
+  await b.tap("#cm-ctx"); await b.gone("#cm-menu", 5000);
+  ok(await b.evaluate(`fetch("/chat.js").then(async (r) => { const tag = r.headers.get("etag"); const again = await fetch("/chat.js", { headers: { "if-none-match": tag } }); return r.headers.get("cache-control") === "no-cache" && !!tag && again.status === 304; })`),
+    "the reply box's program is kept by the browser, and fetched again only when it changed");
 
   // A question with one answer to pick is answered with one click.
   const asking = await b.evaluate(`fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: 1, title: "Asks", prompt: "ask Round how?|half up|half even" }) }).then((r) => r.json()).then((t) => t.id)`);
@@ -595,6 +603,7 @@ try {
   ok(b.errors.slice(before2).every((e) => !/Content Security Policy|Refused/.test(e)), "choosing the password breaks none of the page's content rules", b.errors.slice(before2).join("; "));
 } catch (e) {
   ok(false, "the walk through the page ran to its end", e.message);
+  if (process.env.PAGE_DUMP) console.log(await b?.evaluate("document.querySelector('#composer')?.outerHTML + ' STATE ' + document.querySelector('#t-state')?.textContent").catch(() => ""));
 } finally {
   await b?.close(); server.kill("SIGTERM"); second?.kill("SIGTERM"); await sleep(500); fs.rmSync(base, { recursive: true, force: true });
 }

@@ -451,10 +451,14 @@ table.projects td { vertical-align:middle; }
 .chat-empty .prompt-preview { text-align:left; color:var(--ink); border:1px solid var(--line); background:var(--panel); border-radius:8px; padding:10px 12px; }
 /* The reply box: chips of what goes with the message, the words, and a bar of menus under them. */
 .composer { position:relative; border:1px solid var(--line2); background:var(--panel); border-radius:16px; padding:8px 8px 6px; margin-top:8px; box-shadow:0 6px 20px var(--shadow); }
-.composer textarea { display:block; border:0; background:none; padding:4px 6px; min-height:40px; max-height:40vh; resize:none; overflow-y:auto; line-height:1.5; }
-.composer textarea:focus-visible { outline:none; }
+.cm-input { position:relative; }
+.cm-input .aui-lexical-input { display:block; padding:4px 6px; min-height:40px; max-height:40vh; overflow-y:auto; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; outline:none; }
+.cm-input .aui-lexical-input p { margin:0; }
+.cm-input .aui-lexical-placeholder { position:absolute; top:4px; left:6px; right:6px; color:var(--faint); pointer-events:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cm-input [contenteditable=false] .aui-lexical-placeholder, .composer:has(.cm-input [contenteditable=false]) { opacity:.75; }
+.cm-dir { display:inline-block; font-family:var(--mono); font-size:.92em; color:var(--info-ink); background:var(--accent-soft); border:1px solid var(--info-line); border-radius:6px; padding:0 5px; margin:0 1px; }
 .composer:focus-within { border-color:var(--line3); }
-.composer.drop { border-color:var(--accent); background:var(--accent-soft); }
+.composer:has(.cm-drop[data-dragging]) { border-color:var(--accent); background:var(--accent-soft); }
 .cm-chips { display:flex; flex-wrap:wrap; gap:6px; margin:0 4px 6px; }
 .cm-chip { display:inline-flex; align-items:center; gap:6px; font-size:12.5px; background:var(--panel2); border:1px solid var(--line2); border-radius:8px; padding:3px 4px 3px 6px; max-width:260px; }
 .cm-chip .nm { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -476,20 +480,26 @@ table.projects td { vertical-align:middle; }
 .cm-send.queue { background:var(--info); color:#fff; }
 .cm-hint { display:flex; gap:14px; flex-wrap:wrap; margin:6px 4px 0; font-size:12px; color:var(--faint); }
 kbd { font-family:var(--mono); font-size:11px; border:1px solid var(--line2); border-radius:4px; padding:0 4px; color:var(--dim); }
-.cm-menu { position:absolute; left:6px; bottom:calc(100% + 6px); z-index:20; width:min(420px, calc(100% - 12px)); max-height:min(460px, 60vh); overflow-y:auto; background:var(--menu); border:1px solid var(--line2); border-radius:12px; padding:6px; box-shadow:0 14px 40px var(--shadow); font-size:13.5px; }
-.cm-menu.right { left:auto; right:6px; width:min(340px, calc(100% - 12px)); }
+.cm-menu { overflow-y:auto; background:var(--menu); border:1px solid var(--line2); border-radius:12px; padding:6px; box-shadow:0 14px 40px var(--shadow); font-size:13.5px; color:var(--ink); }
+/* The / and @ lists open upward from the box, no taller than the room above it (the box sets that height). */
+.cm-pop { position:absolute; left:6px; bottom:calc(100% + 6px); z-index:20; width:min(420px, calc(100% - 12px)); }
+.cm-menu.trig { max-height:min(460px, 60vh); }
+/* The bar's menus are placed by their own library, inside the window and above the button when there is room. */
+.cm-menu.bar-menu { z-index:30; width:min(420px, calc(100vw - 16px)); max-height:min(460px, var(--radix-dropdown-menu-content-available-height, 60vh)); }
+.cm-menu.bar-menu.right { width:min(340px, calc(100vw - 16px)); }
 .cm-menu .g { font-size:11.5px; color:var(--faint); padding:8px 10px 4px; }
-.cm-menu .o { display:flex; align-items:center; gap:10px; width:100%; text-align:left; border:0; background:none; border-radius:8px; padding:7px 10px; color:var(--ink); }
-.cm-menu .o:hover, .cm-menu .o.hi { background:var(--hover2); }
-.cm-menu .o:disabled { color:var(--faint); cursor:default; background:none; }
+.cm-menu .o { display:flex; align-items:center; gap:10px; width:100%; text-align:left; border:0; background:none; border-radius:8px; padding:7px 10px; color:var(--ink); cursor:pointer; outline:none; }
+.cm-menu .o:hover, .cm-menu .o[data-highlighted] { background:var(--hover2); }
+.cm-menu .o[data-disabled] { color:var(--faint); cursor:default; background:none; }
 .cm-menu .o small { display:block; color:var(--faint); font-size:12px; }
 .cm-menu .o .r { margin-left:auto; font-size:12px; color:var(--faint); flex:none; }
 .cm-menu .o .ck { margin-left:auto; color:var(--info); flex:none; }
 .cm-menu .ico { width:22px; height:22px; border-radius:6px; background:var(--panel2); display:grid; place-items:center; font-size:12px; color:var(--dim); flex:none; font-family:var(--mono); }
 .cm-menu hr { border:0; border-top:1px solid var(--line); margin:5px 4px; }
 .cm-menu .lv { display:flex; gap:4px; margin:2px 10px 8px; flex-wrap:wrap; }
-.cm-menu .lv button { flex:1; min-width:52px; font-size:12.5px; padding:4px 0; border-radius:7px; color:var(--dim); }
-.cm-menu .lv button.on { border-color:var(--accent); color:var(--ink); background:var(--accent-soft); }
+.cm-menu .lv .lvb { flex:1; min-width:52px; font-size:12.5px; padding:4px 0; border-radius:7px; color:var(--dim); text-align:center; border:1px solid var(--line2); background:var(--panel2); cursor:pointer; outline:none; }
+.cm-menu .lv .lvb[data-highlighted] { border-color:var(--line3); background:var(--hover2); }
+.cm-menu .lv .lvb.on { border-color:var(--accent); color:var(--ink); background:var(--accent-soft); }
 .cm-menu .foot { font-size:12px; color:var(--faint); padding:6px 10px 4px; }
 .cm-menu .empty { padding:8px 10px; color:var(--dim); }
 .queue-list { display:grid; grid-template-columns:minmax(0, 1fr); gap:6px; } .queue-list:not(:empty) { margin:0 0 8px; }
@@ -653,7 +663,7 @@ kbd { font-family:var(--mono); font-size:11px; border:1px solid var(--line2); bo
   /* The reply box has its own Stop. */
   #t-actions [data-for=act-stop] { display:none; }
   #t-actions:not(:has(> button:not([data-for=act-stop]))) { display:none; }
-  .cm-menu, .cm-menu.right { left:0; right:0; width:auto; }
+  .cm-pop { left:0; right:0; width:auto; }
   #tabbar .count { position:absolute; top:2px; left:calc(50% + 6px); font-size:10px; }
   #task { display:flex; flex-direction:column; flex:1; min-height:0; }
   #task .task-main { flex:1; min-height:0; overflow-y:auto; padding-bottom:8px; }

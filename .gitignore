@@ -3,3 +3,4 @@ __pycache__/
 target/
 .scratch/
 dist/
+node_modules/
