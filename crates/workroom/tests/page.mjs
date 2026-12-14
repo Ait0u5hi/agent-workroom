@@ -304,6 +304,14 @@ try {
   await b.click("#su-next"); await b.until("document.querySelector('#t-key').textContent === 'T3' && /^Explain/.test(document.querySelector('#t-title').textContent)", "the first task to open");
   ok(await b.evaluate("document.querySelector('#setup').hidden"), "the last step makes the task and opens it");
 
+  // The model menu is full before a task's first turn: Workroom asked the agent when it started.
+  const fresh = await b.evaluate(`fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: 1, title: "Fresh", prompt: "say hi" }) }).then((r) => r.json()).then((t) => t.id)`);
+  await b.evaluate(`location.hash = 'task-${fresh}'`); await b.wait("#cm-model", 5000);
+  await b.click("#cm-model"); await b.wait("#cm-menu[data-menu=model] [data-model=opus]", 10000);
+  ok(await b.evaluate(`fetch("/api/state").then((r) => r.json()).then((s) => s.agent_reports.claude.probed === true)`) && /Haiku/.test(await b.text("#cm-menu")),
+    "before a task's first turn the model menu lists what the agent said when Workroom started", await b.text("#cm-menu"));
+  await b.click("#cm-model");
+
   // A turn that fails is not shown as one that finished: no "ready for you", nothing to finish or review, a way to retry.
   const failing = await b.evaluate(`fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: 1, title: "Fails", prompt: "fail" }) }).then((r) => r.json()).then((t) => t.id)`);
   await b.evaluate(`fetch("/api/tasks/${failing}/start", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then((r) => r.status)`);

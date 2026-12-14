@@ -40,6 +40,7 @@ mod adding;
 mod check;
 mod composer;
 mod decisions;
+mod probe;
 mod recover;
 mod restart;
 mod session;
@@ -441,6 +442,8 @@ pub struct Engine {
     consent_word: Mutex<Option<(Seen, Option<crate::consent::Last>)>>,
     /// Tasks whose check runs now, each with whether another was asked for meanwhile.
     checking: Mutex<HashMap<i64, bool>>,
+    /// What each agent said it offers when Workroom started, by the agent's name (see `probe`).
+    offers: Mutex<HashMap<String, Value>>,
 }
 
 /// What a set of files looked like: which file each is, its size and its modification and status-change times.
@@ -520,6 +523,7 @@ impl Engine {
             verified: Mutex::new(None),
             consent_word: Mutex::new(None),
             checking: Mutex::new(HashMap::new()),
+            offers: Mutex::new(HashMap::new()),
         });
         engine.rec(
             "workroom",
@@ -534,6 +538,7 @@ impl Engine {
         )?;
         engine.forget_running_checks();
         engine.recover();
+        engine.probe_agents();
         Ok(engine)
     }
 

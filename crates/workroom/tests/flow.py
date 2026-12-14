@@ -1530,6 +1530,12 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         """the reply box: what the agent offers is kept, choices reach the next turn, files go with a message, and a
         message written while a turn runs waits for it"""
         t = new("Box", "blocks", mode="ask")
+        until = time.time() + 15
+        while not (asked := h.ok("GET", "/api/state")["agent_reports"].get("claude", {})).get("probed") and time.time() < until:
+            time.sleep(0.2)
+        check(asked.get("probed") and [m["value"] for m in asked.get("models", [])] == ["default", "opus", "sonnet", "haiku"]
+              and "example.invalid" not in json.dumps(asked) and not list(pathlib.Path(tempfile.gettempdir()).glob(f"workroom-probe-{h.proc.pid}-*")),
+              "the agent was asked what it offers when Workroom started, before any turn, and its scratch folder is gone", str(asked)[:300])
         h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle)
         report = json.loads(v["task"]["agent_report"])
         check([m["value"] for m in report["models"]] == ["default", "opus", "sonnet", "haiku"] and "max" in report["models"][1]["efforts"]
@@ -1786,6 +1792,10 @@ def acp_flow(base, others):
         """the reply box with an ACP agent: its config options and commands are kept, the task's choices are set before the
         prompt, and an image and a file it points at go as parts of the prompt"""
         t = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Box", "prompt": "blocks"})["id"]
+        asked = [r for r in h.ok("GET", "/api/state")["agent_reports"].values() if r.get("probed") and r.get("protocol") == "acp"]
+        check(asked and asked[0].get("images") is True and asked[0].get("why") == "Authentication required" and "models" not in asked[0],
+              "an ACP agent that wants its sign-in to open a conversation was asked without it: what it said at initialize is kept",
+              str(asked)[:400])
         h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle)
         report = json.loads(v["task"]["agent_report"])
         check([m["value"] for m in report["models"]] == ["fast", "smart"] and [e["value"] for e in report["efforts"]] == ["low", "high"]
@@ -1806,7 +1816,20 @@ def acp_flow(base, others):
         check("mode default" in line and "never-ask" not in line and any("does not offer" in n for n in notes),
               "out of plan mode the agent goes back to its default mode, never to one that does not ask, and a model it does not offer is said", line)
 
-    for fn in (one, four, two, quota, script, three):
+    def asked():
+        """an ACP agent that opens a conversation without a sign-in: its models, thinking levels and commands are in the
+        menus before any turn"""
+        w = Workroom(base / "h-acp-asked", {"WORKROOM_AGENT_KIND": "acp", "WORKROOM_AGENT_PROGRAM": FAKE_ACP, "WORKROOM_AGENT_ARGS": "acp",
+                                           "WORKROOM_AGENT_LOGIN_FILE": "none", "WORKROOM_AGENT_EGRESS": ""}).start(); others.append(w)
+        until = time.time() + 15
+        while not (r := w.ok("GET", "/api/state")["agent_reports"].get("acp", {})).get("probed") and time.time() < until:
+            time.sleep(0.2)
+        check([m["value"] for m in r.get("models", [])] == ["fast", "smart"] and [e["value"] for e in r.get("efforts", [])] == ["low", "high"]
+              and [c["name"] for c in r.get("commands", [])] == ["explain", "tidy"] and r.get("images") is True,
+              "an ACP agent that needs no sign-in to open a conversation is asked what it offers when Workroom starts", str(r)[:400])
+        w.kill(signal.SIGTERM)
+
+    for fn in (one, four, two, quota, script, three, asked):
         part(fn)
     h.kill(signal.SIGTERM)
 

@@ -306,6 +306,23 @@ pub(super) fn acp_offer(result: &Value) -> Value {
     r
 }
 
+/// What Claude Code's answer to the `initialize` control request offers: its models with their effort levels, and
+/// its commands. Its account is not kept.
+pub(super) fn claude_offer(r: &Value) -> Value {
+    let models: Vec<Value> = r["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(100)
+        .map(|m| {
+            json!({"value": m["value"], "name": m["displayName"], "description": m["description"],
+            "efforts": m["supportedEffortLevels"]})
+        })
+        .collect();
+    json!({"protocol": "claude", "models": models, "images": true,
+        "commands": commands_of(&r["commands"], |c| c["argumentHint"].clone())})
+}
+
 /// The commands an agent lists, in the report's words.
 pub(super) fn commands_of(list: &Value, hint: impl Fn(&Value) -> Value) -> Value {
     json!(list
@@ -398,7 +415,8 @@ impl Engine {
         self.emit(task_id, 0, "agent_report", report);
     }
 
-    /// The newest report of each agent, for a task that has none yet.
+    /// What each agent offers, for a task that has no report of its own yet: what it said when Workroom started, else
+    /// the newest report of a task it worked on.
     pub(super) fn reports_by_agent(&self) -> Value {
         let rows = self
             .db(|c| {
@@ -409,7 +427,10 @@ impl Engine {
                 )
             })
             .unwrap_or_default();
-        let mut out = serde_json::Map::new();
+        let mut out: serde_json::Map<String, Value> = lock(&self.offers)
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         for r in rows {
             let Some(v) = r["agent_report"]
                 .as_str()
@@ -434,6 +455,7 @@ impl Engine {
         let report: Value = task["agent_report"]
             .as_str()
             .and_then(|s| serde_json::from_str(s).ok())
+            .or_else(|| lock(&self.offers).get(&self.agent_id(task_id)).cloned())
             .unwrap_or(Value::Null);
         // A choice is said by the name the agent gave it.
         let named = |list: &str, value: &str| {

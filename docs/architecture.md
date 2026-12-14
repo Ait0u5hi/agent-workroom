@@ -56,6 +56,12 @@ prints, and any file it has touched.
 ## What this does not protect against
 
 - **A kernel fault.** The sandbox shares your kernel. It is not a virtual machine.
+- **The agent program itself, when Workroom starts.** To fill the reply box's menus before a task's first turn,
+  Workroom asks each agent program once, at its start, what it offers (Claude Code's `initialize` control request, an
+  ACP agent's `initialize` and `session/new`). That run is outside the sandbox: no prompt, no sign-in, no project, an
+  empty new home and working folder in the system's temporary folder that are removed afterwards, the same short list of
+  variables a turn gets, and an end when Workroom ends. It trusts the program as installed, as `workroom doctor`'s
+  `--version` does; it does not hold back what that program might do on its own at its start, such as reach the network.
 - **An old bubblewrap.** Before 0.8.0, a sandboxed program can make user namespaces of its own, which exposes more of the
   kernel. `workroom-fence describe` says what your version offers.
 - **An agent other than Claude Code, after its own sign-in.** Its sign-in file is shown only until the program has

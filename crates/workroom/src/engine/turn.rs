@@ -604,18 +604,7 @@ impl Engine {
                 // The program's models and commands. Its account is not kept.
                 let r = &v["response"]["response"];
                 if v["response"]["subtype"] == "success" {
-                    let models: Vec<Value> = r["models"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|m| json!({"value": m["value"], "name": m["displayName"], "description": m["description"],
-                            "efforts": m["supportedEffortLevels"]}))
-                        .collect();
-                    self.report(
-                        task_id,
-                        json!({"protocol": "claude", "models": models, "images": true,
-                            "commands": composer::commands_of(&r["commands"], |c| c["argumentHint"].clone())}),
-                    );
+                    self.report(task_id, composer::claude_offer(r));
                 }
             }
             "result" => {

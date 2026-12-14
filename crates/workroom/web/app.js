@@ -2038,6 +2038,11 @@ function detailWords(d) {
 const STREAM_KINDS = new Set(["prompt", "say", "think", "tool", "tool_result", "ask", "answer", "note", "result", "review", "raw", "check", "decision", "decision_reversed"]);
 function onEvent(e) {
   S.lastEvent = Math.max(S.lastEvent, e.id);
+  // What an agent offers, asked when Workroom starts: the menus of a task that has no report of its own fill now.
+  if (e.kind === "agent_offer" && e.data?.agent && S.state) {
+    S.state.agent_reports = { ...(S.state.agent_reports ?? {}), [e.data.agent]: e.data.report };
+    renderComposer();
+  }
   if (e.task_id === S.open && S.open) {
     if (e.kind === "agent_report" && S.view) { S.view.task.agent_report = JSON.stringify(e.data); renderComposer(); }
     if (e.kind === "queue" && S.view) { S.view.queued = e.data?.queued ?? []; renderQueue(); }
@@ -2338,7 +2343,7 @@ function modelMenu() {
   const nodes = [h("div", { class: "g" }, report ? `${agent}'s models · as it reported them` : `${agent} has not said which models it offers yet`),
     opt(null, "Agent's default", "Whatever the agent program is set to use", !task.model ? h("span", { class: "ck" }, "✓") : null, () => pick(""), { "data-model": "" }),
     ...models.map((m) => opt(null, m.name ?? m.value, m.description ?? "", task.model === m.value ? h("span", { class: "ck" }, "✓") : report?.model_now === m.value ? h("span", { class: "r" }, "in use") : null, () => pick(m.value), { "data-model": m.value }))];
-  if (!models.length && !report) nodes.push(h("div", { class: "foot" }, "The list fills in when the agent's first turn starts."));
+  if (!models.length && !report) nodes.push(h("div", { class: "foot" }, "Workroom asks the agent when it starts; an agent that wants its sign-in first fills this at its first turn."));
   if (efforts.length) {
     nodes.push(h("hr"), h("div", { class: "g" }, "Thinking"),
       h("div", { class: "lv" }, h("button", { type: "button", class: task.effort ? "" : "on", "data-effort": "", onclick: () => setConfig({ effort: "" }, "Thinking: the agent's default, from the next turn.") }, "Default"),
