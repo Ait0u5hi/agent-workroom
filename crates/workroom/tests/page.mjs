@@ -353,7 +353,7 @@ try {
   ok(await b.evaluate("document.querySelector('#followup').value") === "@README.md ", "@ finds a file of the work copy and puts its path in the message", await b.evaluate("document.querySelector('#followup').value"));
   await b.type("#followup", "say from the queue"); await b.click("#followup-send");
   await b.wait("#queue .qi", 5000);
-  ok(/goes when this turn ends/.test(await b.text("#queue")) && await b.visible("#cm-stop") && !(await b.visible("#followup-send")), "a message sent while the agent works waits in the box, and Stop takes Send's place", await b.text("#queue"));
+  ok(/goes in after this step/.test(await b.text("#queue")) && await b.visible("#cm-stop") && !(await b.visible("#followup-send")), "a message sent while the agent works waits in the box, and Stop takes Send's place", await b.text("#queue"));
   // More can wait: they show in their order, and can be moved, changed in place and removed.
   for (const words of ["say second in line", "say third in line"]) { await b.type("#followup", words); await b.click("#followup-send"); await b.until(`/${words.slice(4)}/.test(document.querySelector("#queue").textContent)`, "the message to wait"); }
   await b.until("document.querySelectorAll('#queue .qi').length === 3", "three waiting messages");
@@ -375,9 +375,10 @@ try {
   ok(await b.evaluate("document.querySelector('#queue').children.length") === 0, "after a stop a waiting message is held, and Send now sends it");
   // How full the conversation is: numbers by a ring, and words in its menu.
   await b.until("!document.querySelector('#cm-ctx').hidden", "the context ring", 30000);
-  ok(/K \/ 200K/.test(await b.text("#cm-ctx")), "the context ring says the tokens in the conversation and the model's window", await b.text("#cm-ctx"));
+  ok(/K \/ 400K/.test(await b.text("#cm-ctx")), "the context ring says the tokens in the conversation and the model's window", await b.text("#cm-ctx"));
   await b.click("#cm-ctx"); await b.wait("#cm-menu[data-menu=ctx] [data-compact]", 5000);
-  ok(/of 200,000 tokens/.test(await b.text("#cm-menu")), "the context menu says the numbers and offers the agent's /compact", await b.text("#cm-menu"));
+  ok(/of 400,000 tokens/.test(await b.text("#cm-menu")) && /by itself at about 367,000/.test(await b.text("#cm-menu")),
+    "the context menu says the numbers, where the agent compacts by itself, and offers the agent's /compact", await b.text("#cm-menu"));
   await b.click("#cm-ctx");
 
   // A question with one answer to pick is answered with one click.

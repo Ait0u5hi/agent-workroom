@@ -1549,7 +1549,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         status2, _ = h.call("POST", f"/api/tasks/{t}/config", {"mode": "never-ask"})
         check(status == 400 and status2 == 400, "a model or mode that is not a plain name is refused", f"{status} {status2}")
         png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
-        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "blocks\nwritenow planned.txt x\nwrite planned2.txt y\nsleep 2", "attachments": [
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "blocks\nsleep 2\nwritenow planned.txt x\nwrite planned2.txt y\nsleep 1", "attachments": [
             {"name": "shot.png", "type": "image/png", "data": png}, {"name": "notes.txt", "text": "remember this"}]})
         q = h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "say second @README.md"})
         check(q.get("queued_now") and [x["text"] for x in q["queued"]] == ["say second @README.md"], "a message sent while a turn runs waits", str(q.get("queued")))
@@ -1566,21 +1566,37 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check([a["name"] for a in prompts[1]["attachments"]] == ["shot.png", "notes.txt"] and "iVBOR" not in json.dumps(v["events"])
               and "iVBOR" not in json.dumps(h.ok("GET", f"/api/record?task={t}")),
               "the conversation and the record name the attachments, and keep no picture", str(prompts[1])[:300])
-        check(prompts[2]["text"] == "say second @README.md" and prompts[2]["mentions"] == ["README.md"] and "second @README.md" in said,
-              "the waiting message went when the turn ended, with the file it points at", str(prompts[2]))
+        check(prompts[2]["text"] == "say second @README.md" and prompts[2]["mentions"] == ["README.md"] and prompts[2].get("steered")
+              and "heard: say second @README.md" in said and len(v["turns"]) == 2 and record_of(h, t, "prompt.steer"),
+              "a message written while Claude Code works goes into that turn once a tool call ends, with the file it points at",
+              f"{prompts[2]} {len(v['turns'])}")
         found = h.ok("GET", f"/api/tasks/{t}/files?q=readm")["files"]
         check(found and found[0]["path"] == "README.md", "files of the work copy are found by a part of their name", str(found))
-        # A waiting message can be taken back, or sent now: the turn is stopped and it goes next.
+        # A waiting message can be taken back, or sent now: Claude Code takes it into the running turn, unstopped.
         h.ok("POST", f"/api/tasks/{t}/config", {"mode": "ask"})
-        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "sleep 60"})
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "sleep 4"})
         h.wait(t, lambda v: v["task"]["state"] == "working")
+        turns = len(h.ok("GET", f"/api/tasks/{t}")["turns"])
         a = h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "say dropped"})["queued_now"]
         b = h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "say jumped the queue"})["queued_now"]
         back = h.ok("POST", f"/api/tasks/{t}/queued/{a}/drop")
         h.ok("POST", f"/api/tasks/{t}/queued/{b}/now")
-        v = h.wait(t, lambda v: idle(v) and "jumped the queue" in says(v), secs=40)
-        check(back["text"] == "say dropped" and "dropped" not in says(v) and v["turns"][-2]["state"] == "stopped" and not v["queued"],
-              "a waiting message taken back is not sent; one sent now stops the turn and goes next", str([x["state"] for x in v["turns"]]))
+        v = h.wait(t, lambda v: idle(v) and "heard: say jumped the queue" in says(v), secs=40)
+        check(back["text"] == "say dropped" and "dropped" not in says(v)
+              and len(v["turns"]) == turns and v["turns"][-1]["state"] == "done" and not v["queued"],
+              "a waiting message taken back is not sent; one sent now goes into the running turn, which is not stopped",
+              str([x["state"] for x in v["turns"]]))
+        # One that comes while the answer is being written is answered after it, in the same turn and program.
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "sleeplate 3\nsay first answer"})
+        h.wait(t, lambda v: v["task"]["state"] == "working")
+        late = h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "say late one"})["queued_now"]
+        h.ok("POST", f"/api/tasks/{t}/queued/{late}/now")
+        v = h.wait(t, lambda v: idle(v) and "next: say late one" in says(v), secs=40)
+        costs = [e["data"]["cost_usd"] for e in v["events"] if e["kind"] == "result"][-2:]
+        check(len(v["turns"]) == turns + 1 and v["turns"][-1]["state"] == "done" and "first answer" in says(v)
+              and len(costs) == 2 and all(abs(c - 0.001) < 1e-9 for c in costs),
+              "a message that came too late for the answer is answered next in the same turn, each answer charged once",
+              f"{[x['state'] for x in v['turns']]} {costs}")
 
     def part34():
         """several waiting messages: they go one a turn in their order, which can be changed, as can their words; and
@@ -1588,7 +1604,8 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         t = new("Line", "context 150000\nsay full", mode="ask")
         h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle)
         ctx = json.loads(v["task"]["agent_report"]).get("context")
-        check(ctx == {"used": 150000, "size": 200000}, "the tokens in the conversation and the model's window are kept after a turn", str(ctx))
+        check(ctx == {"used": 150000, "size": 400000, "compacts": True, "compacts_at": 367000},
+              "how full the conversation is comes from Claude Code itself, against where it compacts, not the 1M window", str(ctx))
         h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "sleep 4"})
         h.wait(t, lambda v: v["task"]["state"] == "working")
         ids = [h.ok("POST", f"/api/tasks/{t}/prompt", {"text": f"say message {n}"})["queued_now"] for n in (1, 2, 3)]
@@ -1607,6 +1624,11 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         edits = record_of(h, t, "prompt.queue.edit")
         check(moves and moves[-1]["to"] == 0 and edits and edits[-1]["text"] == "say message two, changed",
               "a move and a change of a waiting message are written to the record", f"{moves} {edits}")
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "context 50000 silent\nsay no count"})
+        v = h.wait(t, lambda v: idle(v) and "no count" in says(v), secs=30)
+        ctx = json.loads(v["task"]["agent_report"]).get("context")
+        check(ctx == {"used": 50000, "size": 1000000} and v["turns"][-1]["state"] == "done",
+              "a program that does not say how full it is: its last answer's tokens of the model's window, and the turn ends", str(ctx))
 
     for part in (part34, part33, part32, part31, part30, part29, part19, part20, part21, part23, part24, part25, part27, part28, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
         try:

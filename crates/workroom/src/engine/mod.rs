@@ -388,6 +388,9 @@ pub struct Live {
     stop_asked: AtomicBool,
     /// The program kept running after its result and Workroom ended it.
     lingered: AtomicBool,
+    /// A Claude Code turn that takes a person's message while it runs (it reads it in as soon as its tool calls
+    /// end, as Claude Code does in a terminal): the turn's own context, until its last answer.
+    steerable: Mutex<Option<TurnCtx>>,
     /// The sign-in of an agent other than Claude Code, shown only until its conversation is open. None: Claude Code,
     /// no sign-in, or one that is shown for the whole turn.
     sign_in: Option<entry::SignInShown>,

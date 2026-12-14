@@ -11,6 +11,12 @@ pub(super) fn plan_refuses(ctx: &TurnCtx, tool: &str) -> Option<&'static str> {
 
 /// The id of Workroom's `initialize` control request to Claude Code, which it answers with its models and commands.
 const OFFER_REQUEST: &str = "workroom-offer";
+/// After its answer Claude Code is asked how full the conversation is, measured as it measures it itself: against
+/// the point where it compacts the conversation, which on a model with a 1M window is well before 1M.
+const CONTEXT_REQUEST: &str = "workroom-context";
+/// How long the turn waits for that answer before it closes the program's input anyway (an older program may not
+/// answer at all).
+const CONTEXT_WAIT_MS: u64 = 3000;
 
 impl Engine {
     pub(super) fn begin_turn(self: &Arc<Self>, sid: i64, text: &str, by: &str) -> R<i64> {
@@ -184,6 +190,81 @@ impl Engine {
             json!({"session": ctx.sid, "turn": ctx.turn_id, "role": ctx.role, "state": "failed", "outcome": why}),
         );
         self.set_task(ctx.task_id, "idle", why);
+    }
+
+    /// Give the running Claude Code turn the person's waiting messages (or only the one `only` names), in their
+    /// order. It reads them in once its tool calls end, within the same turn. Returns how many went in.
+    pub(super) fn steer(&self, live: &Live, only: Option<i64>) -> usize {
+        let Some(ctx) = lock(&live.steerable).clone() else {
+            return 0;
+        };
+        let rows = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT * FROM queued WHERE task_id = ?1 AND (?2 IS NULL OR id = ?2) ORDER BY now DESC, pos, id",
+                    params![ctx.task_id, only],
+                )
+            })
+            .unwrap_or_default();
+        let mut sent = 0;
+        for row in rows {
+            let id = row["id"].as_i64().unwrap_or(0);
+            // Taken out of the line first: a message is given to the agent once, whichever asks first.
+            let taken = self
+                .db(|c| db::exec(c, "DELETE FROM queued WHERE id = ?1", params![id]))
+                .unwrap_or(0);
+            if taken != 1 {
+                continue;
+            }
+            let text = row["text"].as_str().unwrap_or("").to_string();
+            let mut extra = row["extra"]
+                .as_str()
+                .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                .map(|v| composer::Extra::from_stored(&v))
+                .unwrap_or_default();
+            extra.mentions = composer::mentions_in(&text, &ctx.worktree);
+            let mut content = vec![json!({"type": "text", "text": extra.text_after(&text)})];
+            content.extend(extra.images.iter().map(|(kind, data, _)| {
+                json!({"type": "image", "source": {"type": "base64", "media_type": kind, "data": data}})
+            }));
+            let message = json!({"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": null});
+            if let Err(why) = self.send(live, &ctx, &message) {
+                // The turn is ending: the message waits for the next one, as it would have.
+                let _ = self.db(|c| {
+                    db::exec(
+                        c,
+                        "INSERT INTO queued (id, task_id, text, extra, now, created_ts, pos) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                        params![id, ctx.task_id, text, row["extra"].as_str(), row["now"].as_i64().unwrap_or(0),
+                            row["created_ts"].as_i64().unwrap_or(0), row["pos"].as_i64().unwrap_or(0)],
+                    )
+                });
+                eprintln!("workroom: a waiting message could not go into the running turn: {why}");
+                break;
+            }
+            sent += 1;
+            let attached = extra.shown();
+            self.emit(
+                ctx.task_id,
+                ctx.sid,
+                "prompt",
+                json!({"text": text, "by": "person", "role": ctx.role, "turn": ctx.turn_id, "attachments": attached,
+                    "mentions": extra.mentions, "steered": true}),
+            );
+            self.note(
+                ctx.task_id,
+                "person",
+                "prompt.steer",
+                json!({"session": ctx.sid, "turn": ctx.turn_id, "queued": id, "text": clip(&text, 2000),
+                    "attachments": attached, "mentions": extra.mentions}),
+            );
+        }
+        if sent > 0 {
+            if let Ok(q) = self.queued(ctx.task_id) {
+                self.emit(ctx.task_id, 0, "queue", json!({"queued": q}));
+            }
+        }
+        sent
     }
 
     pub(super) fn send(&self, live: &Live, ctx: &TurnCtx, value: &Value) -> Result<(), String> {
@@ -444,6 +525,9 @@ impl Engine {
                 break;
             }
         }
+        if !acp && ctx.role == "author" && end.error.is_none() {
+            *lock(&live.steerable) = Some(ctx.clone());
+        }
         if let Some(stdout) = stdout {
             let mut reader = BufReader::new(stdout);
             let mut buf = Vec::new();
@@ -605,6 +689,11 @@ impl Engine {
                         json!({"id": block["tool_use_id"], "text": clip(&text, 3000), "is_error": block["is_error"].as_bool().unwrap_or(false)}),
                     );
                 }
+                // A tool call has ended: what the person wrote meanwhile goes in now, as Claude Code passes a
+                // message typed while it works to the model once its tool calls end, within the same turn.
+                if v["parent_tool_use_id"].is_null() {
+                    self.steer(live, None);
+                }
             }
             "control_request" => self.on_control(live, ctx, &v),
             "control_response" if v["response"]["request_id"] == OFFER_REQUEST => {
@@ -618,7 +707,22 @@ impl Engine {
                     self.report(task_id, offer);
                 }
             }
+            "control_response" if v["response"]["request_id"] == CONTEXT_REQUEST => {
+                if v["response"]["subtype"] == "success" {
+                    if let Some(context) = composer::claude_context(&v["response"]["response"]) {
+                        self.report(task_id, json!({"context": context}));
+                    }
+                }
+                self.close_after_result(live);
+            }
             "result" => {
+                // Claude Code has more of the person's messages to answer, each its own answer in this turn.
+                let more = v["queued_turn_count"].as_i64().unwrap_or(0) > 0;
+                if !more {
+                    *lock(&live.steerable) = None;
+                }
+                // What the last answer read and wrote, of the model's whole window: shown until the program says
+                // how it counts.
                 if let Some((used, model)) = end.context.take() {
                     let size = composer::context_size(&v["modelUsage"], &model);
                     self.report(task_id, json!({"context": {"used": used, "size": size}}));
@@ -629,12 +733,28 @@ impl Engine {
                     "result",
                     json!({
                         "subtype": v["subtype"], "is_error": v["is_error"], "text": clip(v["result"].as_str().unwrap_or(""), 20000),
-                        "cost_usd": v["total_cost_usd"].as_f64().map(|t| turn_cost(t, ctx.cost_before)),
+                        "cost_usd": v["total_cost_usd"].as_f64().map(|t| turn_cost(t, end.result.as_ref()
+                            .and_then(|r| r["total_cost_usd"].as_f64()).unwrap_or(ctx.cost_before))),
                         "num_turns": v["num_turns"], "duration_ms": v["duration_ms"],
                     }),
                 );
                 end.result = Some(v);
-                self.close_after_result(live);
+                if more {
+                    return;
+                }
+                let ask = json!({"type": "control_request", "request_id": CONTEXT_REQUEST,
+                    "request": {"subtype": "get_context_usage", "detail": "summary"}});
+                if self.send(live, ctx, &ask).is_err() {
+                    self.close_after_result(live);
+                } else {
+                    let (live, input) = (live.clone(), turn_input(live));
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(CONTEXT_WAIT_MS));
+                        if let Some(input) = input {
+                            close_turn_input(&live, input);
+                        }
+                    });
+                }
             }
             _ => {}
         }
@@ -643,30 +763,7 @@ impl Engine {
     /// The turn is over: closing the program's input lets it end. One that stays anyway is ended after a grace
     /// period, so a turn always ends.
     pub(super) fn close_after_result(&self, live: &Arc<Live>) {
-        let handle = lock(&live.turn)
-            .as_ref()
-            .map(|h| (h.stdin.clone(), h.child.clone(), h.unit.clone()));
-        let Some((stdin, child, unit)) = handle else {
-            return;
-        };
-        if let Ok(mut pipe) = stdin.try_lock() {
-            *pipe = None;
-        }
-        let live = live.clone();
-        std::thread::spawn(move || {
-            for _ in 0..(RESULT_GRACE_MS / 50) {
-                std::thread::sleep(Duration::from_millis(50));
-                if !matches!(lock(&child).try_wait(), Ok(None)) {
-                    return;
-                }
-            }
-            live.lingered.store(true, Ordering::SeqCst);
-            end_program(&child);
-            if let Some(unit) = &unit {
-                kill_unit(unit);
-            }
-            lock(&live.fence).stop();
-        });
+        close_input(live);
     }
 
     /// The agent asks to use a tool. A rule or the role answers at once; otherwise a person is asked in the page.
@@ -774,6 +871,7 @@ impl Engine {
     /// The turn's program has ended: bring the work back, commit it, and say how it went.
     /// The turn's program has ended. Returns a prompt when the turn is to be started again by Workroom itself.
     pub(super) fn finish(&self, live: &Arc<Live>, ctx: &TurnCtx, end: TurnEnd) -> Option<String> {
+        *lock(&live.steerable) = None;
         let unit = lock(&live.turn).as_ref().and_then(|h| h.unit.clone());
         let again = self.finish_turn(live, ctx, end);
         if let Some(unit) = unit {
@@ -1329,6 +1427,51 @@ fn still_marked(wt: &Path) -> Result<Vec<String>, String> {
         .into_iter()
         .filter(|f| has_conflict_markers(&wt.join(f)))
         .collect())
+}
+
+/// Close the program's input so it ends; one that stays anyway is ended after a grace period.
+fn close_input(live: &Arc<Live>) {
+    if let Some(input) = turn_input(live) {
+        close_turn_input(live, input);
+    }
+}
+
+/// The running turn's program: its input, the program and its scope.
+type TurnInput = (
+    Arc<Mutex<Option<ChildStdin>>>,
+    Arc<Mutex<Child>>,
+    Option<String>,
+);
+
+fn turn_input(live: &Live) -> Option<TurnInput> {
+    lock(&live.turn)
+        .as_ref()
+        .map(|h| (h.stdin.clone(), h.child.clone(), h.unit.clone()))
+}
+
+/// Close one turn's program input. Given the turn's own handles, so that a late close never reaches the next turn.
+fn close_turn_input(live: &Arc<Live>, (stdin, child, unit): TurnInput) {
+    match stdin.try_lock() {
+        // Closed already: the turn is ending.
+        Ok(pipe) if pipe.is_none() => return,
+        Ok(mut pipe) => *pipe = None,
+        Err(_) => {}
+    }
+    let live = live.clone();
+    std::thread::spawn(move || {
+        for _ in 0..(RESULT_GRACE_MS / 50) {
+            std::thread::sleep(Duration::from_millis(50));
+            if !matches!(lock(&child).try_wait(), Ok(None)) {
+                return;
+            }
+        }
+        live.lingered.store(true, Ordering::SeqCst);
+        end_program(&child);
+        if let Some(unit) = &unit {
+            kill_unit(unit);
+        }
+        lock(&live.fence).stop();
+    });
 }
 
 #[cfg(test)]

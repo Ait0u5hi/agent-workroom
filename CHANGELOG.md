@@ -4,6 +4,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A message written while Claude Code works goes into that turn once a tool call ends, as Claude Code does in a
+  terminal, instead of waiting for the turn to end; Send now no longer stops the turn. (Other agents still get it
+  when the turn ends.) The context ring now shows Claude Code's own count, against the point where it compacts the
+  conversation by itself (near 400K on a 1M model), not the model's whole window. On a phone the reply box keeps to
+  one row and stays above the tab bar with nothing of the conversation showing under it, waiting messages no longer
+  run past its edge, and the task's head is shorter.
 - Several messages can wait while the agent works. They go one a turn, in their order, which their arrows or a drag
   changes; each can be changed in place, sent now or removed, and a move or change is in the record. Beside the model
   menu a ring says how full the conversation is ("131K / 200K"), orange from 60% and red from 80%, and its menu

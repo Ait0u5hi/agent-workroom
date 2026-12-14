@@ -1160,6 +1160,7 @@ const ACTION_WORDS = {
   "project.rule_removed": (d) => `took back "always allow" ${d.prefix ? `on commands that start with "${d.prefix}"` : `on ${d.tool}`} in project ${d.project}`,
   "permission.rule": (d) => `${d.decision === "deny" ? "refused" : "allowed"} by a rule: ${d.what ?? d.tool ?? ""}`,
   "review.start": () => "review started", "review.verdict": (d) => `review finished · ${d.verdict === "approve" ? "approve" : d.verdict === "request_changes" ? "changes asked" : "no verdict"}`,
+  "prompt.steer": (d) => `sent while it worked: ${String(d.text ?? "").split("\n")[0]}`,
   "prompt.send": (d) => (d.role === "reviewer" ? "asked the reviewer" : `prompt: ${String(d.text ?? "").split("\n")[0]}`), "turn.end": (d) => `turn ended${d.state === "failed" ? " with an error" : ""}`,
   "work.commit": (d) => `committed ${short(d.commit).slice(0, 7)}`, "consent.accept": () => "accepted Before you start", "project.add": (d) => `added a project ${d.name ?? ""}`,
   "settings.set": (d) => `set ${settingNoun(d.key)} to ${settingValue(d.key, d.value)}`, "settings.unset": (d) => `set ${settingNoun(d.key)} back to the default`,
@@ -1593,7 +1594,8 @@ function chatEvent(e) {
     if (d.by === "person") {
       const sent = [...(d.attachments ?? []).map((a) => h("span", { class: "cm-chip", title: `${a.name} · ${Math.max(1, Math.round((a.size ?? 0) / 1024))} KB` }, h("span", { class: "ic" }, /^image\//.test(a.type) ? "img" : (a.name.split(".").pop() ?? "").slice(0, 3)), h("span", { class: "nm" }, a.name))),
         ...(d.mentions ?? []).map((m) => h("span", { class: "cm-chip", title: "Pointed at in the work copy" }, h("span", { class: "ic" }, "@"), h("span", { class: "nm" }, m)))];
-      return into("you", h("div", { "data-kind": k }, sent.length ? h("div", { class: "sent-with" }, sent) : null, h("div", { class: "say" }, d.text)));
+      return into("you", h("div", { "data-kind": k }, sent.length ? h("div", { class: "sent-with" }, sent) : null, h("div", { class: "say" }, d.text),
+        d.steered ? h("div", { class: "dim small steered" }, "Sent while it worked: it went in after a step") : null));
     }
     return alone(h("div", { class: "event", "data-kind": k }, `Workroom to the agent: ${d.text ?? ""}`));
   }
@@ -2253,6 +2255,7 @@ const SLASH = Object.fromEntries(WORKROOM_COMMANDS.map(([n, , sel]) => [n, sel])
 const MODE_WORDS = { ask: ["Asks before edits", "Every change to a file waits for you"], "accept-edits": ["Edits go ahead", "Changes its copy freely; commands still follow your rules"],
   plan: ["Plan first", "Reads and proposes; changes no file until you switch"] };
 const MODE_ICON = { ask: "◐", "accept-edits": "●", plan: "◇" };
+const MODE_SHORT = { "Asks before edits": "Asks first", "Edits go ahead": "Edits go", "Plan first": "Plan" };
 const MAX_ATTACH = 6;
 const projectAgent = (projectId) => S.state?.projects.find((p) => p.id === projectId)?.agent ?? {};
 // What the task's agent offers: its own last report, else the newest report of the same agent from another task.
@@ -2275,16 +2278,19 @@ function renderComposer() {
   const rules = projectAgent(task.project_id).rules ?? S.state?.agent?.rules ?? {};
   const report = reportOf(task);
   const running = ["working", "reviewing"].includes(task.state);
+  const steers = steersIn(task);
   const closed = ["merged", "discarded"].includes(task.state);
   const follow = $("#followup");
   follow.disabled = closed || task.state === "new";
   follow.placeholder = task.state === "new" ? "Start the agent first" : task.state === "merged" ? "This task is finished" : task.state === "discarded" ? "This task is discarded"
-    : running ? "Write now: it waits, and goes when this turn ends" : `Reply to ${agentName("author")}, / for commands, @ for files`;
-  const label = (btn, ico, main, sub, cls = "") => { btn.className = `cm-tb ${cls}`; btn.replaceChildren(h("span", { "aria-hidden": "true" }, ico), h("span", { class: "lbl" }, main), sub ? h("span", { class: "sub" }, sub) : "", h("span", { "aria-hidden": "true" }, "▾")); };
+    : steers ? "Write now: it goes in when the agent's current step ends" : running ? "Write now: it waits, and goes when this turn ends" : `Reply to ${agentName("author")}, / for commands, @ for files`;
+  // A phone shows the shorter words.
+  const label = (btn, ico, main, sub, cls = "", short = "") => { btn.className = `cm-tb ${cls}${short ? " has-short" : ""}`; btn.replaceChildren(h("span", { "aria-hidden": "true" }, ico), h("span", { class: "lbl" }, main), short ? h("span", { class: "lbl-s" }, short) : "", sub ? h("span", { class: "sub" }, sub) : "", h("span", { "aria-hidden": "true" }, "▾")); };
   const mode = rules.edits === "deny" && task.mode === "accept-edits" ? "ask" : task.mode;
-  label($("#cm-mode"), MODE_ICON[mode] ?? "◐", rules.edits === "allow" && mode !== "plan" ? "Edits go ahead" : rules.edits === "deny" && mode !== "plan" ? "No edits" : MODE_WORDS[mode]?.[0] ?? mode, "", mode === "plan" ? "plan" : mode === "accept-edits" || rules.edits === "allow" ? "edits" : "");
+  const modeWords = rules.edits === "allow" && mode !== "plan" ? "Edits go ahead" : rules.edits === "deny" && mode !== "plan" ? "No edits" : MODE_WORDS[mode]?.[0] ?? mode;
+  label($("#cm-mode"), MODE_ICON[mode] ?? "◐", modeWords, "", mode === "plan" ? "plan" : mode === "accept-edits" || rules.edits === "allow" ? "edits" : "", MODE_SHORT[modeWords] ?? "");
   $("#cm-mode").title = "How the agent works in this task. Your rules in Settings still win.";
-  label($("#cm-model"), "", task.model ? modelName(report, task.model) : "Default model", task.effort ? `· ${task.effort}` : "");
+  label($("#cm-model"), "", task.model ? modelName(report, task.model) : "Default model", task.effort ? `· ${task.effort}` : "", "", task.model ? "" : "Default");
   $("#cm-model").title = "The model and how hard it thinks, from the next turn";
   for (const b of ["#cm-mode", "#cm-model", "#cm-plus"]) { $(b).disabled = closed; $(b).setAttribute("aria-expanded", String(CM.menu === b.slice(4))); }
   $("#cm-plus").disabled = closed || task.state === "new";
@@ -2293,18 +2299,25 @@ function renderComposer() {
   $("#followup-send").hidden = running && !typed;
   $("#followup-send").disabled = follow.disabled || !typed;
   $("#followup-send").classList.toggle("queue", running);
-  $("#followup-send").title = running ? "Queue: it goes when this turn ends" : "Send";
+  $("#followup-send").title = steers ? "It goes in when the agent's current step ends" : running ? "Queue: it goes when this turn ends" : "Send";
   $("#cm-hint-run").replaceChildren(...(running ? [h("kbd", {}, "Esc"), " stop"] : []));
   renderContext(report, closed);
   renderQueue();
 }
-// Messages written while the agent works wait here, in the order they go: one each time a turn ends. Each can be
-// sent now (the turn stops first), changed in place, moved (its arrows, or by dragging) or removed.
+// Claude Code takes a message into the turn it is working on once its current step (a tool call) ends, as it does
+// in a terminal; any other agent gets it when the turn ends.
+function steersIn(task) {
+  return task?.state === "working" && reportOf(task)?.protocol === "claude";
+}
+// Messages written while the agent works wait here, in the order they go: into Claude Code's running turn after its
+// current step, else one each time a turn ends. Each can be sent now (another agent's turn stops first), changed in
+// place, moved (its arrows, or by dragging) or removed.
 function renderQueue() {
   const q = S.view?.queued ?? [];
   const running = ["working", "reviewing"].includes(S.view?.task.state);
+  const steers = S.view && steersIn(S.view.task);
   const failed = S.view && turnFailed(S.view.task);
-  const when = (x, i) => (x.now ? "goes now" : i ? `goes ${ordinal(i + 1)}` : running ? "goes when this turn ends" : failed ? "held: the last turn failed" : "waits");
+  const when = (x, i) => (x.now ? "goes now" : steers ? (i ? `goes in ${ordinal(i + 1)}` : "goes in after this step") : i ? `goes ${ordinal(i + 1)}` : running ? "goes when this turn ends" : failed ? "held: the last turn failed" : "waits");
   const move = (x, to) => taskAct(`queued/${x.id}/move`, { to }, null);
   const row = (x, i) => {
     if (CM.editing === x.id) {
@@ -2322,7 +2335,7 @@ function renderQueue() {
       h("span", { class: "t", title: x.text }, `“${x.text}”${x.attachments?.length ? ` + ${plural(x.attachments.length, "attachment")}` : ""}`, h("small", {}, ` · ${when(x, i)}`)),
       q.length > 1 ? h("button", { type: "button", class: "q-up ic", "aria-label": "Move up", title: "Move up", disabled: i === 0, onclick: () => move(x, i - 1) }, "↑") : null,
       q.length > 1 ? h("button", { type: "button", class: "q-down ic", "aria-label": "Move down", title: "Move down", disabled: i === q.length - 1, onclick: () => move(x, i + 1) }, "↓") : null,
-      h("button", { type: "button", class: "q-now", onclick: () => taskAct(`queued/${x.id}/now`, {}, running ? "Stopping this turn; your message goes next." : "Sent.") }, "Send now"),
+      h("button", { type: "button", class: "q-now", onclick: () => taskAct(`queued/${x.id}/now`, {}, steers ? "It goes in as soon as the agent's current step ends." : running ? "Stopping this turn; your message goes next." : "Sent.") }, "Send now"),
       h("button", { type: "button", class: "q-edit", onclick: () => { CM.editing = x.id; renderQueue(); } }, "Edit"),
       h("button", { type: "button", class: "q-drop ic", "aria-label": "Remove", title: "Remove: it is not sent", onclick: () => taskAct(`queued/${x.id}/drop`, {}, "Removed.") }, "✕"));
     el.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/x-workroom-queued", String(x.id)); el.classList.add("dragging"); });
@@ -2336,7 +2349,7 @@ function renderQueue() {
     });
     return el;
   };
-  const head = q.length > 1 ? [h("div", { class: "q-head dim small" }, `${q.length} waiting · they go one at a time, in this order, as each turn ends`)] : [];
+  const head = q.length > 1 ? [h("div", { class: "q-head dim small" }, steers ? `${q.length} waiting · they go in, in this order, when the agent's current step ends` : `${q.length} waiting · they go one at a time, in this order, as each turn ends`)] : [];
   $("#queue").replaceChildren(...head, ...q.map(row));
 }
 const ordinal = (n) => ["first", "second", "third", "fourth", "fifth"][n - 1] ?? `${n}th`;
@@ -2394,7 +2407,8 @@ function contextOf(report) {
   if (!c || !Number.isFinite(c.used)) return null;
   const size = Number.isFinite(c.size) && c.size > 0 ? c.size : null;
   const pct = size ? Math.round((100 * c.used) / size) : null;
-  return { used: c.used, size, pct, level: pct == null ? "" : pct >= 80 ? "full" : pct >= 60 ? "warn" : "" };
+  // Claude Code counts against the point where it summarises the conversation by itself (compacts_at is about there).
+  return { used: c.used, size, pct, compactsAt: c.compacts && Number.isFinite(c.compacts_at) ? c.compacts_at : null, level: pct == null ? "" : pct >= 80 ? "full" : pct >= 60 ? "warn" : "" };
 }
 function ring(pct) {
   const NS = "http://www.w3.org/2000/svg";
@@ -2417,7 +2431,7 @@ function renderContext(report, closed) {
   if (!c) return;
   b.className = `cm-tb ctx ${c.level}`;
   const words = c.size ? `${kTokens(c.used)} / ${kTokens(c.size)}` : `${kTokens(c.used)} tokens`;
-  b.replaceChildren(ring(c.pct), h("span", { class: "lbl" }, words));
+  b.replaceChildren(ring(c.pct), h("span", { class: "lbl" }, words), c.pct != null ? h("span", { class: "pct" }, `${c.pct}%`) : "");
   b.title = c.size ? `The conversation holds about ${c.used.toLocaleString()} of ${c.size.toLocaleString()} tokens (${c.pct}%), after the agent's last answer`
     : `The conversation holds about ${c.used.toLocaleString()} tokens, after the agent's last answer`;
   b.setAttribute("aria-label", b.title);
@@ -2431,7 +2445,8 @@ function contextMenu() {
   const nodes = [h("div", { class: "g" }, "Context · after the agent's last answer"),
     h("div", { class: `ctx-big ${c.level}` }, c.size ? `${c.used.toLocaleString()} of ${c.size.toLocaleString()} tokens` : `${c.used.toLocaleString()} tokens`, c.pct != null ? h("b", {}, ` · ${c.pct}%`) : null),
     c.size ? h("div", { class: `ctx-bar ${c.level}` }, h("i", { "data-pct": String(Math.min(100, c.pct)) })) : null,
-    h("div", { class: "foot" }, c.level === "full" ? "Nearly full: the agent will soon have to summarise the conversation, and may lose detail." : c.level === "warn" ? "Filling up: a summary now keeps what matters while there is room." : "Room to spare.")];
+    h("div", { class: "foot" }, c.level === "full" ? "Nearly full: the agent will soon have to summarise the conversation, and may lose detail." : c.level === "warn" ? "Filling up: a summary now keeps what matters while there is room." : "Room to spare."),
+    c.compactsAt ? h("div", { class: "foot" }, `The agent summarises it by itself at about ${c.compactsAt.toLocaleString()} tokens, so this counts up to its own limit, not the model's whole window.`) : null];
   if (compact) nodes.push(h("hr"), opt("⇲", "Compact the conversation", compact.description || "The agent summarises it to free room", null, () => { closeMenu(); $("#followup").value = "/compact"; sendFollowup(); }, { "data-compact": "" }));
   showMenu("ctx", nodes, true);
   for (const bar of $("#cm-menu").querySelectorAll(".ctx-bar i")) bar.style.width = `${bar.dataset.pct}%`;
@@ -2567,7 +2582,7 @@ async function sendFollowup() {
   const r = await taskAct("prompt", body, null);
   if (!r) return;
   f.value = ""; CM.attach = []; renderChips(); grow();
-  if (r.queued_now) toast("Queued: it goes when this turn ends.");
+  if (r.queued_now) toast(steersIn(S.view?.task ?? {}) ? "It goes in when the agent's current step ends." : "Queued: it goes when this turn ends.");
 }
 $("#followup-send").addEventListener("click", sendFollowup);
 $("#cm-stop").addEventListener("click", () => $("#act-stop").click());

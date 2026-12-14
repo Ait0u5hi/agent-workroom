@@ -24,8 +24,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
   signinwait SECONDS TEXT  read the sign-in through the settings folder's link, as the real program does, until it
                            holds TEXT or the time is up, and say the first line it held last
   verdict APPROVE          (or REQUEST_CHANGES) end the answer with a verdict line
-  context TOKENS           report a conversation of so many tokens (by default 3000 and 2000 more each turn, of a
-                           200000-token window)
+  context TOKENS [silent]  report a conversation of so many tokens (by default 3000 and 2000 more each turn) of a
+                           1M window that compacts at 400K; silent: do not answer get_context_usage after the result
   blocks                   say what the person's message held besides text (images, with their type and size) and how
                            many text parts, and the model, effort and permission mode it was started with
 Before the message it answers an `initialize` control request, as the real program does, with a short list of models
@@ -34,7 +34,7 @@ A line `reviewer: COMMAND` is a command only when the prompt is a review request
 review request every other line is ignored. It keeps a count of its turns in its settings folder (CLAUDE_CONFIG_DIR),
 so `--resume ID` continues that count, and an unknown ID fails as the real program does.
 """
-import json, os, socket, subprocess, sys, time, uuid
+import json, os, select, socket, subprocess, sys, time, uuid
 
 args = sys.argv[1:]
 def opt(name):
@@ -55,14 +55,38 @@ sid = state["id"]
 def out(obj):
     sys.stdout.write(json.dumps(obj) + "\n"); sys.stdout.flush()
 
-def read():
-    line = sys.stdin.readline()
-    return json.loads(line) if line else None
+inbox = b""
+
+def read(timeout=None):
+    """The next message from the host; None at the end of its input, or "wait" when `timeout` seconds pass first."""
+    global inbox
+    deadline = None if timeout is None else time.time() + timeout
+    while b"\n" not in inbox:
+        left = None if deadline is None else max(0.0, deadline - time.time())
+        if not select.select([0], [], [], left)[0]:
+            return "wait"
+        chunk = os.read(0, 65536)
+        if not chunk:
+            return None
+        inbox += chunk
+    line, _, inbox = inbox.partition(b"\n")
+    return json.loads(line)
+
+# The person's messages that came while the turn ran: read in once a tool call ends (heard), or, when they came
+# while the answer was being written, answered each as its own turn after this one (late).
+heard, late, lateness = [], [], {"on": False}
+
+def words(msg):
+    return "".join(p.get("text", "") for p in msg["message"]["content"] if p.get("type") == "text")
+
+def keep(msg):
+    (late if lateness["on"] else heard).append(words(msg))
 
 # The conversation's size, as the real program's answers report it (usage) and its result's window (modelUsage).
 context = {"used": 0}
 MODEL_ID = "stand-in-model"
-WINDOW = 200_000
+WINDOW = 1_000_000
+COMPACT_WINDOW = 400_000
 
 def usage():
     context["used"] = context["used"] or 3_000 + 2_000 * state["turns"]
@@ -84,6 +108,8 @@ def tool(name, tool_input, ask):
         msg = read()
         if msg is None:
             sys.exit(0)
+        if msg.get("type") == "user":
+            keep(msg); continue
         if msg.get("type") == "control_response" and msg["response"].get("request_id") == rid:
             r = msg["response"].get("response", {})
             if r.get("behavior") == "allow":
@@ -177,8 +203,20 @@ for raw in prompt.split("\n"):
         else:
             result_of(tid, got, True); last = f"no answer: {got}"
         say(last)
-    elif verb == "sleep":
-        time.sleep(float(rest))
+    elif verb in ("sleep", "sleeplate"):
+        # Asleep, it still takes in what the host sends, as the real program does while a tool runs.
+        lateness["on"] = verb == "sleeplate"
+        until = time.time() + float(rest)
+        while (left := until - time.time()) > 0:
+            msg = read(left)
+            if msg is None:
+                sys.exit(0)
+            if msg != "wait" and msg.get("type") == "user":
+                keep(msg)
+        lateness["on"] = False
+        for words_heard in heard:
+            last = f"heard: {words_heard}"; say(last)
+        heard.clear()
     elif verb == "net":
         host, _, port = rest.partition(" ")
         try:
@@ -201,7 +239,9 @@ for raw in prompt.split("\n"):
     elif verb == "linger":
         linger = float(rest)
     elif verb == "context":
-        context["used"] = int(rest)
+        tokens, _, how = rest.partition(" ")
+        context["used"] = int(tokens)
+        context["silent"] = how == "silent"
     elif verb == "blocks":
         images = [f"{p['source']['media_type']} {len(p['source']['data'])}" for p in content if p.get("type") == "image"]
         texts = sum(1 for p in content if p.get("type") == "text")
@@ -238,12 +278,28 @@ for raw in prompt.split("\n"):
         last = f"Findings: none worth holding the change.\n\nVERDICT: {rest.strip()}"; say(last)
     else:
         steps -= 1
-# Like the real program, a resumed conversation reports what it has cost since it began: 0.001 a turn here.
-out({"type": "result", "subtype": "success", "is_error": False, "result": last, "session_id": sid,
-     "total_cost_usd": round(0.001 * state["turns"], 6),
+# Like the real program, a resumed conversation reports what it has cost since it began: 0.001 a turn here, and
+# each message that came too late for this answer gets one of its own, after it.
+for n in range(len(late) + 1):
+    if n:
+        state["turns"] += 1
+        json.dump(state, open(os.path.join(store, sid + ".json"), "w"))
+        last = f"next: {late[n - 1]}"; say(last)
+    out({"type": "result", "subtype": "success", "is_error": False, "result": last, "session_id": sid,
+     "total_cost_usd": round(0.001 * state["turns"], 6), "queued_turn_count": len(late) - n,
      "modelUsage": {"other-small-model": {"contextWindow": 100_000}, MODEL_ID: {"contextWindow": WINDOW}},
      "num_turns": max(steps, 1), "duration_ms": 1})
 if linger:
     time.sleep(linger)
-while read() is not None:
-    pass
+# Asked afterwards how full the conversation is, it answers as the real program does: against the point where it
+# compacts (COMPACT_WINDOW), not the model's whole window.
+while (asked := read()) is not None:
+    if asked.get("type") == "control_request" and asked["request"].get("subtype") == "get_context_usage":
+        if context.get("silent"):
+            continue
+        used = usage()
+        total = used["input_tokens"] + used["cache_read_input_tokens"] + used["cache_creation_input_tokens"] + used["output_tokens"]
+        out({"type": "control_response", "response": {"subtype": "success", "request_id": asked["request_id"], "response": {
+            "categories": [], "totalTokens": total, "maxTokens": COMPACT_WINDOW, "rawMaxTokens": COMPACT_WINDOW,
+            "percentage": round(100 * total / COMPACT_WINDOW), "model": MODEL_ID, "isAutoCompactEnabled": True,
+            "autoCompactThreshold": COMPACT_WINDOW - 33_000, "memoryFiles": [], "mcpTools": [], "agents": []}}})

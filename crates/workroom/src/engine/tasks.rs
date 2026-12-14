@@ -277,6 +277,7 @@ impl Engine {
         };
         // The flag first: a turn whose program does not exist yet reads it before and after starting the program.
         live.stop_asked.store(true, Ordering::SeqCst);
+        *lock(&live.steerable) = None;
         // The program is ended through its own handle. Its input is not touched here: a write to a program that
         // does not read may be holding the input's lock, and ending the program is what frees that write.
         let handle = lock(&live.turn)
