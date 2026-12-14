@@ -518,6 +518,12 @@ impl Engine {
                 self.report(task_id, json!({"mode_now": u["currentModeId"]}))
             }
             "config_option_update" => self.report(task_id, composer::acp_offer(u)),
+            // How full the conversation is: tokens in it and the most it holds.
+            "usage_update" => {
+                if let (Some(used), Some(size)) = (u["used"].as_i64(), u["size"].as_i64()) {
+                    self.report(task_id, json!({"context": {"used": used, "size": size}}));
+                }
+            }
             "tool_call" => {
                 self.flush_acp(ctx, end);
                 let id = u["toolCallId"].as_str().unwrap_or("").to_string();

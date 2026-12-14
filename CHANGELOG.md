@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Several messages can wait while the agent works. They go one a turn, in their order, which their arrows or a drag
+  changes; each can be changed in place, sent now or removed, and a move or change is in the record. Beside the model
+  menu a ring says how full the conversation is ("131K / 200K"), orange from 60% and red from 80%, and its menu
+  offers the agent's `/compact`. A turn's own list of models now also replaces the one asked for at start, so a
+  program that updated itself shows its new models in every task.
 - The model menu is full before a task's first turn: when Workroom starts it asks each agent what it offers, with no
   prompt and no sign-in (Claude Code answers so; Antigravity and Copilot want their sign-in first, so theirs fill at
   the first turn). An empty `.claude` folder that the agent program's command sandbox leaves below the top of the work

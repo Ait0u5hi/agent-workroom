@@ -23,7 +23,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
 A line `reviewer: COMMAND` is a command only when the prompt is a review request. Its conversations are kept in
 its home folder, so `session/load` continues the count of turns, and an unknown id is an error, as with a real agent.
 It offers config options (models fast and smart, thinking low and high, modes default, plan and never-ask) and two
-commands, and takes images; started with `--old-lists`, it offers models and modes the older way instead (`models` and
+commands, and takes images; after each prompt it reports how full its conversation is (12000 tokens a turn, of
+128000); started with `--old-lists`, it offers models and modes the older way instead (`models` and
 `modes`, set with `session/set_model` and `session/set_mode`). Every setting it is asked for is said in a line of its
 standard error. Started with `--sign-in PATH` (a path below its home folder), `session/new` refuses unless that file can be read, as a
 real agent that is not signed in does.
@@ -193,6 +194,8 @@ def run_prompt(msg):
             last = f"exists: {rest} {'yes' if os.path.exists(rest) else 'no'}"; say(sid, last)
         elif verb == "verdict":
             last = f"Findings: none worth holding the change.\n\nVERDICT: {rest.strip()}"; say(sid, last)
+    # How full the conversation is, as an agent that reports it says so (usage_update).
+    update(sid, {"sessionUpdate": "usage_update", "used": 12_000 * conversation["turns"], "size": 128_000})
     out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
 
 

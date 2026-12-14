@@ -328,6 +328,12 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "tasks", id, "queued", q, "now"]) => {
             engine.queued_now(id_of(id)?, id_of(q)?)
         }
+        ("POST", ["api", "tasks", id, "queued", q, "move"]) => {
+            engine.queued_move(id_of(id)?, id_of(q)?, &body)
+        }
+        ("POST", ["api", "tasks", id, "queued", q, "edit"]) => {
+            engine.queued_edit(id_of(id)?, id_of(q)?, &body)
+        }
         ("POST", ["api", "tasks", id, "queued", q, "drop"]) => {
             engine.queued_drop(id_of(id)?, id_of(q)?)
         }

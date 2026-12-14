@@ -279,6 +279,23 @@ fn drop_stale_scratch() {
 }
 
 impl Engine {
+    /// What a turn's agent said it offers replaces what it said when Workroom started, for the tasks that have not run.
+    pub(super) fn refresh_offer(&self, task_id: i64, offer: &Value) {
+        let agent = self.agent_id(task_id);
+        let mut offers = lock(&self.offers);
+        let mut next = offers.get(&agent).cloned().unwrap_or_else(|| json!({}));
+        for key in ["protocol", "models", "images", "commands"] {
+            next[key] = offer[key].clone();
+        }
+        next["agent"] = json!(agent);
+        next["probed"] = json!(true);
+        if offers.get(&agent) != Some(&next) {
+            offers.insert(agent.clone(), next.clone());
+            drop(offers);
+            self.emit(0, 0, "agent_offer", json!({"agent": agent, "report": next}));
+        }
+    }
+
     /// Ask every agent of the settings what it offers, one after another, in the background. Each answer is kept
     /// until Workroom stops, and the page is told.
     pub(super) fn probe_agents(self: &Arc<Self>) {

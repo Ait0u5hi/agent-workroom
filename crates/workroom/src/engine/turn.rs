@@ -549,6 +549,13 @@ impl Engine {
                 );
             }
             "assistant" => {
+                // A subagent's answers have a context of their own.
+                if v["parent_tool_use_id"].is_null() {
+                    if let Some(used) = composer::context_used(&v["message"]["usage"]) {
+                        let model = v["message"]["model"].as_str().unwrap_or("").to_string();
+                        end.context = Some((used, model));
+                    }
+                }
                 for block in v["message"]["content"].as_array().into_iter().flatten() {
                     match block["type"].as_str().unwrap_or("") {
                         "text" => {
@@ -604,10 +611,18 @@ impl Engine {
                 // The program's models and commands. Its account is not kept.
                 let r = &v["response"]["response"];
                 if v["response"]["subtype"] == "success" {
-                    self.report(task_id, composer::claude_offer(r));
+                    let offer = composer::claude_offer(r);
+                    // A newer list than the one asked for at start (the program may have updated itself) is what
+                    // a new task's menu shows from now on.
+                    self.refresh_offer(task_id, &offer);
+                    self.report(task_id, offer);
                 }
             }
             "result" => {
+                if let Some((used, model)) = end.context.take() {
+                    let size = composer::context_size(&v["modelUsage"], &model);
+                    self.report(task_id, json!({"context": {"used": used, "size": size}}));
+                }
                 self.emit(
                     task_id,
                     sid,

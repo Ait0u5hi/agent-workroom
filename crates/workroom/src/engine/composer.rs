@@ -20,6 +20,8 @@ const FILES_SHOWN: usize = 50;
 const FILES_LOOKED: usize = 200_000;
 /// At most this many messages wait in a task.
 const MAX_QUEUED: usize = 20;
+/// The words of one waiting message, as a changed one may hold.
+const MAX_QUEUED_TEXT: usize = 200_000;
 
 /// The modes a task can be in. Workroom's rules apply in each; plan mode refuses every change to a file.
 pub(super) const MODES: [&str; 3] = ["ask", "accept-edits", "plan"];
@@ -304,6 +306,31 @@ pub(super) fn acp_offer(result: &Value) -> Value {
         r["mode_option"] = Value::Null;
     }
     r
+}
+
+/// How many tokens the conversation holds after an answer of Claude Code's: all it read (new, from the cache and
+/// written to the cache) and what it wrote. None when the answer says nothing of it.
+pub(super) fn context_used(usage: &Value) -> Option<i64> {
+    let input = usage["input_tokens"].as_i64()?;
+    Some(
+        input
+            + usage["cache_creation_input_tokens"].as_i64().unwrap_or(0)
+            + usage["cache_read_input_tokens"].as_i64().unwrap_or(0)
+            + usage["output_tokens"].as_i64().unwrap_or(0),
+    )
+}
+
+/// The most the model's conversation holds, from a result's `modelUsage`: the model's own entry, or else the
+/// largest window of those it used.
+pub(super) fn context_size(model_usage: &Value, model: &str) -> Value {
+    let own = model_usage[model]["contextWindow"].as_i64();
+    let largest = model_usage
+        .as_object()
+        .into_iter()
+        .flat_map(|m| m.values())
+        .filter_map(|u| u["contextWindow"].as_i64())
+        .max();
+    own.or(largest).map_or(Value::Null, |n| json!(n))
 }
 
 /// What Claude Code's answer to the `initialize` control request offers: its models with their effort levels, and
@@ -592,7 +619,8 @@ impl Engine {
             let id = self.db(|c| {
                 db::insert(
                     c,
-                    "INSERT INTO queued (task_id, text, extra, created_ts) VALUES (?1, ?2, ?3, ?4)",
+                    "INSERT INTO queued (task_id, text, extra, created_ts, pos) VALUES (?1, ?2, ?3, ?4, \
+                     (SELECT COALESCE(MAX(pos), 0) + 1 FROM queued WHERE task_id = ?1))",
                     params![task_id, text, stored, now()],
                 )
             })?;
@@ -628,7 +656,7 @@ impl Engine {
         let rows = self.db(|c| {
             db::rows(
                 c,
-                "SELECT id, text, extra, now, created_ts FROM queued WHERE task_id = ?1 ORDER BY id",
+                "SELECT id, text, extra, now, created_ts FROM queued WHERE task_id = ?1 ORDER BY pos, id",
                 params![task_id],
             )
         })?;
@@ -704,7 +732,84 @@ impl Engine {
         Ok(json!({"text": row["text"]}))
     }
 
-    /// After a turn: the oldest waiting message is sent, when the task is free for it. A turn that failed holds the
+    /// Move a waiting message to another place in the line: `to` counts from 0, the first to go.
+    pub fn queued_move(&self, task_id: i64, id: i64, body: &Value) -> R<Value> {
+        let to = body["to"]
+            .as_u64()
+            .ok_or_else(|| no(400, "to is the place, counted from 0"))?;
+        let mut order: Vec<i64> = self
+            .queued(task_id)?
+            .iter()
+            .filter_map(|q| q["id"].as_i64())
+            .collect();
+        let Some(at) = order.iter().position(|q| *q == id) else {
+            return Err(no(404, "that message is not waiting any more"));
+        };
+        order.remove(at);
+        let to = usize::try_from(to).unwrap_or(usize::MAX).min(order.len());
+        order.insert(to, id);
+        self.db(|c| {
+            for (i, q) in order.iter().enumerate() {
+                db::exec(
+                    c,
+                    "UPDATE queued SET pos = ?1 WHERE id = ?2 AND task_id = ?3",
+                    params![i as i64 + 1, q, task_id],
+                )?;
+            }
+            Ok(())
+        })?;
+        self.rec(
+            "person",
+            "prompt.queue.move",
+            &subject(task_id),
+            json!({"queued": id, "to": to}),
+        )
+        .map_err(|e| no(500, e))?;
+        self.emit(
+            task_id,
+            0,
+            "queue",
+            json!({"queued": self.queued(task_id)?}),
+        );
+        self.task_view(task_id)
+    }
+
+    /// Change the words of a waiting message. Its attachments stay with it.
+    pub fn queued_edit(&self, task_id: i64, id: i64, body: &Value) -> R<Value> {
+        let text = body["text"].as_str().unwrap_or("").trim().to_string();
+        if text.is_empty() {
+            return Err(no(400, "a waiting message needs text; remove it instead"));
+        }
+        if text.len() > MAX_QUEUED_TEXT {
+            return Err(no(413, "that message is too long"));
+        }
+        let n = self.db(|c| {
+            c.execute(
+                "UPDATE queued SET text = ?1 WHERE id = ?2 AND task_id = ?3",
+                params![text, id, task_id],
+            )
+            .map_err(|e| e.to_string())
+        })?;
+        if n == 0 {
+            return Err(no(404, "that message is not waiting any more"));
+        }
+        self.rec(
+            "person",
+            "prompt.queue.edit",
+            &subject(task_id),
+            json!({"queued": id, "text": clip(&text, 2000)}),
+        )
+        .map_err(|e| no(500, e))?;
+        self.emit(
+            task_id,
+            0,
+            "queue",
+            json!({"queued": self.queued(task_id)?}),
+        );
+        self.task_view(task_id)
+    }
+
+    /// After a turn: the first waiting message is sent, when the task is free for it. A turn that failed holds the
     /// messages back, unless the person asked for one to go now, so that nothing goes on from a state no one has seen.
     pub(super) fn send_queued(self: &Arc<Self>, task_id: i64) {
         let Ok(task) = self.row("tasks", task_id) else {
@@ -718,7 +823,7 @@ impl Engine {
         let Ok(Some(next)) = self.db(|c| {
             db::one(
                 c,
-                "SELECT * FROM queued WHERE task_id = ?1 ORDER BY now DESC, id LIMIT 1",
+                "SELECT * FROM queued WHERE task_id = ?1 ORDER BY now DESC, pos, id LIMIT 1",
                 params![task_id],
             )
         }) else {
@@ -759,6 +864,19 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_context_is_all_an_answer_read_and_wrote_of_the_models_window() {
+        let usage = json!({"input_tokens": 10, "cache_creation_input_tokens": 200, "cache_read_input_tokens": 3000,
+            "output_tokens": 40});
+        assert_eq!(context_used(&usage), Some(3250));
+        assert_eq!(context_used(&json!({})), None);
+        let models = json!({"small": {"contextWindow": 100_000}, "big": {"contextWindow": 1_000_000},
+            "used": {"contextWindow": 200_000}});
+        assert_eq!(context_size(&models, "used"), json!(200_000));
+        assert_eq!(context_size(&models, "unknown"), json!(1_000_000));
+        assert_eq!(context_size(&json!(null), "used"), Value::Null);
+    }
 
     #[test]
     fn a_path_is_found_by_its_name_first_then_anywhere_then_by_its_letters() {

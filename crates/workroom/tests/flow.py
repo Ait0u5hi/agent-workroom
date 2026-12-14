@@ -1582,7 +1582,33 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(back["text"] == "say dropped" and "dropped" not in says(v) and v["turns"][-2]["state"] == "stopped" and not v["queued"],
               "a waiting message taken back is not sent; one sent now stops the turn and goes next", str([x["state"] for x in v["turns"]]))
 
-    for part in (part33, part32, part31, part30, part29, part19, part20, part21, part23, part24, part25, part27, part28, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
+    def part34():
+        """several waiting messages: they go one a turn in their order, which can be changed, as can their words; and
+        how full the conversation is comes with each turn"""
+        t = new("Line", "context 150000\nsay full", mode="ask")
+        h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle)
+        ctx = json.loads(v["task"]["agent_report"]).get("context")
+        check(ctx == {"used": 150000, "size": 200000}, "the tokens in the conversation and the model's window are kept after a turn", str(ctx))
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "sleep 4"})
+        h.wait(t, lambda v: v["task"]["state"] == "working")
+        ids = [h.ok("POST", f"/api/tasks/{t}/prompt", {"text": f"say message {n}"})["queued_now"] for n in (1, 2, 3)]
+        h.ok("POST", f"/api/tasks/{t}/queued/{ids[2]}/move", {"to": 0})
+        h.ok("POST", f"/api/tasks/{t}/queued/{ids[1]}/edit", {"text": "say message two, changed"})
+        status, _ = h.call("POST", f"/api/tasks/{t}/queued/{ids[0]}/edit", {"text": "  "})
+        status2, _ = h.call("POST", f"/api/tasks/{t}/queued/999999/move", {"to": 0})
+        line = [x["text"] for x in h.ok("GET", f"/api/tasks/{t}")["queued"]]
+        check(line == ["say message 3", "say message 1", "say message two, changed"] and status == 400 and status2 == 404,
+              "three messages wait; one moved to the front and one changed, in that order", f"{line} {status} {status2}")
+        v = h.wait(t, lambda v: idle(v) and not v["queued"] and len(v["turns"]) >= 5, secs=60)
+        sent = [x["prompt"] for x in v["turns"][-3:]]
+        check(sent == ["say message 3", "say message 1", "say message two, changed"] and all(x["state"] == "done" for x in v["turns"][-3:]),
+              "the waiting messages went one a turn, in their order", str(sent))
+        moves = record_of(h, t, "prompt.queue.move")
+        edits = record_of(h, t, "prompt.queue.edit")
+        check(moves and moves[-1]["to"] == 0 and edits and edits[-1]["text"] == "say message two, changed",
+              "a move and a change of a waiting message are written to the record", f"{moves} {edits}")
+
+    for part in (part34, part33, part32, part31, part30, part29, part19, part20, part21, part23, part24, part25, part27, part28, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
         try:
             part()
         except Exception as e:
@@ -1801,6 +1827,7 @@ def acp_flow(base, others):
         check([m["value"] for m in report["models"]] == ["fast", "smart"] and [e["value"] for e in report["efforts"]] == ["low", "high"]
               and [c["name"] for c in report["commands"]] == ["explain", "tidy"] and report["images"] is True,
               "an ACP agent's models, thinking levels and commands are kept with the task", str(report)[:400])
+        check(report.get("context") == {"used": 12000, "size": 128000}, "an ACP agent's usage_update is kept as how full its conversation is", str(report.get("context")))
         h.ok("POST", f"/api/tasks/{t}/config", {"model": "smart", "effort": "high", "mode": "plan"})
         png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
         h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "blocks @README.md", "attachments": [{"name": "s.png", "type": "image/png", "data": png}]})

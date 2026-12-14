@@ -117,6 +117,12 @@ open a conversation, so for them only what `initialize` says is known before the
   `session/load`, and its commands in `available_commands_update`; changes come as `config_option_update` and
   `current_mode_update`.
 
+How full the conversation is shows as a ring with numbers beside the model menu ("131K / 200K"), orange from 60%
+and red from 80%, with the agent's `/compact` in its menu when the agent offers one. Claude Code's number is what its
+last answer read and wrote (`usage` of its last `assistant` message, subagents left out) of the model's window
+(`modelUsage[...].contextWindow` in its `result`); an ACP agent's is its `usage_update` (`used` of `size`). An agent
+that reports neither shows no ring.
+
 In plan mode Workroom refuses every request to change a file (`Write`, `Edit` and an ACP `edit`, `delete` or `move`)
 before the rules and grants are read, whatever the agent's own mode. Commands follow the rules as in any mode.
 
