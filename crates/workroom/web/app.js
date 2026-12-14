@@ -2379,6 +2379,9 @@ function showMenu(kind, nodes, right = false) {
   const m = $("#cm-menu");
   m.className = `cm-menu${right ? " right" : ""}`; m.dataset.menu = kind;
   m.replaceChildren(...nodes); m.hidden = false;
+  // The menu opens upward from the box: it is no taller than the room above the box, so on a short screen it does not
+  // run off the top.
+  m.style.maxHeight = `${Math.max(120, Math.min(460, Math.round($("#composer").getBoundingClientRect().top) - 12))}px`;
   CM.items = $$(".o:not(:disabled)", m);
   highlight(0);
   if (S.view) renderComposer();

@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- On a short phone screen (a small phone, or the keyboard up) the reply box no longer slips under the tab bar: the tab
+  bar steps aside while you write, the task's head drops its second line, and the box's menus are no taller than the
+  room above the box. The page tests now open a running task on five phone sizes, with the keyboard going up and down,
+  and fail when anything runs off the side, the box floats or hides, the chat is not at its end, or a menu leaves the
+  screen.
 - On a phone a task fills the screen above the tab bar: its conversation scrolls on its own with the reply box docked
   under it, so the box no longer floats mid-screen or covers the conversation, and a conversation read to its end
   stays there when the box or the working row grows. The same answer to an agent's request given twice (a double
