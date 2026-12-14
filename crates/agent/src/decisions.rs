@@ -37,9 +37,98 @@ pub fn area_word(text: &str) -> String {
         .to_lowercase()
 }
 
+/// How much an agent may decide alone in an area, set by the person for each area of a project. Each level is the
+/// record's tier for the decisions kept in it (`ledger::decision`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    /// The agent asks the person before it decides, and reports what they chose (tier 3).
+    Ask,
+    /// The agent decides and reports; each decision is shown in the task as it is made (tier 2). The default.
+    Report,
+    /// The agent decides; its decisions are kept and counted but not shown in the task as they are made, unless one
+    /// may not be undone easily (tier 1).
+    Alone,
+}
+
+impl Level {
+    pub fn word(self) -> &'static str {
+        match self {
+            Level::Ask => "ask",
+            Level::Report => "report",
+            Level::Alone => "alone",
+        }
+    }
+    pub fn of(word: &str) -> Option<Level> {
+        match word {
+            "ask" => Some(Level::Ask),
+            "report" => Some(Level::Report),
+            "alone" => Some(Level::Alone),
+            _ => None,
+        }
+    }
+    /// The record's tier for a decision kept at this level.
+    pub fn tier(self) -> u8 {
+        match self {
+            Level::Ask => 3,
+            Level::Report => 2,
+            Level::Alone => 1,
+        }
+    }
+    /// One level more room for the agent, or less.
+    fn more(self) -> Option<Level> {
+        match self {
+            Level::Ask => Some(Level::Report),
+            Level::Report => Some(Level::Alone),
+            Level::Alone => None,
+        }
+    }
+    fn less(self) -> Option<Level> {
+        match self {
+            Level::Alone => Some(Level::Report),
+            Level::Report => Some(Level::Ask),
+            Level::Ask => None,
+        }
+    }
+}
+
+/// The period the counts behind a proposal cover, in days.
+pub const PROPOSAL_DAYS: i64 = 28;
+/// More room is proposed after this many of an agent's decisions in an area with none reversed.
+const MORE_AFTER: i64 = 10;
+/// Less room is proposed when at least this many were reversed, and they are at least a fifth of the area's decisions.
+const LESS_AFTER: i64 = 2;
+
+/// What one area's counts over the last `PROPOSAL_DAYS` suggest: a level and why, in words. Only a suggestion: the
+/// level changes when the person accepts it. `decided` are the agents' decisions in the area, `reversed` how many of
+/// them a person reversed, `one_way` how many may not be undone easily.
+pub fn propose(level: Level, decided: i64, reversed: i64, one_way: i64) -> Option<(Level, String)> {
+    if reversed >= LESS_AFTER && reversed * 5 >= decided {
+        let to = level.less()?;
+        return Some((
+            to,
+            format!(
+                "{reversed} of the agents' {decided} decisions here in the last {PROPOSAL_DAYS} days were reversed"
+            ),
+        ));
+    }
+    if reversed == 0 && decided >= MORE_AFTER {
+        let to = level.more()?;
+        // Decisions that may not be undone easily keep being shown as they are made, so an area that has them is
+        // not proposed for deciding alone.
+        if to == Level::Alone && one_way > 0 {
+            return None;
+        }
+        return Some((
+            to,
+            format!("none of the agents' {decided} decisions here in the last {PROPOSAL_DAYS} days was reversed"),
+        ));
+    }
+    None
+}
+
 /// What the agent is told about decision lines, added to what it is told about where it runs. `areas` are the
-/// project's own; with none, the agent picks a short word of its own.
-pub fn instructions(areas: &[String]) -> String {
+/// project's own; with none, the agent picks a short word of its own. `ask` are the areas where it asks first.
+pub fn instructions(areas: &[String], ask: &[String]) -> String {
     let areas = if areas.is_empty() {
         "a word or two of your own for the part of the work it is about".to_string()
     } else {
@@ -54,7 +143,16 @@ trade-off), write it in your reply on a line of its own: {MARK} followed by one 
 {MARK} {{\"area\": \"…\", \"options\": [\"what you chose\", \"what you chose it over\"], \"choice\": \"what you chose\", \
 \"reason\": \"why, in one sentence\", \"reversible\": true}}. Name at least two options, the choice being one of them. \
 The area is {areas}. Set reversible to false when it cannot be undone easily: it deletes, sends, publishes, pays or \
-reaches beyond the working folder. Report decisions, not every step."
+reaches beyond the working folder. Report decisions, not every step.{}",
+        if ask.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " Before you decide anything in these areas, ask the person and wait for their answer, then report the \
+decision with what they chose: {}.",
+                ask.join(", ")
+            )
+        }
     )
 }
 
@@ -208,9 +306,43 @@ mod tests {
             vec!["gameplay", "art", "sound-design"]
         );
         assert!(areas_of(" , ").is_empty());
-        assert!(instructions(&[]).contains("of your own"));
-        assert!(instructions(&["art".into()]).contains("areas: art"));
+        assert!(instructions(&[], &[]).contains("of your own"));
+        assert!(instructions(&["art".into()], &[]).contains("areas: art"));
+        assert!(!instructions(&[], &[]).contains("ask the person"));
+        assert!(instructions(&[], &["deps".into(), "data".into()])
+            .ends_with("ask the person and wait for their answer, then report the decision with what they chose: deps, data."));
         // Its example is not itself a decision line, so an agent that quotes it reports nothing.
-        assert!(in_text(&instructions(&[])).is_empty());
+        assert!(in_text(&instructions(&[], &["x".into()])).is_empty());
+    }
+
+    #[test]
+    fn proposals_follow_the_counts() {
+        use Level::*;
+        assert_eq!(propose(Report, 9, 0, 0), None, "too few to say");
+        assert_eq!(propose(Report, 10, 0, 0).map(|p| p.0), Some(Alone));
+        assert_eq!(
+            propose(Report, 10, 0, 1),
+            None,
+            "an area with one-way decisions is not proposed for deciding alone"
+        );
+        assert_eq!(propose(Ask, 10, 0, 3).map(|p| p.0), Some(Report));
+        assert_eq!(propose(Alone, 50, 0, 0), None, "no more room than alone");
+        assert_eq!(propose(Report, 10, 1, 0), None, "one reversal is neither");
+        assert_eq!(propose(Report, 10, 2, 0).map(|p| p.0), Some(Ask));
+        assert_eq!(
+            propose(Report, 11, 2, 0),
+            None,
+            "two of eleven is less than a fifth"
+        );
+        assert_eq!(propose(Alone, 3, 2, 0).map(|p| p.0), Some(Report));
+        assert_eq!(propose(Ask, 3, 3, 0), None, "no less room than ask");
+        assert!(propose(Report, 4, 2, 0)
+            .unwrap()
+            .1
+            .starts_with("2 of the agents' 4 decisions"));
+        for w in ["ask", "report", "alone"] {
+            assert_eq!(Level::of(w).map(Level::word), Some(w));
+        }
+        assert_eq!(Level::of("Ask"), None);
     }
 }

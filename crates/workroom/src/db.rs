@@ -40,6 +40,10 @@ CREATE TABLE IF NOT EXISTS decisions (id INTEGER PRIMARY KEY, task_id INTEGER NO
   turn_id INTEGER NOT NULL, area TEXT NOT NULL, options TEXT NOT NULL, choice TEXT NOT NULL, reason TEXT NOT NULL,
   reversible INTEGER NOT NULL, ts INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS decisions_ts ON decisions (ts);
+CREATE TABLE IF NOT EXISTS decision_reversals (decision_id INTEGER PRIMARY KEY, choice TEXT NOT NULL, reason TEXT NOT NULL,
+  entry INTEGER NOT NULL, ts INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS decision_levels (project_id INTEGER NOT NULL, area TEXT NOT NULL, level TEXT NOT NULL DEFAULT 'report',
+  quiet_until INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (project_id, area));
 ";
 
 fn err(e: rusqlite::Error) -> String {
@@ -83,6 +87,20 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
                 "ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"
             ))
             .map_err(err)?;
+        }
+    }
+    for (table, column, kind) in [
+        // the number of the decision's entry in the record, which a reversal names; 0 for one kept before there was
+        ("decisions", "entry", "INTEGER NOT NULL DEFAULT 0"),
+        // the record's tier for it: 1 made alone, 2 made and reported, 3 asked before acting
+        ("decisions", "tier", "INTEGER NOT NULL DEFAULT 2"),
+    ] {
+        let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?
+            .iter()
+            .any(|r| r["name"] == column);
+        if !have {
+            conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))
+                .map_err(err)?;
         }
     }
     Ok(())

@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Decisions can be reversed and each area has a level: on the Decisions page a person reverses an agent's decision
+  (written to the record as their own decision, naming the agent's entry), and sets how much agents decide alone in
+  each area of a project: ask first, decide and report, or decide alone. From the last four weeks' reversals Workroom
+  proposes more or less room for an area; nothing changes until the person accepts, and each change is in the record.
 - Decisions: an agent reports the choices it makes as it works (`DECISION:` lines with an area, the options weighed,
   the choice, the reason and whether it can be undone), and Workroom writes each to the record as a decision entry
   (tier 2, made and reported), which `workroom record decisions` counts. The new Decisions page shows the count of

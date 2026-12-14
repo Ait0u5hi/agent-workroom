@@ -75,9 +75,18 @@ Each turn is one run of the program behind the session's fence, as with Claude C
 An author is also told, in Workroom's note, to report the decisions it makes on a line of their own:
 `DECISION:` and one JSON object with `area`, `options`, `choice`, `reason` and `reversible`. Workroom reads those lines
 from what the agent says (from either kind of program) and keeps each as the record's own decision entry (the one
-`workroom record decide` writes): by the agent, about its area, tier 2 (made and reported), with the task it was made
-in. It shows them in the task and on the Decisions page, and `workroom record decisions` counts them. A line that
-cannot be read is said in the task. A reviewer's are not taken.
+`workroom record decide` writes): by the agent, about its area, with the task it was made in. It shows them in the task
+and on the Decisions page, and `workroom record decisions` counts them. A line that cannot be read is said in the task.
+A reviewer's are not taken.
+
+Each area of a project has a level the person sets on the Decisions page, and the level is the entry's tier: ask first
+(3: the agent is told to ask before deciding in it), decide and report (2, the default: each decision shows in the task),
+or decide alone (1: kept and counted, but not shown in the task unless it may not be undone easily). Workroom does not
+check that an agent asked first; the tier is the level's. A person can reverse a decision from the Decisions page: that
+is their own decision entry, with `reverses` naming the agent's. From the last 28 days Workroom proposes a level for
+each area: one step more room after ten decisions with none reversed (never "alone" for an area that had a one-way
+decision), one step less when two or more, and at least a fifth, were reversed. A proposal changes nothing until the
+person accepts it, and can be put off for 28 days; each change is in the record.
 
 A reviewer is refused every call that does more than read.
 

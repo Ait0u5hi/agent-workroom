@@ -1426,7 +1426,68 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(week.returncode == 0 and rows.get("storage") == (1, [0, 1, 0]) and rows.get("data") == (1, [0, 1, 0]),
               "the weekly count of the record's decisions counts the agents' as made and reported", week.stdout + week.stderr)
 
-    for part in (part30, part29, part19, part20, part21, part23, part24, part25, part27, part28, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
+    def part31():
+        """decision levels: a person reverses an agent's decision, the counts propose a level, and only the person sets it"""
+        p31 = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo31"))})
+        pid = p31["id"]
+        for bad in ({"area": "deps", "level": "sometimes"}, {"area": " ", "level": "ask"}):
+            status, _ = h.call("POST", f"/api/projects/{pid}/decision-level", bad)
+            check(status == 400, "a level is ask, report or alone, for one area", str(bad))
+        r = h.ok("POST", f"/api/projects/{pid}/decision-level", {"area": "Deps", "level": "ask", "because": "set by hand"})
+        check(r["area"] == "deps" and any(e["action"] == "project.decision_level" and e["detail"] == {"project": pid, "area": "deps", "from": "report", "to": "ask", "because": "set by hand"}
+              for e in h.ok("GET", "/api/record")["entries"]), "a level the person sets is in the record, from and to", str(r))
+        h.ok("POST", f"/api/projects/{pid}/decision-level", {"area": "notes", "level": "alone"})
+        one = lambda area, choice, other, rev=True: "say DECISION: " + json.dumps({"area": area, "options": [choice, other], "choice": choice, "reason": "r", "reversible": rev})
+        lines = [one("store", f"keep {i}", f"drop {i}") for i in range(10)]
+        lines += [one("deps", "add the crate", "write it by hand"), one("notes", "short notes", "long notes"), one("notes", "delete the notes", "keep them", False)]
+        t = new("Levels", "argv\nwritenow l.txt l\n" + "\n".join(lines), proj=p31)
+        h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle)
+        check(any("ask the person and wait for their answer, then report the decision with what they chose: deps." in x for x in says(v)),
+              "the author is told to ask first in the areas set so", next((x for x in says(v) if "--append-system-prompt" in x), "")[-300:])
+        shown = [e["data"] for e in v["events"] if e["kind"] == "decision"]
+        check(len(shown) == 12 and not any(d["choice"] == "short notes" for d in shown) and any(d["choice"] == "delete the notes" and d["level"] == "alone" for d in shown),
+              "a decision made alone is not shown as it is made, unless it may not be undone easily", str([d["choice"] for d in shown]))
+        tiers = {d["choice"]: d["tier"] for d in record_of(h, t, "decision")}
+        check(tiers.get("add the crate") == 3 and tiers.get("keep 0") == 2 and tiers.get("short notes") == 1,
+              "each decision's tier in the record is its area's level: ask 3, report 2, alone 1", str(tiers))
+        lv = lambda: {l["area"]: l for l in h.ok("GET", f"/api/decisions?days=7&sample=100&project={pid}")["levels"]}
+        st = lv()["store"]
+        check(st["level"] == "report" and st["decided"] == 10 and st["reversed"] == 0 and (st["proposal"] or {}).get("level") == "alone"
+              and lv()["notes"]["proposal"] is None and lv()["deps"]["decided"] == 1,
+              "ten decisions in an area with none reversed propose deciding alone; nothing changes by itself", str(st))
+        d = h.ok("GET", f"/api/decisions?days=7&sample=100&project={pid}")
+        rows = {x["choice"]: x for x in d["sample"] + d["one_way"]}
+        k0, k1 = rows["keep 0"], rows["keep 1"]
+        for bad, code in (({"choice": "keep 0", "reason": "x"}, 400), ({"choice": "drop 0"}, 400)):
+            status, _ = h.call("POST", f"/api/decisions/{k0['id']}/reverse", bad)
+            check(status == code, "a reversal names another choice and why", str(bad))
+        r = h.ok("POST", f"/api/decisions/{k0['id']}/reverse", {"choice": "drop 0", "reason": "it was wrong"})
+        status, _ = h.call("POST", f"/api/decisions/{k0['id']}/reverse", {"choice": "drop 0", "reason": "again"})
+        check(status == 409, "a decision is reversed once")
+        agents = {e["detail"]["choice"]: e for e in h.ok("GET", f"/api/record?task={t}")["entries"] if e["action"] == "decision"}
+        mine = agents.get("drop 0", {})
+        check(mine.get("actor") == "person" and mine["detail"]["reverses"] == agents["keep 0"]["seq"] == k0["entry"] and mine["seq"] == r["entry"]
+              and mine["detail"]["tier"] == 1 and mine["detail"]["task"] == t,
+              "the reversal is the person's own decision, naming the agent's entry", str(mine))
+        check(any(e["kind"] == "decision_reversed" and e["data"]["choice"] == "drop 0" for e in h.task(t)["events"]), "the task shows the reversal")
+        check(lv()["store"]["proposal"] is None and lv()["store"]["reversed"] == 1, "one reversal proposes nothing")
+        h.ok("POST", f"/api/decisions/{k1['id']}/reverse", {"choice": "something new", "reason": "neither"})
+        st = lv()["store"]
+        check(st["reversed"] == 2 and (st["proposal"] or {}).get("level") == "ask" and "2 of the agents' 10" in st["proposal"]["why"],
+              "two reversals in ten propose asking first", str(st))
+        new_one = next(e for e in h.ok("GET", f"/api/record?task={t}")["entries"] if e["action"] == "decision" and e["detail"]["choice"] == "something new")
+        check(new_one["detail"]["options"] == ["keep 1", "drop 1", "something new"], "a choice of the person's own joins the options", str(new_one["detail"]))
+        h.ok("POST", f"/api/projects/{pid}/decision-level/put-off", {"area": "store"})
+        check(lv()["store"]["proposal"] is None and lv()["store"]["level"] == "report"
+              and any(e["action"] == "project.decision_proposal_put_off" for e in h.ok("GET", "/api/record")["entries"]),
+              "a proposal put off is not shown, the level stays, and the record says so")
+        h.ok("POST", f"/api/projects/{pid}/decision-level", {"area": "store", "level": "ask", "because": "accepted a proposal"})
+        check(lv()["store"]["level"] == "ask", "the person sets the level")
+        week = subprocess.run([WORKROOM, "record", "decisions", "--home", str(home), "--json"], capture_output=True, text=True)
+        rows = {r["area"]: r for r in json.loads(week.stdout or "{}").get("weeks", [])}
+        check(week.returncode == 0 and rows.get("store", {}).get("reversals") == 2, "the weekly count of the record counts the reversals", week.stdout + week.stderr)
+
+    for part in (part31, part30, part29, part19, part20, part21, part23, part24, part25, part27, part28, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
         try:
             part()
         except Exception as e:
