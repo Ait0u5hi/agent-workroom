@@ -236,6 +236,49 @@ pub fn branch_exists(repo: &Path, branch: &str) -> bool {
     .is_ok_and(|(code, _, _)| code == 0)
 }
 
+/// Make `copy` hold exactly the files of `commit`, for a check: what the commit tracks, as it is in the commit, and
+/// beside it only what the project's ignore rules ignore and an earlier check left there (its build output, so a
+/// check need not start every build again). Nothing comes from the worktree itself: no file an agent or a tool left
+/// there and did not commit, no empty folder, no build output the agent made. `index` is the copy's own git index
+/// (a file Workroom keeps beside it), so a file that did not change is not written again and keeps its time.
+///
+/// What this does not promise: that the ignored files an earlier check left are sound. A check runs the project's
+/// own commands on the agent's code, and that code can write there; the copy is the task's alone, so what one check
+/// leaves reaches only later checks of the same task.
+pub fn check_copy(worktree: &Path, commit: &str, copy: &Path, index: &Path) -> Result<(), String> {
+    if !copy.is_absolute() || !index.is_absolute() {
+        return Err("the check's copy and its index need absolute paths".into());
+    }
+    let git_dir = one_line(worktree, &["rev-parse", "--absolute-git-dir"])?;
+    let commit = one_line(
+        worktree,
+        &["rev-parse", "--verify", &format!("{commit}^{{commit}}")],
+    )?;
+    let copy_s = copy.to_string_lossy();
+    let in_copy = |args: &[&str]| -> Result<(), String> {
+        let mut all = vec!["--git-dir", &git_dir, "--work-tree", &copy_s];
+        all.extend_from_slice(args);
+        let out = command(worktree, &all)
+            .env("GIT_INDEX_FILE", index)
+            .output()
+            .map_err(|e| format!("git could not be started: {e}"))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "git {} failed: {}",
+                verb(args),
+                String::from_utf8_lossy(&out.stderr).trim()
+            ))
+        }
+    };
+    // The commit's files, written where they differ from the copy (a check may have changed one): `--reset`
+    // overwrites what is in the way.
+    in_copy(&["read-tree", "--reset", "-u", &commit])?;
+    // Everything else that is not ignored goes, empty folders and other repositories inside included.
+    in_copy(&["clean", "-ffdq"])
+}
+
 /// Take a task's worktree out of the repository again. The branch stays.
 pub fn worktree_remove(repo: &Path, worktree: &Path) -> Result<(), String> {
     let wt = worktree.to_string_lossy();
@@ -1039,6 +1082,69 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn a_check_copy_holds_the_commit_and_the_checks_own_build_output() {
+        let (temp, dir, wt) = Temp::repo("checkcopy");
+        std::fs::write(dir.join(".gitignore"), "target/\n").unwrap();
+        commit_all(&dir, "ignore", "test").unwrap().unwrap();
+        worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+        std::fs::create_dir_all(wt.join("src")).unwrap();
+        std::fs::write(wt.join("src/lib.txt"), "work\n").unwrap();
+        let first = commit_all(&wt, "work", "agent").unwrap().unwrap();
+        // Left in the worktree and in no commit: an empty folder a tool made, an ignored build folder the agent
+        // made, and a file written after the commit.
+        std::fs::create_dir_all(wt.join("crates/.claude/.cc-writes")).unwrap();
+        std::fs::create_dir_all(wt.join("target/debug")).unwrap();
+        std::fs::write(wt.join("target/debug/planted"), "agent's\n").unwrap();
+        std::fs::write(wt.join("late.txt"), "not committed\n").unwrap();
+        let (copy, index) = (temp.0.join("copy"), temp.0.join("copy.index"));
+        std::fs::create_dir(&copy).unwrap();
+        check_copy(&wt, &first, &copy, &index).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(copy.join("src/lib.txt")).unwrap(),
+            "work\n"
+        );
+        assert!(copy.join("a.txt").is_file() && copy.join(".gitignore").is_file());
+        for absent in ["crates", "target", "late.txt", ".git"] {
+            assert!(!copy.join(absent).exists(), "{absent} came into the copy");
+        }
+        // The check builds, changes a tracked file and leaves a stray of its own.
+        std::fs::create_dir_all(copy.join("target/debug")).unwrap();
+        std::fs::write(copy.join("target/debug/built"), "check's\n").unwrap();
+        std::fs::write(copy.join("a.txt"), "changed by the check\n").unwrap();
+        std::fs::create_dir_all(copy.join("stray/empty")).unwrap();
+        std::fs::write(copy.join("notes.txt"), "stray\n").unwrap();
+        // The next commit: one file changed, one removed.
+        std::fs::write(wt.join("src/lib.txt"), "more work\n").unwrap();
+        std::fs::remove_file(wt.join("a.txt")).unwrap();
+        std::fs::remove_file(wt.join("late.txt")).unwrap();
+        let second = commit_all(&wt, "more", "agent").unwrap().unwrap();
+        check_copy(&wt, &second, &copy, &index).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(copy.join("src/lib.txt")).unwrap(),
+            "more work\n"
+        );
+        assert!(
+            !copy.join("a.txt").exists(),
+            "a file the commit removed stays"
+        );
+        assert_eq!(
+            std::fs::read_to_string(copy.join("target/debug/built")).unwrap(),
+            "check's\n"
+        );
+        for absent in ["stray", "notes.txt", "late.txt", "target/debug/planted"] {
+            assert!(!copy.join(absent).exists(), "{absent} is in the copy");
+        }
+        // Back to the first commit, as a check of it again would: the changed file is as committed.
+        check_copy(&wt, &first, &copy, &index).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(copy.join("a.txt")).unwrap(),
+            "one\n"
+        );
+        assert!(check_copy(&wt, "no-such-commit", &copy, &index).is_err());
+        assert!(check_copy(&wt, &first, Path::new("copy"), &index).is_err());
     }
 
     #[test]

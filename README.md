@@ -165,7 +165,8 @@ again in place once no agent is at work.
    (below) can let a kind of request through or refuse it without asking you.
 4. **Read the diff** in the Changes tab. You can send a follow-up, or have a second agent review the change. The second
    agent may only read. If you gave the project a check command, such as `make test`, the task also shows whether it
-   passed on that commit: the program runs it after each turn, in a sandbox with no network, and tells the reviewer.
+   passed on that commit: the program runs it after each turn on the commit's files alone, in a sandbox with no
+   network, and tells the reviewer.
 5. **Merge it or send it back.** The merge is a local `git merge` into the branch that is checked out in your project
    folder. If the branch conflicts, "Update from" brings the base branch in and the agent resolves it.
 
