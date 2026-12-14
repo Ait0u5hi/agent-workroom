@@ -15,12 +15,17 @@ What it does is written in the prompt, one command a line; other lines are ignor
   env NAME                 say the value of a variable
   signin                   say whether the sign-in link in its home folder leads to a file it can read
   verdict APPROVE          (or REQUEST_CHANGES) end the answer with a verdict line
+  blocks                   say what kinds of parts the prompt had (an image with its type, a resource link with its
+                           name) and the model, thinking level and mode its conversation is set to
   silent                   end the turn without a word, as Antigravity CLI did after a refused command
   only TEXT                the whole answer is TEXT and nothing else, as Copilot CLI sends a failed request to its
                            model service ("Error: You have exceeded your monthly quota ...")
 A line `reviewer: COMMAND` is a command only when the prompt is a review request. Its conversations are kept in
 its home folder, so `session/load` continues the count of turns, and an unknown id is an error, as with a real agent.
-Started with `--sign-in PATH` (a path below its home folder), `session/new` refuses unless that file can be read, as a
+It offers config options (models fast and smart, thinking low and high, modes default, plan and never-ask) and two
+commands, and takes images; started with `--old-lists`, it offers models and modes the older way instead (`models` and
+`modes`, set with `session/set_model` and `session/set_mode`). Every setting it is asked for is said in a line of its
+standard error. Started with `--sign-in PATH` (a path below its home folder), `session/new` refuses unless that file can be read, as a
 real agent that is not signed in does.
 """
 import json, os, subprocess, sys, uuid
@@ -31,6 +36,8 @@ sign_in = args[args.index("--sign-in") + 1] if "--sign-in" in args else None
 store = os.path.join(home, ".fake-acp")
 os.makedirs(store, exist_ok=True)
 offered = {}
+old_lists = "--old-lists" in args
+config = {"model": "fast", "think": "low", "mode": "default"}
 conversation = None
 next_id = 1000
 
@@ -88,9 +95,24 @@ def done(sid, tid, text, failed=False):
                  "content": [{"type": "content", "content": {"type": "text", "text": text}}]})
 
 
+def options():
+    sel = lambda cid, name, cat, values: {"id": cid, "name": name, "category": cat, "type": "select", "currentValue": config[cid],
+                                          "options": [{"value": v, "name": v.capitalize()} for v in values]}
+    return [sel("model", "Model", "model", ["fast", "smart"]), sel("think", "Thinking", "thought_level", ["low", "high"]),
+            sel("mode", "Mode", "mode", ["default", "plan", "never-ask"])]
+
+
+def offer():
+    if old_lists:
+        return {"models": {"currentModelId": config["model"], "availableModels": [{"modelId": m, "name": m.capitalize()} for m in ("fast", "smart")]},
+                "modes": {"currentModeId": config["mode"], "availableModes": [{"id": m, "name": m} for m in ("default", "plan", "never-ask")]}}
+    return {"configOptions": options()}
+
+
 def run_prompt(msg):
     sid = msg["params"]["sessionId"]
-    prompt = "".join(p.get("text", "") for p in msg["params"]["prompt"] if p.get("type") == "text")
+    blocks = msg["params"]["prompt"]
+    prompt = "".join(p.get("text", "") for p in blocks if p.get("type") == "text")
     conversation["turns"] += 1
     conversation["prompts"].append(prompt)
     save()
@@ -152,6 +174,9 @@ def run_prompt(msg):
             say(sid, last)
         elif verb == "plan":
             update(sid, {"sessionUpdate": "plan", "entries": [{"content": c, "priority": "medium", "status": "pending"} for c in rest.split("|")]})
+        elif verb == "blocks":
+            kinds = [p["type"] + (f" {p['mimeType']}" if p["type"] == "image" else f" {p.get('name')}" if p["type"] == "resource_link" else "") for p in blocks]
+            last = f"parts: {', '.join(kinds)}; model {config['model']}, thinking {config['think']}, mode {config['mode']}"; say(sid, last)
         elif verb == "argv":
             last = "args: " + " ".join(args) + " offered: " + json.dumps(offered, sort_keys=True); say(sid, last)
         elif verb == "env":
@@ -171,12 +196,18 @@ def run_prompt(msg):
     out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
 
 
+def commands():
+    update(conversation["id"], {"sessionUpdate": "available_commands_update", "availableCommands": [
+        {"name": "explain", "description": "Explain the code you point at", "input": {"hint": "what to explain"}},
+        {"name": "tidy", "description": "Tidy the imports"}]})
+
+
 def handle(msg):
     global conversation, offered
     method, mid = msg.get("method"), msg.get("id")
     if method == "initialize":
         offered = msg["params"].get("clientCapabilities", {})
-        out({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True},
+        out({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True, "promptCapabilities": {"image": True}},
              "authMethods": [], "agentInfo": {"name": "fake-acp", "title": "Stand-in ACP agent", "version": "0.1"}}})
     elif method == "session/new":
         if sign_in:
@@ -187,7 +218,8 @@ def handle(msg):
                 return
         conversation = {"id": "conv-" + uuid.uuid4().hex[:12], "turns": 0, "prompts": []}
         save()
-        out({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": conversation["id"]}})
+        out({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": conversation["id"], **offer()}})
+        commands()
     elif method == "session/load":
         sid = msg["params"]["sessionId"]
         path = os.path.join(store, sid + ".json")
@@ -200,7 +232,21 @@ def handle(msg):
         for p in conversation["prompts"]:
             update(sid, {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": p}})
             say(sid, "an earlier answer, sent again")
-        out({"jsonrpc": "2.0", "id": mid, "result": None})
+        out({"jsonrpc": "2.0", "id": mid, "result": offer()})
+        commands()
+    elif method == "session/set_config_option":
+        p = msg["params"]
+        if p["configId"] not in config or p["value"] not in [o["value"] for o in next(x for x in options() if x["id"] == p["configId"])["options"]]:
+            out({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"no such value {p['value']}"}})
+            return
+        config[p["configId"]] = p["value"]
+        sys.stderr.write(f"fake-acp: set {p['configId']} {p['value']}\n")
+        out({"jsonrpc": "2.0", "id": mid, "result": {"configOptions": options()}})
+    elif method in ("session/set_model", "session/set_mode") and old_lists:
+        key, field = ("model", "modelId") if method == "session/set_model" else ("mode", "modeId")
+        config[key] = msg["params"][field]
+        sys.stderr.write(f"fake-acp: set {key} {config[key]}\n")
+        out({"jsonrpc": "2.0", "id": mid, "result": {}})
     elif method == "session/prompt":
         run_prompt(msg)
     elif mid is not None:

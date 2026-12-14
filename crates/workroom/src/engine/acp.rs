@@ -20,6 +20,8 @@ const INIT: i64 = 1;
 const LOAD: i64 = 2;
 const NEW: i64 = 3;
 const PROMPT: i64 = 4;
+/// The first id of the requests that set the task's model, thinking level and mode, one after another, before the prompt.
+const CHOICE: i64 = 10;
 /// A JSON-RPC error: the method is not offered.
 const NO_SUCH_METHOD: i64 = -32601;
 
@@ -39,6 +41,11 @@ pub(super) struct AcpTurn {
     tools: HashSet<String>,
     /// Workroom's note and the project's instructions, sent ahead of the first prompt of a new conversation.
     preamble: String,
+    /// The agent takes images in a prompt.
+    images: bool,
+    /// Requests that set the task's choices, still to be sent before the prompt, and how many were sent.
+    choices: Vec<(String, Value)>,
+    sent_choices: i64,
 }
 
 /// The answer to an ACP permission request: the option of the agent's that allows (or refuses) once, else the one that
@@ -104,12 +111,6 @@ impl Engine {
     ) -> Vec<OsString> {
         let mut argv: Vec<OsString> = vec![agent.fenced_program().into()];
         argv.extend(agent.args.iter().map(OsString::from));
-        if !ctx.model.is_empty() {
-            // ACP version 1 has no stable way to choose a model, and each program names its models its own way.
-            self.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!(
-                "The task names the model {}, which Workroom does not pass to {} yet: it uses the model chosen in the program's own settings.",
-                ctx.model, agent.kind.name())}));
-        }
         end.acp.cwd = lock(&live.fence).work_copy().to_string_lossy().into_owned();
         // The same note and project instructions Claude Code is given as its system prompt; ACP has no such place,
         // so they go ahead of the first prompt of a conversation.
@@ -223,6 +224,13 @@ impl Engine {
                     .unwrap_or("the agent");
                 let version = info["version"].as_str().unwrap_or("");
                 self.note(task_id, "workroom", "agent.acp", json!({"session": sid, "agent": clip(name, 200), "version": clip(version, 100), "protocol": PROTOCOL_VERSION}));
+                end.acp.images = r["agentCapabilities"]["promptCapabilities"]["image"]
+                    .as_bool()
+                    .unwrap_or(false);
+                self.report(
+                    task_id,
+                    json!({"protocol": "acp", "images": end.acp.images}),
+                );
                 let can_load = r["agentCapabilities"]["loadSession"]
                     .as_bool()
                     .unwrap_or(false);
@@ -264,6 +272,7 @@ impl Engine {
                 }
                 end.acp.session = ctx.resume.clone();
                 end.acp.preamble.clear();
+                self.acp_offered(ctx, &v["result"], end);
                 self.acp_open(live, ctx, end);
             }
             Some(NEW) => {
@@ -288,6 +297,7 @@ impl Engine {
                     )
                 });
                 end.acp.session = id;
+                self.acp_offered(ctx, &v["result"], end);
                 self.acp_open(live, ctx, end);
             }
             Some(PROMPT) => {
@@ -344,8 +354,74 @@ impl Engine {
                 end.result = Some(result);
                 self.close_after_result(live);
             }
+            Some(n) if n >= CHOICE => {
+                if let Some(e) = error {
+                    let (method, params) = end
+                        .acp
+                        .choices
+                        .get((n - CHOICE) as usize)
+                        .cloned()
+                        .unwrap_or_default();
+                    self.emit(task_id, sid, "note", json!({"text": format!(
+                        "The agent did not take the task's choice ({method} {params}): {}. It goes on with its own.",
+                        clip(&said(e), 300))}));
+                } else if v["result"]["configOptions"].is_array() {
+                    let offer = composer::acp_offer(&v["result"]);
+                    self.report(task_id, offer);
+                }
+                self.acp_next(live, ctx, end);
+            }
             _ => {}
         }
+    }
+
+    /// What the agent offers, as its conversation opened: kept for the menus, and compared with the task's choices.
+    fn acp_offered(&self, ctx: &TurnCtx, result: &Value, end: &mut TurnEnd) {
+        let offer = composer::acp_offer(result);
+        let model = if offer["models"].is_array() {
+            ctx.model.as_str()
+        } else {
+            ""
+        };
+        if !ctx.model.is_empty() && model.is_empty() {
+            self.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!(
+                "The task names the model {}, but this agent offers no choice of model: it uses the one in its own settings.",
+                ctx.model)}));
+        } else if !model.is_empty()
+            && !offer["models"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|m| m["value"] == model)
+        {
+            self.emit(
+                ctx.task_id,
+                ctx.sid,
+                "note",
+                json!({"text": format!(
+                "The task names the model {model}, which this agent does not offer; it uses {}.",
+                offer["model_now"].as_str().unwrap_or("its own"))}),
+            );
+        }
+        end.acp.choices = composer::acp_choices(&offer, &ctx.model, &ctx.effort, &ctx.mode);
+        end.acp.sent_choices = 0;
+        self.report(ctx.task_id, offer);
+    }
+
+    /// The next of the task's choices, or the prompt when they are all set.
+    fn acp_next(&self, live: &Arc<Live>, ctx: &TurnCtx, end: &mut TurnEnd) {
+        let i = end.acp.sent_choices as usize;
+        if let Some((method, params)) = end.acp.choices.get(i).cloned() {
+            let mut params = params;
+            params["sessionId"] = json!(end.acp.session);
+            end.acp.sent_choices += 1;
+            if let Err(e) = self.send(live, ctx, &request(CHOICE + i as i64, &method, params)) {
+                end.error = Some(e);
+                self.close_after_result(live);
+            }
+            return;
+        }
+        self.acp_prompt(live, ctx, end);
     }
 
     /// The conversation is open: the program has its sign-in by now. It is taken out of the sandbox before the
@@ -364,7 +440,7 @@ impl Engine {
                 json!({"session": ctx.sid, "turn": ctx.turn_id}),
             );
         }
-        self.acp_prompt(live, ctx, end);
+        self.acp_next(live, ctx, end);
     }
 
     fn acp_prompt(&self, live: &Arc<Live>, ctx: &TurnCtx, end: &mut TurnEnd) {
@@ -372,11 +448,26 @@ impl Engine {
         if !text.is_empty() {
             text.push_str("\n\n[The person's request]\n\n");
         }
-        text.push_str(&ctx.prompt);
+        text.push_str(&ctx.extra.text_after(&ctx.prompt));
+        let mut blocks = vec![json!({"type": "text", "text": text})];
+        // A file the person pointed at with @: the agent is given where it is in its working folder.
+        for path in &ctx.extra.mentions {
+            blocks.push(json!({"type": "resource_link", "name": path,
+                "uri": format!("file://{}/{}", end.acp.cwd.trim_end_matches('/'), path)}));
+        }
+        if !ctx.extra.images.is_empty() {
+            if end.acp.images {
+                blocks.extend(ctx.extra.images.iter().map(
+                    |(kind, data, _)| json!({"type": "image", "mimeType": kind, "data": data}),
+                ));
+            } else {
+                self.emit(ctx.task_id, ctx.sid, "note", json!({"text": "This agent does not take images, so the attached images were not sent; the words were."}));
+            }
+        }
         let prompt = request(
             PROMPT,
             "session/prompt",
-            json!({"sessionId": end.acp.session, "prompt": [{"type": "text", "text": text}]}),
+            json!({"sessionId": end.acp.session, "prompt": blocks}),
         );
         if let Err(e) = self.send(live, ctx, &prompt) {
             end.error = Some(e);
@@ -419,6 +510,14 @@ impl Engine {
                 end.acp.message.push_str(&text_of(&u["content"]));
             }
             "agent_thought_chunk" => end.acp.thought.push_str(&text_of(&u["content"])),
+            "available_commands_update" => self.report(
+                task_id,
+                json!({"commands": composer::commands_of(&u["availableCommands"], |c| c["input"]["hint"].clone())}),
+            ),
+            "current_mode_update" => {
+                self.report(task_id, json!({"mode_now": u["currentModeId"]}))
+            }
+            "config_option_update" => self.report(task_id, composer::acp_offer(u)),
             "tool_call" => {
                 self.flush_acp(ctx, end);
                 let id = u["toolCallId"].as_str().unwrap_or("").to_string();
@@ -535,6 +634,9 @@ impl Engine {
                 )
             }
         };
+        if let Some(why) = turn::plan_refuses(ctx, &tool) {
+            return auto(false, why);
+        }
         let edits = rules::Kind::of(&tool) == rules::Kind::Edits;
         let command = rules::command_of(&tool, &input);
         let decision = match rules::decide(

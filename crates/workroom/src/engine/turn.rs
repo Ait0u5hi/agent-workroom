@@ -2,8 +2,29 @@
 
 use super::*;
 
+/// In plan mode the author changes no file, whatever the rules and grants say: the request is refused before them.
+pub(super) fn plan_refuses(ctx: &TurnCtx, tool: &str) -> Option<&'static str> {
+    (ctx.role == "author" && ctx.mode == "plan" && rules::Kind::of(tool) == rules::Kind::Edits).then_some(
+        "The task is in plan mode: no file is changed until the person switches the mode. Propose the change instead.",
+    )
+}
+
+/// The id of Workroom's `initialize` control request to Claude Code, which it answers with its models and commands.
+const OFFER_REQUEST: &str = "workroom-offer";
+
 impl Engine {
     pub(super) fn begin_turn(self: &Arc<Self>, sid: i64, text: &str, by: &str) -> R<i64> {
+        self.begin_turn_with(sid, text, by, composer::Extra::default())
+    }
+
+    /// A turn whose prompt has files or images with it, or points at files of the work copy.
+    pub(super) fn begin_turn_with(
+        self: &Arc<Self>,
+        sid: i64,
+        text: &str,
+        by: &str,
+        mut extra: composer::Extra,
+    ) -> R<i64> {
         // Every run of an agent comes through here: a follow-up, a review, an update and a retry as well as a start.
         self.require_consent()?;
         let _one_at_a_time = lock(&self.starting);
@@ -48,6 +69,8 @@ impl Engine {
             let n = db::one(c, "SELECT COUNT(*) AS n FROM turns WHERE session_id = ?1", params![sid])?;
             Ok((id, n.map_or(1, |n| n["n"].as_i64().unwrap_or(1))))
         })?;
+        extra.mentions =
+            composer::mentions_in(text, Path::new(task["worktree"].as_str().unwrap_or("")));
         let ctx = TurnCtx {
             sid,
             task_id,
@@ -65,21 +88,25 @@ impl Engine {
                     .unwrap_or(0.0)
             },
             model: task["model"].as_str().unwrap_or("").to_string(),
+            effort: task["effort"].as_str().unwrap_or("").to_string(),
             mode: task["mode"].as_str().unwrap_or("ask").to_string(),
             worktree: PathBuf::from(task["worktree"].as_str().unwrap_or("")),
             base_sha: task["base_sha"].as_str().unwrap_or("").to_string(),
+            extra,
         };
+        let attached = ctx.extra.shown();
         self.emit(
             task_id,
             sid,
             "prompt",
-            json!({"text": text, "by": by, "role": role, "turn": turn_id}),
+            json!({"text": text, "by": by, "role": role, "turn": turn_id, "attachments": attached, "mentions": ctx.extra.mentions}),
         );
         self.note(
             task_id,
             by,
             "prompt.send",
-            json!({"session": sid, "turn": turn_id, "role": role, "resumes": ctx.resume, "text": clip(text, 2000)}),
+            json!({"session": sid, "turn": turn_id, "role": role, "resumes": ctx.resume, "text": clip(text, 2000),
+                "attachments": attached, "mentions": ctx.extra.mentions, "model": ctx.model, "effort": ctx.effort, "mode": ctx.mode}),
         );
         self.set_task(
             task_id,
@@ -106,6 +133,8 @@ impl Engine {
                         // The project's check, on what this turn committed.
                         me.check_after_turn(ctx.task_id);
                     }
+                    // A message the person wrote while this turn ran goes now.
+                    me.send_queued(ctx.task_id);
                 }));
                 if ran.is_err() {
                     me.abandon_turn(&live, &ctx, "Workroom hit a fault of its own in this turn");
@@ -221,9 +250,14 @@ impl Engine {
             // A task made before the rules refused file edits does not edit without asking now: the request comes
             // to the rules, which refuse it. The rules are the project's, when it has its own.
             add(&["--permission-mode", "acceptEdits"]);
+        } else if ctx.mode == "plan" {
+            add(&["--permission-mode", "plan"]);
         }
         if !ctx.model.is_empty() {
             add(&["--model", &ctx.model]);
+        }
+        if !ctx.effort.is_empty() {
+            add(&["--effort", &ctx.effort]);
         }
         if !ctx.resume.is_empty() {
             add(&["--resume", &ctx.resume]);
@@ -391,12 +425,24 @@ impl Engine {
             })
         });
         let first = if acp {
-            self.acp_first()
+            vec![self.acp_first()]
         } else {
-            json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": ctx.prompt}]}})
+            // What the program offers (its models and commands) comes back first; it costs no call to the model.
+            let mut content =
+                vec![json!({"type": "text", "text": ctx.extra.text_after(&ctx.prompt)})];
+            content.extend(ctx.extra.images.iter().map(|(kind, data, _)| {
+                json!({"type": "image", "source": {"type": "base64", "media_type": kind, "data": data}})
+            }));
+            vec![
+                json!({"type": "control_request", "request_id": OFFER_REQUEST, "request": {"subtype": "initialize"}}),
+                json!({"type": "user", "message": {"role": "user", "content": content}}),
+            ]
         };
-        if let Err(e) = self.send(live, ctx, &first) {
-            end.error = Some(e);
+        for message in &first {
+            if let Err(e) = self.send(live, ctx, message) {
+                end.error = Some(e);
+                break;
+            }
         }
         if let Some(stdout) = stdout {
             let mut reader = BufReader::new(stdout);
@@ -477,6 +523,10 @@ impl Engine {
         match v["type"].as_str().unwrap_or("") {
             "system" if v["subtype"] == "init" && !end.init_seen => {
                 end.init_seen = true;
+                self.report(
+                    task_id,
+                    json!({"model_now": v["model"], "mode_now": v["permissionMode"]}),
+                );
                 let id = v["session_id"].as_str().unwrap_or("");
                 let _ = self.db(|c| {
                     db::exec(
@@ -550,6 +600,24 @@ impl Engine {
                 }
             }
             "control_request" => self.on_control(live, ctx, &v),
+            "control_response" if v["response"]["request_id"] == OFFER_REQUEST => {
+                // The program's models and commands. Its account is not kept.
+                let r = &v["response"]["response"];
+                if v["response"]["subtype"] == "success" {
+                    let models: Vec<Value> = r["models"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|m| json!({"value": m["value"], "name": m["displayName"], "description": m["description"],
+                            "efforts": m["supportedEffortLevels"]}))
+                        .collect();
+                    self.report(
+                        task_id,
+                        json!({"protocol": "claude", "models": models, "images": true,
+                            "commands": composer::commands_of(&r["commands"], |c| c["argumentHint"].clone())}),
+                    );
+                }
+            }
             "result" => {
                 self.emit(
                     task_id,
@@ -648,6 +716,9 @@ impl Engine {
                 )
             }
         };
+        if let Some(why) = plan_refuses(ctx, &tool) {
+            return auto(false, why);
+        }
         let command = rules::command_of(&tool, &input);
         match rules::decide(
             &ctx.role,

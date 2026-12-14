@@ -38,6 +38,7 @@ use agent::wall;
 mod acp;
 mod adding;
 mod check;
+mod composer;
 mod decisions;
 mod recover;
 mod restart;
@@ -403,9 +404,13 @@ struct TurnCtx {
     /// What the resumed conversation had cost before this turn, by its own count (0 for a new one).
     cost_before: f64,
     model: String,
+    /// The thinking level chosen for the task; empty leaves it to the agent.
+    effort: String,
     mode: String,
     worktree: PathBuf,
     base_sha: String,
+    /// Files and images that go with the prompt, and files of the work copy it points at.
+    extra: composer::Extra,
 }
 
 #[derive(Default)]
@@ -814,6 +819,8 @@ impl Engine {
                     .collect(),
             );
             project["agent"] = json!({
+                "id": a.id,
+                "kind": a.kind.name(),
                 "network": a.egress.iter().map(|(h, p)| format!("{h}:{p}")).collect::<Vec<_>>(),
                 "rules": {
                     "edits": a.rules.edits.word(),
@@ -860,6 +867,7 @@ impl Engine {
             "home": self.home.to_string_lossy(),
             "agent": {
                 "id": agent.id,
+                "kind": agent.kind.name(),
                 "program": agent.program.to_string_lossy(),
                 "sign_in": if agent.login_file.is_some() { "the program's own sign-in, shown to it read-only" } else { "none" },
                 "network": agent.egress.iter().map(|(h, p)| format!("{h}:{p}")).collect::<Vec<_>>(),
@@ -874,6 +882,8 @@ impl Engine {
             },
             "projects": projects,
             "tasks": tasks,
+            // What each agent last said it offers: the reply box's menus, for a task whose agent has not reported yet.
+            "agent_reports": self.reports_by_agent(),
             "last_event": last.map_or(json!(0), |l| l["id"].clone()),
             "waiting": waiting,
         }))
@@ -972,6 +982,7 @@ impl Engine {
             "rules": self.grants(task_id).iter().map(|g| if g.project { format!("{} (this project)", g.words()) } else { g.words() }).collect::<Vec<_>>(),
             "review": review,
             "check": self.last_check(task_id),
+            "queued": self.queued(task_id)?,
             "events_cut": events.len() >= MAX_VIEW_EVENTS,
             "events": Self::parse_events(events),
         }))
