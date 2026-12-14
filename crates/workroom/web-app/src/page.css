@@ -406,6 +406,29 @@ table.projects td { vertical-align:middle; }
 .msg .who { font-size:12.5px; font-weight:600; } .msg .who span { color:var(--faint); font-weight:400; }
 .msg .body > * { margin-top:6px; }
 .say { white-space:pre-wrap; line-height:1.55; }
+/* An agent's words as Markdown (lib/Markdown.tsx): spacing as chat programs use it, wide code and tables scroll in their own
+   box so the conversation never scrolls sideways. */
+.say.md-say, .review-text.md-say { white-space:normal; }
+.md { min-width:0; overflow-wrap:anywhere; }
+.md > :first-child { margin-top:0; } .md > :last-child { margin-bottom:0; }
+.md p { margin:0 0 8px; }
+.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { margin:14px 0 6px; font-weight:650; line-height:1.3; }
+.md h1 { font-size:18px; } .md h2 { font-size:16.5px; } .md h3 { font-size:15px; } .md h4, .md h5, .md h6 { font-size:14px; }
+.md ul, .md ol { margin:0 0 8px; padding-left:22px; }
+.md li { margin:2px 0; } .md li > p { margin:0 0 4px; } .md li > ul, .md li > ol { margin:2px 0 4px; }
+.md li:has(> input[type=checkbox]) { list-style:none; margin-left:-20px; } .md li > input[type=checkbox] { margin:0 6px 0 0; vertical-align:-2px; }
+.md code { background:var(--hover2); border-radius:4px; padding:1px 5px; font-size:0.88em; overflow-wrap:anywhere; }
+.md pre.md-pre { margin:6px 0 10px; padding:9px 11px; background:var(--well); border:1px solid var(--line); border-radius:8px; white-space:pre; overflow-x:auto; overflow-wrap:normal; max-width:100%; line-height:1.45; }
+.md pre.md-pre code { background:none; padding:0; border-radius:0; font-size:12.5px; overflow-wrap:normal; }
+.md blockquote { margin:0 0 8px; padding:2px 0 2px 12px; border-left:3px solid var(--line2); color:var(--dim); }
+.md hr { border:0; border-top:1px solid var(--line); margin:12px 0; }
+.md a { color:var(--info); text-decoration:underline; text-underline-offset:2px; }
+.md .md-nolink, .md .md-img { color:var(--ink2); }
+.md .md-table { max-width:100%; overflow-x:auto; margin:0 0 10px; }
+.md table { border-collapse:collapse; font-size:13px; }
+.md th, .md td { border:1px solid var(--line); padding:4px 9px; text-align:left; vertical-align:top; overflow-wrap:normal; }
+.md th { background:var(--panel2); font-weight:600; }
+.md del { color:var(--dim); }
 /* An agent's steps between two things it says: one line that counts them, opened to one line per step. */
 .steps { margin-top:6px; }
 .steps > summary { display:inline-flex; align-items:center; gap:8px; cursor:pointer; list-style:none; color:var(--dim); font-size:13px; padding:3px 8px 3px 4px; border-radius:6px; max-width:100%; }
