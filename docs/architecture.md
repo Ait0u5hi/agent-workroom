@@ -38,6 +38,15 @@ Each step goes into the record.
 
 The top of each source file says what it promises and what it does not.
 
+The page is HTML, CSS and JavaScript in `crates/workroom/web`, built into the program, with no build step of its own,
+except for one part. The task's reply box (`web/chat.js`) is a small React program on
+[assistant-ui](https://www.assistant-ui.com/), with a [Lexical](https://lexical.dev/) input that turns `/` commands and
+`@` files into chips, and [Radix](https://www.radix-ui.com/) menus: the parts most agent workbenches build their reply
+box from. Its source is `crates/workroom/web-chat`. The built file is committed, so building Workroom still needs no
+Node; `make chat` builds it again, and CI fails when the committed file is not what the source builds. The page stays the
+source of truth: it hands the box a view of the task and the actions it may take, and draws the conversation itself.
+The licences of the packages in `chat.js` are in `web/chat-licences.txt`, served beside it.
+
 ## What is trusted
 
 Trusted: you, your user account, the kernel, bubblewrap, git, and this program. **Not** trusted: what an agent writes or
