@@ -44,6 +44,7 @@ mod agents_page;
 mod chats;
 mod check;
 mod composer;
+mod intake;
 mod mcp;
 mod orgs;
 mod probe;
@@ -476,6 +477,10 @@ pub struct Engine {
     flowing: Mutex<HashSet<i64>>,
     /// Tasks whose workflow runs a command now, each with the flag that stops it.
     commands: Mutex<HashMap<i64, Arc<AtomicBool>>>,
+    /// Schedules' next times and hooks' counts, in memory (`intake.rs`).
+    intake: Mutex<intake::Intake>,
+    /// Held while a schedule or a hook makes an item: one at a time.
+    firing: Mutex<()>,
     /// This engine, for what starts a thread from a place that has only `&self`.
     me: std::sync::OnceLock<std::sync::Weak<Engine>>,
 }
@@ -567,6 +572,8 @@ impl Engine {
             agents: Mutex::new(agents),
             flowing: Mutex::new(HashSet::new()),
             commands: Mutex::new(HashMap::new()),
+            intake: Mutex::new(intake::Intake::default()),
+            firing: Mutex::new(()),
             me: std::sync::OnceLock::new(),
         });
         let _ = engine.me.set(Arc::downgrade(&engine));
@@ -586,6 +593,7 @@ impl Engine {
         engine.recover();
         engine.flow_recover();
         engine.probe_agents();
+        engine.start_schedules();
         Ok(engine)
     }
 
@@ -674,6 +682,12 @@ impl Engine {
     ) -> Result<u64, String> {
         // An entry about a task or a project says which organization it happened in, unless its writer said so.
         let mut detail = detail;
+        // An entry written while a workflow's list of actions runs says who or what set that run off.
+        if !detail.contains_key("principal") {
+            if let Some(principal) = actions::acting_for() {
+                detail.insert("principal".into(), LValue::Str(principal));
+            }
+        }
         if !detail.contains_key("org") {
             if let Some(org) = self.org_of_subject(subject, &detail) {
                 detail.insert("org".into(), LValue::Str(org));
@@ -1338,6 +1352,7 @@ impl Engine {
         crate::consent::Facts::of(&agents.every, &self.home)
             .with_projects(&agents.projects, &agents.own)
             .with_choices(&agents.choices)
+            .with_intake(agents.schedules_on, agents.hooks_run)
             .with_mcp(&agents.mcp)
     }
 

@@ -4,6 +4,35 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Work that starts by itself: schedules and webhooks. Each makes a new item in a workflow; neither runs unless
+  this machine's settings say so.
+  - **Schedules** ([docs/workflows.md](docs/workflows.md#schedules)): a workflow file may have `schedules:`, each
+    with an `id`, a five-field `cron` line (UTC, or a named `tz`), a `title`, and a `project` named by a word, never
+    a folder. They fire only where `intake.schedules` is `on` (a new setting, off by default) and a project
+    carries the word (`workroom config project DIR set intake WORD`). A time that passed while Workroom was not
+    running is not caught up; a schedule makes no second item while its last has not ended (`overlap: skip`,
+    or `allow`). `GET /api/schedules`, `POST /api/schedules/ORG/WORKFLOW/ID/fire`, `workroom config schedules`.
+  - **Webhooks** ([docs/intake.md](docs/intake.md)): `[hooks.ID]` in the settings file names a project and a
+    workflow; `POST /hooks/ID` makes an item from a request signed as
+    [Standard Webhooks](https://www.standardwebhooks.com/) sign. **This address is answered without the page
+    password**, by the signature alone; a request that is unsigned, wrongly signed, more than five minutes old,
+    over 256 KB or one of more than 30 a minute is refused and leaves only a count. The hook's key is made by
+    Workroom (`POST /api/hooks/ID/secret`, shown once) and kept in a file of the data folder that only its owner
+    reads. An item a hook made holds the request's body as fenced data and **waits for you**
+    (`POST /api/tasks/N/release`); `intake.hooks_start = run` lets such items run by themselves.
+    `GET`/`POST /api/hooks`, `workroom config hooks`.
+  - "Before you start" names either setting when it is on, and asks again when one is turned on. Its text for
+    a setup with both off is unchanged, so it is not shown again for this.
+  - In the record: `schedule.fire`, `schedule.skip`, `hook.receive`, `hook.refuse`, `hook.add`, `hook.change`,
+    `hook.remove`, `hook.secret`, `task.release`; a task made by a schedule or hook has that as its actor and its
+    `source`.
+- A workflow file changed by hand is written to the record: `workflow.change` by the actor `file`, with the new
+  text, once for each version Workroom reads. The first time, each file it has not seen is written once.
+- Every record entry a workflow's run writes has `detail.principal` (who or what set the run off), the ones
+  written on the way too: `task.start`, `prompt.send`, `workflow.prompt`, `workflow.interrupted`.
+- New dependencies: `jiff` (time zones and the calendar for schedules), `hmac` (the webhook signature) and
+  `base64ct` (already built as a dependency of the password hash, now used directly).
+
 - **Tools (MCP servers) for named agents.** A tool is a table `[mcp.ID]` of the settings file: a program that runs
   inside the agent's sandbox (`command`, `args`, `env`) or a remote server over HTTPS (`url`). A named agent's file
   lists the tools its tasks are given (`tools: [docs, search]`); an agent that lists none gets no MCP server at all.

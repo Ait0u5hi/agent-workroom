@@ -11,7 +11,8 @@
     "name": { "type": "string", "minLength": 1, "maxLength": 60, "description": "Free text, one line." },
     "about": { "type": "string", "maxLength": 300, "description": "One line about it." },
     "start": { "$ref": "#/$defs/word", "description": "The id of the step a new item is in." },
-    "steps": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "$ref": "#/$defs/step" } }
+    "steps": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "$ref": "#/$defs/step" } },
+    "schedules": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/schedule" }, "description": "Times at which the workflow gets a new item by itself. They fire only where the machine's setting intake.schedules is on." }
   },
   "$defs": {
     "word": {
@@ -19,6 +20,21 @@
       "pattern": "^[a-z][a-z0-9-]*$",
       "maxLength": 40,
       "description": "A fixed word: a lower-case letter, then lower-case letters, digits and dashes."
+    },
+    "schedule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "cron", "title", "project"],
+      "properties": {
+        "id": { "$ref": "#/$defs/word", "description": "Fixed: the record names the schedule by it." },
+        "cron": { "type": "string", "maxLength": 200, "description": "Five fields: minute hour day-of-month month day-of-week. *, numbers, a-b, */n and lists; jan-dec and sun-sat by name." },
+        "tz": { "type": "string", "maxLength": 64, "default": "UTC", "description": "The time zone the cron line is in, by its name (Europe/Berlin). UTC when not said." },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200, "description": "The title of each item it makes." },
+        "prompt": { "type": "string", "description": "The item's text. Its title when not said." },
+        "project": { "$ref": "#/$defs/word", "description": "The word a project carries in the settings of the machine (intake = \"WORD\" in the project's table). Never a folder." },
+        "agent": { "$ref": "#/$defs/word", "description": "A named agent of the same organization the item is made to run as." },
+        "overlap": { "enum": ["skip", "allow"], "default": "skip", "description": "skip: nothing is made while the item this schedule made last has not ended." }
+      }
     },
     "step": {
       "type": "object",
