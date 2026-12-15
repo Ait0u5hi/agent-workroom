@@ -24,8 +24,13 @@ would switch it off. It sets `pushcheck.ownHooks` instead, which asks the global
 
 ## What is checked
 
-`scripts/check_public_text.py` describes every rule at its top. A file outside its list of allowed places is refused
-too, so a new kind of file is a decision and not an accident.
+`scripts/check_public_text.py` describes every rule at its top. A file that matches no line of
+`.github/public-text-files.txt` is refused too, so a new kind of file is a decision and not an accident.
+
+The check is a copy, byte for byte, of `scripts/check-public-text.py` in
+[gh-workflows](https://github.com/Ait0u5hi/gh-workflows), which keeps the full tests of every rule.
+`scripts/vendored.sha256` records the copy's hash and source commit, and `make test-checks` fails when the file
+differs from it. To change the check, change it there and copy it here again.
 
 The names of private machines, repositories and people are a special case: a list of them in this repository would
 publish them. The list stays outside. A maintainer's clone reads it from a file, CI can read it from the secret
