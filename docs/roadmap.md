@@ -1,3 +1,5 @@
+<!-- visibility: public -->
+
 # Roadmap
 
 There are no dates. The order is what the next piece needs.

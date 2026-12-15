@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The public-text check is now a byte-for-byte copy of the one in gh-workflows, pinned by hash in
+  `scripts/vendored.sha256` (`make test-checks` fails on a stale copy). It adds the rules for internal documents and
+  for paths and names in other spellings. The list of files this repository may hold moved to
+  `.github/public-text-files.txt`, and `docs/roadmap.md` says at its top that it is written for users.
+
 - Budgets ([docs/budgets.md](docs/budgets.md)). Every turn of an agent is metered with what its program itself
   reported: tokens in, out and of the cache, the model, and a cost in US dollars where the program names one
   (Claude Code's `total_cost_usd`, which is its own estimate; an ACP agent's optional `cost` when it is in USD).
