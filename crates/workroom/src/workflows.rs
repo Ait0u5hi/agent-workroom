@@ -49,7 +49,22 @@ pub const ORG_DEFAULT: &str = "default";
 /// The five kinds of step, in the order a board shows them (`category_rank`; inside one, the file's order). `done` and `stopped` are final.
 pub const CATEGORIES: [&str; 5] = ["backlog", "active", "waiting", "done", "stopped"];
 /// The keys a workflow file may have.
-pub const KEYS: [&str; 6] = ["schema", "id", "name", "about", "start", "steps"];
+pub const KEYS: [&str; 7] = [
+    "schema",
+    "id",
+    "name",
+    "about",
+    "start",
+    "steps",
+    "schedules",
+];
+/// What a schedule may say.
+pub const SCHEDULE_KEYS: [&str; 8] = [
+    "id", "cron", "tz", "title", "prompt", "project", "agent", "overlap",
+];
+/// What a schedule does when the item it made last has not ended: `skip` this time, or `allow` a second one.
+pub const OVERLAPS: [&str; 2] = ["skip", "allow"];
+pub const MAX_SCHEDULES: usize = 20;
 /// The keys a step may have.
 pub const STEP_KEYS: [&str; 12] = [
     "id",
@@ -275,6 +290,34 @@ pub fn is_final(category: &str) -> bool {
     category == "done" || category == "stopped"
 }
 
+/// A time at which the workflow gets a new item by itself, where the machine's settings let schedules fire.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Schedule {
+    pub id: String,
+    /// Five fields (`cron.rs`), in `tz`.
+    pub cron: String,
+    /// A time zone's name; empty is UTC.
+    pub tz: String,
+    pub title: String,
+    /// The item's text; empty: its title.
+    pub prompt: String,
+    /// The word a project carries in this machine's settings (`intake = "WORD"`), never a folder.
+    pub project: String,
+    /// A named agent of the organization the item is made to run as; empty: the project's.
+    pub agent: String,
+    /// `skip` or `allow`.
+    pub overlap: String,
+    pub line: usize,
+}
+
+impl Schedule {
+    pub fn json(&self) -> Value {
+        json!({"id": self.id, "cron": self.cron, "tz": if self.tz.is_empty() { "UTC" } else { &self.tz },
+            "title": self.title, "prompt": self.prompt, "project": self.project, "agent": self.agent,
+            "overlap": self.overlap, "line": self.line})
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Workflow {
     pub id: String,
@@ -282,6 +325,7 @@ pub struct Workflow {
     pub about: String,
     pub start: String,
     pub steps: Vec<Step>,
+    pub schedules: Vec<Schedule>,
 }
 
 /// One arrow of the graph: from a step to a step. `kind` says what makes it: `outcome` (with its word),
@@ -334,7 +378,12 @@ impl Workflow {
                 v
             })
             .collect();
-        json!({"schema": SCHEMA, "id": self.id, "name": self.name, "about": self.about, "start": self.start, "steps": steps})
+        let mut v = json!({"schema": SCHEMA, "id": self.id, "name": self.name, "about": self.about, "start": self.start, "steps": steps});
+        // A workflow with none reads as it did before there were schedules.
+        if !self.schedules.is_empty() {
+            v["schedules"] = self.schedules.iter().map(Schedule::json).collect();
+        }
+        v
     }
 
     /// Every arrow, in the file's order: each step's outcome words, then its `move_to` actions, then its
@@ -937,6 +986,93 @@ impl Reader {
         whole.then_some(Action::CreateItems(out))
     }
 
+    fn schedule(&mut self, item: &Item) -> Option<Schedule> {
+        let entries = self.map(item, "a schedule")?;
+        self.keys(entries, &SCHEDULE_KEYS, "a schedule");
+        let mut s = Schedule {
+            overlap: OVERLAPS[0].into(),
+            line: item.line,
+            ..Schedule::default()
+        };
+        let mut whole = true;
+        for e in entries {
+            let v = &e.value;
+            let read = match e.key.as_str() {
+                "id" => self.word(v, "a schedule's id").map(|t| s.id = t),
+                "cron" => self.text(v, "cron").and_then(|t| {
+                    match crate::cron::Cron::parse(&t) {
+                        Ok(_) => {
+                            s.cron = t;
+                            Some(())
+                        }
+                        Err(why) => {
+                            self.no(v.line, format!("cron: {why}"));
+                            None
+                        }
+                    }
+                }),
+                "tz" => self.text(v, "tz").and_then(|t| {
+                    if crate::cron::zone_name_ok(&t) {
+                        s.tz = if t == "UTC" { String::new() } else { t };
+                        Some(())
+                    } else {
+                        self.no(v.line, format!("tz {t:?} is not a time zone's name (such as Europe/Berlin, or UTC)"));
+                        None
+                    }
+                }),
+                "title" => self.line(v, "title", 200).map(|t| s.title = t),
+                "prompt" => self.text(v, "prompt").map(|t| {
+                    if t.len() > agent_files::MAX_INSTRUCTIONS {
+                        self.no(v.line, "a schedule's prompt is too long");
+                    }
+                    s.prompt = t
+                }),
+                "project" => self
+                    .text(v, "project")
+                    .and_then(|t| {
+                        if word_ok(&t) {
+                            s.project = t;
+                            Some(())
+                        } else {
+                            self.no(
+                                v.line,
+                                format!("project {t:?} must be {WORD_RULE}: the word a project carries in the settings of the machine (intake = \"WORD\"), never a folder"),
+                            );
+                            None
+                        }
+                    }),
+                "agent" => self.word(v, "agent").map(|t| s.agent = t),
+                "overlap" => self.text(v, "overlap").and_then(|t| {
+                    if OVERLAPS.contains(&t.as_str()) {
+                        s.overlap = t;
+                        Some(())
+                    } else {
+                        self.no(v.line, format!("overlap is {}, not {t:?}", OVERLAPS.join(" or ")));
+                        None
+                    }
+                }),
+                _ => Some(()),
+            };
+            whole &= read.is_some();
+        }
+        for (what, empty) in [
+            ("an id", s.id.is_empty()),
+            ("a cron line (cron: \"0 9 * * 1-5\")", s.cron.is_empty()),
+            ("a title", s.title.trim().is_empty()),
+            (
+                "a project (the word a project carries in the settings of the machine)",
+                s.project.is_empty(),
+            ),
+        ] {
+            // What could not be read is said already.
+            if empty && whole {
+                self.no(item.line, format!("a schedule needs {what}"));
+                whole = false;
+            }
+        }
+        whole.then_some(s)
+    }
+
     fn step(&mut self, item: &Item) -> Option<Step> {
         let entries = self.map(item, "a step")?;
         let mut step = Step {
@@ -1190,6 +1326,22 @@ pub fn parse(stem: &str, text: &str) -> Result<Parsed, Vec<Said>> {
         }
         None => r.no(0, "the file has no steps"),
     }
+    r.step = String::new();
+    if let Some(e) = get("schedules") {
+        if let Some(items) = r.list(&e.value, "schedules") {
+            if items.len() > MAX_SCHEDULES {
+                r.no(e.value.line, format!("more than {MAX_SCHEDULES} schedules"));
+            }
+            for item in items.iter().take(MAX_SCHEDULES) {
+                if let Some(s) = r.schedule(item) {
+                    if w.schedules.iter().any(|x| x.id == s.id) {
+                        r.no(s.line, format!("the schedule id {:?} is there twice", s.id));
+                    }
+                    w.schedules.push(s);
+                }
+            }
+        }
+    }
     // Every step that is named is there, and no id is there twice.
     let mut seen = BTreeSet::new();
     for s in &w.steps {
@@ -1277,6 +1429,17 @@ pub fn check_in(root: &Path, org: &str, w: &Workflow) -> (Vec<Said>, Vec<Said>) 
         step: s.id.clone(),
         text,
     };
+    for s in &w.schedules {
+        if !s.agent.is_empty() {
+            if let Err(why) = agent_files::load(&orgs::agents_of(root, org), &s.agent) {
+                wrong.push(Said {
+                    line: s.line,
+                    step: String::new(),
+                    text: format!("schedule {}: agent {:?}: {why}", s.id, s.agent),
+                });
+            }
+        }
+    }
     for s in &w.steps {
         if !s.agent.is_empty() {
             if let Err(why) = agent_files::load(&orgs::agents_of(root, org), &s.agent) {
@@ -1880,6 +2043,107 @@ steps:
                 .collect::<Vec<_>>()
                 .join(" | "),
         }
+    }
+
+    #[test]
+    fn schedules_read_with_nothing_of_the_machine_in_them() {
+        let head = "schema: 1\nid: daily\nname: Daily\nstart: todo\nsteps:\n  - id: todo\n    name: To do\n    category: backlog\n";
+        let text = format!(
+            "{head}schedules:\n  - id: morning\n    cron: \"0 9 * * 1-5\"\n    tz: Europe/Berlin\n    title: Morning look\n    \
+             prompt: Read the inbox.\n    project: letters\n    agent: builder\n    overlap: allow\n  - id: hourly\n    \
+             cron: \"0 * * * *\"\n    title: Hourly\n    project: letters\n"
+        );
+        let w = parse("daily", &text).unwrap().workflow;
+        assert_eq!(w.schedules.len(), 2);
+        let (a, b) = (&w.schedules[0], &w.schedules[1]);
+        assert_eq!(
+            (
+                a.id.as_str(),
+                a.cron.as_str(),
+                a.tz.as_str(),
+                a.title.as_str(),
+                a.prompt.as_str(),
+                a.project.as_str(),
+                a.agent.as_str(),
+                a.overlap.as_str()
+            ),
+            (
+                "morning",
+                "0 9 * * 1-5",
+                "Europe/Berlin",
+                "Morning look",
+                "Read the inbox.",
+                "letters",
+                "builder",
+                "allow"
+            )
+        );
+        assert_eq!(
+            (
+                b.tz.as_str(),
+                b.prompt.as_str(),
+                b.agent.as_str(),
+                b.overlap.as_str()
+            ),
+            ("", "", "", "skip")
+        );
+        assert_eq!(w.json()["schedules"][1]["tz"], "UTC");
+        // A workflow with none reads as it did before there were schedules: the same parsed form.
+        let plain = parse("daily", head).unwrap().workflow;
+        assert!(plain.schedules.is_empty() && plain.json().get("schedules").is_none());
+        // One schedule with a key set to something else, or taken out (`-`), and whatever follows it.
+        let one = |key: &str, value: &str, after: &str| {
+            let lines: String = [
+                ("id", "s"),
+                ("cron", "\"0 9 * * *\""),
+                ("title", "T"),
+                ("project", "p"),
+                (key, value),
+            ]
+            .iter()
+            .enumerate()
+            .filter(|(i, (k, v))| (*i == 4 || *k != key) && !k.is_empty() && *v != "-")
+            .map(|(_, (k, v))| format!("    {k}: {v}\n"))
+            .collect();
+            refusal("daily", &format!("{head}schedules:\n  -\n{lines}{after}"))
+        };
+        assert_eq!(one("", "", ""), "(it was read)");
+        for (key, value, after, said) in [
+            ("project", "/srv/work/letter", "", "never a folder"),
+            ("project", "../letter", "", "never a folder"),
+            ("cron", "\"61 * * * *\"", "", "cron: minute"),
+            ("cron", "\"@daily\"", "", "five fields"),
+            ("tz", "/etc/passwd", "", "is not a time zone's name"),
+            ("overlap", "queue", "", "overlap is skip or allow"),
+            ("agent", "Not A Word", "", "agent \"Not A Word\" must be"),
+            ("home", "/srv", "", "\"home\" is not a key a schedule has"),
+            ("command", "[\"rm\"]", "", "is not a key a schedule has"),
+            (
+                "",
+                "",
+                "  - id: s\n    cron: \"0 9 * * *\"\n    title: T\n    project: p\n",
+                "the schedule id \"s\" is there twice",
+            ),
+            ("cron", "-", "", "a schedule needs a cron line"),
+            ("title", "-", "", "a schedule needs a title"),
+            ("project", "-", "", "a schedule needs a project"),
+            ("id", "-", "", "a schedule needs an id"),
+        ] {
+            let got = one(key, value, after);
+            assert!(got.contains(said), "{key}: {value}: {got}");
+        }
+        let many: String = (0..=MAX_SCHEDULES)
+            .map(|i| {
+                format!("  - id: s{i}\n    cron: \"0 9 * * *\"\n    title: T\n    project: p\n")
+            })
+            .collect();
+        let got = refusal("daily", &format!("{head}schedules:\n{many}"));
+        assert!(
+            got.contains("more than 20 schedules") || got.contains("too long a list"),
+            "{got}"
+        );
+        assert!(refusal("daily", &format!("{head}schedules: daily\n"))
+            .contains("schedules must be a list"));
     }
 
     #[test]
@@ -2652,6 +2916,11 @@ steps:
             step["properties"]["max_visits"]["default"],
             DEFAULT_MAX_VISITS
         );
+        let schedule = &schema["$defs"]["schedule"];
+        assert_eq!(keys(&schedule["properties"]), sorted(&SCHEDULE_KEYS));
+        assert_eq!(schedule["additionalProperties"], false);
+        assert_eq!(words(&schedule["properties"]["overlap"]["enum"]), OVERLAPS);
+        assert_eq!(schema["properties"]["schedules"]["maxItems"], MAX_SCHEDULES);
         let action = &schema["$defs"]["action"]["oneOf"];
         assert_eq!(words(&action[0]["enum"]), PLAIN_ACTIONS);
         let valued: Vec<String> = (1..=3)

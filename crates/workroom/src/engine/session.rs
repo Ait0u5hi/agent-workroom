@@ -1,6 +1,7 @@
 //! A session: the answers to what its agent asks, and the fence it runs behind.
 
 use super::*;
+use crate::keys;
 
 impl Engine {
     pub fn answer(&self, perm_id: i64, body: &Value) -> R<Value> {
@@ -242,6 +243,33 @@ impl Engine {
                 ));
             }
         }
+        // A key account: its key is there and is for the place the account names now, and TLS can be checked,
+        // before anything is made. The key itself is not kept here: the proxy asks for it at each connection.
+        let keyed = match agent.server.as_ref().and_then(keys::Bound::of) {
+            Some(bound) => {
+                keys::for_place(&self.home, &agent.id, &bound).map_err(|why| no(409, why))?;
+                let more = keys::extra_roots();
+                let (tls, _) = proxy::tls_config(more.as_deref()).map_err(|why| {
+                    no(
+                        409,
+                        format!("no TLS connection can be checked, so the key is not sent: {why}"),
+                    )
+                })?;
+                let (home, id, place) = (self.home.clone(), agent.id.clone(), bound.clone());
+                let header = agent.server.as_ref().and_then(|s| s.key.clone());
+                Some(proxy::Keyed {
+                    host: bound.host.clone(),
+                    port: bound.port,
+                    header: bound.header.clone(),
+                    value: Arc::new(move || {
+                        let key = keys::for_place(&home, &id, &place)?;
+                        Ok(header.as_ref().map_or(key.clone(), |h| h.value(&key)))
+                    }),
+                    tls: Some(tls),
+                })
+            }
+            None => None,
+        };
         let dir = self.home.join("sessions").join(format!("s{sid}"));
         let pending = self.row("sessions", sid)?["work_pending"]
             .as_str()
@@ -343,6 +371,23 @@ impl Engine {
         }
         let tools = agent.tool_binds();
         start.ro_binds.extend(tools.iter().cloned());
+        // The task's tools (MCP servers): a program's file where the fence does not show it already, and for
+        // Claude Code the list of exactly these servers, in a folder of Workroom's that the sandbox cannot write.
+        start.ro_binds.extend(agent.mcp_binds());
+        if claude && !agent.mcp.is_empty() {
+            let shown = self.home.join("mcp").join(format!("s{sid}"));
+            let list = agent::mcp::claude_config(&agent.mcp).to_string();
+            make_private_dir(&shown)
+                .and_then(|()| {
+                    std::fs::write(shown.join("servers.json"), list)
+                        .map_err(|e| format!("cannot write {}: {e}", shown.display()))
+                })
+                .map_err(|e| fail("the list of the agent's tools could not be written", e))?;
+            start.ro_binds.push((
+                shown.to_string_lossy().into_owned(),
+                entry::FENCED_MCP_DIR.to_string(),
+            ));
+        }
         start.ro_binds.extend(agent.extra_ro.iter().cloned());
         let wall_lines = if claude {
             let mut lines = wall::lines(wall::replaced_by(&agent.extra_ro));
@@ -420,14 +465,16 @@ impl Engine {
                 .sock_dir()
                 .ok_or_else(|| no(500, "the sandbox has no socket folder"))?
                 .join("relay.sock");
-            Some(
-                Proxy::start_with_server(
+            let started = match keyed {
+                // The place with a key is reached by the proxy's own TLS, with the key's header set there.
+                Some(keyed) => Proxy::start_keyed(&sock, agent.egress.clone(), keyed),
+                None => Proxy::start_with_server(
                     &sock,
                     agent.egress.clone(),
                     agent.server.as_ref().and_then(|s| s.joined()),
-                )
-                .map_err(|e| fail("the network proxy could not start", e.to_string()))?,
-            )
+                ),
+            };
+            Some(started.map_err(|e| fail("the network proxy could not start", e.to_string()))?)
         } else {
             None
         };
@@ -438,13 +485,39 @@ impl Engine {
             .map(|(src, dst)| format!("tools: {src}, read-only at {dst}"))
             .collect();
         lines.extend(tools.iter().cloned());
+        let mcp: Vec<String> = agent
+            .mcp
+            .iter()
+            .map(|m| match (&m.server.transport, &m.bind) {
+                (agent::mcp::Transport::Http { url, host, port }, _) => format!(
+                    "tool (MCP server) {}: the remote server {url}; {host}:{port} is on this task's network list for it",
+                    m.server.id
+                ),
+                (_, Some((src, dst))) => format!(
+                    "tool (MCP server) {}: the program {src}, read-only at {dst}, run inside this sandbox",
+                    m.server.id
+                ),
+                (_, None) => format!(
+                    "tool (MCP server) {}: the program {}, run inside this sandbox",
+                    m.server.id, m.command
+                ),
+            })
+            .collect();
+        lines.extend(mcp.iter().cloned());
         let network = agent.reaches();
-        if let Some(server) = &agent.server {
-            lines.push(format!(
+        match &agent.server {
+            Some(server) if server.key.is_some() => lines.push(format!(
+                "key: this agent reaches only {}, through Workroom's proxy, which adds your key outside the \
+                 sandbox (header {}); the sandbox holds a placeholder and no sign-in",
+                server.base_url(),
+                server.key.as_ref().map_or("", |k| k.header.as_str())
+            )),
+            Some(server) => lines.push(format!(
                 "model: {} on your own server {}, the only place this agent reaches; no sign-in is shown to it",
                 server.model,
                 server.base_url()
-            ));
+            )),
+            None => {}
         }
         let left_out: Vec<Value> = handed
             .left_out
@@ -468,7 +541,12 @@ impl Engine {
             json!({
                 "session": sid, "backend": Backend::Bwrap.label(), "scope": scoped, "network": network,
                 "work": if read_only { "read-only" } else { "writable" },
-                "model_server": agent.server.as_ref().map(|s| json!({"address": s.base_url(), "model": s.model})),
+                "model_server": agent.server.as_ref().map(|s| match &s.key {
+                    // That a key is added, and in which header. Nothing of the key.
+                    Some(key) => json!({"address": s.base_url(), "model": s.model, "key_header": key.header,
+                        "key": "added by the proxy, outside the sandbox"}),
+                    None => json!({"address": s.base_url(), "model": s.model}),
+                }),
                 "sign_in": match (&agent.login_file, &sign_in) {
                     (None, _) => "none",
                     (Some(_), Some(_)) => "the agent program's own sign-in file, shown read-only until its conversation is open",
@@ -476,6 +554,7 @@ impl Engine {
                 },
                 "handed_in": {"files": handed.files, "dirs": handed.dirs, "bytes": handed.bytes, "left_out": left_out},
                 "fence": lines, "wall": wall_lines, "tools": tools,
+                "mcp": agent.mcp.iter().map(|m| m.server.json()).collect::<Vec<_>>(),
             }),
         );
         let live = Arc::new(Live {
@@ -654,6 +733,7 @@ mod tests {
             rules: Rules::default(),
             kept: vec![],
             server: None,
+            mcp: vec![],
         };
         let mut ruled = a.clone();
         ruled.rules.edits = Answer::Allow;

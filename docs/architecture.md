@@ -17,7 +17,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    project's list for another agent. A task chosen to run as an account, a second login of the same program
    ([agents.md](agents.md#accounts)), is shown that account's sign-in file and no other. A task that runs as a
    local-model account ([agents.md](agents.md#local-models)) reaches the person's own model server and no other
-   place, and is shown no sign-in.
+   place, and is shown no sign-in. A task that runs as an account with an API key
+   ([agents.md](agents.md#api-keys)) reaches the one place the key is for, through the proxy, which adds the key
+   outside the sandbox; the sandbox holds a placeholder.
 5. The page shows what the agent says, and you answer what it asks.
 6. The work copy is read back into the worktree, and the program commits it on the task's branch, leaving out build
    output such as `__pycache__` that the project does not track. If you gave the project a check command (`make test`,
@@ -48,7 +50,7 @@ the chat.
 | `crates/ledger` | The record: one JSON entry per line, each holding the hash of the one before |
 | `crates/store` | A second copy of those hashes in SQLite, so that a shortened or rebuilt record shows |
 | `crates/fence` | The sandbox, files in and out, and the environment an agent starts with. Its program is `workroom-fence` |
-| `crates/proxy` | The one way out to the network: tunnels to listed places, for a local-model account the one model server, and a count of what passed and what was refused |
+| `crates/proxy` | The one way out to the network: tunnels to listed places, for a local-model account the one model server, for an account with an API key the one place its key is for (over TLS the proxy speaks, with the key's header set), and a count of what passed and what was refused |
 | `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge |
 | `crates/agent` | The agent program: which kinds there are and what each needs, how it is shown in the sandbox, what it may do without asking, and the wall around Claude Code's sign-in |
 | `crates/workroom` | The command line, and `workroom start`: tasks, sessions, workflows, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config`, and the page password, `password` |
@@ -179,11 +181,92 @@ it was before. What is promised of them:
   (`workflow.interrupted`).
 - **What this does not hold.** A workflow file takes effect as soon as it is saved, for tasks made from then on;
   nothing asks the person to confirm a changed file, so whoever can write to the settings folder decides what
-  runs. An agent's sandbox is not shown that folder. A command's output is given to the agent that is started
+  runs (the record says afterwards that a file was changed by hand). An agent's sandbox is not shown that folder. A command's output is given to the agent that is started
   after it, as the agent would read its own test run. A prompt file is read when it is used, and its text then is
   kept under its hash.
 - **The layout is not the workflow.** Where the boxes of the graph are drawn is in a side file
   (`workflows/.layout/ID.json`) that nothing but drawing reads.
+- **A file changed by hand is in the record.** The engine keeps the SHA-256 of each workflow file as it last saw
+  it. A file read with another hash that no change through the API wrote is written to the record as
+  `workflow.change` by the actor `file`, with its text, once (`engine/workflows.rs`, `file_seen`). It is looked at
+  where a file is read anyway; no watcher runs. This records a change, it does not stop one, and a version that
+  was replaced before anything read it is not there.
+- **Every entry a workflow's run writes names who set it off.** `detail.principal` is on each: the person, a
+  turn, an item, a schedule or a hook. The run's thread carries it, so an entry written on the way by another
+  part of the engine (`task.start`, `prompt.send`) has it too.
+
+Work that starts by itself (`engine/intake.rs`, `cron.rs`, `hooks.rs`, [workflows.md](workflows.md#schedules),
+[intake.md](intake.md)) makes a new item and nothing else: what follows is the item's workflow, under every rule
+above. What is promised of it:
+
+- **Nothing starts by itself unless this machine's settings say so.** A schedule is written in a workflow file,
+  which holds nothing of the machine: it names a project by a word, and fires only where `intake.schedules` is
+  `on` (off by default) and one project of its organization carries that word in the settings file. An
+  organization's folder copied to a machine therefore starts nothing. Both `intake` settings are among those
+  that show "Before you start" again when they are turned on, and its text names them.
+- **A schedule makes a new item, never runs an old one**, and a time that passed while Workroom was not running,
+  or more than five minutes before it next looked at the clock, is let pass. While the item a schedule made last
+  has not ended it makes no other, unless its file says `overlap: allow`.
+- **One address is answered without the page password: `POST /hooks/ID`.** It is handled before the password is
+  asked for (`api.rs`, `handle`), for any sender that reaches the port, and reaches only `Engine::hook_receive`:
+  no route of `/api/`, no file of the page. What guards it, in order: a body over 256 KB is refused before it is
+  kept; each hook takes at most 30 signed requests a minute (unsigned ones are only counted, so they cannot lock the sender out); its time must be
+  within five minutes of this machine's; it must carry a Standard Webhooks signature (HMAC-SHA256 under the
+  hook's key over `id.timestamp.body`, the time included, compared in constant time); and a `webhook-id` that was taken makes
+  nothing a second time (kept in the database for as long as its time would still be taken).
+- **A refused request leaves a count in memory and nothing else.** Nothing is written to the record or the
+  database before the signature holds, so a sender without the key cannot fill them. The answer is `401` with
+  the same words whatever was wrong, a missing hook included.
+- **A hook's key is kept like a sign-in, apart from everything that is shown.** Workroom makes it (32 bytes from
+  the kernel) and keeps it in `hooks/ID.secret` of the data folder, readable by its owner alone; a file that
+  others may read, or a link, is not read as a key. It is in no settings file, no record entry and no answer of
+  the API but the one that made it. An agent's sandbox is not shown the data folder's `hooks/`.
+- **An item from outside does not run by itself.** Its text holds the request's body between two marker lines
+  with a random word in them, said to be data. Its first step's actions wait for the person
+  (`intake.hooks_start = wait`, the default; `Engine::release_task`), because an agent may follow what a
+  stranger wrote. With `run` they start at once, and "Before you start" says so.
+- **It is in the record by its own name.** `schedule.fire` by `schedule:ORG/WORKFLOW/ID`, `hook.receive` by
+  `hook:ID`, the item's `task.create` by the same actor, and that actor as the principal of what the item's
+  workflow then does.
+- **What this does not hold.** The hook is open to whoever reaches the port: the rate limit bounds what one hook
+  is asked, not the connections a machine takes, and Workroom speaks plain HTTP, so a tunnel or proxy in front
+  is the person's to set up. A sender on this machine under another account is read as far as its request's
+  head once a hook exists (it was refused unread before), and gets nothing but a hook. The fence around a body
+  is a label for the agent, not a boundary. Counts of refused requests are lost at a restart. Whoever can write
+  to the settings folder can write a schedule; whoever can write the settings file can turn schedules on.
+
+A tool (`agent/src/mcp.rs`, `engine/mcp.rs`, [agents.md](agents.md#tools-mcp-servers)) is an MCP server of this
+machine, a table `[mcp.ID]` of the settings file: a program, or a remote server over HTTPS. What is promised of them:
+
+- **A task is given its agent's servers and no other.** A named agent's file names tools by id; the task keeps those
+  ids, and each turn takes what the ids are from the settings as they are then. Claude Code is started with
+  `--mcp-config` on a list Workroom wrote, shown read-only in the sandbox, and always with `--strict-mcp-config`:
+  a `.mcp.json` in the work copy, the program's own lists and a plugin's are not loaded. With no tools there is no
+  list and no server. An ACP agent is given the same servers in `session/new`, a remote one only when it said it
+  takes them. A tool that is gone from the settings, or whose program is not there, stops the task: it is not run
+  with fewer.
+- **The files of an organization cannot bring one.** An agent's file holds ids only; an id that is no table of the
+  settings leaves that agent out. What a tool runs or reaches is written where the machine's settings are, and
+  "Before you start" names each tool and asks again when one is added or changed.
+- **A program is fenced as the agent is.** It is started by the agent program inside the session's sandbox: the same
+  files, and no network but the task's list. Its one file is shown read-only when the sandbox does not show it
+  already, and a path among private files or at any account's sign-in is refused, as for a tool folder.
+- **A remote server widens one task's list by one place.** Its host and port are added to the network list of the
+  entry built for a task whose agent names it (`AgentEntry::with_mcp`), never to the settings' own entries: another
+  agent, or the same project's task without that tool, is refused the place by the proxy. A tool's address that is
+  this page is refused, as a model server's is.
+- **No key is held.** A table has no key for a header or a secret, and a value shaped like one is refused before it
+  is written or recorded. The proxy still adds nothing.
+- **A call is asked about like any other tool's.** It comes to the person's rules as one of the other tools, by its
+  name; nothing about MCP is allowed by default.
+- **What this does not hold.** A program a person adds runs with what the agent program can read, its sign-in file
+  included while that is shown, and answers the agent: the wall keeps Claude Code's own tools from the sign-in, and
+  its hook looks at an MCP tool's input as at any other, but a server is not held by rules on paths. The check for
+  keys goes by shape. An ACP agent's own lists of MCP servers in the work copy are not kept out: ACP cannot say
+  "no other", so what a repository brings to those programs runs inside the same sandbox, with the same network
+  list. A test in `tests/flow.py` holds the rest: only the agent's servers are passed, a repository's `.mcp.json`
+  is not loaded, the remote place is reached by the task that uses it and refused to one that does not, and the
+  program does not see a file of the host.
 
 A local-model account (`agent/src/server.rs`) names a model server of the person's own in place of a login: an
 address that is a scheme, a host and a port and nothing more, and a model. Workroom has no agent loop of its own: the
@@ -197,7 +280,7 @@ What is promised of it:
   bridge) as its server, and the proxy joins a connection that opens with a plain request to the proxy itself (a path
   and no host) to the account's server, whatever the request says. The fenced program never learns or names the
   server's address, so it cannot choose another; a request that names a place is refused as before, and so is every
-  plain request in a session without a model server. The proxy still adds and removes nothing. Each connection is
+  plain request in a session without a model server. For such a server the proxy still adds and removes nothing. Each connection is
   counted under the server's name, as a tunnel is; the requests inside one connection are not counted one by one,
   as the bytes inside a tunnel are not read.
 - **It is never this page.** A server address on this page's own port, on a loopback address, `localhost`, every
@@ -205,16 +288,56 @@ What is promised of it:
   password from this machine and answers the agent's own permission requests, so an agent joined to it could approve
   itself. A test in `tests/flow.py` holds it.
 - **It has no sign-in and no key.** No sign-in file is shown to its sandbox, the default login's neither. The token
-  the program is given is a fixed placeholder that says what it is. Only such an account is given a base address
-  and a token: an account with a sign-in never is, because Claude Code prefers them to its sign-in.
+  the program is given is a fixed placeholder that says what it is. Only such an account, and one with an API key
+  (below), is given a base address and a token: an account with a sign-in never is, because Claude Code prefers
+  them to its sign-in.
 - **What it is not.** A check of what is sent: the agent can send its server anything it can read, as to any listed
   place. And the server is the person's choice: Workroom does not check what answers there. A server on this machine
   that the address names is reachable from the sandbox, which nothing else on this machine is.
 
+An account with an API key (`agent/src/server.rs`, `workroom/src/keys.rs`, the proxy's `Keyed`) names a provider
+from a table (`api = "anthropic"`) or a gateway of the person's own (`base_url`, HTTPS only, with `key_header`).
+The unmodified program runs in the same sandbox, and its requests leave through the proxy, which is where the key
+is added. This is the one place where the proxy reads what passes and adds to it. What is promised:
+
+- **The key is never in the sandbox.** Not in the fenced program's environment, its arguments, or a file it can
+  read: the program is given the bridge's address and a placeholder for a token, and speaks plain HTTP. The key is
+  read outside the fence, by the proxy, when a connection opens, and written into the head of each request there.
+  A test in `tests/flow.py` holds it: the stand-in program looks for the key in its environment, in the
+  environment and command line of every process it can see, and in every file it can read, and finds it nowhere,
+  while the stand-in provider receives it; the same search finds the placeholder, and fails when the key is put
+  into the environment.
+- **The key is in one file, and in nothing Workroom writes besides.** `keys/ID.json` in the data folder, mode 0600
+  in a folder of mode 0700. Not the settings file (a line that looks like a key refuses the file), not the record
+  (which says that a key was set or removed, with its last four characters when it has 20 or more), not the
+  database, not an answer of the API, not a log. A file or folder that is a link, belongs to another user, or
+  lets anyone else in is not used.
+- **The key goes to one place, in one header.** The file holds the host, the port and the header the key was set
+  for, and the key is given out only for those: an account changed to name another place or header has no key
+  until the person sets it again. The proxy has that one place for the session; the session has no tunnel, the
+  place itself included, and a plain request that names a place is refused as before.
+- **Only to a server whose certificate is checked.** The proxy speaks TLS 1.2 or 1.3 itself (rustls) and checks
+  the certificate against the machine's certificate authorities and the place's name before a byte of a request
+  is sent. Nothing switches that off. `WORKROOM_EXTRA_ROOTS` names a file of more authorities to trust; it only
+  adds, and `workroom doctor` says when it is set.
+- **What the program sent as a credential does not pass.** `Authorization`, `X-Api-Key`, `Proxy-Authorization`
+  and any header of the key's own name are taken out, `Host` is set to the place, and `Upgrade` is taken out so
+  that every request on a connection passes the rewriting. A request whose framing could be read two ways (two
+  lengths, a length and `chunked`, a folded header, a line feed alone) is refused, and so are `TRACE` and
+  `CONNECT`.
+- **An answer is not held back.** It goes to the program as its bytes arrive, so a stream of events streams.
+- **What this does not hold.** The agent cannot read the key and can still spend it: every request it sends to
+  that one place carries the key, so it can use whatever the key allows there, on any endpoint and any model, up to
+  the key's own limits. Workroom sets no budget and reads no request body. The proxy does not read answers: a
+  place that sends a request's headers back would show the agent the key. The key file is plain text: whoever can
+  read this user's files, or is this user, can read it. And a key removed here still works elsewhere until it is
+  revoked where it was made.
+
 `GET /api/accounts` also says what each account says of its own use (`engine/usage.rs`): Claude Code's sign-in and
 its expiry from `claude auth status`, Antigravity CLI's plan quota from `agy usage --json` (the quota numbers, reset
 times and quota names only), and for a local-model account whether its server answers `GET /v1/models` within three
-seconds, asked from outside the sandbox. Each is asked when the list is asked for, as the Agents page asks, and
+seconds, asked from outside the sandbox. Of an account with an API key nothing is asked: no request says what is
+left of a key without spending from it, and the key is sent only with a task's own requests. Each is asked when the list is asked for, as the Agents page asks, and
 nothing of it is stored. No sign-in file or token is read for it, and nothing acts on it: Workroom does not move a
 task to another account because one is used up.
 

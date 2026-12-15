@@ -45,6 +45,8 @@ mod budgets;
 mod chats;
 mod check;
 mod composer;
+mod intake;
+mod mcp;
 mod orgs;
 mod probe;
 mod recover;
@@ -486,6 +488,10 @@ pub struct Engine {
     flowing: Mutex<HashSet<i64>>,
     /// Tasks whose workflow runs a command now, each with the flag that stops it.
     commands: Mutex<HashMap<i64, Arc<AtomicBool>>>,
+    /// Schedules' next times and hooks' counts, in memory (`intake.rs`).
+    intake: Mutex<intake::Intake>,
+    /// Held while a schedule or a hook makes an item: one at a time.
+    firing: Mutex<()>,
     /// This engine, for what starts a thread from a place that has only `&self`.
     me: std::sync::OnceLock<std::sync::Weak<Engine>>,
 }
@@ -577,6 +583,8 @@ impl Engine {
             agents: Mutex::new(agents),
             flowing: Mutex::new(HashSet::new()),
             commands: Mutex::new(HashMap::new()),
+            intake: Mutex::new(intake::Intake::default()),
+            firing: Mutex::new(()),
             me: std::sync::OnceLock::new(),
         });
         let _ = engine.me.set(Arc::downgrade(&engine));
@@ -596,6 +604,7 @@ impl Engine {
         engine.recover();
         engine.flow_recover();
         engine.probe_agents();
+        engine.start_schedules();
         Ok(engine)
     }
 
@@ -684,6 +693,12 @@ impl Engine {
     ) -> Result<u64, String> {
         // An entry about a task or a project says which organization it happened in, unless its writer said so.
         let mut detail = detail;
+        // An entry written while a workflow's list of actions runs says who or what set that run off.
+        if !detail.contains_key("principal") {
+            if let Some(principal) = actions::acting_for() {
+                detail.insert("principal".into(), LValue::Str(principal));
+            }
+        }
         if !detail.contains_key("org") {
             if let Some(org) = self.org_of_subject(subject, &detail) {
                 detail.insert("org".into(), LValue::Str(org));
@@ -827,7 +842,8 @@ impl Engine {
         let task = self.row("tasks", task_id)?;
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let kind = task["kind"].as_str().unwrap_or("");
-        self.agent_of_kind(project["path"].as_str().unwrap_or(""), kind)
+        let agent = self
+            .agent_of_kind(project["path"].as_str().unwrap_or(""), kind)
             .ok_or_else(|| {
                 no(
                     409,
@@ -837,7 +853,61 @@ impl Engine {
                          also be in the settings file, as [accounts.{kind}])"
                     ),
                 )
-            })
+            })?;
+        let tools: Vec<String> = task["agent_tools"]
+            .as_str()
+            .unwrap_or("")
+            .split(',')
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .collect();
+        self.with_tools(agent, &tools)
+    }
+
+    /// An agent as a task with these tools (MCP servers, by their ids) runs it: each tool as the settings file
+    /// has it now, its program where the sandbox shows it, a remote one's place added to the network list of
+    /// this agent alone (`AgentEntry::with_mcp`). A tool that is gone from the settings, or whose program is not
+    /// there, refuses the agent: a task is not run with fewer tools than its agent names, as it is not run with
+    /// another login. With no tools the agent is as the settings give it, with no MCP server at all.
+    pub(crate) fn with_tools(&self, agent: AgentEntry, tools: &[String]) -> R<AgentEntry> {
+        if tools.is_empty() {
+            return Ok(agent);
+        }
+        let here = self.agents();
+        let mut servers = Vec::new();
+        for id in tools {
+            let server = here.mcp.iter().find(|m| m.id == *id).ok_or_else(|| {
+                no(
+                    409,
+                    format!(
+                        "this task's agent uses the tool {id}, which the settings file no longer has ([mcp.{id}]), \
+                         and it is not run with fewer tools instead: put the tool back, or start a new task as an \
+                         agent that does not name it"
+                    ),
+                )
+            })?;
+            servers.push(server.clone());
+        }
+        // A remote tool's address that is this page: the page answers the agent's own requests, so it is never one.
+        if let Some((host, port)) = servers
+            .iter()
+            .filter_map(|s| s.place())
+            .find(|(host, port)| self.is_this_page(host, *port))
+        {
+            return Err(no(
+                409,
+                format!(
+                    "a tool's url names Workroom's own page ({host}:{port}): an agent must not reach the page that \
+                     answers its requests"
+                ),
+            ));
+        }
+        agent.with_mcp(&servers, &self.home).map_err(|why| {
+            no(
+                409,
+                format!("{why}. The task is not run with fewer tools than its agent names"),
+            )
+        })
     }
 
     /// The record's actor for the agent that works on a task: `agent:ID`, and `agent:ORG/ID` for a task of an
@@ -1293,6 +1363,8 @@ impl Engine {
         crate::consent::Facts::of(&agents.every, &self.home)
             .with_projects(&agents.projects, &agents.own)
             .with_choices(&agents.choices)
+            .with_intake(agents.schedules_on, agents.hooks_run)
+            .with_mcp(&agents.mcp)
     }
 
     fn record_file(&self) -> PathBuf {

@@ -7,6 +7,10 @@
 //! another address with no password yet, the start prints a one-time setup link: until it is used, a request from
 //! elsewhere gets only the page that chooses the password.
 //!
+//! One address is answered without the page password, to anyone who can reach the port: `POST /hooks/ID`, a
+//! webhook (`engine/intake.rs`). The request's signature, made with that hook's key, is what lets it in. It is
+//! handled before the password is asked for and reaches nothing else: no route of `/api/`, no file of the page.
+//!
 //!   workroom start [--home DIR] [--host ADDRESS] [--port N]
 
 use std::collections::{HashMap, VecDeque};
@@ -82,8 +86,25 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Read one request: the head up to the blank line, then as many body bytes as it declares.
-fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'static str)> {
+/// The id of the hook a path names, when it names one: `/hooks/ID`.
+fn hook_of(path: &str) -> Option<&str> {
+    path.strip_prefix("/hooks/")
+}
+
+/// A request that could not be read: the answer's status, why, and the hook it was for when it was for one.
+type Unread = (u16, &'static str, Option<String>);
+
+/// Read one request: the head up to the blank line, then as many body bytes as it declares. A request to a hook
+/// may declare less than the others (`hooks::MAX_BODY`), since anyone may send one.
+fn read_request(stream: &mut TcpStream) -> Result<Request, Unread> {
+    let mut hook = None;
+    read_request_for(stream, &mut hook).map_err(|(status, why)| (status, why, hook))
+}
+
+fn read_request_for(
+    stream: &mut TcpStream,
+    too_large_for: &mut Option<String>,
+) -> Result<Request, (u16, &'static str)> {
     let mut data = Vec::new();
     let mut buf = [0u8; 4096];
     let head_end = loop {
@@ -117,6 +138,22 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'static str)> 
             .map_err(|_| (400, "content-length is not a number"))?,
         None => 0,
     };
+    let path_of = target.split_once('?').map_or(target, |(path, _)| path);
+    if let Some(id) = hook_of(path_of).filter(|_| length > crate::hooks::MAX_BODY) {
+        *too_large_for = Some(id.to_string());
+        // What it sends is read and dropped, up to what any request may hold, so that the sender reads the answer
+        // and not a connection that closed on it. Nothing of it is kept.
+        let mut left = length
+            .min(MAX_BODY)
+            .saturating_sub(data.len() - head_end - 4);
+        while left > 0 {
+            match stream.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => left = left.saturating_sub(n),
+            }
+        }
+        return Err((413, "the request is too large"));
+    }
     if length > MAX_BODY {
         return Err((413, "the request is too large"));
     }
@@ -552,6 +589,16 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         }
         ("POST", ["api", "tasks", id, "move"]) => engine.move_task(id_of(id)?, &body),
         ("POST", ["api", "tasks", id, "outcome"]) => engine.pick_outcome(id_of(id)?, &body),
+        ("POST", ["api", "tasks", id, "release"]) => engine.release_task(id_of(id)?),
+        ("GET", ["api", "schedules"]) => engine.schedules_view(),
+        ("POST", ["api", "schedules", org, workflow, id, "fire"]) => {
+            engine.fire_schedule(org, workflow, id)
+        }
+        ("GET", ["api", "hooks"]) => engine.hooks_view(),
+        ("POST", ["api", "hooks"]) => engine.add_hook(&body),
+        ("POST", ["api", "hooks", id]) => engine.change_hook(id, &body),
+        ("POST", ["api", "hooks", id, "remove"]) => engine.remove_hook(id),
+        ("POST", ["api", "hooks", id, "secret"]) => engine.new_hook_key(id),
         ("GET", ["api", "board"]) => {
             let project = req
                 .query
@@ -576,6 +623,14 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
             req.query.get("by").map(String::as_str),
             req.query.get("since").map(String::as_str),
         ),
+        // Tools: the MCP servers of this machine, which a named agent's file names by their ids.
+        ("GET", ["api", "mcp"]) => engine.mcp_view(),
+        ("POST", ["api", "mcp"]) => engine.add_mcp(&body),
+        ("POST", ["api", "mcp", id]) => engine.change_mcp(id, &body),
+        ("POST", ["api", "mcp", id, "remove"]) => engine.remove_mcp(id),
+        // A key account's key: kept outside every sandbox, and in no answer.
+        ("POST", ["api", "accounts", id, "key"]) => engine.set_account_key(id, &body),
+        ("POST", ["api", "accounts", id, "key", "remove"]) => engine.remove_account_key(id),
         ("POST", ["api", "settings"]) => {
             let key = body["key"].as_str().unwrap_or("");
             match (&body["value"], body["unset"].as_bool().unwrap_or(false)) {
@@ -943,8 +998,9 @@ fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, port: u16
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
     let peer = peer_of(&stream);
     // Another account on this machine is refused before it says anything, as it always was, unless a password lets
-    // it sign in.
-    if peer == Peer::Here && gate.password().is_none() && !gate.in_setup() {
+    // it sign in. Where there are hooks its request is read first: a sender on this
+    // machine (a tunnel's program, under an account of its own) reaches a hook and nothing else.
+    if peer == Peer::Here && gate.password().is_none() && !gate.in_setup() && !engine.has_hooks() {
         return respond_json(
             &mut stream,
             403,
@@ -954,8 +1010,29 @@ fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, port: u16
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let req = match read_request(&mut stream) {
         Ok(req) => req,
-        Err((status, why)) => return respond_json(&mut stream, status, &json!({"error": why})),
+        Err((status, why, hook)) => {
+            if let Some(id) = hook {
+                engine.hook_too_large(&id);
+            }
+            return respond_json(&mut stream, status, &json!({"error": why}));
+        }
     };
+    // A webhook: answered before the password is asked for, to anyone, and let in by its signature alone.
+    if let Some(id) = hook_of(&req.path) {
+        let header = |name: &str| req.headers.get(name).map(String::as_str);
+        let (status, said) = if req.method == "POST" {
+            engine.hook_receive(
+                id,
+                header("webhook-id"),
+                header("webhook-timestamp"),
+                header("webhook-signature"),
+                &req.body,
+            )
+        } else {
+            (405, json!({"error": "a hook takes POST"}))
+        };
+        return respond_json(&mut stream, status, &said);
+    }
     if !own(peer, &req, port) {
         let Some(hash) = gate.password() else {
             if gate.in_setup() {

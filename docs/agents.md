@@ -71,6 +71,11 @@ login_dir = "~/.claude-work"
 | `program` | The program, when it is not the kind's own as found on `PATH`. An `acp` account needs it |
 | `base_url` | For a [local-model account](#local-models): the address of your own model server. Claude Code only, and never with `login_dir` |
 | `model` | For a local-model account: the model's name as its server knows it |
+| `api` | For an [account with an API key](#api-keys): the provider, by name (`anthropic`). Never with `login_dir`, `base_url` or `key_header` |
+| `key_header` | For an account with an API key at a gateway of your own: the header that takes the key, beside `base_url` |
+
+The key itself is never one of these: a line named `key`, `api_key`, `token`, `secret` or `password` refuses the
+file, with where a key goes instead.
 
 How each program holds a second login:
 
@@ -134,7 +139,7 @@ model = "qwen3-coder"
   `..._HAIKU_MODEL`, and `ANTHROPIC_SMALL_FAST_MODEL`), so whatever the Model menu says, the server is asked for the
   one model. None of these is set for an account with a sign-in.
 - Your server sees the placeholder as a bearer token and a `Host` line that names the sandbox's address, not its
-  own. A server that wants a real key is not supported yet (below).
+  own. For a server that wants a real key, see [API keys](#api-keys).
 - Name it in `agent.kinds` to offer it for a task; "Before you start" asks again and names the server.
 
 What was tried: Claude Code 2.1.347, outside the sandbox, with these variables and a stand-in server, sent
@@ -142,20 +147,112 @@ What was tried: Claude Code 2.1.347, outside the sandbox, with these variables a
 and as a request that names the address (no `CONNECT`) when told to use a proxy. In the sandbox it is checked with a
 stand-in program and a stand-in server (`make test-flow`); no real model has answered a task yet.
 
-**Not there yet: keys.** An account with an API key in place of a login (Anthropic's, or another provider's) is the
-next step, and it is not built. The plan: the key is kept outside the sandbox, in a file of Workroom's data folder
-that only you can read, bound to one host and port and one header; the proxy's side adds it to requests for that
-place, and the sandbox only ever holds a placeholder. Until then, do not put a key in `base_url` (it is refused) or
-in the program's variables.
+### API keys
+
+An account can have an API key in place of a login: a provider's, or the key of a gateway of your own that speaks
+the same API. The agent program still runs in the sandbox, and the key never goes there.
+
+```
+[accounts.api]
+kind = "claude"
+label = "Claude API"
+api = "anthropic"
+
+[accounts.gateway]
+kind = "claude"
+base_url = "https://llm.example.org:8443"
+key_header = "authorization"
+model = "my-model"
+```
+
+| Provider (`api`) | Where requests go | The key's header | Program |
+|---|---|---|---|
+| `anthropic` | `https://api.anthropic.com:443` | `x-api-key` | Claude Code |
+
+That table is the whole list for now. A provider with another API needs a program that speaks it, and is a new row
+then. A place that speaks Anthropic's API under another address is `base_url` with `key_header`: HTTPS only, a host
+and a port and nothing more, as for a local model. With `key_header = "authorization"` the key is sent as
+`Bearer KEY`; any other header takes the key as it is. `model` is optional for both: without it Claude Code asks for
+its own models.
+
+Refused: `api` with `base_url` or `key_header` (one names the place, or the other two do); either with `login_dir`
+(a sign-in is never sent beside a key); a plain `http://` address with `key_header`; a header that says how a
+request is sent (`host`, `content-length`, and the like); a kind other than the provider's program. Two accounts
+may name the same provider: each has a key of its own.
+
+**Giving it the key.** Never in the settings file, and never as an argument of a command, where the shell's history
+and the list of processes would hold it:
+
+```
+workroom config account api key            # asks, without showing what you type; or pipe the key in
+workroom config account api key status     # whether one is set, when, for which place, its last four characters
+workroom config account api key remove
+```
+
+or `POST /api/accounts/ID/key` with `{"key": "..."}` and `POST /api/accounts/ID/key/remove`. A key is one word of 8
+to 512 printable characters.
+
+**Where the key is.** In one file, `keys/ID.json` in Workroom's data folder, which is outside every sandbox and
+which no tool folder may meet. The folder is yours alone (mode 0700) and so is the file (0600). Before each use both
+are looked at: a link in place of either, another owner, or a mode that lets anyone else in, and the key is not
+used; the list of accounts and `workroom doctor` say why. It is plain text on your disk, as a program's own sign-in
+file is. The system's keyring is not used yet.
+
+It is in no other place. Not in the settings file. Not in the record, which says that a key was set or removed
+(`account.key.set`, `account.key.remove`), by you, for which place and header, with its last four characters. Not in
+an answer of the API, the one that sets it included: `GET /api/accounts` gives `key` as `set`, `usable`, `set_at`,
+`host`, `port`, `header` and `last4`. The last four characters are given only for a key of 20 characters or more.
+Not in Workroom's database, a session's folder, or anything Workroom prints.
+
+**The key is bound to one place and one header.** The file says which host, port and header the key was set for,
+and the key is given out for exactly those. Change the account's `base_url`, `api` or `key_header`, by the page or
+in the file, and the account has no usable key until you set it again: a changed address cannot send your key
+somewhere else. "Before you start" asks again after such a change too.
+
+**How a request gets it.** Claude Code is started as for a local model: `ANTHROPIC_BASE_URL` is the sandbox's own
+address (`http://127.0.0.1:8080`), `ANTHROPIC_AUTH_TOKEN` is a placeholder that says what it is
+(`workroom-placeholder-the-key-is-added-outside-the-sandbox`), and no key variable is set. The program speaks plain
+HTTP to that address. Workroom's proxy, outside the sandbox, opens the TLS connection to the place itself, checks
+its certificate, and rewrites the head of each request: `Host` names the place, the key's header is set, and what
+the program sent as `Authorization`, `X-Api-Key`, `Proxy-Authorization`, `Upgrade` or under the key's own header is
+taken out. The answer goes back as its bytes arrive, so a streamed answer streams.
+
+- A task on it reaches that one place and no other: its network list is empty, there is no tunnel, not even to the
+  place itself, and a request that names a place is refused as always.
+- No sign-in file is shown to it, the default login's neither.
+- The key is read when a connection opens. A key you change or remove is used, or gone, from the next connection
+  of a task that is already running.
+- A task of an account with no usable key does not start, and says how to set one.
+- Certificates are checked against this machine's certificate authorities (the system's store). Nothing switches
+  the check off. For a gateway signed by an authority of your own that the system does not know, start Workroom with
+  `WORKROOM_EXTRA_ROOTS=/path/to/authorities.pem`: the certificates in that file are trusted as well. It only adds;
+  it is a deliberate way in, also used by the tests, and `workroom doctor` says every time that it is set and which
+  file it names. (The system's store is found as OpenSSL finds it, so `SSL_CERT_FILE` and `SSL_CERT_DIR` move it.)
+- Usage is `known: false` with why: no request says what is left of a key's budget without an administrator's key
+  or spending from it, and Workroom sends the key only with a task's own requests. Look on the provider's own page.
+
+**What this does not do.** The agent cannot read the key, and it can still use it: any request it sends to that one
+place goes out with your key, so it can spend what the key allows there, on any model and any endpoint of that
+place the key reaches. Give such an account a key with a spending limit, and one made for this use, which you can
+revoke by itself. A place that sends a request's headers back in its answer (a debugging gateway, an echo service)
+would show the agent the key: `TRACE` is refused, but answers are not read. And removing a key here does not end
+it: revoke it where it was made.
+
+What was tried: with a stand-in program and a stand-in provider over TLS (`make test-flow`), the provider receives
+the key and not the placeholder, a streamed answer arrives event by event, and the stand-in program finds the key
+nowhere in its environment, in any process it can see, or in any file it can read. No real provider has answered a
+task yet, and Claude Code itself has not been run this way against Anthropic's service.
 
 Accounts are listed and changed over the API, and each change is in the record, by the person:
 
 | Request | What it does |
 |---|---|
-| `GET /api/accounts` | Every account, the default logins included: id, label, kind, whether the program is found and its version, the login folder written from the home folder, `signed_in` (`yes`, `no` or `unknown`; `none` for a local-model account), `expires` where Claude Code gives it, the sign-in command, `base_url` and `model` of a local-model account, `usage` (below), whether it is a kind's default, and whether a task can choose it now |
-| `POST /api/accounts` | Add one: `{"id", "kind", "label", "login_dir", "program", "base_url", "model"}` |
+| `GET /api/accounts` | Every account, the default logins included: id, label, kind, whether the program is found and its version, the login folder written from the home folder, `signed_in` (`yes`, `no` or `unknown`; `none` for a local-model account and for one with an API key), `expires` where Claude Code gives it, the sign-in command, `base_url` and `model` of a local-model account, `api`, `key_header` and `key` (what is told of the key, never the key) of an account with an API key, `usage` (below), whether it is a kind's default, and whether a task can choose it now |
+| `POST /api/accounts` | Add one: `{"id", "kind", "label", "login_dir", "program", "base_url", "model", "api", "key_header"}`. A `key` sent here is not taken |
 | `POST /api/accounts/ID` | Change one; a key left out stays as it is |
-| `POST /api/accounts/ID/remove` | Take one out of the file, and out of `agent.kinds` there. The login folder is not touched |
+| `POST /api/accounts/ID/remove` | Take one out of the file, and out of `agent.kinds` there. The login folder is not touched; a key kept for it is removed |
+| `POST /api/accounts/ID/key` | Keep the key of an account with an API key: `{"key": "..."}`. The answer says what is told of it, not the key |
+| `POST /api/accounts/ID/key/remove` | Take the key away |
 
 `usage` is what the account says of its own use, asked when the list is asked for and not stored. It always has
 `known`; when that is false, `why` says so in words, and nothing is guessed.
@@ -164,7 +261,8 @@ Accounts are listed and changed over the API, and each change is in the record, 
 |---|---|---|
 | Claude Code, with a sign-in | `claude auth status`, with the account's folder set | `signed_in`, `method`, `expires`. The program has no command that says how much of a plan is used |
 | Antigravity CLI | `agy usage --json`, from version 1.5.22 on; an older one is not asked | `quotas`: for each, its numbers (`used`, `limit`, `remaining`, or the same as a share), `resets`, and its short `name`. The account and everything else in the answer are dropped. The answer's shape was not seen from a real program yet: the reader goes by the names of its fields |
-| A local-model account | `GET /v1/models` on its server, from this machine, for at most 3 seconds | `server_answers`, and the `status` of the answer. An HTTPS server is not asked (Workroom has no TLS of its own): only `connects`, whether its port takes a connection |
+| A local-model account | `GET /v1/models` on its server, from this machine, for at most 3 seconds | `server_answers`, and the `status` of the answer. An HTTPS server is not asked (this check speaks no TLS): only `connects`, whether its port takes a connection |
+| An account with an API key | Nothing: no request says what is left of a key without spending from it | |
 | Copilot CLI, another ACP agent | Nothing: they have no such command | |
 
 No sign-in file or token is read for this, and Workroom does nothing with it by itself: a task stays on its account
@@ -175,10 +273,12 @@ cost where the program names one), and you can set limits on it for an account, 
 each item. That is in [budgets.md](budgets.md).
 
 `workroom config` reads and checks these tables with the rest of the file, but has no command that writes them: edit
-the file (`workroom config path` says where it is), or use the API. A running Workroom reads the file again when it
+the file (`workroom config path` says where it is), or use the API. The one thing it writes of an account is its
+key, which is not in the file (`workroom config account ID key`, above). A running Workroom reads the file again when it
 changes.
 
-Not there yet: the page for accounts, an account with an API key (above), an account as the agent a whole project runs (`agent.kind` names a kind), and
+Not there yet: the page for accounts (an API key is set from a terminal or over the API), a key in the system's
+keyring, a provider whose API is not Anthropic's, an account as the agent a whole project runs (`agent.kind` names a kind), and
 a second login of Copilot CLI on a machine where it keeps its sign-in in the keyring, where there is no file to show.
 None of this has run with two real logins: it is checked with a stand-in program (`make test-flow`).
 
@@ -335,9 +435,10 @@ mode: ask
 Look for what the change breaks before what it adds.
 ```
 
-Only the keys shown are read, each one line, and one more: `account`, the id of an [account](#accounts) of the same
-`kind`, whose login its tasks run with. A file with another key, a `kind` Workroom does not know, an account that is
-not in the settings file or a mode that is not one of the three is listed with what is wrong and not used. A named agent holds no sign-in, key, machine name or
+Only the keys shown are read, each one line, and two more: `account`, the id of an [account](#accounts) of the same
+`kind`, whose login its tasks run with, and `tools`, the ids of the [tools](#tools-mcp-servers) its tasks are given.
+A file with another key, a `kind` Workroom does not know, an account or a tool that is not in the settings file, or
+a mode that is not one of the three is listed with what is wrong and not used. A named agent holds no sign-in, key, machine name or
 path, so the folder can be copied to another machine. It cannot widen what an agent may do: the person's rules and the
 sandbox decide that, as for any task. Each change made from the page is in the record, with the whole file; a removed
 agent's file is kept there.
@@ -349,6 +450,123 @@ they were when it was made, and its agent is told them with Workroom's own note,
 (Claude Code in its system prompt, an ACP agent ahead of the conversation's first prompt). A later change to the file
 does not reach a task that is already made. The record's `task.create` entry holds them in full.
 
+## Tools (MCP servers)
+
+A tool is an [MCP](https://modelcontextprotocol.io) server: a program, or a remote service, that gives an agent more
+tools to call (a search of your documents, a tracker, a database). Workroom gives a task exactly the servers its named
+agent lists, and no other. A task with no named agent, and a named agent with no `tools`, gets none.
+
+**The machine says what a tool is.** Each is a table of the settings file, named by a short id (lower-case letters,
+digits and dashes):
+
+```
+[mcp.docs]
+command = "/opt/mcp/docs-server"
+args = ["--root", "/srv/docs"]
+env = { DOCS_LANG = "en" }
+
+[mcp.search]
+url = "https://mcp.example.com/mcp"
+```
+
+| Key | What it is |
+|---|---|
+| `command` | A tool that is a program: an absolute path on this machine, or the bare name of a program on the agent's PATH (in a tool folder of `agent.tools`, or in `/usr/local/bin`, `/usr/bin`, `/bin`) |
+| `args` | The words after the program, a list of strings |
+| `env` | Variables the program is started with, a table of plain values. A name that looks like a credential (`API_KEY`, `GITHUB_TOKEN`), or one Workroom sets itself (`WORKROOM_...`), is refused |
+| `url` | A remote tool: `https://HOST[:PORT][/PATH]` and nothing more. Plain `http://`, a name and password, and a question mark are refused |
+
+A table has `command` or `url`, not both.
+
+**The agent's file says which it uses**, by id only:
+
+```
+---
+name: Docs writer
+kind: claude
+tools: [docs, search]
+---
+```
+
+The file holds nothing else of a tool: no program, no address. An id that is not a table of this machine's settings
+leaves that agent out, with what is wrong said (`GET /api/agents`, `GET /api/mcp`, `workroom config orgs`), as a
+missing account does. The task keeps the ids its agent had when it was made; what each id is comes from the settings
+as they are when a turn starts. A task whose tool has gone from the settings, or whose program is not there, does not
+start: it is not run with fewer tools than its agent names.
+
+**No keys.** A tool's table has no place for a key, a token, a password or a header, and a value that looks like one
+(in `args`, `env` or the address) is refused, so none is written in the settings file or the record. That check goes
+by shape and catches the plain cases. A server that needs a token is not supported yet: it comes with the key store
+planned for accounts ([above](#local-models)), where the proxy's side adds the key and the sandbox never holds it.
+
+**A program runs inside the agent's sandbox.** The agent program starts it, so it is fenced as the agent is: it sees
+the work copy, `/usr`, the tool folders, and its own file, which is shown read-only at
+`/opt/workroom/mcp-programs/ID/NAME` when it lies in none of those. Only that one file is shown, not its folder: a
+server made of several files belongs in a tool folder (`agent.tools`), named by its bare name. It has no network but
+the task's own list, through the same proxy. A program whose path lies among private files (`~/.ssh`, `~/.config`,
+Workroom's data folder, any account's login folder) is refused.
+
+**A remote tool adds one place to one task's network.** Its host and port join the network list of a task whose
+agent names it, and of no other task: not of the same project's other agents, and not of an agent that does not list
+it. The agent's commands and other tools can reach that place too, as any place on the list. Workroom sends the
+server nothing itself and adds no header.
+
+**No other server gets in.** Claude Code is started with `--mcp-config` naming a list Workroom wrote
+(`/opt/workroom/mcp/servers.json`, read-only in the sandbox) and `--strict-mcp-config`, so it loads those servers
+and none it would find itself: not a `.mcp.json` in the repository, not its own `.claude.json`, not a plugin's. With
+no tools it gets `--strict-mcp-config` alone, and so no server. There is no setting that lets a repository's own
+`.mcp.json` in: a server a project needs is added to the settings by the person, and named by an agent. An ACP agent
+gets the servers as `mcpServers` of `session/new` and `session/load`: a program always, a remote one only when the
+agent said at `initialize` that it takes them (`mcpCapabilities.http`); otherwise the task says that the tool is not
+offered to that program.
+
+**Every call asks first.** A call of an MCP tool comes to the same rules as any other tool. Claude Code names it
+`mcp__ID__TOOL`, which is one of the "other tools" (`rules.other_tools`, `ask` by default): you are asked, with the
+tool's name and its input; "Always allow" holds for that tool of that server, in the task or in every task of the
+project, and can be taken back in the project's settings; `deny` refuses them all. An ACP agent's request comes by
+the kind the agent gives it, usually `other`. Under the wall, Claude Code's hook is asked before an MCP tool's call
+as before any other, and a request that names the sign-in is refused by rule.
+
+**"Before you start" names the tools.** Each tool is in the text, with its program and words or its address. Adding
+one or changing one asks again before the next agent starts; taking one away asks nothing.
+
+Over the API, each change in the record, by the person (`settings.mcp.add`, `settings.mcp.change`,
+`settings.mcp.remove`):
+
+| Request | What it does |
+|---|---|
+| `GET /api/mcp` | Every tool: `id`, `kind` (`stdio` or `http`), its `command`, `args` and `env` or its `url` and `place`, `in_sandbox` (where the sandbox shows a program), `ok` and `problem` (a program that is not found), and the named `agents` that use it. `problems` lists each agent file that names a tool this machine does not have |
+| `POST /api/mcp` | Add one: `{"id", "command", "args", "env"}` or `{"id", "url"}` |
+| `POST /api/mcp/ID` | Change one; a key left out stays as it is |
+| `POST /api/mcp/ID/remove` | Take one out of the file. Refused while a named agent names it |
+
+`workroom config` reads and checks these tables with the rest of the file, and has no command that writes them.
+
+**What this does not hold.**
+
+- A tool that is a program is code you chose, running where the agent program runs. It can read what that program
+  can, the sign-in file included while it is shown, and it does what the agent asks of it: a server that reads any
+  file it is asked for reads that one too. The wall's hook and the rule on requests that name the sign-in catch the
+  plain cases. Add only a program you would run yourself.
+- A remote tool is sent whatever the agent passes to it, as any place on the network list is. Workroom does not
+  look at what is sent, and does not check who answers at the address.
+- An ACP agent reads MCP lists of its own: Antigravity CLI `.agents/mcp_config.json` in the working folder, Copilot
+  CLI `.mcp.json` and `.github/mcp.json` there (when it trusts the folder) and a GitHub server built into it. ACP has
+  no word for "these and no other", so a repository can bring such a server to those programs. It would run inside
+  the sandbox, with the task's network list and nothing more. The lists in the agent's own home folder are removed
+  before each turn (the table under [What each needs](#what-each-needs)).
+- What the tools of a server are is the server's to say, and can change between turns.
+
+Checked so far: with the stand-in programs and a stand-in server, in the real sandbox (`make test-flow`). Claude Code
+2.1.347, without a sign-in, started with a list in this format and `--strict-mcp-config`, connected to the stand-in
+server and offered its tools as `mcp__echo__...`; no real model has called one through Workroom yet. That version
+did not load a `.mcp.json` from a folder nobody had trusted even without the flag; its documentation says `claude -p`
+loads one without asking, and the flag is what Workroom rests on.
+
+Not there yet: a page for tools (the Agents view does not show or change them; a change of an agent made on the page
+keeps its `tools`), a tool that needs a key, a project that narrows the tools its tasks may be given, and a tool
+with several files outside a tool folder.
+
 ## What each needs
 
 | | Antigravity CLI | Copilot CLI |
@@ -356,7 +574,7 @@ does not reach a task that is already made. The record's `task.create` entry hol
 | Sign in first, in a terminal | Run `agy` once and sign in with Google | `copilot login` |
 | Its sign-in file (shown read-only until the conversation is open) | `~/.gemini/antigravity-cli/antigravity-oauth-token`, where the program keeps it when the machine has no keyring | `~/.copilot/config.json`, where `copilot login` keeps the token when the machine has no keyring |
 | Network list (default) | `daily-cloudcode-pa.googleapis.com:443`, `aicode.googleapis.com:443`, `oauth2.googleapis.com:443` | `api.github.com:443`, `api.githubcopilot.com:443`, `api.individual.githubcopilot.com:443` |
-| Settings removed before each turn | `~/.gemini/antigravity-cli/settings.json`, `~/.gemini/config/hooks.json` in its own home | `~/.copilot/settings.json`, `~/.copilot/mcp-config.json` in its own home |
+| Settings removed before each turn | `~/.gemini/antigravity-cli/settings.json`, `~/.gemini/config/hooks.json`, `~/.gemini/config/mcp_config.json` in its own home | `~/.copilot/settings.json`, `~/.copilot/mcp-config.json` in its own home |
 
 The network lists come from each program's logs and its maker's documentation. They are a start, not a promise: a place
 that is missing shows in the page's count of refused places after a turn, and is added with `agent.egress`. A Copilot
@@ -390,7 +608,8 @@ Each turn is one run of the program behind the session's fence, as with Claude C
 1. `initialize`, version 1. Workroom offers the agent neither its file system nor a terminal: the agent works with its
    own tools, inside the sandbox, on the work copy.
 2. `session/load` of the session's conversation, when there is one and the agent can load it, else `session/new` with
-   the work copy as its working folder and no MCP servers. What the agent sends again while it loads is not shown again.
+   the work copy as its working folder and the MCP servers of the task's agent ([tools](#tools-mcp-servers)), none
+   when it names none. What the agent sends again while it loads is not shown again.
 3. The task's choices, each one request, only when the agent offered it and it is not set already: the model and the
    thinking level (`session/set_config_option` on the option of category `model` or `thought_level`, or the older
    `session/set_model`), and plan mode (the option of category `mode`, or `session/set_mode`, to `plan` and back to

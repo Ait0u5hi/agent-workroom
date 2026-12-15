@@ -47,10 +47,21 @@ pub struct Facts {
     pub projects: Vec<String>,
     /// Each other agent a person may choose for a task (`agent.kinds`), with what it can reach, in words.
     pub choices: Vec<String>,
+    /// Each tool (MCP server) of the settings file, which a named agent may be given, in words
+    /// (`agent::mcp::McpServer::line`): the program it runs in the sandbox, or the place it adds to the network.
+    pub mcp: Vec<String>,
     /// What an agent of each of those projects can reach and do, as `reach` gives it, by the project's folder. Kept
     /// with an acceptance so that a later change can be weighed against it (`covers`); not part of the text.
     pub each_project: BTreeMap<String, Value>,
+    /// What starts with nobody at the page (`intake.schedules`, `intake.hooks_start`), in words. Empty: nothing
+    /// does, and the text says nothing of it.
+    pub intake: Vec<String>,
 }
+
+/// What the text says when the schedules of workflow files are on.
+pub const SCHEDULES_ON: &str = "Schedules are on (intake.schedules): a schedule written in a workflow file makes an     item at its times and runs that item's first step, agents included, with nobody at the page";
+/// What the text says when an item a webhook made runs by itself.
+pub const HOOKS_RUN: &str = "Items made by webhooks run by themselves (intake.hooks_start): a request signed with a     hook's key makes an item and runs its first step, agents included, and the item holds text that was written     outside this machine";
 
 impl Facts {
     pub fn of(agent: &AgentEntry, data: &Path) -> Facts {
@@ -84,8 +95,26 @@ impl Facts {
             rules: rules_facts(&agent.rules),
             projects: vec![],
             choices: vec![],
+            mcp: vec![],
             each_project: BTreeMap::new(),
+            intake: vec![],
         }
+    }
+
+    /// With what starts by itself, as the settings say.
+    pub fn with_intake(mut self, schedules_on: bool, hooks_run: bool) -> Facts {
+        self.intake = [(schedules_on, SCHEDULES_ON), (hooks_run, HOOKS_RUN)]
+            .iter()
+            .filter(|(on, _)| *on)
+            .map(|(_, line)| line.to_string())
+            .collect();
+        self
+    }
+
+    /// With the tools (MCP servers) of the settings file: one line each.
+    pub fn with_mcp(mut self, tools: &[agent::mcp::McpServer]) -> Facts {
+        self.mcp = tools.iter().map(agent::mcp::McpServer::line).collect();
+        self
     }
 
     /// With the other agents a person may choose for a task: one line each, by kind and project.
@@ -102,7 +131,14 @@ impl Facts {
     fn reach(&self) -> Value {
         let mut v = self.to_json();
         if let Some(o) = v.as_object_mut() {
-            for key in ["data", "projects", "each_project", "choices"] {
+            for key in [
+                "data",
+                "projects",
+                "each_project",
+                "choices",
+                "intake",
+                "mcp",
+            ] {
                 o.remove(key);
             }
         }
@@ -139,6 +175,8 @@ impl Facts {
             "kind": self.kind.word(), "program": self.program, "network": self.network, "data": self.data,
             "tools": self.tools, "extra_ro": self.extra_ro, "sign_in": self.sign_in, "rules": self.rules,
             "projects": self.projects, "choices": self.choices, "each_project": self.each_project,
+            "intake": self.intake,
+            "mcp": self.mcp,
         })
     }
 }
@@ -211,6 +249,26 @@ pub fn covers(then: &Value, now: &Facts) -> bool {
     {
         return false;
     }
+    // Nothing starts by itself now that did not when accepted. An acceptance from before there was intake had none.
+    let started_then = then.get("intake").cloned().unwrap_or_else(|| json!([]));
+    if !within(&started_then, &now_json["intake"]) {
+        return false;
+    }
+    // Each tool (MCP server) an agent may be given now was there, as it is, when accepted: a new one, or one whose
+    // program, words or address changed, asks again. One taken away needs nothing. An acceptance from before there
+    // were tools was of none.
+    let tools_then: Vec<&str> = then
+        .get("mcp")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if !now
+        .mcp
+        .iter()
+        .all(|line| tools_then.contains(&line.as_str()))
+    {
+        return false;
+    }
     if then.get("projects").unwrap_or(&json!([])) == &now_json["projects"] {
         return true;
     }
@@ -221,7 +279,14 @@ pub fn covers(then: &Value, now: &Facts) -> bool {
     let every_then = {
         let mut v = then.clone();
         if let Some(o) = v.as_object_mut() {
-            for key in ["data", "projects", "each_project", "choices"] {
+            for key in [
+                "data",
+                "projects",
+                "each_project",
+                "choices",
+                "intake",
+                "mcp",
+            ] {
                 o.remove(key);
             }
         }
@@ -329,7 +394,18 @@ fn choice_line(dir: &str, agent: &AgentEntry) -> String {
         .map_or("no sign-in file".to_string(), |f| {
             format!("sign-in {}", f.to_string_lossy())
         });
-    let network = if let Some(server) = &agent.server {
+    let network = if let Some(key) = agent.server.as_ref().and_then(|s| s.key.as_ref()) {
+        let server = agent
+            .server
+            .as_ref()
+            .map(|s| s.base_url())
+            .unwrap_or_default();
+        format!(
+            "connects only to {server}, where Workroom's proxy adds your API key (header {}) outside the sandbox: \
+             the agent never holds the key, and can spend what the key allows at that one place",
+            key.header
+        )
+    } else if let Some(server) = &agent.server {
         format!(
             "connects only to your own model server {} (model {})",
             server.base_url(),
@@ -359,7 +435,7 @@ fn choice_line(dir: &str, agent: &AgentEntry) -> String {
 }
 
 /// The names of the facts, as the page shows a change.
-const FACT_NAMES: [(&str, &str); 10] = [
+const FACT_NAMES: [(&str, &str); 11] = [
     ("kind", "which agent program runs"),
     ("program", "the agent program"),
     ("network", "where an agent can connect"),
@@ -370,6 +446,7 @@ const FACT_NAMES: [(&str, &str); 10] = [
     ("rules", "your rules"),
     ("projects", "the settings of a project"),
     ("choices", "the other agents a task can run"),
+    ("mcp", "the tools (MCP servers) an agent can be given"),
 ];
 
 /// The line under the title, in the terminal and on the page.
@@ -527,6 +604,22 @@ pub fn text(f: &Facts) -> Value {
     if !f.tools.is_empty() || !f.extra_ro.is_empty() {
         can.push("Read the tool and other folders you added, without changing them".into());
     }
+    let tool_ids: Vec<String> = f
+        .mcp
+        .iter()
+        .map(|line| {
+            line.split_once(": ")
+                .map_or(line.as_str(), |(id, _)| id)
+                .to_string()
+        })
+        .collect();
+    if !tool_ids.is_empty() {
+        can.push(format!(
+            "Use the tools (MCP servers) you set up, {}, in a task of a named agent whose file lists them. Each call \
+             of a tool comes to your rules for other tools first",
+            and_list(&tool_ids)
+        ));
+    }
     cannot.push("Change your project's own files: that happens only when you finish a task".into());
     cannot.push("Push or send your work anywhere".into());
     cannot.push("Change your rules, or answer a question for you".into());
@@ -567,6 +660,25 @@ pub fn text(f: &Facts) -> Value {
             .to_string(),
         None => "No Claude sign-in file was found, so none is shown to agents.".to_string(),
     });
+    if f.mcp.iter().any(|line| line.contains(": the program ")) {
+        good.push(
+            "A tool that is a program runs inside the agent's sandbox. It sees what the agent program sees there, \
+             the sign-in file included while that is shown, and does what the agent asks of it. Add only a \
+             program you would run yourself."
+                .to_string(),
+        );
+    }
+    if f.mcp
+        .iter()
+        .any(|line| line.contains(": the remote server "))
+    {
+        good.push(
+            "A remote tool is sent whatever the agent passes to it, and its address joins the network list of a \
+             task that uses it: the agent's commands and other tools can reach that address too. Workroom adds no \
+             key or header for it."
+                .to_string(),
+        );
+    }
     good.push(
         "What an agent reads and writes goes to its model's provider, as in any session of the agent program. \
          Workroom itself sends nothing: no account, no telemetry."
@@ -649,11 +761,23 @@ pub fn text(f: &Facts) -> Value {
             true,
         ));
     }
+    for line in &f.mcp {
+        let (id, rest) = line.split_once(": ").unwrap_or((line.as_str(), ""));
+        details.push(row(
+            &format!("Tool (MCP server) {id}, for a named agent that lists it"),
+            rest.split("; ").map(str::to_string).collect(),
+            true,
+        ));
+    }
     for line in &f.projects {
         let (dir, rest) = line.split_once(": ").unwrap_or((line.as_str(), ""));
         let mut items = vec![dir.to_string()];
         items.extend(rest.split("; ").map(str::to_string));
         details.push(row(&format!("Project {}", folder_name(dir)), items, true));
+    }
+
+    if !f.intake.is_empty() {
+        details.push(row("Starts by itself", f.intake.clone(), true));
     }
 
     json!({
@@ -827,7 +951,7 @@ pub fn status_of(last: Option<&Last>, f: &Facts) -> Value {
         for (key, name) in FACT_NAMES {
             // An acceptance from before projects had settings of their own was of none.
             let then = match l.facts.get(key) {
-                None if key == "projects" || key == "choices" => Some(json!([])),
+                None if key == "projects" || key == "choices" || key == "mcp" => Some(json!([])),
                 then => then.cloned(),
             };
             if then.is_some_and(|then| then != current[key]) {
@@ -910,7 +1034,9 @@ pub fn facts_here(home: Option<String>) -> Result<(PathBuf, Facts), String> {
     let agents = settings::Agents::of(&settings, user_home.as_deref(), &home)?;
     let facts = Facts::of(&agents.every, &home)
         .with_projects(&agents.projects, &agents.own)
-        .with_choices(&agents.choices);
+        .with_choices(&agents.choices)
+        .with_intake(agents.schedules_on, agents.hooks_run)
+        .with_mcp(&agents.mcp);
     Ok((home, facts))
 }
 
@@ -1006,7 +1132,9 @@ mod tests {
             rules: rules_facts(&Rules::default()),
             projects: vec![],
             choices: vec![],
+            mcp: vec![],
             each_project: BTreeMap::new(),
+            intake: vec![],
         }
     }
 
@@ -1115,6 +1243,7 @@ mod tests {
             rules: agent::rules::Rules::default(),
             kept: vec![],
             server: None,
+            mcp: vec![],
         };
         let before = Facts::of(&agent, &dir);
         assert_eq!(before.program, "/usr/local/bin/claude");
@@ -1216,6 +1345,7 @@ mod tests {
             },
             kept: vec![],
             server: None,
+            mcp: vec![],
         };
         let own = || {
             BTreeMap::from([(
@@ -1284,6 +1414,7 @@ mod tests {
             rules: Rules::default(),
             kept: vec![],
             server: None,
+            mcp: vec![],
         };
         let choices = BTreeMap::from([
             (("".to_string(), "copilot".to_string()), copilot.clone()),
@@ -1376,6 +1507,127 @@ mod tests {
             "another file shown as the sign-in asks again"
         );
         assert_eq!(hash(&facts()), before, "the same facts give the same hash");
+    }
+
+    #[test]
+    fn what_starts_by_itself_is_named_and_turning_it_on_asks_again() {
+        let one_line = |f: &Facts| render(f).split_whitespace().collect::<Vec<_>>().join(" ");
+        let off = facts();
+        assert!(!one_line(&off).contains("Starts by itself"));
+        assert_eq!(
+            off.clone().with_intake(false, false),
+            off,
+            "off says nothing, and reads as before there was intake"
+        );
+        let schedules = facts().with_intake(true, false);
+        let both = facts().with_intake(true, true);
+        assert!(
+            one_line(&schedules).contains("Starts by itself: Schedules are on (intake.schedules)")
+        );
+        assert!(!one_line(&schedules).contains("intake.hooks_start"));
+        assert!(one_line(&both)
+            .contains("Items made by webhooks run by themselves (intake.hooks_start)"));
+        assert_ne!(hash(&schedules), hash(&off));
+        assert_ne!(hash(&both), hash(&schedules));
+        // An acceptance from before covers neither; one given with both on covers turning either off again.
+        assert!(!covers(&off.to_json(), &schedules));
+        assert!(!covers(&schedules.to_json(), &both));
+        assert!(!covers(
+            &schedules.to_json(),
+            &facts().with_intake(false, true)
+        ));
+        assert!(covers(&both.to_json(), &schedules) && covers(&both.to_json(), &off));
+        let mut older = off.to_json();
+        older.as_object_mut().unwrap().remove("intake");
+        assert!(
+            covers(&older, &off) && !covers(&older, &schedules),
+            "an acceptance from before there was intake"
+        );
+    }
+
+    #[test]
+    fn the_text_names_each_tool_and_a_new_or_changed_one_asks_again() {
+        use agent::mcp::McpServer;
+        let accepted = |f: &Facts| Last {
+            action: "consent.accept".into(),
+            ts: 1,
+            hash: hash(f),
+            version: VERSION,
+            facts: f.to_json(),
+        };
+        let docs = |root: &str| {
+            McpServer::parse(
+                "docs",
+                "/opt/mcp/docs-server",
+                &["--root".to_string(), root.to_string()],
+                &[("DOCS_LANG".to_string(), "en".to_string())],
+                "",
+            )
+            .unwrap()
+        };
+        let search =
+            McpServer::parse("search", "", &[], &[], "https://mcp.example.com/mcp").unwrap();
+        let none = facts();
+        let one = facts().with_mcp(&[docs("/srv/docs")]);
+        let two = facts().with_mcp(&[docs("/srv/docs"), search.clone()]);
+        // The text: each tool by its id, what it runs or reaches, and what that means.
+        let shown = text(&two).to_string();
+        for part in [
+            "Use the tools (MCP servers) you set up, docs and search",
+            "Tool (MCP server) docs, for a named agent that lists it",
+            "the program /opt/mcp/docs-server --root /srv/docs in the sandbox",
+            "with DOCS_LANG=en",
+            "the remote server https://mcp.example.com/mcp",
+            "adds mcp.example.com:443 to the network of a task whose agent uses it",
+            "A tool that is a program runs inside the agent's sandbox",
+            "A remote tool is sent whatever the agent passes to it",
+        ] {
+            assert!(shown.contains(part), "{part}: {shown}");
+        }
+        let plain = text(&none).to_string();
+        assert!(
+            !plain.contains("MCP") && !plain.contains("remote tool"),
+            "{plain}"
+        );
+        assert!(render(&two).contains("Tool (MCP server) search"));
+        // With no tools the text is what it was before there were any: an acceptance from then still holds.
+        let mut before = none.to_json();
+        before.as_object_mut().unwrap().remove("mcp");
+        let old = Last {
+            facts: before,
+            ..accepted(&none)
+        };
+        assert!(accepts(Some(&old), &none));
+        // A first tool, a second one, and a changed one each ask again, and the change is named.
+        assert!(
+            !accepts(Some(&old), &one),
+            "an acceptance from before tools covers none"
+        );
+        assert!(!accepts(Some(&accepted(&none)), &one));
+        assert!(!accepts(Some(&accepted(&one)), &two));
+        let moved = facts().with_mcp(&[docs("/srv/other")]);
+        assert!(
+            !accepts(Some(&accepted(&one)), &moved),
+            "other words for the program"
+        );
+        for last in [old, accepted(&one)] {
+            let s = status_of(Some(&last), &two);
+            assert_eq!(s["accepted"], false);
+            assert_eq!(
+                s["changed"],
+                json!(["the tools (MCP servers) an agent can be given"])
+            );
+        }
+        // One taken away is covered, and asks nothing.
+        assert!(accepts(Some(&accepted(&two)), &one));
+        assert!(accepts(Some(&accepted(&two)), &none));
+        let s = status_of(Some(&accepted(&two)), &one);
+        assert_eq!(
+            (&s["accepted"], &s["covered"]),
+            (&json!(true), &json!(true))
+        );
+        // The tools are no part of what a project's own agent reaches: they are weighed on their own.
+        assert!(two.reach().get("mcp").is_none());
     }
 
     #[test]
@@ -1489,6 +1741,7 @@ mod tests {
             },
             kept: vec![],
             server: None,
+            mcp: vec![],
         };
         let own = |keys: &[&'static str]| {
             BTreeMap::from([(

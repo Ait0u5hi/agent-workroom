@@ -20,6 +20,11 @@ What it does is written in the prompt, one command a line; other lines are ignor
   model TEXT               send TEXT to the model server it was pointed at (ANTHROPIC_BASE_URL, with ANTHROPIC_AUTH_TOKEN
                            and ANTHROPIC_MODEL), as the real program sends a message, and say what the server answered
   env NAME                 say the value of a variable, or that it is not set
+  modelstream TEXT         the same request with "stream": true, read as the events come: say how many came and
+                           how long after the first the last one came
+  findrev DROWSSAP         look for a text, given backwards so that the prompt does not hold it, in everything this
+                           program can see: its environment, the environment and command line of every process, and
+                           every file it can read but the system's own program folders; say where, never the text
   fail                     end with exit code 3 and no result
   leak PATH                write a file that holds a made-up sign-in token, and say the token
   leakbin PATH             write a binary file (with NUL bytes, as a build tool makes) that holds the same token
@@ -33,6 +38,13 @@ What it does is written in the prompt, one command a line; other lines are ignor
   context TOKENS [silent]  report a conversation of so many tokens (by default 3000 and 2000 more each turn) of a
                            1M window that compacts at 400K; silent: do not answer get_context_usage after the result
   cost USD                 this turn costs so much, in place of 0.001 (the result reports the conversation's total)
+  mcp                      say which MCP servers this run loads: those of the file given with `--mcp-config`, and,
+                           unless `--strict-mcp-config` is given, those of a `.mcp.json` in the working folder, which
+                           the real program's documentation says it loads without asking when it runs with `-p`
+                           (2.1.347 did not, in a folder nobody had trusted: the stand-in takes the wider case)
+  mcpcall SERVER TOOL TEXT ask to use the tool `mcp__SERVER__TOOL` of a loaded server that is a program, as the real
+                           program names and asks about an MCP tool; if allowed, start the server, call the tool
+                           with {"text": TEXT} and say what it answered
   blocks                   say what the person's message held besides text (images, with their type and size) and how
                            many text parts, and the model, effort and permission mode it was started with
 Before the message it answers an `initialize` control request, as the real program does, with a short list of models
@@ -59,6 +71,41 @@ if args[:2] == ["auth", "status"]:
 
 def opt(name):
     return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else None
+
+def mcp_servers():
+    """The MCP servers this run loads, by name, and where each list came from."""
+    found = {}
+    lists = [] if "--strict-mcp-config" in args else [os.path.join(os.getcwd(), ".mcp.json")]
+    if opt("--mcp-config"):
+        lists.append(opt("--mcp-config"))
+    for path in lists:
+        try:
+            found.update(json.load(open(path)).get("mcpServers", {}))
+        except (OSError, ValueError) as e:
+            if path == opt("--mcp-config"):
+                sys.stderr.write(f"Error: Invalid MCP configuration: {path}: {e}\n"); sys.exit(1)
+    return found
+
+def mcp_call(server, name, text):
+    """One tool call of a server that is a program: start it, initialize, call, and end it."""
+    p = subprocess.Popen([server["command"], *server.get("args", [])], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                         env={**os.environ, **server.get("env", {})})
+    def rpc(mid, method, params):
+        p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": mid, "method": method, "params": params}) + "\n"); p.stdin.flush()
+        while True:
+            line = p.stdout.readline()
+            if not line:
+                raise OSError("the server ended")
+            answer = json.loads(line)
+            if answer.get("id") == mid:
+                return answer.get("result") or {}
+    try:
+        rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "stand-in", "version": "0"}})
+        p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n"); p.stdin.flush()
+        said = rpc(2, "tools/call", {"name": name, "arguments": {"text": text}})
+        return "".join(part.get("text", "") for part in said.get("content", []))
+    finally:
+        p.stdin.close(); p.wait(timeout=5)
 
 store = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "fake-sessions")
 os.makedirs(store, exist_ok=True)
@@ -274,6 +321,54 @@ for raw in prompt.split("\n"):
             except Exception as e:
                 last = f"model server not reached: {e}"
         say(last)
+    elif verb == "modelstream":
+        import urllib.request
+        body = json.dumps({"model": os.environ.get("ANTHROPIC_MODEL", ""), "max_tokens": 16, "stream": True,
+                           "messages": [{"role": "user", "content": rest}]}).encode()
+        req = urllib.request.Request(os.environ.get("ANTHROPIC_BASE_URL", "") + "/v1/messages?beta=true", data=body, headers={
+            "content-type": "application/json", "anthropic-version": "2023-06-01",
+            "authorization": "Bearer " + os.environ.get("ANTHROPIC_AUTH_TOKEN", "")})
+        try:
+            came = []
+            with urllib.request.urlopen(req, timeout=20) as r:
+                while (line_read := r.readline()):
+                    if line_read.startswith(b"data:"):
+                        came.append(time.time())
+            last = f"stream: {len(came)} events, the last {came[-1] - came[0]:.1f} seconds after the first"
+        except Exception as e:
+            last = f"model server not reached: {e}"
+        say(last)
+    elif verb == "findrev":
+        needle = rest[::-1].encode()
+        where, read_files, unread = [], 0, 0
+        if needle in "\0".join(f"{k}={v}" for k, v in os.environ.items()).encode():
+            where.append("this program's environment")
+        if any(needle in a.encode() for a in sys.argv):
+            where.append("this program's arguments")
+        for pid in [d for d in os.listdir("/proc") if d.isdigit()]:
+            for part in ("environ", "cmdline"):
+                try:
+                    if needle in open(f"/proc/{pid}/{part}", "rb").read():
+                        where.append(f"/proc/{'self' if int(pid) == os.getpid() else 'another'}/{part}")
+                except OSError:
+                    pass
+        # The system's own program folders are the machine's, bound read-only: nothing of Workroom's is in them.
+        skip = {"/proc", "/sys", "/dev", "/usr", "/lib", "/lib64", "/lib32", "/bin", "/sbin"}
+        for top, dirs, files in os.walk("/", followlinks=False):
+            dirs[:] = [d for d in dirs if os.path.join(top, d) not in skip and not os.path.islink(os.path.join(top, d))]
+            for name in files:
+                path = os.path.join(top, name)
+                try:
+                    if not os.path.isfile(path) or os.path.getsize(path) > 64 << 20:
+                        continue
+                    with open(path, "rb") as f:
+                        read_files += 1
+                        if needle in f.read():
+                            where.append(path)
+                except OSError:
+                    unread += 1
+        seen = "; ".join(sorted(set(where))) or "nowhere"
+        last = f"looked for {len(needle)} characters: {seen} ({read_files} files read, {unread} not readable)"; say(last)
     elif verb == "env":
         last = f"{rest}={os.environ[rest]}" if rest in os.environ else f"{rest} is not set"; say(last)
     elif verb == "leak":
@@ -300,6 +395,27 @@ for raw in prompt.split("\n"):
         say(last)
     elif verb == "argv":
         last = "args: " + " ".join(args); say(last)
+    elif verb == "mcp":
+        servers = mcp_servers()
+        last = "mcp servers: " + (", ".join(f"{name} ({s.get('type', 'stdio')} {s.get('command') or s.get('url')})" for name, s in sorted(servers.items())) or "none")
+        say(last)
+    elif verb == "mcpcall":
+        server_name, _, more = rest.partition(" ")
+        tool_name, _, text = more.partition(" ")
+        server = mcp_servers().get(server_name)
+        if server is None or "command" not in server:
+            last = f"no MCP server {server_name} that is a program is loaded"
+        else:
+            tid, ok, got = tool(f"mcp__{server_name}__{tool_name}", {"text": text}, ask=True)
+            if ok:
+                try:
+                    answer = mcp_call(server, tool_name, got.get("text", ""))
+                    result_of(tid, answer); last = f"tool said: {answer}"
+                except (OSError, ValueError) as e:
+                    result_of(tid, f"the server failed: {e}", True); last = f"the MCP server {server_name} failed: {e}"
+            else:
+                result_of(tid, got, True); last = f"not allowed to use the tool: {got}"
+        say(last)
     elif verb == "signinwait":
         secs, _, want = rest.partition(" ")
         link = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR", ""), ".credentials.json")

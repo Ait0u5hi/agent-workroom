@@ -20,6 +20,62 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   `settings.budget.add|change|remove`, `budget.warn`, `budget.stop`, `budget.allow`, `budget.pass` and
   `budget.unmeasured`. A database from before gets the new tables empty; turns that ran before are not metered.
   New dependency: `jiff`, for calendar periods across time zones and clock changes.
+- Work that starts by itself: schedules and webhooks. Each makes a new item in a workflow; neither runs unless
+  this machine's settings say so.
+  - **Schedules** ([docs/workflows.md](docs/workflows.md#schedules)): a workflow file may have `schedules:`, each
+    with an `id`, a five-field `cron` line (UTC, or a named `tz`), a `title`, and a `project` named by a word, never
+    a folder. They fire only where `intake.schedules` is `on` (a new setting, off by default) and a project
+    carries the word (`workroom config project DIR set intake WORD`). A time that passed while Workroom was not
+    running is not caught up; a schedule makes no second item while its last has not ended (`overlap: skip`,
+    or `allow`). `GET /api/schedules`, `POST /api/schedules/ORG/WORKFLOW/ID/fire`, `workroom config schedules`.
+  - **Webhooks** ([docs/intake.md](docs/intake.md)): `[hooks.ID]` in the settings file names a project and a
+    workflow; `POST /hooks/ID` makes an item from a request signed as
+    [Standard Webhooks](https://www.standardwebhooks.com/) sign. **This address is answered without the page
+    password**, by the signature alone; a request that is unsigned, wrongly signed, more than five minutes old,
+    over 256 KB or one of more than 30 a minute is refused and leaves only a count. The hook's key is made by
+    Workroom (`POST /api/hooks/ID/secret`, shown once) and kept in a file of the data folder that only its owner
+    reads. An item a hook made holds the request's body as fenced data and **waits for you**
+    (`POST /api/tasks/N/release`); `intake.hooks_start = run` lets such items run by themselves.
+    `GET`/`POST /api/hooks`, `workroom config hooks`.
+  - "Before you start" names either setting when it is on, and asks again when one is turned on. Its text for
+    a setup with both off is unchanged, so it is not shown again for this.
+  - In the record: `schedule.fire`, `schedule.skip`, `hook.receive`, `hook.refuse`, `hook.add`, `hook.change`,
+    `hook.remove`, `hook.secret`, `task.release`; a task made by a schedule or hook has that as its actor and its
+    `source`.
+- A workflow file changed by hand is written to the record: `workflow.change` by the actor `file`, with the new
+  text, once for each version Workroom reads. The first time, each file it has not seen is written once.
+- Every record entry a workflow's run writes has `detail.principal` (who or what set the run off), the ones
+  written on the way too: `task.start`, `prompt.send`, `workflow.prompt`, `workflow.interrupted`.
+- New dependencies: `jiff` (time zones and the calendar for schedules), `hmac` (the webhook signature) and
+  `base64ct` (already built as a dependency of the password hash, now used directly).
+
+- **Tools (MCP servers) for named agents.** A tool is a table `[mcp.ID]` of the settings file: a program that runs
+  inside the agent's sandbox (`command`, `args`, `env`) or a remote server over HTTPS (`url`). A named agent's file
+  lists the tools its tasks are given (`tools: [docs, search]`); an agent that lists none gets no MCP server at all.
+  Claude Code is given exactly those servers (`--mcp-config` with `--strict-mcp-config`, so a repository's
+  `.mcp.json` is not loaded), an ACP agent gets them in `session/new`. A remote tool's host and port are on the
+  network list of the task that uses it and of no other. Each call of a tool asks first, under the rule for other
+  tools. No key is taken: a value that looks like one is refused, and a server that needs a token is not supported
+  yet. `GET /api/mcp` lists the tools with the agents that name them, `POST /api/mcp`, `/api/mcp/ID` and
+  `/api/mcp/ID/remove` change them (`settings.mcp.add`, `.change`, `.remove` in the record), and "Before you
+  start" names each tool and asks again when one is added or changed. Antigravity CLI's own `mcp_config.json` in
+  its home folder is removed before each turn. See [docs/agents.md](docs/agents.md#tools-mcp-servers).
+- Accounts with an API key ([docs/agents.md](docs/agents.md#api-keys)). An account can name a provider
+  (`api = "anthropic"`) or a gateway of your own that speaks the same API (`base_url`, HTTPS only, with
+  `key_header`) in place of a login. The key is never in the settings file or the sandbox: give it to
+  `workroom config account ID key` (read from standard input) or `POST /api/accounts/ID/key`; it is kept in
+  `keys/ID.json` of the data folder, readable by you alone, bound to that one place and header.
+  `workroom config account ID key status | remove` and `POST /api/accounts/ID/key/remove` go with it, and
+  `GET /api/accounts` says only whether a key is set, when, and its last four characters. The proxy opens the TLS
+  connection itself, checks the certificate against the machine's certificate authorities, sets the key's header
+  on each request and takes out what the program sent; a streamed answer is passed on as it arrives. The agent
+  cannot read the key, and can still spend it at that one place. `WORKROOM_EXTRA_ROOTS` adds certificate
+  authorities for a gateway of your own, and `workroom doctor` says when it is set. Usage of such an account is
+  shown as unknown, with why.
+  - New dependencies: `rustls` (with `ring`) and `rustls-native-certs`, for the proxy's TLS; `rcgen` for the
+    tests' certificates.
+  - A line named `key`, `api_key`, `token`, `secret` or `password` in an account's table now refuses the settings
+    file with where a key goes instead (before: refused as an unknown key).
 - The example review workflow (`docs/examples/workflows/build-and-review.yaml`) uses the new step options: its
   reviewer has `access: read` and `show: [diff, last_message]`, its builder `show: [last_message]`, and the
   findings go back as the reviewer's reply. The file `REVIEW.md` is gone from its prompts; a copy of the earlier

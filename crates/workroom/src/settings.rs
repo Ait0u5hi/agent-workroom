@@ -33,11 +33,29 @@
 //! Each kind's own default login is an account without being written, named by the kind's word. `agent.kinds` names
 //! accounts by their id beside kinds, and a task chosen to run as one runs that kind's program with that account's
 //! sign-in file. An account with `base_url` and `model` in place of `login_dir` is a local-model account
-//! (`agent::server`): a model server of the person's own, no sign-in, and no key. The tables are changed from the page (`/api/accounts`) or in a text editor; `workroom config` reads
-//! and checks them but has no command that writes them.
+//! (`agent::server`): a model server of the person's own, no sign-in, and no key. An account with `api` (a
+//! provider known by name, such as `anthropic`), or with `base_url` and `key_header` (a gateway of the person's
+//! own), is a key account: the key itself is never in this file (`keys.rs`). The tables are changed from the page
+//! (`/api/accounts`) or in a text editor; `workroom config` reads and checks them, and of an account it writes
+//! only the key, read from standard input so that it is in no command line:
+//!
+//!   workroom config account ID key | key remove | key status
 //!
 //!   workroom config path | list | get KEY | set KEY VALUE | unset KEY
 //!   workroom config project DIR list | get KEY | set KEY VALUE | unset KEY
+//!
+//! A tool is an MCP server of this machine (`agent::mcp`), a table named by a short id: a program that runs in
+//! the agent's sandbox (`command`, with `args` and `env`), or a remote server over HTTPS (`url`). A named agent's
+//! file names the tools it uses by their ids; an agent that names none is given none. The tables hold no key,
+//! token or password: there is no place for one, and a value that looks like one is refused.
+//!
+//!   [mcp.docs]
+//!   command = "/opt/mcp/docs-server"
+//!   args = ["--root", "/srv/docs"]
+//!   env = { DOCS_LANG = "en" }
+//!
+//!   [mcp.search]
+//!   url = "https://mcp.example.com/mcp"
 //!
 //! A project belongs to one organization (`orgs.rs`): `org = "ID"` in the project's table, the built-in one when
 //! the key is not there. It is the one thing of an organization that is a machine setting, because a project is
@@ -55,6 +73,23 @@
 //!
 //!   workroom config project DIR get workflow | set workflow ID | unset workflow
 //!   workroom config workflows
+//!
+//! Work that starts by itself is the machine's to allow (`engine/intake.rs`). `intake.schedules = "on"` lets the
+//! schedules written in workflow files fire, and a project carries the word such a schedule names it by
+//! (`intake = "WORD"` in the project's table), since a workflow file holds no folder. A webhook is a table,
+//! `[hooks.ID]` with `project`, `workflow`, `org` and `title`; its key is not here but in the data folder
+//! (`hooks.rs`). `intake.hooks_start = "run"` lets an item a webhook made run its first step without the person.
+//!
+//!   [intake]
+//!   schedules = "on"
+//!
+//!   [hooks.inbox]
+//!   project = "/srv/work/letter"
+//!   workflow = "triage"
+//!
+//!   workroom config project DIR get intake | set intake WORD | unset intake
+//!   workroom config schedules
+//!   workroom config hooks
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
@@ -65,11 +100,12 @@ use crate::budgets::{Budget, BudgetText, BUDGETS, BUDGET_KEYS};
 use agent::accounts::Account;
 use agent::entry::AgentEntry;
 use agent::kinds::AgentKind;
+use agent::mcp::McpServer;
 
-use toml_edit::{value, DocumentMut, Item, Table};
+use toml_edit::{value, Array, DocumentMut, InlineTable, Item, Table};
 
 /// Every setting: its key in the file, the environment variable that wins over it, and what it is.
-pub const KEYS: [(&str, &str, &str); 15] = [
+pub const KEYS: [(&str, &str, &str); 17] = [
     (
         "home",
         "WORKROOM_HOME",
@@ -145,20 +181,39 @@ pub const KEYS: [(&str, &str, &str); 15] = [
         "WORKROOM_RULES_OTHER_TOOLS",
         "when an agent asks to use another tool: allow, ask or deny (default ask)",
     ),
+    (
+        "intake.schedules",
+        "WORKROOM_INTAKE_SCHEDULES",
+        "whether the schedules written in workflow files make items by themselves: on or off (default off)",
+    ),
+    (
+        "intake.hooks_start",
+        "WORKROOM_INTAKE_HOOKS_START",
+        "an item a webhook made: wait (its first step's actions wait for you) or run (default wait)",
+    ),
 ];
 
 /// Settings with a few words to choose from, as the page offers them. The empty word is the default.
-pub const CHOICES: [(&str, &[&str]); 5] = [
+pub const CHOICES: [(&str, &[&str]); 7] = [
     ("agent.kind", &["claude", "antigravity", "copilot", "acp"]),
     ("rules.edits", &["allow", "ask", "deny"]),
     ("rules.commands", &["allow", "ask", "deny"]),
     ("rules.read_commands", &["allow", "ask"]),
     ("rules.other_tools", &["allow", "ask", "deny"]),
+    (INTAKE_SCHEDULES, &["off", "on"]),
+    (INTAKE_HOOKS_START, &["wait", "run"]),
 ];
 
+/// Whether the schedules of workflow files fire. Off unless the person turns it on, on this machine: an
+/// organization's folder that was copied here starts nothing by being here.
+pub const INTAKE_SCHEDULES: &str = "intake.schedules";
+/// Whether an item a webhook made runs its first step's actions by itself (`run`) or waits for the person
+/// (`wait`, the default): what such an item holds was written outside.
+pub const INTAKE_HOOKS_START: &str = "intake.hooks_start";
+
 /// Settings that change what an agent can reach, run or do without asking. Setting one shows "Before you start"
-/// again.
-pub const WIDENING: [&str; 12] = [
+/// again. The two of `intake` let work start with nobody at the page.
+pub const WIDENING: [&str; 14] = [
     "agent.kind",
     "agent.kinds",
     "agent.program",
@@ -171,6 +226,8 @@ pub const WIDENING: [&str; 12] = [
     "rules.commands",
     "rules.read_commands",
     "rules.other_tools",
+    INTAKE_SCHEDULES,
+    INTAKE_HOOKS_START,
 ];
 
 /// Settings a project can have of its own. Each takes the place of the setting of the same name for an agent that works
@@ -208,15 +265,52 @@ pub const PROJECT_ORG: &str = "org";
 /// they get the organization's default.
 pub const PROJECT_WORKFLOW: &str = "workflow";
 
+/// The word a workflow's schedule names a project by: one more key of a project's table, `intake = "WORD"`. A
+/// workflow file holds nothing of the machine, so it cannot name a folder: it names this word, and the settings
+/// of each machine say which project carries it. Like `org` it is not one of `PROJECT_KEYS`.
+pub const PROJECT_INTAKE: &str = "intake";
+
+/// The table of the file that holds the webhooks, one table per hook id.
+const HOOKS: &str = "hooks";
+
+/// What a hook's table may hold: the project its items are made in (by its folder), the workflow they are put on
+/// (else the one any new task of the project gets), the organization the person means (checked against the
+/// project's, never used to choose), and a JSON pointer to an item's title in a request's body. No key is among
+/// them: a hook's key is kept apart (`hooks.rs`).
+pub const HOOK_KEYS: [&str; 4] = ["project", "workflow", "org", "title"];
+
 /// The table of the file that holds the accounts, one table per account id.
 const ACCOUNTS: &str = "accounts";
 
 /// What an account's table may hold. `login_dir` is for a kind whose folder can be moved (claude, copilot).
-/// `base_url` and `model` make a local-model account (`agent::server`), of Claude Code only: no key is among them.
-pub const ACCOUNT_KEYS: [&str; 6] = ["kind", "label", "login_dir", "program", "base_url", "model"];
+/// `base_url` and `model` make a local-model account (`agent::server`), of Claude Code only. `api`, or `base_url`
+/// with `key_header`, make a key account: where its key goes and in which header. The key itself is not among
+/// them and is refused here ([`NOT_IN_THE_FILE`]).
+pub const ACCOUNT_KEYS: [&str; 8] = [
+    "kind",
+    "label",
+    "login_dir",
+    "program",
+    "base_url",
+    "model",
+    "api",
+    "key_header",
+];
+
+/// Names a person might give a key in an account's table. Each is refused with where a key is kept instead.
+const NOT_IN_THE_FILE: [&str; 6] = ["key", "api_key", "apikey", "token", "secret", "password"];
+
+/// The table of the file that holds the tools (MCP servers), one table per id.
+const MCP: &str = "mcp";
+
+/// What a tool's table may hold: `command` with `args` (a list of words) and `env` (a table of plain values) for a
+/// program in the sandbox, or `url` for a remote server. None of them is for a key or a header.
+pub const MCP_KEYS: [&str; 4] = ["command", "args", "env", "url"];
 
 /// Settings whose empty value means the default, not none.
-const EMPTY_IS_DEFAULT: [&str; 9] = [
+const EMPTY_IS_DEFAULT: [&str; 11] = [
+    INTAKE_SCHEDULES,
+    INTAKE_HOOKS_START,
     "agent.kind",
     "home",
     "host",
@@ -304,6 +398,10 @@ fn check_doc(doc: &DocumentMut, path: &Path) -> Result<(), String> {
             check_accounts(item, path)?;
         } else if name == BUDGETS {
             check_budgets(item, path)?;
+        } else if name == HOOKS {
+            check_hooks(item, path)?;
+        } else if name == MCP {
+            check_mcp(item, path)?;
         } else if let Some(table) = item.as_table_like() {
             for (inner, item) in table.iter() {
                 let key = format!("{name}.{inner}");
@@ -366,6 +464,16 @@ fn check_projects(item: &Item, path: &Path) -> Result<(), String> {
                     }
                 }
             }
+            if group == PROJECT_INTAKE {
+                match item.as_str() {
+                    Some(word) if crate::workflows::word_ok(word) => continue,
+                    _ => {
+                        return Err(format!(
+                            "{at}: {PROJECT_INTAKE} in [{PROJECTS}.\"{dir}\"] must be the word schedules name this project by: a lower-case letter, then lower-case letters, digits and dashes, in quotes"
+                        ))
+                    }
+                }
+            }
             let inner = item.as_table_like().ok_or(format!(
                 "{at}: {group} in [{PROJECTS}.\"{dir}\"] is not a setting a project can have ({})",
                 PROJECT_KEYS.join(", ")
@@ -406,6 +514,13 @@ fn check_accounts(item: &Item, path: &Path) -> Result<(), String> {
             ACCOUNT_KEYS.join(", ")
         ))?;
         for (key, item) in table.iter() {
+            if NOT_IN_THE_FILE.contains(&key.to_ascii_lowercase().as_str()) {
+                return Err(format!(
+                    "{at}: {key} in [{ACCOUNTS}.{id}]: a key is never written in the settings file. Take the \
+                     line out, and give the key to `workroom config account {id} key`, which keeps it outside \
+                     every sandbox"
+                ));
+            }
             if !ACCOUNT_KEYS.contains(&key) {
                 return Err(format!(
                     "{at}: {key} in [{ACCOUNTS}.{id}] is not something an account has ({})",
@@ -475,6 +590,136 @@ fn check_budgets(item: &Item, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// `[hooks.ID]` tables: each named by a short id, each with only the keys a hook has, as strings, each of the
+/// form it must have. Whether the project and the workflow are there is asked when a request comes.
+fn check_hooks(item: &Item, path: &Path) -> Result<(), String> {
+    let at = path.display();
+    let hooks = item.as_table_like().ok_or(format!(
+        "{at}: {HOOKS} is a table of webhooks, as [{HOOKS}.inbox]"
+    ))?;
+    for (id, item) in hooks.iter() {
+        if !crate::hooks::id_ok(id) {
+            return Err(format!(
+                "{at}: [{HOOKS}.{id}]: a hook's id is a lower-case letter, then lower-case letters, digits and dashes"
+            ));
+        }
+        let table = item.as_table_like().ok_or(format!(
+            "{at}: [{HOOKS}.{id}] must be a table with {}",
+            HOOK_KEYS.join(", ")
+        ))?;
+        for (key, item) in table.iter() {
+            let ok = match (key, item.as_str()) {
+                (_, None) => {
+                    return Err(format!(
+                        "{at}: {key} in [{HOOKS}.{id}] must be a string in quotes"
+                    ))
+                }
+                ("project", Some(v)) => v.starts_with('/'),
+                ("workflow", Some(v)) => crate::workflows::word_ok(v),
+                ("org", Some(v)) => crate::orgs::id_ok(v),
+                ("title", Some(v)) => crate::hooks::pointer_ok(v),
+                _ => {
+                    return Err(format!(
+                        "{at}: {key} in [{HOOKS}.{id}] is not something a hook has ({})",
+                        HOOK_KEYS.join(", ")
+                    ))
+                }
+            };
+            if !ok {
+                return Err(format!(
+                    "{at}: {key} in [{HOOKS}.{id}] must be {}",
+                    match key {
+                        "project" => "a project's absolute folder",
+                        "workflow" => "a workflow's id",
+                        "org" => "an organization's id",
+                        _ => "a JSON pointer, such as /issue/title",
+                    }
+                ));
+            }
+        }
+        if table.get("project").is_none() {
+            return Err(format!(
+                "{at}: [{HOOKS}.{id}] names no project (project = \"/path/to/project\")"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A hook as its table says it, each value a string. Empty is not set.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HookText {
+    pub project: String,
+    pub workflow: String,
+    pub org: String,
+    pub title: String,
+}
+
+impl HookText {
+    fn pairs(&self) -> [(&'static str, &str); 4] {
+        [
+            ("project", &self.project),
+            ("workflow", &self.workflow),
+            ("org", &self.org),
+            ("title", &self.title),
+        ]
+    }
+}
+
+/// `[mcp.ID]` tables: each named by a short id, each with only the keys a tool has: `command` and `url` strings,
+/// `args` a list of strings, `env` a table of strings. What the values mean is checked with the rest of the
+/// settings ([`mcp_of`]).
+fn check_mcp(item: &Item, path: &Path) -> Result<(), String> {
+    let at = path.display();
+    let tools = item.as_table_like().ok_or(format!(
+        "{at}: {MCP} is a table of tools (MCP servers), as [{MCP}.docs]"
+    ))?;
+    for (id, item) in tools.iter() {
+        agent::mcp::id_ok(id).map_err(|why| format!("{at}: [{MCP}.{id}]: {why}"))?;
+        let table = item.as_table_like().ok_or(format!(
+            "{at}: [{MCP}.{id}] must be a table with {}",
+            MCP_KEYS.join(", ")
+        ))?;
+        for (key, item) in table.iter() {
+            let ok = match key {
+                "command" | "url" => item.as_str().is_some(),
+                "args" => item
+                    .as_array()
+                    .is_some_and(|a| a.iter().all(|v| v.as_str().is_some())),
+                "env" => item
+                    .as_table_like()
+                    .is_some_and(|t| t.iter().all(|(_, v)| v.as_str().is_some())),
+                _ => {
+                    return Err(format!(
+                        "{at}: {key} in [{MCP}.{id}] is not something a tool has ({}); there is no place for a key or a header",
+                        MCP_KEYS.join(", ")
+                    ))
+                }
+            };
+            if !ok {
+                return Err(format!(
+                    "{at}: {key} in [{MCP}.{id}] must be {}",
+                    match key {
+                        "args" => "a list of strings in quotes, as [\"--root\", \"/srv/docs\"]",
+                        "env" => "a table of strings in quotes, as { NAME = \"value\" }",
+                        _ => "a string in quotes",
+                    }
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A tool as its table says it. Empty is not set.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct McpText {
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub url: String,
+}
+
 /// An account as its table says it, each value a string. Empty is not set.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AccountText {
@@ -484,10 +729,12 @@ pub struct AccountText {
     pub program: String,
     pub base_url: String,
     pub model: String,
+    pub api: String,
+    pub key_header: String,
 }
 
 impl AccountText {
-    fn pairs(&self) -> [(&'static str, &str); 6] {
+    fn pairs(&self) -> [(&'static str, &str); 8] {
         [
             ("kind", &self.kind),
             ("label", &self.label),
@@ -495,6 +742,8 @@ impl AccountText {
             ("program", &self.program),
             ("base_url", &self.base_url),
             ("model", &self.model),
+            ("api", &self.api),
+            ("key_header", &self.key_header),
         ]
     }
 }
@@ -605,6 +854,8 @@ impl Settings {
             program: s("program"),
             base_url: s("base_url"),
             model: s("model"),
+            api: s("api"),
+            key_header: s("key_header"),
         })
     }
 
@@ -720,6 +971,214 @@ impl Settings {
         }
     }
 
+    /// The ids of the hooks in the file, in the file's order.
+    pub fn hook_ids(&self) -> Vec<String> {
+        self.doc
+            .get(HOOKS)
+            .and_then(Item::as_table_like)
+            .map(|t| t.iter().map(|(k, _)| k.to_string()).collect())
+            .unwrap_or_default()
+    }
+
+    /// A hook's table, as written.
+    pub fn hook_text(&self, id: &str) -> Option<HookText> {
+        let table = self
+            .doc
+            .get(HOOKS)?
+            .as_table_like()?
+            .get(id)?
+            .as_table_like()?;
+        let s = |key: &str| {
+            table
+                .get(key)
+                .and_then(Item::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        };
+        Some(HookText {
+            project: s("project"),
+            workflow: s("workflow"),
+            org: s("org"),
+            title: s("title"),
+        })
+    }
+
+    /// Every hook of the file, by its id.
+    pub fn hooks(&self) -> BTreeMap<String, HookText> {
+        self.hook_ids()
+            .into_iter()
+            .filter_map(|id| Some((id.clone(), self.hook_text(&id)?)))
+            .collect()
+    }
+
+    /// Write a hook's table, or take it out. Values that are empty are left out; the last hook takes the table of
+    /// hooks with it.
+    pub(crate) fn put_hook(&mut self, id: &str, new: Option<&HookText>) {
+        let root = self.doc.as_table_mut();
+        if new.is_some() && !root.contains_key(HOOKS) {
+            let mut t = Table::new();
+            t.set_implicit(true);
+            root.insert(HOOKS, Item::Table(t));
+        }
+        let Some(hooks) = root.get_mut(HOOKS).and_then(Item::as_table_like_mut) else {
+            return;
+        };
+        match new {
+            Some(text) => {
+                if !hooks.contains_key(id) {
+                    hooks.insert(id, Item::Table(Table::new()));
+                }
+                if let Some(table) = hooks.get_mut(id).and_then(Item::as_table_like_mut) {
+                    for (key, v) in text.pairs() {
+                        if v.is_empty() {
+                            table.remove(key);
+                        } else {
+                            table.insert(key, value(v));
+                        }
+                    }
+                }
+            }
+            None => {
+                hooks.remove(id);
+            }
+        }
+        if hooks.is_empty() {
+            root.remove(HOOKS);
+        }
+    }
+
+    /// Are the schedules of workflow files on, on this machine?
+    pub fn schedules_on(&self) -> bool {
+        self.get(INTAKE_SCHEDULES).is_some_and(|(v, _)| v == "on")
+    }
+
+    /// Does an item a webhook made run its first step's actions by itself?
+    pub fn hooks_run(&self) -> bool {
+        self.get(INTAKE_HOOKS_START)
+            .is_some_and(|(v, _)| v == "run")
+    }
+
+    /// The word schedules name each project by, by the project's folder.
+    pub fn project_intakes(&self) -> BTreeMap<String, String> {
+        self.project_tables()
+            .into_iter()
+            .filter_map(|(dir, _)| {
+                let word = project_table(&self.doc, &dir)?
+                    .get(PROJECT_INTAKE)?
+                    .as_str()
+                    .filter(|w| !w.is_empty())?
+                    .to_string();
+                Some((dir, word))
+            })
+            .collect()
+    }
+
+    /// Give the project the word schedules name it by, or (none) take it away.
+    pub(crate) fn put_project_intake(&mut self, dir: &str, new: Option<&str>) {
+        self.put_project_word(dir, PROJECT_INTAKE, new)
+    }
+
+    /// The ids of the tools (MCP servers) in the file, in the file's order.
+    pub fn mcp_ids(&self) -> Vec<String> {
+        self.doc
+            .get(MCP)
+            .and_then(Item::as_table_like)
+            .map(|t| t.iter().map(|(k, _)| k.to_string()).collect())
+            .unwrap_or_default()
+    }
+
+    /// A tool's table, as written.
+    pub fn mcp_text(&self, id: &str) -> Option<McpText> {
+        let table = self
+            .doc
+            .get(MCP)?
+            .as_table_like()?
+            .get(id)?
+            .as_table_like()?;
+        let s = |key: &str| {
+            table
+                .get(key)
+                .and_then(Item::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        };
+        Some(McpText {
+            command: s("command"),
+            url: s("url"),
+            args: table
+                .get("args")
+                .and_then(Item::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            env: table
+                .get("env")
+                .and_then(Item::as_table_like)
+                .map(|t| {
+                    t.iter()
+                        .filter_map(|(k, v)| Some((k.to_string(), v.as_str()?.to_string())))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        })
+    }
+
+    /// Write a tool's table, or take it out. What is empty is left out; the last tool takes the table of tools
+    /// with it.
+    pub(crate) fn put_mcp(&mut self, id: &str, new: Option<&McpText>) {
+        let root = self.doc.as_table_mut();
+        if new.is_some() && !root.contains_key(MCP) {
+            let mut t = Table::new();
+            t.set_implicit(true);
+            root.insert(MCP, Item::Table(t));
+        }
+        let Some(tools) = root.get_mut(MCP).and_then(Item::as_table_like_mut) else {
+            return;
+        };
+        match new {
+            Some(text) => {
+                if !tools.contains_key(id) {
+                    tools.insert(id, Item::Table(Table::new()));
+                }
+                if let Some(table) = tools.get_mut(id).and_then(Item::as_table_like_mut) {
+                    for (key, v) in [("command", &text.command), ("url", &text.url)] {
+                        if v.is_empty() {
+                            table.remove(key);
+                        } else {
+                            table.insert(key, value(v.as_str()));
+                        }
+                    }
+                    if text.args.is_empty() {
+                        table.remove("args");
+                    } else {
+                        let args: Array = text.args.iter().map(String::as_str).collect();
+                        table.insert("args", value(args));
+                    }
+                    if text.env.is_empty() {
+                        table.remove("env");
+                    } else {
+                        let mut env = InlineTable::new();
+                        for (name, v) in &text.env {
+                            env.insert(name, v.as_str().into());
+                        }
+                        table.insert("env", value(env));
+                    }
+                }
+            }
+            None => {
+                tools.remove(id);
+            }
+        }
+        if tools.is_empty() {
+            root.remove(MCP);
+        }
+    }
+
     /// The project folders that have settings of their own, in the file's order. A project whose table only says
     /// which organization it is in, or which workflow its tasks get, has none: its agents run with what every
     /// project's run with.
@@ -742,8 +1201,9 @@ impl Settings {
                     .map(|(dir, item)| {
                         let only_org = item.as_table_like().is_some_and(|p| {
                             !p.is_empty()
-                                && p.iter()
-                                    .all(|(k, _)| k == PROJECT_ORG || k == PROJECT_WORKFLOW)
+                                && p.iter().all(|(k, _)| {
+                                    [PROJECT_ORG, PROJECT_WORKFLOW, PROJECT_INTAKE].contains(&k)
+                                })
                         });
                         (dir.to_string(), only_org)
                     })
@@ -816,7 +1276,7 @@ impl Settings {
         self.put_project_word(dir, PROJECT_ORG, new)
     }
 
-    /// One of the two keys of a project's table that are a word of their own and no setting of its agents.
+    /// One of the keys of a project's table that are a word of their own and no setting of its agents.
     fn put_project_word(&mut self, dir: &str, key: &str, new: Option<&str>) {
         let root = self.doc.as_table_mut();
         if new.is_some() && !root.contains_key(PROJECTS) {
@@ -1073,6 +1533,14 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
         p.parse::<u16>()
             .map_err(|_| format!("port is not a port number: {p}"))?;
     }
+    for (key, words) in [
+        (INTAKE_SCHEDULES, ["off", "on"]),
+        (INTAKE_HOOKS_START, ["wait", "run"]),
+    ] {
+        if let Some(v) = pick(key).filter(|v| !v.is_empty() && !words.contains(&v.as_str())) {
+            return Err(format!("{key} is {} or {}, not {v:?}", words[0], words[1]));
+        }
+    }
     let home = pick("home")
         .filter(|h| !h.is_empty())
         .map(PathBuf::from)
@@ -1091,6 +1559,7 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
     };
     let accounts = accounts_of(settings, user_home.as_deref(), &home, &[])?;
     let kept = kept_places(&accounts, &global);
+    mcp_of(settings, user_home.as_deref(), &home, &kept)?;
     agent::entry::agent_from_lookup(user_home.as_deref(), &home, &global, &kept)?;
     for dir in settings.project_dirs() {
         agent::entry::agent_from_lookup(
@@ -1163,8 +1632,10 @@ pub fn accounts_of(
             ));
         }
         let server = account_server(kind, &text).map_err(at)?;
-        // An account is a program and the place of one login: a second name for the same login is a mistake.
-        if let Some(twin) = out.iter().find(|a| {
+        // An account is a program and the place of one login: a second name for the same login is a mistake. Two
+        // key accounts of one place are not: each has a key of its own.
+        let keyed = server.as_ref().is_some_and(|s| s.key.is_some());
+        if let Some(twin) = out.iter().filter(|_| !keyed).find(|a| {
             a.kind == kind && a.login_dir == login_dir && a.program == program && a.server == server
         }) {
             return Err(at(format!(
@@ -1193,6 +1664,9 @@ fn account_server(
     kind: AgentKind,
     text: &AccountText,
 ) -> Result<Option<agent::server::ModelServer>, String> {
+    if !text.api.is_empty() || !text.key_header.is_empty() {
+        return key_account_server(kind, text).map(Some);
+    }
     if text.base_url.is_empty() {
         return if text.model.is_empty() {
             Ok(None)
@@ -1220,6 +1694,81 @@ fn account_server(
         );
     }
     agent::server::ModelServer::parse(&text.base_url, &text.model).map(Some)
+}
+
+/// The tools (MCP servers) of the file, each checked (`agent::mcp::McpServer::parse`): one of a program and a
+/// remote server, nothing in it that looks like a key, and a program given by its path lying where an agent may be
+/// shown a file (`agent::entry::mcp_program_place`): not among private files, and not at any account's sign-in
+/// (`kept`). Whether the program is there is looked at when a task that uses the tool starts: a tool that is not
+/// installed yet does not stop the settings.
+pub fn mcp_of(
+    settings: &Settings,
+    user_home: Option<&Path>,
+    data: &Path,
+    kept: &[PathBuf],
+) -> Result<Vec<McpServer>, String> {
+    let mut out = Vec::new();
+    for id in settings.mcp_ids() {
+        let at = |why: String| format!("[{MCP}.{id}]: {why}");
+        let text = settings.mcp_text(&id).unwrap_or_default();
+        let server =
+            McpServer::parse(&id, &text.command, &text.args, &text.env, &text.url).map_err(at)?;
+        if text.command.starts_with('/') {
+            let login_file = settings
+                .var("WORKROOM_AGENT_LOGIN_FILE")
+                .filter(|f| !f.is_empty() && f != "none")
+                .map(PathBuf::from);
+            agent::entry::mcp_program_place(
+                &text.command,
+                user_home,
+                data,
+                login_file.as_deref(),
+                kept,
+            )
+            .map_err(at)?;
+        }
+        out.push(server);
+    }
+    Ok(out)
+}
+
+/// A key account's place, from `api`, or `base_url` with `key_header`, of its table.
+///
+/// The program that speaks the provider's API runs it: for now every row of the table of providers, and every
+/// gateway, is Claude Code's. It has no sign-in beside the key: a program given both would send one where the
+/// other belongs.
+fn key_account_server(
+    kind: AgentKind,
+    text: &AccountText,
+) -> Result<agent::server::ModelServer, String> {
+    let server = agent::server::ModelServer::keyed(
+        &text.api,
+        &text.base_url,
+        &text.key_header,
+        &text.model,
+    )?;
+    let wanted = agent::server::APIS
+        .iter()
+        .find(|a| Some(a.word) == server.key.as_ref().and_then(|k| k.api))
+        .map_or(AgentKind::Claude, |a| a.kind);
+    if kind != wanted {
+        return Err(format!(
+            "an account with a key for {} is an account of {} (kind = \"{}\"), the program that speaks its \
+             API; {} is not",
+            server.place(),
+            wanted.name(),
+            wanted.word(),
+            kind.name()
+        ));
+    }
+    if !text.login_dir.is_empty() {
+        return Err(
+            "an account has login_dir (a sign-in) or a key (api, or base_url with key_header), not both: a \
+             sign-in is never sent beside a key"
+                .into(),
+        );
+    }
+    Ok(server)
 }
 
 /// What no agent is shown as a tool folder, whichever login it runs with: every account's login folder and sign-in
@@ -1254,6 +1803,15 @@ pub struct Agents {
     pub workflows: BTreeMap<String, String>,
     /// The budgets of the settings file (`budgets.rs`).
     pub budgets: Vec<Budget>,
+    /// The word schedules name each project by, by the project's folder.
+    pub intakes: BTreeMap<String, String>,
+    /// The webhooks, by their id.
+    pub hooks: BTreeMap<String, HookText>,
+    /// `intake.schedules` is on; `intake.hooks_start` is run.
+    pub schedules_on: bool,
+    pub hooks_run: bool,
+    /// The tools (MCP servers) of the settings file, which a named agent names by their ids.
+    pub mcp: Vec<McpServer>,
 }
 
 impl Agents {
@@ -1277,9 +1835,15 @@ impl Agents {
             .collect();
         let (choices, left_out) = task_agents(settings, user_home, data)?;
         let orgs = settings.project_orgs();
+        let mcp = mcp_of(settings, user_home, data, &kept)?;
         Ok(Agents {
             budgets: settings.budgets()?,
+            mcp,
             workflows: settings.project_workflows(),
+            intakes: settings.project_intakes(),
+            hooks: settings.hooks(),
+            schedules_on: settings.schedules_on(),
+            hooks_run: settings.hooks_run(),
             orgs,
             every,
             projects,
@@ -1579,6 +2143,9 @@ fn usage() -> ExitCode {
     eprintln!("       workroom config orgs");
     eprintln!("       workroom config project DIR get workflow | set workflow ID | unset workflow");
     eprintln!("       workroom config workflows");
+    eprintln!("       workroom config project DIR get intake | set intake WORD | unset intake");
+    eprintln!("       workroom config schedules");
+    eprintln!("       workroom config hooks");
     eprintln!("settings:");
     for (key, var, what) in KEYS {
         eprintln!("  {key:<18} {what}\n  {:<18} (environment: {var})", "");
@@ -1587,9 +2154,17 @@ fn usage() -> ExitCode {
         "a project's own settings, used in place of these for its agents: {}",
         PROJECT_KEYS.join(", ")
     );
+    eprintln!("       workroom config account ID key | key remove | key status   [--home DIR]");
     eprintln!(
         "accounts are tables of the file, [accounts.ID] with {}: change them from the page or in a text editor",
         ACCOUNT_KEYS.join(", ")
+    );
+    eprintln!(
+        "webhooks are tables of the file, [hooks.ID] with {}: make them from the page's API (POST /api/hooks), which also makes each one's key",
+        HOOK_KEYS.join(", ")
+    );
+    eprintln!(
+        "a key account's key is never in the file: `workroom config account ID key` reads it from standard input"
     );
     eprintln!(
         "organizations are folders of files beside the settings file (orgs/ID/org.md, orgs/ID/agents/): `workroom config orgs` reads and checks them"
@@ -1650,7 +2225,13 @@ pub fn main(args: &[String]) -> ExitCode {
         },
         ["orgs"] => orgs_main(&settings),
         ["workflows"] => workflows_main(),
+        ["schedules"] => schedules_main(&settings),
+        ["hooks"] => hooks_main(&settings),
         ["project", dir, rest @ ..] => project_main(&mut settings, dir, rest),
+        ["account", id, rest @ ..] => match crate::keys_cli::main(&settings, id, rest) {
+            Some(code) => code,
+            None => usage(),
+        },
         ["set", key, v] if known(key) => change(&mut settings, key, Some(v)),
         ["unset", key] if known(key) => change(&mut settings, key, None),
         [_, key, ..] if !known(key) => {
@@ -1701,8 +2282,21 @@ fn project_main(settings: &mut Settings, dir: &str, words: &[&str]) -> ExitCode 
         },
         ["set", PROJECT_WORKFLOW, id] => change_project_workflow(settings, &dir, Some(id)),
         ["unset", PROJECT_WORKFLOW] => change_project_workflow(settings, &dir, None),
+        ["get", PROJECT_INTAKE] => match settings.project_intakes().get(&dir) {
+            Some(word) => {
+                println!("{word}");
+                ExitCode::SUCCESS
+            }
+            None => ExitCode::from(1),
+        },
+        ["set", PROJECT_INTAKE, word] => change_project_intake(settings, &dir, Some(word)),
+        ["unset", PROJECT_INTAKE] => change_project_intake(settings, &dir, None),
         ["list"] => {
             println!("{PROJECT_ORG} = {}", settings.project_org(&dir));
+            match settings.project_intakes().get(&dir) {
+                Some(word) => println!("{PROJECT_INTAKE} = {word}"),
+                None => println!("{PROJECT_INTAKE}   (not set: no schedule names this project)"),
+            }
             match settings.project_workflow(&dir) {
                 Some(id) => println!("{PROJECT_WORKFLOW} = {id}"),
                 None => println!("{PROJECT_WORKFLOW}   (not set: its organization's default)"),
@@ -1826,6 +2420,160 @@ fn change_project_workflow(settings: &mut Settings, dir: &str, new: Option<&str>
     }
 }
 
+/// `workroom config project DIR set intake WORD`: the word a workflow's schedule names this project by.
+fn change_project_intake(settings: &mut Settings, dir: &str, new: Option<&str>) -> ExitCode {
+    if let Some(word) = new.filter(|w| !crate::workflows::word_ok(w)) {
+        eprintln!("workroom config: not saved: {word:?} is not a word: a lower-case letter, then lower-case letters, digits and dashes");
+        return ExitCode::FAILURE;
+    }
+    settings.put_project_intake(dir, new);
+    let saved = check_all(settings, None).and_then(|()| settings.save());
+    match saved {
+        Ok(path) => {
+            match new {
+                Some(word) => println!(
+                    "a schedule of this project's organization that says `project: {word}` makes its items in {dir}, in {}",
+                    path.display()
+                ),
+                None => println!("no schedule names the project {dir}, in {}", path.display()),
+            }
+            println!("Schedules fire only while intake.schedules is on. A running Workroom uses this at once.");
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("workroom config: not saved: {why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `workroom config schedules`: every schedule of every workflow as the files are now, with when it fires next
+/// and the project it makes its items in on this machine. Ends with 1 when one would make nothing.
+fn schedules_main(settings: &Settings) -> ExitCode {
+    let Some(root) = crate::orgs::root() else {
+        eprintln!("workroom config: no place for workflows: set HOME or WORKROOM_CONFIG");
+        return ExitCode::FAILURE;
+    };
+    let on = settings.schedules_on();
+    println!(
+        "intake.schedules is {}",
+        if on {
+            "on: schedules fire while Workroom runs"
+        } else {
+            "off: no schedule fires (workroom config set intake.schedules on)"
+        }
+    );
+    let now = ledger::record::now_ts() as i64;
+    let intakes = settings.project_intakes();
+    let mut wrong = 0;
+    for org in crate::orgs::list(&root) {
+        if org.org.is_err() {
+            continue;
+        }
+        for l in crate::workflows::list(&root, &org.id) {
+            let Ok(w) = l.usable() else {
+                continue;
+            };
+            for s in &w.schedules {
+                let dirs: Vec<&String> = intakes
+                    .iter()
+                    .filter(|(dir, word)| {
+                        **word == s.project && settings.project_org(dir) == org.id
+                    })
+                    .map(|(dir, _)| dir)
+                    .collect();
+                let next = crate::cron::zone(&s.tz).and_then(|tz| {
+                    crate::cron::Cron::parse(&s.cron)?
+                        .next_after(now, &tz)
+                        .map(crate::cron::utc_text)
+                        .ok_or_else(|| "its cron line names no time".to_string())
+                });
+                let place = match dirs.as_slice() {
+                    [dir] => Ok(dir.to_string()),
+                    [] => Err(format!(
+                        "no project of {} carries the word {:?} (workroom config project DIR set intake {})",
+                        org.id, s.project, s.project
+                    )),
+                    more => Err(format!(
+                        "{} projects carry the word {:?}: only one may",
+                        more.len(),
+                        s.project
+                    )),
+                };
+                let tz = if s.tz.is_empty() { "UTC" } else { &s.tz };
+                match (next, place) {
+                    (Ok(next), Ok(dir)) => println!(
+                        "{}/{}/{}   {} ({tz})   next {next}   in {dir}   overlap: {}",
+                        org.id, l.id, s.id, s.cron, s.overlap
+                    ),
+                    (next, place) => {
+                        wrong += 1;
+                        println!(
+                            "{}/{}/{}   {} ({tz})   MAKES NOTHING: {}",
+                            org.id,
+                            l.id,
+                            s.id,
+                            s.cron,
+                            next.err().or(place.err()).unwrap_or_default()
+                        );
+                    }
+                }
+            }
+        }
+    }
+    if wrong == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// `workroom config hooks`: every webhook of the settings file, and whether it has a key. Never the key.
+fn hooks_main(settings: &Settings) -> ExitCode {
+    let home = home_folder(None, settings);
+    println!(
+        "intake.hooks_start is {}",
+        if settings.hooks_run() {
+            "run: an item a hook makes runs its first step by itself"
+        } else {
+            "wait: an item a hook makes waits for you"
+        }
+    );
+    let mut wrong = 0;
+    for (id, hook) in settings.hooks() {
+        let has_key = home
+            .as_deref()
+            .is_some_and(|home| crate::hooks::read_key(home, &id).is_some());
+        if !has_key {
+            wrong += 1;
+        }
+        println!(
+            "{id}   POST /hooks/{id}   in {}{}{}   {}",
+            hook.project,
+            if hook.workflow.is_empty() {
+                String::new()
+            } else {
+                format!("   workflow {}", hook.workflow)
+            },
+            if hook.title.is_empty() {
+                String::new()
+            } else {
+                format!("   title {}", hook.title)
+            },
+            if has_key {
+                "key: kept"
+            } else {
+                "TAKES NOTHING: no key yet (POST /api/hooks/ID/secret makes one)"
+            }
+        );
+    }
+    if wrong == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
 /// `workroom config workflows`: every workflow of every organization as its files are now, with what is wrong
 /// with any file. Ends with 1 when a file cannot be used, so a person who edits the files by hand can check them.
 fn workflows_main() -> ExitCode {
@@ -1894,8 +2642,13 @@ fn orgs_main(settings: &Settings) -> ExitCode {
     let user_home = env("HOME").filter(|s| !s.is_empty()).map(PathBuf::from);
     let accounts = home_folder(None, settings)
         .ok_or_else(|| "no data folder: set home".to_string())
-        .and_then(|data| accounts_of(settings, user_home.as_deref(), &data, &[]));
-    let accounts = match accounts {
+        .and_then(|data| {
+            let accounts = accounts_of(settings, user_home.as_deref(), &data, &[])?;
+            let kept = kept_places(&accounts, &|name| settings.var(name));
+            let tools = mcp_of(settings, user_home.as_deref(), &data, &kept)?;
+            Ok((accounts, tools))
+        });
+    let (accounts, tools) = match accounts {
         Ok(a) => a,
         Err(why) => {
             eprintln!("workroom config: {why}");
@@ -1915,7 +2668,8 @@ fn orgs_main(settings: &Settings) -> ExitCode {
             let read = a
                 .agent
                 .clone()
-                .and_then(|x| x.check_account(&accounts).map(|()| x));
+                .and_then(|x| x.check_account(&accounts).map(|()| x))
+                .and_then(|x| x.check_tools(&tools).map(|()| x));
             match read {
                 Ok(x) => println!("  agent {}   {} ({})", a.id, x.name, x.runs_as()),
                 Err(why) => {
@@ -2081,6 +2835,143 @@ mod tests {
         s.put("agent.egress", None);
         assert_eq!(s.file_value("agent.egress"), None, "{}", s.doc);
         assert_eq!(s.file_value("agent.tools").as_deref(), Some("/opt/node"));
+    }
+
+    #[test]
+    fn hooks_are_tables_of_the_file_with_no_key_in_them() {
+        let s = from(
+            "[hooks.inbox]\nproject = \"/srv/work/letter\"\nworkflow = \"triage\"\norg = \"newsroom\"\ntitle = \"/issue/title\"\n\n\
+             [hooks.plain]\nproject = \"/srv/work/game\"\n",
+        )
+        .unwrap();
+        assert_eq!(s.hook_ids(), ["inbox", "plain"]);
+        let inbox = s.hook_text("inbox").unwrap();
+        assert_eq!(
+            (
+                inbox.project.as_str(),
+                inbox.workflow.as_str(),
+                inbox.org.as_str(),
+                inbox.title.as_str()
+            ),
+            ("/srv/work/letter", "triage", "newsroom", "/issue/title")
+        );
+        assert_eq!(
+            s.hooks()["plain"],
+            HookText {
+                project: "/srv/work/game".into(),
+                ..HookText::default()
+            }
+        );
+        // A key, or any other thing a hook does not have, refuses the file: a hook's key is never a setting.
+        for (text, said) in [
+            (
+                "[hooks.a]\nproject = \"/p\"\nsecret = \"whsec_abc\"\n",
+                "secret in [hooks.a] is not something a hook has",
+            ),
+            (
+                "[hooks.a]\nproject = \"/p\"\nkey = \"x\"\n",
+                "is not something a hook has",
+            ),
+            ("[hooks.a]\nworkflow = \"w\"\n", "names no project"),
+            (
+                "[hooks.a]\nproject = \"relative\"\n",
+                "a project's absolute folder",
+            ),
+            (
+                "[hooks.a]\nproject = \"/p\"\nworkflow = \"Not A Word\"\n",
+                "a workflow's id",
+            ),
+            (
+                "[hooks.a]\nproject = \"/p\"\ntitle = \"issue.title\"\n",
+                "a JSON pointer",
+            ),
+            (
+                "[hooks.a]\nproject = \"/p\"\norg = \"../x\"\n",
+                "an organization's id",
+            ),
+            ("[hooks.a]\nproject = 7\n", "must be a string"),
+            ("[hooks.\"../x\"]\nproject = \"/p\"\n", "a hook's id is"),
+            ("[hooks.UPPER]\nproject = \"/p\"\n", "a hook's id is"),
+            ("hooks = \"x\"\n", "a table of webhooks"),
+        ] {
+            let e = from(text).expect_err(text);
+            assert!(e.contains(said), "{text}: {e}");
+        }
+        // Written as its own table, changed in place, and taken out with the rest kept.
+        let mut s = from("# mine\nport = 7500\n").unwrap();
+        s.put_hook(
+            "inbox",
+            Some(&HookText {
+                project: "/srv/p".into(),
+                title: "/t".into(),
+                ..HookText::default()
+            }),
+        );
+        assert_eq!(
+            s.doc.to_string(),
+            "# mine\nport = 7500\n\n[hooks.inbox]\nproject = \"/srv/p\"\ntitle = \"/t\"\n"
+        );
+        s.put_hook(
+            "inbox",
+            Some(&HookText {
+                project: "/srv/p".into(),
+                workflow: "w".into(),
+                ..HookText::default()
+            }),
+        );
+        assert_eq!(s.hook_text("inbox").unwrap().title, "");
+        assert_eq!(s.hook_text("inbox").unwrap().workflow, "w");
+        check_doc(&s.doc, Path::new("x")).unwrap();
+        s.put_hook("inbox", None);
+        assert_eq!(s.doc.to_string(), "# mine\nport = 7500\n");
+    }
+
+    #[test]
+    fn nothing_starts_by_itself_unless_the_machines_settings_say_so() {
+        if std::env::var_os("WORKROOM_INTAKE_SCHEDULES").is_some()
+            || std::env::var_os("WORKROOM_INTAKE_HOOKS_START").is_some()
+        {
+            return;
+        }
+        let none = from("").unwrap();
+        assert!(!none.schedules_on() && !none.hooks_run());
+        let on = from("[intake]\nschedules = \"on\"\nhooks_start = \"run\"\n").unwrap();
+        assert!(on.schedules_on() && on.hooks_run());
+        let off = from("[intake]\nschedules = \"off\"\nhooks_start = \"wait\"\n").unwrap();
+        assert!(!off.schedules_on() && !off.hooks_run());
+        // Any other word is not "on": it is refused when it is saved, and starts nothing if it is in the file.
+        let odd = from("[intake]\nschedules = \"yes\"\nhooks_start = \"go\"\n").unwrap();
+        assert!(!odd.schedules_on() && !odd.hooks_run());
+        for key in [INTAKE_SCHEDULES, INTAKE_HOOKS_START] {
+            assert!(
+                WIDENING.contains(&key),
+                "{key} shows Before you start again"
+            );
+            assert!(
+                !PROJECT_KEYS.contains(&key),
+                "{key} is the machine's, not a project's"
+            );
+        }
+        // The word a schedule names a project by is a word of the project's table, and no setting of its agents.
+        let mut s = from("[projects.\"/srv/work/letter\"]\norg = \"newsroom\"\n").unwrap();
+        s.put_project_intake("/srv/work/letter", Some("letters"));
+        s.put_project_intake("/srv/work/game", Some("game"));
+        assert_eq!(
+            s.project_intakes().into_iter().collect::<Vec<_>>(),
+            [
+                ("/srv/work/game".to_string(), "game".to_string()),
+                ("/srv/work/letter".to_string(), "letters".to_string())
+            ]
+        );
+        assert!(
+            s.project_dirs().is_empty(),
+            "it gives a project no settings of its own"
+        );
+        check_doc(&s.doc, Path::new("x")).unwrap();
+        s.put_project_intake("/srv/work/game", None);
+        assert_eq!(s.project_intakes().len(), 1);
+        let e = from("[projects.\"/srv/p\"]\nintake = \"/srv/other\"\n").unwrap_err();
+        assert!(e.contains("the word schedules name this project by"), "{e}");
     }
 
     #[test]
@@ -2454,7 +3345,8 @@ mod tests {
             ("[accounts]\nwork = \"claude\"\n".into(), "must be a table"),
             ("[accounts.Work]\nkind = \"claude\"\n".into(), "lower-case"),
             ("[accounts.claude]\nkind = \"claude\"\n".into(), "default login"),
-            ("[accounts.work]\nkind = \"claude\"\ntoken = \"x\"\n".into(), "not something an account has"),
+            ("[accounts.work]\nkind = \"claude\"\nreach = \"x\"\n".into(), "not something an account has"),
+            ("[accounts.work]\nkind = \"claude\"\ntoken = \"x\"\n".into(), "never written in the settings file"),
             ("[accounts.work]\nkind = \"claude\"\nlogin_dir = 7\n".into(), "string in quotes"),
             ("[accounts.work]\nlabel = \"x\"\n".into(), "needs its kind"),
             ("[accounts.work]\nkind = \"gemini\"\n".into(), "kind is one of"),
@@ -2551,6 +3443,183 @@ mod tests {
         assert!(check_doc(&s.doc, Path::new("x")).is_ok());
         s.put_budget("week", None);
         assert_eq!(s.doc.to_string(), "# mine\nport = 7500\n");
+    }
+
+    #[test]
+    fn tools_are_tables_of_the_file_each_checked() {
+        let home = accounts_home("mcp");
+        let data = home.join("data");
+        let kept = vec![home.join("logins/work")];
+        let read = |text: &str| from(text).and_then(|s| mcp_of(&s, Some(&home), &data, &kept));
+        let both = read(
+            "[mcp.docs]\ncommand = \"/opt/mcp/docs-server\"\nargs = [\"--root\", \"/srv/docs\"]\nenv = { DOCS_LANG = \"en\" }\n\n\
+             [mcp.search]\nurl = \"https://mcp.example.com/mcp\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            both.iter()
+                .map(|m| (m.id.as_str(), m.kind()))
+                .collect::<Vec<_>>(),
+            [("docs", "stdio"), ("search", "http")]
+        );
+        assert_eq!(both[1].place(), Some(("mcp.example.com".to_string(), 443)));
+        assert_eq!(
+            read("port = 7500\n").unwrap(),
+            vec![],
+            "no table is no tools"
+        );
+        // The shape of a table: the file is refused whole, as for any key this program does not know.
+        for (text, why) in [
+            ("mcp = \"docs\"\n", "is a table of tools"),
+            (
+                "[mcp]\ndocs = \"x\"\n",
+                "must be a table with command, args, env, url",
+            ),
+            ("[mcp.Docs]\ncommand = \"/opt/x\"\n", "not a tool's id"),
+            (
+                "[mcp.workspace]\ncommand = \"/opt/x\"\n",
+                "keeps for a server of its own",
+            ),
+            (
+                "[mcp.docs]\ncommand = \"/opt/x\"\nheaders = { Authorization = \"x\" }\n",
+                "no place for a key or a header",
+            ),
+            (
+                "[mcp.docs]\ncommand = \"/opt/x\"\ntoken = \"x\"\n",
+                "is not something a tool has",
+            ),
+            ("[mcp.docs]\ncommand = 7\n", "must be a string in quotes"),
+            (
+                "[mcp.docs]\ncommand = \"/opt/x\"\nargs = \"--root /srv\"\n",
+                "a list of strings",
+            ),
+            (
+                "[mcp.docs]\ncommand = \"/opt/x\"\nargs = [1]\n",
+                "a list of strings",
+            ),
+            (
+                "[mcp.docs]\ncommand = \"/opt/x\"\nenv = [\"A\"]\n",
+                "a table of strings",
+            ),
+            (
+                "[mcp.docs]\ncommand = \"/opt/x\"\nenv = { A = 1 }\n",
+                "a table of strings",
+            ),
+        ] {
+            let err = from(text).map(|_| ()).unwrap_err();
+            assert!(err.contains(why), "{text}: {err}");
+        }
+        // What the values mean: refused with the table named.
+        let made_up = format!("sk-{}", "Zz9x".repeat(6));
+        for (text, why) in [
+            ("[mcp.docs]\n".to_string(), "needs command"),
+            (
+                "[mcp.docs]\ncommand = \"/opt/x\"\nurl = \"https://a.example\"\n".to_string(),
+                "not both",
+            ),
+            (
+                "[mcp.docs]\ncommand = \"bin/x\"\n".to_string(),
+                "absolute path",
+            ),
+            (
+                "[mcp.docs]\nurl = \"http://mcp.example.com/mcp\"\n".to_string(),
+                "HTTPS only",
+            ),
+            (
+                "[mcp.docs]\nurl = \"https://mcp.example.com/mcp?key=1\"\n".to_string(),
+                "no question mark",
+            ),
+            (
+                "[mcp.docs]\nurl = \"https://a:b@mcp.example.com/mcp\"\n".to_string(),
+                "name or password",
+            ),
+            (
+                "[mcp.docs]\ncommand = \"/opt/x\"\nenv = { API_KEY = \"x\" }\n".to_string(),
+                "looks like a credential by its name",
+            ),
+            (
+                format!("[mcp.docs]\ncommand = \"/opt/x\"\nenv = {{ SETTING = \"{made_up}\" }}\n"),
+                "looks like a key",
+            ),
+            (
+                format!("[mcp.docs]\ncommand = \"/opt/x\"\nargs = [\"{made_up}\"]\n"),
+                "looks like it holds a key",
+            ),
+            (
+                "[mcp.docs]\ncommand = \"/opt/x\"\nargs = [\"--token\", \"x\"]\n".to_string(),
+                "looks like it holds a key",
+            ),
+            (
+                format!("[mcp.docs]\ncommand = \"{}/.claude/x\"\n", home.display()),
+                "~/.claude",
+            ),
+            (
+                format!(
+                    "[mcp.docs]\ncommand = \"{}/logins/work/x\"\n",
+                    home.display()
+                ),
+                "one of your accounts",
+            ),
+            (
+                format!("[mcp.docs]\ncommand = \"{}/data/x\"\n", home.display()),
+                "data folder",
+            ),
+        ] {
+            let err = read(&text).unwrap_err();
+            assert!(
+                err.starts_with("[mcp.docs]: ") && err.contains(why),
+                "{text}: {err}"
+            );
+        }
+        // A program that is not installed yet does not stop the settings: it is said when a task would use it.
+        assert!(read("[mcp.docs]\ncommand = \"/opt/not-there-yet\"\n").is_ok());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_tool_is_written_as_its_own_table_and_taken_out_with_the_rest_kept() {
+        let mut s = from("# mine\nport = 7500\n\n[agent]\nkinds = \"copilot\"  # more\n").unwrap();
+        let docs = McpText {
+            command: "/opt/mcp/docs-server".into(),
+            args: vec!["--root".into(), "/srv/docs".into()],
+            env: vec![("DOCS_LANG".into(), "en".into())],
+            url: String::new(),
+        };
+        s.put_mcp("docs", Some(&docs));
+        let text = s.doc.to_string();
+        assert!(
+            text.contains(
+                "[mcp.docs]\ncommand = \"/opt/mcp/docs-server\"\nargs = [\"--root\", \"/srv/docs\"]\nenv = { DOCS_LANG = \"en\" }\n"
+            ) && !text.contains("url")
+                && !text.contains("[mcp]\n"),
+            "{text}"
+        );
+        assert!(text.starts_with("# mine\nport = 7500\n") && text.contains("# more"));
+        check_doc(&s.doc, Path::new("x")).unwrap();
+        assert_eq!(s.mcp_ids(), ["docs"]);
+        assert_eq!(s.mcp_text("docs"), Some(docs));
+        let search = McpText {
+            url: "https://mcp.example.com/mcp".into(),
+            ..McpText::default()
+        };
+        // A change in place: what is emptied is taken out.
+        s.put_mcp("docs", Some(&search));
+        let text = s.doc.to_string();
+        assert!(
+            text.contains("[mcp.docs]\nurl = \"https://mcp.example.com/mcp\"\n")
+                && !text.contains("command")
+                && !text.contains("args")
+                && !text.contains("env"),
+            "{text}"
+        );
+        s.put_mcp("docs", None);
+        let text = s.doc.to_string();
+        assert!(
+            !text.contains("mcp") && text.contains("kinds = \"copilot\""),
+            "{text}"
+        );
+        s.put_mcp("gone", None);
+        assert_eq!(s.mcp_text("docs"), None);
     }
 
     #[test]
@@ -2692,6 +3761,11 @@ mod tests {
             orgs: BTreeMap::new(),
             workflows: BTreeMap::new(),
             budgets: vec![],
+            intakes: BTreeMap::new(),
+            hooks: BTreeMap::new(),
+            schedules_on: false,
+            hooks_run: false,
+            mcp: vec![],
         };
         assert_eq!(agents.of_kind("/srv/x", "work").unwrap().id, "work");
         assert_eq!(
@@ -2733,6 +3807,77 @@ mod tests {
                     .iter()
                     .any(|w| w.contains("agent.kinds names team"))
         );
+        std::fs::remove_dir_all(me).unwrap();
+    }
+
+    #[test]
+    fn a_key_account_names_where_its_key_goes_and_never_the_key() {
+        let me = accounts_home("keyed");
+        let data = me.join("data");
+        let read = |table: &str| {
+            from(&format!("[accounts.api]\n{table}"))
+                .and_then(|s| accounts_of(&s, Some(&me), &data, &[]))
+        };
+        let api = read("kind = \"claude\"\napi = \"anthropic\"\n")
+            .unwrap()
+            .remove(0);
+        let server = api.server.clone().unwrap();
+        assert_eq!(
+            (
+                server.base_url().as_str(),
+                server.key.as_ref().map(|k| k.header.as_str())
+            ),
+            ("https://api.anthropic.com:443", Some("x-api-key"))
+        );
+        assert_eq!((api.login_file(), api.sign_in_command()), (None, None));
+        let gate = read(
+            "kind = \"claude\"\nbase_url = \"https://llm.example.org:8443\"\nkey_header = \"Authorization\"\nmodel = \"m1\"\n",
+        )
+        .unwrap()
+        .remove(0);
+        let server = gate.server.clone().unwrap();
+        assert_eq!(
+            (
+                server.place().as_str(),
+                server.model.as_str(),
+                server.key.unwrap().header.as_str()
+            ),
+            ("llm.example.org:8443", "m1", "authorization")
+        );
+        // Without key_header the same address is a server that wants no key, reached by a tunnel as before.
+        let plain = read(
+            "kind = \"claude\"\nbase_url = \"https://llm.example.org:8443\"\nmodel = \"m1\"\n",
+        )
+        .unwrap()
+        .remove(0);
+        assert_eq!(plain.server.unwrap().key, None);
+        for (table, why) in [
+            // The key itself, under any name a person might try, is refused with where it goes instead.
+            ("kind = \"claude\"\napi = \"anthropic\"\nkey = \"made-up\"\n", "never written in the settings file"),
+            ("kind = \"claude\"\napi = \"anthropic\"\napi_key = \"made-up\"\n", "never written in the settings file"),
+            ("kind = \"claude\"\napi = \"anthropic\"\nToken = \"made-up\"\n", "never written in the settings file"),
+            ("kind = \"claude\"\napi = \"openai\"\n", "known by name"),
+            ("kind = \"copilot\"\napi = \"anthropic\"\n", "an account of Claude Code"),
+            ("kind = \"claude\"\napi = \"anthropic\"\nlogin_dir = \"~/logins/x\"\n", "not both"),
+            ("kind = \"claude\"\napi = \"anthropic\"\nbase_url = \"https://llm.example.org\"\n", "in place of api"),
+            ("kind = \"claude\"\napi = \"anthropic\"\nkey_header = \"x-api-key\"\n", "in place of api"),
+            ("kind = \"claude\"\nkey_header = \"x-api-key\"\n", "also needs base_url"),
+            ("kind = \"claude\"\nbase_url = \"http://llm.example.org\"\nkey_header = \"x-api-key\"\n", "HTTPS only"),
+            ("kind = \"claude\"\nbase_url = \"https://k@llm.example.org\"\nkey_header = \"x-api-key\"\n", "name or password"),
+            ("kind = \"claude\"\nbase_url = \"https://llm.example.org\"\nkey_header = \"host\"\n", "cannot take a key"),
+            ("kind = \"claude\"\nbase_url = \"https://llm.example.org\"\nkey_header = \"x key\"\n", "a header is named"),
+        ] {
+            let said = read(table).unwrap_err();
+            assert!(said.contains(why), "{table}: {said}");
+            assert!(!said.contains("made-up"), "what was written as a key is not said back: {said}");
+        }
+        // Two keys for one provider are two accounts.
+        let two = read("kind = \"claude\"\napi = \"anthropic\"\n\n[accounts.second]\nkind = \"claude\"\napi = \"anthropic\"\n");
+        assert_eq!(two.unwrap().len(), 2);
+        // Its agent: no sign-in, no tunnel at all, and the place behind the bridge.
+        let lookup = |name: &str| value_for_account(&api, name, &|_| None, &|_| None);
+        assert_eq!(lookup("WORKROOM_AGENT_LOGIN_FILE").as_deref(), Some("none"));
+        assert_eq!(lookup("WORKROOM_AGENT_EGRESS").as_deref(), Some(""));
         std::fs::remove_dir_all(me).unwrap();
     }
 
@@ -2783,7 +3928,7 @@ mod tests {
                 "a model is named",
             ),
             (
-                "kind = \"claude\"\nbase_url = \"http://127.0.0.1:8010\"\nmodel = \"m\"\napi_key = \"x\"\n",
+                "kind = \"claude\"\nbase_url = \"http://127.0.0.1:8010\"\nmodel = \"m\"\nreach = \"x\"\n",
                 "not something an account has",
             ),
         ] {

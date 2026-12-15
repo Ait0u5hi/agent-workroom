@@ -28,6 +28,11 @@
 //! this agent runs with. It is the account's id only. The account must be there and be of the agent's `kind`
 //! ([`NamedAgent::check_account`]): on a machine without it the file is shown with that said and not used, and its
 //! task is never run with another login instead.
+//!
+//! And `tools`, the tools (MCP servers) its tasks are given, by the ids of the settings file's `[mcp.ID]` tables:
+//! `tools: [docs, search]`. Ids only: what a tool is (its program, its address) stays in the settings file of the
+//! machine. Each must be there ([`NamedAgent::check_tools`]): a file that names a tool this machine does not have
+//! is shown with that said and not used. An agent with no `tools` is given no MCP server at all.
 
 use std::path::{Path, PathBuf};
 
@@ -35,9 +40,11 @@ use agent::kinds::AgentKind;
 use serde_json::{json, Value};
 
 /// The keys a header may have, in the order they are written.
-pub const KEYS: [&str; 7] = [
-    "name", "about", "kind", "account", "model", "effort", "mode",
+pub const KEYS: [&str; 8] = [
+    "name", "about", "kind", "account", "model", "effort", "mode", "tools",
 ];
+/// The most tools one agent names.
+pub const MAX_TOOLS: usize = 16;
 /// The modes a named agent may start a task in: as the reply box's mode menu.
 pub const MODES: [&str; 3] = ["ask", "accept-edits", "plan"];
 /// The longest name, and the longest other one-line value.
@@ -64,7 +71,38 @@ pub struct NamedAgent {
     pub effort: String,
     /// Empty: ask.
     pub mode: String,
+    /// The ids of the tools (MCP servers) its tasks are given. Empty: none.
+    pub tools: Vec<String>,
     pub instructions: String,
+}
+
+/// The ids of a `tools` line: `[docs, search]`, or the same without the brackets. An empty list names none.
+pub fn parse_tools(v: &str) -> Result<Vec<String>, String> {
+    let v = v.trim();
+    let inner = match (v.strip_prefix('['), v.strip_suffix(']')) {
+        (Some(_), Some(_)) => &v[1..v.len() - 1],
+        (None, None) => v,
+        _ => return Err("tools is a list of ids, as [docs, search]".into()),
+    };
+    if inner.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    inner
+        .split(',')
+        .map(|word| {
+            let mut word = word.trim();
+            for q in ['"', '\''] {
+                if word.len() >= 2 && word.starts_with(q) && word.ends_with(q) {
+                    word = &word[1..word.len() - 1];
+                }
+            }
+            if word.is_empty() {
+                Err("tools is a list of ids, as [docs, search]".to_string())
+            } else {
+                Ok(word.to_string())
+            }
+        })
+        .collect()
 }
 
 pub(crate) fn plain(key: &str, v: &str, max: usize) -> Result<(), String> {
@@ -189,6 +227,15 @@ impl NamedAgent {
         if !self.account.is_empty() {
             agent::accounts::id_ok(&self.account).map_err(|why| format!("account: {why}"))?;
         }
+        if self.tools.len() > MAX_TOOLS {
+            return Err(format!("tools names more than {MAX_TOOLS} tools"));
+        }
+        for (i, id) in self.tools.iter().enumerate() {
+            agent::mcp::id_ok(id).map_err(|why| format!("tools: {why}"))?;
+            if self.tools[..i].contains(id) {
+                return Err(format!("tools names {id} twice"));
+            }
+        }
         if !self.mode.is_empty() && !MODES.contains(&self.mode.as_str()) {
             return Err(format!(
                 "mode is one of {} (got {:?})",
@@ -227,6 +274,27 @@ impl NamedAgent {
         Ok(())
     }
 
+    /// Each tool it names is one of the settings file's (`[mcp.ID]`). An agent that names none passes. A file
+    /// cannot bring a tool of its own: it names what the machine's settings have, or it is not used.
+    pub fn check_tools(&self, tools: &[agent::mcp::McpServer]) -> Result<(), String> {
+        match self
+            .tools
+            .iter()
+            .find(|id| !tools.iter().any(|t| t.id == **id))
+        {
+            Some(id) => Err(format!(
+                "its tool {id:?} is not in the settings file ([mcp.{id}])"
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// What the file names of this machine is there: its account and its tools.
+    pub fn check_here(&self, here: &crate::settings::Agents) -> Result<(), String> {
+        self.check_account(&here.accounts)?;
+        self.check_tools(&here.mcp)
+    }
+
     /// What a task started as this agent names as its agent: the account, else the kind.
     pub fn runs_as(&self) -> &str {
         if self.account.is_empty() {
@@ -252,6 +320,7 @@ impl NamedAgent {
                 "account" => a.account = v,
                 "model" => a.model = v,
                 "effort" => a.effort = v,
+                "tools" => a.tools = parse_tools(&v)?,
                 _ => a.mode = v,
             }
         }
@@ -275,6 +344,9 @@ impl NamedAgent {
                 out.push_str(&format!("{k}: {v}\n"));
             }
         }
+        if !self.tools.is_empty() {
+            out.push_str(&format!("tools: [{}]\n", self.tools.join(", ")));
+        }
         out.push_str("---\n");
         if !self.instructions.is_empty() {
             out.push('\n');
@@ -294,6 +366,7 @@ impl NamedAgent {
             "model": self.model,
             "effort": self.effort,
             "mode": self.mode,
+            "tools": self.tools,
             "instructions": self.instructions,
         })
     }
@@ -310,6 +383,15 @@ impl NamedAgent {
             model: s("model"),
             effort: s("effort"),
             mode: s("mode"),
+            // A list of ids, or the same as one line of text.
+            tools: match &v["tools"] {
+                Value::Array(ids) => ids
+                    .iter()
+                    .map(|id| id.as_str().unwrap_or("").trim().to_string())
+                    .collect(),
+                Value::String(line) => parse_tools(line).unwrap_or_else(|_| vec![line.clone()]),
+                _ => Vec::new(),
+            },
             instructions: v["instructions"]
                 .as_str()
                 .unwrap_or("")
@@ -405,6 +487,7 @@ mod tests {
             model: "opus".into(),
             effort: "high".into(),
             mode: "ask".into(),
+            tools: vec![],
             instructions: "Look for what breaks.\n\n- first\n- second".into(),
         }
     }
@@ -439,7 +522,8 @@ mod tests {
     #[test]
     fn a_key_it_does_not_know_or_a_bad_value_refuses_the_file() {
         let refused = [
-            ("name: a\nkind: claude\ntools: all\n", "not a key"),
+            ("name: a\nkind: claude\nnetwork: all\n", "not a key"),
+            ("name: a\nkind: claude\nmcp: docs\n", "not a key"),
             ("name: a\nkind: gemini\n", "agent.kind is one of"),
             ("name: a\nkind: claude\nmode: yolo\n", "mode is one of"),
             ("kind: claude\n", "needs a name"),
@@ -467,6 +551,77 @@ mod tests {
             ..sample()
         };
         assert!(two_lines.check().is_err());
+    }
+
+    #[test]
+    fn tools_are_ids_of_the_settings_files_tools_and_nothing_more() {
+        use agent::mcp::McpServer;
+        let read = |line: &str| {
+            NamedAgent::parse("x", &format!("---\nname: a\nkind: claude\n{line}---\n"))
+        };
+        for line in [
+            "tools: [docs, search]\n",
+            "tools: docs, search\n",
+            "tools: [\"docs\", 'search']\n",
+            "tools:   [ docs ,search ]  \n",
+        ] {
+            assert_eq!(read(line).unwrap().tools, ["docs", "search"], "{line}");
+        }
+        for line in ["", "tools:\n", "tools: []\n"] {
+            assert!(read(line).unwrap().tools.is_empty(), "{line:?}: no tools");
+        }
+        // Not a program, an address or a table: a file names tools, it does not bring them.
+        for (line, why) in [
+            ("tools: [docs\n", "list of ids"),
+            ("tools: [docs,, search]\n", "list of ids"),
+            ("tools: [docs, docs]\n", "twice"),
+            ("tools: [Docs]\n", "not a tool's id"),
+            ("tools: [/opt/mcp/docs-server]\n", "not a tool's id"),
+            ("tools: [https://mcp.example.com/mcp]\n", "not a tool's id"),
+            ("tools: [{command: /bin/sh}]\n", "not a tool's id"),
+            ("tools: [workspace]\n", "keeps for a server"),
+        ] {
+            let said = read(line).unwrap_err();
+            assert!(said.contains(why), "{line:?}: {said}");
+        }
+        let many: Vec<String> = (0..=MAX_TOOLS).map(|n| format!("t{n}")).collect();
+        let said = read(&format!("tools: [{}]\n", many.join(", "))).unwrap_err();
+        assert!(said.contains("more than"), "{said}");
+        // It reads back as written, and an agent with none writes no line.
+        let with = NamedAgent {
+            tools: vec!["docs".into(), "search".into()],
+            ..sample()
+        };
+        assert!(with
+            .render()
+            .contains("mode: ask\ntools: [docs, search]\n---\n"));
+        assert_eq!(
+            NamedAgent::parse(&with.id, &with.render()),
+            Ok(with.clone())
+        );
+        assert!(!sample().render().contains("tools"));
+        assert_eq!(with.json()["tools"], json!(["docs", "search"]));
+        for sent in [
+            json!(["docs", "search"]),
+            json!("docs, search"),
+            json!("[docs, search]"),
+        ] {
+            let mut v = with.json();
+            v["tools"] = sent;
+            assert_eq!(NamedAgent::from_json(&with.id, &v), with);
+        }
+        // Each must be a tool of this machine's settings: one that is not there leaves the agent out.
+        let here = [
+            McpServer::parse("docs", "/opt/mcp/docs-server", &[], &[], "").unwrap(),
+            McpServer::parse("search", "", &[], &[], "https://mcp.example.com/mcp").unwrap(),
+        ];
+        assert_eq!(with.check_tools(&here), Ok(()));
+        assert_eq!(sample().check_tools(&[]), Ok(()));
+        let gone = with.check_tools(&here[..1]).unwrap_err();
+        assert!(
+            gone.contains("\"search\"") && gone.contains("[mcp.search]"),
+            "{gone}"
+        );
     }
 
     #[test]

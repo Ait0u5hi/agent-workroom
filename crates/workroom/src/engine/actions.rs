@@ -62,6 +62,18 @@ pub(super) fn command_copy(task_id: i64) -> String {
     format!("w{task_id}")
 }
 
+thread_local! {
+    /// The person or event that set off the list of actions this thread is carrying out, while it does.
+    static ACTING_FOR: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Who or what set off the workflow's run that this thread is carrying out, when it is carrying one out. Every
+/// entry the run writes to the record names it (`Engine::rec_map`), whichever part of the engine writes the
+/// entry: the start of a task, a prompt sent, a prompt file kept.
+pub(super) fn acting_for() -> Option<String> {
+    ACTING_FOR.with(|p| p.borrow().clone())
+}
+
 /// The record's actor for what a workflow does.
 fn actor_of(org: &str, workflow: &str) -> String {
     format!("workflow:{org}/{workflow}")
@@ -510,6 +522,71 @@ impl Engine {
         self.flow_state(task_id);
     }
 
+    /// A task that was made from outside (a webhook) is held: it is in its first step, and nothing of that step
+    /// runs until the person lets it. A task on the built-in workflow runs nothing by itself anyway.
+    pub(super) fn flow_hold(&self, task_id: i64, why: &str) {
+        self.flow_put(task_id, |f| {
+            f["waiting"] = json!("held");
+            f["why"] = json!(why);
+            f["running"] = Value::Null;
+        });
+        self.emit(
+            task_id,
+            0,
+            "note",
+            json!({"text": why, "workflow": {"waiting": "held"}}),
+        );
+        self.flow_state(task_id);
+    }
+
+    /// The person lets a held task go: its first step's `enter` list runs now, as it would have when the task
+    /// was made, and it is the person who set it off.
+    pub fn release_task(&self, task_id: i64) -> R<Value> {
+        let claim = self.flow_claim(task_id)?;
+        let task = self.row("tasks", task_id)?;
+        if Flow::of(&task).waiting() != "held" {
+            return Err(no(
+                409,
+                "this task is not held: only an item that came from outside waits to be let go",
+            ));
+        }
+        if ["merged", "discarded"].contains(&task["state"].as_str().unwrap_or("")) {
+            return Err(no(
+                409,
+                format!(
+                    "this task is {}",
+                    task["state"].as_str().unwrap_or("closed")
+                ),
+            ));
+        }
+        self.rec(
+            "person",
+            "task.release",
+            &subject(task_id),
+            json!({"step": task["step"], "source": task["source"], "workflow": task["workflow"],
+                "workflow_sha": task["workflow_sha"], "principal": "person"}),
+        )
+        .map_err(|e| {
+            no(
+                500,
+                format!("the choice could not be written to the record ({e}), so the task is still held"),
+            )
+        })?;
+        self.flow_put(task_id, |f| {
+            f["waiting"] = json!("");
+            f["why"] = json!("");
+        });
+        self.emit(
+            task_id,
+            0,
+            "note",
+            json!({"text": "Let go by a person: its step's actions run now.", "workflow": {"waiting": ""}}),
+        );
+        self.flow_state(task_id);
+        self.flow_arrived(claim, Cause::person("release"));
+        Ok(json!({"ok": true, "task": self.row("tasks", task_id)?}))
+    }
+
     /// Tell the page that the task's place in its workflow changed.
     fn flow_state(&self, task_id: i64) {
         if let Ok(task) = self.row("tasks", task_id) {
@@ -526,7 +603,15 @@ impl Engine {
 
     /// Run the list the task's step has for `trigger`; when an action moves the task, run the new step's `enter`
     /// list, and so on, until the task rests.
-    fn flow_chain(self: &Arc<Self>, task_id: i64, trigger: &str, mut chain: Chain) {
+    fn flow_chain(self: &Arc<Self>, task_id: i64, trigger: &str, chain: Chain) {
+        // What this thread writes until the run ends is the run's. A run can begin inside another's thread (an
+        // item's end sets off `children_done` on the item that made it): that one's principal comes back after.
+        let outer = ACTING_FOR.with(|p| p.replace(Some(chain.cause.principal.clone())));
+        self.flow_chain_run(task_id, trigger, chain);
+        ACTING_FOR.with(|p| *p.borrow_mut() = outer);
+    }
+
+    fn flow_chain_run(self: &Arc<Self>, task_id: i64, trigger: &str, mut chain: Chain) {
         let mut trigger = trigger.to_string();
         loop {
             let Ok(task) = self.row("tasks", task_id) else {
@@ -861,11 +946,12 @@ impl Engine {
         let org = self.org_of_task(task_id);
         let text = |k: &str| task[k].as_str().unwrap_or("").to_string();
         let was = (text("kind"), text("named_agent"));
-        const KEPT: [&str; 7] = [
+        const KEPT: [&str; 8] = [
             "kind",
             "named_agent",
             "agent_name",
             "agent_notes",
+            "agent_tools",
             "model",
             "effort",
             "mode",
@@ -876,7 +962,7 @@ impl Engine {
             let unusable =
                 |why: String| format!("the step's agent {step_agent:?} cannot be used: {why}");
             let a = agents_page::named_agent(&org, step_agent).map_err(|r| unusable(r.text))?;
-            a.check_account(&self.agents().accounts).map_err(unusable)?;
+            a.check_here(&self.agents()).map_err(unusable)?;
             let Some(entry) = self.agent_of_kind(dir, a.runs_as()) else {
                 return Err(unusable(format!(
                     "it runs {}, which this project's tasks cannot run (agent.kinds names what they can)",
@@ -918,6 +1004,7 @@ impl Engine {
                 ("named_agent", a.id.clone()),
                 ("agent_name", a.name.clone()),
                 ("agent_notes", a.instructions.clone()),
+                ("agent_tools", a.tools.join(",")),
                 ("model", a.model.clone()),
                 ("effort", a.effort.clone()),
                 (
@@ -938,8 +1025,8 @@ impl Engine {
         self.db(|c| {
             db::exec(
                 c,
-                "UPDATE tasks SET kind = ?1, named_agent = ?2, agent_name = ?3, agent_notes = ?4, model = ?5, effort = ?6, mode = ?7 WHERE id = ?8",
-                params![get("kind"), get("named_agent"), get("agent_name"), get("agent_notes"), get("model"), get("effort"), get("mode"), task_id],
+                "UPDATE tasks SET kind = ?1, named_agent = ?2, agent_name = ?3, agent_notes = ?4, model = ?5, effort = ?6, mode = ?7, agent_tools = ?9 WHERE id = ?8",
+                params![get("kind"), get("named_agent"), get("agent_name"), get("agent_notes"), get("model"), get("effort"), get("mode"), task_id, get("agent_tools")],
             )
         })
         .map_err(|r| r.text)?;
@@ -1231,7 +1318,8 @@ impl Engine {
             &actor_of(&self.org_of_task(task_id), task["workflow"].as_str().unwrap_or("")),
             "workflow.note",
             json!({"step": note["step"], "turn": note["turn"], "head": note["head"], "agent": note["agent"],
-                "chars": text.chars().count(), "text_sha256": ledger_sha(&text)}),
+                "chars": text.chars().count(), "text_sha256": ledger_sha(&text),
+                "principal": format!("turn:{}", note["turn"])}),
         );
         self.flow_keep(task_id, "note", &note);
     }
@@ -1710,7 +1798,14 @@ impl Engine {
             if let Some(workflow) = item["workflow"].as_str() {
                 body["workflow"] = json!(workflow);
             }
-            match self.create_task_by(&body, &at.actor, Some((task_id, &chain.cause.principal))) {
+            let by = tasks::Made {
+                parent: task_id,
+                principal: &chain.cause.principal,
+                source: "",
+                by: "create_items",
+                hold: None,
+            };
+            match self.create_task_by(&body, &at.actor, Some(by)) {
                 Ok(child) => made.push(child["id"].clone()),
                 Err(r) => refused.push(json!({"title": title, "why": r.text})),
             }
@@ -1892,7 +1987,7 @@ impl Engine {
                 task_id,
                 "workroom",
                 "workflow.interrupted",
-                json!({"step": task["step"], "was_running": running, "run_again": false}),
+                json!({"step": task["step"], "was_running": running, "run_again": false, "principal": "workroom"}),
             );
             self.emit(
                 task_id,
@@ -1928,6 +2023,8 @@ impl Engine {
             // The person is waited for: a wait_for_person asked, or the workflow could not go on by itself.
             "waiting": own && open && !flow.waiting().is_empty(),
             "needs_person": own && open && flow.waiting() == "flagged",
+            // It came from outside and its first step has not run: `POST /api/tasks/N/release` lets it.
+            "held": own && open && flow.waiting() == "held",
             "why": if own && open { flow.0["why"].clone() } else { json!("") },
             "offered": offered,
             // The workflow is acting on it now: an agent it started, a command, or a list of actions.

@@ -15,6 +15,10 @@ use serde_json::{json, Map, Value};
 /// Earlier versions kept the decisions agents reported in three more tables (`decisions`, `decision_reversals`,
 /// `decision_levels`) and a column `projects.decision_areas`. This version makes none of them and reads none: a
 /// database that has them keeps them, with every row, untouched (`migrate` does not name them).
+///
+/// `workflow_files` holds the SHA-256 of each workflow file as Workroom last saw it, so that a file changed by hand
+/// is noticed and written to the record once. `hook_seen` holds the `webhook-id` of each request a hook took, for
+/// as long as a request of that time would still be taken, so that the same request makes one item.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
   base_branch TEXT NOT NULL, created_ts INTEGER NOT NULL);
@@ -49,6 +53,10 @@ CREATE TABLE IF NOT EXISTS queued (id INTEGER PRIMARY KEY, task_id INTEGER NOT N
 CREATE INDEX IF NOT EXISTS queued_task ON queued (task_id, id);
 CREATE TABLE IF NOT EXISTS workflow_versions (sha TEXT PRIMARY KEY, workflow TEXT NOT NULL, text TEXT NOT NULL,
   parsed TEXT NOT NULL, created_ts INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS workflow_files (org TEXT NOT NULL, id TEXT NOT NULL, sha TEXT NOT NULL, seen_ts INTEGER NOT NULL,
+  PRIMARY KEY (org, id));
+CREATE TABLE IF NOT EXISTS hook_seen (hook TEXT NOT NULL, msg_id TEXT NOT NULL, expires INTEGER NOT NULL,
+  task_id INTEGER NOT NULL, PRIMARY KEY (hook, msg_id));
 CREATE TABLE IF NOT EXISTS workflow_prompts (sha TEXT PRIMARY KEY, org TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL,
   created_ts INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS workflow_kept (task_id INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL, ts INTEGER NOT NULL,
@@ -112,6 +120,9 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // that named agent's name and instructions as they were when the task was made: what its agent is told
         ("tasks", "agent_name"),
         ("tasks", "agent_notes"),
+        // the ids of the tools (MCP servers) that named agent had when the task was made (or when a workflow's step
+        // put it on the task), split at commas; empty is none. What each is comes from the settings as they are
+        ("tasks", "agent_tools"),
         // the organization the task was made in, by its id; empty is the built-in one (a task from before there were)
         ("tasks", "org"),
         // that organization's name and standing notes as they were when the task was made: what its author is told
@@ -132,6 +143,8 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // the agent the task was made to run as (kind, named agent, model, effort, mode), as JSON, kept the first
         // time a step of its workflow names another: a step that names none runs as this one again
         ("tasks", "own_agent"),
+        // what made the task when no person and no other item did: `schedule:ORG/WORKFLOW/ID` or `hook:ID`
+        ("tasks", "source"),
         // the commit the task's branch was at when the turn started, and when it had ended (after the turn's own
         // commit, when it made one): an outcome the turn reports is about the second, and is followed only while
         // the branch is still there

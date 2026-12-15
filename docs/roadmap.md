@@ -22,6 +22,11 @@ There are no dates. The order is what the next piece needs.
 - Workflows that run: a step's triggers and actions carried out (start an agent, follow the outcome it reports,
   run a command in a sandbox with no network, wait for you, make items under an item), with limits on what runs by
   itself ([workflows.md](workflows.md#how-a-workflow-runs)). Workroom places none of these steps itself
+- Work that starts by itself: schedules written in a workflow file, which fire only where the machine's settings
+  turn them on and name a project for them ([workflows.md](workflows.md#schedules)), and webhooks, let in by a
+  Standard Webhooks signature and no page password, whose items wait for you ([intake.md](intake.md)). A
+  workflow file changed by hand is written to the record. Over the API and on the command line; the page does
+  not show them yet
 - Step options: a step whose agent only reads the work (`access: read`), what a step shows its agent (`show`: the
   diff, the last agent's message, the last command's output), an item's note, and outcomes tied to the commit
   they are about ([workflows.md](workflows.md#a-step-that-only-reads))
@@ -31,13 +36,24 @@ There are no dates. The order is what the next piece needs.
   one; nothing is priced by Workroom), and limits of your own on it for an account, an organization, a workflow or
   each item, checked before a turn starts ([budgets.md](budgets.md)). In the settings file, over the API and in
   `workroom usage`; the page does not show them yet
+- API keys: an account with a key for Anthropic's API, or for a gateway of your own that speaks it. The key is
+  kept in a file only you can read, outside the sandbox, bound to one place and one header; the proxy adds it,
+  over TLS it speaks itself, and the sandbox holds a placeholder ([agents.md](agents.md#api-keys)). Set from a
+  terminal or over the API; checked with stand-ins, not yet with a real provider
+
+- Tools: MCP servers of this machine in the settings file, named by a named agent's file, given to that agent's
+  tasks and to no other; a program runs inside the sandbox, a remote server adds one place to one task's network
+  ([agents.md](agents.md#tools-mcp-servers)). In files and over the API; no page yet, and no keys
 
 ## Next
 
 - **Workflows, what is left**: an outcome reported by a tool call in place of the last line; a changed workflow
   file that takes effect only when you confirm it; secrets by name; a check of workflow files for text that looks
   like a key.
-- **Workflows on the page**: the board, a graph whose boxes you place, and the text, as three views of one file.
+- **Workflows on the page**: the board, a graph whose boxes you place, and the text, as three views of one file;
+  schedules and hooks beside them, and a held item's "let it go".
+- **Intake, what is left**: a key for a hook that Workroom did not make (a sender that fixes its own), asymmetric
+  signatures (`v1a`), and a list of addresses a hook takes requests from.
 - **A first real project**: one feature of a real program, driven through Workroom from the task to the person's own
   push.
 - **An installed program and a service**: a prebuilt release and a systemd user unit, so a first run needs no Rust.
@@ -48,8 +64,10 @@ There are no dates. The order is what the next piece needs.
 
 - A first real turn with Antigravity CLI and Copilot CLI (built, through the Agent Client Protocol, and tried so far
   with a stand-in), and a real turn with the sign-in taken out before the prompt
-- An account with an API key: the key kept outside the sandbox, bound to one place and one header, and added by the
-  proxy's side, where a local-model account's server is already joined
+- Tools, what is left: a page for them, a project that narrows the tools its tasks may be given, and keeping an
+  ACP agent from loading MCP servers a repository names
+- API keys, what is left: the key in the system's keyring in place of a file; providers whose API is not
+  Anthropic's, each with a program that speaks it; a first real turn with a real key
 - A final name
 
 ## Not in the first version, on purpose

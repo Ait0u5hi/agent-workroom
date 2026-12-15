@@ -16,6 +16,20 @@ fn project_folder(body: &Value) -> R<PathBuf> {
     Ok(real)
 }
 
+/// What made a task, when a person did not make it by hand.
+pub(super) struct Made<'a> {
+    /// The item whose `create_items` made it; 0 for a schedule's or a hook's.
+    pub parent: i64,
+    /// The person or event that set the making off: `person`, `turn:N`, `schedule:...`, `hook:...`.
+    pub principal: &'a str,
+    /// `schedule:ORG/WORKFLOW/ID` or `hook:ID`, kept with the task; empty for an item another item made.
+    pub source: &'a str,
+    /// The act, for the record: `create_items`, `schedule`, `fire`, `hook`.
+    pub by: &'a str,
+    /// Why the task's first step does not run by itself, when it does not.
+    pub hold: Option<String>,
+}
+
 impl Engine {
     /// What a folder would be like as a project, before it is one: the first-project checks. Reads, changes nothing.
     pub fn check_project(&self, body: &Value) -> R<Value> {
@@ -105,15 +119,10 @@ impl Engine {
         self.create_task_by(body, "person", None)
     }
 
-    /// A task made by a person, or by a `create_items` action of another task's workflow (`made`: that task, and
-    /// what set the action off). Either way it is checked as a person's is and enters the first step of its
-    /// workflow, whose `enter` actions then run.
-    pub(super) fn create_task_by(
-        &self,
-        body: &Value,
-        actor: &str,
-        made: Option<(i64, &str)>,
-    ) -> R<Value> {
+    /// A task made by a person, or (`made`) by a `create_items` action of another task's workflow, by a schedule
+    /// or by a webhook. Either way it is checked as a person's is and enters the first step of its workflow,
+    /// whose `enter` actions then run, unless it is held for the person (`Made::hold`).
+    pub(super) fn create_task_by(&self, body: &Value, actor: &str, made: Option<Made>) -> R<Value> {
         let project_id = body["project_id"]
             .as_i64()
             .ok_or_else(|| no(400, "a task belongs to a project"))?;
@@ -197,7 +206,7 @@ impl Engine {
         if let Some(a) = &named {
             // The account a named agent names must still be there, and be of its kind: its task is not made to run
             // with another login.
-            a.check_account(&self.agents().accounts).map_err(|why| {
+            a.check_here(&self.agents()).map_err(|why| {
                 no(
                     400,
                     format!("the named agent {:?} cannot be used: {why}", a.name),
@@ -249,6 +258,26 @@ impl Engine {
             .as_ref()
             .map(|a| (a.id.clone(), a.name.clone(), a.instructions.clone()))
             .unwrap_or_default();
+        // The tools (MCP servers) the task's agent is given: the named agent's, by their ids. A task with no named
+        // agent has none.
+        let agent_tools = named
+            .as_ref()
+            .map(|a| a.tools.join(","))
+            .unwrap_or_default();
+        if let Some(a) = named.as_ref().filter(|a| !a.tools.is_empty()) {
+            // Each must be usable by this agent now (its program found, its place allowed): a task is not made
+            // to run with fewer tools than its agent names.
+            self.with_tools(agent.clone(), &a.tools)
+                .map_err(|refusal| {
+                    no(
+                        400,
+                        format!(
+                            "the named agent {:?} cannot be used: {}",
+                            a.name, refusal.text
+                        ),
+                    )
+                })?;
+        }
         // The workflow the task is on: the one it names, else its project's, as the file is now. The task keeps
         // that version; it starts in the workflow's first step.
         let placed = self.place_new_task(
@@ -264,10 +293,11 @@ impl Engine {
             db::insert(
                 c,
                 "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, kind, named_agent, agent_name, agent_notes, org, org_name, org_notes, created_ts, \
-                 workflow, workflow_sha, step, visits, parent_id) \
-                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+                 workflow, workflow_sha, step, visits, parent_id, source, agent_tools) \
+                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
                 params![project_id, title, prompt, model, effort, mode, kind, named_id, agent_name, agent_notes, org.id, org.name, org.notes, now(),
-                    placed.id, placed.sha, placed.step, placed.visits, made.map_or(0, |(parent, _)| parent)],
+                    placed.id, placed.sha, placed.step, placed.visits, made.as_ref().map_or(0, |m| m.parent),
+                    made.as_ref().map_or("", |m| m.source), agent_tools],
             )
         })?;
         let mut detail = json!({"project": project_id, "title": title, "prompt": clip(&prompt, 4000), "model": model, "effort": effort, "mode": mode, "kind": agent.kind.word(), "account": agent.id});
@@ -275,6 +305,9 @@ impl Engine {
             // The instructions in full: what the agent is told is in the record, as the file said it then.
             detail["named_agent"] =
                 json!({"id": named_id, "name": agent_name, "instructions": agent_notes});
+            if let Some(a) = named.as_ref().filter(|a| !a.tools.is_empty()) {
+                detail["named_agent"]["tools"] = json!(a.tools);
+            }
         }
         detail["org"] = json!(org.id);
         detail["workflow"] = json!({"id": placed.id, "sha": placed.sha, "step": placed.step});
@@ -282,10 +315,19 @@ impl Engine {
             // The organization's standing notes in full, as its file said them then: its author is told them.
             detail["org_notes"] = json!({"name": org.name, "notes": org.notes});
         }
-        if let Some((parent, principal)) = made {
-            // Made by a workflow: the item that made it, and the person or event that set that off.
-            detail["parent"] = json!(parent);
-            detail["principal"] = json!(principal);
+        if let Some(m) = &made {
+            // Made by a workflow, a schedule or a hook: the item that made it, or the schedule or hook, and the
+            // person or event that set that off.
+            if m.parent != 0 {
+                detail["parent"] = json!(m.parent);
+            }
+            if !m.source.is_empty() {
+                detail["source"] = json!(m.source);
+            }
+            detail["principal"] = json!(m.principal);
+            if m.hold.is_some() {
+                detail["held"] = json!(true);
+            }
         }
         if let Err(e) = self.rec(actor, "task.create", &subject(id), detail) {
             // A task that is not in the record is not made.
@@ -298,12 +340,21 @@ impl Engine {
             self.carried_from_chat(c, &task);
         }
         // The task has come into the first step of its workflow: what that step says happens then, happens.
-        let cause = match made {
-            Some((parent, _)) => actions::Cause::event(format!("item:{parent}"), "create_items"),
+        let cause = match &made {
+            Some(m) if m.parent != 0 => {
+                actions::Cause::event(format!("item:{}", m.parent), "create_items")
+            }
+            Some(m) => actions::Cause::event(m.principal.to_string(), m.by),
             None => actions::Cause::person("create"),
         };
-        self.flow_after(id, "enter", cause);
-        Ok(task)
+        match made.as_ref().and_then(|m| m.hold.as_deref()) {
+            // Held: nothing of its first step runs until the person lets it (`release_task`). A task on the
+            // built-in workflow runs nothing by itself, so there is nothing to hold.
+            Some(why) if placed.id != crate::workflows::BUILTIN => self.flow_hold(id, why),
+            Some(_) => {}
+            None => self.flow_after(id, "enter", cause),
+        }
+        self.row("tasks", id)
     }
 
     /// Make the task's worktree and branch, and start the agent on it. A start that failed part-way (the sandbox

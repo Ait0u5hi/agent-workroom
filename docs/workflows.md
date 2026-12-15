@@ -26,8 +26,8 @@ orgs/
 
 **What is built so far.** The files, their checking, the API, the layout side file, a task that knows its workflow
 and its step, moving a task by hand, the board, and the running of a workflow: its triggers and actions are
-carried out ([How a workflow runs](#how-a-workflow-runs)). **What is not built yet:** the page does not show
-workflows; the API does.
+carried out ([How a workflow runs](#how-a-workflow-runs)), and schedules, which make an item at a time
+([Schedules](#schedules)). **What is not built yet:** the page does not show workflows; the API does.
 
 ## The smallest one
 
@@ -172,6 +172,7 @@ The file's keys, all of them. A key that is not here refuses the file.
 | `about` | | one line about it |
 | `start` | needed | the id of the step a new item is in |
 | `steps` | needed | a list of steps, at most 50 |
+| `schedules` | | a list of schedules, at most 20: times at which the workflow gets a new item by itself. See [Schedules](#schedules) |
 
 A step's keys:
 
@@ -372,7 +373,10 @@ starts. A Workroom that starts and finds an item mid-turn or mid-command leaves 
 and says so.
 
 **In the record.** Everything a workflow does is there under the actor `workflow:ORG/ID`, with the person or the
-event that set it off as `principal` (`person`, `turn:N`, `item:N`, `children`): each action as
+event that set it off as `principal` (`person`, `turn:N`, `item:N`, `children`, and for an item that was not made
+by hand `schedule:ORG/WORKFLOW/ID` or `hook:ID`). Every entry a run of actions writes names it, the ones written
+on the way too: the start of the task (`task.start`), the prompt sent (`prompt.send`), a prompt file kept
+(`workflow.prompt`). Each action is there as
 `workflow.action` (the step, the trigger, the action and its result, and `head`, the commit the item's branch was
 at; a followed or refused outcome also has `about`, the commit it was reported of), each move as `task.move`
 (with the word followed, `head`, and `capped` when `on_cap` took it), each stop that needs you as `workflow.flag`, an item it made as
@@ -380,6 +384,78 @@ at; a followed or refused outcome also has `about`, the commit it was reported o
 the item's conversation), and `workflow.interrupted` after a restart. A `start_agent` entry has `shown`: what
 the step's `show` added, with the commits of a diff. Your own choices are yours:
 `task.move` by `person` with `by: outcome`, `task.comment`, `workflow.stop`.
+
+## Schedules
+
+A workflow may say when it gets a new item by itself:
+
+```yaml
+schedules:
+  - id: morning
+    cron: "0 9 * * 1-5"            # minute hour day-of-month month day-of-week
+    tz: Europe/Berlin              # UTC when not said
+    title: Morning look at the inbox
+    prompt: Read what came in overnight and sort it.
+    project: letters               # a word, never a folder: see below
+    agent: builder                 # a named agent of this organization; the project's own when not said
+    overlap: skip                  # or allow
+```
+
+| Key | | |
+|---|---|---|
+| `id` | needed | fixed: the record and the items name the schedule by it |
+| `cron` | needed | five fields. Each is `*`, a number, a range `a-b`, a step `*/n` or `a-b/n`, or several split at commas. Months and days of the week may be `jan` to `dec` and `sun` to `sat`; Sunday is 0 or 7. When the day of the month and the day of the week are both narrowed, a day that matches either counts. No seconds, no `@daily` |
+| `tz` | | the time zone the line is in, by its name (`Europe/Berlin`). `UTC` when not said |
+| `title` | needed | the title of each item |
+| `prompt` | | the item's text; its title when not said |
+| `project` | needed | the word a project carries in the settings of the machine |
+| `agent` | | a named agent of the same organization the item is made to run as |
+| `overlap` | | `skip` (when not said): nothing is made while the item this schedule made last has not ended. `allow`: an item each time |
+
+**Each firing makes a new item**, in this workflow as its file is then, in the workflow's first step, whose
+`enter` list runs as for an item you make. An item that was made before is never run again by a schedule.
+
+**Nothing fires until this machine says so.** A workflow file holds nothing of the machine, so two things that are
+not in it decide whether a schedule fires here:
+
+```sh
+workroom config set intake.schedules on                       # off when not set
+workroom config project /srv/work/letter set intake letters   # this project carries the word "letters"
+```
+
+`intake.schedules` is a setting of the machine (`WORKROOM_INTAKE_SCHEDULES`), off by default: an organization's
+folder that you copy from somewhere starts nothing by being there. Turning it on is named in "Before you start",
+which asks you again. The word is one more key of the project's table in the settings file (`intake = "letters"`),
+set on the command line or in a text editor; exactly one project of the workflow's organization must carry it, or
+the schedule makes nothing and says why. With schedules off no schedule makes an item, at its time or by your
+hand.
+
+**A time that passed is not caught up.** Workroom looks at the clock every few seconds while it runs. A time that
+passed while it was not running is let pass, and so is one that is more than five minutes old when it next looks
+(the machine was asleep): however long it was away, nothing is made for the times in between. A schedule that
+Workroom sees for the first time, or whose line you changed, owes nothing from before.
+
+**Clock changes.** In a named zone, a time that a clock change skips (02:30 on the night the clocks go forward)
+happens at the first moment after it; a time that comes twice happens the first time only. A zone the machine
+does not know (its names are those of `/usr/share/zoneinfo`) makes nothing, and the list says so.
+
+**Overlap.** With `skip`, a schedule whose last item is not yet in a `done` or `stopped` step (nor merged or
+discarded) makes no other. The first skip of a run of skips is in the record (`schedule.skip`); the next ones are
+not, so a schedule that fires every minute does not fill it.
+
+**In the record.** A firing is `schedule.fire` by the actor `schedule:ORG/WORKFLOW/ID`, with the item it made, the
+time it was due and the version of the workflow; the item is `task.create` by the same actor, and the task keeps
+that name as its `source`. `principal` is the schedule itself for the clock and `person` when you fired it.
+
+| | |
+|---|---|
+| `GET /api/schedules` | every schedule as the files are now: whether schedules are on, when each fires next (UTC), the project it would make its item in, why it would make none, and the item it made last |
+| `POST /api/schedules/ORG/WORKFLOW/ID/fire` | fire it now: the same as at its time, with you as the principal. Refused while schedules are off |
+| `workroom config schedules` | the same list in a terminal; ends with 1 when one would make nothing |
+
+What a schedule is not: a way to run a command at a time (it makes an item; what happens then is the workflow's
+steps), and not a promise that something ran while the machine was off. Items can also be made from outside, by
+a signed request: see [intake.md](intake.md).
 
 ## A file that is wrong
 
@@ -557,7 +633,12 @@ and `workflow.layout`. An edge's `kind` is `outcome` (with its `word`), `move_to
 arrow to its own step or to one written earlier in the file.
 
 A file changed by hand, in an editor or by git, is read as it is the next time it is asked for; there is nothing to
-reload.
+reload. The record gets it too: when Workroom reads a workflow file that is not the version it last saw, it writes
+`workflow.change` with the actor `file`, the new text, its hash and the hash before (`was`, empty for a file that
+was put there), once for each version it sees. No watcher runs for this: the file is looked at where it is read
+anyway (a list, a view, a new task, and every few seconds while schedules are on). So every version a task was
+made on is in the record; a version that was written and replaced before anything read it is not. The first time
+a Workroom with this reads files it has never seen, each is written once.
 
 ## What a workflow file cannot do
 
@@ -571,8 +652,11 @@ reload.
 - Go on for ever by itself: see the limits above.
 - Decide that work is merged without you. Merging is not an action of the format.
 
+- Start anything at a time, or name a folder to start it in, without the machine's settings saying so: see
+  [Schedules](#schedules).
+
 Not done yet, and known: a workflow file is not checked for text that looks like a key or a token. A prompt file
 is read when it is used, not when the task was made: its text then is kept under its hash, so a task follows its
 version of the workflow and the prompt files as they are. A changed workflow file takes effect for new tasks as
 soon as it is saved, with no step in which you confirm it; who can write to an organization's folder can change
-what its workflows run.
+what its workflows run. The record says afterwards what was changed by hand; it does not stop it.

@@ -300,10 +300,11 @@ impl Engine {
     pub fn named_agents(&self, org: &str) -> R<Value> {
         let dir = folder(org)?;
         // An agent whose account is gone, or of another kind, is shown with that said and not used.
-        let accounts = self.agents().accounts.clone();
+        // So is one that names a tool (an MCP server) the settings file does not have.
+        let here = self.agents();
         let agents: Vec<Value> = agent_files::list(&dir)
             .into_iter()
-            .map(|l| match l.agent.and_then(|a| a.check_account(&accounts).map(|()| a)) {
+            .map(|l| match l.agent.and_then(|a| a.check_here(&here).map(|()| a)) {
                 Ok(a) => {
                     let mut v = a.json();
                     v["file"] = json!(l.file.display().to_string());
@@ -342,8 +343,7 @@ impl Engine {
         }
         let a = agent_files::NamedAgent::from_json(&id, body);
         a.check().map_err(|why| no(400, why))?;
-        a.check_account(&self.agents().accounts)
-            .map_err(|why| no(400, why))?;
+        a.check_here(&self.agents()).map_err(|why| no(400, why))?;
         let file = agent_files::save(&dir, &a).map_err(|why| no(500, why))?;
         let mut detail = a.json();
         detail["file"] = json!(file.display().to_string());
@@ -370,16 +370,17 @@ impl Engine {
             .map_err(|_| no(404, format!("there is no named agent {id:?}")))?;
         let mut a = agent_files::NamedAgent::from_json(id, body);
         // A page that does not know accounts sends none: the file's account stays, when the kind stays.
-        if body.get("account").is_none() {
-            if let Ok(was) = agent_files::NamedAgent::parse(id, &before) {
-                if was.kind == a.kind {
-                    a.account = was.account;
-                }
+        // The same for its tools, whatever its kind: a page that does not know tools takes none away.
+        if let Ok(was) = agent_files::NamedAgent::parse(id, &before) {
+            if body.get("account").is_none() && was.kind == a.kind {
+                a.account = was.account;
+            }
+            if body.get("tools").is_none() {
+                a.tools = was.tools;
             }
         }
         a.check().map_err(|why| no(400, why))?;
-        a.check_account(&self.agents().accounts)
-            .map_err(|why| no(400, why))?;
+        a.check_here(&self.agents()).map_err(|why| no(400, why))?;
         if before == a.render() {
             return Ok(json!({"ok": true, "agent": a.json(), "same": true}));
         }
