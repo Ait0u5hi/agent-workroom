@@ -11,6 +11,11 @@
 //!   "person"); one the record could not take is taken back.
 //! - A local-model account (`base_url` and `model`, `agent::server`) has no sign-in: its program is not asked about
 //!   one, and the list shows its server and model instead.
+//! - A key account (`api`, or `base_url` with `key_header`) is listed with its place and header and, as `key`, with
+//!   what is told of its key (`keys::Held`): whether one is set, when, for which place, and its last four
+//!   characters. `POST /api/accounts/ID/key` with `{"key": "..."}` keeps a key and `/api/accounts/ID/key/remove`
+//!   takes it away; both write to the record that it happened, never the key. No answer of this API holds a key,
+//!   the one that sets it included.
 //! - Each row has `usage`, what the account says of its own use (`usage.rs`), asked with the rest and not stored.
 //! - Workroom signs nobody in and moves no sign-in: the command is for the person's own terminal.
 //! - An account is offered for a task once `agent.kinds` names it, and "Before you start" asks again then.
@@ -22,6 +27,8 @@ use agent::accounts::{self, Account};
 use super::agents_page::{from_home, sign_in_status, version};
 use super::settings_page::{unusable, SAVING};
 use super::*;
+use crate::keys;
+use crate::keys_cli;
 use crate::settings::{self, AccountText, Settings, ACCOUNT_KEYS};
 
 /// One login as the list shows it, before its program is asked.
@@ -67,6 +74,8 @@ fn static_json(a: &Account, text: &AccountText) -> Value {
         "program": text.program,
         "base_url": text.base_url,
         "model": text.model,
+        "api": text.api,
+        "key_header": text.key_header,
         "sign_in_command": a.sign_in_command(),
     })
 }
@@ -179,7 +188,27 @@ impl Engine {
                         };
                         // What the account says of its own use (`usage.rs`): asked of the program or of the
                         // person's own server, never read from a sign-in.
+                        // What is told of a key account's key: never the key.
+                        let key = row.server.as_ref().and_then(keys::Bound::of).map(|bound| {
+                            match keys::status(&self.home, &row.id) {
+                                Ok(None) => json!({"set": false, "usable": false}),
+                                Ok(Some(held)) => {
+                                    let mut told = held.to_json();
+                                    told["usable"] = json!(held.bound == bound);
+                                    if held.bound != bound {
+                                        told["why"] = json!(format!(
+                                            "it was set for {}, and the account now names {}: set the key again",
+                                            held.bound.words(),
+                                            bound.words()
+                                        ));
+                                    }
+                                    told
+                                }
+                                Err(why) => json!({"set": true, "usable": false, "why": why}),
+                            }
+                        });
                         let usage = match (&row.server, row.kind, &row.program) {
+                            (Some(server), _, _) if server.key.is_some() => usage::key_usage(server),
                             (Some(server), _, _) => usage::server_answers(server),
                             (None, AgentKind::Claude, _) => usage::claude_usage(&status),
                             // Antigravity CLI has the one login of this machine, whichever account names it.
@@ -210,7 +239,10 @@ impl Engine {
                             // "none": a local-model account, which has no sign-in.
                             "signed_in": if row.server.is_some() { "none" } else { signed_in(&status) },
                             "base_url": row.server.as_ref().map(|s| s.base_url()),
-                            "model": row.server.as_ref().map(|s| s.model.clone()),
+                            "model": row.server.as_ref().map(|s| s.model.clone()).filter(|m| !m.is_empty()),
+                            "api": row.server.as_ref().and_then(|s| s.key.as_ref()).and_then(|k| k.api),
+                            "key_header": row.server.as_ref().and_then(|s| s.key.as_ref()).map(|k| k.header.clone()),
+                            "key": key,
                             "usage": usage,
                             "sign_in_method": status["method"],
                             "expires": status["until"],
@@ -318,11 +350,17 @@ impl Engine {
                 "Sign it in in a terminal on this machine: {command}"
             ));
         }
-        if let Some(server) = &account.server {
-            said.push(format!(
+        match &account.server {
+            Some(server) if server.key.is_some() => said.push(format!(
+                "It has no sign-in: its tasks reach {} and no other place, with a key that Workroom adds outside \
+                 the sandbox. Give it the key in a terminal on this machine: workroom config account {id} key",
+                server.base_url()
+            )),
+            Some(server) => said.push(format!(
                 "It has no sign-in: its tasks reach {} and no other place.",
                 server.base_url()
-            ));
+            )),
+            None => {}
         }
         said.push(format!(
             "A task can run as it once agent.kinds names {id}; \"Before you start\" asks you again then."
@@ -349,8 +387,21 @@ impl Engine {
         let shown = static_json(&account, &text);
         let file = self.save_accounts(&before, &after, "settings.account.change", shown.clone())?;
         let mut said = vec![format!("Account {id} saved to {}.", file.display())];
-        if was.base_url != text.base_url || was.model != text.model {
+        if was.base_url != text.base_url
+            || was.model != text.model
+            || was.api != text.api
+            || was.key_header != text.key_header
+        {
             said.push("Its tasks reach the server and ask for the model it names now, from their next turn.".into());
+        }
+        if let Some(bound) = account.server.as_ref().and_then(keys::Bound::of) {
+            if keys::status(&self.home, id).is_ok_and(|held| held.is_some_and(|h| h.bound != bound))
+            {
+                said.push(format!(
+                    "Its key was set for another place or header and is not used for {}: set the key again.",
+                    bound.words()
+                ));
+            }
         }
         if was.login_dir != text.login_dir || was.kind != text.kind {
             said.push("Its tasks run with the login it names now, from their next turn.".into());
@@ -388,15 +439,127 @@ impl Engine {
         }
         let detail = json!({
             "id": id, "kind": was.kind, "label": was.label, "login_dir": was.login_dir, "program": was.program,
-            "base_url": was.base_url, "model": was.model,
+            "base_url": was.base_url, "model": was.model, "api": was.api, "key_header": was.key_header,
         });
         let file = self.save_accounts(&before, &after, "settings.account.remove", detail)?;
+        // A key goes with its account: one left behind would be given to an account of the same name made later.
+        let key_said = match keys::remove(&self.home, id) {
+            Ok(true) => {
+                let _ = self.rec(
+                    "person",
+                    "account.key.remove",
+                    keys_cli::SUBJECT,
+                    json!({"account": id, "via": "page", "with": "the account"}),
+                );
+                " Its key is removed from this machine."
+            }
+            Ok(false) => "",
+            Err(_) => " Its key file could not be removed: remove it by hand from the keys folder of the data folder.",
+        };
         Ok(json!({
             "ok": true,
             "said": format!(
-                "Account {id} taken out of {}. Its login folder is left as it is. A task made to run as it does not \
-                 run until the account is back.",
+                "Account {id} taken out of {}. Its login folder is left as it is.{key_said} A task made to run as \
+                 it does not run until the account is back.",
                 file.display()
+            ),
+        }))
+    }
+
+    /// The place and header the account's key is for, or why `id` names no key account.
+    fn key_place(&self, id: &str) -> R<keys::Bound> {
+        let s = Settings::load().map_err(unusable)?;
+        self.written(&s, id)?;
+        let (account, _) = self.account_in(&s, id)?;
+        account.server.as_ref().and_then(keys::Bound::of).ok_or_else(|| {
+            no(
+                400,
+                format!(
+                    "the account {id} is not a key account: it has no api, and no base_url with key_header, so \
+                     there is no place a key would be sent to"
+                ),
+            )
+        })
+    }
+
+    /// Keep a key account's key: `{"key": "..."}`. The answer says what is told of it, never the key. The record
+    /// gets an entry that a key was set; a key the record could not take is not kept.
+    pub fn set_account_key(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
+        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let bound = self.key_place(id)?;
+        let key = body["key"]
+            .as_str()
+            .map(str::trim)
+            .ok_or_else(|| no(400, "give the key as {\"key\": \"...\"}"))?;
+        keys::acceptable(key).map_err(|why| no(400, why))?;
+        let was = keys::kept_bytes(&self.home, id);
+        let held = keys::set(&self.home, id, key, &bound, now()).map_err(|why| no(500, why))?;
+        let detail = keys_cli::detail(id, &bound, &held.last4, "page");
+        if let Err(e) = self.rec("person", "account.key.set", keys_cli::SUBJECT, detail) {
+            let back = keys::put_back(&self.home, id, was.as_deref()).is_ok();
+            return Err(no(
+                500,
+                format!(
+                    "the change could not be written to the record ({e}), so the key {}",
+                    if back {
+                        "was not kept"
+                    } else {
+                        "is kept but NOT in the record"
+                    }
+                ),
+            ));
+        }
+        let mut told = held.to_json();
+        told["usable"] = json!(true);
+        Ok(json!({
+            "ok": true, "key": told,
+            "said": format!(
+                "Key kept for the account {id}, outside every sandbox. It is sent only to {}, from the next \
+                 connection on.",
+                bound.words()
+            ),
+        }))
+    }
+
+    /// Take a key account's key away. Running tasks of the account get no key from their next connection on.
+    pub fn remove_account_key(self: &Arc<Self>, id: &str) -> R<Value> {
+        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        // A key left from when the account was a key account can be taken away too.
+        let bound = match self.key_place(id) {
+            Ok(bound) => Some(bound),
+            Err(why) => match keys::status(&self.home, id) {
+                Ok(None) => return Err(why),
+                Ok(Some(held)) => Some(held.bound),
+                Err(_) => None,
+            },
+        };
+        let last4 = keys::status(&self.home, id)
+            .ok()
+            .flatten()
+            .map(|h| h.last4)
+            .unwrap_or_default();
+        if !keys::remove(&self.home, id).map_err(|why| no(500, why))? {
+            return Ok(
+                json!({"ok": true, "same": true, "key": {"set": false, "usable": false},
+                "said": format!("The account {id} had no key.")}),
+            );
+        }
+        let detail = match &bound {
+            Some(bound) => keys_cli::detail(id, bound, &last4, "page"),
+            None => json!({"account": id, "via": "page"}),
+        };
+        self.rec("person", "account.key.remove", keys_cli::SUBJECT, detail)
+            .map_err(|e| {
+                no(
+                    500,
+                    format!("the key is removed, but that could not be written to the record: {e}"),
+                )
+            })?;
+        Ok(json!({
+            "ok": true, "key": {"set": false, "usable": false},
+            "said": format!(
+                "Key of the account {id} removed from this machine. To end the key itself, revoke it where it \
+                 was made."
             ),
         }))
     }
@@ -430,6 +593,8 @@ fn text_of(body: &Value, was: Option<&AccountText>) -> AccountText {
         program: pick("program", was.map(|w| &w.program)),
         base_url: pick("base_url", was.map(|w| &w.base_url)),
         model: pick("model", was.map(|w| &w.model)),
+        api: pick("api", was.map(|w| &w.api)),
+        key_header: pick("key_header", was.map(|w| &w.key_header)),
     }
 }
 

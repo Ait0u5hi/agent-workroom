@@ -20,6 +20,11 @@ What it does is written in the prompt, one command a line; other lines are ignor
   model TEXT               send TEXT to the model server it was pointed at (ANTHROPIC_BASE_URL, with ANTHROPIC_AUTH_TOKEN
                            and ANTHROPIC_MODEL), as the real program sends a message, and say what the server answered
   env NAME                 say the value of a variable, or that it is not set
+  modelstream TEXT         the same request with "stream": true, read as the events come: say how many came and
+                           how long after the first the last one came
+  findrev DROWSSAP         look for a text, given backwards so that the prompt does not hold it, in everything this
+                           program can see: its environment, the environment and command line of every process, and
+                           every file it can read but the system's own program folders; say where, never the text
   fail                     end with exit code 3 and no result
   leak PATH                write a file that holds a made-up sign-in token, and say the token
   leakbin PATH             write a binary file (with NUL bytes, as a build tool makes) that holds the same token
@@ -272,6 +277,54 @@ for raw in prompt.split("\n"):
             except Exception as e:
                 last = f"model server not reached: {e}"
         say(last)
+    elif verb == "modelstream":
+        import urllib.request
+        body = json.dumps({"model": os.environ.get("ANTHROPIC_MODEL", ""), "max_tokens": 16, "stream": True,
+                           "messages": [{"role": "user", "content": rest}]}).encode()
+        req = urllib.request.Request(os.environ.get("ANTHROPIC_BASE_URL", "") + "/v1/messages?beta=true", data=body, headers={
+            "content-type": "application/json", "anthropic-version": "2023-06-01",
+            "authorization": "Bearer " + os.environ.get("ANTHROPIC_AUTH_TOKEN", "")})
+        try:
+            came = []
+            with urllib.request.urlopen(req, timeout=20) as r:
+                while (line_read := r.readline()):
+                    if line_read.startswith(b"data:"):
+                        came.append(time.time())
+            last = f"stream: {len(came)} events, the last {came[-1] - came[0]:.1f} seconds after the first"
+        except Exception as e:
+            last = f"model server not reached: {e}"
+        say(last)
+    elif verb == "findrev":
+        needle = rest[::-1].encode()
+        where, read_files, unread = [], 0, 0
+        if needle in "\0".join(f"{k}={v}" for k, v in os.environ.items()).encode():
+            where.append("this program's environment")
+        if any(needle in a.encode() for a in sys.argv):
+            where.append("this program's arguments")
+        for pid in [d for d in os.listdir("/proc") if d.isdigit()]:
+            for part in ("environ", "cmdline"):
+                try:
+                    if needle in open(f"/proc/{pid}/{part}", "rb").read():
+                        where.append(f"/proc/{'self' if int(pid) == os.getpid() else 'another'}/{part}")
+                except OSError:
+                    pass
+        # The system's own program folders are the machine's, bound read-only: nothing of Workroom's is in them.
+        skip = {"/proc", "/sys", "/dev", "/usr", "/lib", "/lib64", "/lib32", "/bin", "/sbin"}
+        for top, dirs, files in os.walk("/", followlinks=False):
+            dirs[:] = [d for d in dirs if os.path.join(top, d) not in skip and not os.path.islink(os.path.join(top, d))]
+            for name in files:
+                path = os.path.join(top, name)
+                try:
+                    if not os.path.isfile(path) or os.path.getsize(path) > 64 << 20:
+                        continue
+                    with open(path, "rb") as f:
+                        read_files += 1
+                        if needle in f.read():
+                            where.append(path)
+                except OSError:
+                    unread += 1
+        seen = "; ".join(sorted(set(where))) or "nowhere"
+        last = f"looked for {len(needle)} characters: {seen} ({read_files} files read, {unread} not readable)"; say(last)
     elif verb == "env":
         last = f"{rest}={os.environ[rest]}" if rest in os.environ else f"{rest} is not set"; say(last)
     elif verb == "leak":
