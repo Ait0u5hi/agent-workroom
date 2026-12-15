@@ -132,6 +132,23 @@ it was before. What is promised of them:
   describes (the same fence, no network, no sign-in), and a change that only lets less happen asks nothing
   (`consent::covers`). A test in `tests/flow.py` holds the fence: the command cannot read a file outside the
   task's files or reach a port of this machine, both of which the same command does outside the fence.
+- **A step can give its agent the work to read and nothing to change** (`access: read`). It is decided when a
+  turn starts, from the step the task is in, for every turn that starts there: the workflow's `start_agent` and
+  a person's message alike. Three things hold it, each alone enough for the task's branch. The sandbox of such a
+  turn is made anew for it, with the work copy mounted read-only inside the fence (`work_read_only`: the same
+  bind, remounted read-only, so the kernel refuses each write whoever the program runs as); the agent's own
+  login folder and `/tmp` stay writable, as its program needs them. At the end of the turn nothing is copied out
+  of the sandbox and nothing is committed: the code that brings work back and commits it is not run, and the
+  sandbox with its copy is removed, so no later turn brings it back either (the record has `work.read_only`
+  with the commit the branch stayed at, and `session.sandbox` says `work: read-only`). And a request to change
+  a file, or to run a command that does more than read (`reading::only_reads`), is refused before the person's
+  rules and grants are asked; a mode that accepts edits without asking does not apply. What the turn still is:
+  an agent with its network list, its sign-in and its conversation, which reads the whole work copy, the
+  worktree as it was when the turn started. It can still tell its model's service what it read. Two tests hold
+  the boundary: the fence's live check (`crates/fence/tests/live.py`) writes, adds and removes in a read-only
+  work copy and finds it as it was, and `tests/flow.py` runs an agent that writes a file without asking, asks
+  to write one and runs a command that writes, in such a step, and finds the task's branch and worktree
+  unchanged; each fails when its half is taken out.
 - **An agent's word chooses among the step's own words, and nothing else.** The outcome of a turn is the last
   line of the agent's last message when it is exactly `OUTCOME: word`; it is followed only where the step's
   `outcomes` have that word. It cannot name a step, a command or a workflow. A word the step does not have, or

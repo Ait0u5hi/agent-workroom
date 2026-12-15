@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A workflow step can give its agent the work to read and nothing to change: `access: read`
+  ([docs/workflows.md](docs/workflows.md#a-step-that-only-reads)). An agent that starts while an item is in such
+  a step runs in a sandbox of its own with the working folder read-only, nothing it wrote is brought back or
+  committed, and its requests to change a file or to run a command that does more than read are refused. A step
+  that does not say is `write`, as before. `workroom-fence run` takes `--work-read-only` for it.
 - **Removed, reversing earlier choices on purpose:** the built-in review and the keeping of agents' decisions.
   Workroom is where you set up agents and write the steps they work in; whether a second agent reviews, and when,
   is yours to say, so it is a step of a workflow now and not a part of every task.

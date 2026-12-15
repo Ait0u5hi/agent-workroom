@@ -51,18 +51,23 @@ pub const CATEGORIES: [&str; 5] = ["backlog", "active", "waiting", "done", "stop
 /// The keys a workflow file may have.
 pub const KEYS: [&str; 6] = ["schema", "id", "name", "about", "start", "steps"];
 /// The keys a step may have.
-pub const STEP_KEYS: [&str; 10] = [
+pub const STEP_KEYS: [&str; 11] = [
     "id",
     "name",
     "category",
     "agent",
     "prompt",
+    "access",
     "max_visits",
     "on_cap",
     "manual",
     "on",
     "outcomes",
 ];
+/// What an agent that is started while an item is in a step may do with the item's work: change it (`write`),
+/// or only read it (`read`).
+pub const ACCESS: [&str; 2] = ["write", "read"];
+pub const ACCESS_READ: &str = "read";
 /// What a step's actions may hang on.
 pub const TRIGGERS: [&str; 4] = ["enter", "turn_end", "comment", "children_done"];
 /// The actions that are one word.
@@ -239,6 +244,8 @@ pub struct Step {
     pub agent: String,
     /// A file inside the organization's folder. Empty: none.
     pub prompt: String,
+    /// One of `ACCESS`: may an agent that is started here change the item's work? `write` when not said.
+    pub access: String,
     pub max_visits: i64,
     /// Where an item goes when it has been here `max_visits` times. Empty: not said.
     pub on_cap: String,
@@ -296,6 +303,7 @@ impl Workflow {
                 let mut v = json!({
                     "id": s.id, "name": s.name, "category": s.category, "final": s.is_final(),
                     "max_visits": s.max_visits, "manual": s.manual, "line": s.line,
+                    "access": s.access,
                 });
                 for (key, text) in [
                     ("agent", &s.agent),
@@ -871,6 +879,7 @@ impl Reader {
         let mut step = Step {
             max_visits: DEFAULT_MAX_VISITS,
             manual: true,
+            access: ACCESS[0].to_string(),
             line: item.line,
             ..Step::default()
         };
@@ -910,6 +919,14 @@ impl Reader {
                         }
                     }
                 }
+                "access" => match self.text(v, "access") {
+                    Some(a) if ACCESS.contains(&a.as_str()) => step.access = a,
+                    Some(a) => self.no(
+                        v.line,
+                        format!("access {a:?} is not one of {}", ACCESS.join(", ")),
+                    ),
+                    None => {}
+                },
                 "max_visits" => {
                     step.max_visits = self
                         .whole(v, "max_visits", 1, MAX_VISITS)
@@ -1749,6 +1766,27 @@ steps:
     }
 
     #[test]
+    fn a_step_says_what_its_agent_may_do_with_the_work() {
+        let p = parse("plain", PLAIN).unwrap();
+        assert!(
+            p.workflow.steps.iter().all(|s| s.access == "write"),
+            "a step that does not say changes the work, as before"
+        );
+        let text = PLAIN.replacen(
+            "    category: active\n",
+            "    category: active\n    access: read\n",
+            1,
+        );
+        assert_ne!(text, PLAIN);
+        let p = parse("plain", &text).unwrap();
+        assert_eq!(p.warnings, []);
+        assert_eq!(p.workflow.step("doing").unwrap().access, ACCESS_READ);
+        let json = p.workflow.json();
+        assert_eq!(json["steps"][1]["access"], "read");
+        assert_eq!(json["steps"][0]["access"], "write");
+    }
+
+    #[test]
     fn every_trigger_and_action_reads_and_the_arrows_come_from_the_steps() {
         let p = parse("build-and-check", FULL).unwrap();
         assert_eq!(p.warnings, [], "{:?}", p.warnings);
@@ -1886,6 +1924,21 @@ steps:
                     "    agent: builder\n    egress: example.com:443",
                 ),
                 "\"egress\" is not a key a step has",
+            ),
+            // What an agent may do with the work: the words Workroom has, and no other.
+            (
+                with(
+                    "    agent: builder",
+                    "    agent: builder\n    access: admin",
+                ),
+                "step build: access \"admin\" is not one of write, read",
+            ),
+            (
+                with(
+                    "    agent: builder",
+                    "    agent: builder\n    access: [read]",
+                ),
+                "step build: access must be text",
             ),
             (
                 with("timeout: 600 }", "timeout: 600, shell: true }"),
@@ -2409,6 +2462,8 @@ steps:
         assert_eq!(keys(&step["properties"]), sorted(&STEP_KEYS));
         assert_eq!(step["additionalProperties"], false);
         assert_eq!(words(&step["properties"]["category"]["enum"]), CATEGORIES);
+        assert_eq!(words(&step["properties"]["access"]["enum"]), ACCESS);
+        assert_eq!(step["properties"]["access"]["default"], ACCESS[0]);
         assert_eq!(
             keys(&step["properties"]["on"]["properties"]),
             sorted(&TRIGGERS)

@@ -882,6 +882,14 @@ impl Engine {
                 parts.push(said.trim().to_string());
             }
         }
+        // A step that only reads says so to its agent each time, whichever conversation this turn goes on in.
+        let reads = at.step["access"] == crate::workflows::ACCESS_READ;
+        if reads {
+            parts.push(
+                "This step only reads the work: your working folder is read-only in this turn, nothing you write is kept, and nothing is committed. Say what you found in your last message."
+                    .to_string(),
+            );
+        }
         let sid = self
             .worktree_and_session(task_id, &at.actor)
             .map_err(|r| r.text)?;
@@ -948,7 +956,8 @@ impl Engine {
                     ),
                     json!({"turn": turn, "session": sid, "agent": get("named_agent"), "runs": self.agent_id(task_id),
                         "new_conversation": session["agent_session"].as_str().unwrap_or("").is_empty(),
-                        "prompt": prompt, "told_sha256": ledger_sha(&told)}),
+                        "prompt": prompt, "told_sha256": ledger_sha(&told),
+                        "access": if reads { "read" } else { "write" }}),
                 );
                 Ok(())
             }

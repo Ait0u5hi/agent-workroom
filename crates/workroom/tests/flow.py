@@ -158,6 +158,7 @@ def main():
         orgs(base, others)
         workflows(base, others)
         workflow_actions(base, others)
+        step_options(base, others)
         review_example(base, others)
         local_models(base, others)
         acp_flow(base, others)
@@ -2766,6 +2767,91 @@ def workflow_actions(base, others):
     except Exception as e:
         import traceback
         check(False, "the workflow action checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")
+
+
+def step_options(base, others):
+    """What a step can say about its agent besides who it is. `access: read`: an agent that starts while the item is
+    in the step runs with the work read-only, and nothing it does reaches the item's branch."""
+    try:
+        cfg = base / "so-settings" / "config.toml"
+        root = cfg.parent
+        (root / "agents").mkdir(parents=True)
+        (root / "agents" / "builder.md").write_text("---\nname: Builder\nkind: claude\nmode: accept-edits\n---\nbuild-rule\n")
+        (root / "agents" / "reader.md").write_text("---\nname: Reader\nkind: claude\nmode: accept-edits\n---\nread-rule\n")
+        (root / "prompts").mkdir()
+        h = Workroom(base / "h-so", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
+        repo = new_repo(base / "repo-so")
+        pa = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
+        entries = lambda task, action: [e for e in h.ok("GET", f"/api/record?task={task}&limit=2000")["entries"] if e["action"] == action]
+        acted = lambda task, name: [e for e in entries(task, "workflow.action") if e["detail"]["action"] == name]
+        row = lambda task: h.task(task)["task"]
+        new = lambda title, workflow, prompt="say hi": h.ok("POST", "/api/tasks", {"project_id": pa, "title": title, "prompt": prompt, "workflow": workflow})["id"]
+        move = lambda task, step: h.ok("POST", f"/api/tasks/{task}/move", {"step": step})
+        at = lambda step: (lambda v: v["task"]["step"] == step and rested(v))
+        prompts_of = lambda v: [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"]
+        add = lambda text: h.ok("POST", "/api/orgs/default/workflows", {"text": text})["id"]
+        head = lambda wt: git(wt, "rev-parse", "HEAD").strip()
+        prompt = lambda name, text: (root / "prompts" / name).write_text(text)
+
+        # --- access: read. The step's agent tries every way it has to change the work: a file written without
+        # asking, a file it asks to write, a command that writes. Then a step that writes follows, with the same
+        # named agent, in the same session.
+        prompt("look.md", "read README.md\nwritenow planted.txt by-the-reader\nwritenow sub/deep.txt by-the-reader\nwrite asked.txt by-the-reader\nbash echo by-a-command > by-command.txt\noutcome done\n")
+        prompt("fix.md", "writenow fixed.txt fixed\noutcome done\n")
+        add(workflow_yaml("reads", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("look", "Looking", "active", agent="reader", prompt="prompts/look.md", access="read", max_visits=9,
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "fix", "stay": "look"}),
+            step_yaml("fix", "Fixing", "active", agent="reader", prompt="prompts/fix.md",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "rest"}),
+            step_yaml("rest", "Resting", "waiting", access="read", on={"enter": ["wait_for_person"]}, outcomes={"end": "end"}),
+            step_yaml("end", "End", "done")))
+        got = h.ok("GET", "/api/orgs/default/workflows/reads")
+        check([s["access"] for s in got["workflow"]["steps"]] == ["write", "read", "write", "read", "write"],
+              "a step says access: read, and a step that does not say lets its agent change the work, as before", str([s.get("access") for s in got["workflow"]["steps"]]))
+        status, said = h.call("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("wrong", "a", step_yaml("a", "A", "active", access="admin"), step_yaml("b", "B", "done"))})
+        check(status == 400 and 'access "admin" is not one of write, read' in said.get("error", ""), "an access that is neither read nor write refuses the file", str(said))
+
+        r = new("Reads", "reads")
+        move(r, "look")
+        v = h.wait(r, lambda v: len(v["turns"]) >= 1 and v["turns"][0]["state"] != "running", secs=60)
+        wt = pathlib.Path(v["task"]["worktree"])
+        base_sha = v["task"]["base_sha"]
+        v = h.wait(r, at("rest"), secs=90)
+        said = " | ".join(says(v))
+        looked, fixed = v["turns"][0], v["turns"][1]
+        commits = git(wt, "log", "--format=%H", f"{base_sha}..HEAD").split()
+        files = git(wt, "show", "--name-only", "--format=", "HEAD").split()
+        check("could not write planted.txt" in said and "Read-only file system" in said and "could not write sub/deep.txt" in said,
+              "in a step with access: read the agent's working folder is read-only: a file it writes without asking is refused by the sandbox itself", said[:600])
+        check("not allowed to write asked.txt: This step only reads the work" in said and "not allowed to run it: This step only reads the work" in said
+              and [e["data"]["decision"] for e in v["events"] if e["kind"] == "answer" and e["data"].get("by") != "person"][:2] == ["deny", "deny"] and v["permissions"] == [],
+              "and its requests to change a file, or to run a command that does more than read, are refused before any rule or person is asked", said[:600])
+        check(looked["commit_sha"] == "" and looked["state"] == "done" and commits == [fixed["commit_sha"]] and files == ["fixed.txt"]
+              and not any((wt / n).exists() for n in ("planted.txt", "sub", "asked.txt", "by-command.txt")) and git(wt, "status", "--porcelain").strip() == ""
+              and not [x for x in (h.home / "sessions").rglob("planted.txt")],
+              "nothing the reading agent did reached the item's branch or its worktree: the branch has the one commit of the step that writes, with its file alone",
+              f"{commits} {files} {git(wt, 'status', '--porcelain')}")
+        sandboxes = [e["detail"]["work"] for e in entries(r, "session.sandbox")]
+        read_only = entries(r, "work.read_only")
+        check(sandboxes == ["read-only", "writable"] and [e["detail"]["turn"] for e in read_only] == [looked["id"]] and read_only[0]["detail"]["head"] == base_sha
+              and [e["detail"]["turn"] for e in entries(r, "work.takeback")] == [fixed["id"]] and [e["detail"]["access"] for e in acted(r, "start_agent")] == ["read", "write"]
+              and any("work copy: read-only in this session" in line for e in v["events"] if e["kind"] == "note" for line in e["data"].get("lines", [])),
+              "the record says which sandbox had the work read-only and that nothing was brought back from it; the step that writes got a sandbox of its own, made anew",
+              json.dumps({"sandboxes": sandboxes, "read_only": [e["detail"] for e in read_only]})[:500])
+        ps = prompts_of(v)
+        check("This step only reads the work" in ps[0] and "This step only reads the work" not in ps[1] and "fixed" in says(v)[-1],
+              "the reading agent is told that its step only reads; the agent of the next step is not, and writes as ever", ps[0][:300])
+        # A person's message to an item that rests in a step with access: read starts a turn that only reads too.
+        h.ok("POST", f"/api/tasks/{r}/prompt", {"text": "writenow by-follow-up.txt x\nwrite asked-again.txt x"})
+        v = h.wait(r, lambda v: len(v["turns"]) == 3 and rested(v), secs=60)
+        check(v["turns"][2]["commit_sha"] == "" and head(wt) == fixed["commit_sha"] and not (wt / "by-follow-up.txt").exists() and not (wt / "asked-again.txt").exists()
+              and "could not write by-follow-up.txt" in " ".join(says(v)) and len(entries(r, "work.read_only")) == 2,
+              "a turn a person starts while the item is in such a step only reads too: the step decides, not who started the turn", " | ".join(says(v))[-400:])
+        h.kill(signal.SIGTERM)
+    except Exception as e:
+        import traceback
+        check(False, "the step option checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")
 
 
 def review_example(base, others):

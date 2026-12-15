@@ -85,6 +85,10 @@ the working folder. A person answers your permission requests and questions in W
 from them, ask with the AskUserQuestion tool. Create and change files with your file tools (Edit, Write), not with a \
 shell command that writes them (a heredoc script, sed -i, a redirect): the person sees a file edit as a diff and their \
 rule for edits applies to it, while every shell command waits for their answer.";
+/// Added to either note in a turn that may only read the work (a step with `access: read`).
+const READER_NOTE: &str = "\n\nThis turn only reads. Your working folder is read-only in it: you cannot change, add or \
+remove a file there, nothing you write anywhere is brought back, and nothing is committed. Requests to change files are \
+refused, and so is every command that does more than read. Read what you need, and say what you found in your reply.";
 /// The same for an agent spoken to over the Agent Client Protocol, which asks the person through its permission
 /// requests and has no question tool of Workroom's.
 const AUTHOR_NOTE_ACP: &str = "You are running inside Workroom, in a sandbox. Your working folder is a copy of the \
@@ -421,6 +425,10 @@ struct TurnCtx {
     /// The thinking level chosen for the task; empty leaves it to the agent.
     effort: String,
     mode: String,
+    /// The step the task was in when the turn started lets an agent only read the work (`access: read`): the
+    /// sandbox shows the work copy read-only, nothing is brought back or committed, and tools that change files
+    /// are refused.
+    read_only: bool,
     worktree: PathBuf,
     /// Files and images that go with the prompt, and files of the work copy it points at.
     extra: composer::Extra,

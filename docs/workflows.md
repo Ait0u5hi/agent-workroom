@@ -141,8 +141,9 @@ builder (three visits at most, then the task waits for you), and `approve` waits
 
 What such a step is, and is not:
 
-- The reviewing agent is an ordinary agent under your rules, in the same sandbox. Nothing holds it to reading only;
-  rules that ask or refuse file changes apply to it as to any agent.
+- The reviewing agent is an ordinary agent under your rules, in the same sandbox. Nothing holds it to reading only
+  unless its step says `access: read`, which the example does not say yet; rules that ask or refuse file changes
+  apply to it as to any agent.
 - It starts in a conversation of its own and is told the step's prompt, the item, how the item came to the step and
   the outcome words. It is not told what the earlier agent said, and it reads the files as they are, not a diff. So
   the example's reviewer writes its findings to a file, `REVIEW.md`, which the builder reads and removes; a finding
@@ -172,6 +173,7 @@ A step's keys:
 | `category` | needed | one of `backlog`, `active`, `waiting`, `done`, `stopped`. It decides where the column stands on the board and what the step means: `done` and `stopped` are final |
 | `agent` | | a named agent of the same organization, by its file's name. It must be there |
 | `prompt` | | a `.md` or `.txt` file inside the organization's folder, written from that folder (`prompts/build.md`). No absolute path, no `..`, no hidden file, and no link that leads out of the folder |
+| `access` | | `read` or `write`: what an agent that starts while an item is in this step may do with the item's work. `write` when not said. See [A step that only reads](#a-step-that-only-reads) |
 | `max_visits` | | how often one item may come into this step: 1 to 50, 3 when not said |
 | `on_cap` | | the step an item goes to when it has been here that often |
 | `manual` | | `false`: a person may not move an item into this step by hand. `true` when not said |
@@ -257,6 +259,22 @@ not moved, merged or discarded by hand (the answer is 409); stopping the item st
 - `create_items` makes items under this one, in the same project and organization, each on the workflow it names
   (else the one any new task of the project gets), in that workflow's first step, whose `enter` list then runs.
   An item with no `prompt` gets its title as its text.
+
+<a id="a-step-that-only-reads"></a>**A step that only reads.** With `access: read` on a step, an agent that
+starts while the item is in the step gets the item's work to read and nothing to change:
+
+- Its sandbox is made for that one turn, with the working folder read-only in it: a write there fails, whichever
+  tool or command tries. The folder is a copy of the item's worktree as it was when the turn started.
+- Nothing comes back. When the turn ends, no file is copied out of the sandbox and nothing is committed, so the
+  item's branch is where it was; the sandbox and its copy are removed. The step after it starts from the branch.
+- A request to change a file is refused, and so is a command that does more than read (listing, reading,
+  searching); a command that only reads, and every other tool, is decided by your rules as in any turn. A named
+  agent whose mode accepts edits accepts none here.
+- It holds for every turn that starts in the step: the one `start_agent` begins, and one your message begins.
+
+The agent is told so. It still has its network list, its sign-in and its conversation, as in any turn: reading
+only is about the work, not about what the agent may reach. `run_command` is for running something on the work:
+a build or a test writes files, which a reading step's folder does not take.
 
 **The outcome an agent reports** is the last line of its last message that is not empty, when that line is
 exactly `OUTCOME: word`, with one of the step's own words, letter for letter:
@@ -503,7 +521,7 @@ reload.
 - Run anything on the machine itself. A command runs in a sandbox, on the files of the task's last commit, with no
   network, no sign-in and a short environment.
 - Start an agent in any way but the one a person's start takes: the same sandbox, the same rules, the same
-  "Before you start".
+  "Before you start". A step can only give its agent less: `access: read`.
 - Go on for ever by itself: see the limits above.
 - Decide that work is merged without you. Merging is not an action of the format.
 

@@ -43,6 +43,11 @@
           "maxLength": 200,
           "description": "A .md or .txt file inside the organization's folder, written from that folder."
         },
+        "access": {
+          "enum": ["write", "read"],
+          "default": "write",
+          "description": "What an agent that starts while an item is in this step may do with the item's work. read: it runs with the work read-only and changes nothing."
+        },
         "max_visits": {
           "type": "integer",
           "minimum": 1,

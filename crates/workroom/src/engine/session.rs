@@ -199,14 +199,23 @@ impl Engine {
 
     /// The session's fence, made on first use in this process: a private folder, the work copy handed in from the
     /// worktree, the agent's own settings folder, and the proxy that is its only way to the network.
-    pub(super) fn live_for(&self, sid: i64, task: &Value) -> R<Arc<Live>> {
+    ///
+    /// With `read_only` the work copy is shown read-only inside the fence, for a turn of a step that only reads
+    /// (`access: read`). Such a sandbox is made anew for each turn, from the worktree as it is then, and is never
+    /// the one a turn that writes runs in: the two differ in what they are made of, so one is ended before the
+    /// other is made.
+    pub(super) fn live_for(&self, sid: i64, task: &Value, read_only: bool) -> R<Arc<Live>> {
         // The agent chosen for the task, with the project's own network list, tool folders and folders shown, when it
         // has them.
         let agent = self.agent_of_task(task["id"].as_i64().unwrap_or(0))?;
-        let built_for = fence_of(&agent);
+        let built_for = if read_only {
+            format!("{} with the work read-only", fence_of(&agent))
+        } else {
+            fence_of(&agent)
+        };
         let kept = lock(&self.live).get(&sid).cloned();
         if let Some(live) = kept {
-            if live.built_for == built_for {
+            if live.built_for == built_for && !read_only {
                 return Ok(live);
             }
             // The settings changed what this sandbox is made of since it was made (the program, its network, its
@@ -275,6 +284,7 @@ impl Engine {
 
         let mut start = Start::new(Backend::Bwrap, &agent.id, &dir, &self.cfg.fence_bin);
         start.login_dir = Some(login.clone());
+        start.work_read_only = read_only;
         // A way out is needed for a place on the network list, and for a local-model account's own server.
         let net = !agent.egress.is_empty() || agent.server.is_some();
         start.relay = net;
@@ -457,6 +467,7 @@ impl Engine {
             "session.sandbox",
             json!({
                 "session": sid, "backend": Backend::Bwrap.label(), "scope": scoped, "network": network,
+                "work": if read_only { "read-only" } else { "writable" },
                 "model_server": agent.server.as_ref().map(|s| json!({"address": s.base_url(), "model": s.model})),
                 "sign_in": match (&agent.login_file, &sign_in) {
                     (None, _) => "none",
