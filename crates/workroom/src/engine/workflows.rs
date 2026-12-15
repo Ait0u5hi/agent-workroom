@@ -149,10 +149,82 @@ impl Engine {
     }
 
     /// One workflow of an organization as its file is now. The built-in one needs no settings folder.
-    fn load_workflow(&self, org: &str, id: &str) -> Option<Listed> {
+    pub(super) fn load_workflow(&self, org: &str, id: &str) -> Option<Listed> {
         match crate::orgs::root() {
-            Some(root) => workflows::load(&root, org, id),
+            Some(root) => {
+                let l = workflows::load(&root, org, id);
+                if let Some(l) = &l {
+                    self.file_seen(&root, org, l);
+                }
+                l
+            }
             None => workflows::load(Path::new(""), org, BUILTIN).filter(|_| id == BUILTIN),
+        }
+    }
+
+    /// The version of a workflow file that Workroom wrote itself, or wrote to the record: a later look at the
+    /// same file finds nothing new. None: the file is gone.
+    fn file_kept(&self, org: &str, id: &str, sha: Option<&str>) {
+        let _ = self.db(|c| match sha {
+            Some(sha) => db::exec(
+                c,
+                "INSERT INTO workflow_files (org, id, sha, seen_ts) VALUES (?1, ?2, ?3, ?4) \
+                 ON CONFLICT (org, id) DO UPDATE SET sha = ?3, seen_ts = ?4",
+                params![org, id, sha, now()],
+            ),
+            None => db::exec(
+                c,
+                "DELETE FROM workflow_files WHERE org = ?1 AND id = ?2",
+                params![org, id],
+            ),
+        });
+    }
+
+    /// A workflow file was read. When it is not the version Workroom last saw (someone changed it in an editor,
+    /// or put it there), its text is written to the record as `workflow.change` by `file`, once: every version a
+    /// task can be made on is in the record, whoever wrote it. No watcher looks for changes: this is asked where
+    /// a file is read anyway (a list, a view, a new task, a schedule's look at the clock).
+    pub(super) fn file_seen(&self, root: &Path, org: &str, l: &Listed) {
+        let Some(file) = &l.file else {
+            return;
+        };
+        let known = |c: &Connection| {
+            db::one(
+                c,
+                "SELECT sha FROM workflow_files WHERE org = ?1 AND id = ?2",
+                params![org, l.id],
+            )
+        };
+        // Most looks find nothing new, and take no lock.
+        let same = |row: &Option<Value>| row.as_ref().is_some_and(|r| r["sha"] == l.sha.as_str());
+        if self.db(known).is_ok_and(|row| same(&row)) {
+            return;
+        }
+        // The lock a change through the API is written under: its file is not taken for a hand's work between
+        // the write and the record.
+        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(row) = self.db(known) else {
+            return;
+        };
+        // Read again under the lock: the look that brought us here may be older than a change through the API.
+        let now_sha = std::fs::read_to_string(file).map(|t| workflows::sha_of(&t));
+        if same(&row) || now_sha.as_deref().ok() != Some(l.sha.as_str()) {
+            return;
+        }
+        let mut detail = json!({
+            "org": org, "id": l.id, "file": inside(root, file), "sha": l.sha, "text": l.text,
+            "usable": l.read.is_ok(), "principal": "file",
+            "was": row.as_ref().map(|r| r["sha"].clone()),
+        });
+        if let Err(wrong) = &l.read {
+            detail["problem"] = json!(workflows::first(wrong));
+        }
+        // Kept only once it is in the record: a record that could not be written is tried again at the next look.
+        if self
+            .rec("file", "workflow.change", &subject_of(org, &l.id), detail)
+            .is_ok()
+        {
+            self.file_kept(org, &l.id, Some(&l.sha));
         }
     }
 
@@ -258,7 +330,11 @@ impl Engine {
         let root = root()?;
         usable(org)?;
         let default = workflows::default_of(&root, org);
-        let listed: Vec<Value> = workflows::list(&root, org)
+        let all = workflows::list(&root, org);
+        for l in &all {
+            self.file_seen(&root, org, l);
+        }
+        let listed: Vec<Value> = all
             .iter()
             .map(|l| {
                 let mut v = listed_json(l);
@@ -284,6 +360,7 @@ impl Engine {
         let id = workflow_id(id)?;
         let l = workflows::load(&root, org, id)
             .ok_or_else(|| no(404, format!("there is no workflow {id:?}")))?;
+        self.file_seen(&root, org, &l);
         let mut v = listed_json(&l);
         v["org"] = json!(org);
         v["text"] = json!(l.text);
@@ -379,6 +456,7 @@ impl Engine {
                 ),
             ));
         }
+        self.file_kept(org, &id, Some(&sha));
         self.emit(0, 0, "state", json!({"workflow": id, "org": org}));
         Ok(
             json!({"ok": true, "id": id, "sha": sha, "workflow": parsed.workflow.json(), "edges": parsed.workflow.edges_json(),
@@ -433,6 +511,7 @@ impl Engine {
                 ),
             ));
         }
+        self.file_kept(org, id, Some(&sha));
         self.emit(0, 0, "state", json!({"workflow": id, "org": org}));
         Ok(
             json!({"ok": true, "id": id, "sha": sha, "workflow": parsed.workflow.json(), "edges": parsed.workflow.edges_json(),
@@ -530,6 +609,7 @@ impl Engine {
             })?;
         std::fs::remove_file(&file)
             .map_err(|e| no(500, format!("cannot remove {}: {e}", file.display())))?;
+        self.file_kept(org, id, None);
         let _ = std::fs::remove_file(&layout);
         let _ = std::fs::remove_dir(layout.parent().unwrap_or(&layout));
         self.emit(0, 0, "state", json!({"workflow": id, "org": org}));

@@ -10,6 +10,9 @@ use serde_json::{json, Map, Value};
 /// Earlier versions kept the decisions agents reported in three more tables (`decisions`, `decision_reversals`,
 /// `decision_levels`) and a column `projects.decision_areas`. This version makes none of them and reads none: a
 /// database that has them keeps them, with every row, untouched (`migrate` does not name them).
+///
+/// `workflow_files` holds the SHA-256 of each workflow file as Workroom last saw it, so that a file changed by hand
+/// is noticed and written to the record once.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
   base_branch TEXT NOT NULL, created_ts INTEGER NOT NULL);
@@ -44,6 +47,8 @@ CREATE TABLE IF NOT EXISTS queued (id INTEGER PRIMARY KEY, task_id INTEGER NOT N
 CREATE INDEX IF NOT EXISTS queued_task ON queued (task_id, id);
 CREATE TABLE IF NOT EXISTS workflow_versions (sha TEXT PRIMARY KEY, workflow TEXT NOT NULL, text TEXT NOT NULL,
   parsed TEXT NOT NULL, created_ts INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS workflow_files (org TEXT NOT NULL, id TEXT NOT NULL, sha TEXT NOT NULL, seen_ts INTEGER NOT NULL,
+  PRIMARY KEY (org, id));
 CREATE TABLE IF NOT EXISTS workflow_prompts (sha TEXT PRIMARY KEY, org TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL,
   created_ts INTEGER NOT NULL);
 ";

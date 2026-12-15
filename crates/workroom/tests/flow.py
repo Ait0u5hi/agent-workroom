@@ -2406,7 +2406,7 @@ def workflows(base, others):
                        ("workflow.change", "person", "workflow/default/build", "default"), ("project.workflow", "person", f"project/{pb}", "default"),
                        ("workflow.remove", "person", "workflow/default/build", "default")],
               "making, changing, placing and removing a workflow, and a project's choice of one, are in the record, by the person, with the organization", str(acts))
-        by_action = {e["action"]: e["detail"] for e in entries if e["action"].startswith("workflow.")}
+        by_action = {e["action"]: e["detail"] for e in entries if e["action"].startswith("workflow.") and e["actor"] == "person"}
         check(by_action["workflow.add"]["text"] == WORKFLOW and by_action["workflow.add"]["sha"] == sha1 and by_action["workflow.change"]["was"] == sha1
               and by_action["workflow.change"]["sha"] == sha2 and by_action["workflow.remove"]["text"] == second and "todo" in by_action["workflow.remove"]["layout"]
               and by_action["workflow.add"]["file"] == "workflows/build.yaml" and str(root) not in json.dumps(by_action),
@@ -2425,6 +2425,46 @@ def workflows(base, others):
               and [w["id"] for w in h.ok("GET", "/api/orgs/newsroom/workflows")["workflows"]] == ["simple", "build"]
               and h.call("POST", "/api/tasks", {"project_id": pa, "title": "x", "prompt": "x", "workflow": "build"})[0] == 400,
               "a workflow names agents and prompts of its own organization, and is a workflow of that organization only", str(said))
+
+        # A workflow file changed by hand is in the record once, with its text.
+        changes = lambda id: [e for e in h.ok("GET", "/api/record?limit=5000")["entries"] if e["action"] == "workflow.change" and e["detail"]["id"] == id]
+        sha_of = lambda text: hashlib.sha256(text.encode()).hexdigest()
+        first = workflow_yaml("handmade", "todo", step_yaml("todo", "To do", "backlog", outcomes={"done": "finished"}), step_yaml("finished", "Finished", "done"))
+        made = h.ok("POST", "/api/orgs/default/workflows", {"text": first})
+        h.ok("GET", "/api/orgs/default/workflows"); h.ok("GET", "/api/orgs/default/workflows/handmade")
+        check(made["sha"] == sha_of(first) and changes("handmade") == [], "a workflow written through the API is no change by hand")
+        by_hand = first.replace("name: handmade", "name: Edited by hand")
+        (folder / "handmade.yaml").write_text(by_hand)
+        (folder / "put-here.yaml").write_text(workflow_yaml("put-here", "todo", step_yaml("todo", "To do", "backlog")))
+        for _ in range(3):
+            h.ok("GET", "/api/orgs/default/workflows"); h.ok("GET", "/api/orgs/default/workflows/handmade")
+        mine, put = changes("handmade"), changes("put-here")
+        check(len(mine) == 1 and mine[0]["actor"] == "file" and mine[0]["subject"] == "workflow/default/handmade" and mine[0]["detail"]["text"] == by_hand
+              and mine[0]["detail"]["sha"] == sha_of(by_hand) and mine[0]["detail"]["was"] == sha_of(first) and mine[0]["detail"]["principal"] == "file" and mine[0]["detail"]["usable"] is True
+              and len(put) == 1 and put[0]["actor"] == "file" and put[0]["detail"]["was"] is None,
+              "a workflow file changed in an editor, and one put there by hand, are each written to the record once, by `file`, with the new text and the version before", json.dumps(mine + put)[:500])
+        (folder / "handmade.yaml").write_text(by_hand + "# a note\n")
+        on_new = h.ok("POST", "/api/tasks", {"project_id": pa, "title": "On the edited one", "prompt": "x", "workflow": "handmade"})
+        seen = [(e["actor"], e["detail"]["sha"]) for e in changes("handmade")]
+        check(on_new["workflow_sha"] == sha_of(by_hand + "# a note\n") and seen == [("file", sha_of(by_hand)), ("file", on_new["workflow_sha"])],
+              "a task made on a file nobody has looked at since its edit follows a version that is in the record: making the task is a look", str(seen))
+        h.ok("POST", "/api/orgs/default/workflows/handmade", {"text": first, "base_sha": on_new["workflow_sha"]})
+        h.ok("GET", "/api/orgs/default/workflows/handmade")
+        check([(e["actor"], e["detail"]["sha"]) for e in changes("handmade")][2:] == [("person", sha_of(first))], "a change through the API after it is the person's alone")
+        broken_text = "schema: 1\nid: handmade\nname: broken by hand\n"
+        (folder / "handmade.yaml").write_text(broken_text)
+        h.ok("GET", "/api/orgs/default/workflows")
+        broken = changes("handmade")[-1]
+        (folder / "handmade.yaml").write_text(first)
+        h.ok("GET", "/api/orgs/default/workflows")
+        check(broken["detail"]["usable"] is False and "no start" in broken["detail"]["problem"]
+              and [(e["actor"], e["detail"]["sha"]) for e in changes("handmade")][3:] == [("file", sha_of(broken_text)), ("file", sha_of(first))],
+              "a file edited into something wrong is recorded as that, and mending it by hand is recorded too", json.dumps(broken)[:300])
+        h.ok("POST", "/api/orgs/default/workflows/handmade/remove"); h.ok("POST", "/api/orgs/default/workflows/put-here/remove")
+        (folder / "handmade.yaml").write_text(first)
+        h.ok("GET", "/api/orgs/default/workflows")
+        check([(e["actor"], e["detail"].get("was")) for e in changes("handmade")][5:] == [("file", None)], "a file put back by hand after its removal is new again")
+        (folder / "handmade.yaml").unlink()
 
         # A restart: the tasks are where they were, on the versions they were made with.
         h.kill(signal.SIGTERM)
