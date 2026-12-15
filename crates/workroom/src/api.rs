@@ -1202,6 +1202,11 @@ fn env(name: &str) -> Option<String> {
 /// again with them.
 static STARTED: OnceLock<(Vec<String>, u16)> = OnceLock::new();
 
+/// The port the page listens on, once it does (the one it was given, or the one the system chose for `--port 0`).
+pub(crate) fn listening_port() -> Option<u16> {
+    STARTED.get().map(|s| s.1)
+}
+
 /// Start this program again, in this process, with the same words and environment, so that saved settings are used.
 /// Refused while an agent or a check is at work, and when the settings would stop the next start: the page would
 /// then be gone until someone starts it in a terminal. Answers first, then replaces the process.

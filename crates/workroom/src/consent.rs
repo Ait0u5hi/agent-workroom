@@ -329,7 +329,13 @@ fn choice_line(dir: &str, agent: &AgentEntry) -> String {
         .map_or("no sign-in file".to_string(), |f| {
             format!("sign-in {}", f.to_string_lossy())
         });
-    let network = if agent.egress.is_empty() {
+    let network = if let Some(server) = &agent.server {
+        format!(
+            "connects only to your own model server {} (model {})",
+            server.base_url(),
+            server.model
+        )
+    } else if agent.egress.is_empty() {
         "no network at all".to_string()
     } else {
         let places: Vec<String> = agent
@@ -1112,6 +1118,7 @@ mod tests {
             user_home: None,
             rules: agent::rules::Rules::default(),
             kept: vec![],
+            server: None,
         };
         let before = Facts::of(&agent, &dir);
         assert_eq!(before.program, "/usr/local/bin/claude");
@@ -1212,6 +1219,7 @@ mod tests {
                 ..Rules::default()
             },
             kept: vec![],
+            server: None,
         };
         let own = || {
             BTreeMap::from([(
@@ -1279,6 +1287,7 @@ mod tests {
             user_home: None,
             rules: Rules::default(),
             kept: vec![],
+            server: None,
         };
         let choices = BTreeMap::from([
             (("".to_string(), "copilot".to_string()), copilot.clone()),
@@ -1483,6 +1492,7 @@ mod tests {
                 ..Rules::default()
             },
             kept: vec![],
+            server: None,
         };
         let own = |keys: &[&'static str]| {
             BTreeMap::from([(

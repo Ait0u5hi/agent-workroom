@@ -15,7 +15,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
 4. Its network is one socket. A proxy on the other side passes connections to listed places and refuses the rest:
    the list of the agent the task runs. An agent chosen for one task (`agent.kinds`) gets its own list, never the
    project's list for another agent. A task chosen to run as an account, a second login of the same program
-   ([agents.md](agents.md#accounts)), is shown that account's sign-in file and no other.
+   ([agents.md](agents.md#accounts)), is shown that account's sign-in file and no other. A task that runs as a
+   local-model account ([agents.md](agents.md#local-models)) reaches the person's own model server and no other
+   place, and is shown no sign-in.
 5. The page shows what the agent says, and you answer what it asks.
 6. The work copy is read back into the worktree, and the program commits it on the task's branch, leaving out build
    output such as `__pycache__` that the project does not track. If you gave the project a check command (`make test`,
@@ -44,7 +46,7 @@ the chat.
 | `crates/ledger` | The record: one JSON entry per line, each holding the hash of the one before |
 | `crates/store` | A second copy of those hashes in SQLite, so that a shortened or rebuilt record shows |
 | `crates/fence` | The sandbox, files in and out, and the environment an agent starts with. Its program is `workroom-fence` |
-| `crates/proxy` | The one way out to the network: tunnels to listed places, and a count of what passed and what was refused |
+| `crates/proxy` | The one way out to the network: tunnels to listed places, for a local-model account the one model server, and a count of what passed and what was refused |
 | `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge |
 | `crates/agent` | The agent program: which kinds there are and what each needs, how it is shown in the sandbox, what it may do without asking, and the wall around Claude Code's sign-in |
 | `crates/workroom` | The command line, and `workroom start`: tasks, sessions, reviews, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config`, and the page password, `password` |
@@ -88,6 +90,39 @@ agents, has the organization's id as `detail.org`; an agent at work outside the 
 `agent:ORG/ID`. Earlier entries are not rewritten: an entry with no `detail.org` is from before, or is about the
 machine. (Each entry's own top-level `org`, which the record has had from its first entry, is still `local` for
 every entry of this machine: it names the installation, not one of the person's organizations.)
+
+A local-model account (`agent/src/server.rs`) names a model server of the person's own in place of a login: an
+address that is a scheme, a host and a port and nothing more, and a model. Workroom has no agent loop of its own: the
+unmodified program (Claude Code, for now) runs in the same sandbox, told where its model is with its own variables.
+What is promised of it:
+
+- **It reaches that one server.** The account's network list is its own, never its kind's: an HTTPS server is the only
+  place on it, reached by a tunnel like any listed place. A plain HTTP server cannot be reached by a tunnel (a
+  program asked to reach `http://` through a proxy sends the whole address to the proxy and no `CONNECT`), so the
+  proxy has a second way for it. The program is told the sandbox's own address (`http://127.0.0.1:8080`, the fence's
+  bridge) as its server, and the proxy joins a connection that opens with a plain request to the proxy itself (a path
+  and no host) to the account's server, whatever the request says. The fenced program never learns or names the
+  server's address, so it cannot choose another; a request that names a place is refused as before, and so is every
+  plain request in a session without a model server. The proxy still adds and removes nothing. Each connection is
+  counted under the server's name, as a tunnel is; the requests inside one connection are not counted one by one,
+  as the bytes inside a tunnel are not read.
+- **It is never this page.** A server address on this page's own port, on a loopback address, `localhost`, every
+  address, or the host the page was started on, is refused when the session would start (409): the page takes no
+  password from this machine and answers the agent's own permission requests, so an agent joined to it could approve
+  itself. A test in `tests/flow.py` holds it.
+- **It has no sign-in and no key.** No sign-in file is shown to its sandbox, the default login's neither. The token
+  the program is given is a fixed placeholder that says what it is. Only such an account is given a base address
+  and a token: an account with a sign-in never is, because Claude Code prefers them to its sign-in.
+- **What it is not.** A check of what is sent: the agent can send its server anything it can read, as to any listed
+  place. And the server is the person's choice: Workroom does not check what answers there. A server on this machine
+  that the address names is reachable from the sandbox, which nothing else on this machine is.
+
+`GET /api/accounts` also says what each account says of its own use (`engine/usage.rs`): Claude Code's sign-in and
+its expiry from `claude auth status`, Antigravity CLI's plan quota from `agy usage --json` (the quota numbers, reset
+times and quota names only), and for a local-model account whether its server answers `GET /v1/models` within three
+seconds, asked from outside the sandbox. Each is asked when the list is asked for, as the Agents page asks, and
+nothing of it is stored. No sign-in file or token is read for it, and nothing acts on it: Workroom does not move a
+task to another account because one is used up.
 
 The page is React. Its program is in `crates/workroom/web-app` (React, TypeScript, Vite and Tailwind), built into
 `web/ui.js` and `web/ui.css`; the page's own styles are `web-app/src/page.css`, built into `ui.css` with the rest.

@@ -32,7 +32,8 @@
 //!
 //! Each kind's own default login is an account without being written, named by the kind's word. `agent.kinds` names
 //! accounts by their id beside kinds, and a task chosen to run as one runs that kind's program with that account's
-//! sign-in file. The tables are changed from the page (`/api/accounts`) or in a text editor; `workroom config` reads
+//! sign-in file. An account with `base_url` and `model` in place of `login_dir` is a local-model account
+//! (`agent::server`): a model server of the person's own, no sign-in, and no key. The tables are changed from the page (`/api/accounts`) or in a text editor; `workroom config` reads
 //! and checks them but has no command that writes them.
 //!
 //!   workroom config path | list | get KEY | set KEY VALUE | unset KEY
@@ -198,7 +199,8 @@ pub const PROJECT_ORG: &str = "org";
 const ACCOUNTS: &str = "accounts";
 
 /// What an account's table may hold. `login_dir` is for a kind whose folder can be moved (claude, copilot).
-pub const ACCOUNT_KEYS: [&str; 4] = ["kind", "label", "login_dir", "program"];
+/// `base_url` and `model` make a local-model account (`agent::server`), of Claude Code only: no key is among them.
+pub const ACCOUNT_KEYS: [&str; 6] = ["kind", "label", "login_dir", "program", "base_url", "model"];
 
 /// Settings whose empty value means the default, not none.
 const EMPTY_IS_DEFAULT: [&str; 9] = [
@@ -402,15 +404,19 @@ pub struct AccountText {
     pub label: String,
     pub login_dir: String,
     pub program: String,
+    pub base_url: String,
+    pub model: String,
 }
 
 impl AccountText {
-    fn pairs(&self) -> [(&'static str, &str); 4] {
+    fn pairs(&self) -> [(&'static str, &str); 6] {
         [
             ("kind", &self.kind),
             ("label", &self.label),
             ("login_dir", &self.login_dir),
             ("program", &self.program),
+            ("base_url", &self.base_url),
+            ("model", &self.model),
         ]
     }
 }
@@ -519,6 +525,8 @@ impl Settings {
             label: s("label"),
             login_dir: s("login_dir"),
             program: s("program"),
+            base_url: s("base_url"),
+            model: s("model"),
         })
     }
 
@@ -966,11 +974,11 @@ pub fn accounts_of(
                 "an account of an open ACP agent needs its program".into()
             ));
         }
+        let server = account_server(kind, &text).map_err(at)?;
         // An account is a program and the place of one login: a second name for the same login is a mistake.
-        if let Some(twin) = out
-            .iter()
-            .find(|a| a.kind == kind && a.login_dir == login_dir && a.program == program)
-        {
+        if let Some(twin) = out.iter().find(|a| {
+            a.kind == kind && a.login_dir == login_dir && a.program == program && a.server == server
+        }) {
             return Err(at(format!(
                 "is the same login as the account {}: the same program and login folder",
                 twin.id
@@ -982,9 +990,48 @@ pub fn accounts_of(
             label: text.label,
             login_dir,
             program,
+            server,
         });
     }
     Ok(out)
+}
+
+/// A local-model account's server, from `base_url` and `model` of its table: none when neither is written.
+///
+/// Only an account of Claude Code can have one for now. It has no sign-in, so a `login_dir` beside it is refused: a
+/// program given both a sign-in and a server of the person's own would send one to the other. `model` is needed with
+/// it, and means nothing without it.
+fn account_server(
+    kind: AgentKind,
+    text: &AccountText,
+) -> Result<Option<agent::server::ModelServer>, String> {
+    if text.base_url.is_empty() {
+        return if text.model.is_empty() {
+            Ok(None)
+        } else {
+            Err("model is the model of a local-model account, which also needs base_url (the server's address)".into())
+        };
+    }
+    if kind != AgentKind::Claude {
+        return Err(format!(
+            "base_url is for an account of Claude Code (kind = \"claude\"), the one program Workroom points at a \
+             model server of your own for now; {} is not",
+            kind.name()
+        ));
+    }
+    if !text.login_dir.is_empty() {
+        return Err(
+            "an account has login_dir (a sign-in) or base_url (a model server of your own with no sign-in), not \
+             both: a sign-in is never sent to another server"
+                .into(),
+        );
+    }
+    if text.model.is_empty() {
+        return Err(
+            "a local-model account needs model: the model's name as its server knows it".into(),
+        );
+    }
+    agent::server::ModelServer::parse(&text.base_url, &text.model).map(Some)
 }
 
 /// What no agent is shown as a tool folder, whichever login it runs with: every account's login folder and sign-in
@@ -1181,6 +1228,18 @@ pub fn value_for_account(
     every: &dyn Fn(&str) -> Option<String>,
 ) -> Option<String> {
     match name {
+        // A local-model account has no sign-in and its own network list, whatever is set for its kind
+        // (`AgentEntry::with_server` holds the same for the entry that is built).
+        "WORKROOM_AGENT_LOGIN_FILE" if account.server.is_some() => Some("none".into()),
+        "WORKROOM_AGENT_EGRESS" if account.server.is_some() => Some(
+            account
+                .server
+                .iter()
+                .flat_map(|s| s.tunnels())
+                .map(|(h, p)| format!("{h}:{p}"))
+                .collect::<Vec<_>>()
+                .join(","),
+        ),
         "WORKROOM_AGENT_PROGRAM" if account.program.is_some() => account.program.clone(),
         "WORKROOM_AGENT_LOGIN_FILE" if account.login_dir.is_some() => account
             .login_file()
@@ -1288,6 +1347,13 @@ fn agents_to_choose(
                 })?;
             // An account's agent is named by the account: its sessions, its record entries and its task.
             agent.id = id.clone();
+            if let Chosen::Account(Account {
+                server: Some(server),
+                ..
+            }) = one
+            {
+                agent = agent.with_server(server.clone());
+            }
             out.insert((dir.clone(), id), agent);
         }
     }
@@ -2093,7 +2159,7 @@ mod tests {
             kind: "claude".into(),
             label: "Work plan".into(),
             login_dir: "~/.claude-work".into(),
-            program: String::new(),
+            ..AccountText::default()
         };
         s.put_account("work", Some(&work));
         let text = s.doc.to_string();
@@ -2263,6 +2329,114 @@ mod tests {
                 && left_out
                     .iter()
                     .any(|w| w.contains("agent.kinds names team"))
+        );
+        std::fs::remove_dir_all(me).unwrap();
+    }
+
+    #[test]
+    fn a_local_model_account_names_a_server_and_a_model_and_no_sign_in() {
+        let me = accounts_home("server");
+        let data = me.join("data");
+        let read = |table: &str| {
+            from(&format!("[accounts.local]\n{table}"))
+                .and_then(|s| accounts_of(&s, Some(&me), &data, &[]))
+        };
+        let local = read(
+            "kind = \"claude\"\nbase_url = \"http://127.0.0.1:8010\"\nmodel = \"qwen3-coder\"\n",
+        )
+        .unwrap()
+        .remove(0);
+        let server = local.server.clone().unwrap();
+        assert_eq!(
+            (server.base_url().as_str(), server.model.as_str()),
+            ("http://127.0.0.1:8010", "qwen3-coder")
+        );
+        assert_eq!(
+            (local.login_file(), local.sign_in_command(), local.env()),
+            (None, None, None),
+            "nothing to sign in to"
+        );
+        for (table, why) in [
+            (
+                "kind = \"claude\"\nbase_url = \"http://127.0.0.1:8010\"\nmodel = \"m\"\nlogin_dir = \"~/logins/x\"\n",
+                "not both",
+            ),
+            ("kind = \"claude\"\nbase_url = \"http://127.0.0.1:8010\"\n", "needs model"),
+            ("kind = \"claude\"\nmodel = \"m\"\n", "also needs base_url"),
+            (
+                "kind = \"copilot\"\nbase_url = \"http://127.0.0.1:8010\"\nmodel = \"m\"\n",
+                "account of Claude Code",
+            ),
+            (
+                "kind = \"claude\"\nbase_url = \"http://key@127.0.0.1:8010\"\nmodel = \"m\"\n",
+                "name or password",
+            ),
+            (
+                "kind = \"claude\"\nbase_url = \"http://127.0.0.1:8010/v1\"\nmodel = \"m\"\n",
+                "no path",
+            ),
+            (
+                "kind = \"claude\"\nbase_url = \"http://127.0.0.1:8010\"\nmodel = \"two words\"\n",
+                "a model is named",
+            ),
+            (
+                "kind = \"claude\"\nbase_url = \"http://127.0.0.1:8010\"\nmodel = \"m\"\napi_key = \"x\"\n",
+                "not something an account has",
+            ),
+        ] {
+            let said = read(table).unwrap_err();
+            assert!(said.contains(why), "{table}: {said}");
+        }
+        // Two accounts on one server with two models are two accounts; the same server and model twice is one.
+        let two = "kind = \"claude\"\nbase_url = \"http://127.0.0.1:8010\"\nmodel = \"a\"\n\n[accounts.other]\n\
+                   kind = \"claude\"\nbase_url = \"http://127.0.0.1:8010\"\nmodel = ";
+        assert_eq!(read(&format!("{two}\"b\"\n")).unwrap().len(), 2);
+        assert!(read(&format!("{two}\"a\"\n"))
+            .unwrap_err()
+            .contains("the same login"));
+
+        // Its agent: no sign-in file and its own network list, whatever is set for its kind and though the default
+        // login's file is there.
+        let default_login = me.join(".claude/.credentials.json");
+        std::fs::create_dir_all(default_login.parent().unwrap()).unwrap();
+        std::fs::write(&default_login, "x").unwrap();
+        let s = from(&format!(
+            "[agent]\nprogram = \"{0}\"\nlogin_file = \"{1}\"\negress = \"api.anthropic.com:443,example.com:443\"\n\
+             kinds = \"local, tls, work\"\n\n\
+             [accounts.local]\nkind = \"claude\"\nbase_url = \"http://127.0.0.1:8010\"\nmodel = \"qwen\"\n\n\
+             [accounts.tls]\nkind = \"claude\"\nbase_url = \"https://llm.example.org\"\nmodel = \"qwen\"\n\n\
+             [accounts.work]\nkind = \"claude\"\nlogin_dir = \"~/logins/work\"\n",
+            me.join("bin/agent").display(),
+            default_login.display(),
+        ))
+        .unwrap();
+        let every = |n: &str| key_of_env(n).and_then(|k| s.file_value(k));
+        let accounts = accounts_of(&s, Some(&me), &data, &[]).unwrap();
+        let (choices, _) =
+            agents_to_choose(Some(&me), &data, &every, &s, &accounts, &|_| true).unwrap();
+        let of = |id: &str| &choices[&(String::new(), id.to_string())];
+        let local = of("local");
+        assert_eq!(
+            local.login_file, None,
+            "no sign-in, the default login's neither"
+        );
+        assert!(local.egress.is_empty(), "no tunnel to any place");
+        assert_eq!(local.reaches(), ["127.0.0.1:8010"]);
+        assert_eq!(
+            local.server.as_ref().and_then(|s| s.joined()),
+            Some(("127.0.0.1".to_string(), 8010))
+        );
+        let tls = of("tls");
+        assert_eq!(tls.login_file, None);
+        assert_eq!(tls.egress, vec![("llm.example.org".to_string(), 443)]);
+        assert_eq!(tls.server.as_ref().and_then(|s| s.joined()), None);
+        // An account with a sign-in beside them is as before: its sign-in, its kind's list, and no server.
+        let work = of("work");
+        assert_eq!(work.server, None);
+        assert_eq!(work.egress.len(), 2);
+        assert_eq!(
+            work.login_file,
+            Some(me.join("logins/work/.credentials.json"))
         );
         std::fs::remove_dir_all(me).unwrap();
     }

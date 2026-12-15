@@ -220,6 +220,19 @@ impl Engine {
         if let Some(why) = agent.program_problem() {
             return Err(no(409, why));
         }
+        // A model server's address that is this page: the page answers the agent's own requests, so it is never one.
+        if let Some(server) = &agent.server {
+            if self.is_this_page(&server.host, server.port) {
+                return Err(no(
+                    409,
+                    format!(
+                        "the account's base_url names Workroom's own page ({}:{}): an agent must not reach the page that \
+                         answers its requests. Point base_url at the model server's own port.",
+                        server.host, server.port
+                    ),
+                ));
+            }
+        }
         let dir = self.home.join("sessions").join(format!("s{sid}"));
         let pending = self.row("sessions", sid)?["work_pending"]
             .as_str()
@@ -262,7 +275,8 @@ impl Engine {
 
         let mut start = Start::new(Backend::Bwrap, &agent.id, &dir, &self.cfg.fence_bin);
         start.login_dir = Some(login.clone());
-        let net = !agent.egress.is_empty();
+        // A way out is needed for a place on the network list, and for a local-model account's own server.
+        let net = !agent.egress.is_empty() || agent.server.is_some();
         start.relay = net;
         start.socat_bridge = net;
         start.ro_binds.push((
@@ -353,12 +367,20 @@ impl Engine {
         if let Some(path) = agent.fenced_path() {
             env.insert("PATH".into(), path);
         }
-        if net {
+        if !agent.egress.is_empty() {
             for name in ["HTTPS_PROXY", "https_proxy"] {
                 env.insert(
                     name.to_string(),
                     fence::bwrap::SANDBOX_PROXY_URL.to_string(),
                 );
+            }
+        }
+        // A local-model account: the program is pointed at the person's own server, with a placeholder for a token.
+        // These variables are set for such an account only. An account with a sign-in is never given a base
+        // address, a token or a key: Claude Code would prefer them to its sign-in.
+        if let Some(server) = agent.server.as_ref().filter(|_| claude) {
+            for (name, value) in server.env(fence::bwrap::SANDBOX_PROXY_URL) {
+                env.insert(name.to_string(), value);
             }
         }
         start.env = env;
@@ -389,8 +411,12 @@ impl Engine {
                 .ok_or_else(|| no(500, "the sandbox has no socket folder"))?
                 .join("relay.sock");
             Some(
-                Proxy::start(&sock, agent.egress.clone())
-                    .map_err(|e| fail("the network proxy could not start", e.to_string()))?,
+                Proxy::start_with_server(
+                    &sock,
+                    agent.egress.clone(),
+                    agent.server.as_ref().and_then(|s| s.joined()),
+                )
+                .map_err(|e| fail("the network proxy could not start", e.to_string()))?,
             )
         } else {
             None
@@ -402,11 +428,14 @@ impl Engine {
             .map(|(src, dst)| format!("tools: {src}, read-only at {dst}"))
             .collect();
         lines.extend(tools.iter().cloned());
-        let network: Vec<String> = agent
-            .egress
-            .iter()
-            .map(|(h, p)| format!("{h}:{p}"))
-            .collect();
+        let network = agent.reaches();
+        if let Some(server) = &agent.server {
+            lines.push(format!(
+                "model: {} on your own server {}, the only place this agent reaches; no sign-in is shown to it",
+                server.model,
+                server.base_url()
+            ));
+        }
         let left_out: Vec<Value> = handed
             .left_out
             .iter()
@@ -428,6 +457,7 @@ impl Engine {
             "session.sandbox",
             json!({
                 "session": sid, "backend": Backend::Bwrap.label(), "scope": scoped, "network": network,
+                "model_server": agent.server.as_ref().map(|s| json!({"address": s.base_url(), "model": s.model})),
                 "sign_in": match (&agent.login_file, &sign_in) {
                     (None, _) => "none",
                     (Some(_), Some(_)) => "the agent program's own sign-in file, shown read-only until its conversation is open",
@@ -612,6 +642,7 @@ mod tests {
             user_home: None,
             rules: Rules::default(),
             kept: vec![],
+            server: None,
         };
         let mut ruled = a.clone();
         ruled.rules.edits = Answer::Allow;

@@ -16,6 +16,8 @@ There are no dates. The order is what the next piece needs.
   tasks choose among that organization's agents, and the record says which organization each step belongs to
   ([agents.md](agents.md#organizations)). In files, on the command line and over the API; the page comes with its
   redesign
+- Local models: an account that runs Claude Code on a model server of your own, which is the only place its tasks
+  reach ([agents.md](agents.md#local-models)), and what each account says of its own use
 
 ## Next
 
@@ -31,7 +33,8 @@ There are no dates. The order is what the next piece needs.
 
 - A first real turn with Antigravity CLI and Copilot CLI (built, through the Agent Client Protocol, and tried so far
   with a stand-in), and a real turn with the sign-in taken out before the prompt
-- Keeping an API key outside the sandbox, with a relay that adds it
+- An account with an API key: the key kept outside the sandbox, bound to one place and one header, and added by the
+  proxy's side, where a local-model account's server is already joined
 - A final name
 
 ## Not in the first version, on purpose
