@@ -292,6 +292,9 @@ starts while the item is in the step gets the item's work to read and nothing to
   searching); a command that only reads, and every other tool, is decided by your rules as in any turn. A named
   agent whose mode accepts edits accepts none here.
 - It holds for every turn that starts in the step: the one `start_agent` begins, and one your message begins.
+- The project's own instructions (its `CLAUDE.md`) are given to it as they were before the item's changes, so the
+  agent that changed the work has not written them. An agent program that reads instruction files from its
+  working folder by itself reads them as the work has them.
 
 The agent is told so. It still has its network list, its sign-in and its conversation, as in any turn: reading
 only is about the work, not about what the agent may reach. `run_command` is for running something on the work:

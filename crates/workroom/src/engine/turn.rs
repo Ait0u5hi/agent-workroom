@@ -422,8 +422,15 @@ impl Engine {
         })
     }
 
-    /// The project's CLAUDE.md, as the task's worktree has it.
+    /// The project's CLAUDE.md, as the task's worktree has it. A turn that only reads the work gets the file as
+    /// it was at the task's base commit, before the task's own changes: an agent that changed the work could
+    /// otherwise write the instructions of the agent that reads it.
     pub(super) fn project_notes(&self, ctx: &TurnCtx) -> Option<String> {
+        if ctx.read_only {
+            let task = self.row("tasks", ctx.task_id).ok()?;
+            let base = task["base_sha"].as_str().filter(|b| !b.is_empty())?;
+            return worktree::file_at(&ctx.worktree, base, "CLAUDE.md", MAX_PROJECT_NOTES);
+        }
         let file = ctx.worktree.join("CLAUDE.md");
         std::fs::symlink_metadata(&file)
             .is_ok_and(|m| m.is_file())

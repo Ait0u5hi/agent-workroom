@@ -2781,6 +2781,8 @@ def step_options(base, others):
         (root / "prompts").mkdir()
         h = Workroom(base / "h-so", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
         repo = new_repo(base / "repo-so")
+        (repo / "CLAUDE.md").write_text("base-rule\n")
+        git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "the project's instructions")
         pa = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
         entries = lambda task, action: [e for e in h.ok("GET", f"/api/record?task={task}&limit=2000")["entries"] if e["action"] == action]
         acted = lambda task, name: [e for e in entries(task, "workflow.action") if e["detail"]["action"] == name]
@@ -2848,6 +2850,26 @@ def step_options(base, others):
         check(v["turns"][2]["commit_sha"] == "" and head(wt) == fixed["commit_sha"] and not (wt / "by-follow-up.txt").exists() and not (wt / "asked-again.txt").exists()
               and "could not write by-follow-up.txt" in " ".join(says(v)) and len(entries(r, "work.read_only")) == 2,
               "a turn a person starts while the item is in such a step only reads too: the step decides, not who started the turn", " | ".join(says(v))[-400:])
+
+        # The project's own instructions (its CLAUDE.md) reach a reading agent as they were before the item's
+        # changes: the agent that changed the work does not write the instructions of the one that reads it.
+        prompt("rewrite.md", "writenow CLAUDE.md planted-rule\noutcome done\n")
+        prompt("told.md", "argv\noutcome done\n")
+        add(workflow_yaml("rules", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("rewrite", "Rewriting", "active", agent="builder", prompt="prompts/rewrite.md", on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "read"}),
+            step_yaml("read", "Reading", "active", agent="reader", prompt="prompts/told.md", access="read", on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "write"}),
+            step_yaml("write", "Writing", "active", agent="builder", prompt="prompts/told.md", on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "end"}),
+            step_yaml("end", "End", "done")))
+        ru = new("Rules", "rules", "Change the rules.")
+        move(ru, "rewrite")
+        v = h.wait(ru, at("end"), secs=120)
+        started = [x for x in says(v) if x.startswith("args: ") and "OUTCOME:" not in x]
+        check(len(started) == 2 and "base-rule" in started[0] and "planted-rule" not in started[0] and "read-rule" in started[0] and "This turn only reads" in started[0]
+              and "planted-rule" in started[1] and "This turn only reads" not in started[1]
+              and git(pathlib.Path(v["task"]["worktree"]), "show", "HEAD:CLAUDE.md").strip() == "planted-rule",
+              "a reading agent is given the project's instructions as they were before the item's changes, and its own agent's notes; an agent that writes gets the file as the work has it",
+              " || ".join(x[-500:] for x in started))
 
         # --- An outcome is about one commit. The commit a turn starts on and the one it ends on are kept, and the
         # word the turn reports is followed only while the item's branch is still at the commit the turn left it at.
@@ -2972,7 +2994,7 @@ def step_options(base, others):
         check(told[1].count("The command `cat made.txt` ran on the item's last commit: ok") == 1 and "first" in told[1].split("The end of what it wrote:")[1][:40],
               "a command that led to the step is told once, with show: [command_output] as without it", told[1][-600:] if len(told) > 1 else "")
         check('(Reader in the step "Judging")' in told[2] and "Finding one: made.txt is thin." in told[2] and "```diff" not in told[2] and "The command `" not in told[2]
-              and "OUTCOME: changes" not in told[2] and not (wt / "REVIEW.md").exists() and git(wt, "ls-tree", "-r", "--name-only", "HEAD").split() == ["README.md", "made.txt"],
+              and "OUTCOME: changes" not in told[2] and not (wt / "REVIEW.md").exists() and git(wt, "ls-tree", "-r", "--name-only", "HEAD").split() == ["CLAUDE.md", "README.md", "made.txt"],
               "the findings of the agent that only reads reach the next agent as its last message: no file in the work carries them", told[2][:900] if len(told) > 2 else "")
         diff2 = told[3].split("```diff\n")[1].split("```")[0] if len(told) > 3 and "```diff\n" in told[3] else ""
         check("+second" in diff2 and "first" not in diff2 and told[3].index("The command `cat made.txt` ran") < told[3].index("```diff") and "The last message of the agent" not in told[3]
