@@ -136,19 +136,29 @@ reviews is a step like any other, and [`examples/workflows/build-and-review.yaml
 is one to copy and change, with its two prompt files and two named agents beside it
 ([`prompts/build.md`](examples/workflows/prompts/build.md), [`prompts/review.md`](examples/workflows/prompts/review.md),
 [`agents/builder.md`](examples/workflows/agents/builder.md), [`agents/reviewer.md`](examples/workflows/agents/reviewer.md)):
-an agent builds, a second agent reads the work and ends with `approve` or `changes`, `changes` goes back to the
-builder (three visits at most, then the task waits for you), and `approve` waits for you to decide.
+an agent builds, a second agent reads the change and ends with `approve` or `changes`, `changes` goes back to the
+builder with the reviewer's findings (three visits at most, then the task waits for you), and `approve` waits for
+you to decide.
 
-What such a step is, and is not:
+What the example's review step is, and is not:
 
-- The reviewing agent is an ordinary agent under your rules, in the same sandbox. Nothing holds it to reading only;
-  rules that ask or refuse file changes apply to it as to any agent.
-- It starts in a conversation of its own and is told the step's prompt, the item, how the item came to the step and
-  the outcome words. It is not told what the earlier agent said, and it reads the files as they are, not a diff. So
-  the example's reviewer writes its findings to a file, `REVIEW.md`, which the builder reads and removes; a finding
-  left there when the visits run out is in the task's work, for you to read and remove.
-- Its `approve` is a word that moves the task. It is not tied to a commit and nothing is merged or refused because
-  of it: finishing a task is yours, as before.
+- **It only reads.** The step says `access: read`, so the reviewing agent runs with the work read-only, nothing it
+  writes is brought back or committed, and its requests to change a file are refused
+  ([A step that only reads](#a-step-that-only-reads)). It is still an agent with its own network list and sign-in.
+- **It sees the change, and what the builder said.** The step says `show: [diff, last_message]`: the reviewer is
+  told the change on the item's branch against where the work started and the builder's last message, besides
+  the step's prompt, the item and the outcome words ([What a step shows its agent](#what-a-step-shows-its-agent)).
+  It reads the files too, as they are in the item's last commit and worktree.
+- **Its findings are its reply.** The builder's step says `show: [last_message]`, so when the reviewer ends with
+  `changes` the builder is given what the reviewer wrote. No file in the work carries the findings, and none is
+  left there.
+- **Its `approve` is about one commit.** The word moves the item only while the item's branch is still at the
+  commit the reviewer was started on ([An outcome is about one commit](#how-a-workflow-runs)). It is still a word
+  that moves an item to a step: nothing is merged or refused because of it, and Finish does not ask whether a
+  review approved what it merges. Finishing a task is yours, as before; the item's note and its record say which
+  commit was approved, to compare with the one you finish.
+- **It is told what its step's prompt tells it.** What the person asked the builder along the way (follow-ups,
+  answers to questions) is not passed on unless the builder says it in its last message.
 
 ## The format
 
@@ -172,6 +182,8 @@ A step's keys:
 | `category` | needed | one of `backlog`, `active`, `waiting`, `done`, `stopped`. It decides where the column stands on the board and what the step means: `done` and `stopped` are final |
 | `agent` | | a named agent of the same organization, by its file's name. It must be there |
 | `prompt` | | a `.md` or `.txt` file inside the organization's folder, written from that folder (`prompts/build.md`). No absolute path, no `..`, no hidden file, and no link that leads out of the folder |
+| `access` | | `read` or `write`: what an agent that starts while an item is in this step may do with the item's work. `write` when not said. See [A step that only reads](#a-step-that-only-reads) |
+| `show` | | a list of `diff`, `last_message` and `command_output`, each at most once: what is added to what the step's agent is told. Nothing when not said. See [What a step shows its agent](#what-a-step-shows-its-agent) |
 | `max_visits` | | how often one item may come into this step: 1 to 50, 3 when not said |
 | `on_cap` | | the step an item goes to when it has been here that often |
 | `manual` | | `false`: a person may not move an item into this step by hand. `true` when not said |
@@ -233,9 +245,9 @@ not moved, merged or discarded by hand (the answer is 409); stopping the item st
 
 - `start_agent` begins a turn of the step's `agent` on the item, through the same session, sandbox, rules and
   "Before you start" as a turn you start yourself: there is no second way to run an agent. The agent is told, in
-  this order: the step's `prompt` file as it is now; the item's title and text, when its conversation is new; how
-  the item came to the step and the end of the last command's output, when a move or a command led here; your
-  message, when one set this off; and, when the step's `turn_end` list has `use_outcome`, one line that names the
+  this order: the step's `prompt` file as it is now; that the step only reads, when it does; the item's title and
+  text, when its conversation is new; how the item came to the step and the end of the last command's output,
+  when a move or a command led here; what the step's `show` names; your message, when one set this off; and, when the step's `turn_end` list has `use_outcome`, one line that names the
   step's outcome words. The prompt file's text is kept under its SHA-256 the first time it is used (in the
   database, and in full in the record as `workflow.prompt`), and each start names that hash, so the record shows
   what an agent was told even after the file changed. A step with no `agent` runs as the agent the item was made
@@ -258,6 +270,45 @@ not moved, merged or discarded by hand (the answer is 409); stopping the item st
   (else the one any new task of the project gets), in that workflow's first step, whose `enter` list then runs.
   An item with no `prompt` gets its title as its text.
 
+<a id="what-a-step-shows-its-agent"></a>**What a step shows its agent.** An agent of a step starts in a
+conversation of its own when another agent worked before it, and knows only what it is told and what it reads.
+`show` on the step adds to what `start_agent` tells it, in the order the list names them:
+
+| `show:` | What is added |
+|---|---|
+| `diff` | the change on the item's branch against the commit the branch started from, as a patch, with the two commits; at most 60 KB, and it says when it was cut. What is not committed is not in it |
+| `last_message` | the last message of the agent whose turn ended last on this item, without its `OUTCOME:` line, with that agent's name and step; at most 16 KB. Nothing when no turn has ended yet |
+| `command_output` | the end (4 KB) of what the last `run_command` on this item wrote, with its result and the commit it ran on, also when the command ran in an earlier step. A command that led straight to this step is told once, with or without this |
+
+A step with no `show` is told none of these, as before. Each is said to be what it is: the work, another agent's
+account, a command's output. None of it is your instruction, and the agent is told so of the message; still,
+what one agent writes is read by the next, so a step's prompt should say what to make of it.
+
+**The item's note.** When a turn ends, what the agent said last, without the `OUTCOME:` line, is kept with the
+item as its note: the text, the step, the agent, the turn and the commit the turn ended on. `GET /api/tasks/N`
+has it as `workflow.note`, and `show: [last_message]` gives it to the next agent. So one agent's findings reach
+another with no file in the work to carry them, and nothing of them is left in the work. The next turn that ends
+replaces the note; each message stays in the item's conversation.
+
+<a id="a-step-that-only-reads"></a>**A step that only reads.** With `access: read` on a step, an agent that
+starts while the item is in the step gets the item's work to read and nothing to change:
+
+- Its sandbox is made for that one turn, with the working folder read-only in it: a write there fails, whichever
+  tool or command tries. The folder is a copy of the item's worktree as it was when the turn started.
+- Nothing comes back. When the turn ends, no file is copied out of the sandbox and nothing is committed, so the
+  item's branch is where it was; the sandbox and its copy are removed. The step after it starts from the branch.
+- A request to change a file is refused, and so is a command that does more than read (listing, reading,
+  searching); a command that only reads, and every other tool, is decided by your rules as in any turn. A named
+  agent whose mode accepts edits accepts none here.
+- It holds for every turn that starts in the step: the one `start_agent` begins, and one your message begins.
+- The project's own instructions (its `CLAUDE.md`) are given to it as they were before the item's changes, so the
+  agent that changed the work has not written them. An agent program that reads instruction files from its
+  working folder by itself reads them as the work has them.
+
+The agent is told so. It still has its network list, its sign-in and its conversation, as in any turn: reading
+only is about the work, not about what the agent may reach. `run_command` is for running something on the work:
+a build or a test writes files, which a reading step's folder does not take.
+
 **The outcome an agent reports** is the last line of its last message that is not empty, when that line is
 exactly `OUTCOME: word`, with one of the step's own words, letter for letter:
 
@@ -273,6 +324,15 @@ as needing you, with the reason, and you choose (an outcome, a move, or a messag
 word can only choose among the step's `outcomes`; an agent cannot name a step, a command or a workflow. (Inside
 Workroom an outcome is a word and where it came from, so a tool call of the agent's can report it later in place
 of the last line.)
+
+**An outcome is about one commit.** Workroom keeps the commit the item's branch was at when a turn started and
+the one it was at when the turn had ended: the same commit, or the turn's own commit on it. The word the turn
+reports is about that last commit, and it is followed only while the branch is still there when the word is
+read. A branch that is somewhere else (you committed on it by hand, updated it from the base branch, or
+something moved it while the agent worked) is work the agent did not look at: the word is not followed, the item
+stays in its step and waits for you, and the reason starts with "the work changed after the agent looked at
+it". The same holds for a command: `ok` and `failed` are about the commit the command ran on. Your own choice of
+a word is not held by this: you see the work as it is.
 
 **Where a command runs.** In a sandbox of its own, never on your machine: the same fence an agent runs behind,
 with less in it.
@@ -313,9 +373,12 @@ and says so.
 
 **In the record.** Everything a workflow does is there under the actor `workflow:ORG/ID`, with the person or the
 event that set it off as `principal` (`person`, `turn:N`, `item:N`, `children`): each action as
-`workflow.action` (the step, the trigger, the action and its result), each move as `task.move` (with the word
-followed, and `capped` when `on_cap` took it), each stop that needs you as `workflow.flag`, an item it made as
-`task.create` with its `parent`, and `workflow.interrupted` after a restart. Your own choices are yours:
+`workflow.action` (the step, the trigger, the action and its result, and `head`, the commit the item's branch was
+at; a followed or refused outcome also has `about`, the commit it was reported of), each move as `task.move`
+(with the word followed, `head`, and `capped` when `on_cap` took it), each stop that needs you as `workflow.flag`, an item it made as
+`task.create` with its `parent`, a kept note as `workflow.note` (its step, turn, commit and hash; the text is in
+the item's conversation), and `workflow.interrupted` after a restart. A `start_agent` entry has `shown`: what
+the step's `show` added, with the commits of a diff. Your own choices are yours:
 `task.move` by `person` with `by: outcome`, `task.comment`, `workflow.stop`.
 
 ## A file that is wrong
@@ -448,7 +511,8 @@ only after `wait_for_person`: that is how you go on from an item that needs you.
 `waiting` (the item waits for you) and `needs_person` (it waits because the workflow could not go on), `why`,
 `offered` (the step's words, each with the step it leads to), `busy` and `running` (what the workflow does on it
 now), `moves` (how many moves the workflow made by itself), `last` (its last actions and their results),
-`visits`, `parent` and `children` (each with its step and whether it has ended). The board has the first eight of
+`visits`, `parent` and `children` (each with its step and whether it has ended), and `note` (what the agent of
+the last finished turn said). The board has the first eight of
 these on each card as `status`.
 
 ## The board
@@ -503,7 +567,7 @@ reload.
 - Run anything on the machine itself. A command runs in a sandbox, on the files of the task's last commit, with no
   network, no sign-in and a short environment.
 - Start an agent in any way but the one a person's start takes: the same sandbox, the same rules, the same
-  "Before you start".
+  "Before you start". A step can only give its agent less: `access: read`.
 - Go on for ever by itself: see the limits above.
 - Decide that work is merged without you. Merging is not an action of the format.
 

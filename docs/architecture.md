@@ -134,10 +134,44 @@ it was before. What is promised of them:
   describes (the same fence, no network, no sign-in), and a change that only lets less happen asks nothing
   (`consent::covers`). A test in `tests/flow.py` holds the fence: the command cannot read a file outside the
   task's files or reach a port of this machine, both of which the same command does outside the fence.
+- **A step can give its agent the work to read and nothing to change** (`access: read`). It is decided when a
+  turn starts, from the step the task is in, for every turn that starts there: the workflow's `start_agent` and
+  a person's message alike. Three things hold it, each alone enough for the task's branch. The sandbox of such a
+  turn is made anew for it, with the work copy mounted read-only inside the fence (`work_read_only`: the same
+  bind, remounted read-only, so the kernel refuses each write whoever the program runs as); the agent's own
+  login folder and `/tmp` stay writable, as its program needs them. At the end of the turn nothing is copied out
+  of the sandbox and nothing is committed: the code that brings work back and commits it is not run, and the
+  sandbox with its copy is removed, so no later turn brings it back either (the record has `work.read_only`
+  with the commit the branch stayed at, and `session.sandbox` says `work: read-only`). And a request to change
+  a file, or to run a command that does more than read (`reading::only_reads`), is refused before the person's
+  rules and grants are asked; a mode that accepts edits without asking does not apply. The project's
+  instructions (its `CLAUDE.md`, which Workroom hands to Claude Code) are given to such a turn as the file was at
+  the task's base commit, so an agent that changed the work has not written them. What the turn still is:
+  an agent with its network list, its sign-in and its conversation, which reads the whole work copy, the
+  worktree as it was when the turn started. It can still tell its model's service what it read. Two tests hold
+  the boundary: the fence's live check (`crates/fence/tests/live.py`) writes, adds and removes in a read-only
+  work copy and finds it as it was, and `tests/flow.py` runs an agent that writes a file without asking, asks
+  to write one and runs a command that writes, in such a step, and finds the task's branch and worktree
+  unchanged; each fails when its half is taken out.
+- **What one agent wrote reaches the next only where the step says so, and as what it is.** A step's `show`
+  adds to its agent's prompt the change on the task's branch (`worktree::diff` against the task's base commit,
+  cut at 60 KB, with token shapes taken out), the note of the last finished turn (the agent's last message
+  without its outcome line, cut at 16 KB, kept beside the task), or the end of the last command's output.
+  Nothing is added by default. Each part is labelled, and the message is said to be another agent's account and
+  no instruction of the person's. That is a label, not a wall: an agent that reads another agent's words, or a
+  diff another agent wrote, can be led by them, and its outcome word is still its own to give. What a workflow
+  makes of an `approve` is the person's to decide; the last word before a merge is theirs.
 - **An agent's word chooses among the step's own words, and nothing else.** The outcome of a turn is the last
   line of the agent's last message when it is exactly `OUTCOME: word`; it is followed only where the step's
   `outcomes` have that word. It cannot name a step, a command or a workflow. A word the step does not have, or
-  none, moves nothing: the task waits for the person.
+  none, moves nothing: the task waits for the person. And a word is about one commit: the one the task's branch
+  was at when the turn had ended (kept on the turn's row with the commit it started on; a turn leaves the branch
+  where it was, or one commit of its own further), or the commit a command ran on. It is followed only while the
+  branch is still at that commit when the word is read; otherwise the task waits for the person, and the record
+  has the action as `stale` with both commits. So an approval a step's agent gives cannot move work the agent
+  did not see. What this does not do: it ties the word to a commit at the moment of the move, not for ever. A
+  later step, or the person's Finish, is not refused because the branch has moved on since some earlier step
+  approved it.
 - **What runs by itself ends by itself.** A step takes a task at most `max_visits` times by the workflow's own
   move, then its `on_cap` step does, or the task stops; at most 20 moves follow one another with no turn of an
   agent between them; a workflow moves one task 100 times in all; made items are at most 20 an action, 50 for one

@@ -9,6 +9,18 @@ pub(super) fn plan_refuses(ctx: &TurnCtx, tool: &str) -> Option<&'static str> {
     )
 }
 
+/// In a turn that may only read the work (`access: read` on the task's step) a request to change a file, or to run
+/// a command that does more than read, is refused before the rules and grants, whatever they say.
+pub(super) fn reading_refuses(
+    ctx: &TurnCtx,
+    tool: &str,
+    command: Option<&str>,
+) -> Option<&'static str> {
+    ctx.read_only
+        .then(|| rules::read_only_refuses(tool, command))
+        .flatten()
+}
+
 /// The id of Workroom's `initialize` control request to Claude Code, which it answers with its models and commands.
 const OFFER_REQUEST: &str = "workroom-offer";
 /// After its answer Claude Code is asked how full the conversation is, measured as it measures it itself: against
@@ -63,21 +75,27 @@ impl Engine {
                 "this session is a review that an earlier version of Workroom ran; it is kept to read and is not continued",
             ));
         }
+        // Decided once, here, for the whole turn: a step whose `access` is `read` gives its agent the work to read
+        // and nothing to change. It holds for every turn that starts while the task is in the step, whoever starts
+        // it (the workflow, or a person's message).
+        let read_only = self.step_reads(&task)?;
         // Before every turn: the settings' folder is bound by its path each time the program starts.
         write_wall(&self.home).map_err(|e| no(500, e))?;
         let agent = self.agent_of_task(task_id)?.clone();
         agent.check_tools(&self.home).map_err(|e| no(409, e))?;
-        let live = self.live_for(sid, &task)?;
+        let live = self.live_for(sid, &task, read_only)?;
         live.stop_asked.store(false, Ordering::SeqCst);
         live.lingered.store(false, Ordering::SeqCst);
         let login = self.home.join("login").join(format!("s{sid}"));
         self.keep_login_link(&login, &agent);
         self.drop_agent_settings(&login, &agent, task_id, sid);
+        // The commit the turn starts on. What the turn says at its end is about the work from here on.
+        let head = super::actions::head_of_task(&task);
         let (turn_id, turn_no) = self.db(|c| {
             let id = db::insert(
                 c,
-                "INSERT INTO turns (session_id, prompt, state, started_ts) VALUES (?1, ?2, 'running', ?3)",
-                params![sid, text, now()],
+                "INSERT INTO turns (session_id, prompt, state, started_ts, head_start) VALUES (?1, ?2, 'running', ?3, ?4)",
+                params![sid, text, now(), head],
             )?;
             db::exec(c, "UPDATE sessions SET state = 'running' WHERE id = ?1", params![sid])?;
             let n = db::one(c, "SELECT COUNT(*) AS n FROM turns WHERE session_id = ?1", params![sid])?;
@@ -104,7 +122,13 @@ impl Engine {
             },
             model: task["model"].as_str().unwrap_or("").to_string(),
             effort: task["effort"].as_str().unwrap_or("").to_string(),
-            mode: task["mode"].as_str().unwrap_or("ask").to_string(),
+            // A turn that only reads accepts no edit without asking: it accepts none at all.
+            mode: match task["mode"].as_str().unwrap_or("ask") {
+                "accept-edits" if read_only => "ask".to_string(),
+                mode => mode.to_string(),
+            },
+            read_only,
+            head: head.clone(),
             worktree: PathBuf::from(task["worktree"].as_str().unwrap_or("")),
             extra,
         };
@@ -119,7 +143,7 @@ impl Engine {
             task_id,
             by,
             "prompt.send",
-            json!({"session": sid, "turn": turn_id, "role": role, "resumes": ctx.resume, "text": clip(text, 2000),
+            json!({"session": sid, "turn": turn_id, "role": role, "resumes": ctx.resume, "text": clip(text, 2000), "head": head,
                 "attachments": attached, "mentions": ctx.extra.mentions, "model": ctx.model, "effort": ctx.effort, "mode": ctx.mode}),
         );
         self.set_task(task_id, "working", "");
@@ -352,6 +376,9 @@ impl Engine {
         // The program is started with its user settings only (below), so it does not load the project's CLAUDE.md
         // itself. Workroom hands the file's text over: the project's instructions are followed, its settings are not.
         let mut system = format!("{AUTHOR_NOTE}{}", self.chat_note(ctx.task_id));
+        if ctx.read_only {
+            system.push_str(READER_NOTE);
+        }
         if let Some(text) = self.org_note(ctx) {
             system.push_str(&text);
         }
@@ -395,8 +422,15 @@ impl Engine {
         })
     }
 
-    /// The project's CLAUDE.md, as the task's worktree has it.
+    /// The project's CLAUDE.md, as the task's worktree has it. A turn that only reads the work gets the file as
+    /// it was at the task's base commit, before the task's own changes: an agent that changed the work could
+    /// otherwise write the instructions of the agent that reads it.
     pub(super) fn project_notes(&self, ctx: &TurnCtx) -> Option<String> {
+        if ctx.read_only {
+            let task = self.row("tasks", ctx.task_id).ok()?;
+            let base = task["base_sha"].as_str().filter(|b| !b.is_empty())?;
+            return worktree::file_at(&ctx.worktree, base, "CLAUDE.md", MAX_PROJECT_NOTES);
+        }
         let file = ctx.worktree.join("CLAUDE.md");
         std::fs::symlink_metadata(&file)
             .is_ok_and(|m| m.is_file())
@@ -846,6 +880,9 @@ impl Engine {
             return auto(false, why);
         }
         let command = rules::command_of(&tool, &input);
+        if let Some(why) = reading_refuses(ctx, &tool, command.as_deref()) {
+            return auto(false, why);
+        }
         match rules::decide(
             &tool,
             command.as_deref(),
@@ -983,22 +1020,34 @@ impl Engine {
         // What went wrong with the work itself. It fails the turn: "finished" is never said over work that did
         // not come back or was not committed.
         let mut problem: Option<String> = None;
-        let mut brought = Vec::new();
-        let mut fence = lock(&live.fence);
-        let gone = wall::drop_placeholders(fence.work_copy(), &ctx.worktree);
-        let taken = fence.take_back();
-        drop(fence);
-        self.say_placeholders(task_id, sid, gone);
-        match taken {
-            Ok(receipt) => {
-                let rep = receipt.report();
-                let left_out: Vec<Value> = rep
-                    .left_out
-                    .iter()
-                    .map(|(p, why)| json!([p, why]))
-                    .collect();
-                if rep.changed() || !left_out.is_empty() {
-                    self.emit(
+        if ctx.read_only {
+            // A turn that only reads leaves nothing to bring back: its work copy was read-only where the agent
+            // saw it. Nothing is copied out and nothing is committed, so nothing the program did, by whatever
+            // way, reaches the task's worktree or its branch. The sandbox and its copy end with the turn.
+            self.note(
+                task_id,
+                "workroom",
+                "work.read_only",
+                json!({"session": sid, "turn": ctx.turn_id, "head": worktree::head(&ctx.worktree).unwrap_or_default()}),
+            );
+            self.drop_live(sid, true);
+        } else {
+            let mut brought = Vec::new();
+            let mut fence = lock(&live.fence);
+            let gone = wall::drop_placeholders(fence.work_copy(), &ctx.worktree);
+            let taken = fence.take_back();
+            drop(fence);
+            self.say_placeholders(task_id, sid, gone);
+            match taken {
+                Ok(receipt) => {
+                    let rep = receipt.report();
+                    let left_out: Vec<Value> = rep
+                        .left_out
+                        .iter()
+                        .map(|(p, why)| json!([p, why]))
+                        .collect();
+                    if rep.changed() || !left_out.is_empty() {
+                        self.emit(
                             task_id,
                             sid,
                             "note",
@@ -1008,146 +1057,154 @@ impl Engine {
                                     .chain(rep.removed.iter().take(40).map(|p| format!("removed {p}")))
                                     .chain(rep.left_out.iter().take(40).map(|(p, why)| format!("left out {p}: {why}"))).collect::<Vec<_>>()}),
                         );
-                }
-                self.note(
+                    }
+                    self.note(
                         task_id,
                         "workroom",
                         "work.takeback",
                         json!({"session": sid, "turn": ctx.turn_id, "written": rep.written.len(), "removed": rep.removed.len(),
                             "kept_host": rep.kept_host.len(), "left_out": left_out, "bytes": rep.bytes}),
                     );
-                let _ = self.db(|c| db::exec(c, "UPDATE sessions SET work_pending = '' WHERE id = ?1 AND work_pending != ''", params![sid]));
-                brought = rep.written.clone();
-                let kind = self
-                    .agent_of_task(task_id)
-                    .map(|a| a.kind)
-                    .unwrap_or(AgentKind::Claude);
-                let settings: Vec<&String> = rep
-                    .written
-                    .iter()
-                    .filter(|p| kind.project_settings().iter().any(|s| p.starts_with(s)))
-                    .collect();
-                if !settings.is_empty() {
-                    let text = if kind == AgentKind::Claude {
-                        format!("The agent wrote Claude settings files into the work ({}). Workroom's sessions do not load them, but your own claude in this repository would. Look at them in the diff.",
+                    let _ = self.db(|c| db::exec(c, "UPDATE sessions SET work_pending = '' WHERE id = ?1 AND work_pending != ''", params![sid]));
+                    brought = rep.written.clone();
+                    let kind = self
+                        .agent_of_task(task_id)
+                        .map(|a| a.kind)
+                        .unwrap_or(AgentKind::Claude);
+                    let settings: Vec<&String> = rep
+                        .written
+                        .iter()
+                        .filter(|p| kind.project_settings().iter().any(|s| p.starts_with(s)))
+                        .collect();
+                    if !settings.is_empty() {
+                        let text = if kind == AgentKind::Claude {
+                            format!("The agent wrote Claude settings files into the work ({}). Workroom's sessions do not load them, but your own claude in this repository would. Look at them in the diff.",
                                 settings.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(", "))
-                    } else {
-                        format!("The agent wrote settings files of {} into the work ({}). The program reads such files from its working folder, so they can change what it does in this task's next turns, and in your own runs of it in this repository. Look at them in the diff.",
+                        } else {
+                            format!("The agent wrote settings files of {} into the work ({}). The program reads such files from its working folder, so they can change what it does in this task's next turns, and in your own runs of it in this repository. Look at them in the diff.",
                                 kind.name(), settings.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(", "))
-                    };
-                    self.emit(task_id, sid, "note", json!({"text": text, "error": true}));
+                        };
+                        self.emit(task_id, sid, "note", json!({"text": text, "error": true}));
+                    }
+                }
+                Err(e) => {
+                    let work = self
+                        .home
+                        .join("sessions")
+                        .join(format!("s{sid}"))
+                        .join("work");
+                    let text = format!("the work could not be brought out of the sandbox: {e}. It is still in the sandbox's work copy ({}); ask the agent to make it smaller, or copy it out by hand", work.display());
+                    self.emit(
+                        task_id,
+                        sid,
+                        "note",
+                        json!({"text": format!("Not brought back: {text}."), "error": true}),
+                    );
+                    self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "take-back", "why": clip(&e.to_string(), 1000), "work_copy": work.to_string_lossy()}));
+                    let _ = self.db(|c| {
+                        db::exec(
+                            c,
+                            "UPDATE sessions SET work_pending = ?1 WHERE id = ?2",
+                            params![clip(&e.to_string(), 600), sid],
+                        )
+                    });
+                    problem = Some(text);
                 }
             }
-            Err(e) => {
-                let work = self
-                    .home
-                    .join("sessions")
-                    .join(format!("s{sid}"))
-                    .join("work");
-                let text = format!("the work could not be brought out of the sandbox: {e}. It is still in the sandbox's work copy ({}); ask the agent to make it smaller, or copy it out by hand", work.display());
+            // A file that holds something shaped like a sign-in token is not kept and not committed.
+            let mut unchecked = None;
+            match self.drop_tokens(task_id, sid, &ctx.worktree, &brought) {
+                Ok(None) => {}
+                Ok(Some(text)) => problem = Some(text),
+                Err(e) => unchecked = Some(e),
+            }
+            // A merge of the base branch that is in progress here (an update with conflicts) is concluded by this
+            // commit, unless a file still has both sides marked.
+            let merging = worktree::merge_head(&ctx.worktree);
+            let marked = still_marked(&ctx.worktree).unwrap_or_else(|e| {
+                unchecked.get_or_insert(e);
+                Vec::new()
+            });
+            if let Some(why) = unchecked {
+                let text = format!("the work is in the worktree and was not committed, because it could not be checked: {why}");
                 self.emit(
                     task_id,
                     sid,
                     "note",
-                    json!({"text": format!("Not brought back: {text}."), "error": true}),
+                    json!({"text": format!("Not committed: {text}."), "error": true}),
                 );
-                self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "take-back", "why": clip(&e.to_string(), 1000), "work_copy": work.to_string_lossy()}));
-                let _ = self.db(|c| {
-                    db::exec(
-                        c,
-                        "UPDATE sessions SET work_pending = ?1 WHERE id = ?2",
-                        params![clip(&e.to_string(), 600), sid],
-                    )
-                });
-                problem = Some(text);
-            }
-        }
-        // A file that holds something shaped like a sign-in token is not kept and not committed.
-        let mut unchecked = None;
-        match self.drop_tokens(task_id, sid, &ctx.worktree, &brought) {
-            Ok(None) => {}
-            Ok(Some(text)) => problem = Some(text),
-            Err(e) => unchecked = Some(e),
-        }
-        // A merge of the base branch that is in progress here (an update with conflicts) is concluded by this
-        // commit, unless a file still has both sides marked.
-        let merging = worktree::merge_head(&ctx.worktree);
-        let marked = still_marked(&ctx.worktree).unwrap_or_else(|e| {
-            unchecked.get_or_insert(e);
-            Vec::new()
-        });
-        if let Some(why) = unchecked {
-            let text = format!("the work is in the worktree and was not committed, because it could not be checked: {why}");
-            self.emit(
-                task_id,
-                sid,
-                "note",
-                json!({"text": format!("Not committed: {text}."), "error": true}),
-            );
-            self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "check", "why": clip(&why, 1000)}));
-            problem.get_or_insert(text);
-        } else if !marked.is_empty() {
-            let text = format!("these files still have conflict markers, so the update is not concluded: {}. Send a follow-up asking the agent to resolve them", marked.join(", "));
-            self.emit(
-                task_id,
-                sid,
-                "note",
-                json!({"text": format!("Not committed: {text}."), "error": true}),
-            );
-            self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "conflict markers", "files": marked}));
-            problem.get_or_insert(text);
-        } else {
-            let message = format!(
-                "T{task_id} turn {}: {}",
-                ctx.turn_no,
-                subject_line(&ctx.prompt, 72)
-            );
-            let done = worktree::commit_work(&ctx.worktree, &message, &self.agent_id(task_id));
-            if let Ok(c) = &done {
-                self.left_out_build_output(task_id, sid, ctx.turn_id, &c.left_out, &brought);
-            }
-            match done.map(|c| c.commit) {
-                Ok(Some(sha)) => {
-                    self.emit(task_id, sid, "note", json!({"text": if self.is_chat(task_id) { format!("Kept the chat's files: {}.", &sha[..sha.len().min(10)]) } else { format!("Committed on the task's branch: {}.", &sha[..sha.len().min(10)]) }}));
-                    self.note(
+                self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "check", "why": clip(&why, 1000)}));
+                problem.get_or_insert(text);
+            } else if !marked.is_empty() {
+                let text = format!("these files still have conflict markers, so the update is not concluded: {}. Send a follow-up asking the agent to resolve them", marked.join(", "));
+                self.emit(
+                    task_id,
+                    sid,
+                    "note",
+                    json!({"text": format!("Not committed: {text}."), "error": true}),
+                );
+                self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "conflict markers", "files": marked}));
+                problem.get_or_insert(text);
+            } else {
+                let message = format!(
+                    "T{task_id} turn {}: {}",
+                    ctx.turn_no,
+                    subject_line(&ctx.prompt, 72)
+                );
+                let done = worktree::commit_work(&ctx.worktree, &message, &self.agent_id(task_id));
+                if let Ok(c) = &done {
+                    self.left_out_build_output(task_id, sid, ctx.turn_id, &c.left_out, &brought);
+                }
+                match done.map(|c| c.commit) {
+                    Ok(Some(sha)) => {
+                        self.emit(task_id, sid, "note", json!({"text": if self.is_chat(task_id) { format!("Kept the chat's files: {}.", &sha[..sha.len().min(10)]) } else { format!("Committed on the task's branch: {}.", &sha[..sha.len().min(10)]) }}));
+                        self.note(
                             task_id,
                             "workroom",
                             "work.commit",
                             json!({"session": sid, "turn": ctx.turn_id, "commit": sha, "concludes_update": merging.is_some()}),
                         );
-                    if let Some(base_tip) = &merging {
-                        let _ = self.db(|c| {
-                            db::exec(
-                                c,
-                                "UPDATE tasks SET base_sha = ?1 WHERE id = ?2",
-                                params![base_tip, task_id],
-                            )
-                        });
-                        self.emit(task_id, sid, "note", json!({"text": "The update from the base branch is concluded: the conflicts are resolved and committed."}));
+                        if let Some(base_tip) = &merging {
+                            let _ = self.db(|c| {
+                                db::exec(
+                                    c,
+                                    "UPDATE tasks SET base_sha = ?1 WHERE id = ?2",
+                                    params![base_tip, task_id],
+                                )
+                            });
+                            self.emit(task_id, sid, "note", json!({"text": "The update from the base branch is concluded: the conflicts are resolved and committed."}));
+                        }
+                        commit = sha;
                     }
-                    commit = sha;
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    let text =
-                        format!("the work is in the worktree but could not be committed: {e}");
-                    self.emit(
-                        task_id,
-                        sid,
-                        "note",
-                        json!({"text": format!("Not committed: {text}."), "error": true}),
-                    );
-                    self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "commit", "why": clip(&e, 1000)}));
-                    problem.get_or_insert(text);
+                    Ok(None) => {}
+                    Err(e) => {
+                        let text =
+                            format!("the work is in the worktree but could not be committed: {e}");
+                        self.emit(
+                            task_id,
+                            sid,
+                            "note",
+                            json!({"text": format!("Not committed: {text}."), "error": true}),
+                        );
+                        self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "commit", "why": clip(&e, 1000)}));
+                        problem.get_or_insert(text);
+                    }
                 }
             }
         }
-        if let Ok(head) = worktree::head(&ctx.worktree) {
+        let head_end = worktree::head(&ctx.worktree).unwrap_or_default();
+        if !head_end.is_empty() {
             let _ = self.db(|c| {
                 db::exec(
                     c,
                     "UPDATE tasks SET head_sha = ?1 WHERE id = ?2",
-                    params![head, task_id],
+                    params![head_end, task_id],
+                )?;
+                // Where the turn left the branch: what the turn said at its end is about this commit.
+                db::exec(
+                    c,
+                    "UPDATE turns SET head_end = ?1 WHERE id = ?2",
+                    params![head_end, ctx.turn_id],
                 )
             });
         }
@@ -1216,6 +1273,7 @@ impl Engine {
             json!({
                 "session": sid, "turn": ctx.turn_id, "role": ctx.role, "state": state, "outcome": clip(&outcome, 1500),
                 "cost_usd": cost, "num_turns": result.map(|r| r["num_turns"].clone()), "commit": commit, "network": network,
+                "head_start": ctx.head, "head_end": head_end,
                 "started_again": retry,
             }),
         );
