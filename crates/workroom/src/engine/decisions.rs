@@ -75,7 +75,7 @@ impl Engine {
             return;
         }
         let (task_id, sid) = (ctx.task_id, ctx.sid);
-        let agent = format!("agent:{}", self.agent_id(task_id));
+        let agent = self.agent_actor(task_id);
         let project = self.project_of(task_id);
         let lost = |why: &str| {
             self.emit(

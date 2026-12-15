@@ -43,6 +43,7 @@ mod chats;
 mod check;
 mod composer;
 mod decisions;
+mod orgs;
 mod probe;
 mod recover;
 mod restart;
@@ -644,6 +645,13 @@ impl Engine {
         subject: &str,
         detail: LMap,
     ) -> Result<u64, String> {
+        // An entry about a task or a project says which organization it happened in, unless its writer said so.
+        let mut detail = detail;
+        if !detail.contains_key("org") {
+            if let Some(org) = self.org_of_subject(subject, &detail) {
+                detail.insert("org".into(), LValue::Str(org));
+            }
+        }
         let mut guard = lock(&self.record);
         let (record, store) = &mut *guard;
         record
@@ -763,6 +771,12 @@ impl Engine {
                     ),
                 )
             })
+    }
+
+    /// The record's actor for the agent that works on a task: `agent:ID`, and `agent:ORG/ID` for a task of an
+    /// organization other than the built-in one.
+    pub(crate) fn agent_actor(&self, task_id: i64) -> String {
+        crate::orgs::agent_actor(&self.org_of_task(task_id), &self.agent_id(task_id))
     }
 
     /// The name of the agent that works on a task, as sessions, the record and commits name it.
@@ -904,6 +918,7 @@ impl Engine {
                 .unwrap_or_default();
             let a = agents.for_dir(&dir);
             project["own_settings"] = json!(own);
+            project["org"] = json!(agents.org_of(&dir));
             // What a person allowed for every task of this project, in answer to a request.
             project["allowed"] = allowed_rows(
                 granted

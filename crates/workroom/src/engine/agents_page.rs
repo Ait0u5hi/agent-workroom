@@ -256,20 +256,34 @@ impl Engine {
 }
 
 /// One change to the folder of named agents at a time: two at once could each pick the same new file name.
-static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(super) static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn folder() -> R<PathBuf> {
-    agent_files::folder().ok_or_else(|| {
+/// The folder of an organization's named agents. The organization must be one that can be used: a folder whose
+/// `org.md` is wrong gets no agents added, and offers none.
+fn folder(org: &str) -> R<PathBuf> {
+    let root = crate::orgs::root().ok_or_else(|| {
         no(
             409,
             "no place for named agents: set HOME or WORKROOM_CONFIG",
         )
-    })
+    })?;
+    super::orgs::usable(org)?;
+    Ok(crate::orgs::agents_of(&root, org))
 }
 
-/// A named agent a task is started as: its file as it is now. One that is not there, or not usable, is refused.
-pub(super) fn named_agent(id: &str) -> R<agent_files::NamedAgent> {
-    agent_files::load(&folder()?, id).map_err(|why| no(400, why))
+/// A named agent a task is started as: its file in the task's organization, as it is now. One that is not there
+/// (another organization's agent is not), or not usable, is refused.
+pub(super) fn named_agent(org: &str, id: &str) -> R<agent_files::NamedAgent> {
+    agent_files::load(&folder(org)?, id).map_err(|why| {
+        no(
+            400,
+            if org == crate::orgs::DEFAULT {
+                why
+            } else {
+                format!("{why} (in the organization {org:?})")
+            },
+        )
+    })
 }
 
 fn named_id(id: &str) -> R<&str> {
@@ -283,8 +297,8 @@ fn named_id(id: &str) -> R<&str> {
 impl Engine {
     /// The named agents, from their files, each with what is wrong with it when it cannot be used; and what a new one
     /// may choose from.
-    pub fn named_agents(&self) -> R<Value> {
-        let dir = folder()?;
+    pub fn named_agents(&self, org: &str) -> R<Value> {
+        let dir = folder(org)?;
         // An agent whose account is gone, or of another kind, is shown with that said and not used.
         let accounts = self.agents().accounts.clone();
         let agents: Vec<Value> = agent_files::list(&dir)
@@ -300,6 +314,7 @@ impl Engine {
             })
             .collect();
         Ok(json!({
+            "org": org,
             "folder": dir.display().to_string(),
             "agents": agents,
             "kinds": AgentKind::ALL.iter().map(|k| json!({"kind": k.word(), "name": k.name()})).collect::<Vec<_>>(),
@@ -309,8 +324,8 @@ impl Engine {
 
     /// A new named agent, in a file named after it. The record gets all of it; a file the record could not take is
     /// taken back.
-    pub fn add_named_agent(&self, body: &Value) -> R<Value> {
-        let dir = folder()?;
+    pub fn add_named_agent(&self, org: &str, body: &Value) -> R<Value> {
+        let dir = folder(org)?;
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
         let stem = agent_files::id_from(body["name"].as_str().unwrap_or(""));
         let mut id = stem.clone();
@@ -332,6 +347,7 @@ impl Engine {
         let file = agent_files::save(&dir, &a).map_err(|why| no(500, why))?;
         let mut detail = a.json();
         detail["file"] = json!(file.display().to_string());
+        detail["org"] = json!(org);
         if let Err(e) = self.rec("person", "named_agent.add", "agents", detail) {
             let _ = std::fs::remove_file(&file);
             return Err(no(
@@ -345,9 +361,9 @@ impl Engine {
     }
 
     /// A named agent changed in place: its file is written again.
-    pub fn change_named_agent(&self, id: &str, body: &Value) -> R<Value> {
+    pub fn change_named_agent(&self, org: &str, id: &str, body: &Value) -> R<Value> {
         let id = named_id(id)?;
-        let dir = folder()?;
+        let dir = folder(org)?;
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
         let file = dir.join(format!("{id}.md"));
         let before = std::fs::read_to_string(&file)
@@ -370,6 +386,7 @@ impl Engine {
         agent_files::save(&dir, &a).map_err(|why| no(500, why))?;
         let mut detail = a.json();
         detail["file"] = json!(file.display().to_string());
+        detail["org"] = json!(org);
         if let Err(e) = self.rec("person", "named_agent.change", "agents", detail) {
             let undone = std::fs::write(&file, &before).is_ok();
             return Err(no(
@@ -388,16 +405,17 @@ impl Engine {
     }
 
     /// A named agent taken away: its file is removed, and the record keeps what it said.
-    pub fn remove_named_agent(&self, id: &str) -> R<Value> {
+    pub fn remove_named_agent(&self, org: &str, id: &str) -> R<Value> {
         let id = named_id(id)?;
-        let dir = folder()?;
+        let dir = folder(org)?;
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
         let file = dir.join(format!("{id}.md"));
         let before = std::fs::read_to_string(&file)
             .map_err(|_| no(404, format!("there is no named agent {id:?}")))?;
         std::fs::remove_file(&file)
             .map_err(|e| no(500, format!("cannot remove {}: {e}", file.display())))?;
-        let detail = json!({"id": id, "file": file.display().to_string(), "text": before});
+        let detail =
+            json!({"id": id, "org": org, "file": file.display().to_string(), "text": before});
         if let Err(e) = self.rec("person", "named_agent.remove", "agents", detail) {
             let undone = std::fs::write(&file, &before).is_ok();
             return Err(no(

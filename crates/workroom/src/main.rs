@@ -8,6 +8,7 @@ mod doctor;
 mod engine;
 mod first_project;
 mod folders;
+mod orgs;
 mod password;
 mod record;
 mod settings;

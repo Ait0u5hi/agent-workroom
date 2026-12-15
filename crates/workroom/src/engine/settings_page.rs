@@ -212,6 +212,7 @@ impl Engine {
             .collect();
         Ok(json!({
             "project": project_id,
+            "org": self.org_of_project(&project),
             "path": dir,
             "allowed": self.project_allowed(project_id)?,
             "decision_areas": self.row("projects", project_id)?["decision_areas"],

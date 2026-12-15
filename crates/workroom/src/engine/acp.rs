@@ -120,6 +120,9 @@ impl Engine {
             format!("{AUTHOR_NOTE_ACP}{}", self.chat_note(ctx.task_id))
         };
         let mut preamble = format!("[Workroom] {note}");
+        if let Some(text) = self.org_note(ctx) {
+            preamble.push_str(&text);
+        }
         if let Some(text) = self.named_agent_note(ctx) {
             preamble.push_str(&text);
         }
@@ -696,7 +699,7 @@ impl Engine {
                 );
                 self.note(
                     task_id,
-                    &format!("agent:{}", agent.id),
+                    &self.agent_actor(task_id),
                     "permission.ask",
                     json!({"session": sid, "permission": perm_id, "tool": tool, "what": clip(&title, 300)}),
                 );
