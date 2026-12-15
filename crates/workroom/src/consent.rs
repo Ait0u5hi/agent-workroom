@@ -26,7 +26,7 @@ use store::Store;
 use crate::settings::{self, Settings};
 
 /// Goes up when the text changes in what it says, not for a typo.
-pub const VERSION: u64 = 4;
+pub const VERSION: u64 = 5;
 const SUBJECT: &str = "consent";
 
 /// What the text says about this machine. Each is named, so a change can be shown by name.
@@ -253,10 +253,6 @@ fn rules_facts(r: &Rules) -> Vec<String> {
         "read_commands={}",
         if r.read_commands { "allow" } else { "ask" }
     ));
-    out.push(format!(
-        "finish_unreviewed={}",
-        if r.finish_unreviewed { "allow" } else { "deny" }
-    ));
     out
 }
 
@@ -306,14 +302,6 @@ fn project_line(dir: &str, keys: &[&str], agent: &AgentEntry) -> String {
                     "allow"
                 } else {
                     "ask"
-                }
-            ),
-            "rules.finish_unreviewed" => format!(
-                "finishing a task no review approved: {}",
-                if agent.rules.finish_unreviewed {
-                    "allow"
-                } else {
-                    "deny"
                 }
             ),
             other => match Kind::ALL.iter().find(|k| k.setting().0 == other) {
@@ -426,15 +414,11 @@ fn rules_rows(rules: &[String]) -> (Vec<Value>, Vec<String>) {
             },
         );
     }
-    rows.push(if word("finish_unreviewed") == "deny" {
-        rule_row(
-            "Finish a task",
-            "Only when you press Finish, after a review approved it",
-            "ask",
-        )
-    } else {
-        rule_row("Finish a task", "Only when you press Finish", "ask")
-    });
+    rows.push(rule_row(
+        "Finish a task",
+        "Only when you press Finish",
+        "ask",
+    ));
     let mut notes = Vec::new();
     if word("edits") == "ask" {
         notes.push("When you make a task, you can let it change files without asking.".to_string());
@@ -1000,7 +984,7 @@ mod tests {
 
     /// The hash of `facts()`'s text. A change to it asks everyone again, so it changes only with VERSION.
     const TEXT_OF_THIS_VERSION: &str =
-        "594c363809ca93b1f5f5f090172fb3453f2b1c836b1541c7279da52c4b06de63";
+        "3befa6d0349a7cc72502c57020ab59211b47dba0c8741d331a1d95a126919cc7";
 
     fn facts() -> Facts {
         Facts {
@@ -1174,7 +1158,6 @@ mod tests {
         f.rules = rules_facts(&Rules {
             edits: agent::rules::Answer::Allow,
             commands: agent::rules::Answer::Deny,
-            finish_unreviewed: false,
             ..Rules::default()
         });
         let text = one_line(&f);
@@ -1184,7 +1167,10 @@ mod tests {
             !text.contains("only read files"),
             "refused commands are refused, reading or not: {text}"
         );
-        assert!(text.contains("after a review approved it"), "{text}");
+        assert!(
+            text.contains("Finish a task: Only when you press Finish"),
+            "{text}"
+        );
         assert!(
             !text.contains("you can let it change files without asking"),
             "{text}"
@@ -1382,7 +1368,6 @@ mod tests {
                 edits: agent::rules::Answer::Deny,
                 commands: agent::rules::Answer::Deny,
                 read_commands: false,
-                finish_unreviewed: false,
                 ..Rules::default()
             }),
             Facts {

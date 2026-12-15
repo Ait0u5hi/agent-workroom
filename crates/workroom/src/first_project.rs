@@ -1,27 +1,26 @@
 //! The checks a folder gets before it becomes a project: what a task's copy will hold, and what will go wrong in it
 //! before it does. They read the folder and change nothing.
 //!
-//! The checks of the folder alone (the tools and packages its files call for) are apart from the checks of it as a git
-//! repository (the commit a task starts from, what is not committed, what the ignore rules leave out), which are all in
-//! `repository`. A folder git does not track yet gets `untracked` in its place: what a first commit of it would take,
-//! since adding it starts tracking it (each task's copy is made with git, whatever the work is).
+//! The checks of it as a git repository (the commit a task starts from, what is not committed, what the ignore rules
+//! leave out) are all in `repository`. A folder git does not track yet gets `untracked` in its place: what a first
+//! commit of it would take, since adding it starts tracking it (each task's copy is made with git, whatever the work
+//! is).
+//!
+//! What they do not do: say which programs or packages the project's work needs, or whether an agent can reach them.
+//! That is the person's to know and to set (`agent.tools`, `agent.egress`).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::doctor::{check, Check, Level};
 
 /// What a task's copy starts from, seen from a kind of project: the files that say it is one, the build output a task
-/// would commit unless it is ignored, the programs its commands need, and where its packages come from.
+/// would commit unless it is ignored, and where its packages are installed.
 struct Kind {
     name: &'static str,
     /// A file at the top of the folder that says it is this kind; `*.py` means any file with that ending.
     markers: &'static [&'static str],
     /// Folders its tools write and nobody means to commit, as `.gitignore` lines.
     output: &'static [&'static str],
-    programs: &'static [&'static str],
-    /// The hosts its packages are downloaded from, and the files that list packages.
-    registries: &'static [&'static str],
-    lists: &'static [&'static str],
     /// Where its packages are usually installed: ignored, so in no commit and not in a check unless carried in.
     installed: &'static [&'static str],
 }
@@ -31,45 +30,30 @@ const KINDS: [Kind; 5] = [
         name: "Python",
         markers: &["pyproject.toml", "setup.py", "requirements.txt", "*.py"],
         output: &["__pycache__/"],
-        programs: &["python3"],
-        registries: &["pypi.org", "files.pythonhosted.org"],
-        lists: &["requirements.txt", "pyproject.toml"],
         installed: &[".venv"],
     },
     Kind {
         name: "Node.js",
         markers: &["package.json"],
         output: &["node_modules/"],
-        programs: &["node"],
-        registries: &["registry.npmjs.org"],
-        lists: &["package.json"],
         installed: &["node_modules"],
     },
     Kind {
         name: "Rust",
         markers: &["Cargo.toml"],
         output: &["target/"],
-        programs: &["cargo"],
-        registries: &["index.crates.io", "static.crates.io"],
-        lists: &["Cargo.toml"],
         installed: &[],
     },
     Kind {
         name: "Go",
         markers: &["go.mod"],
         output: &[],
-        programs: &["go"],
-        registries: &["proxy.golang.org"],
-        lists: &["go.mod"],
         installed: &[],
     },
     Kind {
         name: "Ruby",
         markers: &["Gemfile"],
         output: &[],
-        programs: &["ruby"],
-        registries: &["rubygems.org"],
-        lists: &["Gemfile"],
         installed: &["vendor/bundle"],
     },
 ];
@@ -77,24 +61,14 @@ const KINDS: [Kind; 5] = [
 /// Above this, the size of a task's copy is worth a warning.
 const LARGE: u64 = 1 << 30;
 
-/// What a task's agent gets: the tool folders shown to it, and the places it may reach.
-pub struct Reach<'a> {
-    pub tools: &'a [PathBuf],
-    pub egress: &'a [(String, u16)],
-    /// Where to look for a program the agent lacks, to name its folder: this program's own `PATH`.
-    pub host_path: Option<std::ffi::OsString>,
-}
-
 /// Every check of `dir`, the repository's first. `track` says whether Workroom would start tracking it, were it no
 /// repository yet, and why not.
-pub fn checks(dir: &Path, reach: &Reach, track: &Result<(), String>) -> Vec<Check> {
+pub fn checks(dir: &Path, track: &Result<(), String>) -> Vec<Check> {
     let kinds = kinds(dir);
     let mut out = match worktree::inspect(dir) {
         Err(e) => untracked(dir, e, track),
         Ok(_) => repository(dir, &kinds),
     };
-    out.extend(tools(&kinds, reach));
-    out.extend(packages(dir, &kinds, reach));
     out.extend(check_packages(&kinds));
     out
 }
@@ -301,113 +275,6 @@ fn size(bytes: u64) -> String {
     }
 }
 
-/// Whether the agent can run `program`: in the system's `/usr/bin`, or where one of the tool folders shown to it keeps
-/// its programs (its `bin`, or the folder itself when it has none: the same places the agent's PATH holds).
-fn reachable(program: &str, tools: &[PathBuf]) -> Option<PathBuf> {
-    std::iter::once(PathBuf::from("/usr/bin"))
-        .chain(tools.iter().map(|t| agent::entry::programs_of(t)))
-        .find(|d| d.join(program).is_file())
-}
-
-fn tools(kinds: &[&Kind], reach: &Reach) -> Vec<Check> {
-    let mut out = Vec::new();
-    for program in kinds.iter().flat_map(|k| k.programs.iter()) {
-        let c = match reachable(program, reach.tools) {
-            Some(dir) => check(
-                "tools",
-                Level::Ok,
-                format!("{program}: the agent has it, from {}", dir.display()),
-                vec![],
-            ),
-            None => {
-                let on_host = reach.host_path.as_ref().and_then(|p| {
-                    std::env::split_paths(p)
-                        .filter(|d| d.is_absolute())
-                        .find(|d| d.join(program).is_file())
-                });
-                let fix = match on_host {
-                    Some(d) => vec![format!(
-                        "It is in {} on this machine. Add that folder to agent.tools in Settings, then start Workroom again.",
-                        d.display()
-                    )],
-                    None => vec![format!(
-                        "Install it, or add the folder that holds it to agent.tools in Settings."
-                    )],
-                };
-                check(
-                    "tools",
-                    Level::Warn,
-                    format!(
-                        "{program}: the agent sees /usr/bin and its tool folders only, and {program} is in neither"
-                    ),
-                    fix,
-                )
-            }
-        };
-        out.push(c);
-    }
-    out
-}
-
-fn packages(dir: &Path, kinds: &[&Kind], reach: &Reach) -> Vec<Check> {
-    let listed: Vec<&Kind> = kinds
-        .iter()
-        .copied()
-        .filter(|k| k.lists.iter().any(|f| dir.join(f).is_file()))
-        .collect();
-    if listed.is_empty() {
-        return vec![];
-    }
-    let reachable: Vec<String> = reach
-        .egress
-        .iter()
-        .map(|(h, p)| format!("{h}:{p}"))
-        .collect();
-    let blocked: Vec<&Kind> = listed
-        .iter()
-        .copied()
-        .filter(|k| {
-            !k.registries
-                .iter()
-                .all(|r| reach.egress.iter().any(|(h, _)| h == r))
-        })
-        .collect();
-    if blocked.is_empty() {
-        let names: Vec<String> = listed.iter().map(|k| k.name.to_string()).collect();
-        return vec![check(
-            "packages",
-            Level::Ok,
-            format!(
-                "the agent may reach the {} package registries",
-                list(&names)
-            ),
-            vec![],
-        )];
-    }
-    let names: Vec<String> = blocked.iter().map(|k| k.name.to_string()).collect();
-    let hosts: Vec<String> = blocked
-        .iter()
-        .flat_map(|k| k.registries.iter().map(|r| format!("{r}:443")))
-        .collect();
-    let reach_words = if reachable.is_empty() {
-        "nowhere".to_string()
-    } else {
-        format!("only {}", list(&reachable))
-    };
-    vec![check(
-        "packages",
-        Level::Warn,
-        format!(
-            "the agent's commands reach {reach_words}, so they cannot download {} packages. Packages that are not in the repository are not in the copy",
-            list(&names)
-        ),
-        vec![format!(
-            "To let them, add {} to agent.egress in Settings. That gives agents more reach, so \"Before you start\" asks again.",
-            list(&hosts)
-        )],
-    )]
-}
-
 /// A task's check gets the commit's files, so packages an agent installs (ignored, in no commit) are not in it unless the
 /// project names their folder for the check to carry in.
 fn check_packages(kinds: &[&Kind]) -> Vec<Check> {
@@ -435,6 +302,7 @@ fn check_packages(kinds: &[&Kind]) -> Vec<Check> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use std::process::Command;
 
     struct Temp(PathBuf);
@@ -482,18 +350,10 @@ mod tests {
         checks.iter().find(|c| c.name == name)
     }
 
-    fn nothing() -> Reach<'static> {
-        Reach {
-            tools: &[],
-            egress: &[],
-            host_path: None,
-        }
-    }
-
     #[test]
     fn a_python_project_without_a_gitignore_is_told_its_build_output_would_be_committed() {
         let t = repo("py", &[("app.py", "print(1)\n")]);
-        let checks = checks(&t.0, &nothing(), &Ok(()));
+        let checks = checks(&t.0, &Ok(()));
         let out = find(&checks, "build output").expect("a Python project gets the check");
         assert_eq!(out.level, Level::Warn);
         assert!(out.said.contains("__pycache__/"), "{}", out.said);
@@ -507,7 +367,7 @@ mod tests {
         );
         // Ignored, it passes.
         std::fs::write(t.0.join(".gitignore"), "__pycache__/\n").unwrap();
-        let checks = super::checks(&t.0, &nothing(), &Ok(()));
+        let checks = super::checks(&t.0, &Ok(()));
         assert_eq!(find(&checks, "build output").unwrap().level, Level::Ok);
         // The new .gitignore is not committed yet, and that is said too.
         let unc = find(&checks, "uncommitted").unwrap();
@@ -530,7 +390,7 @@ mod tests {
         let t = Temp(dir);
         std::fs::write(t.0.join("chapter1.md"), "It was a dark night.\n").unwrap();
         std::fs::write(t.0.join(".env"), "KEY=1\n").unwrap();
-        let checks = checks(&t.0, &nothing(), &Ok(()));
+        let checks = checks(&t.0, &Ok(()));
         let repo = find(&checks, "repository").unwrap();
         assert_eq!(repo.level, Level::Warn);
         assert!(repo.said.contains("starts tracking"), "{}", repo.said);
@@ -542,7 +402,7 @@ mod tests {
         assert!(find(&checks, "size").is_none());
         assert!(!t.0.join(".git").exists(), "checking changes nothing");
         // Where Workroom will not start tracking, it cannot be added, and the reason is the fix.
-        let refused = super::checks(&t.0, &nothing(), &Err("it is your home folder".into()));
+        let refused = super::checks(&t.0, &Err("it is your home folder".into()));
         let repo = find(&refused, "repository").unwrap();
         assert_eq!(repo.level, Level::Fail);
         assert!(repo.fix[0].contains("home folder"), "{:?}", repo.fix);
@@ -555,122 +415,13 @@ mod tests {
             "size",
             &[("README", "hello\n"), ("CLAUDE.md", "one\ntwo\n")],
         );
-        let checks = checks(&t.0, &nothing(), &Ok(()));
+        let checks = checks(&t.0, &Ok(()));
         let size = find(&checks, "size").unwrap();
         assert!(size.said.starts_with("2 files, 1 KB"), "{}", size.said);
         let md = find(&checks, "CLAUDE.md").unwrap();
         assert_eq!(md.level, Level::Ok);
         assert!(md.said.starts_with("2 lines"), "{}", md.said);
-        // No language seen: no build output, tools or packages rows.
-        for name in ["build output", "tools", "packages"] {
-            assert!(find(&checks, name).is_none(), "{name}");
-        }
-    }
-
-    #[test]
-    fn a_tool_the_agent_lacks_is_named_with_the_folder_that_has_it() {
-        let t = repo("tools", &[("Cargo.toml", "[package]\nname = \"x\"\n")]);
-        let host = t.0.join("host-bin");
-        std::fs::create_dir(&host).unwrap();
-        std::fs::write(host.join("cargo"), "").unwrap();
-        let reach = Reach {
-            tools: &[],
-            egress: &[],
-            host_path: Some(host.clone().into_os_string()),
-        };
-        let checks = checks(&t.0, &reach, &Ok(()));
-        let tool = find(&checks, "tools").unwrap();
-        if Path::new("/usr/bin/cargo").is_file() {
-            assert_eq!(tool.level, Level::Ok);
-        } else {
-            assert_eq!(tool.level, Level::Warn);
-            assert!(tool.fix[0].contains(&host.display().to_string()));
-        }
-        // Shown to the agent as a tool folder, it is there.
-        let tools = [host.clone()];
-        let reach = Reach {
-            tools: &tools,
-            egress: &[],
-            host_path: None,
-        };
-        assert_eq!(
-            find(&super::checks(&t.0, &reach, &Ok(())), "tools")
-                .unwrap()
-                .level,
-            Level::Ok
-        );
-    }
-
-    #[test]
-    fn a_program_in_the_bin_of_a_tool_folder_is_reachable() {
-        let t = repo("tools-bin", &[("README", "x\n")]);
-        let folder = t.0.join("toolchain");
-        std::fs::create_dir_all(folder.join("bin")).unwrap();
-        let program = "workroom-test-only-tool";
-        std::fs::write(folder.join("bin").join(program), "").unwrap();
-        let found =
-            reachable(program, std::slice::from_ref(&folder)).expect("found in the folder's bin");
-        assert_eq!(found, std::fs::canonicalize(folder.join("bin")).unwrap());
-        // A folder without a bin keeps its programs at its top, as before.
-        let flat = t.0.join("flat");
-        std::fs::create_dir_all(&flat).unwrap();
-        std::fs::write(flat.join(program), "").unwrap();
-        assert!(reachable(program, &[flat]).is_some());
-    }
-
-    #[test]
-    fn a_tool_in_the_bin_of_a_tool_folder_is_not_reported_missing() {
-        let t = repo(
-            "tools-bin-check",
-            &[("Cargo.toml", "[package]\nname = \"x\"\n")],
-        );
-        let folder = t.0.join("toolchain");
-        std::fs::create_dir_all(folder.join("bin")).unwrap();
-        std::fs::write(folder.join("bin/cargo"), "").unwrap();
-        let tools = [folder.clone()];
-        let reach = Reach {
-            tools: &tools,
-            egress: &[],
-            host_path: None,
-        };
-        let checks = checks(&t.0, &reach, &Ok(()));
-        let tool = find(&checks, "tools").unwrap();
-        assert_eq!(tool.level, Level::Ok, "{}", tool.said);
-    }
-
-    #[test]
-    fn packages_need_their_registry_on_the_network_list() {
-        let t = repo("pkgs", &[("package.json", "{}\n")]);
-        let only_model = [("api.anthropic.com".to_string(), 443)];
-        let reach = Reach {
-            tools: &[],
-            egress: &only_model,
-            host_path: None,
-        };
-        let p = find(&checks(&t.0, &reach, &Ok(())), "packages")
-            .unwrap()
-            .clone();
-        assert_eq!(p.level, Level::Warn);
-        assert!(
-            p.said.contains("reach only api.anthropic.com:443"),
-            "{}",
-            p.said
-        );
-        assert!(p.fix[0].contains("registry.npmjs.org:443"));
-        let with = [
-            ("api.anthropic.com".to_string(), 443),
-            ("registry.npmjs.org".to_string(), 443),
-        ];
-        let reach = Reach {
-            tools: &[],
-            egress: &with,
-            host_path: None,
-        };
-        assert_eq!(
-            find(&checks(&t.0, &reach, &Ok(())), "packages")
-                .unwrap()
-                .level,
-            Level::Ok
-        );
+        // No language seen: no build output row.
+        assert!(find(&checks, "build output").is_none());
     }
 }

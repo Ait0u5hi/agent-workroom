@@ -15,7 +15,6 @@ export const SETTING_WORDS: Record<string, [string, string, string]> = {
   "rules.commands": ["rules", "Running a command", "Tests, installs and scripts, inside the sandbox."],
   "rules.read_commands": ["rules", "A command that only reads", "Listing, reading and searching files (ls, cat, grep and the like). Ask: these follow the rule on commands."],
   "rules.other_tools": ["rules", "Other tools", "Anything else an agent asks to use."],
-  "rules.finish_unreviewed": ["rules", "Finishing without an approving review", "Finishing a change that no review approved as it is."],
   home: ["advanced", "Data folder", "Workroom's own data, one folder for all projects in the usual place on Linux: each task's working copy, the record of what happened, and its database."],
   "agent.kind": ["agent", "Kind of agent", "Which agent program runs, and how Workroom talks to it."],
   "agent.kinds": ["agent", "More agents to choose for a task", "Each one a person may pick in a new task instead, with its own sign-in and network list. Its program must be installed."],
@@ -34,11 +33,10 @@ export const RULE_WORDS: Record<string, [string, Record<string, string>]> = {
   "rules.commands": ["Running a command", { allow: "goes ahead, inside the sandbox", ask: "asks you first", deny: "is refused" }],
   "rules.read_commands": ["Running a command that only reads files (ls, cat, grep)", { allow: "goes ahead, inside the sandbox", ask: "follows the rule above" }],
   "rules.other_tools": ["Using any other tool", { allow: "goes ahead", ask: "asks you first", deny: "is refused" }],
-  "rules.finish_unreviewed": ["Finishing a change no review approved", { allow: "you may, with a warning", deny: "is refused: a review must approve it first" }],
 };
 // How much agents decide alone in an area of a project.
 export const AUTONOMY_WORDS: Record<string, string> = { ask: "Ask first", report: "Decide and report", alone: "Decide alone" };
 export const AUTONOMY_HELP: Record<string, string> = {
-  ask: "The agent asks you before it decides anything in this area.", report: "The agent decides, and each decision shows in the task as it is made.",
+  ask: "Decisions in this area are kept as asked first. Workroom does not tell the agent to ask: your own instructions do.", report: "The agent decides, and each decision shows in the task as it is made.",
   alone: "The agent decides; its decisions are kept and counted, and show here, but not in the task as they are made, unless one may not be undone easily.",
 };

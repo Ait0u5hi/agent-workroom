@@ -4,7 +4,6 @@ import { useState } from "react";
 import { act, api } from "../lib/api";
 import { loadState } from "../lib/appState";
 import { queryClient } from "../lib/query";
-import { CHECK_WORDS, seconds, short } from "../lib/words";
 import { openProjectDialog } from "./AddProject";
 import { EmptyState } from "./Cockpit";
 import { openProjectSettings } from "./Settings";
@@ -34,27 +33,8 @@ function CheckCommandRow({ p }: { p: any }) {
         <input type="text" className="check-carry mono" value={carry} placeholder="folders it needs from the work, e.g. node_modules (none)" autoComplete="off" spellCheck={false} onChange={(e) => setCarry(e.target.value)}
           title="The check gets the files of the task's commit only. Name ignored folders it needs from the task's work, such as installed packages, separated by commas." />
       </div>
-      {p.check_command ? <BaseCheckRow p={p} /> : null}
     </div>
   );
-}
-// The check on the project's base branch: run when a task starts from a commit not checked yet, when the check
-// changes, and by hand. A base that fails already is seen before a task is blamed for it.
-function BaseCheckRow({ p }: { p: any }) {
-  const c = p.base_check;
-  const run = async () => { if (await act(() => api("POST", `/api/projects/${p.id}/check-base`), `Checking ${p.base_branch} now.`)) await loadState().catch(() => {}); };
-  let said: React.ReactNode;
-  if (!c) said = <span className="dim small">{`${p.base_branch} not checked yet`}</span>;
-  else {
-    const [text, cls] = CHECK_WORDS[c.state] ?? [`check: ${c.state}`, ""];
-    said = (
-      <span className="small base-said" title={c.why || c.command}>
-        <span className={`pill ${c.current || c.state === "running" ? cls : ""}`} title={c.current ? "on the commit the task is at" : "on an earlier commit"}>{`${p.base_branch}: ${text}`}</span>
-        <span className="dim">{` at ${short(c.head).slice(0, 7)}${c.current ? "" : " (not its tip now)"}${c.state === "running" ? "" : ` · ${seconds(c.duration_ms)}`}`}</span>
-      </span>
-    );
-  }
-  return <div className="row base-row">{said}{c?.state === "running" ? null : <button className="check-base small" type="button" onClick={() => void run()}>{`Check ${p.base_branch}`}</button>}</div>;
 }
 
 export function ProjectTable({ st }: { st: any }) {

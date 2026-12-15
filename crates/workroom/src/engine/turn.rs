@@ -349,11 +349,7 @@ impl Engine {
         let mut system = if ctx.role == "reviewer" {
             REVIEWER_NOTE.to_string()
         } else {
-            format!(
-                "{AUTHOR_NOTE}\n\n{}{}",
-                self.decision_note(ctx.task_id),
-                self.chat_note(ctx.task_id)
-            )
+            format!("{AUTHOR_NOTE}{}", self.chat_note(ctx.task_id))
         };
         if let Some(text) = self.named_agent_note(ctx) {
             system.push_str(&text);
