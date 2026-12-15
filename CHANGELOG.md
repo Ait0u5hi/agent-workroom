@@ -9,7 +9,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   - The rule `rules.finish_unreviewed` is removed, with its row in Settings, in the setup steps and in "Before you
     start". Finishing works as it did under `allow`: a task no review approved is finished with "Finish without a
     review". The text of "Before you start" is version 5, so it is shown again. A settings file that still has the
-    key is refused when it is read ("there is no setting rules.finish_unreviewed"): take the line out. The variable
+    key is read as before and the line does nothing; setting it again is refused. The variable
     `WORKROOM_RULES_FINISH_UNREVIEWED` is read by nothing.
   - The check is no longer run on a project's base branch: no "Check main" beside the project, no
     `POST /api/projects/:id/check-base`, no `base_check` in the page's state or a task's, no line under a task's

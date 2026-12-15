@@ -238,10 +238,15 @@ fn item_at<'a>(doc: &'a DocumentMut, key: &str) -> Option<&'a Item> {
     }
 }
 
+/// Settings that earlier versions had and this one no longer has. A file that still holds one is read, and the line
+/// does nothing: what it set is gone from the program, so no default is quietly taken in its place. Setting one again
+/// is refused like any key this program does not know.
+pub const RETIRED: [&str; 1] = ["rules.finish_unreviewed"];
+
 /// A file with a key this program does not know, or a value that is not plain, is refused as a whole: a typo
 /// must not quietly leave a setting at its default.
 fn check_doc(doc: &DocumentMut, path: &Path) -> Result<(), String> {
-    let known = |k: &str| KEYS.iter().any(|(key, _, _)| *key == k);
+    let known = |k: &str| KEYS.iter().any(|(key, _, _)| *key == k) || RETIRED.contains(&k);
     for (name, item) in doc.iter() {
         if name == PROJECTS {
             check_projects(item, path)?;
@@ -293,6 +298,9 @@ fn check_projects(item: &Item, path: &Path) -> Result<(), String> {
             ))?;
             for (name, item) in inner.iter() {
                 let key = format!("{group}.{name}");
+                if RETIRED.contains(&key.as_str()) {
+                    continue;
+                }
                 if !PROJECT_KEYS.contains(&key.as_str()) {
                     return Err(format!(
                         "{at}: {key} in [{PROJECTS}.\"{dir}\"] is not a setting a project can have ({})",
@@ -1117,6 +1125,17 @@ mod tests {
             .unwrap_err()
             .contains("must be a string"));
         assert!(from("port = \n").unwrap_err().contains("is not TOML"));
+    }
+
+    #[test]
+    fn a_retired_setting_is_read_past_and_does_nothing() {
+        let s = from(
+            "[rules]\nfinish_unreviewed = \"deny\"\n\n[projects.\"/srv/p\"]\nrules.finish_unreviewed = \"deny\"\n",
+        )
+        .unwrap();
+        assert_eq!(s.file_value("rules.edits"), None);
+        assert!(!KEYS.iter().any(|(k, _, _)| RETIRED.contains(k)));
+        assert!(!PROJECT_KEYS.iter().any(|k| RETIRED.contains(k)));
     }
 
     #[test]
