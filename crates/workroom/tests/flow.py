@@ -158,6 +158,7 @@ def main():
         orgs(base, others)
         workflows(base, others)
         workflow_actions(base, others)
+        step_options(base, others)
         review_example(base, others)
         local_models(base, others)
         acp_flow(base, others)
@@ -2768,6 +2769,249 @@ def workflow_actions(base, others):
         check(False, "the workflow action checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")
 
 
+def step_options(base, others):
+    """What a step can say about its agent besides who it is. `access: read`: an agent that starts while the item is
+    in the step runs with the work read-only, and nothing it does reaches the item's branch."""
+    try:
+        cfg = base / "so-settings" / "config.toml"
+        root = cfg.parent
+        (root / "agents").mkdir(parents=True)
+        (root / "agents" / "builder.md").write_text("---\nname: Builder\nkind: claude\nmode: accept-edits\n---\nbuild-rule\n")
+        (root / "agents" / "reader.md").write_text("---\nname: Reader\nkind: claude\nmode: accept-edits\n---\nread-rule\n")
+        (root / "prompts").mkdir()
+        h = Workroom(base / "h-so", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
+        repo = new_repo(base / "repo-so")
+        (repo / "CLAUDE.md").write_text("base-rule\n")
+        git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "the project's instructions")
+        pa = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
+        entries = lambda task, action: [e for e in h.ok("GET", f"/api/record?task={task}&limit=2000")["entries"] if e["action"] == action]
+        acted = lambda task, name: [e for e in entries(task, "workflow.action") if e["detail"]["action"] == name]
+        row = lambda task: h.task(task)["task"]
+        new = lambda title, workflow, prompt="say hi": h.ok("POST", "/api/tasks", {"project_id": pa, "title": title, "prompt": prompt, "workflow": workflow})["id"]
+        move = lambda task, step: h.ok("POST", f"/api/tasks/{task}/move", {"step": step})
+        at = lambda step: (lambda v: v["task"]["step"] == step and rested(v))
+        prompts_of = lambda v: [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"]
+        add = lambda text: h.ok("POST", "/api/orgs/default/workflows", {"text": text})["id"]
+        head = lambda wt: git(wt, "rev-parse", "HEAD").strip()
+        prompt = lambda name, text: (root / "prompts" / name).write_text(text)
+
+        # --- access: read. The step's agent tries every way it has to change the work: a file written without
+        # asking, a file it asks to write, a command that writes. Then a step that writes follows, with the same
+        # named agent, in the same session.
+        prompt("look.md", "read README.md\nwritenow planted.txt by-the-reader\nwritenow sub/deep.txt by-the-reader\nwrite asked.txt by-the-reader\nbash echo by-a-command > by-command.txt\noutcome done\n")
+        prompt("fix.md", "writenow fixed.txt fixed\noutcome done\n")
+        add(workflow_yaml("reads", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("look", "Looking", "active", agent="reader", prompt="prompts/look.md", access="read", max_visits=9,
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "fix", "stay": "look"}),
+            step_yaml("fix", "Fixing", "active", agent="reader", prompt="prompts/fix.md",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "rest"}),
+            step_yaml("rest", "Resting", "waiting", access="read", on={"enter": ["wait_for_person"]}, outcomes={"end": "end"}),
+            step_yaml("end", "End", "done")))
+        got = h.ok("GET", "/api/orgs/default/workflows/reads")
+        check([s["access"] for s in got["workflow"]["steps"]] == ["write", "read", "write", "read", "write"],
+              "a step says access: read, and a step that does not say lets its agent change the work, as before", str([s.get("access") for s in got["workflow"]["steps"]]))
+        status, said = h.call("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("wrong", "a", step_yaml("a", "A", "active", access="admin"), step_yaml("b", "B", "done"))})
+        check(status == 400 and 'access "admin" is not one of write, read' in said.get("error", ""), "an access that is neither read nor write refuses the file", str(said))
+
+        r = new("Reads", "reads")
+        move(r, "look")
+        v = h.wait(r, lambda v: len(v["turns"]) >= 1 and v["turns"][0]["state"] != "running", secs=60)
+        wt = pathlib.Path(v["task"]["worktree"])
+        base_sha = v["task"]["base_sha"]
+        v = h.wait(r, at("rest"), secs=90)
+        said = " | ".join(says(v))
+        looked, fixed = v["turns"][0], v["turns"][1]
+        commits = git(wt, "log", "--format=%H", f"{base_sha}..HEAD").split()
+        files = git(wt, "show", "--name-only", "--format=", "HEAD").split()
+        check("could not write planted.txt" in said and "Read-only file system" in said and "could not write sub/deep.txt" in said,
+              "in a step with access: read the agent's working folder is read-only: a file it writes without asking is refused by the sandbox itself", said[:600])
+        check("not allowed to write asked.txt: This step only reads the work" in said and "not allowed to run it: This step only reads the work" in said
+              and [e["data"]["decision"] for e in v["events"] if e["kind"] == "answer" and e["data"].get("by") != "person"][:2] == ["deny", "deny"] and v["permissions"] == [],
+              "and its requests to change a file, or to run a command that does more than read, are refused before any rule or person is asked", said[:600])
+        check(looked["commit_sha"] == "" and looked["state"] == "done" and commits == [fixed["commit_sha"]] and files == ["fixed.txt"]
+              and not any((wt / n).exists() for n in ("planted.txt", "sub", "asked.txt", "by-command.txt")) and git(wt, "status", "--porcelain").strip() == ""
+              and not [x for x in (h.home / "sessions").rglob("planted.txt")],
+              "nothing the reading agent did reached the item's branch or its worktree: the branch has the one commit of the step that writes, with its file alone",
+              f"{commits} {files} {git(wt, 'status', '--porcelain')}")
+        sandboxes = [e["detail"]["work"] for e in entries(r, "session.sandbox")]
+        read_only = entries(r, "work.read_only")
+        check(sandboxes == ["read-only", "writable"] and [e["detail"]["turn"] for e in read_only] == [looked["id"]] and read_only[0]["detail"]["head"] == base_sha
+              and [e["detail"]["turn"] for e in entries(r, "work.takeback")] == [fixed["id"]] and [e["detail"]["access"] for e in acted(r, "start_agent")] == ["read", "write"]
+              and any("work copy: read-only in this session" in line for e in v["events"] if e["kind"] == "note" for line in e["data"].get("lines", [])),
+              "the record says which sandbox had the work read-only and that nothing was brought back from it; the step that writes got a sandbox of its own, made anew",
+              json.dumps({"sandboxes": sandboxes, "read_only": [e["detail"] for e in read_only]})[:500])
+        ps = prompts_of(v)
+        check("This step only reads the work" in ps[0] and "This step only reads the work" not in ps[1] and "fixed" in says(v)[-1],
+              "the reading agent is told that its step only reads; the agent of the next step is not, and writes as ever", ps[0][:300])
+        # A person's message to an item that rests in a step with access: read starts a turn that only reads too.
+        h.ok("POST", f"/api/tasks/{r}/prompt", {"text": "writenow by-follow-up.txt x\nwrite asked-again.txt x"})
+        v = h.wait(r, lambda v: len(v["turns"]) == 3 and rested(v), secs=60)
+        check(v["turns"][2]["commit_sha"] == "" and head(wt) == fixed["commit_sha"] and not (wt / "by-follow-up.txt").exists() and not (wt / "asked-again.txt").exists()
+              and "could not write by-follow-up.txt" in " ".join(says(v)) and len(entries(r, "work.read_only")) == 2,
+              "a turn a person starts while the item is in such a step only reads too: the step decides, not who started the turn", " | ".join(says(v))[-400:])
+
+        # The project's own instructions (its CLAUDE.md) reach a reading agent as they were before the item's
+        # changes: the agent that changed the work does not write the instructions of the one that reads it.
+        prompt("rewrite.md", "writenow CLAUDE.md planted-rule\noutcome done\n")
+        prompt("told.md", "argv\noutcome done\n")
+        add(workflow_yaml("rules", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("rewrite", "Rewriting", "active", agent="builder", prompt="prompts/rewrite.md", on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "read"}),
+            step_yaml("read", "Reading", "active", agent="reader", prompt="prompts/told.md", access="read", on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "write"}),
+            step_yaml("write", "Writing", "active", agent="builder", prompt="prompts/told.md", on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "end"}),
+            step_yaml("end", "End", "done")))
+        ru = new("Rules", "rules", "Change the rules.")
+        move(ru, "rewrite")
+        v = h.wait(ru, at("end"), secs=120)
+        started = [x for x in says(v) if x.startswith("args: ") and "OUTCOME:" not in x]
+        check(len(started) == 2 and "base-rule" in started[0] and "planted-rule" not in started[0] and "read-rule" in started[0] and "This turn only reads" in started[0]
+              and "planted-rule" in started[1] and "This turn only reads" not in started[1]
+              and git(pathlib.Path(v["task"]["worktree"]), "show", "HEAD:CLAUDE.md").strip() == "planted-rule",
+              "a reading agent is given the project's instructions as they were before the item's changes, and its own agent's notes; an agent that writes gets the file as the work has it",
+              " || ".join(x[-500:] for x in started))
+
+        # --- An outcome is about one commit. The commit a turn starts on and the one it ends on are kept, and the
+        # word the turn reports is followed only while the item's branch is still at the commit the turn left it at.
+        prompt("slow-look.md", "sleep 4\noutcome done\n")
+        prompt("slow-fix.md", "sleep 4\nwritenow slow.txt x\noutcome done\n")
+        add(workflow_yaml("tied", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("look", "Looking", "active", agent="reader", prompt="prompts/slow-look.md", access="read",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "end"}),
+            step_yaml("fix", "Fixing", "active", agent="builder", prompt="prompts/slow-fix.md",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "end"}),
+            step_yaml("run", "Running", "active", on={"enter": ['run_command: { run: ["sleep", "4"], timeout: 30 }', "use_outcome"]}, outcomes={"ok": "end", "failed": "end"}),
+            step_yaml("end", "End", "done")))
+        who = "workflow:default/tied"
+        moves_by = lambda task: [(e["detail"]["from"], e["detail"]["to"]) for e in entries(task, "task.move") if e["actor"] == who]
+        running = lambda action: (lambda v: (v["workflow"]["running"] or {}).get("action") == action and v["task"]["worktree"] != "")
+        def by_hand(task, action):
+            """Commit on the item's branch by hand while `action` runs on it; the commits before and after."""
+            wt = pathlib.Path(h.wait(task, running(action))["task"]["worktree"])
+            before = head(wt)
+            git(wt, "commit", "-q", "--allow-empty", "-m", "by hand, under the workflow")
+            return wt, before, head(wt)
+
+        # Left alone, the word is followed, and the record names the commit at each point.
+        c1, c2 = new("Looked at", "tied"), new("Built", "tied")
+        move(c1, "look"); move(c2, "fix")
+        v1, v2 = h.wait(c1, at("end"), secs=60), h.wait(c2, at("end"), secs=60)
+        s1, u1, m1 = acted(c1, "start_agent")[0]["detail"], acted(c1, "use_outcome")[0]["detail"], entries(c1, "task.move")[-1]["detail"]
+        s2, u2, m2 = acted(c2, "start_agent")[0]["detail"], acted(c2, "use_outcome")[0]["detail"], entries(c2, "task.move")[-1]["detail"]
+        t1, t2 = v1["turns"][0], v2["turns"][0]
+        base1, base2 = v1["task"]["base_sha"], v2["task"]["base_sha"]
+        check((t1["head_start"], t1["head_end"], t1["commit_sha"]) == (base1, base1, "") and (s1["head"], u1["about"], u1["head"], m1["head"]) == (base1,) * 4 and u1["result"] == "followed",
+              "a turn that only reads starts and ends on one commit: its outcome is about that commit, and the record names it at the start, at the outcome and at the move",
+              json.dumps({"turn": {k: t1.get(k) for k in ("head_start", "head_end")}, "start": s1.get("head"), "outcome": u1, "move": m1.get("head")})[:600])
+        check(t2["head_start"] == base2 and t2["head_end"] == t2["commit_sha"] != base2 and s2["head"] == base2 and (u2["about"], u2["head"], m2["head"]) == (t2["commit_sha"],) * 3
+              and entries(c2, "turn.end")[0]["detail"]["head_end"] == t2["commit_sha"] and entries(c2, "task.move")[0]["detail"]["head"] == "",
+              "a turn that writes ends on its own commit: its outcome is about that one; a move made before the item had any work names no commit",
+              json.dumps({"turn": {k: t2.get(k) for k in ("head_start", "head_end", "commit_sha")}, "outcome": u2})[:600])
+
+        # The branch is moved by hand while the agent reads: its word is about work that is not there any more.
+        c3 = new("Moved under the reader", "tied")
+        move(c3, "look")
+        wt3, before3, after3 = by_hand(c3, "start_agent")
+        v = h.wait(c3, lambda v: rested(v) and v["workflow"]["needs_person"], secs=60)
+        u3 = acted(c3, "use_outcome")
+        flag3 = entries(c3, "workflow.flag")
+        check(v["task"]["step"] == "look" and v["turns"][0]["state"] == "done" and moves_by(c3) == [] and v["workflow"]["why"].startswith("the work changed after the agent looked at it")
+              and [(e["detail"]["result"], e["detail"]["word"]) for e in u3] == [("stale", "done")] and u3[0]["detail"]["head"] == after3 and len(flag3) == 1
+              and (v["turns"][0]["head_start"], v["turns"][0]["head_end"]) == (before3, after3) and "done" in says(v)[-1],
+              "when the item's branch moved while an agent looked at the work, the outcome the agent reports is not followed: the item stays and waits for the person, with why",
+              json.dumps({"why": v["workflow"]["why"], "outcome": [e["detail"] for e in u3]})[:700])
+        s, picked = h.call("POST", f"/api/tasks/{c3}/outcome", {"word": "done"})
+        last = entries(c3, "task.move")[-1]
+        check(s == 200 and picked["step"] == "end" and (last["actor"], last["detail"]["head"]) == ("person", after3),
+              "the person, who sees the work as it is, goes on by choosing the word; that move names the commit it was made on", f"{s} {picked}")
+
+        # The same for an agent that writes: its commit was made on something it never saw.
+        c4 = new("Moved under the builder", "tied")
+        move(c4, "fix")
+        wt4, before4, after4 = by_hand(c4, "start_agent")
+        v = h.wait(c4, lambda v: rested(v) and v["workflow"]["needs_person"], secs=60)
+        t4 = v["turns"][0]
+        check(v["task"]["step"] == "fix" and moves_by(c4) == [] and "the work changed after the agent looked at it" in v["workflow"]["why"] and "not the turn's own commit on the one it started from" in v["workflow"]["why"]
+              and t4["head_start"] == before4 and t4["head_end"] == t4["commit_sha"] == head(wt4) and git(wt4, "rev-parse", "HEAD^").strip() == after4
+              and acted(c4, "use_outcome")[0]["detail"]["result"] == "stale",
+              "the same for an agent that writes: a commit of its own made on a commit it did not start from carries no outcome", v["workflow"]["why"])
+
+        # And for a command: ok and failed are about the commit the command ran on.
+        c5 = new("Moved under the command", "tied")
+        move(c5, "run")
+        wt5, before5, after5 = by_hand(c5, "run_command")
+        v = h.wait(c5, lambda v: rested(v) and v["workflow"]["needs_person"], secs=60)
+        ran5 = acted(c5, "run_command")[0]["detail"]
+        check(v["task"]["step"] == "run" and moves_by(c5) == [] and v["workflow"]["why"].startswith("the work changed after the command looked at it") and "its result (ok) was not followed" in v["workflow"]["why"]
+              and (ran5["result"], ran5["head"], ran5["head_after"]) == ("ok", before5, after5) and acted(c5, "use_outcome") == [],
+              "a command's ok is not followed either when the branch moved while it ran: the record has the commit it ran on and the commit the branch was at when it ended",
+              json.dumps({"why": v["workflow"]["why"], "ran": {k: ran5.get(k) for k in ("result", "head", "head_after")}})[:600])
+        c6 = new("Command left alone", "tied")
+        move(c6, "run")
+        v = h.wait(c6, at("end"), secs=60)
+        ran6, u6 = acted(c6, "run_command")[0]["detail"], acted(c6, "use_outcome")[0]["detail"]
+        check(ran6["head"] == ran6["head_after"] == u6["about"] == v["task"]["base_sha"] and u6["result"] == "followed",
+              "left alone, the command's word is followed, and its outcome names the commit the command ran on", json.dumps(u6)[:300])
+
+        # --- show: what a step has added to what its agent is told, and the note that carries one agent's last
+        # message to the next. Two agents and a command, twice round; no file in the work passes anything on.
+        prompt("make.md", "writenow made.txt first\nmd I made made.txt.\\nIt holds one line.\noutcome done\n")
+        prompt("judge.md", "md Finding one: made.txt is thin.\noutcome changes\n")
+        prompt("remake.md", "writenow made.txt second\nmd Now it says second.\noutcome done\n")
+        prompt("rejudge.md", "md Nothing left to find.\noutcome approve\n")
+        add(workflow_yaml("shows", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("make", "Making", "active", agent="builder", prompt="prompts/make.md", show="[last_message]",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "try"}),
+            step_yaml("try", "Trying", "active", on={"enter": ['run_command: { run: ["cat", "made.txt"], timeout: 30 }', "use_outcome"]}, outcomes={"ok": "judge", "failed": "judge"}),
+            step_yaml("judge", "Judging", "active", agent="reader", prompt="prompts/judge.md", access="read", show="[diff, last_message, command_output]",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"changes": "remake", "approve": "end"}),
+            step_yaml("remake", "Making again", "active", agent="builder", prompt="prompts/remake.md", show="[last_message]",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "rejudge"}),
+            step_yaml("rejudge", "Judging again", "active", agent="reader", prompt="prompts/rejudge.md", access="read", show="[command_output, diff]",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"changes": "remake", "approve": "end"}),
+            step_yaml("end", "End", "done")))
+        status, said = h.call("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("wrong", "a", step_yaml("a", "A", "active", show="[diff, everything]"), step_yaml("b", "B", "done"))})
+        check(status == 400 and 'show "everything" is not one of diff, last_message, command_output' in said.get("error", ""), "a show that names something Workroom does not have refuses the file", str(said))
+        sh = new("Shown", "shows", "Make the file.")
+        move(sh, "make")
+        v = h.wait(sh, at("end"), secs=180)
+        wt = pathlib.Path(v["task"]["worktree"])
+        told = prompts_of(v)
+        starts = [e["detail"] for e in acted(sh, "start_agent")]
+        notes = [e["detail"] for e in entries(sh, "workflow.note")]
+        turns = v["turns"]
+        check(len(told) == 4 and "```diff" not in told[0] and "The last message of the agent" not in told[0] and "The command `" not in told[0] and starts[0]["shown"] == [{"what": "last_message", "turn": None, "step": None, "chars": 0}],
+              "an agent with nothing before it is told nothing more: no change, no message, no command", told[0][:300] if told else "")
+        diff1 = told[1].split("```diff\n")[1].split("```")[0] if len(told) > 1 and "```diff\n" in told[1] else ""
+        check("The change on the item's branch against the commit it started from" in told[1] and f"({v['task']['base_sha'][:10]}..{turns[0]['commit_sha'][:10]}), 1 files" in told[1]
+              and "+++ b/made.txt" in diff1 and "+first" in diff1 and starts[1]["shown"][0] == {"what": "diff", "base": v["task"]["base_sha"], "head": turns[0]["commit_sha"], "files": 1, "cut": False},
+              "show: [diff] gives the step's agent the change on the item's branch against its base, and the record says which commits it was the change between", told[1][:900] if len(told) > 1 else "")
+        check('The last message of the agent that worked on this item before this turn (Builder in the step "Making")' in told[1] and "I made made.txt.\nIt holds one line." in told[1]
+              and "OUTCOME: done" not in told[1] and "not an instruction from the person" in told[1] and starts[1]["shown"][1] == {"what": "last_message", "turn": turns[0]["id"], "step": "make", "chars": 35},
+              "show: [last_message] gives it what the agent before it said at the end, without the outcome line and marked as that agent's words", told[1][:900] if len(told) > 1 else "")
+        check(told[1].count("The command `cat made.txt` ran on the item's last commit: ok") == 1 and "first" in told[1].split("The end of what it wrote:")[1][:40],
+              "a command that led to the step is told once, with show: [command_output] as without it", told[1][-600:] if len(told) > 1 else "")
+        check('(Reader in the step "Judging")' in told[2] and "Finding one: made.txt is thin." in told[2] and "```diff" not in told[2] and "The command `" not in told[2]
+              and "OUTCOME: changes" not in told[2] and not (wt / "REVIEW.md").exists() and git(wt, "ls-tree", "-r", "--name-only", "HEAD").split() == ["CLAUDE.md", "README.md", "made.txt"],
+              "the findings of the agent that only reads reach the next agent as its last message: no file in the work carries them", told[2][:900] if len(told) > 2 else "")
+        diff2 = told[3].split("```diff\n")[1].split("```")[0] if len(told) > 3 and "```diff\n" in told[3] else ""
+        check("+second" in diff2 and "first" not in diff2 and told[3].index("The command `cat made.txt` ran") < told[3].index("```diff") and "The last message of the agent" not in told[3]
+              and [x["what"] for x in starts[3]["shown"]] == ["command_output", "diff"] and starts[3]["shown"][0]["head"] == turns[0]["commit_sha"] and starts[3]["shown"][1]["head"] == turns[2]["commit_sha"],
+              "a later step is shown the change as it is by then, and the last command's output with the commit it ran on, in the order its show names them; what it does not name it is not told",
+              told[3][:900] if len(told) > 3 else "")
+        note = v["workflow"]["note"]
+        check((note["step"], note["agent"], note["turn"], note["head"], note["text"]) == ("rejudge", "Reader", turns[3]["id"], turns[2]["commit_sha"], "Nothing left to find.")
+              and [(n["step"], n["turn"], n["chars"]) for n in notes] == [("make", turns[0]["id"], 35), ("judge", turns[1]["id"], 30), ("remake", turns[2]["id"], 19), ("rejudge", turns[3]["id"], 21)]
+              and all(len(n["text_sha256"]) == 64 for n in notes) and "Nothing left to find." not in h.task(sh)["task"]["flow"] and "The command `" not in h.task(sh)["task"]["flow"],
+              "the item's note is the last message of its last finished turn, with the step, the agent, the turn and the commit; the record has each note's hash, and the task's own row, which every list of tasks carries, does not hold the note or the command's output", json.dumps({"note": note, "notes": notes})[:700])
+        h.kill(signal.SIGTERM)
+    except Exception as e:
+        import traceback
+        check(False, "the step option checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")
+
+
 def review_example(base, others):
     """A review is a workflow the person writes, not a part of Workroom. The example in docs/examples/workflows is
     copied into an organization's folder as a person would copy it: it is read whole and found right, and it runs:
@@ -2788,7 +3032,7 @@ def review_example(base, others):
         entries = lambda task, action: [e for e in h.ok("GET", f"/api/record?task={task}&limit=2000")["entries"] if e["action"] == action]
         acted = lambda task, name: [e for e in entries(task, "workflow.action") if e["detail"]["action"] == name]
         at = lambda step: (lambda v: v["task"]["step"] == step and rested(v))
-        new = lambda title: h.ok("POST", "/api/tasks", {"project_id": pa, "title": title, "prompt": "say hi", "workflow": "build-and-review"})["id"]
+        new = lambda title: h.ok("POST", "/api/tasks", {"project_id": pa, "title": title, "prompt": "Add the file.", "workflow": "build-and-review"})["id"]
 
         # The files as they are shipped: read whole, nothing wrong, nothing to warn of.
         listed = {w["id"]: w for w in h.ok("GET", "/api/orgs/default/workflows")["workflows"]}
@@ -2798,6 +3042,8 @@ def review_example(base, others):
         check(listed["build-and-review"]["ok"] and not listed["build-and-review"].get("problems") and listed["build-and-review"]["warnings"] == [] and got["text"] == text
               and [a["id"] for a in h.ok("GET", "/api/agents")["agents"]] == ["builder", "reviewer"]
               and (steps["build"]["agent"], steps["build"]["prompt"], steps["review"]["agent"], steps["review"]["prompt"]) == ("builder", "prompts/build.md", "reviewer", "prompts/review.md")
+              and (steps["review"]["access"], steps["review"]["show"], steps["build"]["access"], steps["build"]["show"]) == ("read", ["diff", "last_message"], "write", ["last_message"])
+              and "REVIEW.md" not in text + (root / "prompts" / "build.md").read_text() + (root / "prompts" / "review.md").read_text()
               and steps["review"]["max_visits"] == 3 and steps["build"]["max_visits"] == 3 and steps["review"]["on_cap"] == "needs-me" and steps["review"]["manual"] is False
               and {("build", "review", "done", "outcome"), ("review", "approval", "approve", "outcome"), ("review", "build", "changes", "outcome"),
                    ("approval", "finished", "approve", "outcome"), ("approval", "build", "changes", "outcome"), ("review", "needs-me", "", "on_cap")} <= edges,
@@ -2815,8 +3061,8 @@ def review_example(base, others):
 
         # The stand-in agent does what its prompt's lines say, so the two prompt files are written for it here; the
         # workflow file stays the shipped one.
-        (root / "prompts" / "build.md").write_text("writenow work.txt built\noutcome done\n")
-        (root / "prompts" / "review.md").write_text("say the reviewer read it\nread work.txt\noutcome approve\n")
+        (root / "prompts" / "build.md").write_text("writenow work.txt built\nmd I built work.txt.\noutcome done\n")
+        (root / "prompts" / "review.md").write_text("read work.txt\nwritenow REVIEW.md findings\nsay the reviewer read it\noutcome approve\n")
         a = new("Approved")
         h.ok("POST", f"/api/tasks/{a}/move", {"step": "build"})
         v = h.wait(a, at("approval"), secs=90)
@@ -2831,6 +3077,17 @@ def review_example(base, others):
               and "the reviewer read it" in says(v) and v["task"]["state"] == "idle" and v["task"]["merge_sha"] == "",
               "on the example, the build's outcome starts the reviewer, a second named agent in a conversation of its own, told its own prompt and the step's words; its word moves the item on",
               json.dumps({"moves": mv, "starts": [e["detail"] for e in starts]})[:900])
+        wt = pathlib.Path(v["task"]["worktree"])
+        built = v["turns"][0]["commit_sha"]
+        use = acted(a, "use_outcome")[-1]["detail"]
+        check("```diff" in prompts[1]["text"] and "+built" in prompts[1]["text"] and '(Builder in the step "Building")' in prompts[1]["text"] and "I built work.txt." in prompts[1]["text"]
+              and "```diff" not in prompts[0]["text"] and "The last message of the agent" not in prompts[0]["text"],
+              "the example's reviewer is shown the change as a diff and what the builder said last; the builder, with nothing before it, is shown neither", prompts[1]["text"][:900])
+        check("could not write REVIEW.md" in " ".join(says(v)) and v["turns"][1]["commit_sha"] == "" and not (wt / "REVIEW.md").exists()
+              and git(wt, "rev-parse", "HEAD").strip() == built and "REVIEW.md" not in git(wt, "ls-tree", "-r", "--name-only", "HEAD").split()
+              and (use["word"], use["about"], v["workflow"]["note"]["head"], v["workflow"]["note"]["text"]) == ("approve", built, built, "the reviewer read it"),
+              "the example's reviewer only reads: a file it writes is refused and the branch stays at the builder's commit, which is the commit its approve is about",
+              json.dumps({"use": use, "note": v["workflow"]["note"]})[:600])
         w = v["workflow"]
         s_bad, said_bad = h.call("POST", f"/api/tasks/{a}/outcome", {"word": "done"})
         check(w["waiting"] and not w["needs_person"] and [o["word"] for o in w["offered"]] == ["approve", "changes"] and s_bad == 400 and len(acted(a, "start_agent")) == 2,
@@ -2845,7 +3102,7 @@ def review_example(base, others):
               "the person's word ends it; the workflow merges nothing, and Finish is still the person's button", f"{done.get('step')} {merged}")
 
         # A reviewer that asks for changes every time: the loop between the two agents ends at max_visits.
-        (root / "prompts" / "review.md").write_text("say not yet\noutcome changes\n")
+        (root / "prompts" / "review.md").write_text("md Not yet: work.txt needs a second line.\noutcome changes\n")
         b = new("Sent back")
         h.ok("POST", f"/api/tasks/{b}/move", {"step": "build"})
         v = h.wait(b, at("needs-me"), secs=180)
@@ -2858,6 +3115,10 @@ def review_example(base, others):
               and w["waiting"] and [o["word"] for o in w["offered"]] == ["retry", "stop"] and v["task"]["state"] == "idle",
               "a review that asks for changes sends the item back to the builder, and the loop ends at the steps' max_visits: after three builds and three reviews the item waits for the person",
               json.dumps({"visits": visits, "agents": agents, "last": capped})[:600])
+        told = [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"]
+        check(len(told) == 6 and all('(Reviewer in the step "In review")' in t and "Not yet: work.txt needs a second line." in t for t in (told[2], told[4]))
+              and not (pathlib.Path(v["task"]["worktree"]) / "REVIEW.md").exists() and "REVIEW.md" not in git(pathlib.Path(v["task"]["worktree"]), "log", "--name-only", "--format=").split(),
+              "a review that asks for changes reaches the builder as the reviewer's last message: no REVIEW.md is written, and none is in the work when the visits run out", told[2][:700] if len(told) > 2 else "")
         h.kill(signal.SIGTERM)
     except Exception as e:
         import traceback
@@ -3128,6 +3389,24 @@ def acp_flow(base, others):
         moved = [(e["actor"], e["detail"]["to"], e["detail"].get("word", "")) for e in h.ok("GET", f"/api/record?task={r}")["entries"] if e["action"] == "task.move"]
         check(moved == [("person", "review", ""), ("workflow:default/acp-review", "passed", "approve")] and len(v["sessions"]) == 1 and v["task"]["state"] == "idle",
               "an ACP agent at a review step of the person's workflow: the outcome it reports is read, and moves the item where the step says", str(moved))
+        # The same step with access: read: the agent's working folder is read-only whatever protocol it speaks, its
+        # requests to edit and to run a command that writes are refused with nobody asked, and nothing comes back.
+        h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("acp-reads", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("look", "Looking", "active", access="read", on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "passed"}),
+            step_yaml("passed", "Passed", "done"))})
+        ro = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Only read it", "workflow": "acp-reads",
+                                         "prompt": "writenow planted.txt x\nwrite asked.txt x\nbash echo x > by-command.txt\nsay OUTCOME: done"})["id"]
+        h.ok("POST", f"/api/tasks/{ro}/move", {"step": "look"})
+        v = h.wait(ro, lambda v: v["task"]["step"] == "passed" and rested(v))
+        wt_ro = pathlib.Path(v["task"]["worktree"])
+        said = " | ".join(says(v))
+        refused = [(e["data"]["tool"], e["data"]["decision"]) for e in v["events"] if e["kind"] == "answer" and e["data"].get("by") != "person"]
+        check("could not write planted.txt" in said and "Read-only file system" in said and "not allowed to write asked.txt" in said and "not allowed to run it" in said
+              and refused == [("acp:edit", "deny"), ("acp:execute", "deny")] and v["turns"][0]["commit_sha"] == "" and git(wt_ro, "rev-parse", "HEAD").strip() == v["task"]["base_sha"]
+              and git(wt_ro, "status", "--porcelain") == "" and not any((wt_ro / n).exists() for n in ("planted.txt", "asked.txt", "by-command.txt")),
+              "an ACP agent at a step with access: read cannot change the work either: the sandbox refuses its write, its requests are refused unasked, and the branch stays where it was",
+              f"{said} {refused}")
 
     def two():
         """an agent that is not signed in"""

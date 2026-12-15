@@ -413,7 +413,8 @@ there as they are, and `workroom record decisions` still counts them; `workroom 
 your own.
 
 No agent is a reviewer to Workroom. An agent that reviews is a named agent on a step of your workflow, under the same
-rules, sandbox and network as any other: it is not held to reading only, unless your rules refuse file changes.
+rules, sandbox and network as any other. It is held to reading only when its step says `access: read`
+([workflows.md](workflows.md#a-step-that-only-reads)), or when your rules refuse file changes.
 
 ## The reply box's menus
 

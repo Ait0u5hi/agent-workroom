@@ -20,6 +20,8 @@ check, in folders of this suite's own) and judges from the host side.
              copy named through a folder that is not there it can be started at all, and a relay socket is bound
              from the checked folder, not from where the name as written leads the kernel
   layout     a login folder inside the work copy is refused and nothing starts
+  read-only  a work copy asked read-only (`--work-read-only`) is read by the fenced program and cannot be changed
+             by it. Control: without the option the same folder is written.
   userns     what `workroom-fence describe` says about nested user namespaces is what a fenced program finds.
              On a bubblewrap without --disable-userns the namespace can be made: reported as a KNOWN GAP
 
@@ -264,6 +266,17 @@ def main():
         (work / "login-link").symlink_to(other)
         r = run(binary, W + ["--login-dir", str(work / "login-link")], ["/bin/sh", "-c", "echo ran > ran-4"])
         check(r.returncode == 70 and not (work / "ran-4").exists() and not (other / "ran-4").exists(), f"layout: a link planted where a login folder is asked for is refused: exit {r.returncode}")
+
+        # --- read-only: a work copy asked read-only is read by the fenced program and cannot be changed by it: not a
+        # file in it, not a new one, not a removal, not its permission bits. The control is the same program with
+        # the option left out.
+        ro = base / "ro"; ro.mkdir(); (ro / "marker").write_text("original\n"); (ro / "sub").mkdir()
+        tries = "cat marker; echo changed > marker; echo new > added; echo new > sub/added; rm marker; chmod 777 .; mkdir made; ls"
+        r = run(binary, ["--work-copy", str(ro), "--work-read-only"], ["/bin/sh", "-c", tries])
+        kept = sorted(x.name for x in ro.iterdir()) == ["marker", "sub"] and (ro / "marker").read_text() == "original\n" and not any((ro / "sub").iterdir())
+        c = run(binary, ["--work-copy", str(ro)], ["/bin/sh", "-c", "echo new > added; ls"])
+        check(kept and r.stdout.split() == ["original", "marker", "sub"] and "Read-only file system" in r.stderr and c.returncode == 0 and (ro / "added").exists(),
+              f"read-only: a work copy asked read-only is read and not changed by the fenced program (inside: {r.stdout.split()}); without the option the same folder is written (control: {'written' if (ro / 'added').exists() else 'not written'})")
 
         # --- userns
         said = subprocess.run([binary, "describe"], capture_output=True, text=True).stdout

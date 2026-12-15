@@ -22,6 +22,9 @@ There are no dates. The order is what the next piece needs.
 - Workflows that run: a step's triggers and actions carried out (start an agent, follow the outcome it reports,
   run a command in a sandbox with no network, wait for you, make items under an item), with limits on what runs by
   itself ([workflows.md](workflows.md#how-a-workflow-runs)). Workroom places none of these steps itself
+- Step options: a step whose agent only reads the work (`access: read`), what a step shows its agent (`show`: the
+  diff, the last agent's message, the last command's output), an item's note, and outcomes tied to the commit
+  they are about ([workflows.md](workflows.md#a-step-that-only-reads))
 - Local models: an account that runs Claude Code on a model server of your own, which is the only place its tasks
   reach ([agents.md](agents.md#local-models)), and what each account says of its own use
 
