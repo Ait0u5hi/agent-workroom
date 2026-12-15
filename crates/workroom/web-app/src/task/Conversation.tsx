@@ -1,10 +1,8 @@
 // The conversation as the person reads it: the blocks buildConversation makes, drawn with the page's own classes.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useEffect, useRef, useState } from "react";
-import { act, api } from "../lib/api";
-import { agentName, ago, hm } from "../lib/words";
+import { useEffect, useState } from "react";
+import { agentName, hm } from "../lib/words";
 import { sumSteps, type Block, type Item, type Step } from "./conversation";
-import { go } from "../lib/route";
 import { Markdown } from "../lib/Markdown";
 
 function StepRow({ s }: { s: Step }) {
@@ -35,56 +33,6 @@ function Steps({ steps }: { steps: Step[] }) {
   );
 }
 
-// One decision: its area, the choice over the other options and the reason, marked when it may not be undone easily.
-// A person can reverse it: what they choose instead, and why, kept as their own decision in the record.
-export function DecisionRow({ d, cls, task }: { d: any; cls: string; task?: any }) {
-  const [form, setForm] = useState(false);
-  const [done, setDone] = useState<string | null>(null);
-  const oneWay = d.reversible !== true && d.reversible !== 1;
-  const others: string[] = (d.options ?? []).filter((o: string) => o !== d.choice);
-  return (
-    <div className={cls} data-kind="decision" data-decision={d.id ? String(d.id) : undefined}>
-      <span className="pill info dec-area">{d.area ?? ""}</span>{" "}
-      <span className={`dec-choice${d.reversed_choice ? " dec-was" : ""}`}>{d.choice ?? ""}</span>
-      {others.length ? <span className="dim dec-over">{` over ${others.join(", ")}`}</span> : null}
-      {d.reason ? <span className="dim">{` · ${d.reason}`}</span> : null}
-      {oneWay ? <span className="pill warn dec-oneway" title="The agent says this may not be undone easily, or did not say.">one-way</span> : null}
-      {d.reversed_choice ? <span className="dec-reversed"><span className="pill ok">reversed</span>{` now ${d.reversed_choice}`}<span className="dim">{` · ${d.reversed_reason ?? ""}`}</span></span> : null}
-      {task ? <button className="link dec-task" type="button" onClick={() => go(`task-${task.id}`)}>{task.title ?? "the task"}</button> : null}
-      {task?.ts ? <span className="dim small">{` ${ago(task.ts)}`}</span> : null}
-      {done !== null ? <span className="dec-reversed"><span className="pill ok">reversed</span>{` now ${done}`}</span>
-        : form ? <ReverseForm d={d} others={others} onCancel={() => setForm(false)} onDone={setDone} />
-        : d.id && !d.reversed_choice ? <button className="link dec-reverse" type="button" onClick={() => setForm(true)}>Reverse</button> : null}
-    </div>
-  );
-}
-function ReverseForm({ d, others, onCancel, onDone }: { d: any; others: string[]; onCancel: () => void; onDone: (choice: string) => void }) {
-  const [pick, setPick] = useState(others[0] ?? "");
-  const [own, setOwn] = useState("");
-  const [why, setWhy] = useState("");
-  const first = useRef<HTMLSelectElement & HTMLInputElement>(null);
-  const ownRef = useRef<HTMLInputElement>(null);
-  useEffect(() => { (others.length ? first.current : ownRef.current)?.focus(); }, [others.length]);
-  const custom = !others.length || pick === "";
-  return (
-    <form className="dec-form" onSubmit={async (e) => {
-      e.preventDefault();
-      const choice = custom ? own : pick;
-      const r = await act(() => api("POST", `/api/decisions/${d.id}/reverse`, { choice, reason: why }), "Reversed. It is in the record.");
-      if (r) onDone(choice);
-    }}>
-      <select ref={first} className="dec-pick" aria-label="What you choose instead" hidden={!others.length} value={pick} onChange={(e) => setPick(e.target.value)}>
-        {others.map((o) => <option key={o} value={o}>{o}</option>)}<option value="">Something else…</option>
-      </select>
-      <input ref={ownRef} className="dec-own" placeholder="What you choose instead" hidden={!custom} value={own} onChange={(e) => setOwn(e.target.value)} />
-      <input className="dec-why" placeholder="Why, in a sentence" value={why} onChange={(e) => setWhy(e.target.value)} />
-      <button className="primary dec-save" type="submit">Reverse</button>
-      <button className="dec-cancel" type="button" onClick={onCancel}>Cancel</button>
-      <p className="dim small">Kept in the record as your decision in this area. It counts toward how much agents decide alone here; tell the agent in its task if its work should change.</p>
-    </form>
-  );
-}
-
 function Chip({ ic, name, title }: { ic: string; name: string; title: string }) {
   return <span className="cm-chip" title={title}><span className="ic">{ic}</span><span className="nm">{name}</span></span>;
 }
@@ -108,9 +56,6 @@ function ItemView({ item }: { item: Item }) {
       : <div className="say" data-kind={item.kind}>{item.text}</div>;
     case "asked": return <div className="say asked md-say" data-kind="ask"><span className="asked-label">Asks you</span><Markdown text={item.question} /></div>;
     case "event": return <div className="event" data-kind={item.kind}>{item.text}</div>;
-    case "decision": return <DecisionRow d={item.d} cls="event decision" />;
-    case "reversed": return <div className="event decision" data-kind="decision_reversed"><span className="pill info dec-area">{item.d.area ?? ""}</span>
-      {` You reversed "${item.d.was ?? ""}": now ${item.d.choice ?? ""}`}<span className="dim">{` · ${item.d.reason ?? ""}`}</span></div>;
   }
 }
 

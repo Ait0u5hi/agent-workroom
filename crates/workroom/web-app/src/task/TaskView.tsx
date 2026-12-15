@@ -26,8 +26,8 @@ export type Tab = "session" | "changes" | "record";
 export function StatePill({ task, id }: { task: any; id?: string }) {
   if (task.pending > 0) return <span id={id} className="pill bad">needs your answer</span>;
   if (turnFailed(task)) return <span id={id} className="pill bad" title={task.last_turn.outcome ?? ""}>turn failed</span>;
-  const [word, cls] = task.chat && ["idle", "reviewed"].includes(task.state) ? CHAT_IDLE : STATE_WORDS[task.state] ?? [task.state, ""];
-  return <span id={id} className={`pill ${cls} ${["working", "reviewing"].includes(task.state) ? "live" : ""}`}>{word}</span>;
+  const [word, cls] = task.chat && task.state === "idle" ? CHAT_IDLE : STATE_WORDS[task.state] ?? [task.state, ""];
+  return <span id={id} className={`pill ${cls} ${task.state === "working" ? "live" : ""}`}>{word}</span>;
 }
 export function CheckPill({ c, title }: { c: any; title?: string }) {
   if (!c) return null;
@@ -56,7 +56,7 @@ function useTask(id: number) {
         }
         if (e.kind === "note" && e.data?.text_back) setTextBack({ n: e.id, text: e.data.text_back });
         if (STREAM_KINDS.has(e.kind)) setExtra((xs) => [...xs, e as Ev]);
-        if (["ask", "answer", "state", "review", "result", "note", "check"].includes(e.kind)) soon();
+        if (["ask", "answer", "state", "result", "note", "check"].includes(e.kind)) soon();
       },
       gap: async () => { await queryClient.invalidateQueries({ queryKey: ["task", id] }); },
     });
@@ -84,8 +84,6 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   useEffect(() => { if (want) setTab(want.tab); }, [want?.n]);
   const [info, setInfo] = useState(false);
   const [looked, setLooked] = useState<string | null>(null);
-  const [sendback, setSendback] = useState("");
-  const sendbackRef = useRef<HTMLTextAreaElement>(null);
   const task = v?.task;
   const diff = useDiff(id, task?.head_sha, !!task);
   const files = useMemo(() => (diff.data ? parsePatch(diff.data.patch) : []), [diff.data]);
@@ -113,34 +111,29 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
 
   if (!v) return <div className="task-main"><div className="dim small">{error ? `The task could not be read: ${error.message}` : ""}</div></div>;
   const { project, sessions, permissions } = v;
-  const running = ["working", "reviewing"].includes(task.state);
-  const ready = ["idle", "reviewed"].includes(task.state);
-  const review = v.review ?? null;
-  const approved = review?.verdict === "approve" && review.current;
-  // Nothing to review or finish while the branch holds no change. Until the diff is read, the buttons stay as they were.
+  const running = task.state === "working";
+  const ready = task.state === "idle";
+  // Nothing to finish while the branch holds no change. Until the diff is read, the buttons stay as they were.
   const unchanged = !!diff.data && (diff.data.files?.length ?? 0) === 0;
   const failed = turnFailed(task);
   const check = v.check;
-  // A quick chat: no project of the person's, so nothing to review, check, update or finish; it can become a task.
+  // A quick chat: no project of the person's, so nothing to check, update or finish; it can become a task.
   const chat = !!v.chat;
   const show = {
     start: task.state === "new", stop: running, retry: failed,
-    review: !chat && ready && !unchanged,
-    merge: !chat && ready && approved && !unchanged,
-    anyway: !chat && ready && !approved && !unchanged,
+    merge: !chat && ready && !unchanged,
     check: !chat && !!project.check_command && !!task.worktree && !["merged", "discarded"].includes(task.state) && check?.state !== "running",
     update: !chat && ready, discard: !running && !["merged", "discarded"].includes(task.state),
     carry: chat && task.state !== "new",
   };
   const words = {
     merge: `Finish: merge into ${project.base_branch}`,
-    anyway: !review ? "Finish without a review" : !review.current ? "Finish anyway (changed since the review)" : "Finish anyway (the review did not approve)",
     update: `Update from ${project.base_branch}`,
     carry: "Make it a task",
   };
-  // The commit the person read in Review goes along, or the one this page knows of when they did not look: a merge of
+  // The commit the person read in Review & finish goes along, or the one this page knows of when they did not look: a merge of
   // anything else is refused.
-  const merge = (anyway: boolean) => taskAct("merge", { anyway, head: looked || task.head_sha || undefined }, "Merged.");
+  const merge = () => taskAct("merge", { head: looked || task.head_sha || undefined }, "Merged.");
   const retry = async () => {
     const last = [...(v.turns ?? [])].reverse().find((t: any) => roles[t.session_id] === "author");
     if (!last) return toast("There is no turn to try again. Send a follow-up instead.", true);
@@ -149,8 +142,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const actions = {
     start: () => taskAct("start", {}, "The agent is starting in its sandbox."),
     stop: () => taskAct("stop", {}, "Stopped."),
-    retry, review: () => taskAct("review", {}, "A second agent is reviewing the change."),
-    merge: () => merge(false), anyway: () => merge(true),
+    retry, merge,
     check: () => taskAct("check", {}, "The check runs."),
     update: () => taskAct("update", {}, "Updating from the base branch."),
     discard: async () => {
@@ -158,20 +150,19 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
       if (await taskAct("discard", {}, chat ? "Chat discarded." : "Task discarded.")) go("cockpit");
     },
     carry: () => carryChat(id),
-    sendback: async () => { if (await taskAct("sendback", { text: sendback }, "Sent back to the author.")) { setSendback(""); setTab("session"); } },
   };
   const button = (key: keyof typeof show, cls: string, label: string, title?: string) =>
     <button id={`act-${key}`} className={cls || undefined} type="button" hidden={!show[key]} title={title} onClick={() => void actions[key]()}>{label}</button>;
-  const phoneButtons = (["start", "retry", "stop", "merge", "anyway", "review", "carry"] as const).filter((k) => show[k]);
-  const phoneWords: Record<string, string> = { start: "Start the agent", retry: "Retry the turn", stop: "Stop", merge: words.merge, anyway: words.anyway, review: "Ask for review", carry: words.carry };
-  const phoneCls: Record<string, string> = { start: "primary", retry: "primary", stop: "", merge: "primary", anyway: "", review: "", carry: "" };
+  const phoneButtons = (["start", "retry", "stop", "merge", "carry"] as const).filter((k) => show[k]);
+  const phoneWords: Record<string, string> = { start: "Start the agent", retry: "Retry the turn", stop: "Stop", merge: words.merge, carry: words.carry };
+  const phoneCls: Record<string, string> = { start: "primary", retry: "primary", stop: "", merge: "primary", carry: "" };
 
   const cost = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
   const note = turnFailed(task) ? failWords(task.last_turn) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
   const projectName = chat ? CHAT_WORDS : st?.projects?.find((p: any) => p.id === task.project_id)?.name ?? project.name;
 
   // The reply box: the page's own commands are the task's buttons.
-  const SLASH: Record<string, keyof typeof show> = { review: "review", finish: "merge", update: "update", stop: "stop", start: "start" };
+  const SLASH: Record<string, keyof typeof show> = { finish: "merge", update: "update", stop: "stop", start: "start" };
   const ours = (name: string) => {
     const key = SLASH[name];
     if (!key || !show[key]) { toast(`/${name} cannot be used now.`, true); return false; }
@@ -232,18 +223,16 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         <SessionPane hidden={tab !== "session"} v={v} st={st} events={events} blocks={blocks} doing={doing} projectName={projectName}
           view={chatView(st, v, textBack)} bridge={bridge} onStop={() => void actions.stop()} />
         {tab === "changes" ? <ReviewPane id={id} v={v} diff={diff.data} diffError={diff.error as Error | null} files={files} setLooked={setLooked}
-          show={show} words={words} actions={actions} looked={looked} sendback={sendback} setSendback={setSendback} sendbackRef={sendbackRef} /> : <section id="pane-changes" className="review-screen" hidden />}
+          show={show} words={words} actions={actions} looked={looked} /> : <section id="pane-changes" className="review-screen" hidden />}
         {tab === "record" ? <RecordPane id={id} /> : <section id="pane-record" hidden />}
       </div>
       <Details v={v} st={st} files={files} diffPending={diff.isPending} fileCount={diff.data?.files?.length ?? 0} onClose={() => setInfo(false)}>
         {button("start", "primary", "Start the agent")}
         {button("merge", "primary", words.merge)}
-        {button("anyway", "", words.anyway)}
         {button("retry", "primary", "Retry the turn", "Send the failed turn's prompt again: the agent resumes its conversation")}
         {button("stop", "", "Stop")}
         {button("check", "", "Run the check", "Run the project's check command on this task's work now, in a sandbox of its own")}
         {button("update", "", words.update, "Merge the base branch into this task's branch. Where both changed the same lines, the agent is asked to resolve it.")}
-        {button("review", "", "Ask for review")}
         {button("carry", "", words.carry, "Start a task on one of your projects with what was said in this chat")}
         {button("discard", "danger", "Discard", "Give this task up: its worktree is removed, its branch stays in the project.")}
       </Details>
@@ -263,7 +252,7 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
   const [, tick] = useState(0);
   const task = v.task;
   const perms: any[] = v.permissions ?? [];
-  const working = ["working", "reviewing"].includes(task.state) && !perms.length;
+  const working = task.state === "working" && !perms.length;
   // A conversation read to its end stays at its end as it grows and as its box gets smaller (the working row, waiting
   // messages or a longer reply under it, a phone's keyboard), so the last message is not hidden under them.
   useEffect(() => {
@@ -294,7 +283,7 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
   const turn = [...(v.turns ?? [])].reverse().find((t: any) => t.state === "running");
   const since = turn?.started_ts ?? task.state_ts ?? Date.now() / 1000;
   const s = Math.max(0, Math.floor(Date.now() / 1000 - since));
-  const who = task.state === "reviewing" ? "The reviewer" : agentName("author");
+  const who = agentName("author");
   const what = doing?.words === "check" ? "Workroom is running the project's check" : `${who} is ${doing?.words ?? "working"}`;
   void st;
   return (
@@ -313,7 +302,7 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
       <div id="asks" ref={asks}>{perms.map((p) => (p.tool === "AskUserQuestion" ? <QuestionCard key={p.id} p={p} /> : <PermissionCard key={p.id} p={p} projectName={projectName} />))}</div>
       <div className="composer" id="composer"><ChatBox key={task.id} view={view} bridge={bridge} /></div>
       <div className="cm-hint dim small"><span><kbd>Enter</kbd> send</span><span><kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span><span><kbd>/</kbd> commands</span><span><kbd>@</kbd> files</span>
-        <span id="cm-hint-run">{["working", "reviewing"].includes(task.state) ? <><kbd>Esc</kbd> stop</> : null}</span></div>
+        <span id="cm-hint-run">{task.state === "working" ? <><kbd>Esc</kbd> stop</> : null}</span></div>
     </section>
   );
 }

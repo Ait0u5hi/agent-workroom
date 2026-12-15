@@ -26,22 +26,23 @@ export function local(text: unknown): string {
   if (!home) return text;
   return text.replaceAll(new RegExp(`${home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/sessions/s\\d+/work/?`, "g"), "");
 }
+// `reviewer` is the role of a session in which an earlier version ran a review: its messages are still in the task.
 export const agentName = (role?: string) => (role === "reviewer" ? "Reviewer" : capital(getAppState()?.agent?.id ?? "agent"));
 
 // Where a task stands. A task whose agent asks something waits on the person, whatever its state says; a turn that
-// failed leaves the task waiting too, with nothing new to review or finish.
+// failed leaves the task waiting too, with nothing new to finish.
 // A quick chat that answered is not waiting on the person as a task's work is.
 export const CHAT_IDLE: [string, string] = ["answered", ""];
-export const STATE_WORDS: Record<string, [string, string]> = { new: ["not started", ""], working: ["agent working", "info"], reviewing: ["under review", "info"], idle: ["ready for you", "warn"], reviewed: ["reviewed", "ok"], merged: ["finished", "ok"], discarded: ["discarded", ""] };
-export const turnFailed = (t: any) => ["idle", "reviewed"].includes(t.state) && t.last_turn?.state === "failed";
+export const STATE_WORDS: Record<string, [string, string]> = { new: ["not started", ""], working: ["agent working", "info"], idle: ["ready for you", "warn"], merged: ["finished", "ok"], discarded: ["discarded", ""] };
+export const turnFailed = (t: any) => t.state === "idle" && t.last_turn?.state === "failed";
 export function stageOf(t: any) {
   if (t.pending > 0) return "asks";
   if (t.state === "new") return "new";
-  if (["working", "reviewing"].includes(t.state)) return "running";
+  if (t.state === "working") return "running";
   if (turnFailed(t)) return "failed";
   // A quick chat that answered waits on nothing: it is read when the person comes back to it.
-  if (t.chat && ["idle", "reviewed"].includes(t.state)) return "chat";
-  if (t.state === "idle" || t.state === "reviewed") return t.review && t.review_current ? "reviewed" : "yours";
+  if (t.chat && t.state === "idle") return "chat";
+  if (t.state === "idle") return "yours";
   if (t.state === "merged") return "finished";
   return "other";
 }

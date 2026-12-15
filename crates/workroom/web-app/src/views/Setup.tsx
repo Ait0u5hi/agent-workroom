@@ -87,7 +87,7 @@ function Rules({ v, setV }: StepProps) {
         );
       })}
       {v.said ? <div className="banner info spaced" id="su-rules-said">Saved. Agents use a rule at once. "Before you start", a step further on, shows it.</div> : null}
-      <div className="dim small spaced">A question an agent asks you is always yours to answer, and a second agent that reviews a change may only read.</div>
+      <div className="dim small spaced">A question an agent asks you is always yours to answer.</div>
     </div>
   );
 }

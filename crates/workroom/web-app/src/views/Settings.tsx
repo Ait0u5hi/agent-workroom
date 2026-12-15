@@ -374,7 +374,6 @@ export function ProjectSettingsDialog() {
           </section>
         ))}
         <ProjectAllowed id={v.project} list={v.allowed ?? []} reload={async () => setV(await api("GET", `/api/projects/${v.project}/settings`))} />
-        <DecisionAreas id={v.project} areas={v.decision_areas ?? ""} />
       </div>
       <dl id="ps-file" className="facts small">
         <dt>The project</dt><dd className="mono">{v.path}</dd>
@@ -386,22 +385,6 @@ export function ProjectSettingsDialog() {
   );
 }
 
-// The areas a project's decisions are sorted by: the person's own words, told to its agents. None: each agent uses its own.
-function DecisionAreas({ id, areas }: { id: number; areas: string }) {
-  const [text, setText] = useState(areas);
-  const [changed, setChanged] = useState(false);
-  const saveAreas = async () => {
-    const r = await act(() => api("POST", `/api/projects/${id}/decision-areas`, { areas: text }), "Saved: agents of this project are told these areas from their next turn.");
-    if (r) { setText(r.areas); setChanged(false); await loadState().catch(() => {}); }
-  };
-  return (
-    <section className="settings-sec" data-section="decision-areas"><h3>Decision areas</h3>
-      <p className="dim small">Agents report the decisions they make, each with an area. Name this project's areas, separated by commas, to sort them in Decisions.</p>
-      <div className="row"><input type="text" id="ps-areas" value={text} placeholder="e.g. gameplay, art, sound (none: the agent's own words)" autoComplete="off" onChange={(e) => { setText(e.target.value); setChanged(true); }} />
-        <button id="ps-areas-save" type="button" disabled={!changed} onClick={() => void saveAreas()}>Save</button></div>
-    </section>
-  );
-}
 // What a person allowed for every task of a project, in answer to an agent's request, each with a way to take it back.
 // These are answers, not settings: they hold at once, are written to the record, and do not change "Before you start".
 function ProjectAllowed({ id, list, reload }: { id: number; list: any[]; reload: () => Promise<void> }) {

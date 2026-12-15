@@ -7,7 +7,7 @@ import { toast } from "./toast";
 // too, unless that task is open in a page they are looking at. What was there when the page loaded is not announced.
 const TITLE = "Workroom";
 export const NOTIFY_KEY = "workroom.notify";
-const READY_STATES = new Set(["idle", "reviewed"]);
+const READY_STATES = new Set(["idle"]);
 const seen: { asks: Set<number> | null; states: Map<number, string> | null } = { asks: null, states: null };
 
 // The tab's icon: the logo, with an amber dot while something waits on the person, a green one while agents work.
@@ -45,7 +45,7 @@ export function useNoticeWaiting(st: any, openId: number | null) { // eslint-dis
   useEffect(() => {
     if (!st) return;
     const waiting: any[] = st.waiting ?? []; // eslint-disable-line @typescript-eslint/no-explicit-any
-    const running = (st.tasks ?? []).filter((t: any) => ["working", "reviewing"].includes(t.state)).length; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const running = (st.tasks ?? []).filter((t: any) => t.state === "working").length; // eslint-disable-line @typescript-eslint/no-explicit-any
     document.title = `${waiting.length ? `(${waiting.length}) ` : ""}${running ? `${running} running · ` : ""}${TITLE}`;
     favicon(waiting.length ? "#e8a93b" : running ? "#4cc38a" : null);
     const asks = new Set<number>(waiting.map((w) => w.permission_id));

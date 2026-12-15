@@ -21,6 +21,8 @@ const ACTION_WORDS: Record<string, (d: any) => string> = {
   "task.discard": () => "discarded", "task.sendback": () => "sent back to the author", "task.update": () => "updated from the base",
   "permission.ask": (d) => (d.tool === "AskUserQuestion" ? `asks: ${d.what ?? "a question"}` : `asks to use ${d.tool ?? "a tool"}${d.what ? `: ${d.what}` : ""}`),
   "permission.answer": (d) => (d.tool === "AskUserQuestion" ? (d.decision === "deny" ? "declined a question" : "answered a question") : `${d.decision === "deny" ? "denied" : d.decision === "allow_always" ? "always allowed" : "allowed"} ${d.prefix ? `commands that start with "${d.prefix}"` : d.tool ?? ""}${d.scope === "project" ? " in this project" : ""}`),
+  // Entries of earlier versions, which kept agents' decisions and ran a review of their own: a record that has them
+  // is still read in words (`decision`, `project.decision_*`, `review.*`, `task.sendback`).
   decision: (d) => `decided (${d.area}): ${d.choice}${(d.options ?? []).length > 1 ? ` over ${d.options.filter((o: string) => o !== d.choice).join(", ")}` : ""}${d.reversible === false ? ", which may not be undone easily" : ""}${d.reverses ? `, reversing entry ${d.reverses}` : ""}`,
   "project.decision_level": (d) => `set how much agents decide alone in ${d.area} (project ${d.project}) from ${AUTONOMY_WORDS[d.from] ?? d.from} to ${AUTONOMY_WORDS[d.to] ?? d.to}${d.because ? `: ${d.because}` : ""}`,
   "project.decision_proposal_put_off": (d) => `put off the proposal for ${d.area} (project ${d.project}) for 4 weeks`,

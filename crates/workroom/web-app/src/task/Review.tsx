@@ -1,8 +1,8 @@
 // Review & finish: the change as the person reads it before finishing. The files on the left, one file's diff (or all
-// of them) in the middle, the check and the second agent's review on the right, and a bar whose Finish takes the commit
+// of them) in the middle, the check and the record on the right, and a bar whose Finish takes the commit
 // read here: a finish of any other commit is refused.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useEffect, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { seconds, short } from "../lib/words";
@@ -46,10 +46,9 @@ function Diff({ files, file, patch }: { files: DiffFile[]; file: string | null; 
   return <div id="diff" className="diff numbered">{rows}</div>;
 }
 
-export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, words, actions, looked, sendback, setSendback, sendbackRef }: {
+export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, words, actions, looked }: {
   id: number; v: any; diff: any; diffError: Error | null; files: DiffFile[]; setLooked: (head: string | null) => void;
   show: Record<string, boolean>; words: Record<string, string>; actions: Record<string, () => unknown>; looked: string | null;
-  sendback: string; setSendback: (s: string) => void; sendbackRef: RefObject<HTMLTextAreaElement | null>;
 }) {
   const [file, setFile] = useState<string | null>(null);
   const rec = useQuery({ queryKey: ["task", id, "record6"], queryFn: () => api("GET", `/api/record?task=${id}&limit=6`).catch(() => null) });
@@ -57,17 +56,15 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
   useEffect(() => { if (diff) setLooked(diff.head || null); }, [diff, setLooked]);
   useEffect(() => { if (file && !files.some((f) => f.path === file)) setFile(null); }, [files, file]);
   const { task, project } = v;
-  // A quick chat has files to read and nothing to finish: no base branch, check, review or send back.
+  // A quick chat has files to read and nothing to finish: no base branch and no check.
   const chat = !!v.chat;
-  const ready = ["idle", "reviewed"].includes(task.state);
   const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
   const count = diff?.files?.length ?? 0;
+  // A session an earlier version ran a review in is not the task's agent.
   const author = v.sessions.filter((x: any) => x.role !== "reviewer").map((x: any) => x.id);
   const said = [...v.events].reverse().find((e: any) => e.kind === "say" && author.includes(e.session_id));
   const spent = (v.turns ?? []).reduce((n: number, t: any) => n + Math.max(0, (t.ended_ts || t.started_ts) - t.started_ts), 0);
-  const r = v.review ?? null;
   const c = v.check;
-  const running = task.state === "reviewing";
   const verified = useVerified().data;
   const head = short(looked ?? "").slice(0, 7);
   const bar = (key: string, cls: string, label: string) => <button id={`fin-${key === "merge" ? "merge" : key}`} className={cls || undefined} type="button" hidden={!show[key]} onClick={() => void actions[key]()}>{label}</button>;
@@ -75,7 +72,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
     <section id="pane-changes" className="review-screen">
       <div className="rv-top">
         <div className="box rv-summary">
-          <div id="rv-by" className="dim small">{diff ? `Worked for ${spent < 60 ? `${Math.round(spent)}s` : `${Math.round(spent / 60)}m`} · written by the agent${chat ? "" : r ? ", checked by the reviewer" : ", not reviewed yet"}` : ""}</div>
+          <div id="rv-by" className="dim small">{diff ? `Worked for ${spent < 60 ? `${Math.round(spent)}s` : `${Math.round(spent / 60)}m`} · written by the agent` : ""}</div>
           <h4>What the agent said last</h4>
           <div id="rv-said" className="say md-say">{diff ? (said?.data?.text ? <Markdown text={said.data.text} /> : "(the agent said nothing)") : ""}</div>
         </div>
@@ -93,9 +90,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
           <div id="diff-head" className="mono small dim">{diffError ? diffError.message : !diff ? "" : diff.head ? `${diff.branch} @ ${short(diff.head).slice(0, 7)} → ${project.base_branch} @ ${short(diff.base).slice(0, 7)} · ${count} file${count === 1 ? "" : "s"} +${add} −${del}` : "The task has no worktree yet."}</div>
         </div>
         <div className="row">
-          <button id="fin-sendback" type="button" hidden={!ready} onClick={() => { sendbackRef.current?.focus(); sendbackRef.current?.scrollIntoView({ block: "center" }); }}>Send back…</button>
           {bar("update", "", words.update)}
-          {bar("anyway", "", words.anyway)}
           {bar("merge", "primary", head && show.merge ? `Finish ${head}` : words.merge)}
         </div>
       </div>}
@@ -122,20 +117,6 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
                 <div className="dim">{`${c.head === diff?.head ? "on the commit you read" : `on ${short(c.head).slice(0, 7)}, not the commit you read`}${c.state === "running" ? "" : ` · ${seconds(c.duration_ms)}`}${c.why ? ` · ${c.why}` : ""}`}</div>
                 {c.output && c.state !== "passed" ? <pre className="step-out">{String(c.output).split("\n").slice(-12).join("\n")}</pre> : null}</>}
           </div>
-          <div className="row spaced"><h4 className="rv-h">Second-agent review</h4>
-            <span id="rv-verdict" className={`pill ${r ? (r.verdict === "approve" && r.current ? "ok" : "bad") : ""}`}>{r ? (r.verdict === "approve" ? "approve" : r.verdict === "request_changes" ? "changes asked" : "no verdict") : running ? "reviewing" : "not yet"}</span></div>
-          <div id="review-body">
-            {!r ? <>
-              <div className="dim small">{running ? "A second agent is reviewing the change now. Its output is in the conversation." : "No review yet. A review is a second agent in its own sandbox: it gets the change and may only read."}</div>
-              {running || !show.review ? null : <button className="spaced" type="button" onClick={() => void actions.review()}>Ask for review</button>}
-            </> : <>
-              {r.current ? null : <div className="banner bad" id="review-stale">{`This review is of an earlier state of the change (commit ${short(r.head).slice(0, 7) || "unknown"}). The change has moved on since, so the review does not cover it: review again before you finish.`}</div>}
-              <div className="dim small" id="review-verdict">{r.verdict === "approve" ? "The reviewer approves." : r.verdict === "request_changes" ? "The reviewer asks for changes." : "The review ended without a verdict."}</div>
-              <div className="review-text md-say">{r.summary ? <Markdown text={r.summary} /> : "(the reviewer wrote nothing)"}</div>
-            </>}
-          </div>
-          <label className="field spaced">Send back with a note<textarea id="sendback-note" ref={sendbackRef} placeholder="What the author should change (optional)" value={sendback} onChange={(e) => setSendback(e.target.value)} /></label>
-          <button id="act-sendback" className="wide-btn" type="button" disabled={!ready} onClick={() => void actions.sendback()}>Send back to the agent</button>
           </>}
           <h4 className="rv-h spaced" id="rv-record-title">Record for this task</h4>
           <div id="rv-record" className="mono small">

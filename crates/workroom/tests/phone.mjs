@@ -92,7 +92,7 @@ try {
       }
       await tap("#tab-more");
       ok(await shown("#more .panel"), `${at}: tapping More opens its sheet`);
-      for (const view of ["decisions", "record", "sandbox"]) {
+      for (const view of ["record", "sandbox"]) {
         if (await hidden("#more .panel")) await tap("#tab-more");
         await tap(`#more [data-view=${view}]`);
         ok(await page.evaluate((v) => location.hash === `#${v}` && !document.querySelector(`#view-${v}`)?.hidden, view), `${at}: tapping ${view} in More opens it`, await page.evaluate(() => location.hash));
