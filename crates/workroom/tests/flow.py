@@ -2102,6 +2102,8 @@ def local_models(base, others):
               and added["account"]["sign_in_command"] is None and "no sign-in" in added["said"],
               "a local-model account is a table of the settings file with its server and model, and has no sign-in command", str(added)[:400])
         h.ok("POST", "/api/accounts", {"id": "down", "kind": "claude", "base_url": "http://127.0.0.1:9", "model": "m"})
+        page_port = int(h.url.rsplit(":", 1)[1])
+        h.ok("POST", "/api/accounts", {"id": "page", "kind": "claude", "base_url": f"http://localhost:{page_port}", "model": "m"})
 
         # The list: what each account says of its own use, asked of the program or the server, and nothing more.
         listed = h.ok("GET", "/api/accounts")
@@ -2125,12 +2127,18 @@ def local_models(base, others):
         check("someone" not in json.dumps(listed) and '"Pro"' not in json.dumps(listed), "whose account it is, and the rest of what a program says, is not kept")
 
         # Offered for a task: "Before you start" asks again and names the server.
-        h.ok("POST", "/api/settings", {"key": "agent.kinds", "value": "local"})
+        h.ok("POST", "/api/settings", {"key": "agent.kinds", "value": "local,page"})
         c = h.ok("GET", "/api/consent")
         text = json.dumps(c)
         check(c["accepted"] is False and "account local" in text and f"your own model server {url}" in text and "no sign-in file" in text,
               "offering the account asks \"Before you start\" again, which names its server and that it has no sign-in", text[:700])
         h.ok("POST", "/api/consent", {"hash": c["hash"]})
+
+        # An account whose server is this page: the page answers an agent's requests, so its task does not start.
+        tp = h.ok("POST", "/api/tasks", {"project_id": project, "title": "On the page", "prompt": "model hello", "kind": "page"})["id"]
+        status, said = h.call("POST", f"/api/tasks/{tp}/start")
+        check(status == 409 and "Workroom's own page" in said.get("error", "") and not h.ok("GET", f"/api/tasks/{tp}")["turns"],
+              "a task whose account's base_url is this page's own port does not start", f"{status} {said}"[:400])
 
         # A task on it: the stand-in sends a message as the real program does, and tries other ways out.
         envs = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]

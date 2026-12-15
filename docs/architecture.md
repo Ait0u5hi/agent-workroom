@@ -89,6 +89,10 @@ What is promised of it:
   plain request in a session without a model server. The proxy still adds and removes nothing. Each connection is
   counted under the server's name, as a tunnel is; the requests inside one connection are not counted one by one,
   as the bytes inside a tunnel are not read.
+- **It is never this page.** A server address on this page's own port, on a loopback address, `localhost`, every
+  address, or the host the page was started on, is refused when the session would start (409): the page takes no
+  password from this machine and answers the agent's own permission requests, so an agent joined to it could approve
+  itself. A test in `tests/flow.py` holds it.
 - **It has no sign-in and no key.** No sign-in file is shown to its sandbox, the default login's neither. The token
   the program is given is a fixed placeholder that says what it is. Only such an account is given a base address
   and a token: an account with a sign-in never is, because Claude Code prefers them to its sign-in.

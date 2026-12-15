@@ -10,7 +10,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   shown. A task on such an account reaches that one server and no other place. The proxy has a second way out for a
   plain HTTP server: a plain request to the sandbox's own address is joined to the account's server, and a request
   that names a place is refused as before. The address is a scheme, a host and a port only; a `login_dir` beside it
-  is refused. An account with an API key is not built yet: no key is taken anywhere.
+  is refused. A server address that is Workroom's own page (its port, on this machine) is refused when a task would
+  start, since the page answers the agent's own requests. An account with an API key is not built yet: no key is taken
+  anywhere.
 - `GET /api/accounts` gains `usage`, what each account says of its own use: Claude Code's sign-in and its expiry,
   Antigravity CLI's plan quota and reset times (`agy usage --json`, version 1.5.22 or later), and whether a
   local-model account's server answers. Unknown is shown as unknown. Nothing is read from a sign-in, and no task is

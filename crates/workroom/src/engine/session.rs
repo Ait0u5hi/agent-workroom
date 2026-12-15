@@ -220,6 +220,19 @@ impl Engine {
         if let Some(why) = agent.program_problem() {
             return Err(no(409, why));
         }
+        // A model server's address that is this page: the page answers the agent's own requests, so it is never one.
+        if let Some(server) = &agent.server {
+            if self.is_this_page(&server.host, server.port) {
+                return Err(no(
+                    409,
+                    format!(
+                        "the account's base_url names Workroom's own page ({}:{}): an agent must not reach the page that \
+                         answers its requests. Point base_url at the model server's own port.",
+                        server.host, server.port
+                    ),
+                ));
+            }
+        }
         let dir = self.home.join("sessions").join(format!("s{sid}"));
         let pending = self.row("sessions", sid)?["work_pending"]
             .as_str()
