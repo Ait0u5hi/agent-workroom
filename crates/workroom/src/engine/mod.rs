@@ -50,6 +50,7 @@ mod session;
 mod settings_page;
 mod tasks;
 mod turn;
+mod usage;
 use proxy::Proxy;
 
 /// The longest line taken from the agent. A longer one ends the turn.

@@ -11,6 +11,7 @@
 //!   "person"); one the record could not take is taken back.
 //! - A local-model account (`base_url` and `model`, `agent::server`) has no sign-in: its program is not asked about
 //!   one, and the list shows its server and model instead.
+//! - Each row has `usage`, what the account says of its own use (`usage.rs`), asked with the rest and not stored.
 //! - Workroom signs nobody in and moves no sign-in: the command is for the person's own terminal.
 //! - An account is offered for a task once `agent.kinds` names it, and "Before you start" asks again then.
 
@@ -176,6 +177,21 @@ impl Engine {
                                 json!({"known": false}),
                             ),
                         };
+                        // What the account says of its own use (`usage.rs`): asked of the program or of the
+                        // person's own server, never read from a sign-in.
+                        let usage = match (&row.server, row.kind, &row.program) {
+                            (Some(server), _, _) => usage::server_answers(server),
+                            (None, AgentKind::Claude, _) => usage::claude_usage(&status),
+                            // Antigravity CLI has the one login of this machine, whichever account names it.
+                            (None, AgentKind::Antigravity, Some(p)) => {
+                                usage::agy_usage(p, said.as_deref().ok())
+                            }
+                            (None, _, None) => json!({"known": false, "why": "its program was not found"}),
+                            (None, kind, _) => json!({
+                                "known": false,
+                                "why": format!("{} has no command that says its usage", kind.name()),
+                            }),
+                        };
                         let at = |p: &Option<PathBuf>| p.as_ref().map(|p| from_home(p, home.as_deref()));
                         json!({
                             "id": row.id,
@@ -195,6 +211,7 @@ impl Engine {
                             "signed_in": if row.server.is_some() { "none" } else { signed_in(&status) },
                             "base_url": row.server.as_ref().map(|s| s.base_url()),
                             "model": row.server.as_ref().map(|s| s.model.clone()),
+                            "usage": usage,
                             "sign_in_method": status["method"],
                             "expires": status["until"],
                             "sign_in_unknown_why": status["why"],

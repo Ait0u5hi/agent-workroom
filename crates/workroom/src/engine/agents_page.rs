@@ -21,15 +21,15 @@ const ASK_TIME: Duration = Duration::from_secs(15);
 const MAX_ANSWER: u64 = 64 << 10;
 
 /// What a program printed and how it ended.
-struct Answer {
-    status: ExitStatus,
-    out: String,
+pub(super) struct Answer {
+    pub(super) status: ExitStatus,
+    pub(super) out: String,
 }
 
 /// Run a program with no input, in the system's temporary folder, and read what it prints, waiting at most `wait`.
 /// `env` is set for this one run, on top of what Workroom itself runs with: the variable that points the program at
 /// an account's own folder (`agent::accounts`).
-fn ask(
+pub(super) fn ask(
     program: &Path,
     args: &[&str],
     wait: Duration,
