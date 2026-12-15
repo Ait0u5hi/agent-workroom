@@ -1093,6 +1093,7 @@ impl Engine {
                 .iter()
                 .map(|s| s["cost_usd"].as_f64().unwrap_or(0.0))
                 .sum();
+            actions::show_own_agent(task);
             task["pending"] = json!(n);
             task["chat"] = json!(chats_id.as_ref() == Some(&task["project_id"]));
             // What its turns reported, added up. Where none reported a cost and one said why not, the total is
@@ -1230,6 +1231,8 @@ impl Engine {
         // Where the task stands in its workflow: its step, whether it waits for the person and why, the words
         // offered, and what the workflow last did.
         let workflow = self.flow_view(&task);
+        // The item's agent is the one it was made to run as; the one a step put on it is beside it (`agent_on`).
+        actions::show_own_agent(&mut task);
         Ok(json!({
             "task": task,
             "project": project,

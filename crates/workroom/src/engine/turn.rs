@@ -75,6 +75,19 @@ impl Engine {
                 "this session is a review that an earlier version of Workroom ran; it is kept to read and is not continued",
             ));
         }
+        // Whose turn it is, when no step's action starts it (a person's message, Workroom's own request): the
+        // agent of the step the item is in, or the item's own where the step names none. The agent a step
+        // before put on the item does not take it, and does not go on in its conversation.
+        let (s, task) = if by == "person" || by == "workroom" {
+            if let Some(first) = self.agent_for_turn(&task, sid)? {
+                if extra.preface.is_empty() {
+                    extra.preface = first;
+                }
+            }
+            (self.row("sessions", sid)?, self.row("tasks", task_id)?)
+        } else {
+            (s, task)
+        };
         // Decided once, here, for the whole turn: a step whose `access` is `read` gives its agent the work to read
         // and nothing to change. It holds for every turn that starts while the task is in the step, whoever starts
         // it (the workflow, or a person's message).

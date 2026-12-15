@@ -216,6 +216,40 @@ impl At {
     }
 }
 
+/// The agent `put_step_agent` put on an item: what the item's row says of it now (`kind`, `named_agent`,
+/// `agent_name` and the rest), and whether it is another agent than the one that ran last.
+pub(super) struct AgentPut {
+    pub switched: bool,
+    pub now_is: BTreeMap<&'static str, String>,
+}
+
+/// The agent an item was made to run as: what its row said (`kind`, `named_agent`, `agent_name` and the rest)
+/// before a step of its workflow put its own agent on it, else what the row says now.
+pub(super) fn own_agent_of(task: &Value) -> Value {
+    task["own_agent"]
+        .as_str()
+        .and_then(|t| serde_json::from_str::<Value>(t).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| {
+            json!({"kind": task["kind"], "named_agent": task["named_agent"], "agent_name": task["agent_name"]})
+        })
+}
+
+/// An item as a reader gets it: `named_agent` and `agent_name` are the agent the item was made to run as, as
+/// they always were for an item no step put another agent on. The agent a step of its workflow put on it, when
+/// that is another one, is `agent_on`: the one that ran last, whose model and mode the row holds.
+pub(super) fn show_own_agent(task: &mut Value) {
+    let own = own_agent_of(task);
+    let on = json!({"agent": task["named_agent"], "name": task["agent_name"]});
+    let differs = own["named_agent"] != on["agent"];
+    for k in ["named_agent", "agent_name"] {
+        if task.get(k).is_some() {
+            task[k] = own[k].clone();
+        }
+    }
+    task["agent_on"] = if differs { on } else { Value::Null };
+}
+
 /// What an action leaves to do.
 enum Did {
     /// Go on with the next action of the list.
@@ -280,7 +314,7 @@ impl Engine {
         Ok(())
     }
 
-    fn on_own_workflow(task: &Value) -> bool {
+    pub(super) fn on_own_workflow(task: &Value) -> bool {
         !matches!(task["workflow"].as_str(), None | Some("") | Some(BUILTIN))
     }
 
@@ -925,20 +959,15 @@ impl Engine {
         Ok(())
     }
 
-    // ------------------------------------------------------------------ start_agent
+    // ------------------------------------------------------------------ whose turn it is
 
-    /// Put the step's agent on the task and begin a turn, as a person's start or follow-up does. Whoever the step
-    /// names is one of the organization's named agents as its file is now; a step that names none runs as the
-    /// agent the task was made to run as.
-    fn act_start_agent(self: &Arc<Self>, at: &At, chain: &mut Chain) -> Result<(), String> {
-        let task_id = at.task_id;
-        let task = self.row("tasks", task_id).map_err(|r| r.text)?;
-        if self.running_session(task_id).map_err(|r| r.text)?.is_some() {
-            return Err(
-                "a turn is running in this item already, so the step's agent was not started: a turn is never started over another"
-                    .into(),
-            );
-        }
+    /// Put on the item the agent of the step it is in: the step's `agent`, one of the organization's named agents
+    /// as its file is now, or, for a step that names none, the agent the item was made to run as. It is asked
+    /// before every turn that starts in the step, whoever starts it (the step's `start_agent`, or a person's
+    /// message): the agent of a step the item has left never takes a turn in the next one. Says whether another
+    /// agent than the one that ran last is on the item now.
+    pub(super) fn put_step_agent(&self, task: &Value, step: &Value) -> Result<AgentPut, String> {
+        let task_id = task["id"].as_i64().unwrap_or(0);
         let project = self
             .row("projects", task["project_id"].as_i64().unwrap_or(0))
             .map_err(|r| r.text)?;
@@ -956,7 +985,7 @@ impl Engine {
             "effort",
             "mode",
         ];
-        let step_agent = at.step["agent"].as_str().unwrap_or("");
+        let step_agent = step["agent"].as_str().unwrap_or("");
         let mut now_is: BTreeMap<&str, String> = KEPT.iter().map(|k| (*k, text(k))).collect();
         if !step_agent.is_empty() {
             let unusable =
@@ -1032,6 +1061,162 @@ impl Engine {
         .map_err(|r| r.text)?;
         // Whoever runs must be offered still: the task does not run with another agent or login instead.
         self.agent_of_task(task_id).map_err(|r| r.text)?;
+        Ok(AgentPut {
+            switched: was != (get("kind"), get("named_agent")),
+            now_is,
+        })
+    }
+
+    /// Before a turn that no step's action starts (a person's message, a start by hand, Workroom's own request
+    /// to resolve a merge): the agent of the step the item is in takes it, never the one a step before left on
+    /// the item. Gives what the agent is told first when it is another one than ran last, since its conversation
+    /// is new and it knows nothing of the item. An item on the built-in workflow has one agent, and nothing
+    /// changes for it.
+    pub(super) fn agent_for_turn(&self, task: &Value, sid: i64) -> R<Option<String>> {
+        if !Self::on_own_workflow(task) {
+            return Ok(None);
+        }
+        let parsed = self.version(task["workflow_sha"].as_str().unwrap_or(""))?;
+        let Some(step) = step_of(&parsed, task["step"].as_str().unwrap_or("")) else {
+            return Ok(None);
+        };
+        let task_id = task["id"].as_i64().unwrap_or(0);
+        let put = self
+            .put_step_agent(task, step)
+            .map_err(|why| no(409, format!("the message was not sent: {why}")))?;
+        if !put.switched {
+            return Ok(None);
+        }
+        self.fresh_conversation(task_id, sid)
+            .map_err(|e| no(500, e))?;
+        let name = put.now_is.get("agent_name").cloned().unwrap_or_default();
+        let text = |k: &str| task[k].as_str().unwrap_or("");
+        let told = format!(
+            "Another agent worked on this item before you, in another step of its workflow; its work is in your working folder. The item: {}\n\n{}",
+            text("title"),
+            text("prompt")
+        );
+        self.note(
+            task_id,
+            "workroom",
+            "task.agent",
+            json!({"session": sid, "step": step["id"], "agent": put.now_is.get("named_agent"), "name": name,
+                "runs": self.agent_id(task_id), "of": if step["agent"].as_str().is_some_and(|a| !a.is_empty()) { "step" } else { "item" },
+                // What it is told before the message, in full: its conversation is new.
+                "new_conversation": true, "told": clip(&told, 6000)}),
+        );
+        self.emit(
+            task_id,
+            sid,
+            "note",
+            json!({"text": format!(
+                "{} takes this turn, in a conversation of its own: the agent that worked last was another step's.",
+                if name.is_empty() { "The item's agent".to_string() } else { name }
+            )}),
+        );
+        Ok(Some(told))
+    }
+
+    /// Who a message a person writes to the item now would go to, for the item's view: the agent (`agent` is a
+    /// named agent's id, empty for the project's own), the account it runs with, whether it is the step's agent
+    /// or the item's own (`of`), and whether its turn may change the work (`access`). The same rule as
+    /// `put_step_agent`, asked without changing anything.
+    pub(super) fn reply_to(&self, task: &Value) -> Value {
+        let task_id = task["id"].as_i64().unwrap_or(0);
+        let dir = self
+            .row("projects", task["project_id"].as_i64().unwrap_or(0))
+            .ok()
+            .and_then(|p| p["path"].as_str().map(str::to_string))
+            .unwrap_or_default();
+        let account = |kind: &str| {
+            self.agent_of_kind(&dir, kind)
+                .map_or(Value::Null, |a| json!(a.id))
+        };
+        let text = |k: &str| task[k].as_str().unwrap_or("").to_string();
+        let own = own_agent_of(task);
+        let item = |access: &str, step: Value| {
+            json!({"agent": own["named_agent"], "name": own["agent_name"], "account": account(own["kind"].as_str().unwrap_or("")),
+                "of": "item", "access": access, "step": step, "by": "message"})
+        };
+        if !Self::on_own_workflow(task) {
+            return item("write", Value::Null);
+        }
+        let step = self
+            .version(&text("workflow_sha"))
+            .ok()
+            .and_then(|p| step_of(&p, &text("step")).cloned());
+        let Some(step) = step else {
+            return item("write", Value::Null);
+        };
+        let access = if step["access"] == crate::workflows::ACCESS_READ {
+            "read"
+        } else {
+            "write"
+        };
+        // A step that says what a message sets off: its list is what happens with the message.
+        let open = !["merged", "discarded"].contains(&text("state").as_str());
+        let listed = step["on"]["comment"]
+            .as_array()
+            .filter(|a| !a.is_empty() && open && step["final"] != json!(true));
+        let by = if listed.is_some() {
+            "comment"
+        } else {
+            "message"
+        };
+        if listed.is_some_and(|a| !a.iter().any(|x| x == "start_agent")) {
+            return json!({"agent": null, "name": null, "account": null, "of": "workflow", "access": access,
+                "step": step["id"], "by": by});
+        }
+        let mut to = match step["agent"].as_str().filter(|a| !a.is_empty()) {
+            None => item(access, step["id"].clone()),
+            Some(id) => match agents_page::named_agent(&self.org_of_task(task_id), id) {
+                Ok(a) => {
+                    json!({"agent": a.id, "name": a.name, "account": account(a.runs_as()), "of": "step",
+                    "access": access, "step": step["id"]})
+                }
+                Err(r) => {
+                    json!({"agent": id, "name": id, "account": null, "of": "step", "access": access,
+                    "step": step["id"], "problem": r.text})
+                }
+            },
+        };
+        to["by"] = json!(by);
+        to
+    }
+
+    /// Another agent than the one that ran last does not go on in that one's conversation: the session's next
+    /// turn starts a new one, as the account that agent runs with.
+    pub(super) fn fresh_conversation(&self, task_id: i64, sid: i64) -> Result<(), String> {
+        let agent_id = self.agent_id(task_id);
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE sessions SET agent_session = '', agent_cost = '', agent = ?1 WHERE id = ?2",
+                params![agent_id, sid],
+            )
+        })
+        .map(|_| ())
+        .map_err(|r| r.text)
+    }
+
+    // ------------------------------------------------------------------ start_agent
+
+    /// Put the step's agent on the task and begin a turn, as a person's start or follow-up does. Whoever the step
+    /// names is one of the organization's named agents as its file is now; a step that names none runs as the
+    /// agent the task was made to run as.
+    fn act_start_agent(self: &Arc<Self>, at: &At, chain: &mut Chain) -> Result<(), String> {
+        let task_id = at.task_id;
+        let task = self.row("tasks", task_id).map_err(|r| r.text)?;
+        if self.running_session(task_id).map_err(|r| r.text)?.is_some() {
+            return Err(
+                "a turn is running in this item already, so the step's agent was not started: a turn is never started over another"
+                    .into(),
+            );
+        }
+        let org = self.org_of_task(task_id);
+        let text = |k: &str| task[k].as_str().unwrap_or("").to_string();
+        let put = self.put_step_agent(&task, &at.step)?;
+        let get = |k: &str| put.now_is.get(k).cloned().unwrap_or_default();
 
         // What the agent is told: the step's prompt file as it is now, kept under its hash.
         let mut parts: Vec<String> = Vec::new();
@@ -1083,17 +1268,8 @@ impl Engine {
             .worktree_and_session(task_id, &at.actor)
             .map_err(|r| r.text)?;
         // Another agent than the one that ran last does not go on in that one's conversation.
-        let switched = was != (get("kind"), get("named_agent"));
-        if switched {
-            let agent_id = self.agent_id(task_id);
-            self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE sessions SET agent_session = '', agent_cost = '', agent = ?1 WHERE id = ?2",
-                    params![agent_id, sid],
-                )
-            })
-            .map_err(|r| r.text)?;
+        if put.switched {
+            self.fresh_conversation(task_id, sid)?;
         }
         let session = self.row("sessions", sid).map_err(|r| r.text)?;
         if session["agent_session"].as_str().unwrap_or("").is_empty() {
@@ -2048,6 +2224,8 @@ impl Engine {
             Some(p) => json!(p),
         };
         v["children"] = json!(self.children_of(task_id));
+        // Who a message written to the item now goes to: its step's agent, else the item's own.
+        v["reply_to"] = self.reply_to(task);
         // What the agent of the last finished turn said, without its outcome line.
         v["note"] = self.flow_kept(task_id, "note");
         v["limits"] = json!({"moves": MAX_AUTO_MOVES, "chain": MAX_CHAIN, "items_per_action": MAX_ITEMS_PER_ACTION,

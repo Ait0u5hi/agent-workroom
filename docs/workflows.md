@@ -236,7 +236,7 @@ through it by hand. The built-in `simple` has no `on` anywhere, so a task on it 
 |---|---|
 | `enter` | the item comes into the step: you moved it, an action moved it, you chose an outcome, or it was made into the workflow's first step |
 | `turn_end` | a turn of the item's agent ended in this step, whoever started the turn. A turn that failed or that you stopped sets nothing off: the item waits for you, with the reason |
-| `comment` | you wrote to the item while it is in this step. The step's list is what happens with your message, and only that; a step with no `comment` list passes your message to the agent as a follow-up, as before. A message written while a turn runs waits and goes to the agent when the turn ends, as before |
+| `comment` | you wrote to the item while it is in this step. The step's list is what happens with your message, and only that; a step with no `comment` list passes your message to the step's agent as a follow-up ([Who gets your message](#who-gets-your-message)). A message written while a turn runs waits and goes when the turn ends, by the same rule |
 | `children_done` | the items this one made have all ended: each is in a final step, or was merged or discarded |
 
 The actions of a list run in the order written, one list at a time for an item. While a list runs, the item is
@@ -270,6 +270,26 @@ not moved, merged or discarded by hand (the answer is 409); stopping the item st
 - `create_items` makes items under this one, in the same project and organization, each on the workflow it names
   (else the one any new task of the project gets), in that workflow's first step, whose `enter` list then runs.
   An item with no `prompt` gets its title as its text.
+
+<a id="who-gets-your-message"></a>**Who gets your message.** An agent belongs to a step, not to the item it
+worked on last. A message you write to an item goes to **the agent of the step the item is in**: the step's
+`agent` when it names one, else the item's own agent, which is the one the item was made to run as (its
+project's, unless you chose another when you made it). The same rule decides who `start_agent` starts, so there
+is one answer for a step, whoever starts the turn. What follows from it:
+
+- The agent of a step the item has left never takes your message. After a review step has moved the item on to
+  a step that waits for you, a message goes to the item's own agent, not to the reviewer. When that is another
+  agent than the one that ran last, it starts a conversation of its own and is told first what the item is and
+  that another agent worked on it; the record has it as `task.agent`, with what it was told.
+- What the turn may do with the work is the step's `access`, as for every turn that starts in the step. An
+  agent that only read in its own step does not get the work to change in the next one, because it is not the
+  agent of the next one.
+- `GET /api/tasks/N` says who it would be before you write, as `workflow.reply_to`: `agent` (a named agent's id,
+  empty for the project's own), `name`, `account`, `of` (`step`, `item`, or `workflow` when the step's `comment`
+  list starts no agent), `access` (`read` or `write`), `step`, and `by` (`comment` when the step's `comment` list
+  takes the message, else `message`). The page names the agent in the reply box and in the item's details.
+- An item's `named_agent` and `agent_name` are its own agent, in every view and on the board, also after other
+  agents worked on it. The agent a step put on it last, when that is another one, is beside them as `agent_on`.
 
 <a id="what-a-step-shows-its-agent"></a>**What a step shows its agent.** An agent of a step starts in a
 conversation of its own when another agent worked before it, and knows only what it is told and what it reads.
@@ -383,7 +403,9 @@ at; a followed or refused outcome also has `about`, the commit it was reported o
 `task.create` with its `parent`, a kept note as `workflow.note` (its step, turn, commit and hash; the text is in
 the item's conversation), and `workflow.interrupted` after a restart. A `start_agent` entry has `shown`: what
 the step's `show` added, with the commits of a diff. Your own choices are yours:
-`task.move` by `person` with `by: outcome`, `task.comment`, `workflow.stop`.
+`task.move` by `person` with `by: outcome`, `task.comment`, `workflow.stop`. A turn that no action started and
+that another agent than the last one takes is there as `task.agent` (the step, the agent, the account it runs
+with, and what it was told first).
 
 ## Schedules
 

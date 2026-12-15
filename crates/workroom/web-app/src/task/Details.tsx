@@ -31,6 +31,7 @@ export function Details({ v, st, files, diffPending, fileCount, onClose, childre
   const cost = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
   // A cost no program reported (a model server of your own, an agent that names none) is unknown, not $0: the
   // reason is the server's words.
+  const replyTo = v.workflow?.reply_to;
   const noCost: string = sessions.map((s: any) => s.no_cost).filter(Boolean).pop() ?? "";
   const mins = Math.round(spent / 60);
   const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
@@ -57,6 +58,9 @@ export function Details({ v, st, files, diffPending, fileCount, onClose, childre
         !chat && ["Base", `${project.base_branch}${task.base_sha ? ` @ ${short(task.base_sha).slice(0, 7)}` : ""}`, "mono small"],
         ["Agent", `${taskAgentName(st, task) ?? "the project's"}${task.kind ? " (chosen for this task)" : ""}`],
         task.agent_name ? ["Started as", task.agent_name] : null,
+        // On a workflow of your own: the agent a step put on the item, and who a message written now goes to.
+        task.agent_on ? ["Worked last", <span id="d-agent-on">{task.agent_on.name || task.agent_on.agent || "the item's agent"}</span>] : null,
+        replyTo && !v.workflow?.builtin ? ["Messages go to", <span id="d-reply-to">{replyTo.of === "workflow" ? "this step's actions" : `${replyTo.name || "the item's agent"}${replyTo.of === "step" ? " (this step's agent)" : ""}${replyTo.access === "read" ? ", which only reads here" : ""}`}</span>] : null,
         ["Model", task.model || "agent's default"],
         ["Goes ahead", goesAhead(task, rules, v.rules)],
         ["Runtime", `${spent < 60 ? `${Math.round(spent)}s` : `${mins}m`}${cost ? ` · ${money(cost)}` : ""}`],

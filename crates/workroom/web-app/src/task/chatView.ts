@@ -55,6 +55,9 @@ export function chatView(st: any, v: any, textBack: View["textBack"]): View {
   const base = v.project?.base_branch ?? "the base branch";
   const failed = turnFailed(task);
   const agent = taskAgentName(st, task) ?? "the agent";
+  // Who a message written now goes to, as the server says it: the step's agent, else the item's own.
+  const to = v.workflow?.reply_to;
+  const toWords = `${to?.name || agentName("author")}${to?.access === "read" ? " (it only reads in this step)" : ""}`;
   const mode = rules.edits === "deny" && task.mode === "accept-edits" ? "ask" : task.mode;
   const modeWords = rules.edits === "allow" && mode !== "plan" ? "Edits go ahead" : rules.edits === "deny" && mode !== "plan" ? "No edits" : MODE_WORDS[mode]?.[0] ?? mode;
   const models = modelsOf(report);
@@ -68,7 +71,7 @@ export function chatView(st: any, v: any, textBack: View["textBack"]): View {
     disabled: closed || task.state === "new", plusDisabled: closed || task.state === "new", closed, running, steers,
     placeholder: task.state === "new" ? "Start the agent first" : task.state === "merged" ? `Finished. Write to keep going from ${base}`
       : task.state === "discarded" ? (closed ? "This task was discarded before it started" : "Discarded. A message brings it back, with its work")
-      : steers ? "Write now: it goes in when the agent's current step ends" : running ? "Write now: it waits, and goes when this turn ends" : `Reply to ${agentName("author")}, / for commands, @ for files`,
+      : steers ? "Write now: it goes in when the agent's current step ends" : running ? "Write now: it waits, and goes when this turn ends" : `Reply to ${toWords}, / for commands, @ for files`,
     sendTitle: steers ? "It goes in when the agent's current step ends" : running ? "Queue: it goes when this turn ends" : "Send",
     mode: { ico: MODE_ICON[mode] ?? "◐", words: modeWords, short: MODE_SHORT[modeWords] ?? "", cls: mode === "plan" ? "plan" : mode === "accept-edits" || rules.edits === "allow" ? "edits" : "",
       title: "How the agent works in this task. Your rules in Settings still win." },

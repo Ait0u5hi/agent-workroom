@@ -4,6 +4,15 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A message you write to an item goes to the agent of the step the item is in: the step's `agent`, or the item's
+  own agent where the step names none ([docs/workflows.md](docs/workflows.md#who-gets-your-message)). Before, it
+  went to whichever agent a step had put on the item last: after a review step that only reads, a message
+  written while the item waited for you resumed the reviewer's conversation in a step where it could change the
+  work. Now another agent than the last starts a conversation of its own (`task.agent` in the record), and the
+  turn's access is the step's. `GET /api/tasks/N` has `workflow.reply_to`, which says who a message would go to
+  and whether it only reads; the page names that agent in the reply box and the details. **Changed:** an item's
+  `named_agent` and `agent_name` are again the agent it was made with in every view and on the board, not the
+  last step's; the last step's agent is `agent_on`.
 - A turn on a local-model account shows no made-up cost. Claude Code's `total_cost_usd` is its own estimate from
   Anthropic's price list, which says nothing about a model server of your own; the meter already kept it as
   unknown, and now so do the turn's row, its session, the conversation's `result` event, `cost_usd` of the

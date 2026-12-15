@@ -861,7 +861,7 @@ impl Engine {
             db::rows(
                 c,
                 "SELECT id, title, state, note, org, workflow, workflow_sha, step, visits, named_agent, agent_name, created_ts, \
-                 flow, parent_id FROM tasks WHERE project_id = ?1 ORDER BY id",
+                 flow, parent_id, own_agent FROM tasks WHERE project_id = ?1 ORDER BY id",
                 params![project_id],
             )
         })?;
@@ -908,8 +908,11 @@ impl Engine {
             card["current"] = json!(t["workflow_sha"] == sha.as_str());
             // Whether it waits for the person and why, the words offered, and what the workflow does on it now.
             card["status"] = self.flow_status(t);
+            // The card names the item's own agent; the one a step put on it is `agent_on`.
+            actions::show_own_agent(&mut card);
             if let Some(o) = card.as_object_mut() {
                 o.remove("flow");
+                o.remove("own_agent");
             }
             match columns.iter_mut().find(|c| c["id"] == t["step"]) {
                 Some(column) => {
