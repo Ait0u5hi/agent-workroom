@@ -21,3 +21,4 @@ Cargo.toml
 Cargo.lock
 rust-toolchain.toml
 deny.toml
+.leakgate-line-allow
