@@ -497,6 +497,48 @@ pub fn outcome_of_message(text: &str) -> Result<Reported, String> {
     }
 }
 
+/// The commit an outcome of a turn is about: the one the task's branch was at when the turn had ended. A turn
+/// leaves the branch where it found it, or one commit on: its own, made on the commit it started from
+/// (`parent_of_end` is that commit's first parent). Anything else means the work was changed under the turn by
+/// something that was not the turn, and the turn's word is about work nobody can name: there is no such commit,
+/// and the answer says why.
+pub fn commit_of_turn(
+    start: &str,
+    end: &str,
+    own_commit: &str,
+    parent_of_end: Option<&str>,
+) -> Result<String, String> {
+    let short = |sha: &str| sha[..sha.len().min(10)].to_string();
+    if start.is_empty() || end.is_empty() {
+        return Err(
+            "the commit the item's branch was at during the agent's turn is not known".into(),
+        );
+    }
+    if end == start || (own_commit == end && parent_of_end == Some(start)) {
+        return Ok(end.to_string());
+    }
+    Err(format!(
+        "the item's branch was at {} when the agent's turn started and at {} when it ended, and that is not the turn's own commit on the one it started from",
+        short(start),
+        short(end)
+    ))
+}
+
+/// Is the task's branch (`now`) still at the commit a reported outcome is about? When it is not, the outcome
+/// is not followed, and the answer says so in the person's words: `looked` is who looked at the work (`the
+/// agent`, `the command`).
+pub fn still_at(about: &str, now: &str, looked: &str) -> Result<(), String> {
+    let short = |sha: &str| sha[..sha.len().min(10)].to_string();
+    if !about.is_empty() && about == now {
+        return Ok(());
+    }
+    Err(format!(
+        "the work changed after {looked} looked at it: {looked} saw the commit {} and the item's branch is at {} now",
+        if about.is_empty() { "(not known)".to_string() } else { short(about) },
+        if now.is_empty() { "(not known)".to_string() } else { short(now) },
+    ))
+}
+
 /// The words a step offers, as its stored form has them (by the alphabet).
 pub fn words_of(step: &Value) -> Vec<String> {
     step["outcomes"]
@@ -1571,6 +1613,38 @@ mod tests {
         ] {
             assert!(word(text).is_err(), "{text:?}");
         }
+    }
+
+    #[test]
+    fn an_outcome_is_about_one_commit_and_holds_only_while_the_branch_is_there() {
+        let (a, b, c) = ("a".repeat(40), "b".repeat(40), "c".repeat(40));
+        // A turn that committed nothing is about the commit it started on; one that committed, about its commit.
+        assert_eq!(commit_of_turn(&a, &a, "", None), Ok(a.clone()));
+        assert_eq!(commit_of_turn(&a, &b, &b, Some(&a)), Ok(b.clone()));
+        // The branch moved under the turn: by another's commit and none of the turn's, or the turn's own commit
+        // was made on something else than the commit the turn started from.
+        for moved in [
+            commit_of_turn(&a, &b, "", Some(&a)),
+            commit_of_turn(&a, &c, &c, Some(&b)),
+            commit_of_turn(&a, &c, &b, Some(&a)),
+            commit_of_turn(&a, &b, &b, None),
+        ] {
+            assert!(moved.unwrap_err().contains("not the turn's own commit"));
+        }
+        assert!(commit_of_turn("", &a, "", None).is_err());
+        assert!(commit_of_turn(&a, "", "", None).is_err());
+        assert_eq!(still_at(&a, &a, "the agent"), Ok(()));
+        let why = still_at(&a, &b, "the agent").unwrap_err();
+        assert!(
+            why.starts_with("the work changed after the agent looked at it")
+                && why.contains("aaaaaaaaaa")
+                && why.contains("bbbbbbbbbb"),
+            "{why}"
+        );
+        assert!(
+            still_at("", "", "the command").is_err(),
+            "a commit nobody knows is not one to hold to"
+        );
     }
 
     #[test]

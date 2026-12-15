@@ -89,11 +89,13 @@ impl Engine {
         let login = self.home.join("login").join(format!("s{sid}"));
         self.keep_login_link(&login, &agent);
         self.drop_agent_settings(&login, &agent, task_id, sid);
+        // The commit the turn starts on. What the turn says at its end is about the work from here on.
+        let head = super::actions::head_of_task(&task);
         let (turn_id, turn_no) = self.db(|c| {
             let id = db::insert(
                 c,
-                "INSERT INTO turns (session_id, prompt, state, started_ts) VALUES (?1, ?2, 'running', ?3)",
-                params![sid, text, now()],
+                "INSERT INTO turns (session_id, prompt, state, started_ts, head_start) VALUES (?1, ?2, 'running', ?3, ?4)",
+                params![sid, text, now(), head],
             )?;
             db::exec(c, "UPDATE sessions SET state = 'running' WHERE id = ?1", params![sid])?;
             let n = db::one(c, "SELECT COUNT(*) AS n FROM turns WHERE session_id = ?1", params![sid])?;
@@ -126,6 +128,7 @@ impl Engine {
                 mode => mode.to_string(),
             },
             read_only,
+            head: head.clone(),
             worktree: PathBuf::from(task["worktree"].as_str().unwrap_or("")),
             extra,
         };
@@ -140,7 +143,7 @@ impl Engine {
             task_id,
             by,
             "prompt.send",
-            json!({"session": sid, "turn": turn_id, "role": role, "resumes": ctx.resume, "text": clip(text, 2000),
+            json!({"session": sid, "turn": turn_id, "role": role, "resumes": ctx.resume, "text": clip(text, 2000), "head": head,
                 "attachments": attached, "mentions": ctx.extra.mentions, "model": ctx.model, "effort": ctx.effort, "mode": ctx.mode}),
         );
         self.set_task(task_id, "working", "");
@@ -1182,12 +1185,19 @@ impl Engine {
                 }
             }
         }
-        if let Ok(head) = worktree::head(&ctx.worktree) {
+        let head_end = worktree::head(&ctx.worktree).unwrap_or_default();
+        if !head_end.is_empty() {
             let _ = self.db(|c| {
                 db::exec(
                     c,
                     "UPDATE tasks SET head_sha = ?1 WHERE id = ?2",
-                    params![head, task_id],
+                    params![head_end, task_id],
+                )?;
+                // Where the turn left the branch: what the turn said at its end is about this commit.
+                db::exec(
+                    c,
+                    "UPDATE turns SET head_end = ?1 WHERE id = ?2",
+                    params![head_end, ctx.turn_id],
                 )
             });
         }
@@ -1256,6 +1266,7 @@ impl Engine {
             json!({
                 "session": sid, "turn": ctx.turn_id, "role": ctx.role, "state": state, "outcome": clip(&outcome, 1500),
                 "cost_usd": cost, "num_turns": result.map(|r| r["num_turns"].clone()), "commit": commit, "network": network,
+                "head_start": ctx.head, "head_end": head_end,
                 "started_again": retry,
             }),
         );

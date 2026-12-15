@@ -114,6 +114,11 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // the agent the task was made to run as (kind, named agent, model, effort, mode), as JSON, kept the first
         // time a step of its workflow names another: a step that names none runs as this one again
         ("tasks", "own_agent"),
+        // the commit the task's branch was at when the turn started, and when it had ended (after the turn's own
+        // commit, when it made one): an outcome the turn reports is about the second, and is followed only while
+        // the branch is still there
+        ("turns", "head_start"),
+        ("turns", "head_end"),
     ] {
         let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?
             .iter()

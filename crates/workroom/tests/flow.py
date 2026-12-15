@@ -2848,6 +2848,89 @@ def step_options(base, others):
         check(v["turns"][2]["commit_sha"] == "" and head(wt) == fixed["commit_sha"] and not (wt / "by-follow-up.txt").exists() and not (wt / "asked-again.txt").exists()
               and "could not write by-follow-up.txt" in " ".join(says(v)) and len(entries(r, "work.read_only")) == 2,
               "a turn a person starts while the item is in such a step only reads too: the step decides, not who started the turn", " | ".join(says(v))[-400:])
+
+        # --- An outcome is about one commit. The commit a turn starts on and the one it ends on are kept, and the
+        # word the turn reports is followed only while the item's branch is still at the commit the turn left it at.
+        prompt("slow-look.md", "sleep 4\noutcome done\n")
+        prompt("slow-fix.md", "sleep 4\nwritenow slow.txt x\noutcome done\n")
+        add(workflow_yaml("tied", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("look", "Looking", "active", agent="reader", prompt="prompts/slow-look.md", access="read",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "end"}),
+            step_yaml("fix", "Fixing", "active", agent="builder", prompt="prompts/slow-fix.md",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "end"}),
+            step_yaml("run", "Running", "active", on={"enter": ['run_command: { run: ["sleep", "4"], timeout: 30 }', "use_outcome"]}, outcomes={"ok": "end", "failed": "end"}),
+            step_yaml("end", "End", "done")))
+        who = "workflow:default/tied"
+        moves_by = lambda task: [(e["detail"]["from"], e["detail"]["to"]) for e in entries(task, "task.move") if e["actor"] == who]
+        running = lambda action: (lambda v: (v["workflow"]["running"] or {}).get("action") == action and v["task"]["worktree"] != "")
+        def by_hand(task, action):
+            """Commit on the item's branch by hand while `action` runs on it; the commits before and after."""
+            wt = pathlib.Path(h.wait(task, running(action))["task"]["worktree"])
+            before = head(wt)
+            git(wt, "commit", "-q", "--allow-empty", "-m", "by hand, under the workflow")
+            return wt, before, head(wt)
+
+        # Left alone, the word is followed, and the record names the commit at each point.
+        c1, c2 = new("Looked at", "tied"), new("Built", "tied")
+        move(c1, "look"); move(c2, "fix")
+        v1, v2 = h.wait(c1, at("end"), secs=60), h.wait(c2, at("end"), secs=60)
+        s1, u1, m1 = acted(c1, "start_agent")[0]["detail"], acted(c1, "use_outcome")[0]["detail"], entries(c1, "task.move")[-1]["detail"]
+        s2, u2, m2 = acted(c2, "start_agent")[0]["detail"], acted(c2, "use_outcome")[0]["detail"], entries(c2, "task.move")[-1]["detail"]
+        t1, t2 = v1["turns"][0], v2["turns"][0]
+        base1, base2 = v1["task"]["base_sha"], v2["task"]["base_sha"]
+        check((t1["head_start"], t1["head_end"], t1["commit_sha"]) == (base1, base1, "") and (s1["head"], u1["about"], u1["head"], m1["head"]) == (base1,) * 4 and u1["result"] == "followed",
+              "a turn that only reads starts and ends on one commit: its outcome is about that commit, and the record names it at the start, at the outcome and at the move",
+              json.dumps({"turn": {k: t1.get(k) for k in ("head_start", "head_end")}, "start": s1.get("head"), "outcome": u1, "move": m1.get("head")})[:600])
+        check(t2["head_start"] == base2 and t2["head_end"] == t2["commit_sha"] != base2 and s2["head"] == base2 and (u2["about"], u2["head"], m2["head"]) == (t2["commit_sha"],) * 3
+              and entries(c2, "turn.end")[0]["detail"]["head_end"] == t2["commit_sha"] and entries(c2, "task.move")[0]["detail"]["head"] == "",
+              "a turn that writes ends on its own commit: its outcome is about that one; a move made before the item had any work names no commit",
+              json.dumps({"turn": {k: t2.get(k) for k in ("head_start", "head_end", "commit_sha")}, "outcome": u2})[:600])
+
+        # The branch is moved by hand while the agent reads: its word is about work that is not there any more.
+        c3 = new("Moved under the reader", "tied")
+        move(c3, "look")
+        wt3, before3, after3 = by_hand(c3, "start_agent")
+        v = h.wait(c3, lambda v: rested(v) and v["workflow"]["needs_person"], secs=60)
+        u3 = acted(c3, "use_outcome")
+        flag3 = entries(c3, "workflow.flag")
+        check(v["task"]["step"] == "look" and v["turns"][0]["state"] == "done" and moves_by(c3) == [] and v["workflow"]["why"].startswith("the work changed after the agent looked at it")
+              and [(e["detail"]["result"], e["detail"]["word"]) for e in u3] == [("stale", "done")] and u3[0]["detail"]["head"] == after3 and len(flag3) == 1
+              and (v["turns"][0]["head_start"], v["turns"][0]["head_end"]) == (before3, after3) and "done" in says(v)[-1],
+              "when the item's branch moved while an agent looked at the work, the outcome the agent reports is not followed: the item stays and waits for the person, with why",
+              json.dumps({"why": v["workflow"]["why"], "outcome": [e["detail"] for e in u3]})[:700])
+        s, picked = h.call("POST", f"/api/tasks/{c3}/outcome", {"word": "done"})
+        last = entries(c3, "task.move")[-1]
+        check(s == 200 and picked["step"] == "end" and (last["actor"], last["detail"]["head"]) == ("person", after3),
+              "the person, who sees the work as it is, goes on by choosing the word; that move names the commit it was made on", f"{s} {picked}")
+
+        # The same for an agent that writes: its commit was made on something it never saw.
+        c4 = new("Moved under the builder", "tied")
+        move(c4, "fix")
+        wt4, before4, after4 = by_hand(c4, "start_agent")
+        v = h.wait(c4, lambda v: rested(v) and v["workflow"]["needs_person"], secs=60)
+        t4 = v["turns"][0]
+        check(v["task"]["step"] == "fix" and moves_by(c4) == [] and "the work changed after the agent looked at it" in v["workflow"]["why"] and "not the turn's own commit on the one it started from" in v["workflow"]["why"]
+              and t4["head_start"] == before4 and t4["head_end"] == t4["commit_sha"] == head(wt4) and git(wt4, "rev-parse", "HEAD^").strip() == after4
+              and acted(c4, "use_outcome")[0]["detail"]["result"] == "stale",
+              "the same for an agent that writes: a commit of its own made on a commit it did not start from carries no outcome", v["workflow"]["why"])
+
+        # And for a command: ok and failed are about the commit the command ran on.
+        c5 = new("Moved under the command", "tied")
+        move(c5, "run")
+        wt5, before5, after5 = by_hand(c5, "run_command")
+        v = h.wait(c5, lambda v: rested(v) and v["workflow"]["needs_person"], secs=60)
+        ran5 = acted(c5, "run_command")[0]["detail"]
+        check(v["task"]["step"] == "run" and moves_by(c5) == [] and v["workflow"]["why"].startswith("the work changed after the command looked at it") and "its result (ok) was not followed" in v["workflow"]["why"]
+              and (ran5["result"], ran5["head"], ran5["head_after"]) == ("ok", before5, after5) and acted(c5, "use_outcome") == [],
+              "a command's ok is not followed either when the branch moved while it ran: the record has the commit it ran on and the commit the branch was at when it ended",
+              json.dumps({"why": v["workflow"]["why"], "ran": {k: ran5.get(k) for k in ("result", "head", "head_after")}})[:600])
+        c6 = new("Command left alone", "tied")
+        move(c6, "run")
+        v = h.wait(c6, at("end"), secs=60)
+        ran6, u6 = acted(c6, "run_command")[0]["detail"], acted(c6, "use_outcome")[0]["detail"]
+        check(ran6["head"] == ran6["head_after"] == u6["about"] == v["task"]["base_sha"] and u6["result"] == "followed",
+              "left alone, the command's word is followed, and its outcome names the commit the command ran on", json.dumps(u6)[:300])
         h.kill(signal.SIGTERM)
     except Exception as e:
         import traceback

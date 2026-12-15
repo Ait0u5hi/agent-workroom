@@ -152,7 +152,14 @@ it was before. What is promised of them:
 - **An agent's word chooses among the step's own words, and nothing else.** The outcome of a turn is the last
   line of the agent's last message when it is exactly `OUTCOME: word`; it is followed only where the step's
   `outcomes` have that word. It cannot name a step, a command or a workflow. A word the step does not have, or
-  none, moves nothing: the task waits for the person.
+  none, moves nothing: the task waits for the person. And a word is about one commit: the one the task's branch
+  was at when the turn had ended (kept on the turn's row with the commit it started on; a turn leaves the branch
+  where it was, or one commit of its own further), or the commit a command ran on. It is followed only while the
+  branch is still at that commit when the word is read; otherwise the task waits for the person, and the record
+  has the action as `stale` with both commits. So an approval a step's agent gives cannot move work the agent
+  did not see. What this does not do: it ties the word to a commit at the moment of the move, not for ever. A
+  later step, or the person's Finish, is not refused because the branch has moved on since some earlier step
+  approved it.
 - **What runs by itself ends by itself.** A step takes a task at most `max_visits` times by the workflow's own
   move, then its `on_cap` step does, or the task stops; at most 20 moves follow one another with no turn of an
   agent between them; a workflow moves one task 100 times in all; made items are at most 20 an action, 50 for one

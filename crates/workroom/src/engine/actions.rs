@@ -39,8 +39,9 @@ use super::check::{ledger_sha, tail, Fenced, FencedEnd};
 use super::workflows::{step_of, visits_of};
 use super::*;
 use crate::workflows::{
-    follow, outcome_of_message, words_of, Reported, BUILTIN, COMMAND_FAILED, COMMAND_OK,
-    MAX_AUTO_MOVES, MAX_CHAIN, MAX_CHILDREN, MAX_ITEMS_PER_ACTION, MAX_ITEM_DEPTH, OUTCOME_LINE,
+    commit_of_turn, follow, outcome_of_message, still_at, words_of, Reported, BUILTIN,
+    COMMAND_FAILED, COMMAND_OK, MAX_AUTO_MOVES, MAX_CHAIN, MAX_CHILDREN, MAX_ITEMS_PER_ACTION,
+    MAX_ITEM_DEPTH, OUTCOME_LINE,
 };
 
 /// How much of the end of a command's output is kept, shown and given to an agent that is started after it.
@@ -93,6 +94,11 @@ pub(super) struct Chain {
     moves: usize,
     /// An outcome that was reported and is not used yet, or why there is none.
     reported: Option<Result<Reported, String>>,
+    /// The commit that outcome is about, and who looked at it (`the agent`, `the command`): the outcome is
+    /// followed only while the task's branch is still at this commit.
+    about: Option<(String, &'static str)>,
+    /// Why the reported outcome is about no commit that can be named: the branch was moved under the turn.
+    stale: Option<String>,
     /// A person's message that set this off, until an agent is given it.
     comment: Option<(String, composer::Extra)>,
     /// How the task came to the step it is in, for the agent that is started there.
@@ -107,6 +113,8 @@ impl Chain {
             cause,
             moves: 0,
             reported: None,
+            about: None,
+            stale: None,
             comment: None,
             came: None,
             command: None,
@@ -201,6 +209,16 @@ enum Did {
     Move { to: String, word: String },
     /// The workflow cannot go on by itself: the task stays and waits for the person, with why.
     Flag(String),
+}
+
+/// The commit a task's branch is at, read from its worktree; empty when the task has none yet (no agent and no
+/// command has worked on it), or it cannot be read.
+pub(super) fn head_of_task(task: &Value) -> String {
+    task["worktree"]
+        .as_str()
+        .filter(|w| !w.is_empty())
+        .and_then(|w| worktree::head(Path::new(w)).ok())
+        .unwrap_or_default()
 }
 
 const BUSY: &str = "the task's workflow is acting on it now; wait for it, or stop it";
@@ -345,6 +363,23 @@ impl Engine {
         });
     }
 
+    /// The commit the task's branch is at now; empty when the task has no worktree yet, or it cannot be read.
+    fn head_now(&self, task_id: i64) -> String {
+        self.row("tasks", task_id)
+            .map(|t| head_of_task(&t))
+            .unwrap_or_default()
+    }
+
+    /// Why the outcome that was reported must not be followed, when the work is not what was looked at any more:
+    /// the task's branch is at another commit than the one the outcome is about, or was moved under the turn.
+    fn flow_stale(&self, at: &At, chain: &Chain) -> Option<String> {
+        if let Some(why) = &chain.stale {
+            return Some(why.clone());
+        }
+        let (about, looked) = chain.about.as_ref()?;
+        still_at(about, &self.head_now(at.task_id), looked).err()
+    }
+
     /// Say what an action did: in the record, to the page, and in the task's row for its view.
     fn flow_log(
         &self,
@@ -363,6 +398,11 @@ impl Engine {
         let mut shown = json!({
             "step": at.step_id(), "trigger": at.trigger, "action": action, "result": result, "text": text,
         });
+        // The commit the task's branch was at when the action was carried out; an action that is about another
+        // commit (a command's, an outcome's) names that one itself.
+        if more.get("head").is_none() {
+            detail["head"] = json!(self.head_now(at.task_id));
+        }
         if let Some(more) = more.as_object() {
             for (k, v) in more {
                 // The output is kept with the event; the record holds its hash.
@@ -511,13 +551,20 @@ impl Engine {
                 if let Some(Ok(r)) = chain.reported.take() {
                     if r.from == "command" {
                         if let Ok(to) = follow(&at.step, &r.word) {
+                            // Only while the work is still the commit the command ran on.
+                            if let Some(why) = self.flow_stale(&at, &chain) {
+                                self.flow_flag(&at, &chain, &why);
+                                return;
+                            }
                             next = Some((to, r.word));
                         }
                     }
                 }
             }
-            // A word is for the step it was reported in.
+            // A word is for the step it was reported in, and for the commit it was reported of.
             chain.reported = None;
+            chain.about = None;
+            chain.stale = None;
             let Some((to, word)) = next else {
                 return;
             };
@@ -548,6 +595,23 @@ impl Engine {
                 }
             },
             "use_outcome" => {
+                // An outcome is about one commit. When the task's branch is somewhere else by now, the word
+                // says nothing about the work as it is, and is not followed.
+                if let (Some(Ok(r)), Some(why)) = (&chain.reported, self.flow_stale(at, chain)) {
+                    let (word, from) = (r.word.clone(), r.from);
+                    let about = chain.about.take().map(|(head, _)| head).unwrap_or_default();
+                    chain.reported = None;
+                    self.flow_log(
+                        at,
+                        chain,
+                        name,
+                        "stale",
+                        &why,
+                        json!({"word": word, "from": from, "about": about, "why": why}),
+                    );
+                    return Did::Flag(why);
+                }
+                let about = chain.about.as_ref().map(|(head, _)| head.clone());
                 let reported = match chain.reported.take() {
                     None => Err("use_outcome found no outcome: one is reported by the end of an agent's turn (on: turn_end) or by a command before it in the list".to_string()),
                     Some(r) => r,
@@ -570,7 +634,7 @@ impl Engine {
                             name,
                             "followed",
                             &format!("{} leads to {}", r.word, at.name_of(&to)),
-                            json!({"word": r.word, "from": r.from, "to": to}),
+                            json!({"word": r.word, "from": r.from, "to": to, "about": about}),
                         );
                         Did::Move { to, word: r.word }
                     }
@@ -694,6 +758,7 @@ impl Engine {
             "task.move",
             &subject(at.task_id),
             json!({"from": from, "to": to, "workflow": at.workflow, "workflow_sha": at.sha, "visits": count,
+                "head": self.head_now(at.task_id),
                 "category": target["category"], "word": word, "capped": capped, "trigger": at.trigger,
                 "principal": chain.cause.principal, "by": chain.cause.by, "moves": flow.moves() + 1}),
         )
@@ -935,13 +1000,16 @@ impl Engine {
             ));
         }
         let told = parts.join("\n\n");
+        // The commit the turn starts on: its outcome will be about the work from here.
+        let head = self.head_now(task_id);
         // Written before the turn starts: a Workroom that starts and finds it knows a turn of the workflow's was
         // under way, and runs nothing again.
         let step_id = at.step_id().to_string();
         self.flow_put(task_id, |f| {
             f["waiting"] = json!("");
             f["why"] = json!("");
-            f["running"] = json!({"action": "start_agent", "step": step_id, "since": now()});
+            f["running"] =
+                json!({"action": "start_agent", "step": step_id, "since": now(), "head": head});
         });
         match self.begin_turn_with(sid, &told, &at.actor, extra) {
             Ok(turn) => {
@@ -956,7 +1024,7 @@ impl Engine {
                     ),
                     json!({"turn": turn, "session": sid, "agent": get("named_agent"), "runs": self.agent_id(task_id),
                         "new_conversation": session["agent_session"].as_str().unwrap_or("").is_empty(),
-                        "prompt": prompt, "told_sha256": ledger_sha(&told),
+                        "prompt": prompt, "told_sha256": ledger_sha(&told), "head": head,
                         "access": if reads { "read" } else { "write" }}),
                 );
                 Ok(())
@@ -1016,6 +1084,27 @@ impl Engine {
         } else if listens {
             let mut chain = Chain::new(Cause::event(format!("turn:{turn_id}"), "turn_end"));
             chain.reported = Some(outcome_of_message(said));
+            // The commit the outcome is about: where the turn left the task's branch. It is followed only
+            // while the branch is still there when the outcome is read.
+            let of = |k: &str| turn[k].as_str().unwrap_or("").to_string();
+            let wt = self
+                .row("tasks", task_id)
+                .ok()
+                .and_then(|t| t["worktree"].as_str().map(PathBuf::from))
+                .unwrap_or_default();
+            match commit_of_turn(
+                &of("head_start"),
+                &of("head_end"),
+                &of("commit_sha"),
+                worktree::parent(&wt, &of("head_end")).as_deref(),
+            ) {
+                Ok(head) => chain.about = Some((head, "the agent")),
+                Err(why) => {
+                    chain.stale = Some(format!(
+                        "the work changed after the agent looked at it: {why}"
+                    ))
+                }
+            }
             self.flow_chain(task_id, "turn_end", chain);
         }
         self.flow_done(claim);
@@ -1115,7 +1204,7 @@ impl Engine {
                 "task.move",
                 &subject(task_id),
                 json!({"from": from, "to": to, "workflow": workflow, "workflow_sha": sha, "visits": count,
-                    "category": target["category"], "word": word, "by": "outcome"}),
+                    "category": target["category"], "word": word, "by": "outcome", "head": self.head_now(task_id)}),
             )
             .map_err(|e| {
                 no(
@@ -1261,6 +1350,8 @@ impl Engine {
             ),
             FencedEnd::Stopped => ("stopped", None, "it was stopped by a person".into()),
         };
+        // The command ran on the commit `head`. Its word is about that commit and no other.
+        let head_after = worktree::head(&worktree).unwrap_or_default();
         let text = if why.is_empty() {
             format!("{shown}: {result}")
         } else {
@@ -1272,7 +1363,7 @@ impl Engine {
             "run_command",
             result,
             &text,
-            json!({"run": run, "timeout": timeout, "head": head, "exit_code": exit_code, "duration_ms": ms,
+            json!({"run": run, "timeout": timeout, "head": head, "head_after": head_after, "exit_code": exit_code, "duration_ms": ms,
                 "why": clip(&why, 600), "network": "none", "output_sha256": ledger_sha(&output), "output": output}),
         );
         chain.command = Some(format!(
@@ -1280,6 +1371,14 @@ impl Engine {
             if why.is_empty() { String::new() } else { format!(" ({why})") },
             tail(&output, MAX_COMMAND_OUTPUT_TOLD)
         ));
+        if matches!(result, COMMAND_OK | COMMAND_FAILED) {
+            // `ok` and `failed` are followed only while the task's branch is still at the commit the command
+            // ran on: now, and again when a later `use_outcome` of the list reads the word.
+            still_at(&head, &head_after, "the command")
+                .map_err(|why| format!("{why}, so its result ({result}) was not followed"))?;
+            chain.about = Some((head.clone(), "the command"));
+            chain.stale = None;
+        }
         match result {
             COMMAND_OK => Ok(true),
             COMMAND_FAILED => Ok(false),

@@ -723,7 +723,7 @@ impl Engine {
             "task.move",
             &subject(task_id),
             json!({"from": from, "to": to, "workflow": workflow, "workflow_sha": sha, "visits": count,
-                "category": step["category"]}),
+                "category": step["category"], "head": super::actions::head_of_task(&task)}),
         )
         .map_err(|e| {
             no(

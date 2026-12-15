@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A workflow outcome is tied to a commit. Each turn keeps the commit it started on and the one it ended on, and
+  the word an agent reports, or a command's `ok` or `failed`, is followed only while the item's branch is still
+  at the commit that was looked at; otherwise the item waits for you with "the work changed after the agent
+  looked at it". `workflow.action` and `task.move` entries of the record name the commit (`head`).
 - A workflow step can give its agent the work to read and nothing to change: `access: read`
   ([docs/workflows.md](docs/workflows.md#a-step-that-only-reads)). An agent that starts while an item is in such
   a step runs in a sandbox of its own with the working folder read-only, nothing it wrote is brought back or

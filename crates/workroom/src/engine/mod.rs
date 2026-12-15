@@ -429,6 +429,8 @@ struct TurnCtx {
     /// sandbox shows the work copy read-only, nothing is brought back or committed, and tools that change files
     /// are refused.
     read_only: bool,
+    /// The commit the task's branch was at when the turn started; empty when it could not be read.
+    head: String,
     worktree: PathBuf,
     /// Files and images that go with the prompt, and files of the work copy it points at.
     extra: composer::Extra,

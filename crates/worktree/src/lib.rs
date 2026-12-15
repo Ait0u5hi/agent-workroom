@@ -540,6 +540,16 @@ pub fn head(worktree: &Path) -> Result<String, String> {
     one_line(worktree, &["rev-parse", "HEAD"])
 }
 
+/// The commit a commit was made on: its first parent. `None` for a first commit, and for a name that is no commit.
+pub fn parent(worktree: &Path, commit: &str) -> Option<String> {
+    one_line(
+        worktree,
+        &["rev-parse", "--verify", "--quiet", &format!("{commit}^1")],
+    )
+    .ok()
+    .filter(|sha| !sha.is_empty())
+}
+
 /// The commit a branch is at.
 pub fn head_of(repo: &Path, branch: &str) -> Result<String, String> {
     one_line(
@@ -1131,6 +1141,21 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn a_commits_parent_is_the_commit_it_was_made_on() {
+        let (_temp, dir, _wt) = Temp::repo("parent");
+        let first = head(&dir).unwrap();
+        assert_eq!(parent(&dir, &first), None, "a first commit has none");
+        std::fs::write(dir.join("b.txt"), "two\n").unwrap();
+        let second = commit_all(&dir, "second", "test").unwrap().unwrap();
+        assert_eq!(parent(&dir, &second), Some(first));
+        assert_eq!(
+            parent(&dir, "0000000000000000000000000000000000000000"),
+            None
+        );
+        assert_eq!(parent(&dir, "not a commit"), None);
     }
 
     #[test]
