@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An item's `agent_report` events hold what changed in the agent's report, not the whole report each time. Every
+  turn used to add two events with the full list of the agent program's slash commands and models, because how
+  full the conversation is changes with every answer; the list is now in one event, when it is first reported or
+  when it changes. The item's row (`task.agent_report`) still has the whole report.
 - The record of an item's making (`task.create`) says which account each step's agent runs as (`step_agents`),
   beside `account`, which is the item's own agent's. Before, an item whose every step ran on a local-model
   account read in the record as made for the default one.

@@ -1698,6 +1698,15 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         ctx = json.loads(v["task"]["agent_report"]).get("context")
         check(ctx == {"used": 150000, "size": 400000, "compacts": True, "compacts_at": 367000},
               "how full the conversation is comes from Claude Code itself, against where it compacts, not the 1M window", str(ctx))
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "context 160000\nsay fuller"})
+        v = h.wait(t, lambda v: idle(v) and len(v["turns"]) == 2)
+        reports = [e["data"] for e in v["events"] if e["kind"] == "agent_report"]
+        whole = json.loads(v["task"]["agent_report"])
+        check(sum("commands" in r for r in reports) == 1 and sum("models" in r for r in reports) == 1 and "commands" in reports[0]
+              and sum(set(r) == {"context"} for r in reports) >= 2 and all(len(json.dumps(r)) < 300 for r in reports[1:])
+              and whole["context"]["used"] == 160000 and whole["commands"] and whole["models"],
+              "the agent's list of commands and models is in one event of the item, not in two more with every turn: later events hold what changed, and the item's row has the whole report",
+              str([sorted(r) for r in reports]))
         h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "sleep 4"})
         h.wait(t, lambda v: v["task"]["state"] == "working")
         ids = [h.ok("POST", f"/api/tasks/{t}/prompt", {"text": f"say message {n}"})["queued_now"] for n in (1, 2, 3)]
@@ -1708,7 +1717,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         line = [x["text"] for x in h.ok("GET", f"/api/tasks/{t}")["queued"]]
         check(line == ["say message 3", "say message 1", "say message two, changed"] and status == 400 and status2 == 404,
               "three messages wait; one moved to the front and one changed, in that order", f"{line} {status} {status2}")
-        v = h.wait(t, lambda v: idle(v) and not v["queued"] and len(v["turns"]) >= 5, secs=60)
+        v = h.wait(t, lambda v: idle(v) and not v["queued"] and len(v["turns"]) >= 6, secs=60)
         sent = [x["prompt"] for x in v["turns"][-3:]]
         check(sent == ["say message 3", "say message 1", "say message two, changed"] and all(x["state"] == "done" for x in v["turns"][-3:]),
               "the waiting messages went one a turn, in their order", str(sent))
