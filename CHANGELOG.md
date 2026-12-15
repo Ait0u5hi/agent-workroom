@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A task can be started as a named agent: the New task form's "As" menu, or New task on the agent's card on the Agents
+  page, sets its program, model and mode, and the agent is told the named agent's instructions. The task keeps them as
+  they were when it was made, its details say which named agent it was started as, and the record has them in full.
 - Quick chats: ask an agent anything without a project. New task offers "No project: quick chat", and the left column
   has a Quick chats list with its own +. A chat starts at once and runs as a task does, in the same sandbox and under the
   same rules, in a scratch folder of its own that starts empty; it picks its agent, model and file edits like a task. Its

@@ -2,6 +2,7 @@
 // project can be none: a quick chat, which starts at once in a scratch folder of its own. A chat carried into a task
 // opens the dialog on the person's projects with what was said in the chat.
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { act, api } from "../lib/api";
 import { loadState, useAppState } from "../lib/appState";
@@ -72,17 +73,28 @@ export function agentModelBody(st: any, projectId: string, kind: string, model: 
   return { kind: k === kinds[0]?.word ? "" : k, model: models.some(([v]) => v === model) ? model : "" };
 }
 
+// The named agents a task can be started as: those whose files can be used.
+export function useNamedAgents(): any[] {
+  const q = useQuery({ queryKey: ["named-agents"], queryFn: () => api("GET", "/api/agents"), staleTime: 10_000 });
+  return (q.data?.agents ?? []).filter((a: any) => a.ok);
+}
+// The named-agent menu's choices: none first, then each by its name, with what it is for.
+export const namedOptions = (agents: any[]): Option[] => [["", "None", "Choose the agent and model yourself"],
+  ...agents.map((a): Option => [a.id, a.name, a.about || "A named agent from the Agents page"])];
+// The edits menu with the named agent's own choice of planning first, when it has it.
+const PLAN: Option = ["plan", "Plan first", "The named agent starts in plan mode: it says what it would do before changing anything"];
+
 // The project picker's value for "no project": a quick chat.
 export const CHAT = "chat";
 const CHAT_OPTION: Option = [CHAT, "No project: quick chat", "A scratch folder of its own, nothing to review or finish"];
 type Carry = { from: number; title: string; prompt: string };
 
 // Letting an agent edit without asking is chosen for one task: the form never carries it over to the next one.
-let asked: { project?: string; carry?: Carry; n: number } = { n: 0 };
+let asked: { project?: string; carry?: Carry; agent?: string; n: number } = { n: 0 };
 const askFns = new Set<() => void>();
-export function newTask(projectId?: number | typeof CHAT, carry?: Carry) {
+export function newTask(projectId?: number | typeof CHAT, carry?: Carry, agentId?: string) {
   const el = byId("task-dialog");
-  asked = { project: projectId === undefined ? undefined : String(projectId), carry, n: el?.hidden || carry ? asked.n + 1 : asked.n };
+  asked = { project: projectId === undefined ? undefined : String(projectId), carry, agent: agentId, n: el?.hidden || carry ? asked.n + 1 : asked.n };
   for (const fn of askFns) fn();
   show("task-dialog");
   setTimeout(() => byId("task-prompt")?.focus());
@@ -97,6 +109,21 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const [model, setModel] = useState("");
   const [kind, setKind] = useState("");
   const [mode, setMode] = useState("");
+  const [named, setNamed] = useState("");
+  const agents = useNamedAgents();
+  const namedNow = agents.find((a) => a.id === named);
+  // Picking a named agent sets the form's choices to its own; they can still be changed before the task is made.
+  const pickNamed = (id: string) => {
+    setNamed(id);
+    const a = agents.find((x) => x.id === id);
+    if (!a) return;
+    setKind(a.kind); setModel(a.model ?? ""); setMode(a.mode ?? "");
+  };
+  // A named agent asked for (from the Agents page) is picked once its file has been read.
+  const [pending, setPending] = useState("");
+  useEffect(() => {
+    if (pending && agents.some((a) => a.id === pending)) { pickNamed(pending); setPending(""); }
+  }, [pending, agents]); // eslint-disable-line react-hooks/exhaustive-deps
   const [carry, setCarry] = useState<Carry | null>(null);
   const seen = useRef(-1);
   const projects: any[] = st?.projects ?? [];
@@ -104,15 +131,16 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const chosen = options.some(([v]) => v === project) ? project : String(projects[0]?.id ?? CHAT);
   const chat = chosen === CHAT;
   const rule = editsRuleOf(st, chosen);
-  const edits = editsOptions(rule);
+  const edits = namedNow?.mode === "plan" && !chat ? [PLAN, ...editsOptions(rule)] : editsOptions(rule);
   // Opened afresh: the file-edits choice starts at the first; a project asked for is chosen.
   useEffect(() => {
     const take = () => {
       if (asked.project) setProject(asked.project);
       if (asked.n !== seen.current) {
-        seen.current = asked.n; setMode(""); setCarry(asked.carry ?? null);
+        seen.current = asked.n; setMode(""); setNamed(""); setCarry(asked.carry ?? null);
         if (asked.carry) { setPrompt(asked.carry.prompt); setTitle(asked.carry.title); }
       }
+      if (asked.agent) setPending(asked.agent);
     };
     take();
     askFns.add(take);
@@ -122,7 +150,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const create = async () => {
     const am = agentModelBody(st, chosen, kind, model);
     const body = chat ? { title: title.trim(), prompt, ...am, mode: modeNow }
-      : { project_id: Number(chosen), title: title.trim() || prompt.trim().split("\n")[0].slice(0, 80), prompt, ...am, mode: modeNow, from_chat: carry?.from };
+      : { project_id: Number(chosen), title: title.trim() || prompt.trim().split("\n")[0].slice(0, 80), prompt, ...am, mode: modeNow, from_chat: carry?.from, ...(namedNow ? { agent: namedNow.id, kind: namedNow.kind } : {}) };
     const t = await act(() => api("POST", chat ? "/api/chats" : "/api/tasks", body), null);
     if (!t) return;
     setTitle(""); setPrompt(""); setCarry(null); hide("task-dialog");
@@ -140,9 +168,12 @@ export function NewTask({ el }: { el: HTMLElement }) {
         <label className="field">{chat ? "Title (optional)" : "Title"}<input id="task-title" type="text" placeholder="A few words for the list" autoComplete="off" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
         <div className="row chips">
           <label className="chip-select" title="Project"><Icon name={chat ? "chat" : "branch"} /><Pick id="task-project" aria-label="Project" value={chosen} onChange={(e) => setProject(e.target.value)} options={options} /></label>
-          <AgentModel idPrefix="task" st={st} projectId={chosen} kind={kind} model={model} onKind={setKind} onModel={setModel} />
-          <label className="chip-select" title="File edits"><Icon name="shield" />File edits <Pick id="task-mode" aria-label="File edits" value={modeNow} disabled={rule !== "ask"} onChange={(e) => setMode(e.target.value)} options={edits} /></label>
+          {agents.length && !chat ? <label className="chip-select" title="A named agent from the Agents page: its program, model, mode and instructions">
+            <Icon name="people" />As <Pick id="task-named" aria-label="Named agent" value={namedNow ? named : ""} onChange={(e) => pickNamed(e.target.value)} options={namedOptions(agents)} /></label> : null}
+          <AgentModel idPrefix="task" st={st} projectId={chosen} kind={kind} model={model} onKind={(k) => { setKind(k); if (namedNow && k !== namedNow.kind) setNamed(""); }} onModel={setModel} />
+          <label className="chip-select" title="File edits"><Icon name="shield" />File edits <Pick id="task-mode" aria-label="File edits" value={modeNow} disabled={edits.length < 2} onChange={(e) => setMode(e.target.value)} options={edits} /></label>
         </div>
+        {namedNow?.instructions && !chat ? <p id="task-named-note" className="dim small">The agent is told {namedNow.name}'s instructions, as they are now. Change them on the Agents page.</p> : null}
         <div className="row spaced">
           <button id="task-create" className="primary" type="button" disabled={!open || (carry !== null && !projects.length)} onClick={() => void create()}>{chat ? "Start chat" : "Create task"}</button>
           <button id="task-cancel" type="button" onClick={() => hide("task-dialog")}>Cancel</button>

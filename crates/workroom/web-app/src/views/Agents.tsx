@@ -5,6 +5,8 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { act, api } from "../lib/api";
+import { useAppState } from "../lib/appState";
+import { newTask } from "./NewTask";
 import { queryClient } from "../lib/query";
 import { local } from "../lib/words";
 
@@ -69,6 +71,7 @@ function Editor({ start, kinds, programs, onDone }: { start: Named; kinds: any[]
 
 function NamedCard({ a, kinds, programs, onEdit }: { a: any; kinds: any[]; programs: any[]; onEdit: () => void }) {
   const [sure, setSure] = useState(false);
+  const hasProjects = !!useAppState()?.projects?.length;
   const kindName = kinds.find((k) => k.kind === a.kind)?.name ?? a.kind;
   const prog = programs.find((p) => p.kind === a.kind);
   const remove = async () => { if (await act(() => api("POST", `/api/agents/${a.id}/remove`), `Removed ${a.name}.`)) void again(); };
@@ -90,6 +93,7 @@ function NamedCard({ a, kinds, programs, onEdit }: { a: any; kinds: any[]; progr
       <p className="dim small">{facts || "The program's own model and thinking; asks first."}</p>
       {a.instructions ? <details className="ag-instr"><summary className="small">Instructions</summary><pre>{a.instructions}</pre></details> : null}
       <div className="row ag-actions"><span className="dim small mono grow" title={a.file}>{local(a.file).split("/").slice(-2).join("/")}</span>
+        <button type="button" className="ag-task" disabled={!hasProjects} title={hasProjects ? `A new task, started as ${a.name}` : "Add a project first"} onClick={() => newTask(undefined, undefined, a.id)}>New task</button>
         <button type="button" className="ag-change" onClick={onEdit}>Change</button>
         {sure ? <><button type="button" onClick={() => setSure(false)}>Keep</button><button type="button" className="danger ag-remove-sure" onClick={() => void remove()}>Remove for good</button></>
           : <button type="button" className="ag-remove" onClick={() => setSure(true)}>Remove</button>}

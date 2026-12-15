@@ -257,6 +257,11 @@ fn folder() -> R<PathBuf> {
     })
 }
 
+/// A named agent a task is started as: its file as it is now. One that is not there, or not usable, is refused.
+pub(super) fn named_agent(id: &str) -> R<agent_files::NamedAgent> {
+    agent_files::load(&folder()?, id).map_err(|why| no(400, why))
+}
+
 fn named_id(id: &str) -> R<&str> {
     if agent_files::id_ok(id) {
         Ok(id)
