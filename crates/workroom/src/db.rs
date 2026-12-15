@@ -96,6 +96,8 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // that named agent's name and instructions as they were when the task was made: what its agent is told
         ("tasks", "agent_name"),
         ("tasks", "agent_notes"),
+        // what a project is: empty for a person's own, "chats" for the one Workroom keeps for quick chats
+        ("projects", "kind"),
     ] {
         let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?
             .iter()

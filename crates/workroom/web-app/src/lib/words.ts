@@ -30,6 +30,8 @@ export const agentName = (role?: string) => (role === "reviewer" ? "Reviewer" : 
 
 // Where a task stands. A task whose agent asks something waits on the person, whatever its state says; a turn that
 // failed leaves the task waiting too, with nothing new to review or finish.
+// A quick chat that answered is not waiting on the person as a task's work is.
+export const CHAT_IDLE: [string, string] = ["answered", ""];
 export const STATE_WORDS: Record<string, [string, string]> = { new: ["not started", ""], working: ["agent working", "info"], reviewing: ["under review", "info"], idle: ["ready for you", "warn"], reviewed: ["reviewed", "ok"], merged: ["finished", "ok"], discarded: ["discarded", ""] };
 export const turnFailed = (t: any) => ["idle", "reviewed"].includes(t.state) && t.last_turn?.state === "failed";
 export function stageOf(t: any) {
@@ -37,6 +39,8 @@ export function stageOf(t: any) {
   if (t.state === "new") return "new";
   if (["working", "reviewing"].includes(t.state)) return "running";
   if (turnFailed(t)) return "failed";
+  // A quick chat that answered waits on nothing: it is read when the person comes back to it.
+  if (t.chat && ["idle", "reviewed"].includes(t.state)) return "chat";
   if (t.state === "idle" || t.state === "reviewed") return t.review && t.review_current ? "reviewed" : "yours";
   if (t.state === "merged") return "finished";
   return "other";

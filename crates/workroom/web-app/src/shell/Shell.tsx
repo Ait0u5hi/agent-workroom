@@ -18,12 +18,13 @@ import { DecisionsView } from "../views/Decisions";
 import { RecordView, SandboxFacts, SandboxView } from "../views/Record";
 import { AddProjectDialog, openProjectDialog, ProjectCheckDialog } from "../views/AddProject";
 import { ConsentBanner, ConsentDialog } from "../views/Consent";
-import { newTask, NewTask } from "../views/NewTask";
+import { CHAT, newTask, NewTask } from "../views/NewTask";
+import { placeName } from "../lib/chats";
 import { openSettings, ProjectSettingsDialog, SettingsDialog } from "../views/Settings";
 import { openSetup, Setup } from "../views/Setup";
 
 type Task = any; // eslint-disable-line @typescript-eslint/no-explicit-any
-const STAGE_DOT: Record<string, string> = { asks: "warn", failed: "bad", yours: "warn", running: "info", reviewed: "ok", finished: "", new: "", other: "" };
+const STAGE_DOT: Record<string, string> = { asks: "warn", failed: "bad", yours: "warn", running: "info", reviewed: "ok", finished: "", new: "", other: "", chat: "" };
 const byId = (id: string) => document.getElementById(id);
 
 // The page says when it has read Workroom's state the first time; until then no view is chosen.
@@ -50,7 +51,7 @@ export function Shell() {
     decisions: byId("view-decisions"), agents: byId("view-agents"), record: byId("view-record"), sandbox: byId("view-sandbox"), main: byId("main"),
     taskDialog: byId("task-dialog"), projectDialog: byId("project-dialog"), projectCheck: byId("project-check"), consent: byId("consent"),
     consentBanner: byId("consent-banner"), settings: byId("settings"), projectSettings: byId("project-settings"), setup: byId("setup") }), []);
-  const projectName = (id: number) => st?.projects?.find((p: { id: number }) => p.id === id)?.name ?? "";
+  const projectName = (id: number) => placeName(st, id);
   const openId = route.view === "task" ? route.task : null;
   useNoticeWaiting(st, openId);
 
@@ -209,6 +210,7 @@ type Cmd = [icon: string, words: string, help: string, run: () => void, when?: (
 function commands(st: any): Cmd[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   return [
     ["plus", "New task", "A prompt and a project", () => newTask(), () => !!st?.projects?.length],
+    ["chat", "New quick chat", "Ask an agent anything, with no project", () => newTask(CHAT)],
     ["plus", "Add a project", "A folder agents work in", () => openProjectDialog()],
     ["grid", "Cockpit", "What runs, what waits, what just happened", () => go("cockpit")],
     ["inbox", "Needs you", "Every agent that waits on you", () => go("needs")],
@@ -304,7 +306,7 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
   const tasks: Task[] = st?.tasks ?? [];
   return (
     <>
-      <button id="task-new" className="primary wide" type="button" disabled={!projects.length} onClick={() => newTask()}><Icon name="plus" />New task</button>
+      <button id="task-new" className="primary wide" type="button" onClick={() => newTask()}><Icon name="plus" />New task</button>
       <div className="nav">
         <NavItem view="cockpit" now={view} icon="grid" words="Cockpit" />
         <NavItem view="needs" now={view} icon="inbox" words="Needs you"><span id="needs-count" className="count warn" hidden={!needs}>{String(needs)}</span></NavItem>
@@ -315,6 +317,7 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
         <NavItem view="sandbox" now={view} icon="shield" words="Sandbox" />
         <button id="settings-open" className="nav-item" type="button" title="The settings file: see and change it" onClick={() => void openSettings()}><Icon name="gear" />Settings</button>
       </div>
+      <QuickChats tasks={tasks} openId={openId} />
       <h3>Tasks by project</h3>
       <div id="projects">
         {!st ? null : projects.length ? projects.map((p) => (
@@ -330,6 +333,17 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
     </>
   );
 }
+// Quick chats: the newest few, under a head whose + starts one.
+function QuickChats({ tasks, openId }: { tasks: Task[]; openId: number | null }) {
+  const chats = tasks.filter((t) => t.chat).slice(0, 8);
+  return (
+    <div id="chats" className="project">
+      <div className="pname"><Icon name="chat" /><span>Quick chats</span>
+        <button id="chat-new" className="add" type="button" title="New quick chat, with no project" aria-label="New quick chat" onClick={() => newTask(CHAT)}>+</button></div>
+      {chats.map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
+    </div>
+  );
+}
 function TabBar({ st, view, onMore }: { st: any; view: View; onMore: () => void }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const needs = needsOf(st);
   const tab = (v: View, icon: string, words: string, extra?: React.ReactNode) =>
@@ -338,7 +352,7 @@ function TabBar({ st, view, onMore }: { st: any; view: View; onMore: () => void 
     <>
       {tab("needs", "inbox", "Needs you", <span id="tab-needs-n" className="count warn" hidden={!needs}>{String(needs)}</span>)}
       {tab("cockpit", "grid", "Cockpit")}
-      <button id="tab-new" className="tab-new" type="button" disabled={!st?.projects?.length} onClick={() => newTask()}><Icon name="plus" />New task</button>
+      <button id="tab-new" className="tab-new" type="button" onClick={() => newTask()}><Icon name="plus" />New task</button>
       {tab("tasks", "check", "Tasks")}
       <button id="tab-more" className={["agents", "decisions", "record", "sandbox"].includes(view) ? "on" : ""} type="button" aria-haspopup="dialog" onClick={onMore}><Icon name="more" />More</button>
     </>

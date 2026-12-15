@@ -7,6 +7,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - A task can be started as a named agent: the New task form's "As" menu, or New task on the agent's card on the Agents
   page, sets its program, model and mode, and the agent is told the named agent's instructions. The task keeps them as
   they were when it was made, its details say which named agent it was started as, and the record has them in full.
+- Quick chats: ask an agent anything without a project. New task offers "No project: quick chat", and the left column
+  has a Quick chats list with its own +. A chat starts at once and runs as a task does, in the same sandbox and under the
+  same rules, in a scratch folder of its own that starts empty; it picks its agent, model and file edits like a task. Its
+  files are kept after each turn and shown under Files. A chat has nothing to review, check or finish; when it turns
+  into work, Make it a task opens New task on one of your projects with what was said in the chat. Chats live in a
+  repository Workroom keeps in its data folder (`chats`), which is not listed among your projects. Before, the page
+  could not start anything without a project.
 - A task can run another agent than its project: name more agents in `agent.kinds` (`claude`, `antigravity`,
   `copilot`), and the New task form offers them in an Agent menu. The task's sandbox gets that agent's own program,
   sign-in and network list, with the project's tools and rules. "Before you start" lists each agent offered, so naming

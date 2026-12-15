@@ -1,6 +1,7 @@
 // Decisions: what agents decided as they worked, in their own words. The count of each area, every decision that may
 // not be undone easily, a random few of the rest, and how much agents decide alone in each area.
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { placeName } from "../lib/chats";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { act, api } from "../lib/api";
@@ -51,7 +52,7 @@ export function DecisionsView() {
   const [project, setProject] = useState("");
   const [days, setDays] = useState("7");
   const [sample, setSample] = useState("10");
-  const projectName = (id: number) => st?.projects?.find((p: any) => p.id === id)?.name ?? "";
+  const projectName = (id: number) => placeName(st, id);
   const q = useQuery({
     queryKey: ["decisions", project, days, sample], refetchOnMount: "always",
     queryFn: () => api("GET", `/api/decisions?${new URLSearchParams({ days, sample, ...(project ? { project } : {}) })}`),

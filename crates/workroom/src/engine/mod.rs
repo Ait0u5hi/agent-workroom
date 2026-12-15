@@ -38,6 +38,7 @@ use agent::wall;
 mod acp;
 mod adding;
 mod agents_page;
+mod chats;
 mod check;
 mod composer;
 mod decisions;
@@ -884,6 +885,12 @@ impl Engine {
                 w
             })
             .collect();
+        // The quick chats' project is Workroom's own, not one of the person's: its tasks say they are chats.
+        let chats_id = projects
+            .iter()
+            .find(|p| p["kind"] == chats::CHATS)
+            .map(|p| p["id"].clone());
+        projects.retain(|p| p["kind"] != chats::CHATS);
         // What each project's agents run with, where the project has settings of its own.
         for project in projects.iter_mut() {
             let dir = project["path"].as_str().unwrap_or("").to_string();
@@ -941,6 +948,7 @@ impl Engine {
                 s["reviewed_head"] != "" && s["reviewed_head"] == task["head_sha"]
             });
             task["pending"] = json!(n);
+            task["chat"] = json!(chats_id.as_ref() == Some(&task["project_id"]));
             task["cost_usd"] = json!(cost);
             task["review"] = last.map_or(json!(""), |s| s["verdict"].clone());
             task["review_current"] = json!(current);
@@ -972,6 +980,14 @@ impl Engine {
                 },
             },
             "projects": projects,
+            // The project that holds the quick chats, once there is one; its tasks are marked `chat`.
+            "chats_project": chats_id,
+            // The agents a quick chat can run: those every project without settings of its own can.
+            "chat_kinds": self
+                .agents_offered(&self.home.join("chats").to_string_lossy())
+                .iter()
+                .map(|o| json!({"word": o.kind.word(), "name": o.kind.name()}))
+                .collect::<Vec<_>>(),
             "tasks": tasks,
             // What each agent last said it offers: the reply box's menus, for a task whose agent has not reported yet.
             "agent_reports": self.reports_by_agent(),
@@ -1066,14 +1082,18 @@ impl Engine {
                     "current": s["reviewed_head"] != "" && s["reviewed_head"] == task["head_sha"],
                 })
             });
+        let chat = project["kind"] == chats::CHATS;
+        task["chat"] = json!(chat);
         Ok(json!({
             "task": task,
             "project": project,
+            // A quick chat: no project of the person's, nothing to review or finish.
+            "chat": chat,
             "sessions": sessions,
             "turns": turns,
             "permissions": perms,
             // What a person allowed without asking, in words: in this task, then for its project.
-            "rules": self.grants(task_id).iter().map(|g| if g.project { format!("{} (this project)", g.words()) } else { g.words() }).collect::<Vec<_>>(),
+            "rules": self.grants(task_id).iter().map(|g| if !g.project { g.words() } else if chat { format!("{} (every quick chat)", g.words()) } else { format!("{} (this project)", g.words()) }).collect::<Vec<_>>(),
             "review": review,
             "check": self.last_check(task_id),
             // The check of the commit the task started from (or was last updated to), when it ran.
