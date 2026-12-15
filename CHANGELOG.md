@@ -6,6 +6,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 - CI keeps Rust's downloaded crates and build output between runs (keyed on the toolchain and the lock file), so a
   run that changes no dependency skips most of the build.
+- The page's colours now come from the shared design system, as a pinned copy in `crates/workroom/web/design`
+  (`tokens.css` and `DESIGN-SOURCE`), built into `ui.css` in its lowest layer and loaded first by the sign-in page.
+  `page.css` uses the system's role names (ground, panel, hairline, ink, muted, dim and the rest) and keeps only the
+  shades they do not name; faces and sizes are unchanged. The look is the same except four text greys that move a step
+  so each level of text stays apart from the next: in dark, secondary text #cfcfcf to #bbbbbb, quiet text #9a9a9a to
+  #939393 and the faintest #6e6e6e to #707070; in light, secondary text #333333 to #3a3a3a. `make design` refuses a copy
+  edited here.
 - A task can be started as a named agent: the New task form's "As" menu, or New task on the agent's card on the Agents
   page, sets its program, model and mode, and the agent is told the named agent's instructions. The task keeps them as
   they were when it was made, its details say which named agent it was started as, and the record has them in full.
