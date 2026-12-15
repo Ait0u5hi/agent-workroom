@@ -16,6 +16,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
   signin                   say whether the sign-in link in its home folder leads to a file it can read
   blocks                   say what kinds of parts the prompt had (an image with its type, a resource link with its
                            name) and the model, thinking level and mode its conversation is set to
+  cost AMOUNT [UNIT]       this turn costs so much: the report after the prompt (usage_update) then names what the
+                           conversation has cost so far, in UNIT (USD when left out). Without it no cost is reported
   silent                   end the turn without a word, as Antigravity CLI did after a refused command
   only TEXT                the whole answer is TEXT and nothing else, as Copilot CLI sends a failed request to its
                            model service ("Error: You have exceeded your monthly quota ...")
@@ -186,10 +188,18 @@ def run_prompt(msg):
             except OSError as e:
                 last = f"no sign-in at {link}: {e.strerror}"
             say(sid, last)
+        elif verb == "cost":
+            amount, _, unit = rest.partition(" ")
+            conversation["cost"] = round(conversation.get("cost", 0) + float(amount), 6)
+            conversation["unit"] = unit or "USD"
+            save()
         elif verb == "exists":
             last = f"exists: {rest} {'yes' if os.path.exists(rest) else 'no'}"; say(sid, last)
     # How full the conversation is, as an agent that reports it says so (usage_update).
-    update(sid, {"sessionUpdate": "usage_update", "used": 12_000 * conversation["turns"], "size": 128_000})
+    report = {"sessionUpdate": "usage_update", "used": 12_000 * conversation["turns"], "size": 128_000}
+    if "cost" in conversation:
+        report["cost"] = {"amount": conversation["cost"], "currency": conversation["unit"]}
+    update(sid, report)
     out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
 
 

@@ -32,6 +32,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            later one replaces an earlier one, and `outcome -` takes it away again
   context TOKENS [silent]  report a conversation of so many tokens (by default 3000 and 2000 more each turn) of a
                            1M window that compacts at 400K; silent: do not answer get_context_usage after the result
+  cost USD                 this turn costs so much, in place of 0.001 (the result reports the conversation's total)
   blocks                   say what the person's message held besides text (images, with their type and size) and how
                            many text parts, and the model, effort and permission mode it was started with
 Before the message it answers an `initialize` control request, as the real program does, with a short list of models
@@ -163,6 +164,7 @@ last = f"turn {state['turns']} of this conversation" + (" (resumed)" if resume e
 if not prompt.startswith("quiet"):
     say(last)
 steps = 0
+turn_cost = 0.001
 linger = 0.0
 quiet = False
 ending = None
@@ -320,21 +322,26 @@ for raw in prompt.split("\n"):
             out({"type": "result", "subtype": "success", "is_error": True, "result": text, "session_id": sid, "total_cost_usd": 0.0,
                  "num_turns": 1, "duration_ms": 1})
             sys.exit(1)
+    elif verb == "cost":
+        turn_cost = float(rest)
     elif verb == "fail":
         sys.stderr.write("stand-in: asked to fail\n"); sys.exit(3)
     else:
         steps -= 1
 if ending is not None:
     last = f"{last}\n\nOUTCOME: {ending}"; say(last)
-# Like the real program, a resumed conversation reports what it has cost since it began: 0.001 a turn here, and
-# each message that came too late for this answer gets one of its own, after it.
+# Like the real program, a resumed conversation reports what it has cost since it began (total_cost_usd: 0.001 a
+# turn here, or what `cost` said), and each message that came too late for this answer gets one of its own, after
+# it. A result's `usage` is of its own answer alone: 12 tokens in, 300 out, 500 written to the cache, 2188 read.
 for n in range(len(late) + 1):
     if n:
         state["turns"] += 1
-        json.dump(state, open(os.path.join(store, sid + ".json"), "w"))
         last = f"next: {late[n - 1]}"; say(last)
+    state["cost"] = round(state.get("cost", 0.001 * (state["turns"] - 1)) + (0.001 if n else turn_cost), 6)
+    json.dump(state, open(os.path.join(store, sid + ".json"), "w"))
     out({"type": "result", "subtype": "success", "is_error": False, "result": last, "session_id": sid,
-     "total_cost_usd": round(0.001 * state["turns"], 6), "queued_turn_count": len(late) - n,
+     "total_cost_usd": state["cost"], "queued_turn_count": len(late) - n,
+     "usage": {"input_tokens": 12, "cache_creation_input_tokens": 500, "cache_read_input_tokens": 2188, "output_tokens": 300},
      "modelUsage": {"other-small-model": {"contextWindow": 100_000}, MODEL_ID: {"contextWindow": WINDOW}},
      "num_turns": max(steps, 1), "duration_ms": 1})
 if linger:
