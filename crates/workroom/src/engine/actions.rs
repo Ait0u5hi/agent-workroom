@@ -1316,7 +1316,8 @@ impl Engine {
             &actor_of(&self.org_of_task(task_id), task["workflow"].as_str().unwrap_or("")),
             "workflow.note",
             json!({"step": note["step"], "turn": note["turn"], "head": note["head"], "agent": note["agent"],
-                "chars": text.chars().count(), "text_sha256": ledger_sha(&text)}),
+                "chars": text.chars().count(), "text_sha256": ledger_sha(&text),
+                "principal": format!("turn:{}", note["turn"])}),
         );
         self.flow_keep(task_id, "note", &note);
     }
