@@ -106,7 +106,11 @@ rule for edits applies to it, while every shell command waits for their answer."
 #[derive(Debug)]
 pub struct Refusal {
     pub status: u16,
+    /// Words for a person: what was not done, why, and what they can do.
     pub text: String,
+    /// What a program that calls the API can do about it, apart from the words: requests by what they are for.
+    /// The answer has it as `api` beside `error`; none for most refusals.
+    pub api: Option<Value>,
 }
 
 pub type R<T> = Result<T, Refusal>;
@@ -115,6 +119,7 @@ pub fn no(status: u16, text: impl Into<String>) -> Refusal {
     Refusal {
         status,
         text: text.into(),
+        api: None,
     }
 }
 

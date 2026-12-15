@@ -102,6 +102,11 @@ either.
 
 ## Going on past a stop
 
+A turn that a budget refuses is answered with 409. `error` holds the words for a person: which budget, what was
+counted, and that you can raise its limit or allow more turns. The requests for a program that calls the API are
+beside it, not in the words: `api.allow_more_turns` and `api.raise_limit`. The note on the item has the same
+under `budget.api`.
+
 Only you lift a stop:
 
 - `POST /api/budgets/ID/allow {"turns": 3}` lets three more turns that the budget counts start in the period it

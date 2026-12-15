@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A budget's refusal is worded for a person: what is used up, and that you can raise its limit or allow more
+  turns. The requests that do it are no longer in the sentence: the 409 answer has them as `api`
+  (`allow_more_turns`, `raise_limit`) beside `error`, and the item's note under `budget.api`. The answer to
+  allowing more turns on a budget with no period no longer has a space before its full stop.
 - "Before you start" follows the accounts that are there. It said "Use your Claude sign-in: their work counts
   against your Claude plan" with no sign-in shown, "with your sign-in" of an account on a model server of your
   own, and "they can't reach their model" while such an account was offered. Now a sign-in is named only where

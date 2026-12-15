@@ -3872,7 +3872,9 @@ def budgets(base, others):
         v = h.task(t)
         e = entries("budget.stop", t)
         stops = [n for n in notes(v) if n["budget"].get("stop")]
-        check(status == 409 and "the budget org-usd" in said["error"] and "is used up: $1.05 of $1.00" in said["error"] and "/api/budgets/org-usd/allow" in said["error"]
+        check(status == 409 and "the budget org-usd" in said["error"] and "is used up: $1.05 of $1.00" in said["error"] and "POST" not in said["error"] and "/api/" not in said["error"]
+              and "raise its limit in the settings file, or allow more turns past the budget org-usd" in said["error"]
+              and said["api"] == {"allow_more_turns": 'POST /api/budgets/org-usd/allow {"turns": N}', "raise_limit": 'POST /api/budgets/org-usd {"limit": N}'}
               and len(v["turns"]) == 5 and idle(v) and len(meter()) == 5,
               "at its limit a budget refuses a person's message with 409 and why; no turn and no meter row is made", str(said))
         check(len(e) == 1 and e[0]["detail"]["budget"] == "org-usd" and e[0]["detail"]["by"] == "person" and e[0]["detail"]["account"] == "claude"

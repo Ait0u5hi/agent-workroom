@@ -132,6 +132,43 @@ fn reported(
     }
 }
 
+/// What a person is told when a budget stopped a turn from starting: why, and what they can do, in words. How a
+/// program asks for the same is not in these words (`stop_api`).
+fn stop_words(why: &[String], budgets: &[&str]) -> String {
+    let (which, its) = match budgets {
+        [one] => (format!("the budget {one}"), "its"),
+        many => (format!("the budgets {}", many.join(", ")), "their"),
+    };
+    format!(
+        "no turn was started: {}. Nothing that was running was stopped. To go on, raise {its} limit in the \
+         settings file, or allow more turns past {which}; then send your message or choose the outcome again.",
+        why.join("; ")
+    )
+}
+
+/// The requests that lift a stop, for a program that calls the API: kept apart from the words a person reads.
+fn stop_api(b: &Budget, task_id: i64) -> Value {
+    let item = if b.scope == budgets::Scope::Item {
+        format!(", \"item\": {task_id}")
+    } else {
+        String::new()
+    };
+    json!({
+        "allow_more_turns": format!("POST /api/budgets/{}/allow {{\"turns\": N{item}}}", b.id),
+        "raise_limit": format!("POST /api/budgets/{} {{\"limit\": N}}", b.id),
+    })
+}
+
+/// What a person is told after allowing more turns past a budget.
+fn allowed_words(left: i64, id: &str, in_period: bool, over: bool) -> String {
+    format!(
+        "{left} more turn{} may start past the budget {id}{}{}. Send your message again, or choose the item's outcome again, to go on.",
+        if left == 1 { "" } else { "s" },
+        if in_period { " in this period" } else { "" },
+        if over { "" } else { " (it is not used up now, so they are kept until it is)" },
+    )
+}
+
 impl Engine {
     /// What a budget asks of a turn on this task as this agent.
     pub(super) fn budget_turn(task: &Value, agent: &AgentEntry) -> Turn {
@@ -239,12 +276,11 @@ impl Engine {
                     )
                 })
                 .collect();
-            let lift = &stops[0].0.id;
-            let text = format!(
-                "no turn was started: {}. Nothing that was running was stopped. To go on, allow more turns \
-                 (POST /api/budgets/{lift}/allow with {{\"turns\": N}}) or raise the limit in the settings file.",
-                why.join("; ")
+            let text = stop_words(
+                &why,
+                &stops.iter().map(|(b, _)| b.id.as_str()).collect::<Vec<_>>(),
             );
+            let api = stop_api(&stops[0].0, task_id);
             for (b, s) in &stops {
                 self.note(task_id, "workroom", "budget.stop", detail(b, s));
             }
@@ -253,9 +289,11 @@ impl Engine {
                 0,
                 "note",
                 json!({"text": format!("Budget: {text}"), "error": true,
-                    "budget": {"stop": stops.iter().map(|(b, _)| b.id.clone()).collect::<Vec<_>>()}}),
+                    "budget": {"stop": stops.iter().map(|(b, _)| b.id.clone()).collect::<Vec<_>>(), "api": api}}),
             );
-            return Err(no(409, text));
+            let mut refusal = no(409, text);
+            refusal.api = Some(api);
+            return Err(refusal);
         }
         for (b, s) in &lifted {
             let item = if b.scope == budgets::Scope::Item {
@@ -575,12 +613,7 @@ impl Engine {
         let left = s.allowed_left + turns;
         Ok(json!({
             "ok": true, "budget": b.id, "allowed_turns_left": left, "period_end": s.end,
-            "said": format!(
-                "{left} more turn{} may start past the budget {id} {}{}. Send your message again, or choose the item's outcome again, to go on.",
-                if left == 1 { "" } else { "s" },
-                if b.period == budgets::Period::Total { "" } else { "in this period" },
-                if s.over(b) { "" } else { " (it is not used up now, so they are kept until it is)" },
-            ),
+            "said": allowed_words(left, id, b.period != budgets::Period::Total, s.over(b)),
         }))
     }
 }
@@ -614,6 +647,38 @@ pub(super) fn add_claude_usage(end: &mut TurnEnd, result: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stop_is_worded_for_a_person_and_the_requests_are_kept_apart() {
+        let text = stop_words(
+            &["the budget local-turns (...) is used up: 3 of 3 counted".into()],
+            &["local-turns"],
+        );
+        assert!(
+            text.contains("raise its limit in the settings file, or allow more turns past the budget local-turns;"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("POST") && !text.contains("/api/") && !text.contains('{'),
+            "{text}"
+        );
+        let two = stop_words(&["a".into(), "b".into()], &["one", "two"]);
+        assert!(
+            two.contains("raise their limit") && two.contains("past the budgets one, two;"),
+            "{two}"
+        );
+        // No space before the full stop, with a period or without one.
+        let total = allowed_words(2, "local-turns", false, true);
+        assert!(
+            total.starts_with("2 more turns may start past the budget local-turns. Send"),
+            "{total}"
+        );
+        let month = allowed_words(1, "m", true, false);
+        assert!(
+            month.starts_with("1 more turn may start past the budget m in this period (it is not used up now, so they are kept until it is). Send"),
+            "{month}"
+        );
+    }
 
     #[test]
     fn a_change_keeps_what_the_body_leaves_out_and_takes_numbers_as_they_are_written() {
