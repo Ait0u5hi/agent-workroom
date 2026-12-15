@@ -91,6 +91,32 @@ agents, has the organization's id as `detail.org`; an agent at work outside the 
 machine. (Each entry's own top-level `org`, which the record has had from its first entry, is still `local` for
 every entry of this machine: it names the installation, not one of the person's organizations.)
 
+A workflow (`workflows.rs`, `engine/workflows.rs`, [workflows.md](workflows.md)) is one YAML file in the
+`workflows/` folder of an organization: the steps a task goes through, written by the person. Workroom has no steps
+of its own to add; with no file a task is on the built-in workflow `simple`, whose steps follow the task's state as
+it was before. What is promised of them:
+
+- **A workflow file holds nothing of the machine and cannot widen what the settings allow.** Its keys are a closed
+  set, none for a sign-in, a rule, the network or a folder, and a file with another key is refused whole. A step
+  names an agent by the id of a named agent of the same organization, and a prompt by a `.md` or `.txt` file whose
+  real place, links followed, is inside the organization's folder. The file is read as a strict part of YAML
+  (`yaml.rs`): an anchor, an alias, a tag or a second document refuses it, so what a file says is what it shows.
+- **A file is used whole or not at all.** One that is wrong is said, with the line and the step, and no task is made
+  on it; the organization's other workflows still load. A text sent over the API is checked before it is written,
+  and written exactly as it was sent.
+- **A task follows the version it was made with.** Its row holds the workflow's id and the SHA-256 of the file as it
+  was then; the text and its parsed form are kept in the database under that hash. A file that is changed, broken
+  or deleted afterwards changes nothing for a task under way.
+- **A move is the person's, and is in the record.** `task.move` says the step left, the step come to, the workflow
+  and its hash, and the organization. Every change of a workflow file is in the record with its text
+  (`workflow.add`, `workflow.change`, `workflow.remove`), and so is the layout (`workflow.layout`).
+- **Nothing in a workflow runs yet.** Triggers and actions are checked and kept, and carried out nowhere: a move
+  changes the step and nothing else. A command is a list of words, never a line for a shell, with nothing filled
+  in. When commands run, they will run inside the sandbox, on the task's work copy, with the sandbox's network rules
+  and an environment that is an allowed list; that is the next piece of work, and this section changes with it.
+- **The layout is not the workflow.** Where the boxes of the graph are drawn is in a side file
+  (`workflows/.layout/ID.json`) that nothing but drawing reads.
+
 A local-model account (`agent/src/server.rs`) names a model server of the person's own in place of a login: an
 address that is a scheme, a host and a port and nothing more, and a model. Workroom has no agent loop of its own: the
 unmodified program (Claude Code, for now) runs in the same sandbox, told where its model is with its own variables.

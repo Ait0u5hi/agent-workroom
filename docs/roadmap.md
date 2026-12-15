@@ -16,13 +16,19 @@ There are no dates. The order is what the next piece needs.
   tasks choose among that organization's agents, and the record says which organization each step belongs to
   ([agents.md](agents.md#organizations)). In files, on the command line and over the API; the page comes with its
   redesign
+- Workflow files: an organization's steps as one YAML file each, checked, listed and changed over the API and on
+  the command line; a task knows its workflow, the version it was made with and its step; a person moves it by
+  hand; a board per project ([workflows.md](workflows.md)). Nothing in a workflow runs yet, and the page does not
+  show them yet
 - Local models: an account that runs Claude Code on a model server of your own, which is the only place its tasks
   reach ([agents.md](agents.md#local-models)), and what each account says of its own use
 
 ## Next
 
-- **Workflows**: the steps of an organization's work (who writes, who reviews, which check runs, what you decide),
-  made by you and kept as files in the organization's `workflows/` folder. Workroom places none of these steps itself.
+- **Workflows that run**: a step's triggers and actions carried out (start an agent, follow the outcome it reports,
+  run a command inside the sandbox, wait for you, make items under an item), with the cap on visits. The files and
+  the board are here; Workroom still places none of these steps itself.
+- **Workflows on the page**: the board, a graph whose boxes you place, and the text, as three views of one file.
 - **A first real project**: one feature of a real program, driven through Workroom from the task to the person's own
   push.
 - **An installed program and a service**: a prebuilt release and a systemd user unit, so a first run needs no Rust.

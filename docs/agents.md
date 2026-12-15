@@ -206,12 +206,12 @@ Workroom's settings folder, where `config.toml` is (`workroom config path`):
 config.toml              this machine: accounts, rules, network, folders, and which project is in which organization
 org.md                   the built-in organization `default` (optional)
 agents/                  its named agents: the folder named agents were always in
-workflows/               kept for workflows, which are not built yet: nothing in it is read
+workflows/               its workflows, one YAML file each (workflows.md)
 orgs/
   newsroom/
     org.md               the organization: a header, then its standing notes
     agents/              its named agents, one file each, in the format below
-    workflows/           kept for workflows
+    workflows/           its workflows
 ```
 
 The settings folder itself is the organization `default`. A setup from before there were organizations is that
@@ -305,7 +305,9 @@ Over the API, each change in the record, by the person:
 make the folder and write the files. A change made in a text editor is not in the record; what a task was made with
 is, whichever way the files were written.
 
-Not there yet: workflows (the `workflows/` folders are their place), a page for organizations (the page's Agents
+An organization's workflows are files of its `workflows/` folder: [workflows.md](workflows.md).
+
+Not there yet: a page for organizations (the page's Agents
 view and New task form still show the built-in organization's named agents, whichever organization the project is
 in), and moving an agent or a project's past tasks from one organization to another.
 
