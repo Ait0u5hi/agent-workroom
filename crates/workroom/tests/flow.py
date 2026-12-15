@@ -158,6 +158,7 @@ def main():
         orgs(base, others)
         workflows(base, others)
         workflow_actions(base, others)
+        review_example(base, others)
         local_models(base, others)
         acp_flow(base, others)
     finally:
@@ -2765,6 +2766,102 @@ def workflow_actions(base, others):
     except Exception as e:
         import traceback
         check(False, "the workflow action checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")
+
+
+def review_example(base, others):
+    """A review is a workflow the person writes, not a part of Workroom. The example in docs/examples/workflows is
+    copied into an organization's folder as a person would copy it: it is read whole and found right, and it runs:
+    one agent builds, a second one reviews in a conversation of its own, its word decides where the item goes, the
+    loop between them ends at max_visits, and the last word is the person's."""
+    try:
+        example = pathlib.Path(__file__).resolve().parents[3] / "docs" / "examples" / "workflows"
+        cfg = base / "rv-settings" / "config.toml"
+        root = cfg.parent
+        root.mkdir(parents=True)
+        for folder in ("agents", "prompts"):
+            shutil.copytree(example / folder, root / folder)
+        (root / "workflows").mkdir()
+        text = (example / "build-and-review.yaml").read_text()
+        (root / "workflows" / "build-and-review.yaml").write_text(text)
+        h = Workroom(base / "h-rv", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
+        pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-rv"))})["id"]
+        entries = lambda task, action: [e for e in h.ok("GET", f"/api/record?task={task}&limit=2000")["entries"] if e["action"] == action]
+        acted = lambda task, name: [e for e in entries(task, "workflow.action") if e["detail"]["action"] == name]
+        at = lambda step: (lambda v: v["task"]["step"] == step and rested(v))
+        new = lambda title: h.ok("POST", "/api/tasks", {"project_id": pa, "title": title, "prompt": "say hi", "workflow": "build-and-review"})["id"]
+
+        # The files as they are shipped: read whole, nothing wrong, nothing to warn of.
+        listed = {w["id"]: w for w in h.ok("GET", "/api/orgs/default/workflows")["workflows"]}
+        got = h.ok("GET", "/api/orgs/default/workflows/build-and-review")
+        steps = {s["id"]: s for s in got["workflow"]["steps"]}
+        edges = {(e["from"], e["to"], e["word"], e["kind"]) for e in got["edges"]}
+        check(listed["build-and-review"]["ok"] and not listed["build-and-review"].get("problems") and listed["build-and-review"]["warnings"] == [] and got["text"] == text
+              and [a["id"] for a in h.ok("GET", "/api/agents")["agents"]] == ["builder", "reviewer"]
+              and (steps["build"]["agent"], steps["build"]["prompt"], steps["review"]["agent"], steps["review"]["prompt"]) == ("builder", "prompts/build.md", "reviewer", "prompts/review.md")
+              and steps["review"]["max_visits"] == 3 and steps["build"]["max_visits"] == 3 and steps["review"]["on_cap"] == "needs-me" and steps["review"]["manual"] is False
+              and {("build", "review", "done", "outcome"), ("review", "approval", "approve", "outcome"), ("review", "build", "changes", "outcome"),
+                   ("approval", "finished", "approve", "outcome"), ("approval", "build", "changes", "outcome"), ("review", "needs-me", "", "on_cap")} <= edges,
+              "the example review workflow, copied into an organization's folder with its prompts and agents, is read whole with nothing wrong and nothing to warn of",
+              json.dumps({"listed": listed.get("build-and-review"), "edges": sorted(edges)})[:900])
+        simple = h.ok("POST", "/api/tasks", {"project_id": pa, "title": "No review", "prompt": "writenow plain.txt x"})["id"]
+        h.ok("POST", f"/api/tasks/{simple}/start"); h.wait(simple, idle)
+        time.sleep(0.5)
+        v = h.task(simple)
+        check(len(v["sessions"]) == 1 and len(v["turns"]) == 1 and v["task"]["state"] == "idle" and entries(simple, "workflow.action") == []
+              and h.call("POST", f"/api/tasks/{simple}/review")[0] == 404 and h.call("POST", f"/api/tasks/{simple}/sendback", {"text": "x"})[0] == 404
+              and h.call("POST", f"/api/tasks/{simple}/merge", {})[0] == 200 and h.task(simple)["task"]["state"] == "merged",
+              "with the example in the folder, a task that is not on it gets no review: one agent, one turn, no request for a review to send, and Finish asks for none",
+              json.dumps({"sessions": len(v["sessions"]), "turns": len(v["turns"])}))
+
+        # The stand-in agent does what its prompt's lines say, so the two prompt files are written for it here; the
+        # workflow file stays the shipped one.
+        (root / "prompts" / "build.md").write_text("writenow work.txt built\noutcome done\n")
+        (root / "prompts" / "review.md").write_text("say the reviewer read it\nread work.txt\noutcome approve\n")
+        a = new("Approved")
+        h.ok("POST", f"/api/tasks/{a}/move", {"step": "build"})
+        v = h.wait(a, at("approval"), secs=90)
+        starts = acted(a, "start_agent")
+        prompts = [e["data"] for e in v["events"] if e["kind"] == "prompt"]
+        who = "workflow:default/build-and-review"
+        mv = [(e["actor"], e["detail"]["from"], e["detail"]["to"], e["detail"].get("word", "")) for e in entries(a, "task.move")]
+        check(mv == [("person", "todo", "build", ""), (who, "build", "review", "done"), (who, "review", "approval", "approve")]
+              and [(e["detail"]["agent"], e["detail"]["new_conversation"], e["detail"]["prompt"]["path"]) for e in starts] == [("builder", True, "prompts/build.md"), ("reviewer", True, "prompts/review.md")]
+              and len(v["turns"]) == 2 and all(p["by"] == who for p in prompts) and "The item: Approved" in prompts[1]["text"]
+              and '`OUTCOME: word`, where the word is one of: approve, changes' in prompts[1]["text"] and v["task"]["named_agent"] == "reviewer"
+              and "the reviewer read it" in says(v) and v["task"]["state"] == "idle" and v["task"]["merge_sha"] == "",
+              "on the example, the build's outcome starts the reviewer, a second named agent in a conversation of its own, told its own prompt and the step's words; its word moves the item on",
+              json.dumps({"moves": mv, "starts": [e["detail"] for e in starts]})[:900])
+        w = v["workflow"]
+        s_bad, said_bad = h.call("POST", f"/api/tasks/{a}/outcome", {"word": "done"})
+        check(w["waiting"] and not w["needs_person"] and [o["word"] for o in w["offered"]] == ["approve", "changes"] and s_bad == 400 and len(acted(a, "start_agent")) == 2,
+              "an approving review does not finish anything: the item waits for the person, who is offered the step's two words and no other", f"{json.dumps(w)[:300]} {said_bad}")
+        s, done = h.call("POST", f"/api/tasks/{a}/outcome", {"word": "approve"})
+        v = h.task(a)
+        last = entries(a, "task.move")[-1]
+        merged = h.call("POST", f"/api/tasks/{a}/merge", {})
+        check(s == 200 and done["step"] == "finished" and (last["actor"], last["detail"]["by"], last["detail"]["word"]) == ("person", "outcome", "approve")
+              and v["task"]["merge_sha"] == "" and merged[0] == 200 and h.task(a)["task"]["state"] == "merged"
+              and git(base / "repo-rv", "show", "main:work.txt").strip() == "built",
+              "the person's word ends it; the workflow merges nothing, and Finish is still the person's button", f"{done.get('step')} {merged}")
+
+        # A reviewer that asks for changes every time: the loop between the two agents ends at max_visits.
+        (root / "prompts" / "review.md").write_text("say not yet\noutcome changes\n")
+        b = new("Sent back")
+        h.ok("POST", f"/api/tasks/{b}/move", {"step": "build"})
+        v = h.wait(b, at("needs-me"), secs=180)
+        visits = json.loads(v["task"]["visits"])
+        w = v["workflow"]
+        capped = entries(b, "task.move")[-1]["detail"]
+        agents = [e["detail"]["agent"] for e in acted(b, "start_agent")]
+        check(visits == {"todo": 1, "build": 3, "review": 3, "needs-me": 1} and agents == ["builder", "reviewer"] * 3 and len(v["turns"]) == 6
+              and capped.get("capped") == {"wanted": "build", "visits": 3, "max_visits": 3} and capped["word"] == "changes"
+              and w["waiting"] and [o["word"] for o in w["offered"]] == ["retry", "stop"] and v["task"]["state"] == "idle",
+              "a review that asks for changes sends the item back to the builder, and the loop ends at the steps' max_visits: after three builds and three reviews the item waits for the person",
+              json.dumps({"visits": visits, "agents": agents, "last": capped})[:600])
+        h.kill(signal.SIGTERM)
+    except Exception as e:
+        import traceback
+        check(False, "the review example checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")
 
 
 class ModelServer:

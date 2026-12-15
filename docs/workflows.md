@@ -129,6 +129,27 @@ steps:
     category: stopped
 ```
 
+## A review, as a step of your own
+
+Workroom has no review of its own: no Review button, no reviewer and no task that is "under review". An agent that
+reviews is a step like any other, and [`examples/workflows/build-and-review.yaml`](examples/workflows/build-and-review.yaml)
+is one to copy and change, with its two prompt files and two named agents beside it
+([`prompts/build.md`](examples/workflows/prompts/build.md), [`prompts/review.md`](examples/workflows/prompts/review.md),
+[`agents/builder.md`](examples/workflows/agents/builder.md), [`agents/reviewer.md`](examples/workflows/agents/reviewer.md)):
+an agent builds, a second agent reads the work and ends with `approve` or `changes`, `changes` goes back to the
+builder (three visits at most, then the task waits for you), and `approve` waits for you to decide.
+
+What such a step is, and is not:
+
+- The reviewing agent is an ordinary agent under your rules, in the same sandbox. Nothing holds it to reading only;
+  rules that ask or refuse file changes apply to it as to any agent.
+- It starts in a conversation of its own and is told the step's prompt, the item, how the item came to the step and
+  the outcome words. It is not told what the earlier agent said, and it reads the files as they are, not a diff. So
+  the example's reviewer writes its findings to a file, `REVIEW.md`, which the builder reads and removes; a finding
+  left there when the visits run out is in the task's work, for you to read and remove.
+- Its `approve` is a word that moves the task. It is not tied to a commit and nothing is merged or refused because
+  of it: finishing a task is yours, as before.
+
 ## The format
 
 The file's keys, all of them. A key that is not here refuses the file.
@@ -360,7 +381,7 @@ is something you do with the task, which has rules of its own:
 | The task is | Its step |
 |---|---|
 | new, not started | `todo` |
-| an agent is working; a review is running; work waits for you; reviewed | `doing` |
+| an agent is working; work waits for you | `doing` |
 | merged | `done` |
 | discarded | `stopped` |
 
