@@ -460,7 +460,17 @@ impl Engine {
                 params![text, task_id],
             )
         });
-        self.emit(task_id, 0, "agent_report", report);
+        // The event holds what changed, not the whole report: the list of the program's commands and models is
+        // long and the same turn after turn, while how full the conversation is changes with every answer. The
+        // whole report is in the task's row; a reader of the events puts each change over what it has.
+        let changed: serde_json::Map<String, Value> = report
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(k, v)| before.get(k.as_str()) != Some(*v))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        self.emit(task_id, 0, "agent_report", Value::Object(changed));
     }
 
     /// What each agent offers, for a task that has no report of its own yet: what it said when Workroom started, else

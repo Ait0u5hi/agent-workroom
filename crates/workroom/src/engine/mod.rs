@@ -106,7 +106,11 @@ rule for edits applies to it, while every shell command waits for their answer."
 #[derive(Debug)]
 pub struct Refusal {
     pub status: u16,
+    /// Words for a person: what was not done, why, and what they can do.
     pub text: String,
+    /// What a program that calls the API can do about it, apart from the words: requests by what they are for.
+    /// The answer has it as `api` beside `error`; none for most refusals.
+    pub api: Option<Value>,
 }
 
 pub type R<T> = Result<T, Refusal>;
@@ -115,6 +119,7 @@ pub fn no(status: u16, text: impl Into<String>) -> Refusal {
     Refusal {
         status,
         text: text.into(),
+        api: None,
     }
 }
 
@@ -971,7 +976,7 @@ impl Engine {
                     "SELECT task_id, COUNT(*) AS n FROM permissions WHERE state = 'pending' GROUP BY task_id",
                     [],
                 )?,
-                db::rows(c, "SELECT task_id, cost_usd FROM sessions ORDER BY id", [])?,
+                db::rows(c, "SELECT task_id, cost_usd, no_cost FROM sessions ORDER BY id", [])?,
                 db::one(c, "SELECT COALESCE(MAX(id), 0) AS id FROM events", [])?,
                 db::rows(
                     c,
@@ -1093,9 +1098,20 @@ impl Engine {
                 .iter()
                 .map(|s| s["cost_usd"].as_f64().unwrap_or(0.0))
                 .sum();
+            actions::show_own_agent(task);
             task["pending"] = json!(n);
             task["chat"] = json!(chats_id.as_ref() == Some(&task["project_id"]));
-            task["cost_usd"] = json!(cost);
+            // What its turns reported, added up. Where none reported a cost and one said why not, the total is
+            // unknown (null) with that reason: a turn on a model server of the person's own has no cost to show.
+            let no_cost = mine
+                .iter()
+                .rev()
+                .find_map(|s| s["no_cost"].as_str().filter(|w| !w.is_empty()));
+            task["cost_usd"] = match no_cost {
+                Some(_) if cost == 0.0 => Value::Null,
+                _ => json!(cost),
+            };
+            task["no_cost"] = json!(no_cost.unwrap_or(""));
             // The task's latest check, and whether it ran on the commit the task is at.
             task["check"] = checks
                 .iter()
@@ -1220,13 +1236,16 @@ impl Engine {
         // Where the task stands in its workflow: its step, whether it waits for the person and why, the words
         // offered, and what the workflow last did.
         let workflow = self.flow_view(&task);
+        // The item's agent is the one it was made to run as; the one a step put on it is beside it (`agent_on`).
+        actions::show_own_agent(&mut task);
         Ok(json!({
             "task": task,
             "project": project,
             // A quick chat: no project of the person's, nothing to finish.
             "chat": chat,
-            "sessions": sessions,
-            "turns": turns,
+            // A cost no program reported is null here, with `no_cost` saying why.
+            "sessions": db::unknown_costs(sessions),
+            "turns": db::unknown_costs(turns),
             "permissions": perms,
             // What a person allowed without asking, in words: in this task, then for its project.
             "rules": self.grants(task_id).iter().map(|g| if !g.project { g.words() } else if chat { format!("{} (every quick chat)", g.words()) } else { format!("{} (this project)", g.words()) }).collect::<Vec<_>>(),

@@ -24,6 +24,11 @@ of the turn's `turn.end` entry.
 **Workroom has no price list and works out no price.** A number is in the meter only when the program reported
 it. What a program did not report is stored as unknown, with the reason in words, and is never counted as 0.
 
+The same rule holds wherever a cost is shown, not only in the meter: a turn's row in an item's view (`turns`), its
+session, the `result` event of the conversation, `cost_usd` of the record's `turn.end` and the item's total in
+`GET /api/state` are `null` when the program reported no cost that Workroom keeps, with `no_cost` beside it saying
+why. The page then shows no amount: the item's details say "Cost: not known". Tokens are kept as reported.
+
 What each program reports (read from their documentation on 2026-12-15):
 
 | Program | Tokens | Cost in US dollars |
@@ -96,6 +101,11 @@ A command of a workflow (`run_command`) is not a turn: it calls no model. No bud
 either.
 
 ## Going on past a stop
+
+A turn that a budget refuses is answered with 409. `error` holds the words for a person: which budget, what was
+counted, and that you can raise its limit or allow more turns. The requests for a program that calls the API are
+beside it, not in the words: `api.allow_more_turns` and `api.raise_limit`. The note on the item has the same
+under `budget.api`.
 
 Only you lift a stop:
 

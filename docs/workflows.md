@@ -145,10 +145,16 @@ What the example's review step is, and is not:
 - **It only reads.** The step says `access: read`, so the reviewing agent runs with the work read-only, nothing it
   writes is brought back or committed, and its requests to change a file are refused
   ([A step that only reads](#a-step-that-only-reads)). It is still an agent with its own network list and sign-in.
-- **It sees the change, and what the builder said.** The step says `show: [diff, last_message]`: the reviewer is
-  told the change on the item's branch against where the work started and the builder's last message, besides
-  the step's prompt, the item and the outcome words ([What a step shows its agent](#what-a-step-shows-its-agent)).
-  It reads the files too, as they are in the item's last commit and worktree.
+- **It sees the change, and what the builder said.** The step says `show: [diff, last_message, command_output]`:
+  the reviewer is told the change on the item's branch against where the work started and the builder's last
+  message, besides the step's prompt, the item and the outcome words
+  ([What a step shows its agent](#what-a-step-shows-its-agent)). It reads the files too, as they are in the
+  item's last commit and worktree.
+- **It runs nothing, so test results are shown to it.** A step that only reads refuses every command that does
+  more than read, the tests included, and the example's prompt tells the reviewer not to try. `command_output`
+  gives it the end of the output of the last `run_command` on the item, with its result. The example has no
+  such command, because which one it is depends on your project: put a step with a `run_command` between
+  `build` and `review`, as in the workflow above, and its output reaches the reviewer.
 - **Its findings are its reply.** The builder's step says `show: [last_message]`, so when the reviewer ends with
   `changes` the builder is given what the reviewer wrote. No file in the work carries the findings, and none is
   left there.
@@ -236,7 +242,7 @@ through it by hand. The built-in `simple` has no `on` anywhere, so a task on it 
 |---|---|
 | `enter` | the item comes into the step: you moved it, an action moved it, you chose an outcome, or it was made into the workflow's first step |
 | `turn_end` | a turn of the item's agent ended in this step, whoever started the turn. A turn that failed or that you stopped sets nothing off: the item waits for you, with the reason |
-| `comment` | you wrote to the item while it is in this step. The step's list is what happens with your message, and only that; a step with no `comment` list passes your message to the agent as a follow-up, as before. A message written while a turn runs waits and goes to the agent when the turn ends, as before |
+| `comment` | you wrote to the item while it is in this step. The step's list is what happens with your message, and only that; a step with no `comment` list passes your message to the step's agent as a follow-up ([Who gets your message](#who-gets-your-message)). A message written while a turn runs waits and goes when the turn ends, by the same rule |
 | `children_done` | the items this one made have all ended: each is in a final step, or was merged or discarded |
 
 The actions of a list run in the order written, one list at a time for an item. While a list runs, the item is
@@ -248,7 +254,8 @@ not moved, merged or discarded by hand (the answer is 409); stopping the item st
   "Before you start" as a turn you start yourself: there is no second way to run an agent. The agent is told, in
   this order: the step's `prompt` file as it is now; that the step only reads, when it does; the item's title and
   text, when its conversation is new; how the item came to the step and the end of the last command's output,
-  when a move or a command led here; what the step's `show` names; your message, when one set this off; and, when the step's `turn_end` list has `use_outcome`, one line that names the
+  when a move or a command led here; what the step's `show` names; the reason you gave with an outcome you
+  chose, when no agent was told it yet; your message, when one set this off; and, when the step's `turn_end` list has `use_outcome`, one line that names the
   step's outcome words. The prompt file's text is kept under its SHA-256 the first time it is used (in the
   database, and in full in the record as `workflow.prompt`), and each start names that hash, so the record shows
   what an agent was told even after the file changed. A step with no `agent` runs as the agent the item was made
@@ -258,7 +265,11 @@ not moved, merged or discarded by hand (the answer is 409); stopping the item st
   its list: what should follow the turn belongs under `turn_end`.
 - `use_outcome` takes the word that was reported and goes where the step's `outcomes` say it leads. See below.
 - `wait_for_person` marks the item as waiting for you and ends its list. The step's outcome words are your
-  choices: `POST /api/tasks/N/outcome {"word": "approve"}`.
+  choices: `POST /api/tasks/N/outcome {"word": "approve"}`. You can say why:
+  `{"word": "changes", "message": "The second test is missing."}` (at most 4000 characters). The message is in
+  the record with the move (`task.move`, `message`), in the item's conversation, and is told to the next agent
+  that a step starts on the item, once, as `The person chose changes: The second test is missing.`, whatever
+  that step's `show` says. Until then the item's view has it as `workflow.choice`.
 - `move_to: STEP` goes to the step and ends its list.
 - `run_command` runs a program. It reports `ok` when the program ends with 0, and `failed` when it ends with
   anything else, is ended by a signal, or runs longer than its `timeout`. `failed` is followed at once, where the
@@ -270,6 +281,29 @@ not moved, merged or discarded by hand (the answer is 409); stopping the item st
 - `create_items` makes items under this one, in the same project and organization, each on the workflow it names
   (else the one any new task of the project gets), in that workflow's first step, whose `enter` list then runs.
   An item with no `prompt` gets its title as its text.
+
+<a id="who-gets-your-message"></a>**Who gets your message.** An agent belongs to a step, not to the item it
+worked on last. A message you write to an item goes to **the agent of the step the item is in**: the step's
+`agent` when it names one, else the item's own agent, which is the one the item was made to run as (its
+project's, unless you chose another when you made it). The same rule decides who `start_agent` starts, so there
+is one answer for a step, whoever starts the turn. What follows from it:
+
+- The agent of a step the item has left never takes your message. After a review step has moved the item on to
+  a step that waits for you, a message goes to the item's own agent, not to the reviewer. When that is another
+  agent than the one that ran last, it starts a conversation of its own and is told first what the item is and
+  that another agent worked on it; the record has it as `task.agent`, with what it was told.
+- What the turn may do with the work is the step's `access`, as for every turn that starts in the step. An
+  agent that only read in its own step does not get the work to change in the next one, because it is not the
+  agent of the next one.
+- `GET /api/tasks/N` says who it would be before you write, as `workflow.reply_to`: `agent` (a named agent's id,
+  empty for the project's own), `name`, `account`, `of` (`step`, `item`, or `workflow` when the step's `comment`
+  list starts no agent), `access` (`read` or `write`), `step`, and `by` (`comment` when the step's `comment` list
+  takes the message, else `message`). The page names the agent in the reply box and in the item's details.
+- An item's `named_agent` and `agent_name` are its own agent, in every view and on the board, also after other
+  agents worked on it. The agent a step put on it last, when that is another one, is beside them as `agent_on`.
+- To send an item back with your reason, choose the outcome with a message
+  ([`POST /api/tasks/N/outcome`](#how-a-workflow-runs)): the word decides the step, and that step's agent is
+  given your words.
 
 <a id="what-a-step-shows-its-agent"></a>**What a step shows its agent.** An agent of a step starts in a
 conversation of its own when another agent worked before it, and knows only what it is told and what it reads.
@@ -383,7 +417,12 @@ at; a followed or refused outcome also has `about`, the commit it was reported o
 `task.create` with its `parent`, a kept note as `workflow.note` (its step, turn, commit and hash; the text is in
 the item's conversation), and `workflow.interrupted` after a restart. A `start_agent` entry has `shown`: what
 the step's `show` added, with the commits of a diff. Your own choices are yours:
-`task.move` by `person` with `by: outcome`, `task.comment`, `workflow.stop`.
+`task.move` by `person` with `by: outcome`, `task.comment`, `workflow.stop`. An item's `task.create` names the
+account its own agent runs as (`account`) and, for each step of its workflow that names an agent, the account
+that agent runs as when the item is made (`step_agents`: `step`, `agent`, `account`); each turn's `turn.end` says
+the account it did run as. A turn that no action started and
+that another agent than the last one takes is there as `task.agent` (the step, the agent, the account it runs
+with, and what it was told first).
 
 ## Schedules
 

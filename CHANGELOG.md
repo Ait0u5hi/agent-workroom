@@ -4,6 +4,51 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An item's `agent_report` events hold what changed in the agent's report, not the whole report each time. Every
+  turn used to add two events with the full list of the agent program's slash commands and models, because how
+  full the conversation is changes with every answer; the list is now in one event, when it is first reported or
+  when it changes. The item's row (`task.agent_report`) still has the whole report.
+- The record of an item's making (`task.create`) says which account each step's agent runs as (`step_agents`),
+  beside `account`, which is the item's own agent's. Before, an item whose every step ran on a local-model
+  account read in the record as made for the default one.
+- A budget's refusal is worded for a person: what is used up, and that you can raise its limit or allow more
+  turns. The requests that do it are no longer in the sentence: the 409 answer has them as `api`
+  (`allow_more_turns`, `raise_limit`) beside `error`, and the item's note under `budget.api`. The answer to
+  allowing more turns on a budget with no period no longer has a space before its full stop.
+- "Before you start" follows the accounts that are there. It said "Use your Claude sign-in: their work counts
+  against your Claude plan" with no sign-in shown, "with your sign-in" of an account on a model server of your
+  own, and "they can't reach their model" while such an account was offered. Now a sign-in is named only where
+  one is shown, and each other account a task can run is said as what it is: a sign-in, a model server of your
+  own (no sign-in, no key, nothing billed to a plan), or an API key (billed to the key's account). **The text
+  changed in what it says, so it is version 7 and is shown again**; the rule for what an earlier acceptance
+  covers is unchanged. `workroom doctor` no longer warns of a missing sign-in when the settings say `none`
+  (`agent.login_file`), and says how to set that.
+- The commit Workroom makes of a turn's work is named after the item and the step the turn ran in:
+  `Add a dark mode (Building, turn 2)`, with `Workroom item T7, turn 2.` under it. Before, it was the first line
+  of what the agent was told (`T7 turn 2: ...`), which on a workflow is the step's prompt and so the same for
+  every item.
+- The example review workflow (`docs/examples/workflows`) shows its reviewer the output of the last command a
+  step ran on the item (`show: [diff, last_message, command_output]`), and its prompt says that the step cannot
+  run commands and that the results given are the ones to judge by. Before, a reviewer that only reads tried
+  to run the tests and was refused each time.
+- An outcome you choose by hand can carry your reason: `POST /api/tasks/N/outcome {"word": W, "message": "..."}`.
+  The message is recorded with the move (`task.move`), shown in the item's conversation, and told once to the
+  next agent a step starts on the item, as "The person chose W: ...". Without `message` nothing changes.
+- A message you write to an item goes to the agent of the step the item is in: the step's `agent`, or the item's
+  own agent where the step names none ([docs/workflows.md](docs/workflows.md#who-gets-your-message)). Before, it
+  went to whichever agent a step had put on the item last: after a review step that only reads, a message
+  written while the item waited for you resumed the reviewer's conversation in a step where it could change the
+  work. Now another agent than the last starts a conversation of its own (`task.agent` in the record), and the
+  turn's access is the step's. `GET /api/tasks/N` has `workflow.reply_to`, which says who a message would go to
+  and whether it only reads; the page names that agent in the reply box and the details. **Changed:** an item's
+  `named_agent` and `agent_name` are again the agent it was made with in every view and on the board, not the
+  last step's; the last step's agent is `agent_on`.
+- A turn on a local-model account shows no made-up cost. Claude Code's `total_cost_usd` is its own estimate from
+  Anthropic's price list, which says nothing about a model server of your own; the meter already kept it as
+  unknown, and now so do the turn's row, its session, the conversation's `result` event, `cost_usd` of the
+  record's `turn.end` and the item's total: `null`, with a new `no_cost` beside it saying why. The same holds for
+  any turn whose program reported no cost (before: 0). The page shows no amount and says "Cost: not known" in the
+  item's details. Tokens are kept as reported.
 - The public-text check is now a byte-for-byte copy of the one in gh-workflows, pinned by hash in
   `scripts/vendored.sha256` (`make test-checks` fails on a stale copy). It adds the rules for internal documents and
   for paths and names in other spellings. The list of files this repository may hold moved to

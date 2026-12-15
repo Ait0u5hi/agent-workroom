@@ -75,6 +75,19 @@ impl Engine {
                 "this session is a review that an earlier version of Workroom ran; it is kept to read and is not continued",
             ));
         }
+        // Whose turn it is, when no step's action starts it (a person's message, Workroom's own request): the
+        // agent of the step the item is in, or the item's own where the step names none. The agent a step
+        // before put on the item does not take it, and does not go on in its conversation.
+        let (s, task) = if by == "person" || by == "workroom" {
+            if let Some(first) = self.agent_for_turn(&task, sid)? {
+                if extra.preface.is_empty() {
+                    extra.preface = first;
+                }
+            }
+            (self.row("sessions", sid)?, self.row("tasks", task_id)?)
+        } else {
+            (s, task)
+        };
         // Decided once, here, for the whole turn: a step whose `access` is `read` gives its agent the work to read
         // and nothing to change. It holds for every turn that starts while the task is in the step, whoever starts
         // it (the workflow, or a person's message).
@@ -813,8 +826,11 @@ impl Engine {
                     "result",
                     json!({
                         "subtype": v["subtype"], "is_error": v["is_error"], "text": clip(v["result"].as_str().unwrap_or(""), 20000),
-                        "cost_usd": v["total_cost_usd"].as_f64().map(|t| turn_cost(t, end.result.as_ref()
+                        // On a model server of the person's own the program's cost is an estimate from another
+                        // company's price list: it is not shown, and `no_cost` says why.
+                        "cost_usd": v["total_cost_usd"].as_f64().filter(|_| !ctx.own_server).map(|t| turn_cost(t, end.result.as_ref()
                             .and_then(|r| r["total_cost_usd"].as_f64()).unwrap_or(ctx.cost_before))),
+                        "no_cost": if ctx.own_server { super::budgets::SERVER_NO_COST } else { "" },
                         "num_turns": v["num_turns"], "duration_ms": v["duration_ms"],
                     }),
                 );
@@ -1031,10 +1047,11 @@ impl Engine {
         };
         // Claude Code counts a resumed conversation's cost from its start, so the turn's own is what was added.
         let total = result.and_then(|r| r["total_cost_usd"].as_f64());
-        let cost = total.map_or(0.0, |t| turn_cost(t, ctx.cost_before));
-        // For the meter: what the program reported and nothing else. No cost reported is unknown there, not 0.
+        // What the program reported and nothing else, for the meter, the turn's row, the record and the page alike.
+        // No cost reported is unknown, not 0; so is Claude Code's estimate on a model server of the person's own.
         let reported =
             super::budgets::reported_of(ctx, &end, total.map(|t| turn_cost(t, ctx.cost_before)));
+        let cost = reported.cost_usd;
         // The sign-in was lost in this turn: once, Workroom starts the turn again by itself.
         let sign_in_lost = state == "failed" && SIGN_IN_LOST.iter().any(|w| outcome.contains(w));
         let retry = sign_in_lost && lock(&self.retried).insert(sid);
@@ -1172,11 +1189,27 @@ impl Engine {
                 self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "conflict markers", "files": marked}));
                 problem.get_or_insert(text);
             } else {
-                let message = format!(
-                    "T{task_id} turn {}: {}",
-                    ctx.turn_no,
-                    subject_line(&ctx.prompt, 72)
-                );
+                // Named after the item, and the step of its workflow the turn ran in: not after the first line
+                // of what the agent was told, which is the same for every item that passes a step.
+                let message = {
+                    let task = self.row("tasks", task_id).unwrap_or(Value::Null);
+                    let step = Some(&task)
+                        .filter(|t| Self::on_own_workflow(t))
+                        .and_then(|t| {
+                            let parsed = self
+                                .version(t["workflow_sha"].as_str().unwrap_or(""))
+                                .ok()?;
+                            let id = t["step"].as_str().unwrap_or("");
+                            let step = super::workflows::step_of(&parsed, id)?;
+                            Some(step["name"].as_str().unwrap_or(id).to_string())
+                        });
+                    commit_message(
+                        task_id,
+                        task["title"].as_str().unwrap_or(""),
+                        step.as_deref(),
+                        ctx.turn_no,
+                    )
+                };
                 let done = worktree::commit_work(&ctx.worktree, &message, &self.agent_id(task_id));
                 if let Ok(c) = &done {
                     self.left_out_build_output(task_id, sid, ctx.turn_id, &c.left_out, &brought);
@@ -1265,13 +1298,14 @@ impl Engine {
         let _ = self.db(|c| {
             db::exec(
                 c,
-                "UPDATE turns SET state = ?1, outcome = ?2, commit_sha = ?3, cost_usd = ?4, ended_ts = ?5 WHERE id = ?6",
-                params![state, outcome, commit, cost, now(), ctx.turn_id],
+                "UPDATE turns SET state = ?1, outcome = ?2, commit_sha = ?3, cost_usd = ?4, no_cost = ?5, ended_ts = ?6 WHERE id = ?7",
+                params![state, outcome, commit, cost.unwrap_or(0.0), reported.no_cost, now(), ctx.turn_id],
             )?;
             db::exec(
                 c,
-                "UPDATE sessions SET state = 'idle', cost_usd = cost_usd + ?1 WHERE id = ?2",
-                params![cost, sid],
+                "UPDATE sessions SET state = 'idle', cost_usd = cost_usd + ?1, \
+                 no_cost = CASE WHEN ?2 = '' THEN no_cost ELSE ?2 END WHERE id = ?3",
+                params![cost.unwrap_or(0.0), reported.no_cost, sid],
             )?;
             if let Some(total) = total {
                 db::exec(c, "UPDATE sessions SET agent_cost = ?1 WHERE id = ?2", params![total.to_string(), sid])?;
@@ -1299,7 +1333,8 @@ impl Engine {
             "turn.end",
             json!({
                 "session": sid, "turn": ctx.turn_id, "role": ctx.role, "state": state, "outcome": clip(&outcome, 1500),
-                "cost_usd": cost, "num_turns": result.map(|r| r["num_turns"].clone()), "commit": commit, "network": network,
+                // null with `no_cost` saying why, where the program reported no cost that Workroom keeps
+                "cost_usd": cost, "no_cost": reported.no_cost, "num_turns": result.map(|r| r["num_turns"].clone()), "commit": commit, "network": network,
                 // What the program itself reported for the turn, as the meter keeps it: null is "it did not say".
                 "usage": reported.json(), "account": self.agent_id(task_id),
                 "head_start": ctx.head, "head_end": head_end,
@@ -1493,6 +1528,27 @@ impl Engine {
     }
 }
 
+/// The message of the commit Workroom makes of a turn's work: the item's title, then the step of its workflow
+/// the turn ran in (an item on the built-in workflow has none to name) and the turn's number in the item's
+/// session. The item's number is in the body, so the first line reads as what the work is.
+pub(super) fn commit_message(
+    task_id: i64,
+    title: &str,
+    step: Option<&str>,
+    turn_no: i64,
+) -> String {
+    let title = match subject_line(title, 60) {
+        t if t.is_empty() => format!("Item T{task_id}"),
+        t => t,
+    };
+    let step = step.map(|s| subject_line(s, 40)).filter(|s| !s.is_empty());
+    let at = match &step {
+        Some(step) => format!("{step}, turn {turn_no}"),
+        None => format!("turn {turn_no}"),
+    };
+    format!("{title} ({at})\n\nWorkroom item T{task_id}, turn {turn_no}.")
+}
+
 /// What one turn cost, from the total its result reports. A resumed Claude Code conversation reports what it has cost
 /// since it began, so what it had cost before the turn is taken off. A total below that is a conversation that started
 /// counting again, and is the turn's own.
@@ -1562,7 +1618,24 @@ fn close_turn_input(live: &Arc<Live>, (stdin, child, unit): TurnInput) {
 
 #[cfg(test)]
 mod tests {
-    use super::turn_cost;
+    use super::{commit_message, turn_cost};
+
+    #[test]
+    fn a_turns_commit_is_named_after_the_item_and_its_step() {
+        assert_eq!(
+            commit_message(7, "Add a dark mode", Some("Building"), 2),
+            "Add a dark mode (Building, turn 2)\n\nWorkroom item T7, turn 2."
+        );
+        // An item on the built-in workflow has no step of the person's to name.
+        assert_eq!(
+            commit_message(7, "Add a dark mode\nand more", None, 1),
+            "Add a dark mode (turn 1)\n\nWorkroom item T7, turn 1."
+        );
+        // A long title is cut, so the first line stays one line of a log; an empty one names the item.
+        let long = commit_message(3, &"x".repeat(200), Some("Review"), 1);
+        assert!(long.lines().next().unwrap().chars().count() < 80, "{long}");
+        assert!(commit_message(3, " ", None, 1).starts_with("Item T3 (turn 1)"));
+    }
 
     #[test]
     fn a_resumed_conversation_is_charged_only_what_the_turn_added() {

@@ -57,7 +57,7 @@ What is checked, in this order, and why each is blocking or not:
 | `socat` | `socat -V` | Yes. The agent's one socket to the proxy needs it |
 | systemd user session | The user's systemd manager answers | A warning without one: agents then run without a scope, so no memory or process limit holds them. A failure when `XDG_RUNTIME_DIR` is set and the manager does not answer, because scopes would be tried and fail |
 | The agent program | `WORKROOM_AGENT_PROGRAM` or `claude` on PATH, and `--version` | Yes |
-| A sign-in exists | That the sign-in file exists, without opening it | Warning only. The person may use another way the program supports |
+| A sign-in exists | That the sign-in file exists, without opening it | Warning only. The person may use another way the program supports. No warning when the settings say that none is meant (`workroom config set agent.login_file none`), as for an agent on a model server of your own or with an API key |
 | Data folder | Can be made and written; free space | Yes if it cannot be written |
 | Port | Free on 127.0.0.1 | Yes for `start`, with the flag to pick another |
 
@@ -95,6 +95,12 @@ the page (and printed at the end in the terminal). With the default settings (ve
 > and other folders, and each project with settings of its own)
 >
 > [ I understand, continue ] [ Not now ]
+
+The text above is the one a machine with a Claude sign-in and one place on the network list gets. It follows the
+accounts that are there: with no sign-in shown, the line about your Claude plan is not there and the right
+column says that no sign-in is shown; and each other account a task can run is said as what it is, a sign-in of
+its own, a [model server of your own](agents.md#local-models) (no sign-in, no key, nothing billed to a plan), or
+an API key (billed to that key's account).
 
 How it is kept:
 

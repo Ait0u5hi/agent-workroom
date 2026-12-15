@@ -26,7 +26,7 @@ use store::Store;
 use crate::settings::{self, Settings};
 
 /// Goes up when the text changes in what it says, not for a typo.
-pub const VERSION: u64 = 6;
+pub const VERSION: u64 = 7;
 const SUBJECT: &str = "consent";
 
 /// What the text says about this machine. Each is named, so a change can be shown by name.
@@ -434,6 +434,33 @@ fn choice_line(dir: &str, agent: &AgentEntry) -> String {
     )
 }
 
+/// How an account offered for a task gets to its model, read from its line (`choice_line`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Way {
+    /// A sign-in file of the person's is shown to it.
+    SignIn,
+    /// Its program signs in by a file, and none was found.
+    NoSignIn,
+    /// A model server of the person's own: no sign-in and no key.
+    OwnServer,
+    /// A key the person stored, which the proxy adds outside the sandbox.
+    ApiKey,
+}
+
+impl Way {
+    fn of(line: &str) -> Way {
+        if line.contains("where Workroom's proxy adds your API key") {
+            Way::ApiKey
+        } else if line.contains("connects only to your own model server ") {
+            Way::OwnServer
+        } else if line.contains("; no sign-in file; ") {
+            Way::NoSignIn
+        } else {
+            Way::SignIn
+        }
+    }
+}
+
 /// The names of the facts, as the page shows a change.
 const FACT_NAMES: [(&str, &str); 11] = [
     ("kind", "which agent program runs"),
@@ -551,25 +578,38 @@ fn folder_name(dir: &str) -> String {
 /// keeps folded. All of it is hashed, so a change in the details asks again too.
 pub fn text(f: &Facts) -> Value {
     let claude = f.kind == AgentKind::Claude;
-    let mut can = vec![
-        "Work on a copy of a project you add, never on the original".to_string(),
-        if claude {
-            "Use your Claude sign-in: their work counts against your Claude plan or API account"
-                .to_string()
-        } else {
-            format!(
-                "Run {} with your sign-in: their work counts against {}",
-                f.kind.name(),
-                f.kind.account()
-            )
-        },
-    ];
+    let mut can = vec!["Work on a copy of a project you add, never on the original".to_string()];
     let mut cannot = vec!["See your home folder, your keys or your other projects".to_string()];
-    if f.network.is_empty() {
+    // What an agent bills its work to follows the accounts that are there: a sign-in only where one is shown.
+    match (&f.sign_in, claude) {
+        (Some(_), true) => can.push(
+            "Use your Claude sign-in: their work counts against your Claude plan or API account"
+                .to_string(),
+        ),
+        (Some(_), false) => can.push(format!(
+            "Run {} with your sign-in: their work counts against {}",
+            f.kind.name(),
+            f.kind.account()
+        )),
+        (None, _) => cannot.push(format!(
+            "Use a sign-in of yours on {}'s default account: none is shown to them, so a task that runs as that \
+             account is not signed in",
+            f.kind.name()
+        )),
+    }
+    if f.network.is_empty() && f.choices.is_empty() {
         cannot.push(
             "Use the network: they have no network at all, so they can't reach their model either"
                 .into(),
         );
+    } else if f.network.is_empty() {
+        // The default account reaches nothing, and another account is offered: what that one reaches is said
+        // with it, below.
+        cannot.push(format!(
+            "Use the network on {}'s default account: it has none. Each other account a task can run reaches only \
+             what is listed for it",
+            f.kind.name()
+        ));
     } else {
         let places: Vec<String> = f.network.iter().map(|p| place(p)).collect();
         can.push(format!(
@@ -583,9 +623,11 @@ pub fn text(f: &Facts) -> Value {
             can.push("Reach the same places from a command they run".into());
         }
     }
-    if !f.choices.is_empty() {
+    // The other accounts a task can run, each said as what it is: a sign-in, a model server of the person's
+    // own, or an API key. One sentence for each way, naming the accounts of that way.
+    for way in [Way::SignIn, Way::NoSignIn, Way::OwnServer, Way::ApiKey] {
         let mut names: Vec<String> = Vec::new();
-        for line in &f.choices {
+        for line in f.choices.iter().filter(|line| Way::of(line) == way) {
             let who = line.split_once(": ").map_or(line.as_str(), |(who, _)| who);
             let name = who
                 .split_once(" in /")
@@ -595,11 +637,30 @@ pub fn text(f: &Facts) -> Value {
                 names.push(name);
             }
         }
-        can.push(format!(
-            "Run {} instead, in a task you choose it for: with your sign-in, reaching that program's own places, as \
-             the details list them",
-            or_list(&names)
-        ));
+        if names.is_empty() {
+            continue;
+        }
+        let who = or_list(&names);
+        can.push(match way {
+            Way::SignIn => format!(
+                "Run {who} instead, in a task you choose it for: with your sign-in, reaching that program's own \
+                 places, as the details list them"
+            ),
+            Way::NoSignIn => format!(
+                "Run {who} instead, in a task you choose it for: no sign-in file was found for it, so none is \
+                 shown to it; it reaches that program's own places, as the details list them"
+            ),
+            Way::OwnServer => format!(
+                "Run {who} instead, in a task you choose it for, on a model server of your own: with no sign-in \
+                 and no key, connecting only to that server, as the details name it. What they read and write \
+                 goes to that server, and nothing is billed to a plan of yours"
+            ),
+            Way::ApiKey => format!(
+                "Run {who} instead, in a task you choose it for, with an API key you stored: their work is \
+                 billed to that key's account. They never hold the key, and connect only to the key's place, as \
+                 the details name it"
+            ),
+        });
     }
     if !f.tools.is_empty() || !f.extra_ro.is_empty() {
         can.push("Read the tool and other folders you added, without changing them".into());
@@ -658,7 +719,8 @@ pub fn text(f: &Facts) -> Value {
         Some(_) => "Agents can read your Claude sign-in file, which the agent program needs. Their tools are kept \
                     away from it, but nobody has yet tested that by trying to get past it."
             .to_string(),
-        None => "No Claude sign-in file was found, so none is shown to agents.".to_string(),
+        None => "No Claude sign-in file is shown to agents: none was found, or your settings say none."
+            .to_string(),
     });
     if f.mcp.iter().any(|line| line.contains(": the program ")) {
         good.push(
@@ -693,21 +755,21 @@ pub fn text(f: &Facts) -> Value {
     // Each line of the details: what it is, its values, and whether they are written as code (paths, places).
     let row = |label: &str, items: Vec<String>, code: bool| json!({"label": label, "items": items, "code": code});
     let mut details = vec![
-        if claude {
-            row(
-                "Agent program, unmodified, signed in as you",
-                vec![f.program.clone()],
-                true,
-            )
-        } else {
-            row(
-                &format!(
-                    "Agent program ({}, over the Agent Client Protocol), unmodified, signed in as you",
+        {
+            let signed = if f.sign_in.is_some() {
+                "signed in as you"
+            } else {
+                "with no sign-in shown to it"
+            };
+            let label = if claude {
+                format!("Agent program, unmodified, {signed}")
+            } else {
+                format!(
+                    "Agent program ({}, over the Agent Client Protocol), unmodified, {signed}",
                     f.kind.name()
-                ),
-                vec![f.program.clone()],
-                true,
-            )
+                )
+            };
+            row(&label, vec![f.program.clone()], true)
         },
         match &f.sign_in {
             Some(file) => row(
@@ -1118,7 +1180,7 @@ mod tests {
 
     /// The hash of `facts()`'s text. A change to it asks everyone again, so it changes only with VERSION.
     const TEXT_OF_THIS_VERSION: &str =
-        "8b10a4406d125f4cc738092486fc1196cb8423bfc2f189fb9982f8a976795d77";
+        "5aa41e5fdfdfa3df655963b1ea3e80bb66c90d0b5e4d3442ed7b30be3bd74fee";
 
     fn facts() -> Facts {
         Facts {
@@ -1488,6 +1550,109 @@ mod tests {
             "taking one away needs nothing"
         );
         assert!(covers(&f.to_json(), &f));
+    }
+
+    /// The setup of a real run: the default account has no sign-in and no network, and the one account a task
+    /// runs as is a model server of the person's own. The text follows the accounts that are there.
+    #[test]
+    fn the_text_follows_the_accounts_offered_and_names_no_sign_in_that_is_not_there() {
+        let one_line = |f: &Facts| render(f).split_whitespace().collect::<Vec<_>>().join(" ");
+        let entry = |id: &str,
+                     login: Option<PathBuf>,
+                     server: Option<agent::server::ModelServer>| AgentEntry {
+            id: id.into(),
+            kind: AgentKind::Claude,
+            args: vec![],
+            program: "/usr/local/bin/claude".into(),
+            program_named: "/usr/local/bin/claude".into(),
+            login_file: login,
+            egress: vec![("api.anthropic.com".into(), 443)],
+            extra_ro: vec![],
+            tools: vec![],
+            user_home: None,
+            rules: Rules::default(),
+            kept: vec![],
+            server,
+            mcp: vec![],
+        };
+        let server = |key: Option<&str>| agent::server::ModelServer {
+            scheme: if key.is_some() {
+                agent::server::Scheme::Https
+            } else {
+                agent::server::Scheme::Http
+            },
+            host: if key.is_some() {
+                "gateway.example".into()
+            } else {
+                "127.0.0.1".into()
+            },
+            port: if key.is_some() { 443 } else { 8080 },
+            model: "qwen".into(),
+            key: key.map(|h| agent::server::KeyHeader {
+                api: None,
+                header: h.into(),
+            }),
+        };
+        let local = entry("local", None, Some(server(None)));
+        let mut f = facts();
+        f.sign_in = None;
+        f.network.clear();
+        let none = one_line(&f);
+        assert!(
+            none.contains("Use the network: they have no network at all, so they can't reach their model either")
+                && none.contains("Use a sign-in of yours on Claude Code's default account: none is shown to them")
+                && none.contains("with no sign-in shown to it"),
+            "with no other account the text says there is no way to a model: {none}"
+        );
+        let f = f.with_choices(&BTreeMap::from([(
+            ("".to_string(), "local".to_string()),
+            local.clone(),
+        )]));
+        let text = one_line(&f);
+        for wrong in [
+            "Use your Claude sign-in",
+            "your Claude plan",
+            "can't reach their model",
+            "with your sign-in",
+            "signed in as you",
+        ] {
+            assert!(!text.contains(wrong), "{wrong:?} is not true here: {text}");
+        }
+        assert!(
+            text.contains("Run Claude Code, account local instead, in a task you choose it for, on a model server of your own: with no sign-in and no key")
+                && text.contains("Use the network on Claude Code's default account: it has none.")
+                && text.contains("connects only to your own model server http://127.0.0.1:8080 (model qwen)"),
+            "{text}"
+        );
+        // Each way to a model is said as what it is: a sign-in, a key, a server of the person's own.
+        let dir = scratch("ways");
+        let login = dir.join("credentials.json");
+        std::fs::write(&login, "{}").unwrap();
+        let all = facts().with_choices(&BTreeMap::from([
+            (("".to_string(), "local".to_string()), local),
+            (
+                ("".to_string(), "gate".to_string()),
+                entry("gate", None, Some(server(Some("x-api-key")))),
+            ),
+            (
+                ("".to_string(), "work".to_string()),
+                entry("work", Some(login), None),
+            ),
+            (
+                ("".to_string(), "lost".to_string()),
+                entry("lost", Some(dir.join("gone.json")), None),
+            ),
+        ]));
+        let text = one_line(&all);
+        assert!(
+            text.contains("Use your Claude sign-in: their work counts against your Claude plan or API account")
+                && text.contains("Run Claude Code, account work instead, in a task you choose it for: with your sign-in")
+                && text.contains("Run Claude Code, account lost instead, in a task you choose it for: no sign-in file was found for it")
+                && text.contains("Run Claude Code, account local instead, in a task you choose it for, on a model server of your own")
+                && text.contains("Run Claude Code, account gate instead, in a task you choose it for, with an API key you stored: their work is billed to that key's account"),
+            "{text}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

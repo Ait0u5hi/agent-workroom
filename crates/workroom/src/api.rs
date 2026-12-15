@@ -1076,8 +1076,12 @@ fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, port: u16
     if req.path.starts_with("/api/") {
         return match route(&engine, &req) {
             Ok(v) => respond_json(&mut stream, 200, &v),
-            Err(Refusal { status, text }) => {
-                respond_json(&mut stream, status, &json!({"error": text}))
+            Err(Refusal { status, text, api }) => {
+                let mut answer = json!({"error": text});
+                if let Some(api) = api {
+                    answer["api"] = api;
+                }
+                respond_json(&mut stream, status, &answer)
             }
         };
     }

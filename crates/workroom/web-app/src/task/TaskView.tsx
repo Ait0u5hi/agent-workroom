@@ -49,7 +49,13 @@ function useTask(id: number) {
         if (e.task_id !== id) return;
         const cached: any = queryClient.getQueryData(["task", id]);
         if (cached) {
-          if (e.kind === "agent_report") queryClient.setQueryData(["task", id], { ...cached, task: { ...cached.task, agent_report: JSON.stringify(e.data) } });
+          // The event holds what changed in the agent's report (a turn changes how full the conversation is, not
+          // the list of commands): it goes over the report the page has.
+          if (e.kind === "agent_report") {
+            let had: any = {};
+            try { had = cached.task.agent_report ? JSON.parse(cached.task.agent_report) : {}; } catch { /* an old row */ }
+            queryClient.setQueryData(["task", id], { ...cached, task: { ...cached.task, agent_report: JSON.stringify({ ...had, ...e.data }) } });
+          }
           if (e.kind === "queue") queryClient.setQueryData(["task", id], { ...cached, queued: e.data?.queued ?? [] });
           const roles = new Set((cached.sessions ?? []).map((s: any) => s.id));
           if (e.session_id && !roles.has(e.session_id)) soon();

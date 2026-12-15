@@ -42,7 +42,11 @@ steps:
     agent: reviewer
     prompt: prompts/review.md
     access: read                   # the reviewer reads the work and cannot change it
-    show: [diff, last_message]     # the change against where the work started, and what the builder said
+    # The change against where the work started, what the builder said, and the end of the output of the last
+    # command a step ran on the item (your tests, say). A step that only reads cannot run commands, so a
+    # reviewer that should see test results needs them shown: add a step with a run_command between build and
+    # review (docs/workflows.md, "One of your own, with a build and a check"). With no such step nothing is added.
+    show: [diff, last_message, command_output]
     max_visits: 3
     on_cap: needs-me
     on:

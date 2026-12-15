@@ -311,6 +311,14 @@ impl Engine {
         }
         detail["org"] = json!(org.id);
         detail["workflow"] = json!({"id": placed.id, "sha": placed.sha, "step": placed.step});
+        // `account` above is the item's own agent's: what runs a step that names no agent, and what takes a
+        // message there. A step that names an agent runs as that agent's account, which may be another one, so
+        // the record says each as the files are now: an item whose every step runs on a local model does not
+        // read as one made for the default account.
+        let step_agents = self.step_accounts(&placed.sha, &org.id, dir);
+        if !step_agents.is_empty() {
+            detail["step_agents"] = json!(step_agents);
+        }
         if !org.notes.is_empty() {
             // The organization's standing notes in full, as its file said them then: its author is told them.
             detail["org_notes"] = json!({"name": org.name, "notes": org.notes});
@@ -454,6 +462,27 @@ impl Engine {
         };
         self.emit(task_id, sid, "note", json!({ "text": made }));
         Ok(sid)
+    }
+
+    /// For each step of a workflow's version that names an agent: the step, the agent, and the account a turn
+    /// of that agent would run as now (null when the agent or its account cannot be used now).
+    fn step_accounts(&self, sha: &str, org: &str, dir: &str) -> Vec<Value> {
+        let Ok(parsed) = self.version(sha) else {
+            return Vec::new();
+        };
+        parsed["steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|step| {
+                let id = step["agent"].as_str().filter(|a| !a.is_empty())?;
+                let account = super::agents_page::named_agent(org, id)
+                    .ok()
+                    .and_then(|a| self.agent_of_kind(dir, a.runs_as()))
+                    .map(|entry| entry.id);
+                Some(json!({"step": step["id"], "agent": id, "account": account}))
+            })
+            .collect()
     }
 
     pub(super) fn author_session(&self, task_id: i64) -> R<Value> {

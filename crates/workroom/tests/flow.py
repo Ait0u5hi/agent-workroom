@@ -29,7 +29,7 @@ def check(ok, what, detail=""):
 
 
 # The version of "Before you start" this program shows, as a script that accepts it must name it.
-CONSENT = "6"
+CONSENT = "7"
 
 
 class Workroom:
@@ -1698,6 +1698,15 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         ctx = json.loads(v["task"]["agent_report"]).get("context")
         check(ctx == {"used": 150000, "size": 400000, "compacts": True, "compacts_at": 367000},
               "how full the conversation is comes from Claude Code itself, against where it compacts, not the 1M window", str(ctx))
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "context 160000\nsay fuller"})
+        v = h.wait(t, lambda v: idle(v) and len(v["turns"]) == 2)
+        reports = [e["data"] for e in v["events"] if e["kind"] == "agent_report"]
+        whole = json.loads(v["task"]["agent_report"])
+        check(sum("commands" in r for r in reports) == 1 and sum("models" in r for r in reports) == 1 and "commands" in reports[0]
+              and sum(set(r) == {"context"} for r in reports) >= 2 and all(len(json.dumps(r)) < 300 for r in reports[1:])
+              and whole["context"]["used"] == 160000 and whole["commands"] and whole["models"],
+              "the agent's list of commands and models is in one event of the item, not in two more with every turn: later events hold what changed, and the item's row has the whole report",
+              str([sorted(r) for r in reports]))
         h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "sleep 4"})
         h.wait(t, lambda v: v["task"]["state"] == "working")
         ids = [h.ok("POST", f"/api/tasks/{t}/prompt", {"text": f"say message {n}"})["queued_now"] for n in (1, 2, 3)]
@@ -1708,7 +1717,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         line = [x["text"] for x in h.ok("GET", f"/api/tasks/{t}")["queued"]]
         check(line == ["say message 3", "say message 1", "say message two, changed"] and status == 400 and status2 == 404,
               "three messages wait; one moved to the front and one changed, in that order", f"{line} {status} {status2}")
-        v = h.wait(t, lambda v: idle(v) and not v["queued"] and len(v["turns"]) >= 5, secs=60)
+        v = h.wait(t, lambda v: idle(v) and not v["queued"] and len(v["turns"]) >= 6, secs=60)
         sent = [x["prompt"] for x in v["turns"][-3:]]
         check(sent == ["say message 3", "say message 1", "say message two, changed"] and all(x["state"] == "done" for x in v["turns"][-3:]),
               "the waiting messages went one a turn, in their order", str(sent))
@@ -2915,7 +2924,7 @@ def workflow_actions(base, others):
         check(len(prompts) == 2 and prompts[0]["by"] == who and "Build it." in prompts[0]["text"] and "The item: Loops" in prompts[0]["text"] and "say hi" in prompts[0]["text"]
               and "`OUTCOME: word`, where the word is one of: blocked, done" in prompts[0]["text"] and "The item: Loops" not in prompts[1]["text"]
               and 'came to the step "Building" from "Checking" (failed)' in prompts[1]["text"] and "The command `test -f ok.txt` ran on the item's last commit: failed" in prompts[1]["text"]
-              and (v["task"]["named_agent"], v["task"]["agent_notes"].strip()) == ("builder", "build-rule") and len(v["sessions"]) == 1,
+              and (v["task"]["agent_on"], v["task"]["named_agent"], v["task"]["agent_notes"].strip()) == ({"agent": "builder", "name": "Builder"}, "", "build-rule") and len(v["sessions"]) == 1,
               "the agent is the step's named agent, started through the task's own session, and is told the step's prompt, the item, why it came back and what the command wrote",
               str([p["text"] for p in prompts])[:900])
         board = h.ok("GET", f"/api/board?project={pa}&workflow=loop")
@@ -3427,7 +3436,8 @@ def review_example(base, others):
         check(listed["build-and-review"]["ok"] and not listed["build-and-review"].get("problems") and listed["build-and-review"]["warnings"] == [] and got["text"] == text
               and [a["id"] for a in h.ok("GET", "/api/agents")["agents"]] == ["builder", "reviewer"]
               and (steps["build"]["agent"], steps["build"]["prompt"], steps["review"]["agent"], steps["review"]["prompt"]) == ("builder", "prompts/build.md", "reviewer", "prompts/review.md")
-              and (steps["review"]["access"], steps["review"]["show"], steps["build"]["access"], steps["build"]["show"]) == ("read", ["diff", "last_message"], "write", ["last_message"])
+              and (steps["review"]["access"], steps["review"]["show"], steps["build"]["access"], steps["build"]["show"]) == ("read", ["diff", "last_message", "command_output"], "write", ["last_message"])
+              and "cannot run commands" in (root / "prompts" / "review.md").read_text() and "test results" in (root / "prompts" / "review.md").read_text()
               and "REVIEW.md" not in text + (root / "prompts" / "build.md").read_text() + (root / "prompts" / "review.md").read_text()
               and steps["review"]["max_visits"] == 3 and steps["build"]["max_visits"] == 3 and steps["review"]["on_cap"] == "needs-me" and steps["review"]["manual"] is False
               and {("build", "review", "done", "outcome"), ("review", "approval", "approve", "outcome"), ("review", "build", "changes", "outcome"),
@@ -3458,7 +3468,7 @@ def review_example(base, others):
         check(mv == [("person", "todo", "build", ""), (who, "build", "review", "done"), (who, "review", "approval", "approve")]
               and [(e["detail"]["agent"], e["detail"]["new_conversation"], e["detail"]["prompt"]["path"]) for e in starts] == [("builder", True, "prompts/build.md"), ("reviewer", True, "prompts/review.md")]
               and len(v["turns"]) == 2 and all(p["by"] == who for p in prompts) and "The item: Approved" in prompts[1]["text"]
-              and '`OUTCOME: word`, where the word is one of: approve, changes' in prompts[1]["text"] and v["task"]["named_agent"] == "reviewer"
+              and '`OUTCOME: word`, where the word is one of: approve, changes' in prompts[1]["text"] and v["task"]["agent_on"] == {"agent": "reviewer", "name": "Reviewer"}
               and "the reviewer read it" in says(v) and v["task"]["state"] == "idle" and v["task"]["merge_sha"] == "",
               "on the example, the build's outcome starts the reviewer, a second named agent in a conversation of its own, told its own prompt and the step's words; its word moves the item on",
               json.dumps({"moves": mv, "starts": [e["detail"] for e in starts]})[:900])
@@ -3473,10 +3483,30 @@ def review_example(base, others):
               and (use["word"], use["about"], v["workflow"]["note"]["head"], v["workflow"]["note"]["text"]) == ("approve", built, built, "the reviewer read it"),
               "the example's reviewer only reads: a file it writes is refused and the branch stays at the builder's commit, which is the commit its approve is about",
               json.dumps({"use": use, "note": v["workflow"]["note"]})[:600])
+        subjects = [git(wt, "log", "--format=%s", "-1").strip(), git(pathlib.Path(h.task(simple)["task"]["worktree"]), "log", "--format=%s", "-1", "--no-merges", "HEAD").strip()]
+        check(subjects == ["Approved (Building, turn 1)", "No review (turn 1)"] and f"Workroom item T{a}, turn 1." in git(wt, "log", "--format=%b", "-1"),
+              "a turn's commit is named after the item and the step it ran in, not after the first line of the step's prompt", str(subjects))
         w = v["workflow"]
         s_bad, said_bad = h.call("POST", f"/api/tasks/{a}/outcome", {"word": "done"})
         check(w["waiting"] and not w["needs_person"] and [o["word"] for o in w["offered"]] == ["approve", "changes"] and s_bad == 400 and len(acted(a, "start_agent")) == 2,
               "an approving review does not finish anything: the item waits for the person, who is offered the step's two words and no other", f"{json.dumps(w)[:300]} {said_bad}")
+        # A message the person writes now is not the reviewer's to take: the step the item waits in names no agent,
+        # so it goes to the item's own agent, in a conversation of its own. The item's view says so beforehand.
+        to = w["reply_to"]
+        reviewers = v["sessions"][0]["agent_session"]
+        check(to == {"agent": "", "name": "", "account": "claude", "of": "item", "access": "write", "step": "approval", "by": "message"}
+              and (v["task"]["named_agent"], v["task"]["agent_name"]) == ("", ""),
+              "after a review the item's agent is still the one it was made with, and its view says a message goes to that agent, not to the reviewer", json.dumps([to, v["task"].get("agent_on")]))
+        h.ok("POST", f"/api/tasks/{a}/prompt", {"text": "writenow mine.txt asked\nsay the item's own agent answered"})
+        v = h.wait(a, lambda v: idle(v) and len(v["turns"]) == 3, secs=60)
+        told = [e["data"] for e in v["events"] if e["kind"] == "prompt"][-1]
+        took = entries(a, "task.agent")
+        check(len(took) == 1 and (took[0]["detail"]["agent"], took[0]["detail"]["of"], took[0]["detail"]["new_conversation"], took[0]["detail"]["step"]) == ("", "item", True, "approval")
+              and v["sessions"][0]["agent_session"] not in ("", reviewers) and "the item's own agent answered" in says(v)
+              and "The item: Approved\n\nAdd the file." in took[0]["detail"]["told"] and told["by"] == "person" and v["task"]["agent_on"] is None
+              and v["turns"][2]["commit_sha"] != "" and (wt / "mine.txt").read_text().strip() == "asked" and v["task"]["step"] == "approval",
+              "a person's message after a review goes to the item's own agent in a new conversation, told what the item is; the reviewer's conversation is not resumed where it could write",
+              json.dumps({"took": [e["detail"] for e in took], "told": told["text"][:300], "turn": v["turns"][2]})[:900])
         s, done = h.call("POST", f"/api/tasks/{a}/outcome", {"word": "approve"})
         v = h.task(a)
         last = entries(a, "task.move")[-1]
@@ -3485,6 +3515,26 @@ def review_example(base, others):
               and v["task"]["merge_sha"] == "" and merged[0] == 200 and h.task(a)["task"]["state"] == "merged"
               and git(base / "repo-rv", "show", "main:work.txt").strip() == "built",
               "the person's word ends it; the workflow merges nothing, and Finish is still the person's button", f"{done.get('step')} {merged}")
+        listed_a = next(x for x in h.ok("GET", "/api/state")["tasks"] if x["id"] == a)
+        card = next(c for col in h.ok("GET", f"/api/board?project={pa}&workflow=build-and-review")["steps"] for c in col["tasks"] if c["id"] == a)
+        check((listed_a["named_agent"], listed_a["agent_name"], card["named_agent"], card["agent_name"]) == ("", "", "", "") and "own_agent" not in card,
+              "a merged item that a reviewer worked on does not list the reviewer as its agent", json.dumps([listed_a.get("agent_name"), card])[:400])
+
+        # A review that reports no word leaves the item in the reading step: there a message goes to the step's
+        # agent, the reviewer, and its turn only reads, as the view says.
+        (root / "prompts" / "review.md").write_text("say the reviewer is not sure\n")
+        c = new("Unsure")
+        h.ok("POST", f"/api/tasks/{c}/move", {"step": "build"})
+        v = h.wait(c, lambda v: v["task"]["step"] == "review" and rested(v) and v["workflow"]["needs_person"], secs=90)
+        to = v["workflow"]["reply_to"]
+        reviewers = v["sessions"][0]["agent_session"]
+        h.ok("POST", f"/api/tasks/{c}/prompt", {"text": "writenow sneak.txt x\nsay the reviewer answered"})
+        v = h.wait(c, lambda v: idle(v) and len(v["turns"]) == 3, secs=60)
+        check(to == {"agent": "reviewer", "name": "Reviewer", "account": "claude", "of": "step", "access": "read", "step": "review", "by": "message"}
+              and v["sessions"][0]["agent_session"] == reviewers and entries(c, "task.agent") == [] and "could not write sneak.txt" in " ".join(says(v))
+              and v["turns"][2]["commit_sha"] == "" and not (pathlib.Path(v["task"]["worktree"]) / "sneak.txt").exists(),
+              "in a step that only reads, a person's message goes to that step's agent, whose turn only reads: the restriction is the step's, with the agent that receives the message",
+              json.dumps({"to": to, "says": says(v)[-3:], "turn": v["turns"][2]})[:900])
 
         # A reviewer that asks for changes every time: the loop between the two agents ends at max_visits.
         (root / "prompts" / "review.md").write_text("md Not yet: work.txt needs a second line.\noutcome changes\n")
@@ -3504,6 +3554,26 @@ def review_example(base, others):
         check(len(told) == 6 and all('(Reviewer in the step "In review")' in t and "Not yet: work.txt needs a second line." in t for t in (told[2], told[4]))
               and not (pathlib.Path(v["task"]["worktree"]) / "REVIEW.md").exists() and "REVIEW.md" not in git(pathlib.Path(v["task"]["worktree"]), "log", "--name-only", "--format=").split(),
               "a review that asks for changes reaches the builder as the reviewer's last message: no REVIEW.md is written, and none is in the work when the visits run out", told[2][:700] if len(told) > 2 else "")
+
+        # An outcome chosen by hand can carry the person's reason: it is in the record with the move, and the agent
+        # of the step the word leads to is told it, once.
+        refused = [h.call("POST", f"/api/tasks/{b}/outcome", {"word": "retry", "message": m}) for m in (7, ["why"], "x" * 4001)]
+        n_before = len(h.task(b)["turns"])
+        s, chose = h.call("POST", f"/api/tasks/{b}/outcome", {"word": "retry", "message": "  Add the second line, then stop.  "})
+        v = h.wait(b, lambda v: rested(v) and len(v["turns"]) == n_before + 1 and v["task"]["step"] == "needs-me", secs=90)
+        start = acted(b, "start_agent")[n_before]["detail"]
+        h.ok("POST", f"/api/tasks/{b}/outcome", {"word": "retry"})
+        v = h.wait(b, lambda v: rested(v) and len(v["turns"]) == n_before + 2 and v["task"]["step"] == "needs-me", secs=90)
+        told = [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"][n_before:]
+        move, plain = [e for e in entries(b, "task.move") if e["detail"].get("by") == "outcome"][-2:]
+        moved = [e["data"] for e in v["events"] if e["kind"] == "note" and e["data"].get("moved", {}).get("word") == "retry"][-2]
+        check(all(st == 400 and "message" in said.get("error", "") for st, said in refused) and s == 200 and chose["message"] == "Add the second line, then stop."
+              and (move["actor"], move["detail"]["word"], move["detail"]["message"]) == ("person", "retry", "Add the second line, then stop.")
+              and "The person chose retry: Add the second line, then stop." in told[0] and {"what": "choice", "word": "retry", "chars": 31} in start["shown"]
+              and len(told) == 2 and "The person chose" not in told[1] and v["workflow"]["choice"] is None and "message" not in plain["detail"]
+              and moved["text"].endswith("(retry): Add the second line, then stop."),
+              "an outcome chosen by hand takes an optional message: it is recorded with the move and told to the next step's agent once, as the person's choice",
+              json.dumps({"refused": refused, "move": move["detail"], "told": [t[-300:] for t in told], "shown": start["shown"]})[:1200])
         h.kill(signal.SIGTERM)
     except Exception as e:
         import traceback
@@ -3618,6 +3688,10 @@ def local_models(base, others):
         text = json.dumps(c)
         check(c["accepted"] is False and "account local" in text and f"your own model server {url}" in text and "no sign-in file" in text,
               "offering the account asks \"Before you start\" again, which names its server and that it has no sign-in", text[:700])
+        can = " | ".join(c["text"]["can"])
+        check("account local or Claude Code, account page instead, in a task you choose it for, on a model server of your own: with no sign-in and no key" in can
+              and "instead, in a task you choose it for: with your sign-in" not in can,
+              "\"Before you start\" says of a local-model account that it runs on your own server with no sign-in, not \"with your sign-in\"", can[:900])
         h.ok("POST", "/api/consent", {"hash": c["hash"]})
 
         # An account whose server is this page: the page answers an agent's requests, so its task does not start.
@@ -3659,6 +3733,44 @@ def local_models(base, others):
         box = record_of(h, tl, "session.sandbox")[-1]
         check(box["network"] == [f"127.0.0.1:{server.port}"] and box["sign_in"] == "none" and box["model_server"] == {"address": url, "model": "stand-in-qwen"},
               "the record says which server the sandbox reaches, and that it has no sign-in", str({k: box[k] for k in ("network", "sign_in", "model_server")}))
+
+        # No cost anywhere: the program's own estimate is from Anthropic's price list, which says nothing of this server.
+        end = record_of(h, tl, "turn.end")[-1]
+        result = [e["data"] for e in vl["events"] if e["kind"] == "result"][-1]
+        listed_task = next(x for x in h.ok("GET", "/api/state")["tasks"] if x["id"] == tl)
+        why = "model server of your own"
+        check(vl["turns"][-1]["cost_usd"] is None and why in vl["turns"][-1]["no_cost"] and vl["sessions"][0]["cost_usd"] is None and why in vl["sessions"][0]["no_cost"]
+              and end["cost_usd"] is None and why in end["no_cost"] and result["cost_usd"] is None and why in result["no_cost"]
+              and listed_task["cost_usd"] is None and why in listed_task["no_cost"],
+              "a turn on a local-model account has no cost in its row, its session, the record, the conversation or the task's total, each with the reason",
+              str((vl["turns"][-1], vl["sessions"][0], {k: end.get(k) for k in ("cost_usd", "no_cost")}, result, listed_task.get("cost_usd"))))
+        check(end["usage"]["input_tokens"] == 12 and end["usage"]["output_tokens"] == 300 and end["usage"]["cost_usd"] is None,
+              "its tokens are kept as the program reported them", str(end["usage"]))
+        dv = h.ok("GET", f"/api/tasks/{td}")
+        dend = record_of(h, td, "turn.end")[-1]
+        check(abs(dv["turns"][-1]["cost_usd"] - 0.001) < 1e-9 and dv["turns"][-1]["no_cost"] == "" and abs(dend["cost_usd"] - 0.001) < 1e-9 and dend["no_cost"] == "",
+              "a turn on a signed-in account keeps the cost its program reported", str((dv["turns"][-1], dend.get("cost_usd"))))
+
+        # As in a real run: an item made with no agent of its own, on a workflow whose step names an agent that runs
+        # on the local model. The record says at its making which account each step's agent runs as.
+        root = cfg.parent
+        (root / "agents").mkdir(exist_ok=True)
+        (root / "agents" / "onlocal.md").write_text("---\nname: On local\nkind: claude\naccount: local\n---\nlocal-rule\n")
+        h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("local-flow", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("build", "Building", "active", agent="onlocal", on={"enter": ["start_agent"]}),
+            step_yaml("finished", "Finished", "done"))})
+        tw = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Steps on the local model", "prompt": "say built here", "workflow": "local-flow"})["id"]
+        made = record_of(h, tw, "task.create")[-1]
+        h.ok("POST", f"/api/tasks/{tw}/move", {"step": "build"})
+        vw = h.wait(tw, lambda v: rested(v) and len(v["turns"]) == 1 and v["turns"][0]["state"] == "done", secs=60)
+        endw = record_of(h, tw, "turn.end")[-1]
+        check(made["account"] == "claude" and made["step_agents"] == [{"step": "build", "agent": "onlocal", "account": "local"}]
+              and endw["account"] == "local" and endw["cost_usd"] is None and vw["workflow"]["reply_to"]["account"] == "local",
+              "an item whose step's agent runs on the local model says so in the record of its making, beside its own agent's account",
+              str(({k: made.get(k) for k in ("account", "step_agents")}, endw.get("account"), vw["workflow"]["reply_to"])))
+        td_made = record_of(h, td, "task.create")[-1]
+        check("step_agents" not in td_made and td_made["account"] == "claude", "an item on the built-in workflow names its one account, as before", str(td_made)[:300])
 
         # An account with a sign-in is given no base address, token or key: the program would prefer them to its sign-in.
         said = says(vd)
@@ -3790,7 +3902,9 @@ def budgets(base, others):
         v = h.task(t)
         e = entries("budget.stop", t)
         stops = [n for n in notes(v) if n["budget"].get("stop")]
-        check(status == 409 and "the budget org-usd" in said["error"] and "is used up: $1.05 of $1.00" in said["error"] and "/api/budgets/org-usd/allow" in said["error"]
+        check(status == 409 and "the budget org-usd" in said["error"] and "is used up: $1.05 of $1.00" in said["error"] and "POST" not in said["error"] and "/api/" not in said["error"]
+              and "raise its limit in the settings file, or allow more turns past the budget org-usd" in said["error"]
+              and said["api"] == {"allow_more_turns": 'POST /api/budgets/org-usd/allow {"turns": N}', "raise_limit": 'POST /api/budgets/org-usd {"limit": N}'}
               and len(v["turns"]) == 5 and idle(v) and len(meter()) == 5,
               "at its limit a budget refuses a person's message with 409 and why; no turn and no meter row is made", str(said))
         check(len(e) == 1 and e[0]["detail"]["budget"] == "org-usd" and e[0]["detail"]["by"] == "person" and e[0]["detail"]["account"] == "claude"

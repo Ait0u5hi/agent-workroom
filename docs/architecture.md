@@ -136,7 +136,10 @@ it was before. What is promised of them:
   task's files or reach a port of this machine, both of which the same command does outside the fence.
 - **A step can give its agent the work to read and nothing to change** (`access: read`). It is decided when a
   turn starts, from the step the task is in, for every turn that starts there: the workflow's `start_agent` and
-  a person's message alike. Three things hold it, each alone enough for the task's branch. The sandbox of such a
+  a person's message alike. Who takes such a turn is decided by the same step: the step's agent, or the item's
+  own where the step names none (`put_step_agent`, asked before every turn), so an agent that only read in its
+  step is not the one a message reaches after the item has moved on, and does not go on in its conversation
+  where the work can be changed. Three things hold the reading itself, each alone enough for the task's branch. The sandbox of such a
   turn is made anew for it, with the work copy mounted read-only inside the fence (`work_read_only`: the same
   bind, remounted read-only, so the kernel refuses each write whoever the program runs as); the agent's own
   login folder and `/tmp` stay writable, as its program needs them. At the end of the turn nothing is copied out
