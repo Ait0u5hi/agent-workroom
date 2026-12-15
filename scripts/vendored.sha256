@@ -1,0 +1,6 @@
+# Files copied unchanged from other repositories. tests/checks/test_vendored.py checks every line,
+# so a hand edit or a stale copy fails. To update a copy: change it in its source repository, copy it
+# again byte for byte, and put the new hash and commit here.
+#
+# gh-workflows scripts/check-public-text.py @ f497788
+676798971b3bd162a64bba1c026b3d2512153359ae7273aa99680070a6fa55a4  scripts/check_public_text.py

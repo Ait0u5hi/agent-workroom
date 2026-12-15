@@ -1,0 +1,48 @@
+# Audited false hits of the leak gate run before a push, one per line:
+# <sha256 of the line> <path> [<rule>] <reason>. An entry excuses only that exact line text, so an
+# edit or a rebuild that changes the line makes it a finding again: check it, then add its new entry.
+
+8f015b90f6dcde60c1090fa15b027e1a496cf6cff0167a41fadd656033c59cfa crates/agent/src/server.rs [credential] a code name that looks like a key assignment, no secret
+dde7f18800e79ea8dd58b12d22b5264535d5963de6f1371e96dfb82cb97fd85c crates/proxy/src/lib.rs [credential] a code name that looks like a key assignment, no secret
+7c1b7ec42dd70ff60560a99903cbc684021fc3196fa4fd86d62b05089e74b24e crates/proxy/src/lib.rs [credential] a code name that looks like a key assignment, no secret
+fa9c87212f33f254a4fbc720b5ea809c2808fca35394789596c5d30e4f0d5e9d crates/proxy/src/lib.rs [credential] a code name that looks like a key assignment, no secret
+4eaf74ef7f981c008946790140546b6eb1161453f95244296fa0476f9430947d crates/proxy/src/lib.rs [credential] a code name that looks like a key assignment, no secret
+9d37f1b31f2cf1acb1d01e4790563a547260c2c146d1e5171857bea2b3f1b610 crates/proxy/src/lib.rs [credential] a code name that looks like a key assignment, no secret
+8e619b073921e4d840bc80f5aa0c51d2573fbabe3be26e6b0635af0111ddf93c crates/proxy/src/lib.rs [credential] a code name that looks like a key assignment, no secret
+c700a40fc0ed60c8a5c51eeb6c713899a19c2b66e88e3e1d32f55f8e1cff6e99 crates/workroom/src/agent_files.rs [credential] a code name that looks like a key assignment, no secret
+1e5bd3ae1a97bd7bc60c9373c276aeda0628fc7aaa3aa84188723471da99e172 crates/workroom/src/api.rs [credential] a code name that looks like a key assignment, no secret
+d49ba6814a272856317e2caa201275fec5438af2fa07971146b13126df0b8d6c crates/workroom/src/budgets.rs [credential] a code name that looks like a key assignment, no secret
+2fbdf31aa2f49765c6e89c1da29d21f45ef04a85b54b23750463052ee1129723 crates/workroom/src/engine/budgets.rs [credential] a code name that looks like a key assignment, no secret
+9965a890dad446e7077979aef65aa333d6262a6aff5115117f84df35eb4bcfdb crates/workroom/src/engine/intake.rs [credential] a code name that looks like a key assignment, no secret
+e995362b3b339cabb2a9fe5956d0d59bee9a230f2543e598970ec09b856b04f1 crates/workroom/src/engine/turn.rs [credential] a code name that looks like a key assignment, no secret
+28ee5e49d56eba9a1bed82ff131a5ba10d0f773d6e8fbdfac3f063facb1ca96f crates/workroom/src/engine/usage.rs [credential] a code name that looks like a key assignment, no secret
+b27c9835961d225a962e89fbf826bb1f8ac227de133303b7c7f50148e0cc4279 crates/workroom/src/keys_cli.rs [credential] a code name that looks like a key assignment, no secret
+c700a40fc0ed60c8a5c51eeb6c713899a19c2b66e88e3e1d32f55f8e1cff6e99 crates/workroom/src/orgs.rs [credential] a code name that looks like a key assignment, no secret
+0a1adc0370388c12092f80b18c8ae562045003a01cba842e53b5f669d4ffc43d crates/workroom/tests/flow.py [credential] a test fixture or name, no secret
+ca834384d298f9a1dab85877c69174f3075f72d42d1ee41a18e6d8a4048b39ae crates/workroom/tests/flow.py [credential] a test fixture or name, no secret
+e687ca709e481b7175d49c76d45436fbc923e8dbb8f5c65967d1eb8506fa56d9 crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
+467a7bfea294347410779482ac13be7116356cfbdbadfd996c1c4b2d40c282c8 crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
+1e5e28a97fc8ab9ec16f1c47bf92da04ca2064efc6d28670f2ae2a4e8cfd4854 crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
+70bbe6198059a8cd89b6743691e3a76bb474fae4489012827b5d3587ee3858d9 crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
+56cf217c303ba47c266a34951e8b84fef21e3de476bd7d36af85f5ba2c2255af crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
+4cd5fdfea2ae72a73228dbb7a4ab9885e626e9b8e35763145a7e3d39e2375125 crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
+6d701b945bfe5a735f22f549bd15da4ad4d3bc4ab56866074d2d187fce5d2d13 crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
+00b1e1cc55c05c8fecefc6bafbc9231c418fac175e3893a884e069a733bb8dec crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
+c99c20352d1703911a07090c41fb43ba01f2e0427dcab89bd78f467d0056e564 crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
+c9e288e34652cf681ef7713191b186b24908dda3d3dd0a571cbd8697c13b67ce crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
+6d3cf64183770ea1e344688a6aaf1ace5c8f1cd98ac0bb98a7c149fc5b0528c8 crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
+3beaf1189826e456b23262b6b6483d5ea6cb02d61e1b333a1ecc14ab68606620 crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
+956991038009f057aabf39ef687660def099610c8c52887649cda93939afba00 crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
+c7da30da2bd9914b7d132c0afff0200057da47f3e5a746d08110fa62c6764cad crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
+387759424a6b2cf7a64334406a6392da7ef601f107cb62b8343c1bebe7867944 crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
+570082f142d4aca970e8f53e856caa698f700f1820133de723134fc91fc8867d crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
+ed1cec59615bea07eb6771ac1626890a9eb1ca39bb4b8aa23545a65d9da342af crates/workroom/web/ui.js [credential] minified third-party code built by make web, no secret
+c902dfd086b893534b53087925a0e75a4a419e727c593315158efeb29a822710 crates/workroom/web/ui.js [credential] minified third-party code built by make web, no secret
+fdfa943b74edd593fa6bfc258eaf1668039e46bf45c9354d8ba6d45054aac354 crates/workroom/web/ui.js [credential] minified third-party code built by make web, no secret
+e11f64f1e1c6f3ead5359b71c7ce34a93df2c653bdc016093c8f750f12e55eae crates/workroom/web/ui.js [credential] minified third-party code built by make web, no secret
+39e444379c0673a006820f911b975a1c2c3fa68f51c1f527633188259303ca29 crates/workroom/web/ui.js [credential] minified third-party code built by make web, no secret
+85cc02e85c07f0f8dcf0954caedda63d3029bf57d93f527b526fc3444818487a crates/workroom/web/ui.js [user-at-host] minified third-party code built by make web, no secret
+874b339981ec1ffcebbf1d6fe6b4d694cf0bda87c71e7ec5b81f453f9ec5f94e crates/workroom/web/ui.js [credential] minified third-party code built by make web, no secret
+677ecb3a4b1240ec6a4d26f204d0168150734c66300f418c466451607cc05ed5 crates/workroom/web/ui.js [credential] minified third-party code built by make web, no secret
+a22076690e056f56a429d627f0c31ad69b0094bd7f10893052f3b31b8f3c1799 docs/intake.md [credential] a documented placeholder, no secret
+1cfd4f34e41abff8d4070aee8845392ad779c57f743385d8f6ddbfdf5f9e1046 docs/intake.md [credential] a documented placeholder, no secret
