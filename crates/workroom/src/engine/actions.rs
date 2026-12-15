@@ -52,6 +52,8 @@ const MAX_SHOWN_PATCH: usize = 60_000;
 /// How much of an agent's last message is kept as the item's note, and given to the agent of a step that says
 /// `show: [last_message]`.
 const MAX_NOTE: usize = 16 * 1024;
+/// The most characters of the reason a person gives with an outcome they choose by hand.
+const MAX_CHOICE_MESSAGE: usize = 4000;
 /// How many of a task's last actions its row keeps for showing.
 const MAX_LAST: usize = 12;
 /// How long the end of a turn, or of a made item, waits for a list of actions that is still running on the task.
@@ -1336,6 +1338,20 @@ impl Engine {
                 _ => {}
             }
         }
+        // The person's reason for the outcome they chose by hand, when they gave one and no agent was told yet.
+        let choice = self.flow_kept(task_id, "choice");
+        let chose = choice["message"]
+            .as_str()
+            .filter(|m| !m.is_empty())
+            .map(|m| {
+                format!(
+                    "The person chose {}: {m}",
+                    choice["word"].as_str().unwrap_or("an outcome")
+                )
+            });
+        if let Some(chose) = &chose {
+            parts.push(chose.clone());
+        }
         let mut extra = composer::Extra::default();
         if let Some((comment, with)) = chain.comment.take() {
             parts.push(format!("The person wrote:\n\n{comment}"));
@@ -1368,6 +1384,12 @@ impl Engine {
         });
         match self.begin_turn_with(sid, &told, &at.actor, extra) {
             Ok(turn) => {
+                if chose.is_some() {
+                    // Told once: the next agent is not told it again.
+                    self.flow_keep(task_id, "choice", &json!({}));
+                    shown.push(json!({"what": "choice", "word": choice["word"],
+                        "chars": choice["message"].as_str().unwrap_or("").chars().count()}));
+                }
                 self.flow_log(
                     at,
                     chain,
@@ -1551,6 +1573,23 @@ impl Engine {
             .filter(|w| !w.is_empty())
             .ok_or_else(|| no(400, "say which outcome: {\"word\": \"WORD\"}"))?
             .to_string();
+        // Why, in the person's words: optional. It is recorded with the move and given to the next agent.
+        let message = match &body["message"] {
+            Value::Null => String::new(),
+            Value::String(m) if m.chars().count() <= MAX_CHOICE_MESSAGE => m.trim().to_string(),
+            Value::String(_) => {
+                return Err(no(
+                    400,
+                    format!(
+                        "the message with an outcome is at most {MAX_CHOICE_MESSAGE} characters"
+                    ),
+                ))
+            }
+            _ => return Err(no(
+                400,
+                "the message with an outcome is text: {\"word\": \"WORD\", \"message\": \"why\"}",
+            )),
+        };
         self.not_for_a_chat(task_id, "choose an outcome for")?;
         let claim = self.flow_claim(task_id)?;
         let moved = (|| {
@@ -1588,14 +1627,13 @@ impl Engine {
             let mut visits = visits_of(&task);
             let count = visits[to.as_str()].as_i64().unwrap_or(0) + 1;
             visits[to.as_str()] = json!(count);
+            let mut detail = json!({"from": from, "to": to, "workflow": workflow, "workflow_sha": sha, "visits": count,
+                "category": target["category"], "word": word, "by": "outcome", "head": self.head_now(task_id)});
+            if !message.is_empty() {
+                detail["message"] = json!(message);
+            }
             // The record first: a move that is not in it does not happen.
-            self.rec(
-                "person",
-                "task.move",
-                &subject(task_id),
-                json!({"from": from, "to": to, "workflow": workflow, "workflow_sha": sha, "visits": count,
-                    "category": target["category"], "word": word, "by": "outcome", "head": self.head_now(task_id)}),
-            )
+            self.rec("person", "task.move", &subject(task_id), detail)
             .map_err(|e| {
                 no(
                     500,
@@ -1611,15 +1649,32 @@ impl Engine {
                 )
             })?;
             let name = |s: &Value| s["name"].as_str().unwrap_or("").to_string();
+            // Kept with the item, as its note is, until an agent is started on it: that agent is told the word
+            // and the person's words, whichever step starts it. A choice with no message replaces an older one.
+            self.flow_keep(
+                task_id,
+                "choice",
+                &if message.is_empty() {
+                    json!({})
+                } else {
+                    json!({"word": word, "message": message, "from": from, "to": to, "ts": now()})
+                },
+            );
             self.emit(
                 task_id,
                 0,
                 "note",
-                json!({"text": format!("Moved from {} to {} by a person ({word}).", name(step), name(target)),
-                    "moved": {"from": from, "to": to, "word": word, "by": "person"}}),
+                json!({"text": if message.is_empty() {
+                        format!("Moved from {} to {} by a person ({word}).", name(step), name(target))
+                    } else {
+                        format!("Moved from {} to {} by a person ({word}): {message}", name(step), name(target))
+                    },
+                    "moved": {"from": from, "to": to, "word": word, "by": "person", "message": message}}),
             );
             self.flow_state(task_id);
-            Ok(json!({"ok": true, "word": word, "from": from, "step": to, "visits": count}))
+            Ok(
+                json!({"ok": true, "word": word, "from": from, "step": to, "visits": count, "message": message}),
+            )
         })();
         match moved {
             Ok(mut v) => {
@@ -2228,6 +2283,11 @@ impl Engine {
         v["reply_to"] = self.reply_to(task);
         // What the agent of the last finished turn said, without its outcome line.
         v["note"] = self.flow_kept(task_id, "note");
+        // The reason the person gave with an outcome they chose, until an agent has been told it.
+        v["choice"] = match self.flow_kept(task_id, "choice") {
+            c if c["message"].as_str().is_some_and(|m| !m.is_empty()) => c,
+            _ => Value::Null,
+        };
         v["limits"] = json!({"moves": MAX_AUTO_MOVES, "chain": MAX_CHAIN, "items_per_action": MAX_ITEMS_PER_ACTION,
             "children": MAX_CHILDREN, "item_depth": MAX_ITEM_DEPTH});
         v

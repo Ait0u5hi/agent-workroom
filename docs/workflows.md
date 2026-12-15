@@ -248,7 +248,8 @@ not moved, merged or discarded by hand (the answer is 409); stopping the item st
   "Before you start" as a turn you start yourself: there is no second way to run an agent. The agent is told, in
   this order: the step's `prompt` file as it is now; that the step only reads, when it does; the item's title and
   text, when its conversation is new; how the item came to the step and the end of the last command's output,
-  when a move or a command led here; what the step's `show` names; your message, when one set this off; and, when the step's `turn_end` list has `use_outcome`, one line that names the
+  when a move or a command led here; what the step's `show` names; the reason you gave with an outcome you
+  chose, when no agent was told it yet; your message, when one set this off; and, when the step's `turn_end` list has `use_outcome`, one line that names the
   step's outcome words. The prompt file's text is kept under its SHA-256 the first time it is used (in the
   database, and in full in the record as `workflow.prompt`), and each start names that hash, so the record shows
   what an agent was told even after the file changed. A step with no `agent` runs as the agent the item was made
@@ -258,7 +259,11 @@ not moved, merged or discarded by hand (the answer is 409); stopping the item st
   its list: what should follow the turn belongs under `turn_end`.
 - `use_outcome` takes the word that was reported and goes where the step's `outcomes` say it leads. See below.
 - `wait_for_person` marks the item as waiting for you and ends its list. The step's outcome words are your
-  choices: `POST /api/tasks/N/outcome {"word": "approve"}`.
+  choices: `POST /api/tasks/N/outcome {"word": "approve"}`. You can say why:
+  `{"word": "changes", "message": "The second test is missing."}` (at most 4000 characters). The message is in
+  the record with the move (`task.move`, `message`), in the item's conversation, and is told to the next agent
+  that a step starts on the item, once, as `The person chose changes: The second test is missing.`, whatever
+  that step's `show` says. Until then the item's view has it as `workflow.choice`.
 - `move_to: STEP` goes to the step and ends its list.
 - `run_command` runs a program. It reports `ok` when the program ends with 0, and `failed` when it ends with
   anything else, is ended by a signal, or runs longer than its `timeout`. `failed` is followed at once, where the
@@ -290,6 +295,9 @@ is one answer for a step, whoever starts the turn. What follows from it:
   takes the message, else `message`). The page names the agent in the reply box and in the item's details.
 - An item's `named_agent` and `agent_name` are its own agent, in every view and on the board, also after other
   agents worked on it. The agent a step put on it last, when that is another one, is beside them as `agent_on`.
+- To send an item back with your reason, choose the outcome with a message
+  ([`POST /api/tasks/N/outcome`](#how-a-workflow-runs)): the word decides the step, and that step's agent is
+  given your words.
 
 <a id="what-a-step-shows-its-agent"></a>**What a step shows its agent.** An agent of a step starts in a
 conversation of its own when another agent worked before it, and knows only what it is told and what it reads.

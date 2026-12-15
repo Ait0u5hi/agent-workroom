@@ -3541,6 +3541,26 @@ def review_example(base, others):
         check(len(told) == 6 and all('(Reviewer in the step "In review")' in t and "Not yet: work.txt needs a second line." in t for t in (told[2], told[4]))
               and not (pathlib.Path(v["task"]["worktree"]) / "REVIEW.md").exists() and "REVIEW.md" not in git(pathlib.Path(v["task"]["worktree"]), "log", "--name-only", "--format=").split(),
               "a review that asks for changes reaches the builder as the reviewer's last message: no REVIEW.md is written, and none is in the work when the visits run out", told[2][:700] if len(told) > 2 else "")
+
+        # An outcome chosen by hand can carry the person's reason: it is in the record with the move, and the agent
+        # of the step the word leads to is told it, once.
+        refused = [h.call("POST", f"/api/tasks/{b}/outcome", {"word": "retry", "message": m}) for m in (7, ["why"], "x" * 4001)]
+        n_before = len(h.task(b)["turns"])
+        s, chose = h.call("POST", f"/api/tasks/{b}/outcome", {"word": "retry", "message": "  Add the second line, then stop.  "})
+        v = h.wait(b, lambda v: rested(v) and len(v["turns"]) == n_before + 1 and v["task"]["step"] == "needs-me", secs=90)
+        start = acted(b, "start_agent")[n_before]["detail"]
+        h.ok("POST", f"/api/tasks/{b}/outcome", {"word": "retry"})
+        v = h.wait(b, lambda v: rested(v) and len(v["turns"]) == n_before + 2 and v["task"]["step"] == "needs-me", secs=90)
+        told = [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"][n_before:]
+        move, plain = [e for e in entries(b, "task.move") if e["detail"].get("by") == "outcome"][-2:]
+        moved = [e["data"] for e in v["events"] if e["kind"] == "note" and e["data"].get("moved", {}).get("word") == "retry"][-2]
+        check(all(st == 400 and "message" in said.get("error", "") for st, said in refused) and s == 200 and chose["message"] == "Add the second line, then stop."
+              and (move["actor"], move["detail"]["word"], move["detail"]["message"]) == ("person", "retry", "Add the second line, then stop.")
+              and "The person chose retry: Add the second line, then stop." in told[0] and {"what": "choice", "word": "retry", "chars": 31} in start["shown"]
+              and len(told) == 2 and "The person chose" not in told[1] and v["workflow"]["choice"] is None and "message" not in plain["detail"]
+              and moved["text"].endswith("(retry): Add the second line, then stop."),
+              "an outcome chosen by hand takes an optional message: it is recorded with the move and told to the next step's agent once, as the person's choice",
+              json.dumps({"refused": refused, "move": move["detail"], "told": [t[-300:] for t in told], "shown": start["shown"]})[:1200])
         h.kill(signal.SIGTERM)
     except Exception as e:
         import traceback

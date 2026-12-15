@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An outcome you choose by hand can carry your reason: `POST /api/tasks/N/outcome {"word": W, "message": "..."}`.
+  The message is recorded with the move (`task.move`), shown in the item's conversation, and told once to the
+  next agent a step starts on the item, as "The person chose W: ...". Without `message` nothing changes.
 - A message you write to an item goes to the agent of the step the item is in: the step's `agent`, or the item's
   own agent where the step names none ([docs/workflows.md](docs/workflows.md#who-gets-your-message)). Before, it
   went to whichever agent a step had put on the item last: after a review step that only reads, a message
