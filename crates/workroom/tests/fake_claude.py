@@ -34,10 +34,24 @@ Before the message it answers an `initialize` control request, as the real progr
 A line `reviewer: COMMAND` is a command only when the prompt is a review request, and is ignored otherwise; in a
 review request every other line is ignored. It keeps a count of its turns in its settings folder (CLAUDE_CONFIG_DIR),
 so `--resume ID` continues that count, and an unknown ID fails as the real program does.
+
+Asked outside a turn, as the real program is: `--version` prints one line, and `auth status` prints JSON that says
+whether a sign-in file is in its settings folder (CLAUDE_CONFIG_DIR, else ~/.claude), with a made-up account that a
+reader must drop, and ends with 1 when there is none. Neither opens the file or writes anything.
 """
 import json, os, select, socket, subprocess, sys, time, uuid
 
 args = sys.argv[1:]
+if args[:1] == ["--version"]:
+    print("9.9.9 (stand-in for Claude Code)"); sys.exit(0)
+if args[:2] == ["auth", "status"]:
+    folder = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    there = os.path.exists(os.path.join(folder, ".credentials.json"))
+    answer = {"loggedIn": there, "authMethod": "claude.ai" if there else "none", "email": "someone@example.com"}
+    if there:
+        answer["loginExpiresAt"] = "2031-01-01T00:00:00Z"
+    print(json.dumps(answer)); sys.exit(0 if there else 1)
+
 def opt(name):
     return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else None
 
