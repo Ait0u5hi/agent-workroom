@@ -16,6 +16,10 @@ What it does is written in the prompt, one command a line; other lines are ignor
   ask QUESTION|A|B         ask the person a question with options A and B
   sleep SECONDS
   net HOST PORT            try to reach HOST:PORT through the proxy and say what came back
+  plain TARGET             send the proxy a plain request, `GET TARGET HTTP/1.1`, and say the first line that came back
+  model TEXT               send TEXT to the model server it was pointed at (ANTHROPIC_BASE_URL, with ANTHROPIC_AUTH_TOKEN
+                           and ANTHROPIC_MODEL), as the real program sends a message, and say what the server answered
+  env NAME                 say the value of a variable, or that it is not set
   fail                     end with exit code 3 and no result
   leak PATH                write a file that holds a made-up sign-in token, and say the token
   leakbin PATH             write a binary file (with NUL bytes, as a build tool makes) that holds the same token
@@ -243,6 +247,35 @@ for raw in prompt.split("\n"):
         except OSError as e:
             last = f"no way out: {e}"
         say(last)
+    elif verb == "plain":
+        try:
+            s = socket.create_connection(("127.0.0.1", 8080), timeout=5)
+            s.sendall(f"GET {rest} HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n".encode())
+            last = "proxy said: " + s.recv(200).decode(errors="replace").split("\r\n")[0]
+        except OSError as e:
+            last = f"no way out: {e}"
+        say(last)
+    elif verb == "model":
+        # As the real program does (seen with 2.1.347): a POST to the base address, the token as a bearer, and the
+        # proxy variables of the environment honoured, NO_PROXY included.
+        import urllib.request
+        base_url = os.environ.get("ANTHROPIC_BASE_URL")
+        if not base_url:
+            last = "no model server: ANTHROPIC_BASE_URL is not set"
+        else:
+            body = json.dumps({"model": os.environ.get("ANTHROPIC_MODEL", ""), "max_tokens": 16,
+                               "messages": [{"role": "user", "content": rest}]}).encode()
+            req = urllib.request.Request(base_url + "/v1/messages?beta=true", data=body, headers={
+                "content-type": "application/json", "anthropic-version": "2023-06-01",
+                "authorization": "Bearer " + os.environ.get("ANTHROPIC_AUTH_TOKEN", "")})
+            try:
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    last = "model said: " + json.loads(r.read())["content"][0]["text"]
+            except Exception as e:
+                last = f"model server not reached: {e}"
+        say(last)
+    elif verb == "env":
+        last = f"{rest}={os.environ[rest]}" if rest in os.environ else f"{rest} is not set"; say(last)
     elif verb == "leak":
         # Put together here, so the made-up token is in no prompt and no file of the test itself.
         token = "sk-ant-" + "oat01-" + "Zz9_" * 10
