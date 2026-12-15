@@ -14,12 +14,16 @@ const MODE_SHORT: Record<string, string> = { "Asks before edits": "Asks first", 
 const MAX_ATTACH = 6;
 
 export const projectAgent = (st: any, projectId: number) => st?.projects?.find((p: any) => p.id === projectId)?.agent ?? {};
-// What the task's agent offers: its own last report, else the newest report of the same agent from another task.
+// What the task's agent offers: its own last report, else the newest report of the same agent from another task. The
+// agent is the one chosen for the task (agent.kinds), whose id is its kind's word, else its project's.
 export function reportOf(st: any, task: any) {
   let own = null;
   try { own = task?.agent_report ? JSON.parse(task.agent_report) : null; } catch { /* an old row */ }
-  return own ?? st?.agent_reports?.[projectAgent(st, task?.project_id).id ?? st?.agent?.id] ?? null;
+  return own ?? st?.agent_reports?.[task?.kind || (projectAgent(st, task?.project_id).id ?? st?.agent?.id)] ?? null;
 }
+// The name of the task's agent program: the one chosen for it, else its project's.
+export const taskAgentName = (st: any, task: any) => (task?.kind ? st?.projects?.find((p: any) => p.id === task.project_id)?.kinds?.find((k: any) => k.word === task.kind)?.name ?? task.kind : null)
+  ?? projectAgent(st, task?.project_id).kind ?? st?.agent?.kind;
 // The models a menu offers. A model the agent calls "default" is the agent's default, shown once.
 export const modelsOf = (report: any) => (report?.models ?? []).filter((m: any) => m.value && m.value !== "default");
 const modelName = (report: any, value: string) => modelsOf(report).find((m: any) => m.value === value)?.name ?? capital(value);
@@ -50,10 +54,11 @@ export function chatView(st: any, v: any, textBack: View["textBack"]): View {
   const closed = task.state === "discarded" && !(v.turns ?? []).length;
   const base = v.project?.base_branch ?? "the base branch";
   const failed = turnFailed(task);
-  const agent = projectAgent(st, task.project_id).kind ?? st?.agent?.kind ?? "the agent";
+  const agent = taskAgentName(st, task) ?? "the agent";
   const mode = rules.edits === "deny" && task.mode === "accept-edits" ? "ask" : task.mode;
   const modeWords = rules.edits === "allow" && mode !== "plan" ? "Edits go ahead" : rules.edits === "deny" && mode !== "plan" ? "No edits" : MODE_WORDS[mode]?.[0] ?? mode;
   const models = modelsOf(report);
+  const dflt = (report?.models ?? []).find((m: any) => m.value === "default");
   const c = contextOf(report);
   const compact = report?.commands?.find((x: any) => x.name === "compact");
   const q: any[] = v.queued ?? [];
@@ -75,11 +80,11 @@ export function chatView(st: any, v: any, textBack: View["textBack"]): View {
     model: { main: task.model ? modelName(report, task.model) : "Default model", sub: task.effort ? `· ${task.effort}` : "", short: task.model ? "" : "Default", title: "The model and how hard it thinks, from the next turn" },
     modelMenu: {
       head: report ? `${agent}'s models · as it reported them` : `${agent} has not said which models it offers yet`,
-      items: [{ value: "", name: "Agent's default", sub: "Whatever the agent program is set to use", on: !task.model },
+      items: [{ value: "", name: dflt?.name ?? "Agent's default", sub: dflt?.description || "Whatever the agent program is set to use", on: !task.model },
         ...models.map((m: any) => ({ value: m.value, name: m.name ?? m.value, sub: m.description ?? "", on: task.model === m.value, inUse: report?.model_now === m.value }))],
       note: !models.length && !report ? "Workroom asks the agent when it starts; an agent that wants its sign-in first fills this at its first turn." : "",
       efforts: (() => { const e = effortsOf(report, task.model); return e.length ? [{ value: "", name: "Default", on: !task.effort }, ...e.map(([value, name]: [string, string]) => ({ value, name, on: task.effort === value }))] : []; })(),
-      foot: ["A change applies from the next turn. A new model reads the whole conversation again without the cache, so that turn costs more.", `Agent: ${agent}. It is the project's; a project's settings choose another.`],
+      foot: ["A change applies from the next turn. A new model reads the whole conversation again without the cache, so that turn costs more.", task.kind ? `Agent: ${agent}, chosen for this task.` : `Agent: ${agent}. It is the project's; a new task can choose another where Settings offer more.`],
     },
     ctx: !c || closed ? null : {
       cls: c.level, level: c.level, bar: c.size ? c.pct : null,
@@ -97,7 +102,7 @@ export function chatView(st: any, v: any, textBack: View["textBack"]): View {
       items: q.map((x, i) => ({ id: x.id, text: x.text, when: when(x, i), label: `“${x.text}”${x.attachments?.length ? ` + ${plural(x.attachments.length, "attachment")}` : ""}` })) },
     slash: { ours: WORKROOM_COMMANDS.map(([name, desc]) => ({ name, desc })),
       theirs: (report?.commands ?? []).map((x: any) => ({ name: x.name, desc: [x.description, x.hint ? `(${x.hint})` : ""].filter(Boolean).join(" ") })),
-      theirsHead: `${projectAgent(st, task.project_id).kind ?? "The agent"} · as it reported them` },
+      theirsHead: `${taskAgentName(st, task) ?? "The agent"} · as it reported them` },
     images: report?.images !== false, maxAttach: MAX_ATTACH,
     textBack,
   };

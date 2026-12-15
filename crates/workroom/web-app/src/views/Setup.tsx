@@ -14,7 +14,7 @@ import { CHOICE_WORDS, RULE_WORDS } from "../lib/settingWords";
 import { toast } from "../shell/toast";
 import { ChecksTable, Picker } from "./AddProject";
 import { ConsentBody } from "./Consent";
-import { editsOptions, MODEL_OPTIONS } from "./NewTask";
+import { AgentModel, agentModelBody, editsOptions } from "./NewTask";
 import { defaultOf } from "./Settings";
 
 const STEPS: [string, string][] = [["welcome", "Welcome"], ["checks", "Check this machine"], ["rules", "Your rules"], ["network", "Network allow-list"], ["consent", "Before you start"], ["project", "First project"], ["task", "First task"]];
@@ -153,7 +153,7 @@ function ProjectStep({ n }: { n: number }) {
   );
 }
 
-type TaskForm = { prompt: string; project: string; model: string; mode: string };
+type TaskForm = { prompt: string; project: string; kind: string; model: string; mode: string };
 function TaskStep({ form, setForm }: { form: TaskForm; setForm: (f: TaskForm) => void }) {
   const st = useAppState();
   const projects: any[] = st?.projects ?? [];
@@ -167,7 +167,7 @@ function TaskStep({ form, setForm }: { form: TaskForm; setForm: (f: TaskForm) =>
         <label className="field">What should the agent do?<textarea id="su-prompt" placeholder="Describe the work" value={form.prompt} onChange={(e) => setForm({ ...form, prompt: e.target.value })} /></label>
         <div className="row chips">
           <label className="chip-select"><Icon name="branch" /><Pick id="su-task-project" aria-label="Project" value={project} options={projects.map((p): Option => [String(p.id), p.name, p.path])} onChange={(e) => setForm({ ...form, project: e.target.value })} /></label>
-          <label className="chip-select">Model <Pick id="su-model" aria-label="Model" value={form.model} options={MODEL_OPTIONS} onChange={(e) => setForm({ ...form, model: e.target.value })} /></label>
+          <AgentModel idPrefix="su" st={st} projectId={project} kind={form.kind} model={form.model} onKind={(kind) => setForm({ ...form, kind })} onModel={(model) => setForm({ ...form, model })} />
           <label className="chip-select"><Icon name="shield" />File edits <Pick id="su-mode" aria-label="File edits" value={mode} disabled={rule !== "ask"} options={edits} onChange={(e) => setForm({ ...form, mode: e.target.value })} /></label>
         </div>
       </div>
@@ -185,7 +185,7 @@ export function Setup() {
   const consent = useConsent();
   const [v, setV] = useState<Settings>(null);
   const [agree, setAgree] = useState(false);
-  const [form, setForm] = useState<TaskForm>({ prompt: "", project: "", model: "", mode: "" });
+  const [form, setForm] = useState<TaskForm>({ prompt: "", project: "", kind: "", model: "", mode: "" });
   const [projectN, setProjectN] = useState(0);
   const [key] = STEPS[i];
   // Each step reads the settings file afresh (and "Before you start", and the project picker's list).
@@ -207,8 +207,9 @@ export function Setup() {
       if (!prompt || !st?.projects?.length) { go("cockpit"); return; }
       const rule = st?.agent?.rules?.edits ?? "ask";
       const edits = editsOptions(rule);
-      const body = { project_id: Number(st.projects.some((p: any) => String(p.id) === form.project) ? form.project : st.projects[0].id), title: prompt.split("\n")[0].slice(0, 80), prompt,
-        model: form.model, mode: edits.some(([x]) => x === form.mode) ? form.mode : edits[0][0] };
+      const projectId = String(st.projects.some((p: any) => String(p.id) === form.project) ? form.project : st.projects[0].id);
+      const body = { project_id: Number(projectId), title: prompt.split("\n")[0].slice(0, 80), prompt,
+        ...agentModelBody(st, projectId, form.kind, form.model), mode: edits.some(([x]) => x === form.mode) ? form.mode : edits[0][0] };
       const t = await act(() => api("POST", "/api/tasks", body), "Task created. Start it from the panel on the right.");
       if (t) { await loadState().catch(() => {}); go(`task-${t.id}`); }
       return;

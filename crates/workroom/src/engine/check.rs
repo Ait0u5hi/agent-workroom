@@ -424,6 +424,9 @@ impl Engine {
                 "this task has no worktree to check; start it first",
             ));
         }
+        // The check runs with the task's agent's tool folders and folders shown. A task whose agent is no longer
+        // offered gets no check: it is not run with another agent's instead.
+        self.agent_of_task(task_id)?;
         {
             let mut checking = lock(&self.checking);
             if let Some(again) = checking.get_mut(&task_id) {
@@ -484,7 +487,17 @@ impl Engine {
             json!({"check": cid, "state": "running", "command": command, "head": head, "by": by}),
         );
         let clock = std::time::Instant::now();
-        let end = self.check_commit(cid, &project, &worktree, &head, &format!("t{task_id}"));
+        // A task whose agent the settings do not offer gets no check: it is not run with the project's agent instead.
+        // The check itself runs with the project's tool folders and folders shown, which are the task's agent's too.
+        let end = match self.agent_of_task(task_id) {
+            Ok(_) => self.check_commit(cid, &project, &worktree, &head, &format!("t{task_id}")),
+            Err(refused) => CheckEnd {
+                state: "error",
+                exit_code: None,
+                output: String::new(),
+                why: refused.text,
+            },
+        };
         let ms = clock.elapsed().as_millis() as i64;
         let output = tail(&redact(&end.output), MAX_CHECK_OUTPUT);
         let _ = self.db(|c| {

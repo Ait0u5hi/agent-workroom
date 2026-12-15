@@ -18,6 +18,10 @@
 //! PATH, with that kind's sign-in file and network list, unless the project sets its own network list: the program,
 //! sign-in and network settings above are for the kind they were set for.
 //!
+//! `agent.kinds` names more kinds a person may choose for one task, in place of the kind its project runs. Such a task
+//! runs that kind's program as it is found on PATH, with that kind's sign-in and network list, and its project's
+//! tool folders, folders shown and rules.
+//!
 //!   workroom config path | list | get KEY | set KEY VALUE | unset KEY
 //!   workroom config project DIR list | get KEY | set KEY VALUE | unset KEY
 
@@ -27,11 +31,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use agent::entry::AgentEntry;
+use agent::kinds::AgentKind;
 
 use toml_edit::{value, DocumentMut, Item, Table};
 
 /// Every setting: its key in the file, the environment variable that wins over it, and what it is.
-pub const KEYS: [(&str, &str, &str); 15] = [
+pub const KEYS: [(&str, &str, &str); 16] = [
     (
         "home",
         "WORKROOM_HOME",
@@ -51,6 +56,11 @@ pub const KEYS: [(&str, &str, &str); 15] = [
         "agent.kind",
         "WORKROOM_AGENT_KIND",
         "which agent program runs: claude, antigravity, copilot or acp (default claude)",
+    ),
+    (
+        "agent.kinds",
+        "WORKROOM_AGENT_KINDS",
+        "more agent programs a person may choose for a task, in place of agent.kind: claude, antigravity, copilot, split at commas (default none)",
     ),
     (
         "agent.program",
@@ -121,8 +131,9 @@ pub const CHOICES: [(&str, &[&str]); 6] = [
 
 /// Settings that change what an agent can reach, run or do without asking. Setting one shows "Before you start"
 /// again.
-pub const WIDENING: [&str; 12] = [
+pub const WIDENING: [&str; 13] = [
     "agent.kind",
+    "agent.kinds",
     "agent.program",
     "agent.args",
     "agent.login_file",
@@ -650,6 +661,9 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
         })
         .map_err(|why| format!("in the settings of the project {dir}: {why}"))?;
     }
+    agents_to_choose(user_home.as_deref(), &home, &global, settings, &|program| {
+        agent::entry::find_program(program).is_some()
+    })?;
     Ok(())
 }
 
@@ -661,6 +675,10 @@ pub struct Agents {
     pub every: AgentEntry,
     pub projects: BTreeMap<String, AgentEntry>,
     pub own: BTreeMap<String, Vec<(&'static str, String)>>,
+    /// The agents a person may choose for a task in place of the one its project runs (`agent.kinds`).
+    pub choices: TaskAgents,
+    /// What `agent.kinds` names that is left out because its program is not found, in words for the person.
+    pub left_out: Vec<String>,
 }
 
 impl Agents {
@@ -679,11 +697,43 @@ impl Agents {
                 (dir, values)
             })
             .collect();
+        let (choices, left_out) = task_agents(settings, user_home, data)?;
         Ok(Agents {
             every,
             projects,
             own,
+            choices,
+            left_out,
         })
+    }
+
+    /// The agents a person may choose for a task on the project in `dir`: the one the project runs first, then the
+    /// others `agent.kinds` names, each built with the project's settings.
+    pub fn offered(&self, dir: &str) -> Vec<&AgentEntry> {
+        let key = if self.projects.contains_key(dir) {
+            dir
+        } else {
+            ""
+        };
+        let mut out = vec![self.for_dir(dir)];
+        out.extend(
+            self.choices
+                .iter()
+                .filter(|((d, _), _)| d == key)
+                .map(|(_, a)| a),
+        );
+        out
+    }
+
+    /// The agent of the kind named by its word, as offered for a task on the project in `dir`. The empty word is the
+    /// project's own.
+    pub fn of_kind(&self, dir: &str, kind: &str) -> Option<&AgentEntry> {
+        if kind.is_empty() {
+            return Some(self.for_dir(dir));
+        }
+        self.offered(dir)
+            .into_iter()
+            .find(|a| a.kind.word() == kind)
     }
 
     /// The agent for work on the project in `dir`: with the project's own settings, when it has some.
@@ -708,6 +758,138 @@ pub fn project_agents(
         out.insert(dir, agent);
     }
     Ok(out)
+}
+
+/// The kinds a person may choose for a task besides the one its project runs (`agent.kinds`), each once. `acp` is not
+/// one: it needs a program of its own, which is set for `agent.kind` only.
+pub fn other_kinds(every: &dyn Fn(&str) -> Option<String>) -> Result<Vec<AgentKind>, String> {
+    let mut out = Vec::new();
+    for word in every("WORKROOM_AGENT_KINDS")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|w| !w.is_empty())
+    {
+        let kind = AgentKind::parse(Some(word)).map_err(|why| format!("agent.kinds: {why}"))?;
+        if kind == AgentKind::Acp {
+            return Err(
+                "agent.kinds: acp needs a program of its own, so it can only be agent.kind".into(),
+            );
+        }
+        if !out.contains(&kind) {
+            out.push(kind);
+        }
+    }
+    Ok(out)
+}
+
+/// The value of a setting for an agent of `kind` chosen for a task, where `base` gives the values of the agent its
+/// project runs and `every` those of every project. The program, its words, its sign-in and its network list are set
+/// for one kind of agent: another kind takes none of them, so it gets that kind's own, unless the settings of every
+/// project are for that kind. The rest (tool folders, folders shown, rules) are the project's, whichever kind runs.
+pub fn value_for_kind(
+    kind: AgentKind,
+    name: &str,
+    base: &dyn Fn(&str) -> Option<String>,
+    every: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+    if name == "WORKROOM_AGENT_KIND" {
+        return Some(kind.word().into());
+    }
+    if FOLLOW_THE_KIND.contains(&name) {
+        let of = |var: &dyn Fn(&str) -> Option<String>| {
+            AgentKind::parse(var("WORKROOM_AGENT_KIND").as_deref()).ok()
+        };
+        return if of(base) == Some(kind) {
+            base(name)
+        } else if of(every) == Some(kind) {
+            every(name)
+        } else {
+            None
+        };
+    }
+    base(name)
+}
+
+/// The agents a person may choose for a task in place of the one its project runs: by the project's folder (`""` for
+/// the projects with no settings of their own), then the kind's word. A kind the project runs anyway is not in it.
+pub type TaskAgents = BTreeMap<(String, &'static str), AgentEntry>;
+
+/// The agents a person may choose for a task, and what `agent.kinds` names that is left out: a kind whose program is not
+/// found (`found` says whether one is), with words for the person. A missing program does not stop the start: its kind
+/// is simply not offered, nor named in "Before you start", until it is installed and Workroom starts again. Any other
+/// fault in the settings of a kind still does.
+fn agents_to_choose(
+    user_home: Option<&Path>,
+    data: &Path,
+    every: &dyn Fn(&str) -> Option<String>,
+    settings: &Settings,
+    found: &dyn Fn(&str) -> bool,
+) -> Result<(TaskAgents, Vec<String>), String> {
+    let kinds = other_kinds(every)?;
+    let mut out = BTreeMap::new();
+    let mut left_out: Vec<String> = Vec::new();
+    if kinds.is_empty() {
+        return Ok((out, left_out));
+    }
+    let mut dirs = vec![String::new()];
+    dirs.extend(settings.project_dirs());
+    for dir in dirs {
+        let base = |name: &str| {
+            if dir.is_empty() {
+                every(name)
+            } else {
+                settings.project_var_with(&dir, name, every)
+            }
+        };
+        let own = AgentKind::parse(base("WORKROOM_AGENT_KIND").as_deref())?;
+        for kind in kinds.iter().copied().filter(|k| *k != own) {
+            let lookup = |name: &str| value_for_kind(kind, name, &base, every);
+            let program = lookup("WORKROOM_AGENT_PROGRAM")
+                .filter(|p| !p.is_empty())
+                .or_else(|| kind.program().map(str::to_string))
+                .unwrap_or_default();
+            if !found(&program) {
+                let why = format!(
+                    "agent.kinds names {}, but its program `{program}` was not found: tasks are not offered {} until \
+                     it is installed and Workroom starts again",
+                    kind.word(),
+                    kind.name()
+                );
+                if !left_out.contains(&why) {
+                    left_out.push(why);
+                }
+                continue;
+            }
+            let agent =
+                agent::entry::agent_from_lookup(user_home, data, &lookup).map_err(|why| {
+                    let place = if dir.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" in the settings of the project {dir}")
+                    };
+                    format!("agent.kinds names {}{place}: {why}", kind.word())
+                })?;
+            out.insert((dir.clone(), kind.word()), agent);
+        }
+    }
+    Ok((out, left_out))
+}
+
+/// The agents a person may choose for a task, as `start` runs them, and the words for each kind left out because its
+/// program is not found.
+pub fn task_agents(
+    settings: &Settings,
+    user_home: Option<&Path>,
+    data: &Path,
+) -> Result<(TaskAgents, Vec<String>), String> {
+    agents_to_choose(
+        user_home,
+        data,
+        &|name| settings.var(name),
+        settings,
+        &|program| agent::entry::find_program(program).is_some(),
+    )
 }
 
 fn usage() -> ExitCode {
@@ -1105,6 +1287,109 @@ mod tests {
         assert_eq!(
             var("/srv/other", "WORKROOM_AGENT_PROGRAM").as_deref(),
             Some("/opt/claude/bin/claude")
+        );
+    }
+
+    #[test]
+    fn another_kind_chosen_for_a_task_gets_that_kinds_places_and_the_projects_rules() {
+        let s = from(
+            "[agent]\nprogram = \"/opt/claude/bin/claude\"\negress = \"api.anthropic.com:443\"\n\
+             login_file = \"/srv/me/sign-in.json\"\ntools = \"/opt/node\"\n\
+             kinds = \"copilot, antigravity,copilot\"\n\n\
+             [projects.\"/srv/game\"]\nagent.egress = \"api.anthropic.com:443,apis.roblox.com:443\"\n\
+             rules.commands = \"allow\"\n\n\
+             [projects.\"/srv/web\"]\nagent.kind = \"copilot\"\nagent.egress = \"api.githubcopilot.com:443\"\n",
+        )
+        .unwrap();
+        let every = |n: &str| key_of_env(n).and_then(|k| s.file_value(k));
+        assert_eq!(
+            other_kinds(&every).unwrap(),
+            vec![AgentKind::Copilot, AgentKind::Antigravity],
+            "each kind once, in the order given"
+        );
+        let game = |n: &str| s.project_var_with("/srv/game", n, &every);
+        let as_copilot = |n: &str| value_for_kind(AgentKind::Copilot, n, &game, &every);
+        assert_eq!(
+            as_copilot("WORKROOM_AGENT_KIND").as_deref(),
+            Some("copilot")
+        );
+        for name in [
+            "WORKROOM_AGENT_PROGRAM",
+            "WORKROOM_AGENT_LOGIN_FILE",
+            "WORKROOM_AGENT_EGRESS",
+            "WORKROOM_AGENT_ARGS",
+        ] {
+            assert_eq!(
+                as_copilot(name),
+                None,
+                "{name} is set for Claude Code: Copilot gets its own, not Claude's sign-in or places"
+            );
+        }
+        assert_eq!(
+            as_copilot("WORKROOM_RULES_COMMANDS").as_deref(),
+            Some("allow"),
+            "the project's rules hold whichever kind runs"
+        );
+        assert_eq!(
+            as_copilot("WORKROOM_AGENT_TOOLS").as_deref(),
+            Some("/opt/node")
+        );
+        // A project that runs Copilot, with a task that chooses Claude Code: Claude's settings of every project are
+        // for it, the project's network list (set for Copilot) is not.
+        let web = |n: &str| s.project_var_with("/srv/web", n, &every);
+        let as_claude = |n: &str| value_for_kind(AgentKind::Claude, n, &web, &every);
+        assert_eq!(
+            as_claude("WORKROOM_AGENT_EGRESS").as_deref(),
+            Some("api.anthropic.com:443")
+        );
+        assert_eq!(
+            as_claude("WORKROOM_AGENT_LOGIN_FILE").as_deref(),
+            Some("/srv/me/sign-in.json")
+        );
+        // The kind a project runs anyway is its own, as before.
+        let same = |n: &str| value_for_kind(AgentKind::Copilot, n, &web, &every);
+        assert_eq!(
+            same("WORKROOM_AGENT_EGRESS").as_deref(),
+            Some("api.githubcopilot.com:443")
+        );
+        for bad in ["acp", "gemini"] {
+            let only = |n: &str| (n == "WORKROOM_AGENT_KINDS").then(|| bad.to_string());
+            assert!(other_kinds(&only).is_err(), "{bad} is refused");
+        }
+    }
+
+    #[test]
+    fn a_kind_whose_program_is_not_found_is_left_out_with_words_not_a_failure() {
+        let s = from(
+            "[agent]\nkinds = \"copilot\"\n\n[projects.\"/srv/game\"]\nrules.commands = \"allow\"\n",
+        )
+        .unwrap();
+        let every = |n: &str| key_of_env(n).and_then(|k| s.file_value(k));
+        let asked = std::cell::RefCell::new(Vec::new());
+        let (agents, left_out) = agents_to_choose(None, Path::new("/srv/data"), &every, &s, &|p| {
+            asked.borrow_mut().push(p.to_string());
+            false
+        })
+        .unwrap();
+        assert!(agents.is_empty(), "nothing is offered without its program");
+        assert_eq!(
+            asked.borrow().as_slice(),
+            ["copilot", "copilot"],
+            "the kind's program is looked for, for every project and for each with settings of its own"
+        );
+        assert_eq!(
+            left_out.len(),
+            1,
+            "said once, not for each project: {left_out:?}"
+        );
+        assert!(
+            left_out[0].contains("copilot") && left_out[0].contains("not found"),
+            "{left_out:?}"
+        );
+        let wrong = |n: &str| (n == "WORKROOM_AGENT_KINDS").then(|| "acp".to_string());
+        assert!(
+            agents_to_choose(None, Path::new("/srv/data"), &wrong, &s, &|_| false).is_err(),
+            "a fault in the settings themselves still stops the start"
         );
     }
 

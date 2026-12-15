@@ -19,6 +19,30 @@ A project that runs another kind than the rest gets that kind's program as it is
 its network list, unless the project sets its own network list. `agent.program`, `agent.args`, `agent.login_file` and
 `agent.egress` at the top of the settings file are for the kind set there.
 
+## Choosing the agent for one task
+
+`agent.kinds` names more agents a person may choose in the New task form, in place of the one the project runs:
+
+```
+workroom config set agent.kinds copilot,antigravity
+```
+
+The form's Agent menu then offers them, with the project's own agent first; with nothing named, it shows the one agent
+the project runs and cannot be opened. A task that chooses another runs that kind's
+program as it is found on `PATH`, with that kind's sign-in file and network list, and the project's tool folders, other
+folders and rules. A network list or sign-in set for one kind is never given to another. `acp` cannot be named here: it
+needs a program of its own, which is set for `agent.kind` only. The Model menu lists the models the chosen agent said
+it offers when Workroom asked it at start (`initialize`), its default named by the model it stands for, such as
+"Default (Opus 5.5)". An agent that says nothing before it is signed in (Antigravity and Copilot) offers its default
+only in the form; its models are in the task's reply box from its first turn.
+
+Every agent named is looked for when Workroom starts. One whose program is not installed is left out with a warning,
+in the terminal and in `workroom doctor`: tasks are not offered it until it is installed and Workroom starts again.
+Any other fault in its settings still stops the start. Each agent offered, with its program, sign-in and network
+list, is in "Before you start", which asks again when the list grows. A task made to run an agent that is no longer
+offered does not start, and its check does not run: neither is run with another agent's sign-in, network list or
+folders instead.
+
 ## The Agents page
 
 The page's Agents view lists each program above with whether it is installed (found on `PATH`, and what `--version`

@@ -200,8 +200,9 @@ impl Engine {
     /// The session's fence, made on first use in this process: a private folder, the work copy handed in from the
     /// worktree, the agent's own settings folder, and the proxy that is its only way to the network.
     pub(super) fn live_for(&self, sid: i64, task: &Value) -> R<Arc<Live>> {
-        // The project's own network list, tool folders and folders shown, when it has them.
-        let agent = self.agent_of_project(task["project_id"].as_i64().unwrap_or(0))?;
+        // The agent chosen for the task, with the project's own network list, tool folders and folders shown, when it
+        // has them.
+        let agent = self.agent_of_task(task["id"].as_i64().unwrap_or(0))?;
         let built_for = fence_of(&agent);
         let kept = lock(&self.live).get(&sid).cloned();
         if let Some(live) = kept {
