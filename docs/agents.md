@@ -431,9 +431,10 @@ mode: ask
 Look for what the change breaks before what it adds.
 ```
 
-Only the keys shown are read, each one line, and one more: `account`, the id of an [account](#accounts) of the same
-`kind`, whose login its tasks run with. A file with another key, a `kind` Workroom does not know, an account that is
-not in the settings file or a mode that is not one of the three is listed with what is wrong and not used. A named agent holds no sign-in, key, machine name or
+Only the keys shown are read, each one line, and two more: `account`, the id of an [account](#accounts) of the same
+`kind`, whose login its tasks run with, and `tools`, the ids of the [tools](#tools-mcp-servers) its tasks are given.
+A file with another key, a `kind` Workroom does not know, an account or a tool that is not in the settings file, or
+a mode that is not one of the three is listed with what is wrong and not used. A named agent holds no sign-in, key, machine name or
 path, so the folder can be copied to another machine. It cannot widen what an agent may do: the person's rules and the
 sandbox decide that, as for any task. Each change made from the page is in the record, with the whole file; a removed
 agent's file is kept there.
@@ -445,6 +446,123 @@ they were when it was made, and its agent is told them with Workroom's own note,
 (Claude Code in its system prompt, an ACP agent ahead of the conversation's first prompt). A later change to the file
 does not reach a task that is already made. The record's `task.create` entry holds them in full.
 
+## Tools (MCP servers)
+
+A tool is an [MCP](https://modelcontextprotocol.io) server: a program, or a remote service, that gives an agent more
+tools to call (a search of your documents, a tracker, a database). Workroom gives a task exactly the servers its named
+agent lists, and no other. A task with no named agent, and a named agent with no `tools`, gets none.
+
+**The machine says what a tool is.** Each is a table of the settings file, named by a short id (lower-case letters,
+digits and dashes):
+
+```
+[mcp.docs]
+command = "/opt/mcp/docs-server"
+args = ["--root", "/srv/docs"]
+env = { DOCS_LANG = "en" }
+
+[mcp.search]
+url = "https://mcp.example.com/mcp"
+```
+
+| Key | What it is |
+|---|---|
+| `command` | A tool that is a program: an absolute path on this machine, or the bare name of a program on the agent's PATH (in a tool folder of `agent.tools`, or in `/usr/local/bin`, `/usr/bin`, `/bin`) |
+| `args` | The words after the program, a list of strings |
+| `env` | Variables the program is started with, a table of plain values. A name that looks like a credential (`API_KEY`, `GITHUB_TOKEN`), or one Workroom sets itself (`WORKROOM_...`), is refused |
+| `url` | A remote tool: `https://HOST[:PORT][/PATH]` and nothing more. Plain `http://`, a name and password, and a question mark are refused |
+
+A table has `command` or `url`, not both.
+
+**The agent's file says which it uses**, by id only:
+
+```
+---
+name: Docs writer
+kind: claude
+tools: [docs, search]
+---
+```
+
+The file holds nothing else of a tool: no program, no address. An id that is not a table of this machine's settings
+leaves that agent out, with what is wrong said (`GET /api/agents`, `GET /api/mcp`, `workroom config orgs`), as a
+missing account does. The task keeps the ids its agent had when it was made; what each id is comes from the settings
+as they are when a turn starts. A task whose tool has gone from the settings, or whose program is not there, does not
+start: it is not run with fewer tools than its agent names.
+
+**No keys.** A tool's table has no place for a key, a token, a password or a header, and a value that looks like one
+(in `args`, `env` or the address) is refused, so none is written in the settings file or the record. That check goes
+by shape and catches the plain cases. A server that needs a token is not supported yet: it comes with the key store
+planned for accounts ([above](#local-models)), where the proxy's side adds the key and the sandbox never holds it.
+
+**A program runs inside the agent's sandbox.** The agent program starts it, so it is fenced as the agent is: it sees
+the work copy, `/usr`, the tool folders, and its own file, which is shown read-only at
+`/opt/workroom/mcp-programs/ID/NAME` when it lies in none of those. Only that one file is shown, not its folder: a
+server made of several files belongs in a tool folder (`agent.tools`), named by its bare name. It has no network but
+the task's own list, through the same proxy. A program whose path lies among private files (`~/.ssh`, `~/.config`,
+Workroom's data folder, any account's login folder) is refused.
+
+**A remote tool adds one place to one task's network.** Its host and port join the network list of a task whose
+agent names it, and of no other task: not of the same project's other agents, and not of an agent that does not list
+it. The agent's commands and other tools can reach that place too, as any place on the list. Workroom sends the
+server nothing itself and adds no header.
+
+**No other server gets in.** Claude Code is started with `--mcp-config` naming a list Workroom wrote
+(`/opt/workroom/mcp/servers.json`, read-only in the sandbox) and `--strict-mcp-config`, so it loads those servers
+and none it would find itself: not a `.mcp.json` in the repository, not its own `.claude.json`, not a plugin's. With
+no tools it gets `--strict-mcp-config` alone, and so no server. There is no setting that lets a repository's own
+`.mcp.json` in: a server a project needs is added to the settings by the person, and named by an agent. An ACP agent
+gets the servers as `mcpServers` of `session/new` and `session/load`: a program always, a remote one only when the
+agent said at `initialize` that it takes them (`mcpCapabilities.http`); otherwise the task says that the tool is not
+offered to that program.
+
+**Every call asks first.** A call of an MCP tool comes to the same rules as any other tool. Claude Code names it
+`mcp__ID__TOOL`, which is one of the "other tools" (`rules.other_tools`, `ask` by default): you are asked, with the
+tool's name and its input; "Always allow" holds for that tool of that server, in the task or in every task of the
+project, and can be taken back in the project's settings; `deny` refuses them all. An ACP agent's request comes by
+the kind the agent gives it, usually `other`. Under the wall, Claude Code's hook is asked before an MCP tool's call
+as before any other, and a request that names the sign-in is refused by rule.
+
+**"Before you start" names the tools.** Each tool is in the text, with its program and words or its address. Adding
+one or changing one asks again before the next agent starts; taking one away asks nothing.
+
+Over the API, each change in the record, by the person (`settings.mcp.add`, `settings.mcp.change`,
+`settings.mcp.remove`):
+
+| Request | What it does |
+|---|---|
+| `GET /api/mcp` | Every tool: `id`, `kind` (`stdio` or `http`), its `command`, `args` and `env` or its `url` and `place`, `in_sandbox` (where the sandbox shows a program), `ok` and `problem` (a program that is not found), and the named `agents` that use it. `problems` lists each agent file that names a tool this machine does not have |
+| `POST /api/mcp` | Add one: `{"id", "command", "args", "env"}` or `{"id", "url"}` |
+| `POST /api/mcp/ID` | Change one; a key left out stays as it is |
+| `POST /api/mcp/ID/remove` | Take one out of the file. Refused while a named agent names it |
+
+`workroom config` reads and checks these tables with the rest of the file, and has no command that writes them.
+
+**What this does not hold.**
+
+- A tool that is a program is code you chose, running where the agent program runs. It can read what that program
+  can, the sign-in file included while it is shown, and it does what the agent asks of it: a server that reads any
+  file it is asked for reads that one too. The wall's hook and the rule on requests that name the sign-in catch the
+  plain cases. Add only a program you would run yourself.
+- A remote tool is sent whatever the agent passes to it, as any place on the network list is. Workroom does not
+  look at what is sent, and does not check who answers at the address.
+- An ACP agent reads MCP lists of its own: Antigravity CLI `.agents/mcp_config.json` in the working folder, Copilot
+  CLI `.mcp.json` and `.github/mcp.json` there (when it trusts the folder) and a GitHub server built into it. ACP has
+  no word for "these and no other", so a repository can bring such a server to those programs. It would run inside
+  the sandbox, with the task's network list and nothing more. The lists in the agent's own home folder are removed
+  before each turn (the table under [What each needs](#what-each-needs)).
+- What the tools of a server are is the server's to say, and can change between turns.
+
+Checked so far: with the stand-in programs and a stand-in server, in the real sandbox (`make test-flow`). Claude Code
+2.1.347, without a sign-in, started with a list in this format and `--strict-mcp-config`, connected to the stand-in
+server and offered its tools as `mcp__echo__...`; no real model has called one through Workroom yet. That version
+did not load a `.mcp.json` from a folder nobody had trusted even without the flag; its documentation says `claude -p`
+loads one without asking, and the flag is what Workroom rests on.
+
+Not there yet: a page for tools (the Agents view does not show or change them; a change of an agent made on the page
+keeps its `tools`), a tool that needs a key, a project that narrows the tools its tasks may be given, and a tool
+with several files outside a tool folder.
+
 ## What each needs
 
 | | Antigravity CLI | Copilot CLI |
@@ -452,7 +570,7 @@ does not reach a task that is already made. The record's `task.create` entry hol
 | Sign in first, in a terminal | Run `agy` once and sign in with Google | `copilot login` |
 | Its sign-in file (shown read-only until the conversation is open) | `~/.gemini/antigravity-cli/antigravity-oauth-token`, where the program keeps it when the machine has no keyring | `~/.copilot/config.json`, where `copilot login` keeps the token when the machine has no keyring |
 | Network list (default) | `daily-cloudcode-pa.googleapis.com:443`, `aicode.googleapis.com:443`, `oauth2.googleapis.com:443` | `api.github.com:443`, `api.githubcopilot.com:443`, `api.individual.githubcopilot.com:443` |
-| Settings removed before each turn | `~/.gemini/antigravity-cli/settings.json`, `~/.gemini/config/hooks.json` in its own home | `~/.copilot/settings.json`, `~/.copilot/mcp-config.json` in its own home |
+| Settings removed before each turn | `~/.gemini/antigravity-cli/settings.json`, `~/.gemini/config/hooks.json`, `~/.gemini/config/mcp_config.json` in its own home | `~/.copilot/settings.json`, `~/.copilot/mcp-config.json` in its own home |
 
 The network lists come from each program's logs and its maker's documentation. They are a start, not a promise: a place
 that is missing shows in the page's count of refused places after a turn, and is added with `agent.egress`. A Copilot
@@ -486,7 +604,8 @@ Each turn is one run of the program behind the session's fence, as with Claude C
 1. `initialize`, version 1. Workroom offers the agent neither its file system nor a terminal: the agent works with its
    own tools, inside the sandbox, on the work copy.
 2. `session/load` of the session's conversation, when there is one and the agent can load it, else `session/new` with
-   the work copy as its working folder and no MCP servers. What the agent sends again while it loads is not shown again.
+   the work copy as its working folder and the MCP servers of the task's agent ([tools](#tools-mcp-servers)), none
+   when it names none. What the agent sends again while it loads is not shown again.
 3. The task's choices, each one request, only when the agent offered it and it is not set already: the model and the
    thinking level (`session/set_config_option` on the option of category `model` or `thought_level`, or the older
    `session/set_model`), and plan mode (the option of category `mode`, or `session/set_mode`, to `plan` and back to

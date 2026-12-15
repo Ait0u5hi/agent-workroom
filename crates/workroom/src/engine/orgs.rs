@@ -110,7 +110,7 @@ impl Engine {
     /// each file that is not used with what is wrong with it.
     pub fn orgs_view(&self) -> R<Value> {
         let root = root()?;
-        let accounts = self.agents().accounts.clone();
+        let here = self.agents();
         let mut out = Vec::new();
         for l in orgs::list(&root) {
             let mut problems: Vec<Value> = Vec::new();
@@ -131,7 +131,7 @@ impl Engine {
                 .agents
                 .into_iter()
                 .map(
-                    |a| match a.agent.and_then(|x| x.check_account(&accounts).map(|()| x)) {
+                    |a| match a.agent.and_then(|x| x.check_here(&here).map(|()| x)) {
                         Ok(x) => {
                             let mut v = x.json();
                             v["ok"] = json!(true);

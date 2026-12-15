@@ -395,6 +395,14 @@ impl Engine {
         // Settings files in the work copy (the project's, or ones an agent wrote there) are not loaded: what a
         // tool may do is decided in Workroom's page and nowhere else.
         add(&["--setting-sources", "user"]);
+        // MCP servers: exactly those of the task's agent (`agent::mcp`), from a list Workroom wrote where the
+        // sandbox cannot change it, and no other. `--strict-mcp-config` keeps out every list the program would
+        // find itself: a `.mcp.json` in the work copy, its own `.claude.json`, a plugin's. With no tools there is
+        // no list, and so no server at all.
+        // `--mcp-config` takes every word up to the next flag, so the flag after it must stay where it is.
+        if !agent.mcp.is_empty() {
+            add(&["--mcp-config", entry::FENCED_MCP_CONFIG]);
+        }
         add(&["--strict-mcp-config"]);
         argv
     }
