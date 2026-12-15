@@ -1,29 +1,32 @@
 /* Tailwind's theme and utilities (no reset: page.css styles the page's elements), with the page's own colours as
    Tailwind's. page.css is not in a layer, so where both set a rule, page.css wins. */
-@layer theme, base, components, utilities;
+@layer tokens, theme, base, components, utilities;
+/* The design system's colours (web/design/tokens.css, a pinned copy) in the lowest layer: Tailwind's theme keeps its own
+   sizes and faces over the copy's, and page.css, in no layer, wins over both. */
+@import "../../web/design/tokens.css" layer(tokens);
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
 @source "./";
 
 @theme inline {
-  --color-bg: var(--bg);
+  --color-bg: var(--ground);
   --color-side: var(--side);
   --color-panel: var(--panel);
   --color-panel2: var(--panel2);
-  --color-line: var(--line);
-  --color-line2: var(--line2);
-  --color-line3: var(--line3);
+  --color-line: var(--hairline);
+  --color-line2: var(--panelborder);
+  --color-line3: var(--rule);
   --color-ink: var(--ink);
-  --color-ink2: var(--ink2);
-  --color-dim: var(--dim);
-  --color-faint: var(--faint);
+  --color-ink2: var(--secondary);
+  --color-dim: var(--muted);
+  --color-faint: var(--dim);
   --color-hover: var(--hover);
   --color-hover2: var(--hover2);
   --color-well: var(--well);
   --color-menu: var(--menu);
   --color-accent: var(--accent);
-  --color-accent-soft: var(--accent-soft);
-  --color-info: var(--info);
+  --color-accent-soft: var(--tint);
+  --color-info: var(--bright);
   --color-ok: var(--ok);
   --color-ok-soft: var(--ok-soft);
   --color-bad: var(--bad);

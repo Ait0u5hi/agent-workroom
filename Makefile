@@ -4,7 +4,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := ci
 PYTHON ?= python3
 
-.PHONY: setup ci hooks public test-checks test-web web rust test-phone test-fence test-flow test-page licences pr run dist
+.PHONY: setup ci hooks public design test-checks test-web web rust test-phone test-fence test-flow test-page licences pr run dist
 
 # Turn the git hooks on for this clone. A contributor needs nothing else. A maintainer passes the list of private
 # names and the leak gate:  make setup PRIVATE_NAMES_FILE=/path/to/list LEAK_GATE=/path/to/gate
@@ -26,7 +26,7 @@ setup:
 	@if [ -n "$(LEAK_GATE)" ]; then git config leakgate.path "$(LEAK_GATE)"; fi
 	@echo "setup: hooks are on for this clone"
 
-ci: hooks public test-checks test-web rust test-fence test-flow test-page test-phone licences
+ci: hooks public design test-checks test-web rust test-fence test-flow test-page test-phone licences
 	@echo "ci: every check passed"
 
 # A clone without the hooks would push unchecked, so the local check refuses to pass there. CI has no hooks to run.
@@ -38,6 +38,11 @@ hooks:
 
 public:
 	$(PYTHON) scripts/check_public_text.py .
+
+# The page's design files (crates/workroom/web/design) are copies from the design source, pinned in DESIGN-SOURCE:
+# a change made here instead of there is refused.
+design:
+	$(PYTHON) scripts/check_design_copy.py
 
 # The checks' own tests: each rule must refuse a planted example.
 test-checks:
