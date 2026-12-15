@@ -29,6 +29,9 @@ export function Details({ v, st, files, diffPending, fileCount, onClose, childre
   const now = Date.now() / 1000;
   const spent = (turns ?? []).reduce((n: number, t: any) => n + Math.max(0, (t.ended_ts || (t.state === "running" ? now : t.started_ts)) - t.started_ts), 0);
   const cost = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
+  // A cost no program reported (a model server of your own, an agent that names none) is unknown, not $0: the
+  // reason is the server's words.
+  const noCost: string = sessions.map((s: any) => s.no_cost).filter(Boolean).pop() ?? "";
   const mins = Math.round(spent / 60);
   const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
   const pending = v.permissions.length;
@@ -56,7 +59,8 @@ export function Details({ v, st, files, diffPending, fileCount, onClose, childre
         task.agent_name ? ["Started as", task.agent_name] : null,
         ["Model", task.model || "agent's default"],
         ["Goes ahead", goesAhead(task, rules, v.rules)],
-        ["Runtime", `${spent < 60 ? `${Math.round(spent)}s` : `${mins}m`}${cost ? ` · ${money(cost)}` : ""}`]]} />
+        ["Runtime", `${spent < 60 ? `${Math.round(spent)}s` : `${mins}m`}${cost ? ` · ${money(cost)}` : ""}`],
+        !cost && noCost ? ["Cost", <span id="d-no-cost" title={noCost}>not known</span>] : null]} />
       <h4 className="sec">Status</h4>
       <KV id="d-status" className="kv mono small" pairs={[
         ["agent", agentWords[0], agentWords[1]],

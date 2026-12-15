@@ -3660,6 +3660,23 @@ def local_models(base, others):
         check(box["network"] == [f"127.0.0.1:{server.port}"] and box["sign_in"] == "none" and box["model_server"] == {"address": url, "model": "stand-in-qwen"},
               "the record says which server the sandbox reaches, and that it has no sign-in", str({k: box[k] for k in ("network", "sign_in", "model_server")}))
 
+        # No cost anywhere: the program's own estimate is from Anthropic's price list, which says nothing of this server.
+        end = record_of(h, tl, "turn.end")[-1]
+        result = [e["data"] for e in vl["events"] if e["kind"] == "result"][-1]
+        listed_task = next(x for x in h.ok("GET", "/api/state")["tasks"] if x["id"] == tl)
+        why = "model server of your own"
+        check(vl["turns"][-1]["cost_usd"] is None and why in vl["turns"][-1]["no_cost"] and vl["sessions"][0]["cost_usd"] is None and why in vl["sessions"][0]["no_cost"]
+              and end["cost_usd"] is None and why in end["no_cost"] and result["cost_usd"] is None and why in result["no_cost"]
+              and listed_task["cost_usd"] is None and why in listed_task["no_cost"],
+              "a turn on a local-model account has no cost in its row, its session, the record, the conversation or the task's total, each with the reason",
+              str((vl["turns"][-1], vl["sessions"][0], {k: end.get(k) for k in ("cost_usd", "no_cost")}, result, listed_task.get("cost_usd"))))
+        check(end["usage"]["input_tokens"] == 12 and end["usage"]["output_tokens"] == 300 and end["usage"]["cost_usd"] is None,
+              "its tokens are kept as the program reported them", str(end["usage"]))
+        dv = h.ok("GET", f"/api/tasks/{td}")
+        dend = record_of(h, td, "turn.end")[-1]
+        check(abs(dv["turns"][-1]["cost_usd"] - 0.001) < 1e-9 and dv["turns"][-1]["no_cost"] == "" and abs(dend["cost_usd"] - 0.001) < 1e-9 and dend["no_cost"] == "",
+              "a turn on a signed-in account keeps the cost its program reported", str((dv["turns"][-1], dend.get("cost_usd"))))
+
         # An account with a sign-in is given no base address, token or key: the program would prefer them to its sign-in.
         said = says(vd)
         check(all(f"{n} is not set" in said for n in envs) and "no model server: ANTHROPIC_BASE_URL is not set" in said

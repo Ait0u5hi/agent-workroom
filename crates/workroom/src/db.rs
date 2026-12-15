@@ -74,6 +74,18 @@ CREATE TABLE IF NOT EXISTS budget_allowed (id INTEGER PRIMARY KEY, budget TEXT N
   item INTEGER NOT NULL DEFAULT 0, turns INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL);
 ";
 
+/// Rows of `turns` or `sessions` as a reader gets them: a cost that was never reported is `null`, not 0. The
+/// column itself cannot hold NULL (it is older than this rule), so the reason beside it (`no_cost`) says it.
+pub fn unknown_costs(mut rows: Vec<Value>) -> Vec<Value> {
+    for r in rows.iter_mut() {
+        let none = r["no_cost"].as_str().is_some_and(|w| !w.is_empty());
+        if none && r["cost_usd"].as_f64().unwrap_or(0.0) == 0.0 {
+            r["cost_usd"] = Value::Null;
+        }
+    }
+    rows
+}
+
 fn err(e: rusqlite::Error) -> String {
     format!("database: {e}")
 }
@@ -150,6 +162,11 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // the branch is still there
         ("turns", "head_start"),
         ("turns", "head_end"),
+        // why the turn has no cost, in words, when its program reported none that Workroom keeps (a model server
+        // of the person's own, an agent that names no cost); empty when `cost_usd` is what it reported. For a
+        // session: the same, of its last turn without one
+        ("turns", "no_cost"),
+        ("sessions", "no_cost"),
     ] {
         let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?
             .iter()

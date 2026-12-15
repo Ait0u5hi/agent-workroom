@@ -4,6 +4,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A turn on a local-model account shows no made-up cost. Claude Code's `total_cost_usd` is its own estimate from
+  Anthropic's price list, which says nothing about a model server of your own; the meter already kept it as
+  unknown, and now so do the turn's row, its session, the conversation's `result` event, `cost_usd` of the
+  record's `turn.end` and the item's total: `null`, with a new `no_cost` beside it saying why. The same holds for
+  any turn whose program reported no cost (before: 0). The page shows no amount and says "Cost: not known" in the
+  item's details. Tokens are kept as reported.
 - Budgets ([docs/budgets.md](docs/budgets.md)). Every turn of an agent is metered with what its program itself
   reported: tokens in, out and of the cache, the model, and a cost in US dollars where the program names one
   (Claude Code's `total_cost_usd`, which is its own estimate; an ACP agent's optional `cost` when it is in USD).

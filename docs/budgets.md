@@ -24,6 +24,11 @@ of the turn's `turn.end` entry.
 **Workroom has no price list and works out no price.** A number is in the meter only when the program reported
 it. What a program did not report is stored as unknown, with the reason in words, and is never counted as 0.
 
+The same rule holds wherever a cost is shown, not only in the meter: a turn's row in an item's view (`turns`), its
+session, the `result` event of the conversation, `cost_usd` of the record's `turn.end` and the item's total in
+`GET /api/state` are `null` when the program reported no cost that Workroom keeps, with `no_cost` beside it saying
+why. The page then shows no amount: the item's details say "Cost: not known". Tokens are kept as reported.
+
 What each program reports (read from their documentation on 2026-12-15):
 
 | Program | Tokens | Cost in US dollars |

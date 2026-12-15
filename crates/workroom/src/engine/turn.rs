@@ -813,8 +813,11 @@ impl Engine {
                     "result",
                     json!({
                         "subtype": v["subtype"], "is_error": v["is_error"], "text": clip(v["result"].as_str().unwrap_or(""), 20000),
-                        "cost_usd": v["total_cost_usd"].as_f64().map(|t| turn_cost(t, end.result.as_ref()
+                        // On a model server of the person's own the program's cost is an estimate from another
+                        // company's price list: it is not shown, and `no_cost` says why.
+                        "cost_usd": v["total_cost_usd"].as_f64().filter(|_| !ctx.own_server).map(|t| turn_cost(t, end.result.as_ref()
                             .and_then(|r| r["total_cost_usd"].as_f64()).unwrap_or(ctx.cost_before))),
+                        "no_cost": if ctx.own_server { super::budgets::SERVER_NO_COST } else { "" },
                         "num_turns": v["num_turns"], "duration_ms": v["duration_ms"],
                     }),
                 );
@@ -1031,10 +1034,11 @@ impl Engine {
         };
         // Claude Code counts a resumed conversation's cost from its start, so the turn's own is what was added.
         let total = result.and_then(|r| r["total_cost_usd"].as_f64());
-        let cost = total.map_or(0.0, |t| turn_cost(t, ctx.cost_before));
-        // For the meter: what the program reported and nothing else. No cost reported is unknown there, not 0.
+        // What the program reported and nothing else, for the meter, the turn's row, the record and the page alike.
+        // No cost reported is unknown, not 0; so is Claude Code's estimate on a model server of the person's own.
         let reported =
             super::budgets::reported_of(ctx, &end, total.map(|t| turn_cost(t, ctx.cost_before)));
+        let cost = reported.cost_usd;
         // The sign-in was lost in this turn: once, Workroom starts the turn again by itself.
         let sign_in_lost = state == "failed" && SIGN_IN_LOST.iter().any(|w| outcome.contains(w));
         let retry = sign_in_lost && lock(&self.retried).insert(sid);
@@ -1265,13 +1269,14 @@ impl Engine {
         let _ = self.db(|c| {
             db::exec(
                 c,
-                "UPDATE turns SET state = ?1, outcome = ?2, commit_sha = ?3, cost_usd = ?4, ended_ts = ?5 WHERE id = ?6",
-                params![state, outcome, commit, cost, now(), ctx.turn_id],
+                "UPDATE turns SET state = ?1, outcome = ?2, commit_sha = ?3, cost_usd = ?4, no_cost = ?5, ended_ts = ?6 WHERE id = ?7",
+                params![state, outcome, commit, cost.unwrap_or(0.0), reported.no_cost, now(), ctx.turn_id],
             )?;
             db::exec(
                 c,
-                "UPDATE sessions SET state = 'idle', cost_usd = cost_usd + ?1 WHERE id = ?2",
-                params![cost, sid],
+                "UPDATE sessions SET state = 'idle', cost_usd = cost_usd + ?1, \
+                 no_cost = CASE WHEN ?2 = '' THEN no_cost ELSE ?2 END WHERE id = ?3",
+                params![cost.unwrap_or(0.0), reported.no_cost, sid],
             )?;
             if let Some(total) = total {
                 db::exec(c, "UPDATE sessions SET agent_cost = ?1 WHERE id = ?2", params![total.to_string(), sid])?;
@@ -1299,7 +1304,8 @@ impl Engine {
             "turn.end",
             json!({
                 "session": sid, "turn": ctx.turn_id, "role": ctx.role, "state": state, "outcome": clip(&outcome, 1500),
-                "cost_usd": cost, "num_turns": result.map(|r| r["num_turns"].clone()), "commit": commit, "network": network,
+                // null with `no_cost` saying why, where the program reported no cost that Workroom keeps
+                "cost_usd": cost, "no_cost": reported.no_cost, "num_turns": result.map(|r| r["num_turns"].clone()), "commit": commit, "network": network,
                 // What the program itself reported for the turn, as the meter keeps it: null is "it did not say".
                 "usage": reported.json(), "account": self.agent_id(task_id),
                 "head_start": ctx.head, "head_end": head_end,
