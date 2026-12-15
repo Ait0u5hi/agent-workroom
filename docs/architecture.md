@@ -149,6 +149,14 @@ it was before. What is promised of them:
   work copy and finds it as it was, and `tests/flow.py` runs an agent that writes a file without asking, asks
   to write one and runs a command that writes, in such a step, and finds the task's branch and worktree
   unchanged; each fails when its half is taken out.
+- **What one agent wrote reaches the next only where the step says so, and as what it is.** A step's `show`
+  adds to its agent's prompt the change on the task's branch (`worktree::diff` against the task's base commit,
+  cut at 60 KB, with token shapes taken out), the note of the last finished turn (the agent's last message
+  without its outcome line, cut at 16 KB, kept on the task's row), or the end of the last command's output.
+  Nothing is added by default. Each part is labelled, and the message is said to be another agent's account and
+  no instruction of the person's. That is a label, not a wall: an agent that reads another agent's words, or a
+  diff another agent wrote, can be led by them, and its outcome word is still its own to give. What a workflow
+  makes of an `approve` is the person's to decide; the last word before a merge is theirs.
 - **An agent's word chooses among the step's own words, and nothing else.** The outcome of a turn is the last
   line of the agent's last message when it is exactly `OUTCOME: word`; it is followed only where the step's
   `outcomes` have that word. It cannot name a step, a command or a workflow. A word the step does not have, or

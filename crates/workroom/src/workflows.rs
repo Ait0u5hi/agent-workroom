@@ -51,13 +51,14 @@ pub const CATEGORIES: [&str; 5] = ["backlog", "active", "waiting", "done", "stop
 /// The keys a workflow file may have.
 pub const KEYS: [&str; 6] = ["schema", "id", "name", "about", "start", "steps"];
 /// The keys a step may have.
-pub const STEP_KEYS: [&str; 11] = [
+pub const STEP_KEYS: [&str; 12] = [
     "id",
     "name",
     "category",
     "agent",
     "prompt",
     "access",
+    "show",
     "max_visits",
     "on_cap",
     "manual",
@@ -68,6 +69,9 @@ pub const STEP_KEYS: [&str; 11] = [
 /// or only read it (`read`).
 pub const ACCESS: [&str; 2] = ["write", "read"];
 pub const ACCESS_READ: &str = "read";
+/// What a step can have added to what its agent is told: the change on the item's branch against its base, the
+/// last message of the agent that worked on the item before, and the end of the last command's output.
+pub const SHOWS: [&str; 3] = ["diff", "last_message", "command_output"];
 /// What a step's actions may hang on.
 pub const TRIGGERS: [&str; 4] = ["enter", "turn_end", "comment", "children_done"];
 /// The actions that are one word.
@@ -246,6 +250,8 @@ pub struct Step {
     pub prompt: String,
     /// One of `ACCESS`: may an agent that is started here change the item's work? `write` when not said.
     pub access: String,
+    /// Words of `SHOWS`, in the file's order: what is added to what the step's agent is told.
+    pub show: Vec<String>,
     pub max_visits: i64,
     /// Where an item goes when it has been here `max_visits` times. Empty: not said.
     pub on_cap: String,
@@ -303,7 +309,7 @@ impl Workflow {
                 let mut v = json!({
                     "id": s.id, "name": s.name, "category": s.category, "final": s.is_final(),
                     "max_visits": s.max_visits, "manual": s.manual, "line": s.line,
-                    "access": s.access,
+                    "access": s.access, "show": s.show,
                 });
                 for (key, text) in [
                     ("agent", &s.agent),
@@ -494,6 +500,21 @@ pub fn outcome_of_message(text: &str) -> Result<Reported, String> {
         _ => Err(format!(
             "the agent's last message did not end with a line `{OUTCOME_LINE}word`, so it reported no outcome"
         )),
+    }
+}
+
+/// An agent's last message without the line that reports its outcome: what the agent said, for the item's note
+/// and for the agent of the next step. Only a last line that `outcome_of_message` would read is taken off; a
+/// message with no such line is given as it is.
+pub fn message_without_outcome(text: &str) -> String {
+    let text = text.trim_end();
+    let (before, last) = match text.rfind('\n') {
+        Some(i) => (&text[..i], &text[i + 1..]),
+        None => ("", text),
+    };
+    match last.trim().strip_prefix(OUTCOME_LINE) {
+        Some(word) if word_ok(word) => before.trim_end().to_string(),
+        _ => text.to_string(),
     }
 }
 
@@ -969,6 +990,24 @@ impl Reader {
                     ),
                     None => {}
                 },
+                "show" => {
+                    let Some(words) = self.list(v, "show") else {
+                        continue;
+                    };
+                    for w in words {
+                        match self.text(w, "a word of show") {
+                            Some(t) if !SHOWS.contains(&t.as_str()) => self.no(
+                                w.line,
+                                format!("show {t:?} is not one of {}", SHOWS.join(", ")),
+                            ),
+                            Some(t) if step.show.contains(&t) => {
+                                self.no(w.line, format!("show has {t:?} twice"))
+                            }
+                            Some(t) => step.show.push(t),
+                            None => {}
+                        }
+                    }
+                }
                 "max_visits" => {
                     step.max_visits = self
                         .whole(v, "max_visits", 1, MAX_VISITS)
@@ -1616,6 +1655,26 @@ mod tests {
     }
 
     #[test]
+    fn a_message_is_kept_without_its_outcome_line_and_with_everything_else() {
+        assert_eq!(
+            message_without_outcome("Two findings.\n\n1. a.txt\n\nOUTCOME: changes\n\n"),
+            "Two findings.\n\n1. a.txt"
+        );
+        assert_eq!(message_without_outcome("  OUTCOME: done"), "");
+        assert_eq!(message_without_outcome(""), "");
+        // What is no outcome line stays: a word in the middle, a line that only looks like one.
+        for kept in [
+            "OUTCOME: done\nand then more",
+            "It works.\nOUTCOME: Done.",
+            "It works.\n**OUTCOME: done**",
+            "No line at all",
+        ] {
+            assert_eq!(message_without_outcome(kept), kept);
+            assert!(outcome_of_message(kept).is_err());
+        }
+    }
+
+    #[test]
     fn an_outcome_is_about_one_commit_and_holds_only_while_the_branch_is_there() {
         let (a, b, c) = ("a".repeat(40), "b".repeat(40), "c".repeat(40));
         // A turn that committed nothing is about the commit it started on; one that committed, about its commit.
@@ -1861,6 +1920,31 @@ steps:
     }
 
     #[test]
+    fn a_step_says_what_its_agent_is_shown() {
+        let p = parse("plain", PLAIN).unwrap();
+        assert!(
+            p.workflow.steps.iter().all(|s| s.show.is_empty()),
+            "a step that does not say is shown nothing more, as before"
+        );
+        let text = PLAIN.replacen(
+            "    category: active\n",
+            "    category: active\n    show: [last_message, diff, command_output]\n",
+            1,
+        );
+        assert_ne!(text, PLAIN);
+        let p = parse("plain", &text).unwrap();
+        assert_eq!(p.warnings, []);
+        let step = p.workflow.step("doing").unwrap();
+        assert_eq!(step.show, ["last_message", "diff", "command_output"]);
+        let json = p.workflow.json();
+        assert_eq!(
+            json["steps"][1]["show"],
+            json!(["last_message", "diff", "command_output"])
+        );
+        assert_eq!(json["steps"][0]["show"], json!([]));
+    }
+
+    #[test]
     fn every_trigger_and_action_reads_and_the_arrows_come_from_the_steps() {
         let p = parse("build-and-check", FULL).unwrap();
         assert_eq!(p.warnings, [], "{:?}", p.warnings);
@@ -2013,6 +2097,25 @@ steps:
                     "    agent: builder\n    access: [read]",
                 ),
                 "step build: access must be text",
+            ),
+            // What its agent is shown: the words Workroom has, each once.
+            (
+                with(
+                    "    agent: builder",
+                    "    agent: builder\n    show: [diff, secrets]",
+                ),
+                "step build: show \"secrets\" is not one of diff, last_message, command_output",
+            ),
+            (
+                with(
+                    "    agent: builder",
+                    "    agent: builder\n    show: [diff, diff]",
+                ),
+                "step build: show has \"diff\" twice",
+            ),
+            (
+                with("    agent: builder", "    agent: builder\n    show: diff"),
+                "step build: show must be a list",
             ),
             (
                 with("timeout: 600 }", "timeout: 600, shell: true }"),
@@ -2538,6 +2641,8 @@ steps:
         assert_eq!(words(&step["properties"]["category"]["enum"]), CATEGORIES);
         assert_eq!(words(&step["properties"]["access"]["enum"]), ACCESS);
         assert_eq!(step["properties"]["access"]["default"], ACCESS[0]);
+        assert_eq!(words(&step["properties"]["show"]["items"]["enum"]), SHOWS);
+        assert_eq!(step["properties"]["show"]["uniqueItems"], true);
         assert_eq!(
             keys(&step["properties"]["on"]["properties"]),
             sorted(&TRIGGERS)

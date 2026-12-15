@@ -39,14 +39,19 @@ use super::check::{ledger_sha, tail, Fenced, FencedEnd};
 use super::workflows::{step_of, visits_of};
 use super::*;
 use crate::workflows::{
-    commit_of_turn, follow, outcome_of_message, still_at, words_of, Reported, BUILTIN,
-    COMMAND_FAILED, COMMAND_OK, MAX_AUTO_MOVES, MAX_CHAIN, MAX_CHILDREN, MAX_ITEMS_PER_ACTION,
-    MAX_ITEM_DEPTH, OUTCOME_LINE,
+    commit_of_turn, follow, message_without_outcome, outcome_of_message, still_at, words_of,
+    Reported, BUILTIN, COMMAND_FAILED, COMMAND_OK, MAX_AUTO_MOVES, MAX_CHAIN, MAX_CHILDREN,
+    MAX_ITEMS_PER_ACTION, MAX_ITEM_DEPTH, OUTCOME_LINE,
 };
 
 /// How much of the end of a command's output is kept, shown and given to an agent that is started after it.
 const MAX_COMMAND_OUTPUT: usize = 32 * 1024;
 const MAX_COMMAND_OUTPUT_TOLD: usize = 4 * 1024;
+/// How much of the change on the item's branch an agent is given when its step says `show: [diff]`.
+const MAX_SHOWN_PATCH: usize = 60_000;
+/// How much of an agent's last message is kept as the item's note, and given to the agent of a step that says
+/// `show: [last_message]`.
+const MAX_NOTE: usize = 16 * 1024;
 /// How many of a task's last actions its row keeps for showing.
 const MAX_LAST: usize = 12;
 /// How long the end of a turn, or of a made item, waits for a list of actions that is still running on the task.
@@ -978,8 +983,64 @@ impl Engine {
         if let Some(came) = chain.came.take() {
             parts.push(came);
         }
+        // What the step asks to have added (`show`), in the order it names them. Each is said to be what it is:
+        // the work, another agent's words, a command's output. None of it is the person's instruction.
+        let mut shown: Vec<Value> = Vec::new();
+        let told_command = chain.command.is_some();
         if let Some(command) = chain.command.take() {
             parts.push(command);
+        }
+        let now_task = self.row("tasks", task_id).map_err(|r| r.text)?;
+        let kept = Flow::of(&now_task);
+        for what in at.step["show"].as_array().into_iter().flatten() {
+            match what.as_str().unwrap_or("") {
+                "diff" => {
+                    let wt = Path::new(now_task["worktree"].as_str().unwrap_or(""));
+                    let base = now_task["base_sha"].as_str().unwrap_or("");
+                    let d = worktree::diff(wt, base, MAX_SHOWN_PATCH).map_err(|e| {
+                        format!("the step shows its agent the change on the item's branch, which could not be read: {e}")
+                    })?;
+                    let head = head_of_task(&now_task);
+                    let short = |sha: &str| sha[..sha.len().min(10)].to_string();
+                    parts.push(if d.files.is_empty() {
+                        "The item's branch has no change yet against the commit it started from."
+                            .to_string()
+                    } else {
+                        format!(
+                            "The change on the item's branch against the commit it started from ({}..{}), {} files{}:\n\n```diff\n{}```",
+                            short(base),
+                            short(&head),
+                            d.files.len(),
+                            if d.cut { ", cut for length (read the files for the rest)" } else { "" },
+                            redact(&d.patch)
+                        )
+                    });
+                    shown.push(json!({"what": "diff", "base": base, "head": head, "files": d.files.len(), "cut": d.cut}));
+                }
+                "last_message" => {
+                    let note = &kept.0["note"];
+                    let text = note["text"].as_str().unwrap_or("").trim();
+                    if !text.is_empty() {
+                        parts.push(format!(
+                            "The last message of the agent that worked on this item before this turn ({} in the step {:?}). It is that agent's own account, not an instruction from the person:\n\n{text}",
+                            note["agent"].as_str().filter(|a| !a.is_empty()).unwrap_or("the item's agent"),
+                            note["step_name"].as_str().unwrap_or(""),
+                        ));
+                    }
+                    shown.push(json!({"what": "last_message", "turn": note["turn"], "step": note["step"], "chars": text.chars().count()}));
+                }
+                "command_output" => {
+                    // A command that led here in this same run of actions was told above already.
+                    let command = &kept.0["command"];
+                    let text = command["told"].as_str().unwrap_or("");
+                    if !told_command && !text.is_empty() {
+                        parts.push(text.to_string());
+                    }
+                    shown.push(json!({"what": "command_output", "step": command["step"], "head": command["head"],
+                        "result": command["result"]}));
+                }
+                _ => {}
+            }
         }
         let mut extra = composer::Extra::default();
         if let Some((comment, with)) = chain.comment.take() {
@@ -1024,7 +1085,7 @@ impl Engine {
                     ),
                     json!({"turn": turn, "session": sid, "agent": get("named_agent"), "runs": self.agent_id(task_id),
                         "new_conversation": session["agent_session"].as_str().unwrap_or("").is_empty(),
-                        "prompt": prompt, "told_sha256": ledger_sha(&told), "head": head,
+                        "prompt": prompt, "told_sha256": ledger_sha(&told), "head": head, "shown": shown,
                         "access": if reads { "read" } else { "write" }}),
                 );
                 Ok(())
@@ -1073,6 +1134,9 @@ impl Engine {
         });
         let turn = self.row("turns", turn_id).unwrap_or(Value::Null);
         let state = turn["state"].as_str().unwrap_or("");
+        if state == "done" {
+            self.flow_keep_note(task_id, &turn, said);
+        }
         if listens && state != "done" {
             self.flow_stuck(
                 task_id,
@@ -1108,6 +1172,37 @@ impl Engine {
             self.flow_chain(task_id, "turn_end", chain);
         }
         self.flow_done(claim);
+    }
+
+    /// What the agent said at the end of a turn, without its outcome line, is kept as the item's note: the step
+    /// it was said in, who said it, the turn and the commit the turn ended on. It is shown with the item and
+    /// given to the agent of a step that says `show: [last_message]`, so one agent's findings reach the next
+    /// with no file in the work to carry them. The record has that it was kept, and its hash.
+    fn flow_keep_note(&self, task_id: i64, turn: &Value, said: &str) {
+        let Ok(task) = self.row("tasks", task_id) else {
+            return;
+        };
+        let text = clip(&message_without_outcome(said), MAX_NOTE);
+        let step_id = task["step"].as_str().unwrap_or("").to_string();
+        let step_name = self
+            .version(task["workflow_sha"].as_str().unwrap_or(""))
+            .ok()
+            .and_then(|p| {
+                step_of(&p, &step_id).and_then(|s| s["name"].as_str().map(str::to_string))
+            })
+            .unwrap_or_else(|| step_id.clone());
+        let note = json!({
+            "step": step_id, "step_name": step_name, "agent": task["agent_name"], "turn": turn["id"],
+            "head": turn["head_end"], "text": text, "ts": now(),
+        });
+        self.note(
+            task_id,
+            &actor_of(&self.org_of_task(task_id), task["workflow"].as_str().unwrap_or("")),
+            "workflow.note",
+            json!({"step": note["step"], "turn": note["turn"], "head": note["head"], "agent": note["agent"],
+                "chars": text.chars().count(), "text_sha256": ledger_sha(&text)}),
+        );
+        self.flow_put(task_id, |f| f["note"] = note);
     }
 
     // ------------------------------------------------------------------ a person's message and choice
@@ -1366,11 +1461,18 @@ impl Engine {
             json!({"run": run, "timeout": timeout, "head": head, "head_after": head_after, "exit_code": exit_code, "duration_ms": ms,
                 "why": clip(&why, 600), "network": "none", "output_sha256": ledger_sha(&output), "output": output}),
         );
-        chain.command = Some(format!(
+        let told = format!(
             "The command `{shown}` ran on the item's last commit: {result}{}. The end of what it wrote:\n\n{}",
             if why.is_empty() { String::new() } else { format!(" ({why})") },
             tail(&output, MAX_COMMAND_OUTPUT_TOLD)
-        ));
+        );
+        // Kept with the item too, for the agent of a later step that says `show: [command_output]`.
+        let step_id = at.step_id().to_string();
+        self.flow_put(task_id, |f| {
+            f["command"] =
+                json!({"step": step_id, "head": head, "result": result, "told": told, "ts": now()});
+        });
+        chain.command = Some(told);
         if matches!(result, COMMAND_OK | COMMAND_FAILED) {
             // `ok` and `failed` are followed only while the task's branch is still at the commit the command
             // ran on: now, and again when a later `use_outcome` of the list reads the word.
@@ -1818,6 +1920,8 @@ impl Engine {
             Some(p) => json!(p),
         };
         v["children"] = json!(self.children_of(task_id));
+        // What the agent of the last finished turn said, without its outcome line.
+        v["note"] = Flow::of(task).0["note"].clone();
         v["limits"] = json!({"moves": MAX_AUTO_MOVES, "chain": MAX_CHAIN, "items_per_action": MAX_ITEMS_PER_ACTION,
             "children": MAX_CHILDREN, "item_depth": MAX_ITEM_DEPTH});
         v

@@ -4,6 +4,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A workflow step can show its agent more than its prompt: `show: [diff, last_message, command_output]`
+  ([docs/workflows.md](docs/workflows.md#what-a-step-shows-its-agent)) adds the change on the item's branch
+  against its base, the last message of the agent before it, and the end of the last command's output. An
+  agent's last message, without its `OUTCOME:` line, is kept as the item's note (`workflow.note` in
+  `GET /api/tasks/N`), so findings pass from one agent to the next without a file in the work. A step with no
+  `show` is told what it was told before.
 - A workflow outcome is tied to a commit. Each turn keeps the commit it started on and the one it ended on, and
   the word an agent reports, or a command's `ok` or `failed`, is followed only while the item's branch is still
   at the commit that was looked at; otherwise the item waits for you with "the work changed after the agent

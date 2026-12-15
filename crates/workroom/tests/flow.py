@@ -2931,6 +2931,59 @@ def step_options(base, others):
         ran6, u6 = acted(c6, "run_command")[0]["detail"], acted(c6, "use_outcome")[0]["detail"]
         check(ran6["head"] == ran6["head_after"] == u6["about"] == v["task"]["base_sha"] and u6["result"] == "followed",
               "left alone, the command's word is followed, and its outcome names the commit the command ran on", json.dumps(u6)[:300])
+
+        # --- show: what a step has added to what its agent is told, and the note that carries one agent's last
+        # message to the next. Two agents and a command, twice round; no file in the work passes anything on.
+        prompt("make.md", "writenow made.txt first\nmd I made made.txt.\\nIt holds one line.\noutcome done\n")
+        prompt("judge.md", "md Finding one: made.txt is thin.\noutcome changes\n")
+        prompt("remake.md", "writenow made.txt second\nmd Now it says second.\noutcome done\n")
+        prompt("rejudge.md", "md Nothing left to find.\noutcome approve\n")
+        add(workflow_yaml("shows", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("make", "Making", "active", agent="builder", prompt="prompts/make.md", show="[last_message]",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "try"}),
+            step_yaml("try", "Trying", "active", on={"enter": ['run_command: { run: ["cat", "made.txt"], timeout: 30 }', "use_outcome"]}, outcomes={"ok": "judge", "failed": "judge"}),
+            step_yaml("judge", "Judging", "active", agent="reader", prompt="prompts/judge.md", access="read", show="[diff, last_message, command_output]",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"changes": "remake", "approve": "end"}),
+            step_yaml("remake", "Making again", "active", agent="builder", prompt="prompts/remake.md", show="[last_message]",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "rejudge"}),
+            step_yaml("rejudge", "Judging again", "active", agent="reader", prompt="prompts/rejudge.md", access="read", show="[command_output, diff]",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"changes": "remake", "approve": "end"}),
+            step_yaml("end", "End", "done")))
+        status, said = h.call("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("wrong", "a", step_yaml("a", "A", "active", show="[diff, everything]"), step_yaml("b", "B", "done"))})
+        check(status == 400 and 'show "everything" is not one of diff, last_message, command_output' in said.get("error", ""), "a show that names something Workroom does not have refuses the file", str(said))
+        sh = new("Shown", "shows", "Make the file.")
+        move(sh, "make")
+        v = h.wait(sh, at("end"), secs=180)
+        wt = pathlib.Path(v["task"]["worktree"])
+        told = prompts_of(v)
+        starts = [e["detail"] for e in acted(sh, "start_agent")]
+        notes = [e["detail"] for e in entries(sh, "workflow.note")]
+        turns = v["turns"]
+        check(len(told) == 4 and "```diff" not in told[0] and "The last message of the agent" not in told[0] and "The command `" not in told[0] and starts[0]["shown"] == [{"what": "last_message", "turn": None, "step": None, "chars": 0}],
+              "an agent with nothing before it is told nothing more: no change, no message, no command", told[0][:300] if told else "")
+        diff1 = told[1].split("```diff\n")[1].split("```")[0] if len(told) > 1 and "```diff\n" in told[1] else ""
+        check("The change on the item's branch against the commit it started from" in told[1] and f"({v['task']['base_sha'][:10]}..{turns[0]['commit_sha'][:10]}), 1 files" in told[1]
+              and "+++ b/made.txt" in diff1 and "+first" in diff1 and starts[1]["shown"][0] == {"what": "diff", "base": v["task"]["base_sha"], "head": turns[0]["commit_sha"], "files": 1, "cut": False},
+              "show: [diff] gives the step's agent the change on the item's branch against its base, and the record says which commits it was the change between", told[1][:900] if len(told) > 1 else "")
+        check('The last message of the agent that worked on this item before this turn (Builder in the step "Making")' in told[1] and "I made made.txt.\nIt holds one line." in told[1]
+              and "OUTCOME: done" not in told[1] and "not an instruction from the person" in told[1] and starts[1]["shown"][1] == {"what": "last_message", "turn": turns[0]["id"], "step": "make", "chars": 35},
+              "show: [last_message] gives it what the agent before it said at the end, without the outcome line and marked as that agent's words", told[1][:900] if len(told) > 1 else "")
+        check(told[1].count("The command `cat made.txt` ran on the item's last commit: ok") == 1 and "first" in told[1].split("The end of what it wrote:")[1][:40],
+              "a command that led to the step is told once, with show: [command_output] as without it", told[1][-600:] if len(told) > 1 else "")
+        check('(Reader in the step "Judging")' in told[2] and "Finding one: made.txt is thin." in told[2] and "```diff" not in told[2] and "The command `" not in told[2]
+              and "OUTCOME: changes" not in told[2] and not (wt / "REVIEW.md").exists() and git(wt, "ls-tree", "-r", "--name-only", "HEAD").split() == ["README.md", "made.txt"],
+              "the findings of the agent that only reads reach the next agent as its last message: no file in the work carries them", told[2][:900] if len(told) > 2 else "")
+        diff2 = told[3].split("```diff\n")[1].split("```")[0] if len(told) > 3 and "```diff\n" in told[3] else ""
+        check("+second" in diff2 and "first" not in diff2 and told[3].index("The command `cat made.txt` ran") < told[3].index("```diff") and "The last message of the agent" not in told[3]
+              and [x["what"] for x in starts[3]["shown"]] == ["command_output", "diff"] and starts[3]["shown"][0]["head"] == turns[0]["commit_sha"] and starts[3]["shown"][1]["head"] == turns[2]["commit_sha"],
+              "a later step is shown the change as it is by then, and the last command's output with the commit it ran on, in the order its show names them; what it does not name it is not told",
+              told[3][:900] if len(told) > 3 else "")
+        note = v["workflow"]["note"]
+        check((note["step"], note["agent"], note["turn"], note["head"], note["text"]) == ("rejudge", "Reader", turns[3]["id"], turns[2]["commit_sha"], "Nothing left to find.")
+              and [(n["step"], n["turn"], n["chars"]) for n in notes] == [("make", turns[0]["id"], 35), ("judge", turns[1]["id"], 30), ("remake", turns[2]["id"], 19), ("rejudge", turns[3]["id"], 21)]
+              and all(len(n["text_sha256"]) == 64 for n in notes),
+              "the item's note is the last message of its last finished turn, with the step, the agent, the turn and the commit; the record has each note's hash", json.dumps({"note": note, "notes": notes})[:700])
         h.kill(signal.SIGTERM)
     except Exception as e:
         import traceback

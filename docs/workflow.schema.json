@@ -48,6 +48,13 @@
           "default": "write",
           "description": "What an agent that starts while an item is in this step may do with the item's work. read: it runs with the work read-only and changes nothing."
         },
+        "show": {
+          "type": "array",
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": { "enum": ["diff", "last_message", "command_output"] },
+          "description": "What is added to what the step's agent is told when the step starts it: the change on the item's branch against its base, the last message of the agent that worked on the item before, the end of the last command's output."
+        },
         "max_visits": {
           "type": "integer",
           "minimum": 1,
