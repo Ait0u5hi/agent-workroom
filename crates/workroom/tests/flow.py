@@ -3389,6 +3389,24 @@ def acp_flow(base, others):
         moved = [(e["actor"], e["detail"]["to"], e["detail"].get("word", "")) for e in h.ok("GET", f"/api/record?task={r}")["entries"] if e["action"] == "task.move"]
         check(moved == [("person", "review", ""), ("workflow:default/acp-review", "passed", "approve")] and len(v["sessions"]) == 1 and v["task"]["state"] == "idle",
               "an ACP agent at a review step of the person's workflow: the outcome it reports is read, and moves the item where the step says", str(moved))
+        # The same step with access: read: the agent's working folder is read-only whatever protocol it speaks, its
+        # requests to edit and to run a command that writes are refused with nobody asked, and nothing comes back.
+        h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("acp-reads", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("look", "Looking", "active", access="read", on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "passed"}),
+            step_yaml("passed", "Passed", "done"))})
+        ro = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Only read it", "workflow": "acp-reads",
+                                         "prompt": "writenow planted.txt x\nwrite asked.txt x\nbash echo x > by-command.txt\nsay OUTCOME: done"})["id"]
+        h.ok("POST", f"/api/tasks/{ro}/move", {"step": "look"})
+        v = h.wait(ro, lambda v: v["task"]["step"] == "passed" and rested(v))
+        wt_ro = pathlib.Path(v["task"]["worktree"])
+        said = " | ".join(says(v))
+        refused = [(e["data"]["tool"], e["data"]["decision"]) for e in v["events"] if e["kind"] == "answer" and e["data"].get("by") != "person"]
+        check("could not write planted.txt" in said and "Read-only file system" in said and "not allowed to write asked.txt" in said and "not allowed to run it" in said
+              and refused == [("acp:edit", "deny"), ("acp:execute", "deny")] and v["turns"][0]["commit_sha"] == "" and git(wt_ro, "rev-parse", "HEAD").strip() == v["task"]["base_sha"]
+              and git(wt_ro, "status", "--porcelain") == "" and not any((wt_ro / n).exists() for n in ("planted.txt", "asked.txt", "by-command.txt")),
+              "an ACP agent at a step with access: read cannot change the work either: the sandbox refuses its write, its requests are refused unasked, and the branch stays where it was",
+              f"{said} {refused}")
 
     def two():
         """an agent that is not signed in"""
