@@ -68,9 +68,26 @@ login's, and a task whose account is gone does not start with another login. Eve
 as, is refused a tool folder that holds or lies in any account's login folder. And Workroom never moves or spreads work
 between accounts by itself. A login folder is checked by its name and by where links lead (inside the home folder,
 outside the data folder and every project), not by looking into it. Named agents (`agent_files.rs`) are Markdown files in
-`agents/` beside the settings file; they choose among what the settings already allow and widen nothing. A task started
+the `agents/` folder of their organization; they choose among what the settings already allow and widen nothing. A task started
 as one keeps a copy of its instructions in its own row, so what its author agent is told cannot change under it; they
 are the person's words and go to the author only, never to a reviewer, like the rest of the author's note.
+
+An organization (`orgs.rs`, `engine/orgs.rs`, [agents.md](agents.md#organizations)) is a folder of plain files in the
+settings folder: `org.md`, with a short header and the standing notes its author agents are given, and `agents/` with
+its named agents. The settings folder itself is the built-in organization `default`, so a setup from before works with
+nothing moved; others are in `orgs/ID/`. Workroom keeps to four things about them. The files hold nothing of the
+machine and cannot widen what the settings allow: a header has a closed set of keys (`schema_version`, `name`,
+`about`), none for a sign-in, a rule, the network or a folder, and a file with another key is refused whole. A file
+that is wrong is said and not used, never half-used: a wrong `org.md` takes the whole organization out of use, a wrong
+agent file that agent alone. A project is in one organization, by the key `org` of its table in the settings file,
+which gives its agents nothing more to reach or do; a task is made in its project's organization, started only as one
+of that organization's named agents, and keeps the organization's id, name and notes in its own row, so they cannot
+change under it. The notes go to the author only, never to a reviewer. And the record says where each step belongs:
+from this version on, every entry about a task or a project, and every entry that changes an organization or its
+agents, has the organization's id as `detail.org`; an agent at work outside the built-in organization is the actor
+`agent:ORG/ID`. Earlier entries are not rewritten: an entry with no `detail.org` is from before, or is about the
+machine. (Each entry's own top-level `org`, which the record has had from its first entry, is still `local` for
+every entry of this machine: it names the installation, not one of the person's organizations.)
 
 The page is React. Its program is in `crates/workroom/web-app` (React, TypeScript, Vite and Tailwind), built into
 `web/ui.js` and `web/ui.css`; the page's own styles are `web-app/src/page.css`, built into `ui.css` with the rest.
