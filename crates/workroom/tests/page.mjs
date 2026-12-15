@@ -702,6 +702,25 @@ try {
   await b.evaluate("const s = document.querySelector('#dec-levels tr[data-area=\"naming\"] select.dec-level'); s.value = 'ask'; s.dispatchEvent(new Event('change', { bubbles: true }))");
   await b.until("fetch('/api/record?limit=50').then((r) => r.text()).then((t) => /project\\.decision_level/.test(t))", "the level change to be in the record");
   await shot("decision-levels.png");
+  // A quick chat: no project, started at once from the left column, with nothing to finish; it becomes a task later.
+  await b.click("#chat-new"); await b.wait("#task-dialog:not([hidden]) #task-prompt", 5000);
+  ok(await b.evaluate("document.querySelector('#task-project').value") === "chat" && /New quick chat/.test(await b.text("#task-dialog-title")) && await b.text("#task-create") === "Start chat",
+    "New quick chat opens the dialog with no project chosen", await b.text("#task-dialog"));
+  await b.type("#task-prompt", "writenow notes.md hi\nsay Here is the answer."); await shot("quick-chat-new.png"); await b.click("#task-create");
+  await b.until("document.querySelector('#t-key')?.textContent === 'Quick chat' && !document.querySelector('#task').hidden", "the chat to open");
+  await b.until("document.querySelector('#t-state').textContent === 'answered'", "the chat to answer", 40000);
+  const chatId = await b.evaluate("document.querySelector('#t-key').dataset.id");
+  ok(/Here is the answer/.test(await b.text("#stream")) && await b.evaluate("['act-review', 'act-merge', 'act-anyway', 'act-update', 'act-check'].every((id) => document.getElementById(id).hidden)")
+    && /Files/.test(await b.text("#tabs")) && !!(await b.evaluate(`!!document.querySelector('#chats [data-task="${chatId}"]')`)),
+    "a chat starts at once, answers, offers nothing to finish, and is listed under Quick chats", await b.text("#t-actions"));
+  await shot("quick-chat.png");
+  await b.click("#act-carry"); await b.wait("#task-dialog:not([hidden]) #task-prompt", 5000);
+  ok(/Make a task from this chat/.test(await b.text("#task-dialog-title")) && /Here is the answer/.test(await b.evaluate("document.querySelector('#task-prompt').value"))
+    && await b.evaluate("![...document.querySelectorAll('#task-project option')].some((o) => o.value === 'chat')"),
+    "Make it a task opens New task on the person's projects, with what was said in the chat", await b.evaluate("document.querySelector('#task-prompt').value"));
+  await b.click("#task-create");
+  await b.until(`document.querySelector('#t-key')?.dataset.id !== '${chatId}' && document.querySelector('#t-key')?.textContent !== 'Quick chat' && !document.querySelector('#task').hidden`, "the carried task to open");
+  ok(await b.evaluate(`fetch('/api/tasks/${chatId}').then((r) => r.json()).then((v) => v.events.some((e) => e.kind === 'note' && /Carried into/.test(e.data.text)))`), "the chat says which task it was carried into");
   // The sign-in page. A page password is set while the program runs, and the browser asks by another name than
   // 127.0.0.1 (Chromium sends *.localhost to this machine), so it is not taken as this user's own.
   execFileSync(path.resolve(bin), ["password", "set"], { input: "a page password for the browser\n", env: { ...process.env, WORKROOM_CONFIG: `${base}/settings.toml` } });

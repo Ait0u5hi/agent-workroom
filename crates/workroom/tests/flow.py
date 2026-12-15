@@ -1804,7 +1804,46 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(ctx == {"used": 50000, "size": 1000000} and v["turns"][-1]["state"] == "done",
               "a program that does not say how full it is: its last answer's tokens of the model's window, and the turn ends", str(ctx))
 
-    for part in (part35, part34, part33, part32, part31, part30, part29, part19, part20, part21, part23, part24, part25, part27, part28, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
+    def part36():
+        """a quick chat: no project of the person's, a scratch folder of its own, nothing to finish, and carried into a
+        task on a project when it turns out to be work"""
+        c = h.ok("POST", "/api/chats", {"prompt": "argv\nwritenow notes.md hello\nsay chat answered", "mode": "accept-edits"})
+        cid = c["id"]
+        v = h.wait(cid, idle)
+        st = h.ok("GET", "/api/state")
+        mine = [t for t in st["tasks"] if t["id"] == cid]
+        check(v["chat"] and mine and mine[0]["chat"] and c["title"] == "argv"
+              and all(p["kind"] != "chats" for p in st["projects"]) and v["project"]["path"] == str(home / "chats"),
+              "a quick chat starts at once, in Workroom's own chats project, which is not listed among the person's projects",
+              f"{c} {[p['name'] for p in st['projects']]}")
+        wt = pathlib.Path(v["task"]["worktree"])
+        check(wt.is_dir() and sorted(x.name for x in wt.iterdir() if x.name != ".git") == ["notes.md"]
+              and "notes.md" in git(wt, "show", "--name-only", "--format=", "HEAD"),
+              "the chat's scratch folder started empty, and what the agent wrote there is committed", str(list(wt.iterdir())))
+        check(any("This is a quick chat" in x for x in says(v)), "the chat's agent is told it is a quick chat with no project")
+        refused = {what: h.call("POST", f"/api/tasks/{cid}/{what}", {})[0] for what in ("review", "merge", "update", "check", "sendback")}
+        check(set(refused.values()) == {409}, "a quick chat is never reviewed, merged, updated, checked or sent back", str(refused))
+        status, _ = h.call("POST", "/api/tasks", {"project_id": v["project"]["id"], "title": "x", "prompt": "y"})
+        status2, _ = h.call("POST", "/api/chats", {"prompt": "  "})
+        status5, d5 = h.call("POST", "/api/chats", {"prompt": "say x", "kind": "no-such-agent"})
+        st = h.ok("GET", "/api/state")
+        check(status == 400 and status2 == 400 and status5 == 400 and "can run" in d5.get("error", str(d5))
+              and [k["word"] for k in st["chat_kinds"]] == ["claude"],
+              "a task is not made in the chats' project by hand, a chat needs a prompt, and runs only an agent it is offered",
+              f"{status} {status2} {status5} {d5} {st['chat_kinds']}")
+        carry = h.ok("GET", f"/api/tasks/{cid}/carry")
+        check(carry["title"] == "argv" and "Me: argv" in carry["prompt"] and "Agent: " in carry["prompt"]
+              and "chat answered" in carry["prompt"] and carry["prompt"].rstrip().endswith("in this project:"),
+              "what was said in the chat is carried into a new task's prompt", carry["prompt"][-300:])
+        status3, _ = h.call("GET", f"/api/tasks/{new('Not a chat', 'say x')}/carry")
+        t = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "From the chat", "prompt": carry["prompt"] + "say carried", "from_chat": cid})
+        v = h.task(cid)
+        check(status3 == 400 and any(e["kind"] == "note" and e["data"].get("task") == t["id"] for e in v["events"])
+              and record_of(h, cid, "chat.carry"), "the chat says which task it was carried into, and so does the record")
+        status4, _ = h.call("POST", "/api/tasks", {"project_id": project["id"], "title": "x", "prompt": "y", "from_chat": t["id"]})
+        check(status4 == 400, "only a quick chat is carried into a task")
+
+    for part in (part36, part35, part34, part33, part32, part31, part30, part29, part19, part20, part21, part23, part24, part25, part27, part28, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
         try:
             part()
         except Exception as e:

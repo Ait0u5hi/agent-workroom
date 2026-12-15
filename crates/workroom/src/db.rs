@@ -91,6 +91,8 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("tasks", "effort"),
         // what the task's agent last said it offers (models, thinking levels, modes, slash commands), as JSON
         ("tasks", "agent_report"),
+        // what a project is: empty for a person's own, "chats" for the one Workroom keeps for quick chats
+        ("projects", "kind"),
     ] {
         let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?
             .iter()

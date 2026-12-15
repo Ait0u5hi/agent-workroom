@@ -117,7 +117,11 @@ impl Engine {
         let note = if ctx.role == "reviewer" {
             REVIEWER_NOTE.to_string()
         } else {
-            format!("{AUTHOR_NOTE_ACP}\n\n{}", self.decision_note(ctx.task_id))
+            format!(
+                "{AUTHOR_NOTE_ACP}\n\n{}{}",
+                self.decision_note(ctx.task_id),
+                self.chat_note(ctx.task_id)
+            )
         };
         let mut preamble = format!("[Workroom] {note}");
         if let Some(text) = self.project_notes(ctx).filter(|t| !t.trim().is_empty()) {

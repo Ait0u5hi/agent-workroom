@@ -1,6 +1,7 @@
 // The Cockpit (what runs, what waits on the person, what just happened, a board of all work), Needs you (every agent
 // that waits, oldest first) and Tasks (every task, and the projects' table under it, views/Projects.tsx).
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { placeName } from "../lib/chats";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { act, api } from "../lib/api";
@@ -16,14 +17,14 @@ import { CheckPill, StatePill } from "../task/TaskView";
 import { toast } from "../shell/toast";
 import { openTask } from "../shell/Shell";
 import { openProjectDialog } from "./AddProject";
-import { newTask } from "./NewTask";
+import { CHAT, newTask } from "./NewTask";
 import { ProjectTable } from "./Projects";
 import { openSetup } from "./Setup";
 
 type Task = any;
 const NEED_STAGES = ["asks", "failed", "yours", "reviewed"];
 const ORDER: Record<string, number> = { asks: 0, failed: 1, reviewed: 2, yours: 3 };
-const projectNameOf = (st: any, id: number) => st?.projects?.find((p: any) => p.id === id)?.name ?? "";
+const projectNameOf = placeName;
 // A task is called by its title; a discarded one is not in the list any more.
 const taskTitleOf = (st: any, id: number) => st?.tasks?.find((t: any) => t.id === id)?.title ?? "";
 
@@ -172,7 +173,7 @@ export function Cockpit({ el }: { el: HTMLElement }) {
   const needs = useMemo(() => needsOf(st), [st]);
   const asks = useAsks(st, needs);
   const running = tasks.filter((t) => stageOf(t) === "running");
-  const projects = new Set(tasks.map((t) => t.project_id)).size;
+  const projects = new Set(tasks.filter((t) => !t.chat).map((t) => t.project_id)).size;
   const hasProjects = (st?.projects ?? []).length > 0;
   const today = startOfToday();
   const col: Record<string, Task[]> = {
@@ -197,7 +198,7 @@ export function Cockpit({ el }: { el: HTMLElement }) {
           <div className="tile"><b>You decide</b><span className="dim">Permission asks, questions and finishing come to you. Your rules say what passes without asking.</span></div>
           <div className="tile"><b>Every step is recorded</b><span className="dim">A hash-chained record you can check at any time.</span></div>
         </div>
-        <div className="row"><button id="empty-add" className="primary" type="button" onClick={() => openProjectDialog()}>Add your first project</button><button id="empty-setup" type="button" onClick={() => openSetup()}>Go through setup</button></div>
+        <div className="row"><button id="empty-add" className="primary" type="button" onClick={() => openProjectDialog()}>Add your first project</button><button id="empty-chat" type="button" onClick={() => newTask(CHAT)}>Or just ask an agent: quick chat</button><button id="empty-setup" type="button" onClick={() => openSetup()}>Go through setup</button></div>
       </div>
       <div id="no-tasks" className="empty-state" hidden={!hasProjects || tasks.length > 0}><span>No tasks yet. A task is a prompt plus a project: the agent works on a copy, you decide.</span><button id="no-tasks-new" className="primary" type="button" onClick={() => newTask()}>New task</button></div>
       <div id="cockpit-overview" hidden={!!st && !hasProjects}>

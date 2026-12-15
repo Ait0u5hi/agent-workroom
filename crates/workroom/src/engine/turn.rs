@@ -349,7 +349,11 @@ impl Engine {
         let mut system = if ctx.role == "reviewer" {
             REVIEWER_NOTE.to_string()
         } else {
-            format!("{AUTHOR_NOTE}\n\n{}", self.decision_note(ctx.task_id))
+            format!(
+                "{AUTHOR_NOTE}\n\n{}{}",
+                self.decision_note(ctx.task_id),
+                self.chat_note(ctx.task_id)
+            )
         };
         if let Some(text) = self.project_notes(ctx).filter(|t| !t.trim().is_empty()) {
             system.push_str(
@@ -1086,7 +1090,7 @@ impl Engine {
                 }
                 match done.map(|c| c.commit) {
                     Ok(Some(sha)) => {
-                        self.emit(task_id, sid, "note", json!({"text": format!("Committed on the task's branch: {}.", &sha[..sha.len().min(10)])}));
+                        self.emit(task_id, sid, "note", json!({"text": if self.is_chat(task_id) { format!("Kept the chat's files: {}.", &sha[..sha.len().min(10)]) } else { format!("Committed on the task's branch: {}.", &sha[..sha.len().min(10)]) }}));
                         self.note(
                             task_id,
                             "workroom",
