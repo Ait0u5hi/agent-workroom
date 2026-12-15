@@ -437,6 +437,43 @@ fn gigabytes(n: u64) -> String {
     format!("{:.1} GB", n as f64 / (1u64 << 30) as f64)
 }
 
+/// What doctor says of the agent program's sign-in file. `set` is what the settings say of it
+/// (`agent.login_file`, or WORKROOM_AGENT_LOGIN_FILE), when they say anything. A person who set `none` meant it
+/// (an agent on a model server of their own, or with an API key, needs no sign-in): that is no warning.
+fn sign_in_check(login_file: Option<&Path>, set: Option<&str>) -> Check {
+    let meant_none = set.is_some_and(|s| s.trim() == "none");
+    match login_file {
+        Some(f) if !f.exists() => check(
+            "sign-in",
+            Level::Warn,
+            format!("the sign-in file {} is not there, so none is shown to the agent", f.display()),
+            vec!["Check the setting agent.login_file, or run `claude` once and sign in.".into()],
+        ),
+        Some(f) => check(
+            "sign-in",
+            Level::Ok,
+            format!("the agent program's sign-in file is there ({}); Workroom does not open it", f.display()),
+            vec![],
+        ),
+        None if meant_none => check(
+            "sign-in",
+            Level::Ok,
+            "none is shown to the agent, as your settings say (agent.login_file is none). A task on an account \
+             with a model server of your own or an API key needs none",
+            vec![],
+        ),
+        None => check(
+            "sign-in",
+            Level::Warn,
+            "no sign-in file for the agent program was found",
+            vec![
+                "Run `claude` once and sign in. Workroom never asks for your sign-in and never reads it.".into(),
+                "If the agent signs in another way, this is not a problem. To say that no sign-in is meant: workroom config set agent.login_file none".into(),
+            ],
+        ),
+    }
+}
+
 /// The checks that depend on the settings: the agent program, its sign-in, the data folder and the port.
 pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -> Vec<Check> {
     let mut out = Vec::new();
@@ -536,31 +573,8 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
                     ),
                 },
             );
-            out.push(match &agent.login_file {
-                Some(f) if !f.exists() => check(
-                    "sign-in",
-                    Level::Warn,
-                    format!("the sign-in file {} is not there, so none is shown to the agent", f.display()),
-                    vec![
-                        "Check the setting agent.login_file, or run `claude` once and sign in.".into(),
-                    ],
-                ),
-                Some(f) => check(
-                    "sign-in",
-                    Level::Ok,
-                    format!("the agent program's sign-in file is there ({}); Workroom does not open it", f.display()),
-                    vec![],
-                ),
-                None => check(
-                    "sign-in",
-                    Level::Warn,
-                    "no sign-in file for the agent program was found",
-                    vec![
-                        "Run `claude` once and sign in. Workroom never asks for your sign-in and never reads it.".into(),
-                        "If the agent signs in another way, this is not a problem.".into(),
-                    ],
-                ),
-            });
+            let set = settings.var("WORKROOM_AGENT_LOGIN_FILE");
+            out.push(sign_in_check(agent.login_file.as_deref(), set.as_deref()));
         }
     }
     out.extend(key_accounts(settings, user_home.as_deref(), &data));
@@ -871,6 +885,28 @@ mod tests {
         assert!(
             !fix.contains("sudo -n"),
             "the program never runs sudo itself: {fix}"
+        );
+    }
+
+    #[test]
+    fn a_sign_in_that_is_none_on_purpose_is_no_warning() {
+        let meant = sign_in_check(None, Some("none"));
+        assert!(
+            meant.level == Level::Ok && meant.said.contains("as your settings say"),
+            "{}",
+            meant.said
+        );
+        // Nothing set and nothing found is still worth a word, and so is a file that was named and is gone.
+        assert!(sign_in_check(None, None).level == Level::Warn);
+        assert!(sign_in_check(None, Some("")).level == Level::Warn);
+        let gone = sign_in_check(
+            Some(Path::new("/nonexistent/sign-in.json")),
+            Some("/nonexistent/sign-in.json"),
+        );
+        assert!(
+            gone.level == Level::Warn && gone.said.contains("is not there"),
+            "{}",
+            gone.said
         );
     }
 

@@ -29,7 +29,7 @@ def check(ok, what, detail=""):
 
 
 # The version of "Before you start" this program shows, as a script that accepts it must name it.
-CONSENT = "6"
+CONSENT = "7"
 
 
 class Workroom:
@@ -3679,6 +3679,10 @@ def local_models(base, others):
         text = json.dumps(c)
         check(c["accepted"] is False and "account local" in text and f"your own model server {url}" in text and "no sign-in file" in text,
               "offering the account asks \"Before you start\" again, which names its server and that it has no sign-in", text[:700])
+        can = " | ".join(c["text"]["can"])
+        check("account local or Claude Code, account page instead, in a task you choose it for, on a model server of your own: with no sign-in and no key" in can
+              and "instead, in a task you choose it for: with your sign-in" not in can,
+              "\"Before you start\" says of a local-model account that it runs on your own server with no sign-in, not \"with your sign-in\"", can[:900])
         h.ok("POST", "/api/consent", {"hash": c["hash"]})
 
         # An account whose server is this page: the page answers an agent's requests, so its task does not start.

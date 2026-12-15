@@ -4,6 +4,14 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- "Before you start" follows the accounts that are there. It said "Use your Claude sign-in: their work counts
+  against your Claude plan" with no sign-in shown, "with your sign-in" of an account on a model server of your
+  own, and "they can't reach their model" while such an account was offered. Now a sign-in is named only where
+  one is shown, and each other account a task can run is said as what it is: a sign-in, a model server of your
+  own (no sign-in, no key, nothing billed to a plan), or an API key (billed to the key's account). **The text
+  changed in what it says, so it is version 7 and is shown again**; the rule for what an earlier acceptance
+  covers is unchanged. `workroom doctor` no longer warns of a missing sign-in when the settings say `none`
+  (`agent.login_file`), and says how to set that.
 - The commit Workroom makes of a turn's work is named after the item and the step the turn ran in:
   `Add a dark mode (Building, turn 2)`, with `Workroom item T7, turn 2.` under it. Before, it was the first line
   of what the agent was told (`T7 turn 2: ...`), which on a workflow is the step's prompt and so the same for
