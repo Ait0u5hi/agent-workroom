@@ -4,6 +4,22 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Budgets ([docs/budgets.md](docs/budgets.md)). Every turn of an agent is metered with what its program itself
+  reported: tokens in, out and of the cache, the model, and a cost in US dollars where the program names one
+  (Claude Code's `total_cost_usd`, which is its own estimate; an ACP agent's optional `cost` when it is in USD).
+  Workroom has no price list: what was not reported is kept as unknown with the reason, never as 0. A turn's
+  `turn.end` entry of the record has the same under `usage`. You set limits in the settings file,
+  `[budgets.ID]` with `scope` (`account:ID`, `org:ID`, `workflow:ORG/ID` or `item`), `measure` (`usd`, `tokens`,
+  `turns`), `limit`, `period` (`day`, `week`, `month` in a `tz`, or `total`) and `warn_at`. They are checked
+  before a turn starts and only then: at its limit a budget refuses the turn with 409 and why (a workflow's item
+  is flagged for you), past `warn_at` the item is told once in the period, and a running turn is never ended. A
+  budget in dollars or tokens on an agent that reports none says that it cannot measure the turn, and does not
+  stop it. New: `GET /api/budgets`, `POST /api/budgets`, `/api/budgets/ID`, `/api/budgets/ID/remove`,
+  `POST /api/budgets/ID/allow {"turns": N}` to let more turns through in a period, `GET /api/usage?by=account|org|item|day`,
+  the command `workroom usage`, a line for each budget in `workroom doctor`, and the record's
+  `settings.budget.add|change|remove`, `budget.warn`, `budget.stop`, `budget.allow`, `budget.pass` and
+  `budget.unmeasured`. A database from before gets the new tables empty; turns that ran before are not metered.
+  New dependency: `jiff`, for calendar periods across time zones and clock changes.
 - The example review workflow (`docs/examples/workflows/build-and-review.yaml`) uses the new step options: its
   reviewer has `access: read` and `show: [diff, last_message]`, its builder `show: [last_message]`, and the
   findings go back as the reviewer's reply. The file `REVIEW.md` is gone from its prompts; a copy of the earlier

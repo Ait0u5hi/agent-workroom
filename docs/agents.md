@@ -170,6 +170,10 @@ Accounts are listed and changed over the API, and each change is in the record, 
 No sign-in file or token is read for this, and Workroom does nothing with it by itself: a task stays on its account
 when a quota is used up.
 
+What your own turns used is another thing: Workroom keeps what each program reported for every turn (tokens, and a
+cost where the program names one), and you can set limits on it for an account, an organization, a workflow or
+each item. That is in [budgets.md](budgets.md).
+
 `workroom config` reads and checks these tables with the rest of the file, but has no command that writes them: edit
 the file (`workroom config path` says where it is), or use the API. A running Workroom reads the file again when it
 changes.
