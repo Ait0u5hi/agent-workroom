@@ -151,6 +151,39 @@ it was before. What is promised of them:
 - **The layout is not the workflow.** Where the boxes of the graph are drawn is in a side file
   (`workflows/.layout/ID.json`) that nothing but drawing reads.
 
+A tool (`agent/src/mcp.rs`, `engine/mcp.rs`, [agents.md](agents.md#tools-mcp-servers)) is an MCP server of this
+machine, a table `[mcp.ID]` of the settings file: a program, or a remote server over HTTPS. What is promised of them:
+
+- **A task is given its agent's servers and no other.** A named agent's file names tools by id; the task keeps those
+  ids, and each turn takes what the ids are from the settings as they are then. Claude Code is started with
+  `--mcp-config` on a list Workroom wrote, shown read-only in the sandbox, and always with `--strict-mcp-config`:
+  a `.mcp.json` in the work copy, the program's own lists and a plugin's are not loaded. With no tools there is no
+  list and no server. An ACP agent is given the same servers in `session/new`, a remote one only when it said it
+  takes them. A tool that is gone from the settings, or whose program is not there, stops the task: it is not run
+  with fewer.
+- **The files of an organization cannot bring one.** An agent's file holds ids only; an id that is no table of the
+  settings leaves that agent out. What a tool runs or reaches is written where the machine's settings are, and
+  "Before you start" names each tool and asks again when one is added or changed.
+- **A program is fenced as the agent is.** It is started by the agent program inside the session's sandbox: the same
+  files, and no network but the task's list. Its one file is shown read-only when the sandbox does not show it
+  already, and a path among private files or at any account's sign-in is refused, as for a tool folder.
+- **A remote server widens one task's list by one place.** Its host and port are added to the network list of the
+  entry built for a task whose agent names it (`AgentEntry::with_mcp`), never to the settings' own entries: another
+  agent, or the same project's task without that tool, is refused the place by the proxy. A tool's address that is
+  this page is refused, as a model server's is.
+- **No key is held.** A table has no key for a header or a secret, and a value shaped like one is refused before it
+  is written or recorded. The proxy still adds nothing.
+- **A call is asked about like any other tool's.** It comes to the person's rules as one of the other tools, by its
+  name; nothing about MCP is allowed by default.
+- **What this does not hold.** A program a person adds runs with what the agent program can read, its sign-in file
+  included while that is shown, and answers the agent: the wall keeps Claude Code's own tools from the sign-in, and
+  its hook looks at an MCP tool's input as at any other, but a server is not held by rules on paths. The check for
+  keys goes by shape. An ACP agent's own lists of MCP servers in the work copy are not kept out: ACP cannot say
+  "no other", so what a repository brings to those programs runs inside the same sandbox, with the same network
+  list. A test in `tests/flow.py` holds the rest: only the agent's servers are passed, a repository's `.mcp.json`
+  is not loaded, the remote place is reached by the task that uses it and refused to one that does not, and the
+  program does not see a file of the host.
+
 A local-model account (`agent/src/server.rs`) names a model server of the person's own in place of a login: an
 address that is a scheme, a host and a port and nothing more, and a model. Workroom has no agent loop of its own: the
 unmodified program (Claude Code, for now) runs in the same sandbox, told where its model is with its own variables.

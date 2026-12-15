@@ -4,6 +4,17 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- **Tools (MCP servers) for named agents.** A tool is a table `[mcp.ID]` of the settings file: a program that runs
+  inside the agent's sandbox (`command`, `args`, `env`) or a remote server over HTTPS (`url`). A named agent's file
+  lists the tools its tasks are given (`tools: [docs, search]`); an agent that lists none gets no MCP server at all.
+  Claude Code is given exactly those servers (`--mcp-config` with `--strict-mcp-config`, so a repository's
+  `.mcp.json` is not loaded), an ACP agent gets them in `session/new`. A remote tool's host and port are on the
+  network list of the task that uses it and of no other. Each call of a tool asks first, under the rule for other
+  tools. No key is taken: a value that looks like one is refused, and a server that needs a token is not supported
+  yet. `GET /api/mcp` lists the tools with the agents that name them, `POST /api/mcp`, `/api/mcp/ID` and
+  `/api/mcp/ID/remove` change them (`settings.mcp.add`, `.change`, `.remove` in the record), and "Before you
+  start" names each tool and asks again when one is added or changed. Antigravity CLI's own `mcp_config.json` in
+  its home folder is removed before each turn. See [docs/agents.md](docs/agents.md#tools-mcp-servers).
 - **Removed, reversing earlier choices on purpose:** the built-in review and the keeping of agents' decisions.
   Workroom is where you set up agents and write the steps they work in; whether a second agent reviews, and when,
   is yours to say, so it is a step of a workflow now and not a part of every task.

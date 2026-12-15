@@ -25,6 +25,10 @@ There are no dates. The order is what the next piece needs.
 - Local models: an account that runs Claude Code on a model server of your own, which is the only place its tasks
   reach ([agents.md](agents.md#local-models)), and what each account says of its own use
 
+- Tools: MCP servers of this machine in the settings file, named by a named agent's file, given to that agent's
+  tasks and to no other; a program runs inside the sandbox, a remote server adds one place to one task's network
+  ([agents.md](agents.md#tools-mcp-servers)). In files and over the API; no page yet, and no keys
+
 ## Next
 
 - **Workflows, what is left**: an outcome reported by a tool call in place of the last line; a changed workflow
@@ -42,7 +46,10 @@ There are no dates. The order is what the next piece needs.
 - A first real turn with Antigravity CLI and Copilot CLI (built, through the Agent Client Protocol, and tried so far
   with a stand-in), and a real turn with the sign-in taken out before the prompt
 - An account with an API key: the key kept outside the sandbox, bound to one place and one header, and added by the
-  proxy's side, where a local-model account's server is already joined
+  proxy's side, where a local-model account's server is already joined. A tool (MCP server) that needs a token
+  comes with the same store
+- Tools, what is left: a page for them, a project that narrows the tools its tasks may be given, and keeping an
+  ACP agent from loading MCP servers a repository names
 - A final name
 
 ## Not in the first version, on purpose
