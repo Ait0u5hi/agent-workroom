@@ -417,7 +417,10 @@ at; a followed or refused outcome also has `about`, the commit it was reported o
 `task.create` with its `parent`, a kept note as `workflow.note` (its step, turn, commit and hash; the text is in
 the item's conversation), and `workflow.interrupted` after a restart. A `start_agent` entry has `shown`: what
 the step's `show` added, with the commits of a diff. Your own choices are yours:
-`task.move` by `person` with `by: outcome`, `task.comment`, `workflow.stop`. A turn that no action started and
+`task.move` by `person` with `by: outcome`, `task.comment`, `workflow.stop`. An item's `task.create` names the
+account its own agent runs as (`account`) and, for each step of its workflow that names an agent, the account
+that agent runs as when the item is made (`step_agents`: `step`, `agent`, `account`); each turn's `turn.end` says
+the account it did run as. A turn that no action started and
 that another agent than the last one takes is there as `task.agent` (the step, the agent, the account it runs
 with, and what it was told first).
 

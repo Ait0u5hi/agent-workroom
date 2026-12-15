@@ -3742,6 +3742,27 @@ def local_models(base, others):
         check(abs(dv["turns"][-1]["cost_usd"] - 0.001) < 1e-9 and dv["turns"][-1]["no_cost"] == "" and abs(dend["cost_usd"] - 0.001) < 1e-9 and dend["no_cost"] == "",
               "a turn on a signed-in account keeps the cost its program reported", str((dv["turns"][-1], dend.get("cost_usd"))))
 
+        # As in a real run: an item made with no agent of its own, on a workflow whose step names an agent that runs
+        # on the local model. The record says at its making which account each step's agent runs as.
+        root = cfg.parent
+        (root / "agents").mkdir(exist_ok=True)
+        (root / "agents" / "onlocal.md").write_text("---\nname: On local\nkind: claude\naccount: local\n---\nlocal-rule\n")
+        h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("local-flow", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("build", "Building", "active", agent="onlocal", on={"enter": ["start_agent"]}),
+            step_yaml("finished", "Finished", "done"))})
+        tw = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Steps on the local model", "prompt": "say built here", "workflow": "local-flow"})["id"]
+        made = record_of(h, tw, "task.create")[-1]
+        h.ok("POST", f"/api/tasks/{tw}/move", {"step": "build"})
+        vw = h.wait(tw, lambda v: rested(v) and len(v["turns"]) == 1 and v["turns"][0]["state"] == "done", secs=60)
+        endw = record_of(h, tw, "turn.end")[-1]
+        check(made["account"] == "claude" and made["step_agents"] == [{"step": "build", "agent": "onlocal", "account": "local"}]
+              and endw["account"] == "local" and endw["cost_usd"] is None and vw["workflow"]["reply_to"]["account"] == "local",
+              "an item whose step's agent runs on the local model says so in the record of its making, beside its own agent's account",
+              str(({k: made.get(k) for k in ("account", "step_agents")}, endw.get("account"), vw["workflow"]["reply_to"])))
+        td_made = record_of(h, td, "task.create")[-1]
+        check("step_agents" not in td_made and td_made["account"] == "claude", "an item on the built-in workflow names its one account, as before", str(td_made)[:300])
+
         # An account with a sign-in is given no base address, token or key: the program would prefer them to its sign-in.
         said = says(vd)
         check(all(f"{n} is not set" in said for n in envs) and "no model server: ANTHROPIC_BASE_URL is not set" in said

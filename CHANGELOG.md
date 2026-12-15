@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The record of an item's making (`task.create`) says which account each step's agent runs as (`step_agents`),
+  beside `account`, which is the item's own agent's. Before, an item whose every step ran on a local-model
+  account read in the record as made for the default one.
 - A budget's refusal is worded for a person: what is used up, and that you can raise its limit or allow more
   turns. The requests that do it are no longer in the sentence: the 409 answer has them as `api`
   (`allow_more_turns`, `raise_limit`) beside `error`, and the item's note under `budget.api`. The answer to
