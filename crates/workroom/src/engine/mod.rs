@@ -52,6 +52,7 @@ mod settings_page;
 mod tasks;
 mod turn;
 mod usage;
+mod workflows;
 use proxy::Proxy;
 
 /// The longest line taken from the agent. A longer one ends the turn.
@@ -592,7 +593,9 @@ impl Engine {
                 c,
                 "UPDATE tasks SET state = ?1, note = ?2 WHERE id = ?3",
                 params![state, note, task_id],
-            )
+            )?;
+            // A task on the built-in workflow is in the step its state gives it.
+            workflows::follow_builtin(c, task_id, state)
         });
         self.emit(task_id, 0, "state", json!({"state": state, "note": note}));
     }

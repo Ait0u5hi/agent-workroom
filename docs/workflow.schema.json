@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Workroom workflow",
+  "description": "One workflow of an organization: workflows/ID.yaml. See docs/workflows.md. Beyond what a schema can say, Workroom refuses anchors, aliases, tags and a second document, a step that is named and not there, an agent that is not a named agent of the organization, and a prompt that leaves the organization's folder.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "id", "name", "start", "steps"],
+  "properties": {
+    "schema": { "const": 1, "description": "The version of this format." },
+    "id": { "$ref": "#/$defs/word", "description": "The file's name without .yaml. Not simple, which is the built-in workflow." },
+    "name": { "type": "string", "minLength": 1, "maxLength": 60, "description": "Free text, one line." },
+    "about": { "type": "string", "maxLength": 300, "description": "One line about it." },
+    "start": { "$ref": "#/$defs/word", "description": "The id of the step a new item is in." },
+    "steps": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "$ref": "#/$defs/step" } }
+  },
+  "$defs": {
+    "word": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "maxLength": 40,
+      "description": "A fixed word: a lower-case letter, then lower-case letters, digits and dashes."
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "category"],
+      "properties": {
+        "id": { "$ref": "#/$defs/word", "description": "Fixed: items and the record name the step by it." },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60, "description": "Free text, one line: the column's title." },
+        "category": {
+          "enum": ["backlog", "active", "waiting", "done", "stopped"],
+          "description": "What kind of step this is. done and stopped are final."
+        },
+        "agent": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "maxLength": 40,
+          "description": "A named agent of the same organization, by its file's name. Never a login or a model."
+        },
+        "prompt": {
+          "type": "string",
+          "pattern": "^[^/~.\\\\][^\\\\]*\\.(md|txt)$",
+          "maxLength": 200,
+          "description": "A .md or .txt file inside the organization's folder, written from that folder."
+        },
+        "max_visits": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 3,
+          "description": "How often one item may come into this step."
+        },
+        "on_cap": { "$ref": "#/$defs/word", "description": "The step an item goes to when it has been here max_visits times." },
+        "manual": { "type": "boolean", "default": true, "description": "May a person move an item into this step by hand?" },
+        "on": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Actions by what sets them off, each list in the order written.",
+          "properties": {
+            "enter": { "$ref": "#/$defs/actions" },
+            "turn_end": { "$ref": "#/$defs/actions" },
+            "comment": { "$ref": "#/$defs/actions" },
+            "children_done": { "$ref": "#/$defs/actions" }
+          }
+        },
+        "outcomes": {
+          "type": "object",
+          "maxProperties": 20,
+          "propertyNames": { "$ref": "#/$defs/word" },
+          "additionalProperties": { "$ref": "#/$defs/word" },
+          "description": "A word, and the step it leads to."
+        }
+      }
+    },
+    "actions": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/action" } },
+    "action": {
+      "oneOf": [
+        { "enum": ["start_agent", "use_outcome", "wait_for_person"] },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["move_to"],
+          "properties": { "move_to": { "$ref": "#/$defs/word" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["run_command"],
+          "properties": {
+            "run_command": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["run"],
+              "properties": {
+                "run": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 50,
+                  "items": { "type": "string", "maxLength": 1000 },
+                  "description": "The program and its words, one per item. Never one line for a shell; nothing is filled in."
+                },
+                "timeout": { "type": "integer", "minimum": 1, "maximum": 3600, "default": 600, "description": "Seconds." }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["create_items"],
+          "properties": {
+            "create_items": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 20,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["title"],
+                "properties": {
+                  "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+                  "prompt": { "type": "string" },
+                  "workflow": { "$ref": "#/$defs/word" }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -13,6 +13,8 @@ mod password;
 mod record;
 mod settings;
 mod setup;
+mod workflows;
+mod yaml;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

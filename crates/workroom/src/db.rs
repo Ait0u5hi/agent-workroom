@@ -47,6 +47,8 @@ CREATE TABLE IF NOT EXISTS decision_levels (project_id INTEGER NOT NULL, area TE
 CREATE TABLE IF NOT EXISTS queued (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, text TEXT NOT NULL,
   extra TEXT NOT NULL DEFAULT '', now INTEGER NOT NULL DEFAULT 0, created_ts INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS queued_task ON queued (task_id, id);
+CREATE TABLE IF NOT EXISTS workflow_versions (sha TEXT PRIMARY KEY, workflow TEXT NOT NULL, text TEXT NOT NULL,
+  parsed TEXT NOT NULL, created_ts INTEGER NOT NULL);
 ";
 
 fn err(e: rusqlite::Error) -> String {
@@ -103,6 +105,13 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("tasks", "org_notes"),
         // what a project is: empty for a person's own, "chats" for the one Workroom keeps for quick chats
         ("projects", "kind"),
+        // the workflow the task is on, by its id, and the SHA-256 of its file as it was when the task was made:
+        // the version the task follows, kept in workflow_versions
+        ("tasks", "workflow"),
+        ("tasks", "workflow_sha"),
+        // the step of that workflow the task is in, and how often it has been in each step, as a JSON map
+        ("tasks", "step"),
+        ("tasks", "visits"),
     ] {
         let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?
             .iter()
@@ -132,6 +141,34 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
                 .map_err(err)?;
         }
     }
+    workflows(conn)
+}
+
+/// The built-in workflow is kept as a version like any other, and a task from before workflows is on it, in the
+/// step its state gives it (`workflows::builtin_step`), with one visit to each step it has been in for certain.
+fn workflows(conn: &Connection) -> Result<(), String> {
+    use crate::workflows::{builtin, sha_of, BUILTIN, BUILTIN_TEXT};
+    let sha = sha_of(BUILTIN_TEXT);
+    conn.execute(
+        "INSERT OR IGNORE INTO workflow_versions (sha, workflow, text, parsed, created_ts) VALUES (?1, ?2, ?3, ?4, ?5)",
+        rusqlite::params![
+            sha,
+            BUILTIN,
+            BUILTIN_TEXT,
+            builtin().json().to_string(),
+            ledger::record::now_ts() as i64
+        ],
+    )
+    .map_err(err)?;
+    conn.execute(
+        "UPDATE tasks SET workflow = ?1, workflow_sha = ?2, \
+           step = CASE state WHEN 'new' THEN 'todo' WHEN 'merged' THEN 'done' WHEN 'discarded' THEN 'stopped' ELSE 'doing' END, \
+           visits = CASE state WHEN 'new' THEN '{\"todo\":1}' WHEN 'merged' THEN '{\"doing\":1,\"done\":1,\"todo\":1}' \
+             WHEN 'discarded' THEN '{\"stopped\":1,\"todo\":1}' ELSE '{\"doing\":1,\"todo\":1}' END \
+         WHERE workflow = ''",
+        rusqlite::params![BUILTIN, sha],
+    )
+    .map_err(err)?;
     Ok(())
 }
 
@@ -208,6 +245,61 @@ mod tests {
         assert_eq!(
             s["reviewed_head"], "",
             "the later columns are there, once, with their default"
+        );
+    }
+
+    #[test]
+    fn a_task_from_before_workflows_is_on_the_built_in_one_in_the_step_of_its_state() {
+        use crate::workflows::{builtin, builtin_step, sha_of, BUILTIN_TEXT};
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        let states = [
+            "new",
+            "working",
+            "reviewing",
+            "idle",
+            "reviewed",
+            "merged",
+            "discarded",
+        ];
+        for state in states {
+            exec(
+                &conn,
+                "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (1, 't', 'p', ?1, 1)",
+                params![state],
+            )
+            .unwrap();
+        }
+        migrate(&conn).unwrap();
+        let sha = sha_of(BUILTIN_TEXT);
+        let tasks = rows(&conn, "SELECT * FROM tasks ORDER BY id", []).unwrap();
+        for (task, state) in tasks.iter().zip(states) {
+            let step = builtin_step(state);
+            assert_eq!(task["workflow"], "simple", "{state}");
+            assert_eq!(task["workflow_sha"], sha.as_str());
+            assert_eq!(task["step"], step, "{state}");
+            let visits: Value = serde_json::from_str(task["visits"].as_str().unwrap()).unwrap();
+            assert_eq!(visits[step], 1, "{state}: {visits}");
+            assert_eq!(visits["todo"], 1);
+        }
+        // The version they follow is kept, once, and reads as the built-in workflow.
+        let kept = rows(&conn, "SELECT * FROM workflow_versions", []).unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0]["text"], BUILTIN_TEXT);
+        let parsed: Value = serde_json::from_str(kept[0]["parsed"].as_str().unwrap()).unwrap();
+        assert_eq!(parsed, builtin().json());
+        // A second start changes nothing: a task that was moved since stays where it is.
+        exec(&conn, "UPDATE tasks SET step = 'done' WHERE id = 1", []).unwrap();
+        migrate(&conn).unwrap();
+        let first = one(&conn, "SELECT step FROM tasks WHERE id = 1", [])
+            .unwrap()
+            .unwrap();
+        assert_eq!(first["step"], "done");
+        assert_eq!(
+            rows(&conn, "SELECT * FROM workflow_versions", [])
+                .unwrap()
+                .len(),
+            1
         );
     }
 }

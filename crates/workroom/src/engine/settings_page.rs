@@ -210,9 +210,14 @@ impl Engine {
                 })
             })
             .collect();
+        let (workflow, workflow_now) = self.project_workflow_view(&project);
         Ok(json!({
             "project": project_id,
             "org": self.org_of_project(&project),
+            // The workflow the project names for its new tasks (none: its organization's default), and the one
+            // they get as the files are now.
+            "workflow": workflow,
+            "workflow_now": workflow_now,
             "path": dir,
             "allowed": self.project_allowed(project_id)?,
             "decision_areas": self.row("projects", project_id)?["decision_areas"],

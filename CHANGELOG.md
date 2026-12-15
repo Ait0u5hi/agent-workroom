@@ -4,6 +4,24 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Workflows, first part: the files. A workflow is the steps a task goes through, written by you as one YAML file,
+  `workflows/ID.yaml` in an organization's folder ([docs/workflows.md](docs/workflows.md), with a JSON Schema in
+  `docs/workflow.schema.json`): steps with a fixed `id`, a free `name` and one of five categories (`backlog`,
+  `active`, `waiting`, `done`, `stopped`), and the words that lead from one step to another. Workroom adds no step
+  of its own. A file is read as a strict part of YAML (no anchors, aliases, tags or second document), checked whole
+  (an unknown key, a step that is not there, an agent that is not a named agent of the organization, a prompt that
+  leaves the organization's folder, a command written as one line for a shell), and one that is wrong is said with
+  its line and not used. With no file a task is on the built-in workflow `simple` (to do, doing, done, stopped),
+  whose steps follow the task as before: nothing changes for a setup from before, and tasks from before are on it.
+  A project names the workflow of its new tasks (`workroom config project DIR set workflow ID`, or
+  `POST /api/projects/N/workflow`); else they get the organization's `default.yaml`, else `simple`; a task can name
+  one (`"workflow"` in `POST /api/tasks`). A task keeps the id and the SHA-256 of the file it was made with and
+  follows that version, whatever happens to the file. `POST /api/tasks/N/move` moves a task to a step by hand,
+  written to the record as `task.move`; `GET /api/board?project=N` is the project's board. `GET` and `POST
+  /api/orgs/ORG/workflows...` list, read, make, change and remove workflows and keep the layout side file
+  (`workflows/.layout/ID.json`), each change in the record; `workroom config workflows` lists and checks them.
+  **Nothing in a workflow runs yet:** triggers and actions are checked and kept, a move changes the step only, and
+  the page does not show workflows yet. New dependency: `yaml-rust2`, to read YAML.
 - Organizations: sets of your agents, as folders of plain files you can edit, copy and keep in git. The settings
   folder itself is the built-in organization `default`, so a setup from before works with nothing moved; another is
   `orgs/ID/` beside the settings file, with `org.md` (a header with `schema_version: 1`, `name` and an optional

@@ -558,6 +558,32 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "projects", id, "org"]) => {
             engine.set_project_org(id_of(id)?, body["org"].as_str().unwrap_or(""))
         }
+        // Workflows: files of an organization, the workflow a project's new tasks get, a person's move of a
+        // task, and a project's board.
+        ("GET", ["api", "orgs", org, "workflows"]) => engine.workflows_view(org),
+        ("POST", ["api", "orgs", org, "workflows"]) => engine.add_workflow(org, &body),
+        ("GET", ["api", "orgs", org, "workflows", id]) => engine.workflow_view(org, id),
+        ("POST", ["api", "orgs", org, "workflows", id]) => engine.change_workflow(org, id, &body),
+        ("POST", ["api", "orgs", org, "workflows", id, "layout"]) => {
+            engine.set_workflow_layout(org, id, &body)
+        }
+        ("POST", ["api", "orgs", org, "workflows", id, "remove"]) => {
+            engine.remove_workflow(org, id)
+        }
+        ("POST", ["api", "projects", id, "workflow"]) => {
+            engine.set_project_workflow(id_of(id)?, body["workflow"].as_str().unwrap_or(""))
+        }
+        ("POST", ["api", "tasks", id, "move"]) => engine.move_task(id_of(id)?, &body),
+        ("GET", ["api", "board"]) => {
+            let project = req
+                .query
+                .get("project")
+                .ok_or_else(|| no(400, "say which project: /api/board?project=N"))?;
+            engine.board(
+                id_of(project)?,
+                req.query.get("workflow").map(String::as_str),
+            )
+        }
         ("GET", ["api", "accounts"]) => engine.accounts_view(),
         ("POST", ["api", "accounts"]) => engine.add_account(&body),
         ("POST", ["api", "accounts", id]) => engine.change_account(id, &body),

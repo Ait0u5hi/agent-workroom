@@ -20,3 +20,4 @@ sha2 = "0.11.3"
 store = { path = "../store" }
 toml_edit = "0.25.21"
 worktree = { path = "../worktree" }
+yaml-rust2 = { version = "0.13.2", default-features = false }

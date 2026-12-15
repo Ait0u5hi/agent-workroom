@@ -1,0 +1,834 @@
+//! Workflows, from the page's side: an organization's workflow files listed, read, written and removed; which
+//! workflow a task is on and which step it is in; a person's move of a task; and a project's board.
+//!
+//! The files are the workflows (`crate::workflows`). The engine keeps of them only what a task was made with:
+//! the task's row holds the workflow's id and the SHA-256 of its file as it was then, and `workflow_versions`
+//! holds that file's text and parsed form under the hash. A task follows that version to its end, so a file that
+//! is changed, broken or deleted afterwards changes nothing for it.
+//!
+//! Nothing here runs a workflow. A task's step changes in two ways: by a person's move (`move_task`), which is
+//! written to the record as `task.move`; and, for a task on the built-in workflow, by following the task's state
+//! (`follow_builtin`), which is what a person did with the task and is in the record as that. Triggers and
+//! actions are kept in the stored version and carried out nowhere yet.
+
+use serde_json::{json, Value};
+
+use super::agents_page::SAVING;
+use super::orgs::{root, usable};
+use super::*;
+use crate::workflows::{self, Listed, Said, BUILTIN};
+
+fn said_json(said: &[Said]) -> Value {
+    said.iter().map(Said::json).collect()
+}
+
+/// A refusal that says everything that is wrong with a text, each with its line.
+fn refused(said: &[Said]) -> Refusal {
+    let lines: Vec<String> = said.iter().take(10).map(Said::line_text).collect();
+    no(400, format!("not saved: {}", lines.join("; ")))
+}
+
+/// The record's `file`: the file's place inside the settings folder, which names nothing of the machine.
+fn inside(root: &Path, file: &Path) -> String {
+    file.strip_prefix(root)
+        .unwrap_or(file)
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn subject_of(org: &str, id: &str) -> String {
+    format!("workflow/{org}/{id}")
+}
+
+/// A workflow's id as a request names it. One that cannot be an id is not found, whatever it would lead to as
+/// a path.
+fn workflow_id(id: &str) -> R<&str> {
+    if workflows::word_ok(id) {
+        Ok(id)
+    } else {
+        Err(no(404, format!("there is no workflow {id:?}")))
+    }
+}
+
+/// One workflow for a list: what it says, or what is wrong with it.
+fn listed_json(l: &Listed) -> Value {
+    let mut v = json!({
+        "id": l.id,
+        "builtin": l.builtin(),
+        "file": l.file.as_ref().map(|f| f.display().to_string()),
+        "sha": l.sha,
+    });
+    match &l.read {
+        Ok(p) => {
+            v["ok"] = json!(true);
+            v["name"] = json!(p.workflow.name);
+            v["about"] = json!(p.workflow.about);
+            v["start"] = json!(p.workflow.start);
+            v["steps"] = json!(p.workflow.steps.len());
+            v["warnings"] = said_json(&p.warnings);
+        }
+        Err(wrong) => {
+            v["ok"] = json!(false);
+            v["problem"] = json!(workflows::first(wrong));
+            v["problems"] = said_json(wrong);
+        }
+    }
+    v
+}
+
+/// The steps of a stored version as a board has them: by category in the fixed order, then in the file's order.
+fn board_steps(parsed: &Value) -> Vec<Value> {
+    let mut steps: Vec<Value> = parsed["steps"].as_array().cloned().unwrap_or_default();
+    steps.sort_by_key(|s| workflows::category_rank(s["category"].as_str().unwrap_or("")));
+    steps
+}
+
+fn step_of<'a>(parsed: &'a Value, id: &str) -> Option<&'a Value> {
+    parsed["steps"].as_array()?.iter().find(|s| s["id"] == id)
+}
+
+/// A task's count of visits to each step, from its row.
+fn visits_of(task: &Value) -> Value {
+    task["visits"]
+        .as_str()
+        .and_then(|t| serde_json::from_str::<Value>(t).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}))
+}
+
+/// Keep a task on the built-in workflow in the step its state gives it. Called with every change of a task's
+/// state; a task on a workflow of the person's own is left where it is.
+pub(super) fn follow_builtin(c: &Connection, task_id: i64, state: &str) -> Result<(), String> {
+    let Some(task) = db::one(
+        c,
+        "SELECT workflow, step, visits FROM tasks WHERE id = ?1",
+        params![task_id],
+    )?
+    else {
+        return Ok(());
+    };
+    let to = workflows::builtin_step(state);
+    if task["workflow"] != BUILTIN || task["step"] == to {
+        return Ok(());
+    }
+    let mut visits = visits_of(&task);
+    visits[to] = json!(visits[to].as_i64().unwrap_or(0) + 1);
+    db::exec(
+        c,
+        "UPDATE tasks SET step = ?1, visits = ?2 WHERE id = ?3",
+        params![to, visits.to_string(), task_id],
+    )
+    .map(|_| ())
+}
+
+/// What a new task is put on.
+pub(super) struct Placed {
+    pub id: String,
+    pub sha: String,
+    pub step: String,
+    pub visits: String,
+}
+
+impl Engine {
+    /// The workflow a project names for its new tasks, when it names one.
+    fn workflow_named_by(&self, project: &Value) -> Option<String> {
+        self.agents()
+            .workflows
+            .get(project["path"].as_str().unwrap_or(""))
+            .cloned()
+    }
+
+    /// The workflow a new task of a project gets where the task names none: the project's own, else its
+    /// organization's `default.yaml`, else the built-in one.
+    fn default_workflow(&self, project: &Value, org: &str) -> String {
+        self.workflow_named_by(project).unwrap_or_else(|| {
+            crate::orgs::root()
+                .map_or(BUILTIN, |root| workflows::default_of(&root, org))
+                .to_string()
+        })
+    }
+
+    /// One workflow of an organization as its file is now. The built-in one needs no settings folder.
+    fn load_workflow(&self, org: &str, id: &str) -> Option<Listed> {
+        match crate::orgs::root() {
+            Some(root) => workflows::load(&root, org, id),
+            None => workflows::load(Path::new(""), org, BUILTIN).filter(|_| id == BUILTIN),
+        }
+    }
+
+    /// Keep a version of a workflow under its hash, when it is not kept already.
+    fn keep_version(&self, l: &Listed) -> R<()> {
+        let parsed = l.usable().map_err(|why| no(409, why))?.json().to_string();
+        self.db(|c| {
+            db::exec(
+                c,
+                "INSERT OR IGNORE INTO workflow_versions (sha, workflow, text, parsed, created_ts) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![l.sha, l.id, l.text, parsed, now()],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// The parsed form of a kept version.
+    fn version(&self, sha: &str) -> R<Value> {
+        let row = self
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT parsed FROM workflow_versions WHERE sha = ?1",
+                    params![sha],
+                )
+            })?
+            .ok_or_else(|| {
+                no(
+                    500,
+                    format!("the workflow version {sha} is not in the database"),
+                )
+            })?;
+        serde_json::from_str(row["parsed"].as_str().unwrap_or("")).map_err(|e| {
+            no(
+                500,
+                format!("the workflow version {sha} cannot be read: {e}"),
+            )
+        })
+    }
+
+    /// Where a new task starts: on the workflow it names, else its project's default, as the file is now. A
+    /// workflow that is not there or cannot be used refuses the task; it is never made on another one. A quick
+    /// chat is on the built-in workflow.
+    pub(super) fn place_new_task(
+        &self,
+        project: &Value,
+        org: &str,
+        named: Option<&str>,
+        chat: bool,
+    ) -> R<Placed> {
+        let id = match named {
+            _ if chat => BUILTIN.to_string(),
+            Some(id) => id.to_string(),
+            None => self.default_workflow(project, org),
+        };
+        let how = if named.is_some() {
+            "name another, or none"
+        } else if self.workflow_named_by(project).is_some() {
+            "this project names it: mend the file, or name another (workroom config project DIR set workflow ID)"
+        } else {
+            "it is this organization's default.yaml: mend the file, or name another workflow for the task"
+        };
+        let l = self
+            .load_workflow(org, &id)
+            .filter(|_| workflows::word_ok(&id))
+            .ok_or_else(|| {
+                no(
+                    400,
+                    format!("the organization {org:?} has no workflow {id:?}: {how}"),
+                )
+            })?;
+        let w = l.usable().map_err(|why| {
+            no(
+                400,
+                format!("the workflow {id:?} cannot be used: {why}. {how}"),
+            )
+        })?;
+        let step = w.start.clone();
+        self.keep_version(&l)?;
+        Ok(Placed {
+            id,
+            sha: l.sha,
+            visits: json!({ step.as_str(): 1 }).to_string(),
+            step,
+        })
+    }
+
+    /// The person's projects of an organization that name a workflow, by their ids.
+    fn projects_naming(&self, org: &str, id: &str) -> R<Vec<Value>> {
+        let all = self.db(|c| db::rows(c, "SELECT * FROM projects ORDER BY id", []))?;
+        Ok(all
+            .into_iter()
+            .filter(|p| {
+                p["kind"] != chats::CHATS
+                    && self.org_of_project(p) == org
+                    && self.workflow_named_by(p).as_deref() == Some(id)
+            })
+            .collect())
+    }
+
+    /// Every workflow of an organization as its files are now, the built-in one first.
+    pub fn workflows_view(&self, org: &str) -> R<Value> {
+        let root = root()?;
+        usable(org)?;
+        let default = workflows::default_of(&root, org);
+        let listed: Vec<Value> = workflows::list(&root, org)
+            .iter()
+            .map(|l| {
+                let mut v = listed_json(l);
+                // The built-in one is never the file of its name.
+                v["default"] = json!(l.id == default && (l.builtin() || l.id != BUILTIN));
+                v
+            })
+            .collect();
+        Ok(json!({
+            "org": org,
+            "folder": workflows::folder_of(&root, org).display().to_string(),
+            "default": default,
+            "categories": workflows::CATEGORIES,
+            "workflows": listed,
+        }))
+    }
+
+    /// One workflow: its text as it is, what it says, its arrows and its layout. One whose file is wrong is shown
+    /// with its text and what is wrong, so it can be mended here.
+    pub fn workflow_view(&self, org: &str, id: &str) -> R<Value> {
+        let root = root()?;
+        usable(org)?;
+        let id = workflow_id(id)?;
+        let l = workflows::load(&root, org, id)
+            .ok_or_else(|| no(404, format!("there is no workflow {id:?}")))?;
+        let mut v = listed_json(&l);
+        v["org"] = json!(org);
+        v["text"] = json!(l.text);
+        v["default"] = json!(workflows::default_of(&root, org) == id);
+        v["projects"] = json!(self
+            .projects_naming(org, id)?
+            .iter()
+            .map(|p| p["id"].clone())
+            .collect::<Vec<_>>());
+        match &l.read {
+            Ok(p) => {
+                let (positions, problem) = workflows::read_layout(&root, org, &p.workflow);
+                v["workflow"] = p.workflow.json();
+                v["edges"] = p.workflow.edges_json();
+                v["layout"] = json!({"schema": 1, "positions": workflows::positions_json(&positions), "problem": problem});
+            }
+            Err(_) => {
+                v["workflow"] = Value::Null;
+                v["edges"] = json!([]);
+                v["layout"] = json!({"schema": 1, "positions": {}, "problem": null});
+            }
+        }
+        Ok(v)
+    }
+
+    /// A new workflow from its text. Its id is the `id` the text has (or the one given, which the text must
+    /// then have). With `"check": true` the text is read and nothing is written: the answer says what a file
+    /// with it would be.
+    pub fn add_workflow(&self, org: &str, body: &Value) -> R<Value> {
+        let root = root()?;
+        usable(org)?;
+        let text = body["text"]
+            .as_str()
+            .ok_or_else(|| no(400, "send the workflow's text as {\"text\": \"...\"}"))?;
+        let id = match body["id"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(id) => id.to_string(),
+            None => text
+                .lines()
+                .find_map(|l| l.strip_prefix("id:"))
+                .map(|rest| {
+                    let rest = rest.split(" #").next().unwrap_or("").trim();
+                    rest.trim_matches(|c| c == '"' || c == '\'').to_string()
+                })
+                .unwrap_or_default(),
+        };
+        if body["check"] == json!(true) {
+            let read = workflows::parse(&id, text).and_then(|mut p| {
+                let (wrong, warn) = workflows::check_in(&root, org, &p.workflow);
+                if wrong.is_empty() {
+                    p.warnings.extend(warn);
+                    Ok(p)
+                } else {
+                    Err(wrong)
+                }
+            });
+            return Ok(match read {
+                Ok(p) => json!({
+                    "ok": true, "written": false, "id": id, "sha": workflows::sha_of(text),
+                    "workflow": p.workflow.json(), "edges": p.workflow.edges_json(), "warnings": said_json(&p.warnings),
+                }),
+                Err(wrong) => json!({
+                    "ok": false, "written": false, "id": id,
+                    "problem": workflows::first(&wrong), "problems": said_json(&wrong),
+                }),
+            });
+        }
+        if id.is_empty() {
+            // The text says what is wrong with it, the missing id included.
+            return Err(match workflows::parse("", text) {
+                Err(wrong) => refused(&wrong),
+                Ok(_) => no(400, "not saved: the text has no id"),
+            });
+        }
+        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        if id != BUILTIN && workflows::word_ok(&id) && workflows::file_of(&root, org, &id).exists()
+        {
+            return Err(no(
+                409,
+                format!(
+                    "there is a workflow {id:?} already: change it, or give this one another id"
+                ),
+            ));
+        }
+        let (file, parsed) = workflows::save(&root, org, &id, text).map_err(|w| refused(&w))?;
+        let sha = workflows::sha_of(text);
+        let detail = json!({"org": org, "id": id, "name": parsed.workflow.name, "file": inside(&root, &file), "sha": sha, "text": text});
+        if let Err(e) = self.rec("person", "workflow.add", &subject_of(org, &id), detail) {
+            let _ = std::fs::remove_file(&file);
+            return Err(no(
+                500,
+                format!(
+                    "the change could not be written to the record ({e}), so it was taken back"
+                ),
+            ));
+        }
+        self.emit(0, 0, "state", json!({"workflow": id, "org": org}));
+        Ok(
+            json!({"ok": true, "id": id, "sha": sha, "workflow": parsed.workflow.json(), "edges": parsed.workflow.edges_json(),
+                "warnings": said_json(&parsed.warnings)}),
+        )
+    }
+
+    /// A workflow's text replaced. The new text is read first, and written exactly as it was sent. Tasks made
+    /// before keep the version they were made with. With `base_sha`, refused when the file is another version
+    /// by now: someone changed it meanwhile.
+    pub fn change_workflow(&self, org: &str, id: &str, body: &Value) -> R<Value> {
+        let root = root()?;
+        usable(org)?;
+        let id = workflow_id(id)?;
+        if id == BUILTIN {
+            return Err(no(
+                409,
+                "simple is the built-in workflow and is not changed: make one of your own (default.yaml is what new tasks get)",
+            ));
+        }
+        let text = body["text"]
+            .as_str()
+            .ok_or_else(|| no(400, "send the workflow's text as {\"text\": \"...\"}"))?;
+        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let file = workflows::file_of(&root, org, id);
+        let before = std::fs::read_to_string(&file)
+            .map_err(|_| no(404, format!("there is no workflow {id:?}")))?;
+        let was = workflows::sha_of(&before);
+        if body["base_sha"].as_str().is_some_and(|base| base != was) {
+            return Err(no(
+                409,
+                "not saved: the file was changed since you read it. Read it again, then change it.",
+            ));
+        }
+        let sha = workflows::sha_of(text);
+        if before == text {
+            return Ok(json!({"ok": true, "id": id, "sha": sha, "same": true}));
+        }
+        let (_, parsed) = workflows::save(&root, org, id, text).map_err(|w| refused(&w))?;
+        let detail = json!({"org": org, "id": id, "name": parsed.workflow.name, "file": inside(&root, &file), "sha": sha, "was": was, "text": text});
+        if let Err(e) = self.rec("person", "workflow.change", &subject_of(org, id), detail) {
+            let undone = std::fs::write(&file, &before).is_ok();
+            return Err(no(
+                500,
+                format!(
+                    "the change could not be written to the record ({e}), so it {}",
+                    if undone {
+                        "was taken back"
+                    } else {
+                        "is in the file but NOT in the record"
+                    }
+                ),
+            ));
+        }
+        self.emit(0, 0, "state", json!({"workflow": id, "org": org}));
+        Ok(
+            json!({"ok": true, "id": id, "sha": sha, "workflow": parsed.workflow.json(), "edges": parsed.workflow.edges_json(),
+                "warnings": said_json(&parsed.warnings),
+                "said": "New tasks get this version. Tasks made before keep the one they were made with."}),
+        )
+    }
+
+    /// Where the person put the boxes: written to the side file, whole. It changes nothing but the drawing.
+    pub fn set_workflow_layout(&self, org: &str, id: &str, body: &Value) -> R<Value> {
+        let root = root()?;
+        usable(org)?;
+        let id = workflow_id(id)?;
+        let l = workflows::load(&root, org, id)
+            .ok_or_else(|| no(404, format!("there is no workflow {id:?}")))?;
+        let w = l.usable().map_err(|why| {
+            no(
+                409,
+                format!("the workflow {id:?} cannot be used, so it has no boxes to place: {why}"),
+            )
+        })?;
+        let positions =
+            workflows::positions_of(w, &body["positions"]).map_err(|why| no(400, why))?;
+        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let file = workflows::layout_file(&root, org, id);
+        let before = std::fs::read_to_string(&file).ok();
+        workflows::write_layout(&root, org, id, &positions).map_err(|why| no(500, why))?;
+        let detail = json!({"org": org, "id": id, "file": inside(&root, &file), "positions": workflows::positions_json(&positions)});
+        if let Err(e) = self.rec("person", "workflow.layout", &subject_of(org, id), detail) {
+            let undone = match &before {
+                Some(text) => std::fs::write(&file, text).is_ok(),
+                None => std::fs::remove_file(&file).is_ok(),
+            };
+            return Err(no(
+                500,
+                format!(
+                    "the change could not be written to the record ({e}), so it {}",
+                    if undone {
+                        "was taken back"
+                    } else {
+                        "is in the file but NOT in the record"
+                    }
+                ),
+            ));
+        }
+        Ok(
+            json!({"ok": true, "layout": {"schema": 1, "positions": workflows::positions_json(&positions), "problem": null}}),
+        )
+    }
+
+    /// A workflow taken away: its file and its layout are removed, and the record keeps the file's text. Refused
+    /// while a project names it. Tasks that are on it keep their version and go on.
+    pub fn remove_workflow(&self, org: &str, id: &str) -> R<Value> {
+        let root = root()?;
+        usable(org)?;
+        let id = workflow_id(id)?;
+        if id == BUILTIN {
+            return Err(no(
+                409,
+                "simple is the built-in workflow and is not removed",
+            ));
+        }
+        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let file = workflows::file_of(&root, org, id);
+        // One whose text is wrong can still be removed: only a file that is not there is not found.
+        let text = std::fs::read_to_string(&file)
+            .map_err(|_| no(404, format!("there is no workflow {id:?}")))?;
+        let using = self.projects_naming(org, id)?;
+        if !using.is_empty() {
+            let names: Vec<&str> = using
+                .iter()
+                .map(|p| p["name"].as_str().unwrap_or(""))
+                .collect();
+            return Err(no(
+                409,
+                format!(
+                    "the workflow {id:?} is what new tasks of {} get: {}. Name another for each first (workroom config project DIR set workflow ID, or unset workflow)",
+                    if names.len() == 1 { "a project" } else { "projects" },
+                    names.join(", ")
+                ),
+            ));
+        }
+        let layout = workflows::layout_file(&root, org, id);
+        let detail = json!({
+            "org": org, "id": id, "file": inside(&root, &file), "sha": workflows::sha_of(&text), "text": text,
+            "layout": std::fs::read_to_string(&layout).ok(),
+        });
+        // The record first: a removal that is not in it does not happen.
+        self.rec("person", "workflow.remove", &subject_of(org, id), detail)
+            .map_err(|e| {
+                no(
+                    500,
+                    format!("the change could not be written to the record ({e}), so nothing was removed"),
+                )
+            })?;
+        std::fs::remove_file(&file)
+            .map_err(|e| no(500, format!("cannot remove {}: {e}", file.display())))?;
+        let _ = std::fs::remove_file(&layout);
+        let _ = std::fs::remove_dir(layout.parent().unwrap_or(&layout));
+        self.emit(0, 0, "state", json!({"workflow": id, "org": org}));
+        let on_it = self.db(|c| {
+            db::one(
+                c,
+                "SELECT COUNT(*) AS n FROM tasks WHERE workflow = ?1 AND (org = ?2 OR (?2 = 'default' AND org = '')) \
+                 AND state NOT IN ('merged', 'discarded')",
+                params![id, org],
+            )
+        })?;
+        let n = on_it.map_or(0, |r| r["n"].as_i64().unwrap_or(0));
+        Ok(json!({
+            "ok": true,
+            "said": if n == 0 { String::new() } else {
+                format!("{n} task{} made on it keep{} the version they were made with.", if n == 1 { "" } else { "s" }, if n == 1 { "s" } else { "" })
+            },
+        }))
+    }
+
+    /// Name the workflow a project's new tasks get (`workflow = "ID"` in the project's table of the settings
+    /// file), or none, for its organization's default. Tasks made before keep theirs.
+    pub fn set_project_workflow(self: &Arc<Self>, project_id: i64, workflow: &str) -> R<Value> {
+        let project = self.row("projects", project_id)?;
+        if project["kind"] == chats::CHATS {
+            return Err(no(400, "quick chats are on the built-in workflow"));
+        }
+        let dir = project["path"].as_str().unwrap_or("").to_string();
+        let org = self.org_of_project(&project);
+        let new = Some(workflow.trim()).filter(|w| !w.is_empty());
+        if let Some(id) = new {
+            usable(&org)?;
+            let l = self
+                .load_workflow(&org, id)
+                .filter(|_| workflows::word_ok(id))
+                .ok_or_else(|| {
+                    no(
+                        404,
+                        format!("the organization {org:?} has no workflow {id:?}"),
+                    )
+                })?;
+            l.usable()
+                .map_err(|why| no(409, format!("the workflow {id:?} cannot be used: {why}")))?;
+        }
+        let _one = settings_page::SAVING
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let before = crate::settings::Settings::load().map_err(settings_page::unusable)?;
+        let was = before.project_workflow(&dir);
+        if was.as_deref() == new {
+            return self.project_settings_view(project_id);
+        }
+        let mut after = before.clone();
+        after.put_project_workflow(&dir, new);
+        crate::settings::check_all(&after, None)
+            .map_err(|why| no(400, format!("not saved: {why}")))?;
+        let file = after
+            .save()
+            .map_err(|why| no(500, format!("not saved: {why}")))?;
+        if let Err(e) = self.rec(
+            "person",
+            "project.workflow",
+            &format!("project/{project_id}"),
+            json!({"project": dir, "org": org, "workflow": new, "was": was, "file": file.display().to_string(), "via": "page"}),
+        ) {
+            let undone = before.save().is_ok();
+            return Err(no(
+                500,
+                format!(
+                    "the change could not be written to the record ({e}), so it {}",
+                    if undone { "was taken back" } else { "is in the file but NOT in the record" }
+                ),
+            ));
+        }
+        self.emit(0, 0, "state", json!({"project": project_id}));
+        let mut view = self.project_settings_view(project_id)?;
+        view["said"] = json!(format!(
+            "New tasks of this project get the workflow {:?}. Tasks made before keep the one they were made with.",
+            self.default_workflow(&project, &org)
+        ));
+        Ok(view)
+    }
+
+    /// What a project's settings view says of its workflow: the one it names, and the one its new tasks get.
+    pub(super) fn project_workflow_view(&self, project: &Value) -> (Option<String>, String) {
+        let org = self.org_of_project(project);
+        (
+            self.workflow_named_by(project),
+            self.default_workflow(project, &org),
+        )
+    }
+
+    /// A person moves a task to a step of its workflow, as its version of the workflow has it. The step changes
+    /// and nothing else: no action of the workflow runs.
+    pub fn move_task(&self, task_id: i64, body: &Value) -> R<Value> {
+        let to = body["step"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| no(400, "say which step: {\"step\": \"ID\"}"))?
+            .to_string();
+        self.not_for_a_chat(task_id, "move on a board")?;
+        // The same lock a turn starts under: no turn of this task starts while it is being moved.
+        let _one_at_a_time = lock(&self.starting);
+        let task = self.row("tasks", task_id)?;
+        let text = |k: &str| task[k].as_str().unwrap_or("").to_string();
+        let (workflow, sha, from, state) = (
+            text("workflow"),
+            text("workflow_sha"),
+            text("step"),
+            text("state"),
+        );
+        let parsed = self.version(&sha)?;
+        let step = step_of(&parsed, &to).ok_or_else(|| {
+            let have: Vec<&str> = parsed["steps"]
+                .as_array()
+                .map(|s| s.iter().filter_map(|s| s["id"].as_str()).collect())
+                .unwrap_or_default();
+            no(
+                400,
+                format!(
+                    "the workflow {workflow:?}, as this task follows it, has no step {to:?} (it has {})",
+                    have.join(", ")
+                ),
+            )
+        })?;
+        if from == to {
+            return Ok(json!({"ok": true, "same": true, "step": to}));
+        }
+        if workflow == BUILTIN {
+            return Err(no(
+                409,
+                "this task is on the built-in workflow, whose steps follow the task: start it, merge it, discard it, or \
+                 send a follow-up to reopen it. A workflow of your own has steps you move a task between by hand",
+            ));
+        }
+        if step["manual"] == json!(false) {
+            return Err(no(
+                409,
+                format!(
+                    "the step {to:?} takes no task moved by hand (manual: false in the workflow)"
+                ),
+            ));
+        }
+        let leaves_final = step_of(&parsed, &from).is_some_and(|s| s["final"] == json!(true));
+        if leaves_final && ["merged", "discarded"].contains(&state.as_str()) {
+            return Err(no(
+                409,
+                format!(
+                    "this task is {state}, and stays in its last step: send it a follow-up, which reopens it, then move it"
+                ),
+            ));
+        }
+        if self.running_session(task_id)?.is_some() {
+            return Err(no(
+                409,
+                "a turn is running in this task; wait for it or stop it first",
+            ));
+        }
+        let mut visits = visits_of(&task);
+        let count = visits[to.as_str()].as_i64().unwrap_or(0) + 1;
+        visits[to.as_str()] = json!(count);
+        // The record first: a move that is not in it does not happen.
+        self.rec(
+            "person",
+            "task.move",
+            &subject(task_id),
+            json!({"from": from, "to": to, "workflow": workflow, "workflow_sha": sha, "visits": count,
+                "category": step["category"]}),
+        )
+        .map_err(|e| {
+            no(
+                500,
+                format!("the move could not be written to the record ({e}), so the task was not moved"),
+            )
+        })?;
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE tasks SET step = ?1, visits = ?2 WHERE id = ?3",
+                params![to, visits.to_string(), task_id],
+            )
+        })?;
+        let name = |id: &str| {
+            step_of(&parsed, id)
+                .and_then(|s| s["name"].as_str())
+                .unwrap_or(id)
+                .to_string()
+        };
+        self.emit(
+            task_id,
+            0,
+            "note",
+            json!({"text": format!("Moved from {} to {} by a person.", name(&from), name(&to)), "moved": {"from": from, "to": to}}),
+        );
+        self.emit(
+            task_id,
+            0,
+            "state",
+            json!({"state": state, "note": task["note"], "step": to}),
+        );
+        Ok(
+            json!({"ok": true, "step": to, "from": from, "visits": count, "task": self.row("tasks", task_id)?}),
+        )
+    }
+
+    /// A project's board: the steps of one workflow in the board's order, each with the project's tasks that are
+    /// in it. The workflow is the one new tasks of the project get, or the one asked for; it is shown as its file
+    /// is now, and when the file cannot be used, as the newest version a task of the project follows.
+    pub fn board(&self, project_id: i64, workflow: Option<&str>) -> R<Value> {
+        let project = self.row("projects", project_id)?;
+        if project["kind"] == chats::CHATS {
+            return Err(no(400, "quick chats have no board"));
+        }
+        let org = self.org_of_project(&project);
+        let default = self.default_workflow(&project, &org);
+        let id = match workflow.map(str::trim).filter(|w| !w.is_empty()) {
+            Some(id) => workflow_id(id)?.to_string(),
+            None => default.clone(),
+        };
+        let tasks = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT id, title, state, note, org, workflow, workflow_sha, step, visits, named_agent, agent_name, created_ts \
+                 FROM tasks WHERE project_id = ?1 ORDER BY id",
+                params![project_id],
+            )
+        })?;
+        // A task from before organizations has none written, and is in the built-in one.
+        let org_of = |t: &Value| match t["org"].as_str() {
+            Some("") | None => crate::orgs::DEFAULT.to_string(),
+            Some(o) => o.to_string(),
+        };
+        let here = |t: &Value| t["workflow"] == id.as_str() && org_of(t) == org;
+        let now = self.load_workflow(&org, &id);
+        let (sha, parsed, problem) = match now.as_ref().map(|l| (l, l.usable())) {
+            Some((l, Ok(w))) => (l.sha.clone(), w.json(), None),
+            other => {
+                let why = match other {
+                    Some((_, Err(ref why))) => format!("the workflow {id:?} cannot be used: {why}"),
+                    _ => format!("the organization {org:?} has no workflow {id:?} any more"),
+                };
+                // The board of the tasks that are still on it, as the newest of them follows it.
+                let Some(last) = tasks.iter().rev().find(|t| here(t)) else {
+                    return Err(no(if other.is_some() { 409 } else { 404 }, why));
+                };
+                let sha = last["workflow_sha"].as_str().unwrap_or("").to_string();
+                (sha.clone(), self.version(&sha)?, Some(why))
+            }
+        };
+        let mut columns: Vec<Value> = board_steps(&parsed)
+            .into_iter()
+            .map(|s| {
+                json!({"id": s["id"], "name": s["name"], "category": s["category"], "final": s["final"],
+                    "manual": s["manual"], "agent": s["agent"], "tasks": []})
+            })
+            .collect();
+        let mut strays = Vec::new();
+        let mut elsewhere: BTreeMap<(String, String), i64> = BTreeMap::new();
+        for t in &tasks {
+            if !here(t) {
+                *elsewhere
+                    .entry((org_of(t), t["workflow"].as_str().unwrap_or("").to_string()))
+                    .or_default() += 1;
+                continue;
+            }
+            let mut card = t.clone();
+            card["visits"] = visits_of(t);
+            card["current"] = json!(t["workflow_sha"] == sha.as_str());
+            match columns.iter_mut().find(|c| c["id"] == t["step"]) {
+                Some(column) => {
+                    if let Some(list) = column["tasks"].as_array_mut() {
+                        list.push(card);
+                    }
+                }
+                None => {
+                    // Its step is not in this version: named as its own version has it.
+                    let own = self.version(t["workflow_sha"].as_str().unwrap_or(""));
+                    card["step_name"] = own
+                        .ok()
+                        .and_then(|v| {
+                            step_of(&v, t["step"].as_str().unwrap_or("")).map(|s| s["name"].clone())
+                        })
+                        .unwrap_or(Value::Null);
+                    strays.push(card);
+                }
+            }
+        }
+        Ok(json!({
+            "project": project_id,
+            "org": org,
+            "workflow": {"id": id, "name": parsed["name"], "about": parsed["about"], "sha": sha, "start": parsed["start"],
+                "builtin": id == BUILTIN, "default": id == default},
+            "default": default,
+            "problem": problem,
+            "categories": workflows::CATEGORIES,
+            "steps": columns,
+            "strays": strays,
+            "elsewhere": elsewhere.into_iter().map(|((org, workflow), tasks)| json!({"org": org, "workflow": workflow, "tasks": tasks})).collect::<Vec<_>>(),
+        }))
+    }
+}
