@@ -126,14 +126,34 @@ impl Engine {
         if title.is_empty() || prompt.is_empty() {
             return Err(no(400, "a task needs a title and what the agent should do"));
         }
+        // A task is made in its project's organization; a quick chat in the built-in one, unless it names another.
+        // The organization must be usable as its files are now: a task is not made with half of what they say.
+        let org_id = match body["org"].as_str().map(str::trim) {
+            Some(named) if chat && !named.is_empty() => named.to_string(),
+            _ => self.org_of_project(&project),
+        };
+        let org = super::orgs::usable(&org_id).map_err(|refusal| {
+            no(
+                400,
+                if chat {
+                    refusal.text
+                } else {
+                    format!(
+                        "{}. This project is in that organization: mend its files, or put the project in another \
+                         (workroom config project DIR set org ID)",
+                        refusal.text
+                    )
+                },
+            )
+        })?;
         // A named agent gives the task its agent program, its instructions, and the model, thinking level and mode
-        // the form leaves unchosen.
+        // the form leaves unchosen. It is one of the task's organization: another organization's is not found.
         let named = match body["agent"]
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            Some(id) => Some(super::agents_page::named_agent(id)?),
+            Some(id) => Some(super::agents_page::named_agent(&org_id, id)?),
             None => None,
         };
         let pick = |key: &str, from_agent: Option<&str>| {
@@ -220,9 +240,9 @@ impl Engine {
         let id = self.db(|c| {
             db::insert(
                 c,
-                "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, kind, named_agent, agent_name, agent_notes, created_ts) \
-                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                params![project_id, title, prompt, model, effort, mode, kind, named_id, agent_name, agent_notes, now()],
+                "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, kind, named_agent, agent_name, agent_notes, org, org_name, org_notes, created_ts) \
+                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                params![project_id, title, prompt, model, effort, mode, kind, named_id, agent_name, agent_notes, org.id, org.name, org.notes, now()],
             )
         })?;
         let mut detail = json!({"project": project_id, "title": title, "prompt": clip(&prompt, 4000), "model": model, "effort": effort, "mode": mode, "kind": agent.kind.word(), "account": agent.id});
@@ -230,6 +250,11 @@ impl Engine {
             // The instructions in full: what the agent is told is in the record, as the file said it then.
             detail["named_agent"] =
                 json!({"id": named_id, "name": agent_name, "instructions": agent_notes});
+        }
+        detail["org"] = json!(org.id);
+        if !org.notes.is_empty() {
+            // The organization's standing notes in full, as its file said them then: its author is told them.
+            detail["org_notes"] = json!({"name": org.name, "notes": org.notes});
         }
         self.rec("person", "task.create", &subject(id), detail)
             .map_err(|e| no(500, e))?;

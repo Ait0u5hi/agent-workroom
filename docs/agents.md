@@ -192,11 +192,129 @@ says), whether it is signed in, and the command that signs it in, to run in a te
 Workroom never opens a sign-in file, here as elsewhere: looking whether one is there reads the folder, not the file.
 "Check again" asks every program again.
 
+## Organizations
+
+An organization is a set of your agents with standing notes they all work by: a software studio, a newsroom, a
+research desk. You may have several. Workroom decides nothing about the work an organization does; it keeps the
+agents and their notes together, and says in the record which organization each step belongs to.
+
+An organization is a folder of plain files. You can read them, change them in a text editor, copy the folder to
+another machine and keep it in git; the API changes the same files and keeps no copy of its own. They live in
+Workroom's settings folder, where `config.toml` is (`workroom config path`):
+
+```
+config.toml              this machine: accounts, rules, network, folders, and which project is in which organization
+org.md                   the built-in organization `default` (optional)
+agents/                  its named agents: the folder named agents were always in
+workflows/               kept for workflows, which are not built yet: nothing in it is read
+orgs/
+  newsroom/
+    org.md               the organization: a header, then its standing notes
+    agents/              its named agents, one file each, in the format below
+    workflows/           kept for workflows
+```
+
+The settings folder itself is the organization `default`. A setup from before there were organizations is that
+organization, with nothing moved or rewritten: its named agents stay in `agents/`, its projects and tasks are in it,
+and `org.md` beside the settings file is optional (without one it is named "Default" and has no notes). Every other
+organization is a folder in `orgs/`, named by a short id (lower-case letters, digits and dashes), and needs its
+`org.md`:
+
+```
+---
+schema_version: 1
+name: Newsroom
+about: Drafts and checks the weekly letter
+---
+Write in plain words. Name a source for every figure.
+```
+
+| Key | What it is |
+|---|---|
+| `schema_version` | `1`. Another number is a file this Workroom does not read |
+| `name` | What you call it, one line |
+| `about` | One line on what it is for. Optional |
+
+The rest of the file is the organization's standing notes. The header is read as `key: value` lines, one line each,
+like a named agent's.
+
+**What the files may not hold.** Nothing of the machine: no sign-in, key, host name, absolute path or secret. There
+is no key that could hold one. An agent names an [account](#accounts) by its id only, and the account, with its
+login folder, stays in the settings file of the machine it is on. An organization cannot widen what the settings
+allow: it has no key for rules, network or folders, and a file that has one (`rules.commands: allow`, say) is refused.
+When organizations get such keys, they will only narrow.
+
+**A file that is wrong is said and not used, never half-used.**
+
+- An `org.md` with a key that is not in the table, another `schema_version`, no name, or a value that is not one
+  plain line: the whole organization is not used. Its agents are not offered, no project is put in it, and no task is
+  made in it, with or without a named agent, until the file is mended. A task is never run with some of the notes.
+  This holds for the built-in organization's optional `org.md` too.
+- One named agent's file that is wrong, or that names an account this machine does not have: that agent is left out,
+  with what is wrong; the organization and its other agents are used.
+- A folder in `orgs/` with no `org.md`, or whose name is not a short id, is listed with that said.
+
+`GET /api/orgs` and `workroom config orgs` list every organization with each such file and what is wrong with it;
+the command ends with 1 when there is one. A running Workroom reads the files each time it needs them, so a mended
+file is used with no restart.
+
+**A project belongs to one organization**: the built-in one, unless the project's table in the settings file says
+another. This is a machine setting, because a project is named by its folder on this machine:
+
+```
+[projects."/srv/work/letter"]
+org = "newsroom"
+```
+
+```
+workroom config project /srv/work/letter set org newsroom    # refused when there is no such organization to use
+workroom config project /srv/work/letter unset org           # back in the built-in one
+```
+
+A task is made in its project's organization and can be started as one of that organization's named agents, not as
+another's. A quick chat has no project of yours, so it is in the built-in organization, unless the request that
+starts it names one (`"org": "newsroom"`). A task keeps the organization it was made in: putting its project in
+another one later changes the next task, not this one.
+
+**The notes reach the author.** The author agent of each task made in an organization is told that organization's
+standing notes: with Workroom's own note, before its named agent's instructions and the project's `CLAUDE.md`, the
+same way a named agent's instructions are given. A task with no named agent is told them too. The task keeps the
+organization's name and notes as they were when it was made, in its own row, so a later change to `org.md` does not
+reach a task that is already made; the record's `task.create` entry holds them in full. A reviewer is not told them.
+
+**In the record.** From now on every entry about a task or a project carries the id of its organization as
+`detail.org` (`default` for the built-in one), and so does every entry that makes, changes or removes an
+organization or one of its named agents. Entries written before are not touched, and an entry about the machine
+(settings, accounts, "Before you start") has none. An agent at work in an organization other than the built-in one
+is the actor `agent:ORG/ID` (`agent:newsroom/claude`), where it is `agent:ID` in the built-in one as before: the id
+is the account or kind the task runs as, so the same login at work for two organizations is two actors.
+
+Over the API, each change in the record, by the person:
+
+| Request | What it does |
+|---|---|
+| `GET /api/orgs` | Every organization: `id`, `name`, `about`, `notes`, its `agents` as `GET /api/agents` gives them, the ids of the `projects` in it, its `folder`, whether it is the built-in one, and `problems`: each file that is not used (`file`, from the settings folder, and `problem`) |
+| `POST /api/orgs` | Make one: `{"id", "name", "about", "notes"}`. Without an id it is named after its name. Writes `orgs/ID/org.md` and makes `agents/` and `workflows/` beside it |
+| `POST /api/orgs/ID` | Change `name`, `about` or `notes`; a key left out stays. For `default` this writes its `org.md` the first time |
+| `POST /api/orgs/ID/remove` | Remove its `org.md` and its named agents' files; the record keeps what each said. Refused while a project is in it, and for `default`. Other files you keep in the folder are left, and the folder with them |
+| `GET /api/orgs/ID/agents`, `POST /api/orgs/ID/agents`, `POST /api/orgs/ID/agents/AGENT`, `POST /api/orgs/ID/agents/AGENT/remove` | The organization's named agents, as the `/api/agents` requests below are for the built-in one |
+| `GET /api/agents?project=N` | The named agents a task on project N can be started as: those of its organization |
+| `POST /api/projects/N/org` | Put project N in an organization: `{"org": "newsroom"}`, or `default` |
+
+`workroom config` writes only which organization a project is in; to make or change an organization without the API,
+make the folder and write the files. A change made in a text editor is not in the record; what a task was made with
+is, whichever way the files were written.
+
+Not there yet: workflows (the `workflows/` folders are their place), a page for organizations (the page's Agents
+view and New task form still show the built-in organization's named agents, whichever organization the project is
+in), and moving an agent or a project's past tasks from one organization to another.
+
 ## Named agents
 
 A named agent is an agent program with choices made once and a name: its model, its thinking level, the mode a task
 starts in (`ask`, `accept-edits` or `plan`), one line on what it is for, and standing instructions. Make, change and
-remove them on the Agents page, or edit the files: each is a Markdown file in `agents/` beside the settings file
+remove them on the Agents page, or edit the files: each is a Markdown file in the `agents/` folder of its
+[organization](#organizations), which for the built-in one is `agents/` beside the settings file
 (`~/.config/workroom/agents/careful-reviewer.md`):
 
 ```

@@ -351,6 +351,9 @@ impl Engine {
         } else {
             format!("{AUTHOR_NOTE}{}", self.chat_note(ctx.task_id))
         };
+        if let Some(text) = self.org_note(ctx) {
+            system.push_str(&text);
+        }
         if let Some(text) = self.named_agent_note(ctx) {
             system.push_str(&text);
         }
@@ -366,6 +369,21 @@ impl Engine {
         add(&["--setting-sources", "user"]);
         add(&["--strict-mcp-config"]);
         argv
+    }
+
+    /// The standing notes of the organization the task was made in, as they were when the task was made, for its
+    /// author. They are the person's words for all of the organization's work, so they come before the named
+    /// agent's own and the project's file. A reviewer is not given them, as it is not given a named agent's.
+    pub(super) fn org_note(&self, ctx: &TurnCtx) -> Option<String> {
+        if ctx.role == "reviewer" {
+            return None;
+        }
+        let task = self.row("tasks", ctx.task_id).ok()?;
+        let name = task["org_name"].as_str().unwrap_or("").trim();
+        let notes = task["org_notes"].as_str().unwrap_or("").trim();
+        (!notes.is_empty()).then(|| {
+            format!("\n\nThis task belongs to the person's organization {name:?}. Its standing notes, which you follow:\n\n{notes}")
+        })
     }
 
     /// The instructions of the named agent the task was started as, as they were when the task was made, for its
@@ -879,7 +897,7 @@ impl Engine {
                 );
                 self.note(
                     task_id,
-                    &format!("agent:{}", self.agent_id(task_id)),
+                    &self.agent_actor(task_id),
                     "permission.ask",
                     json!({"session": sid, "permission": perm_id, "tool": tool, "what": summarize(&tool, &input)}),
                 );
@@ -1186,7 +1204,7 @@ impl Engine {
             );
             self.note(
                 task_id,
-                &format!("agent:{}", self.agent_id(task_id)),
+                &self.agent_actor(task_id),
                 "review.verdict",
                 json!({"session": sid, "verdict": verdict, "text": clip(&text, 4000)}),
             );

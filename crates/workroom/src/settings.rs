@@ -38,6 +38,16 @@
 //!
 //!   workroom config path | list | get KEY | set KEY VALUE | unset KEY
 //!   workroom config project DIR list | get KEY | set KEY VALUE | unset KEY
+//!
+//! A project belongs to one organization (`orgs.rs`): `org = "ID"` in the project's table, the built-in one when
+//! the key is not there. It is the one thing of an organization that is a machine setting, because a project is
+//! named by its folder on this machine.
+//!
+//!   [projects."/srv/work/letter"]
+//!   org = "newsroom"
+//!
+//!   workroom config project DIR get org | set org ID | unset org
+//!   workroom config orgs
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
@@ -180,6 +190,11 @@ const FOLLOW_THE_KIND: [&str; 4] = [
 /// The table of the file that holds the projects' own settings, one table per project folder.
 const PROJECTS: &str = "projects";
 
+/// The organization a project belongs to: one more key of a project's table, `org = "ID"`. It is not one of
+/// `PROJECT_KEYS`: it changes nothing an agent can reach or do, only which named agents and standing notes its
+/// tasks are offered (`orgs.rs`). Without it a project is in the built-in organization.
+pub const PROJECT_ORG: &str = "org";
+
 /// The table of the file that holds the accounts, one table per account id.
 const ACCOUNTS: &str = "accounts";
 
@@ -316,6 +331,16 @@ fn check_projects(item: &Item, path: &Path) -> Result<(), String> {
             "{at}: [{PROJECTS}.\"{dir}\"] must be a table of settings"
         ))?;
         for (group, item) in table.iter() {
+            if group == PROJECT_ORG {
+                match item.as_str() {
+                    Some(id) if crate::orgs::id_ok(id) => continue,
+                    _ => {
+                        return Err(format!(
+                            "{at}: {PROJECT_ORG} in [{PROJECTS}.\"{dir}\"] must be an organization's id: lower-case letters, digits and dashes, in quotes"
+                        ))
+                    }
+                }
+            }
             let inner = item.as_table_like().ok_or(format!(
                 "{at}: {group} in [{PROJECTS}.\"{dir}\"] is not a setting a project can have ({})",
                 PROJECT_KEYS.join(", ")
@@ -541,13 +566,44 @@ impl Settings {
         }
     }
 
-    /// The project folders that have settings of their own, in the file's order.
+    /// The project folders that have settings of their own, in the file's order. A project whose table only says
+    /// which organization it is in has none: its agents run with what every project's run with.
     pub fn project_dirs(&self) -> Vec<String> {
+        self.project_tables()
+            .into_iter()
+            .filter(|(_, only_org)| !only_org)
+            .map(|(dir, _)| dir)
+            .collect()
+    }
+
+    /// Every project folder with a table in the file, and whether the table holds nothing but its organization.
+    fn project_tables(&self) -> Vec<(String, bool)> {
         self.doc
             .get(PROJECTS)
             .and_then(Item::as_table_like)
-            .map(|t| t.iter().map(|(k, _)| k.to_string()).collect())
+            .map(|t| {
+                t.iter()
+                    .map(|(dir, item)| {
+                        let only_org = item.as_table_like().is_some_and(|p| {
+                            !p.is_empty() && p.iter().all(|(k, _)| k == PROJECT_ORG)
+                        });
+                        (dir.to_string(), only_org)
+                    })
+                    .collect()
+            })
             .unwrap_or_default()
+    }
+
+    /// The organization of each project that is not in the built-in one, by the project's folder.
+    pub fn project_orgs(&self) -> BTreeMap<String, String> {
+        self.project_tables()
+            .into_iter()
+            .map(|(dir, _)| {
+                let org = self.project_org(&dir);
+                (dir, org)
+            })
+            .filter(|(_, org)| org != crate::orgs::DEFAULT)
+            .collect()
     }
 
     /// A project's own value of a setting, from the file. Empty, for a setting whose empty value means the default,
@@ -560,6 +616,49 @@ impl Settings {
             .get(name)
             .and_then(plain)
             .filter(|v| !v.is_empty() || !EMPTY_IS_DEFAULT.contains(&key))
+    }
+
+    /// The organization the project in `dir` belongs to: what its table says, else the built-in one.
+    pub fn project_org(&self, dir: &str) -> String {
+        project_table(&self.doc, dir)
+            .and_then(|t| t.get(PROJECT_ORG))
+            .and_then(Item::as_str)
+            .filter(|id| !id.is_empty())
+            .unwrap_or(crate::orgs::DEFAULT)
+            .to_string()
+    }
+
+    /// Put the project in `dir` in an organization, or (none) back in the built-in one.
+    pub(crate) fn put_project_org(&mut self, dir: &str, new: Option<&str>) {
+        let root = self.doc.as_table_mut();
+        if new.is_some() && !root.contains_key(PROJECTS) {
+            let mut t = Table::new();
+            t.set_implicit(true);
+            root.insert(PROJECTS, Item::Table(t));
+        }
+        let Some(projects) = root.get_mut(PROJECTS).and_then(Item::as_table_like_mut) else {
+            return;
+        };
+        if new.is_some() && !projects.contains_key(dir) {
+            projects.insert(dir, Item::Table(Table::new()));
+        }
+        let Some(project) = projects.get_mut(dir).and_then(Item::as_table_like_mut) else {
+            return;
+        };
+        match new {
+            Some(id) => {
+                project.insert(PROJECT_ORG, value(id));
+            }
+            None => {
+                project.remove(PROJECT_ORG);
+            }
+        }
+        if project.is_empty() {
+            projects.remove(dir);
+        }
+        if projects.is_empty() {
+            root.remove(PROJECTS);
+        }
     }
 
     /// The settings a project has of its own, `(key, value)` in the order of `PROJECT_KEYS`.
@@ -961,6 +1060,8 @@ pub struct Agents {
     pub accounts: Vec<Account>,
     /// What `agent.kinds` names that is left out because its program is not found, in words for the person.
     pub left_out: Vec<String>,
+    /// The organization of each project that is not in the built-in one, by the project's folder.
+    pub orgs: BTreeMap<String, String>,
 }
 
 impl Agents {
@@ -983,7 +1084,9 @@ impl Agents {
             })
             .collect();
         let (choices, left_out) = task_agents(settings, user_home, data)?;
+        let orgs = settings.project_orgs();
         Ok(Agents {
+            orgs,
             every,
             projects,
             own,
@@ -1030,6 +1133,13 @@ impl Agents {
         self.account(&agent.id)
             .map(Account::name)
             .unwrap_or_else(|| agent.kind.name().to_string())
+    }
+
+    /// The organization the project in `dir` belongs to.
+    pub fn org_of(&self, dir: &str) -> &str {
+        self.orgs
+            .get(dir)
+            .map_or(crate::orgs::DEFAULT, String::as_str)
     }
 
     /// The agent for work on the project in `dir`: with the project's own settings, when it has some.
@@ -1271,6 +1381,8 @@ pub fn task_agents(
 fn usage() -> ExitCode {
     eprintln!("usage: workroom config path | list | get KEY | set KEY VALUE | unset KEY");
     eprintln!("       workroom config project DIR list | get KEY | set KEY VALUE | unset KEY");
+    eprintln!("       workroom config project DIR get org | set org ID | unset org");
+    eprintln!("       workroom config orgs");
     eprintln!("settings:");
     for (key, var, what) in KEYS {
         eprintln!("  {key:<18} {what}\n  {:<18} (environment: {var})", "");
@@ -1282,6 +1394,9 @@ fn usage() -> ExitCode {
     eprintln!(
         "accounts are tables of the file, [accounts.ID] with {}: change them from the page or in a text editor",
         ACCOUNT_KEYS.join(", ")
+    );
+    eprintln!(
+        "organizations are folders of files beside the settings file (orgs/ID/org.md, orgs/ID/agents/): `workroom config orgs` reads and checks them"
     );
     ExitCode::from(2)
 }
@@ -1337,6 +1452,7 @@ pub fn main(args: &[String]) -> ExitCode {
             }
             None => ExitCode::from(1),
         },
+        ["orgs"] => orgs_main(&settings),
         ["project", dir, rest @ ..] => project_main(&mut settings, dir, rest),
         ["set", key, v] if known(key) => change(&mut settings, key, Some(v)),
         ["unset", key] if known(key) => change(&mut settings, key, None),
@@ -1373,7 +1489,14 @@ fn project_main(settings: &mut Settings, dir: &str, words: &[&str]) -> ExitCode 
     };
     let known = |key: &str| PROJECT_KEYS.contains(&key);
     match words {
+        ["get", PROJECT_ORG] => {
+            println!("{}", settings.project_org(&dir));
+            ExitCode::SUCCESS
+        }
+        ["set", PROJECT_ORG, id] => change_project_org(settings, &dir, Some(id)),
+        ["unset", PROJECT_ORG] => change_project_org(settings, &dir, None),
         ["list"] => {
+            println!("{PROJECT_ORG} = {}", settings.project_org(&dir));
             for key in PROJECT_KEYS {
                 match settings.project_value(&dir, key) {
                     Some(v) => println!("{key} = {}", shown(&v)),
@@ -1411,6 +1534,86 @@ fn project_main(settings: &mut Settings, dir: &str, words: &[&str]) -> ExitCode 
 /// What a running Workroom does with a saved change of what agents run with.
 const LIVE_NOTE: &str = "A running Workroom uses it from the next turn of an agent, with no restart. If it lets agents \
                          do more than you accepted, \"Before you start\" will ask you again first.";
+
+/// `workroom config project DIR set org ID`: the organization must be one whose files can be used, so a typing
+/// mistake does not leave the project with no agents to offer.
+fn change_project_org(settings: &mut Settings, dir: &str, new: Option<&str>) -> ExitCode {
+    if let Some(id) = new {
+        let found = crate::orgs::root()
+            .ok_or_else(|| "no place for organizations: set HOME or WORKROOM_CONFIG".to_string())
+            .and_then(|root| crate::orgs::load(&root, id));
+        if let Err(why) = found {
+            eprintln!("workroom config: not saved: {why}");
+            return ExitCode::FAILURE;
+        }
+    }
+    // The built-in organization is the one a project is in without the key.
+    settings.put_project_org(dir, new.filter(|id| *id != crate::orgs::DEFAULT));
+    let saved = check_all(settings, None).and_then(|()| settings.save());
+    match saved {
+        Ok(path) => {
+            println!(
+                "the project {dir} is in the organization {}, in {}",
+                settings.project_org(dir),
+                path.display()
+            );
+            println!("A running Workroom uses it for the next task made on the project. Tasks made before keep the organization they were made in.");
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("workroom config: not saved: {why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `workroom config orgs`: every organization as its files are now, with its named agents and what is wrong with
+/// any file. Ends with 1 when a file cannot be used, so a person who edits the files by hand can check them.
+fn orgs_main(settings: &Settings) -> ExitCode {
+    let Some(root) = crate::orgs::root() else {
+        eprintln!("workroom config: no place for organizations: set HOME or WORKROOM_CONFIG");
+        return ExitCode::FAILURE;
+    };
+    let user_home = env("HOME").filter(|s| !s.is_empty()).map(PathBuf::from);
+    let accounts = home_folder(None, settings)
+        .ok_or_else(|| "no data folder: set home".to_string())
+        .and_then(|data| accounts_of(settings, user_home.as_deref(), &data, &[]));
+    let accounts = match accounts {
+        Ok(a) => a,
+        Err(why) => {
+            eprintln!("workroom config: {why}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut wrong = 0;
+    for l in crate::orgs::list(&root) {
+        match &l.org {
+            Ok(org) => println!("{}   {}   {}", l.id, org.name, l.folder.display()),
+            Err(why) => {
+                wrong += 1;
+                println!("{}   NOT USED: {why}   {}", l.id, l.folder.display());
+            }
+        }
+        for a in &l.agents {
+            let read = a
+                .agent
+                .clone()
+                .and_then(|x| x.check_account(&accounts).map(|()| x));
+            match read {
+                Ok(x) => println!("  agent {}   {} ({})", a.id, x.name, x.runs_as()),
+                Err(why) => {
+                    wrong += 1;
+                    println!("  agent {}   NOT USED: {why}", a.id);
+                }
+            }
+        }
+    }
+    if wrong == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
 
 fn change_project(settings: &mut Settings, dir: &str, key: &str, new: Option<&str>) -> ExitCode {
     settings.put_project(dir, key, new);
@@ -1586,6 +1789,51 @@ mod tests {
                 (None, "default")
             );
         }
+    }
+
+    #[test]
+    fn a_project_is_in_one_organization_which_is_no_setting_of_its_own() {
+        let s = from(
+            "[projects.\"/srv/letter\"]\norg = \"newsroom\"\n[projects.\"/srv/game\"]\norg = \"studio\"\nrules.commands = \"ask\"\n",
+        )
+        .unwrap();
+        assert_eq!(s.project_org("/srv/letter"), "newsroom");
+        assert_eq!(s.project_org("/srv/elsewhere"), crate::orgs::DEFAULT);
+        // The organization changes nothing an agent runs with: a project with only that has no settings of its own.
+        assert_eq!(s.project_dirs(), vec!["/srv/game".to_string()]);
+        assert!(s.project_values("/srv/letter").is_empty());
+        assert_eq!(
+            s.project_orgs().into_iter().collect::<Vec<_>>(),
+            [
+                ("/srv/game".to_string(), "studio".to_string()),
+                ("/srv/letter".to_string(), "newsroom".to_string())
+            ]
+        );
+        for bad in [
+            "org = \"News Room\"",
+            "org = \"../x\"",
+            "org = \"\"",
+            "org = 3",
+            "org.id = \"x\"",
+        ] {
+            let said = from(&format!("[projects.\"/srv/letter\"]\n{bad}\n")).unwrap_err();
+            assert!(said.contains("org"), "{bad}: {said}");
+        }
+        let mut s = from("").unwrap();
+        s.put_project_org("/srv/letter", Some("newsroom"));
+        assert_eq!(
+            s.doc.to_string(),
+            "[projects.\"/srv/letter\"]\norg = \"newsroom\"\n"
+        );
+        s.put_project("/srv/letter", "rules.commands", Some("ask"));
+        s.put_project_org("/srv/letter", None);
+        assert_eq!(s.project_org("/srv/letter"), crate::orgs::DEFAULT);
+        assert_eq!(
+            s.project_value("/srv/letter", "rules.commands").as_deref(),
+            Some("ask")
+        );
+        s.put_project("/srv/letter", "rules.commands", None);
+        assert_eq!(s.doc.to_string(), "");
     }
 
     #[test]
@@ -2040,6 +2288,7 @@ mod tests {
             choices,
             accounts: accounts.clone(),
             left_out: vec![],
+            orgs: BTreeMap::new(),
         };
         assert_eq!(agents.of_kind("/srv/x", "work").unwrap().id, "work");
         assert_eq!(

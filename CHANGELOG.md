@@ -4,6 +4,19 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Organizations: sets of your agents, as folders of plain files you can edit, copy and keep in git. The settings
+  folder itself is the built-in organization `default`, so a setup from before works with nothing moved; another is
+  `orgs/ID/` beside the settings file, with `org.md` (a header with `schema_version: 1`, `name` and an optional
+  `about`, then the standing notes) and `agents/` in the named-agent format. An organization's files hold nothing of
+  the machine and cannot widen what the settings allow. A project is in one organization
+  (`workroom config project DIR set org ID`, or `POST /api/projects/N/org`); its tasks are started as that
+  organization's named agents and no other's, and their author is told the organization's notes as they were when
+  the task was made. A wrong `org.md` is said and the organization is not used; one wrong agent file is left out
+  alone. `GET /api/orgs` and `workroom config orgs` list organizations and every such file; `POST /api/orgs`,
+  `/api/orgs/ID`, `/api/orgs/ID/remove` and `/api/orgs/ID/agents...` change them, each change in the record. New
+  record entries about a task or a project carry `detail.org`, and an agent outside the built-in organization is the
+  actor `agent:ORG/ID`; earlier entries are untouched. `workflows/` in each organization is kept for workflows,
+  which are not built yet. The page does not show organizations yet.
 - Local models: an account can name a model server of your own in place of a login (`base_url` and `model` in
   `[accounts.ID]`, for `kind = "claude"`). Claude Code then runs in the sandbox against that server, which must speak
   Anthropic's Messages API (llama.cpp's server, a LiteLLM proxy), with a placeholder for a token and no sign-in

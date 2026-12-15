@@ -1,4 +1,5 @@
-//! Named agents: one file each, in the folder `agents/` beside the settings file. A named agent is an agent program
+//! Named agents: one file each, in the folder `agents/` of their organization (`orgs.rs`): beside the settings file
+//! for the built-in organization, as before there were organizations, and in `orgs/ID/agents/` for another. A named agent is an agent program
 //! with choices made once and given a name: which program, which model and thinking level, which mode, what it is
 //! for, and standing instructions in its own words. The page and a text editor change the same files; neither keeps
 //! a copy of its own.
@@ -66,12 +67,7 @@ pub struct NamedAgent {
     pub instructions: String,
 }
 
-/// The folder of named agents: `agents/` beside the settings file.
-pub fn folder() -> Option<PathBuf> {
-    crate::settings::file_path().and_then(|p| p.parent().map(|d| d.join("agents")))
-}
-
-fn plain(key: &str, v: &str, max: usize) -> Result<(), String> {
+pub(crate) fn plain(key: &str, v: &str, max: usize) -> Result<(), String> {
     if v.chars().count() > max {
         return Err(format!("{key} is longer than {max} characters"));
     }
@@ -107,6 +103,63 @@ pub fn id_ok(id: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         && !id.starts_with('-')
+}
+
+/// A header's keys with their values, in the file's order.
+pub type Header = Vec<(&'static str, String)>;
+
+/// A file's header and what follows it: `key: value` lines between two `---` lines, each key one of `keys` and
+/// there once, then the body without the blank lines around it. `what` is the thing the file holds, for the words
+/// of a refusal. An organization's `org.md` is read the same way (`orgs.rs`).
+pub fn header(text: &str, keys: &[&'static str], what: &str) -> Result<(Header, String), String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut lines = text.split_inclusive('\n');
+    let first = lines.next().unwrap_or("");
+    if first.trim_end() != "---" {
+        return Err("the file does not start with a --- line".into());
+    }
+    let mut seen: Vec<(&'static str, String)> = Vec::new();
+    let mut closed = false;
+    let mut used = first.len();
+    for line in lines.by_ref() {
+        used += line.len();
+        let l = line.trim_end_matches(['\n', '\r']);
+        if l.trim_end() == "---" {
+            closed = true;
+            break;
+        }
+        if l.trim().is_empty() || l.trim_start().starts_with('#') {
+            continue;
+        }
+        let (k, v) = l
+            .split_once(':')
+            .ok_or_else(|| format!("{l:?} is not a key: value line"))?;
+        let k = k.trim();
+        let Some(key) = keys.iter().find(|x| **x == k) else {
+            return Err(format!(
+                "{k:?} is not a key {what} has (it has {})",
+                keys.join(", ")
+            ));
+        };
+        if seen.iter().any(|(have, _)| have == key) {
+            return Err(format!("{k} is there twice"));
+        }
+        let mut v = v.trim();
+        for q in ['"', '\''] {
+            if v.len() >= 2 && v.starts_with(q) && v.ends_with(q) {
+                v = &v[1..v.len() - 1];
+            }
+        }
+        seen.push((key, v.to_string()));
+    }
+    if !closed {
+        return Err("the header has no closing --- line".into());
+    }
+    let body = text.get(used.min(text.len())..).unwrap_or("");
+    Ok((
+        seen,
+        body.trim_start_matches(['\n', '\r']).trim_end().to_string(),
+    ))
 }
 
 impl NamedAgent {
@@ -185,51 +238,14 @@ impl NamedAgent {
 
     /// Read a file's text. `id` is the file's name without `.md`.
     pub fn parse(id: &str, text: &str) -> Result<NamedAgent, String> {
-        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-        let mut lines = text.split_inclusive('\n');
-        let first = lines.next().unwrap_or("");
-        if first.trim_end() != "---" {
-            return Err("the file does not start with a --- line".into());
-        }
+        let (head, body) = header(text, &KEYS, "a named agent")?;
         let mut a = NamedAgent {
             id: id.to_string(),
+            instructions: body,
             ..NamedAgent::default()
         };
-        let mut seen: Vec<&str> = Vec::new();
-        let mut closed = false;
-        let mut used = first.len();
-        for line in lines.by_ref() {
-            used += line.len();
-            let l = line.trim_end_matches(['\n', '\r']);
-            if l.trim_end() == "---" {
-                closed = true;
-                break;
-            }
-            if l.trim().is_empty() || l.trim_start().starts_with('#') {
-                continue;
-            }
-            let (k, v) = l
-                .split_once(':')
-                .ok_or_else(|| format!("{l:?} is not a key: value line"))?;
-            let k = k.trim();
-            let Some(key) = KEYS.iter().find(|x| **x == k) else {
-                return Err(format!(
-                    "{k:?} is not a key a named agent has (it has {})",
-                    KEYS.join(", ")
-                ));
-            };
-            if seen.contains(key) {
-                return Err(format!("{k} is there twice"));
-            }
-            seen.push(key);
-            let mut v = v.trim();
-            for q in ['"', '\''] {
-                if v.len() >= 2 && v.starts_with(q) && v.ends_with(q) {
-                    v = &v[1..v.len() - 1];
-                }
-            }
-            let v = v.to_string();
-            match *key {
+        for (key, v) in head {
+            match key {
                 "name" => a.name = v,
                 "about" => a.about = v,
                 "kind" => a.kind = v,
@@ -239,11 +255,6 @@ impl NamedAgent {
                 _ => a.mode = v,
             }
         }
-        if !closed {
-            return Err("the header has no closing --- line".into());
-        }
-        let body = text.get(used.min(text.len())..).unwrap_or("");
-        a.instructions = body.trim_start_matches(['\n', '\r']).trim_end().to_string();
         a.check()?;
         Ok(a)
     }
