@@ -673,7 +673,6 @@ impl Engine {
                             if !text.trim().is_empty() {
                                 end.said = text.to_string();
                                 self.emit(task_id, sid, "say", json!({"text": clip(text, 20000)}));
-                                self.take_decisions(ctx, text);
                             }
                         }
                         "thinking" => {

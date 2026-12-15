@@ -7,6 +7,9 @@ use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Params};
 use serde_json::{json, Map, Value};
 
+/// Earlier versions kept the decisions agents reported in three more tables (`decisions`, `decision_reversals`,
+/// `decision_levels`) and a column `projects.decision_areas`. This version makes none of them and reads none: a
+/// database that has them keeps them, with every row, untouched (`migrate` does not name them).
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
   base_branch TEXT NOT NULL, created_ts INTEGER NOT NULL);
@@ -36,14 +39,6 @@ CREATE TABLE IF NOT EXISTS checks (id INTEGER PRIMARY KEY, task_id INTEGER NOT N
   by TEXT NOT NULL DEFAULT 'workroom', state TEXT NOT NULL, exit_code INTEGER, output TEXT NOT NULL DEFAULT '', why TEXT NOT NULL DEFAULT '',
   started_ts INTEGER NOT NULL, ended_ts INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS checks_task ON checks (task_id, id);
-CREATE TABLE IF NOT EXISTS decisions (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, session_id INTEGER NOT NULL,
-  turn_id INTEGER NOT NULL, area TEXT NOT NULL, options TEXT NOT NULL, choice TEXT NOT NULL, reason TEXT NOT NULL,
-  reversible INTEGER NOT NULL, ts INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS decisions_ts ON decisions (ts);
-CREATE TABLE IF NOT EXISTS decision_reversals (decision_id INTEGER PRIMARY KEY, choice TEXT NOT NULL, reason TEXT NOT NULL,
-  entry INTEGER NOT NULL, ts INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS decision_levels (project_id INTEGER NOT NULL, area TEXT NOT NULL, level TEXT NOT NULL DEFAULT 'report',
-  quiet_until INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (project_id, area));
 CREATE TABLE IF NOT EXISTS queued (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, text TEXT NOT NULL,
   extra TEXT NOT NULL DEFAULT '', now INTEGER NOT NULL DEFAULT 0, created_ts INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS queued_task ON queued (task_id, id);
@@ -88,8 +83,6 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("sessions", "agent_cost"),
         // for a command tool: the words a command must start with for an "always allow" to cover it; empty is all
         ("rules", "prefix"),
-        // the areas the person sorts this project's decisions by, separated by commas; empty is none
-        ("projects", "decision_areas"),
         // the kind of agent chosen for the task, by its word; empty is the one its project runs
         ("tasks", "kind"),
         // how hard the agent thinks (an effort or thinking level the agent offers); empty leaves it to the agent
@@ -133,10 +126,6 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         }
     }
     for (table, column, kind) in [
-        // the number of the decision's entry in the record, which a reversal names; 0 for one kept before there was
-        ("decisions", "entry", "INTEGER NOT NULL DEFAULT 0"),
-        // the record's tier for it: 1 made alone, 2 made and reported, 3 asked before acting
-        ("decisions", "tier", "INTEGER NOT NULL DEFAULT 2"),
         // where a waiting message stands among its task's: they go lowest first; 0 for one kept before there was
         ("queued", "pos", "INTEGER NOT NULL DEFAULT 0"),
         // the project a check ran for
@@ -350,10 +339,21 @@ mod tests {
             [],
         )
         .unwrap();
-        exec(
-            &conn,
-            "INSERT INTO decisions (task_id, session_id, turn_id, area, options, choice, reason, reversible, ts) VALUES (2, 1, 1, 'ci', '[]', 'x', 'y', 1, 1)",
-            [],
+        // The tables an earlier version kept agents' decisions in, as it made them, with a row each.
+        conn.execute_batch(
+            "CREATE TABLE decisions (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, session_id INTEGER NOT NULL,
+               turn_id INTEGER NOT NULL, area TEXT NOT NULL, options TEXT NOT NULL, choice TEXT NOT NULL, reason TEXT NOT NULL,
+               reversible INTEGER NOT NULL, ts INTEGER NOT NULL, entry INTEGER NOT NULL DEFAULT 0, tier INTEGER NOT NULL DEFAULT 2);
+             CREATE TABLE decision_reversals (decision_id INTEGER PRIMARY KEY, choice TEXT NOT NULL, reason TEXT NOT NULL,
+               entry INTEGER NOT NULL, ts INTEGER NOT NULL);
+             CREATE TABLE decision_levels (project_id INTEGER NOT NULL, area TEXT NOT NULL, level TEXT NOT NULL DEFAULT 'report',
+               quiet_until INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (project_id, area));
+             ALTER TABLE projects ADD COLUMN decision_areas TEXT NOT NULL DEFAULT '';
+             INSERT INTO projects (name, path, base_branch, created_ts, decision_areas) VALUES ('p', '/x', 'main', 1, 'ci, docs');
+             INSERT INTO decisions (task_id, session_id, turn_id, area, options, choice, reason, reversible, ts, entry, tier)
+               VALUES (2, 1, 1, 'ci', '[]', 'x', 'y', 1, 1, 7, 2);
+             INSERT INTO decision_reversals (decision_id, choice, reason, entry, ts) VALUES (1, 'z', 'w', 8, 2);
+             INSERT INTO decision_levels (project_id, area, level) VALUES (1, 'ci', 'alone');",
         )
         .unwrap();
         migrate(&conn).unwrap();
@@ -395,10 +395,30 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(event["kind"], "review");
-        // The decisions an earlier version kept are not read any more, and not removed.
-        let kept = one(&conn, "SELECT area, choice FROM decisions", [])
-            .unwrap()
-            .unwrap();
-        assert_eq!(kept, json!({"area": "ci", "choice": "x"}));
+        // The decisions an earlier version kept are not read any more, and not removed: every row is as it was.
+        let kept = one(
+            &conn,
+            "SELECT d.area, d.choice, d.entry, r.choice AS instead, l.level, p.decision_areas FROM decisions d \
+             JOIN decision_reversals r ON r.decision_id = d.id JOIN decision_levels l ON l.area = d.area \
+             JOIN projects p ON p.id = l.project_id",
+            [],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            kept,
+            json!({"area": "ci", "choice": "x", "entry": 7, "instead": "z", "level": "alone", "decision_areas": "ci, docs"})
+        );
+        // A database made by this version has none of them.
+        let fresh = Connection::open_in_memory().unwrap();
+        fresh.execute_batch(SCHEMA).unwrap();
+        migrate(&fresh).unwrap();
+        let tables = rows(
+            &fresh,
+            "SELECT name FROM sqlite_master WHERE name LIKE 'decision%'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(tables, Vec::<Value>::new());
     }
 }

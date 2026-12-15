@@ -220,7 +220,6 @@ impl Engine {
             "workflow_now": workflow_now,
             "path": dir,
             "allowed": self.project_allowed(project_id)?,
-            "decision_areas": self.row("projects", project_id)?["decision_areas"],
             "file": s.path.as_ref().map(|p| p.display().to_string()),
             "worktrees": self.home.join("worktrees").display().to_string(),
             "problem": self.agents_problem(),

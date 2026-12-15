@@ -496,7 +496,6 @@ impl Engine {
                 "say",
                 json!({"text": clip(&message, 20000)}),
             );
-            self.take_decisions(ctx, &message);
             end.said = message;
         }
     }

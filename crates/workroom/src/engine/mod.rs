@@ -44,7 +44,6 @@ mod agents_page;
 mod chats;
 mod check;
 mod composer;
-mod decisions;
 mod orgs;
 mod probe;
 mod recover;
@@ -1197,7 +1196,8 @@ impl Engine {
         let mut entries: Vec<Value> = text
             .lines()
             .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-            // A task's entries: those about it, and its decisions, which are about their area and name the task.
+            // A task's entries: those about it, and the decisions an earlier version kept for it, which are about
+            // their area and name the task.
             .filter(|e| {
                 want.as_deref().is_none_or(|s| {
                     e["subject"] == s

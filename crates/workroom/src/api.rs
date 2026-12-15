@@ -466,21 +466,6 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "projects", id, "rules", rule, "remove"]) => {
             engine.remove_project_rule(id_of(id)?, id_of(rule)?)
         }
-        ("POST", ["api", "projects", id, "decision-areas"]) => {
-            engine.set_decision_areas(id_of(id)?, &body)
-        }
-        ("POST", ["api", "projects", id, "decision-level"]) => {
-            engine.set_decision_level(id_of(id)?, &body)
-        }
-        ("POST", ["api", "projects", id, "decision-level", "put-off"]) => {
-            engine.quiet_decision_proposal(id_of(id)?, &body)
-        }
-        ("POST", ["api", "decisions", id, "reverse"]) => engine.reverse_decision(id_of(id)?, &body),
-        ("GET", ["api", "decisions"]) => {
-            let num = |k: &str, d: i64| req.query.get(k).and_then(|t| t.parse().ok()).unwrap_or(d);
-            let project = req.query.get("project").and_then(|t| t.parse().ok());
-            engine.decision_digest(num("days", 7), num("sample", 10), project)
-        }
         ("POST", ["api", "tasks"]) => engine.create_task(&body),
         ("POST", ["api", "chats"]) => engine.create_chat(&body),
         ("GET", ["api", "tasks", id, "carry"]) => engine.carry_chat(id_of(id)?),
