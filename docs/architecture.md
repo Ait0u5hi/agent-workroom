@@ -12,7 +12,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
 3. The agent program starts in the sandbox. It sees the work copy and not the worktree or your home folder. It is
    Claude Code, driven through its own command-line stream, or another program that speaks the Agent Client Protocol
    itself, such as Antigravity CLI or Copilot CLI ([agents.md](agents.md)).
-4. Its network is one socket. A proxy on the other side passes connections to listed places and refuses the rest.
+4. Its network is one socket. A proxy on the other side passes connections to listed places and refuses the rest:
+   the list of the agent the task runs. An agent chosen for one task (`agent.kinds`) gets its own list, never the
+   project's list for another agent.
 5. The page shows what the agent says, and you answer what it asks.
 6. The work copy is read back into the worktree, and the program commits it on the task's branch, leaving out build
    output such as `__pycache__` that the project does not track. If you gave the project a check command (`make test`,

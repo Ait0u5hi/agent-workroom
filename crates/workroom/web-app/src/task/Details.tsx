@@ -4,6 +4,7 @@
 import type { ReactNode } from "react";
 import { CHAT_IDLE, CHECK_WORDS, local, money, short, stageOf } from "../lib/words";
 import { CHAT_WORDS } from "../lib/chats";
+import { taskAgentName } from "./chatView";
 import type { DiffFile } from "./Review";
 
 // What passes without a question in this task: the person's rules, the choice made with the task, and every "always
@@ -52,6 +53,7 @@ export function Details({ v, st, files, diffPending, fileCount, onClose, childre
         ["Project", chat ? CHAT_WORDS : project.name],
         !chat && task.branch ? ["Branch", task.branch, "mono small"] : null,
         !chat && ["Base", `${project.base_branch}${task.base_sha ? ` @ ${short(task.base_sha).slice(0, 7)}` : ""}`, "mono small"],
+        ["Agent", `${taskAgentName(st, task) ?? "the project's"}${task.kind ? " (chosen for this task)" : ""}`],
         ["Model", task.model || "agent's default"],
         ["Goes ahead", goesAhead(task, rules, v.rules)],
         ["Runtime", `${spent < 60 ? `${Math.round(spent)}s` : `${mins}m`}${cost ? ` · ${money(cost)}` : ""}`]]} />

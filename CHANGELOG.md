@@ -6,11 +6,17 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 - Quick chats: ask an agent anything without a project. New task offers "No project: quick chat", and the left column
   has a Quick chats list with its own +. A chat starts at once and runs as a task does, in the same sandbox and under the
-  same rules, in a scratch folder of its own that starts empty; it picks its model and file edits like a task. Its
+  same rules, in a scratch folder of its own that starts empty; it picks its agent, model and file edits like a task. Its
   files are kept after each turn and shown under Files. A chat has nothing to review, check or finish; when it turns
   into work, Make it a task opens New task on one of your projects with what was said in the chat. Chats live in a
   repository Workroom keeps in its data folder (`chats`), which is not listed among your projects. Before, the page
   could not start anything without a project.
+- A task can run another agent than its project: name more agents in `agent.kinds` (`claude`, `antigravity`,
+  `copilot`), and the New task form offers them in an Agent menu. The task's sandbox gets that agent's own program,
+  sign-in and network list, with the project's tools and rules. "Before you start" lists each agent offered, so naming
+  one asks again. The Model menu lists the models the chosen agent reported, and names the model its default stands
+  for. An agent whose program is not installed is left out with a warning instead of stopping the start, and a task
+  whose agent is no longer offered gets no check.
 - Settings are used without a restart. A running Workroom reads the settings file again whenever it changes: a rule
   holds at once (a stricter one from the agent's next request, even mid-turn; a looser one from its next turn), and
   every other agent setting from the next turn, in a new sandbox. Only the data folder, the address and the port wait

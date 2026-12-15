@@ -731,11 +731,35 @@ impl Engine {
         self.agents().for_dir(dir).clone()
     }
 
-    /// The agent for a task's work. A task whose project cannot be read gets no agent: a project's rules may be
-    /// narrower than the others', so none are guessed.
+    /// The agents a person may choose for a task on the project in `dir`: the one the project runs first, then the
+    /// others `agent.kinds` names, each built with the project's settings.
+    pub(crate) fn agents_offered(&self, dir: &str) -> Vec<AgentEntry> {
+        self.agents().offered(dir).into_iter().cloned().collect()
+    }
+
+    /// The agent of the kind named by its word, as offered for a task on the project in `dir`. The empty word is the
+    /// project's own.
+    pub(crate) fn agent_of_kind(&self, dir: &str, kind: &str) -> Option<AgentEntry> {
+        self.agents().of_kind(dir, kind).cloned()
+    }
+
+    /// The agent for a task's work: the kind chosen for the task, with its project's settings. A task whose project
+    /// cannot be read gets no agent: a project's rules may be narrower than the others', so none are guessed. Nor does
+    /// a task whose kind is no longer offered: it does not run with another's sign-in and network list instead.
     pub(crate) fn agent_of_task(&self, task_id: i64) -> R<AgentEntry> {
         let task = self.row("tasks", task_id)?;
-        self.agent_of_project(task["project_id"].as_i64().unwrap_or(0))
+        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+        let kind = task["kind"].as_str().unwrap_or("");
+        self.agent_of_kind(project["path"].as_str().unwrap_or(""), kind)
+            .ok_or_else(|| {
+                no(
+                    409,
+                    format!(
+                        "this task was made to run {kind}, which the settings no longer offer: add it to agent.kinds \
+                         in Settings"
+                    ),
+                )
+            })
     }
 
     /// The name of the agent that works on a task, as sessions, the record and commits name it.
@@ -743,11 +767,6 @@ impl Engine {
         self.agent_of_task(task_id)
             .map(|a| a.id.clone())
             .unwrap_or_else(|_| self.agents().every.id.clone())
-    }
-
-    pub(crate) fn agent_of_project(&self, project_id: i64) -> R<AgentEntry> {
-        let project = self.row("projects", project_id)?;
-        Ok(self.agent_for(project["path"].as_str().unwrap_or("")))
     }
 
     /// What a person allowed for every task of a project, in answer to a request.
@@ -892,6 +911,11 @@ impl Engine {
                     .cloned()
                     .collect(),
             );
+            project["kinds"] = json!(self
+                .agents_offered(&dir)
+                .iter()
+                .map(|o| json!({"word": o.kind.word(), "name": o.kind.name()}))
+                .collect::<Vec<_>>());
             project["agent"] = json!({
                 "id": a.id,
                 "kind": a.kind.name(),
@@ -958,6 +982,12 @@ impl Engine {
             "projects": projects,
             // The project that holds the quick chats, once there is one; its tasks are marked `chat`.
             "chats_project": chats_id,
+            // The agents a quick chat can run: those every project without settings of its own can.
+            "chat_kinds": self
+                .agents_offered(&self.home.join("chats").to_string_lossy())
+                .iter()
+                .map(|o| json!({"word": o.kind.word(), "name": o.kind.name()}))
+                .collect::<Vec<_>>(),
             "tasks": tasks,
             // What each agent last said it offers: the reply box's menus, for a task whose agent has not reported yet.
             "agent_reports": self.reports_by_agent(),
@@ -1197,6 +1227,7 @@ impl Engine {
         let agents = self.agents();
         crate::consent::Facts::of(&agents.every, &self.home)
             .with_projects(&agents.projects, &agents.own)
+            .with_choices(&agents.choices)
     }
 
     fn record_file(&self) -> PathBuf {

@@ -1,8 +1,8 @@
 //! What an agent offers before any task has run it: its models, thinking levels, modes and commands, so that the
 //! reply box's menus are full from the start.
 //!
-//! When Workroom starts, each agent of its settings (every project's own, and the one for the rest) is asked once,
-//! with no prompt: Claude Code answers its `initialize` control request, an ACP agent its `initialize` and
+//! When Workroom starts, each agent of its settings (every project's own, each one a task may choose, and the one for the
+//! rest) is asked once, with no prompt: Claude Code answers its `initialize` control request, an ACP agent its `initialize` and
 //! `session/new`. No model is called, so nothing is charged. The program is started without its sign-in, in a new
 //! empty folder of the system's temporary folder, with an empty home folder, both removed afterwards; it ends when
 //! Workroom does. It gets only the variables a turn gives it besides `PATH` and `HOME`: it sees no project and no
@@ -301,7 +301,8 @@ impl Engine {
     pub(crate) fn probe_agents(self: &Arc<Self>) {
         let now = self.agents();
         let mut agents: Vec<AgentEntry> = vec![now.every.clone()];
-        for a in now.projects.values() {
+        // Every project's own agent, and each agent a task may choose instead (`agent.kinds`).
+        for a in now.projects.values().chain(now.choices.values()) {
             if !agents
                 .iter()
                 .any(|b| b.id == a.id && b.program == a.program && b.args == a.args)

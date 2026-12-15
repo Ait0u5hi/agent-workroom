@@ -1281,6 +1281,9 @@ fn start(words: &[String]) -> Result<(), String> {
         ));
     }
     let agents = settings::Agents::of(&settings, user_home.as_deref(), &home)?;
+    for why in &agents.left_out {
+        eprintln!("workroom: warning: {why}");
+    }
     let listener = TcpListener::bind((host, port)).map_err(|e| {
         format!(
             "cannot listen on {}: {e} (is another Workroom running? try --port)",

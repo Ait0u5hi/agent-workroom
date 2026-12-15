@@ -18,6 +18,7 @@ export const SETTING_WORDS: Record<string, [string, string, string]> = {
   "rules.finish_unreviewed": ["rules", "Finishing without an approving review", "Finishing a change that no review approved as it is."],
   home: ["advanced", "Data folder", "Workroom's own data, one folder for all projects in the usual place on Linux: each task's working copy, the record of what happened, and its database."],
   "agent.kind": ["agent", "Kind of agent", "Which agent program runs, and how Workroom talks to it."],
+  "agent.kinds": ["agent", "More agents to choose for a task", "Each one a person may pick in a new task instead, with its own sign-in and network list. Its program must be installed."],
   "agent.args": ["agent", "Words that start its ACP mode", "For an agent that speaks ACP. Split at spaces."],
 };
 // The words to show for a setting's choices, with a line of help each, where the file's own word would say little.

@@ -145,9 +145,29 @@ impl Engine {
         if !composer::MODES.contains(&mode.as_str()) {
             return Err(no(400, "mode is ask, accept-edits or plan"));
         }
-        if mode == "accept-edits"
-            && self.agent_of_project(project_id)?.rules.edits == agent::rules::Answer::Deny
-        {
+        let dir = project["path"].as_str().unwrap_or("");
+        let kind = body["kind"].as_str().unwrap_or("").trim().to_string();
+        let Some(agent) = self.agent_of_kind(dir, &kind) else {
+            let offered: Vec<&str> = self
+                .agents_offered(dir)
+                .iter()
+                .map(|a| a.kind.word())
+                .collect();
+            return Err(no(
+                400,
+                format!(
+                    "this project's tasks can run {} (agent.kinds names more), not {kind:?}",
+                    offered.join(", ")
+                ),
+            ));
+        };
+        // The project's own kind is kept as empty: the task runs whatever the project runs.
+        let kind = if agent.kind == self.agent_for(dir).kind {
+            String::new()
+        } else {
+            kind
+        };
+        if mode == "accept-edits" && agent.rules.edits == agent::rules::Answer::Deny {
             return Err(no(
                 400,
                 "your rules do not let an agent change files (rules.edits is deny), so a task cannot allow it",
@@ -156,15 +176,15 @@ impl Engine {
         let id = self.db(|c| {
             db::insert(
                 c,
-                "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, created_ts) VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7)",
-                params![project_id, title, prompt, model, effort, mode, now()],
+                "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, kind, created_ts) VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8)",
+                params![project_id, title, prompt, model, effort, mode, kind, now()],
             )
         })?;
         self.rec(
             "person",
             "task.create",
             &subject(id),
-            json!({"project": project_id, "title": title, "prompt": clip(&prompt, 4000), "model": model, "effort": effort, "mode": mode}),
+            json!({"project": project_id, "title": title, "prompt": clip(&prompt, 4000), "model": model, "effort": effort, "mode": mode, "kind": agent.kind.word()}),
         )
         .map_err(|e| no(500, e))?;
         self.emit(id, 0, "state", json!({"state": "new"}));

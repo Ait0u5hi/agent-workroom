@@ -11,6 +11,7 @@ import { go } from "../lib/route";
 import { ago, failWords, local, short, stageOf, when } from "../lib/words";
 import { actionWords, whoWords } from "../lib/recordWords";
 import { AskNew, AskWrites, COMMAND_TOOLS, useAnswer } from "../task/Asks";
+import { taskAgentName } from "../task/chatView";
 import { stepWords } from "../task/conversation";
 import { CheckPill, StatePill } from "../task/TaskView";
 import { toast } from "../shell/toast";
@@ -210,7 +211,7 @@ export function Cockpit({ el }: { el: HTMLElement }) {
             <h4 className="sec info">Running now · <span id="running-n">{String(running.length)}</span></h4>
             <div id="running">{running.length ? running.map((t) => (
               <div key={t.id} className="run" data-task={t.id} onClick={() => go(`task-${t.id}`)}>
-                <div><div className="t">{t.title}</div><div className="sub">{[name(t.project_id), t.model, t.state === "reviewing" ? "reviewer" : ""].filter(Boolean).join(" · ")}</div></div>
+                <div><div className="t">{t.title}</div><div className="sub">{[name(t.project_id), t.kind ? taskAgentName(st, t) : "", t.model, t.state === "reviewing" ? "reviewer" : ""].filter(Boolean).join(" · ")}</div></div>
                 <div className="act">{activityWords(t.activity) || "starting…"}</div>
                 <div className="el">{ago(t.state_ts)}</div>
               </div>
@@ -276,7 +277,7 @@ export function TasksView() {
             <tr key={t.id} className="click" data-task={t.id} onClick={() => go(`task-${t.id}`)}>
               <td className="t-title">{t.title}</td><td className="t-project">{projectNameOf(st, t.project_id)}</td><td className="t-state"><StatePill task={t} /></td>
               <td className="t-review" data-label="review">{t.review ? `${t.review === "approve" ? "approve" : "changes asked"}${t.review_current ? "" : " (out of date)"}` : ""}</td>
-              <td className="t-model" data-label="model">{t.model || "default"}</td><td className="t-check"><CheckPill c={t.check} title={t.check?.current ? "on the commit the task is at" : "on an earlier commit"} /></td><td className="dim t-since">{ago(t.state_ts)}</td>
+              <td className="t-model" data-label="model">{[t.kind ? taskAgentName(st, t) : "", t.model || "default"].filter(Boolean).join(" · ")}</td><td className="t-check"><CheckPill c={t.check} title={t.check?.current ? "on the commit the task is at" : "on an earlier commit"} /></td><td className="dim t-since">{ago(t.state_ts)}</td>
             </tr>
           ))}</tbody>
         </table>}</div>

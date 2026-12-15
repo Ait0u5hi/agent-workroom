@@ -553,6 +553,28 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
             });
         }
     }
+    // The agents a task may choose (agent.kinds): one whose program is not found is left out, not a failure.
+    match settings::task_agents(settings, user_home.as_deref(), &data) {
+        Err(why) => out.push(check("more agents", Level::Fail, why, vec![])),
+        Ok((_, left_out)) if !left_out.is_empty() => out.push(check(
+            "more agents",
+            Level::Warn,
+            left_out.join("; "),
+            vec!["Install the program, or take its kind out of agent.kinds.".into()],
+        )),
+        Ok((choices, _)) if !choices.is_empty() => {
+            let mut kinds: Vec<&str> = choices.keys().map(|(_, k)| *k).collect();
+            kinds.sort_unstable();
+            kinds.dedup();
+            out.push(check(
+                "more agents",
+                Level::Ok,
+                format!("a task may also choose {}", kinds.join(", ")),
+                vec![],
+            ))
+        }
+        Ok(_) => {}
+    }
     match settings::port(port, settings) {
         Err(why) => out.push(check("port", Level::Fail, why, vec![])),
         Ok(p) => out.push(match TcpListener::bind((Ipv4Addr::LOCALHOST, p)) {
