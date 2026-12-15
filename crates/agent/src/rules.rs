@@ -448,6 +448,40 @@ mod tests {
     }
 
     #[test]
+    fn a_call_of_an_mcp_tool_is_another_tool_asked_about_and_allowed_by_its_own_name() {
+        // Claude Code names an MCP tool `mcp__SERVER__TOOL`: it is one of the other tools, whatever it is called.
+        for tool in ["mcp__docs__search", "mcp__docs__Write", "mcp__x__Bash"] {
+            assert_eq!(Kind::of(tool), Kind::OtherTools, "{tool}");
+            assert_eq!(decide(tool, None, &[], &Rules::default()), Decision::Ask);
+        }
+        // An "always allow" holds for that tool of that server, and for no other.
+        let granted = [Grant::task("mcp__docs__search")];
+        assert!(matches!(
+            decide("mcp__docs__search", None, &granted, &Rules::default()),
+            Decision::Allow(_)
+        ));
+        for other in ["mcp__docs__fetch", "mcp__other__search", "WebFetch"] {
+            assert_eq!(
+                decide(other, None, &granted, &Rules::default()),
+                Decision::Ask,
+                "{other}"
+            );
+        }
+        // The rule on other tools answers for it; a rule on edits or commands says nothing about it.
+        let refused = with(&[("WORKROOM_RULES_OTHER_TOOLS", "deny")]).unwrap();
+        assert!(matches!(
+            decide("mcp__docs__search", None, &granted, &refused),
+            Decision::Deny(_)
+        ));
+        let open = with(&[
+            ("WORKROOM_RULES_EDITS", "allow"),
+            ("WORKROOM_RULES_COMMANDS", "allow"),
+        ])
+        .unwrap();
+        assert_eq!(decide("mcp__docs__Write", None, &[], &open), Decision::Ask);
+    }
+
+    #[test]
     fn a_command_prefix_covers_whole_words_of_one_simple_command() {
         assert!(starts_with("cargo test", "cargo test"));
         assert!(starts_with("cargo  test -p workroom", "cargo test"));

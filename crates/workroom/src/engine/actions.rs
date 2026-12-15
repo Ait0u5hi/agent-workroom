@@ -946,11 +946,12 @@ impl Engine {
         let org = self.org_of_task(task_id);
         let text = |k: &str| task[k].as_str().unwrap_or("").to_string();
         let was = (text("kind"), text("named_agent"));
-        const KEPT: [&str; 7] = [
+        const KEPT: [&str; 8] = [
             "kind",
             "named_agent",
             "agent_name",
             "agent_notes",
+            "agent_tools",
             "model",
             "effort",
             "mode",
@@ -961,7 +962,7 @@ impl Engine {
             let unusable =
                 |why: String| format!("the step's agent {step_agent:?} cannot be used: {why}");
             let a = agents_page::named_agent(&org, step_agent).map_err(|r| unusable(r.text))?;
-            a.check_account(&self.agents().accounts).map_err(unusable)?;
+            a.check_here(&self.agents()).map_err(unusable)?;
             let Some(entry) = self.agent_of_kind(dir, a.runs_as()) else {
                 return Err(unusable(format!(
                     "it runs {}, which this project's tasks cannot run (agent.kinds names what they can)",
@@ -1003,6 +1004,7 @@ impl Engine {
                 ("named_agent", a.id.clone()),
                 ("agent_name", a.name.clone()),
                 ("agent_notes", a.instructions.clone()),
+                ("agent_tools", a.tools.join(",")),
                 ("model", a.model.clone()),
                 ("effort", a.effort.clone()),
                 (
@@ -1023,8 +1025,8 @@ impl Engine {
         self.db(|c| {
             db::exec(
                 c,
-                "UPDATE tasks SET kind = ?1, named_agent = ?2, agent_name = ?3, agent_notes = ?4, model = ?5, effort = ?6, mode = ?7 WHERE id = ?8",
-                params![get("kind"), get("named_agent"), get("agent_name"), get("agent_notes"), get("model"), get("effort"), get("mode"), task_id],
+                "UPDATE tasks SET kind = ?1, named_agent = ?2, agent_name = ?3, agent_notes = ?4, model = ?5, effort = ?6, mode = ?7, agent_tools = ?9 WHERE id = ?8",
+                params![get("kind"), get("named_agent"), get("agent_name"), get("agent_notes"), get("model"), get("effort"), get("mode"), task_id, get("agent_tools")],
             )
         })
         .map_err(|r| r.text)?;

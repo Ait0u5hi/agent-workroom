@@ -5,6 +5,7 @@ pub mod accounts;
 pub mod entry;
 pub mod guards;
 pub mod kinds;
+pub mod mcp;
 pub mod reading;
 pub mod rules;
 pub mod server;

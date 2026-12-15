@@ -44,6 +44,19 @@
 //!   workroom config path | list | get KEY | set KEY VALUE | unset KEY
 //!   workroom config project DIR list | get KEY | set KEY VALUE | unset KEY
 //!
+//! A tool is an MCP server of this machine (`agent::mcp`), a table named by a short id: a program that runs in
+//! the agent's sandbox (`command`, with `args` and `env`), or a remote server over HTTPS (`url`). A named agent's
+//! file names the tools it uses by their ids; an agent that names none is given none. The tables hold no key,
+//! token or password: there is no place for one, and a value that looks like one is refused.
+//!
+//!   [mcp.docs]
+//!   command = "/opt/mcp/docs-server"
+//!   args = ["--root", "/srv/docs"]
+//!   env = { DOCS_LANG = "en" }
+//!
+//!   [mcp.search]
+//!   url = "https://mcp.example.com/mcp"
+//!
 //! A project belongs to one organization (`orgs.rs`): `org = "ID"` in the project's table, the built-in one when
 //! the key is not there. It is the one thing of an organization that is a machine setting, because a project is
 //! named by its folder on this machine.
@@ -86,8 +99,9 @@ use std::process::ExitCode;
 use agent::accounts::Account;
 use agent::entry::AgentEntry;
 use agent::kinds::AgentKind;
+use agent::mcp::McpServer;
 
-use toml_edit::{value, DocumentMut, Item, Table};
+use toml_edit::{value, Array, DocumentMut, InlineTable, Item, Table};
 
 /// Every setting: its key in the file, the environment variable that wins over it, and what it is.
 pub const KEYS: [(&str, &str, &str); 17] = [
@@ -285,6 +299,13 @@ pub const ACCOUNT_KEYS: [&str; 8] = [
 /// Names a person might give a key in an account's table. Each is refused with where a key is kept instead.
 const NOT_IN_THE_FILE: [&str; 6] = ["key", "api_key", "apikey", "token", "secret", "password"];
 
+/// The table of the file that holds the tools (MCP servers), one table per id.
+const MCP: &str = "mcp";
+
+/// What a tool's table may hold: `command` with `args` (a list of words) and `env` (a table of plain values) for a
+/// program in the sandbox, or `url` for a remote server. None of them is for a key or a header.
+pub const MCP_KEYS: [&str; 4] = ["command", "args", "env", "url"];
+
 /// Settings whose empty value means the default, not none.
 const EMPTY_IS_DEFAULT: [&str; 11] = [
     INTAKE_SCHEDULES,
@@ -376,6 +397,8 @@ fn check_doc(doc: &DocumentMut, path: &Path) -> Result<(), String> {
             check_accounts(item, path)?;
         } else if name == HOOKS {
             check_hooks(item, path)?;
+        } else if name == MCP {
+            check_mcp(item, path)?;
         } else if let Some(table) = item.as_table_like() {
             for (inner, item) in table.iter() {
                 let key = format!("{name}.{inner}");
@@ -585,6 +608,60 @@ impl HookText {
             ("title", &self.title),
         ]
     }
+}
+
+/// `[mcp.ID]` tables: each named by a short id, each with only the keys a tool has: `command` and `url` strings,
+/// `args` a list of strings, `env` a table of strings. What the values mean is checked with the rest of the
+/// settings ([`mcp_of`]).
+fn check_mcp(item: &Item, path: &Path) -> Result<(), String> {
+    let at = path.display();
+    let tools = item.as_table_like().ok_or(format!(
+        "{at}: {MCP} is a table of tools (MCP servers), as [{MCP}.docs]"
+    ))?;
+    for (id, item) in tools.iter() {
+        agent::mcp::id_ok(id).map_err(|why| format!("{at}: [{MCP}.{id}]: {why}"))?;
+        let table = item.as_table_like().ok_or(format!(
+            "{at}: [{MCP}.{id}] must be a table with {}",
+            MCP_KEYS.join(", ")
+        ))?;
+        for (key, item) in table.iter() {
+            let ok = match key {
+                "command" | "url" => item.as_str().is_some(),
+                "args" => item
+                    .as_array()
+                    .is_some_and(|a| a.iter().all(|v| v.as_str().is_some())),
+                "env" => item
+                    .as_table_like()
+                    .is_some_and(|t| t.iter().all(|(_, v)| v.as_str().is_some())),
+                _ => {
+                    return Err(format!(
+                        "{at}: {key} in [{MCP}.{id}] is not something a tool has ({}); there is no place for a key or a header",
+                        MCP_KEYS.join(", ")
+                    ))
+                }
+            };
+            if !ok {
+                return Err(format!(
+                    "{at}: {key} in [{MCP}.{id}] must be {}",
+                    match key {
+                        "args" => "a list of strings in quotes, as [\"--root\", \"/srv/docs\"]",
+                        "env" => "a table of strings in quotes, as { NAME = \"value\" }",
+                        _ => "a string in quotes",
+                    }
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A tool as its table says it. Empty is not set.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct McpText {
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub url: String,
 }
 
 /// An account as its table says it, each value a string. Empty is not set.
@@ -868,6 +945,106 @@ impl Settings {
     /// Give the project the word schedules name it by, or (none) take it away.
     pub(crate) fn put_project_intake(&mut self, dir: &str, new: Option<&str>) {
         self.put_project_word(dir, PROJECT_INTAKE, new)
+    }
+
+    /// The ids of the tools (MCP servers) in the file, in the file's order.
+    pub fn mcp_ids(&self) -> Vec<String> {
+        self.doc
+            .get(MCP)
+            .and_then(Item::as_table_like)
+            .map(|t| t.iter().map(|(k, _)| k.to_string()).collect())
+            .unwrap_or_default()
+    }
+
+    /// A tool's table, as written.
+    pub fn mcp_text(&self, id: &str) -> Option<McpText> {
+        let table = self
+            .doc
+            .get(MCP)?
+            .as_table_like()?
+            .get(id)?
+            .as_table_like()?;
+        let s = |key: &str| {
+            table
+                .get(key)
+                .and_then(Item::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        };
+        Some(McpText {
+            command: s("command"),
+            url: s("url"),
+            args: table
+                .get("args")
+                .and_then(Item::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            env: table
+                .get("env")
+                .and_then(Item::as_table_like)
+                .map(|t| {
+                    t.iter()
+                        .filter_map(|(k, v)| Some((k.to_string(), v.as_str()?.to_string())))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        })
+    }
+
+    /// Write a tool's table, or take it out. What is empty is left out; the last tool takes the table of tools
+    /// with it.
+    pub(crate) fn put_mcp(&mut self, id: &str, new: Option<&McpText>) {
+        let root = self.doc.as_table_mut();
+        if new.is_some() && !root.contains_key(MCP) {
+            let mut t = Table::new();
+            t.set_implicit(true);
+            root.insert(MCP, Item::Table(t));
+        }
+        let Some(tools) = root.get_mut(MCP).and_then(Item::as_table_like_mut) else {
+            return;
+        };
+        match new {
+            Some(text) => {
+                if !tools.contains_key(id) {
+                    tools.insert(id, Item::Table(Table::new()));
+                }
+                if let Some(table) = tools.get_mut(id).and_then(Item::as_table_like_mut) {
+                    for (key, v) in [("command", &text.command), ("url", &text.url)] {
+                        if v.is_empty() {
+                            table.remove(key);
+                        } else {
+                            table.insert(key, value(v.as_str()));
+                        }
+                    }
+                    if text.args.is_empty() {
+                        table.remove("args");
+                    } else {
+                        let args: Array = text.args.iter().map(String::as_str).collect();
+                        table.insert("args", value(args));
+                    }
+                    if text.env.is_empty() {
+                        table.remove("env");
+                    } else {
+                        let mut env = InlineTable::new();
+                        for (name, v) in &text.env {
+                            env.insert(name, v.as_str().into());
+                        }
+                        table.insert("env", value(env));
+                    }
+                }
+            }
+            None => {
+                tools.remove(id);
+            }
+        }
+        if tools.is_empty() {
+            root.remove(MCP);
+        }
     }
 
     /// The project folders that have settings of their own, in the file's order. A project whose table only says
@@ -1250,6 +1427,7 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
     };
     let accounts = accounts_of(settings, user_home.as_deref(), &home, &[])?;
     let kept = kept_places(&accounts, &global);
+    mcp_of(settings, user_home.as_deref(), &home, &kept)?;
     agent::entry::agent_from_lookup(user_home.as_deref(), &home, &global, &kept)?;
     for dir in settings.project_dirs() {
         agent::entry::agent_from_lookup(
@@ -1386,6 +1564,42 @@ fn account_server(
     agent::server::ModelServer::parse(&text.base_url, &text.model).map(Some)
 }
 
+/// The tools (MCP servers) of the file, each checked (`agent::mcp::McpServer::parse`): one of a program and a
+/// remote server, nothing in it that looks like a key, and a program given by its path lying where an agent may be
+/// shown a file (`agent::entry::mcp_program_place`): not among private files, and not at any account's sign-in
+/// (`kept`). Whether the program is there is looked at when a task that uses the tool starts: a tool that is not
+/// installed yet does not stop the settings.
+pub fn mcp_of(
+    settings: &Settings,
+    user_home: Option<&Path>,
+    data: &Path,
+    kept: &[PathBuf],
+) -> Result<Vec<McpServer>, String> {
+    let mut out = Vec::new();
+    for id in settings.mcp_ids() {
+        let at = |why: String| format!("[{MCP}.{id}]: {why}");
+        let text = settings.mcp_text(&id).unwrap_or_default();
+        let server =
+            McpServer::parse(&id, &text.command, &text.args, &text.env, &text.url).map_err(at)?;
+        if text.command.starts_with('/') {
+            let login_file = settings
+                .var("WORKROOM_AGENT_LOGIN_FILE")
+                .filter(|f| !f.is_empty() && f != "none")
+                .map(PathBuf::from);
+            agent::entry::mcp_program_place(
+                &text.command,
+                user_home,
+                data,
+                login_file.as_deref(),
+                kept,
+            )
+            .map_err(at)?;
+        }
+        out.push(server);
+    }
+    Ok(out)
+}
+
 /// A key account's place, from `api`, or `base_url` with `key_header`, of its table.
 ///
 /// The program that speaks the provider's API runs it: for now every row of the table of providers, and every
@@ -1462,6 +1676,8 @@ pub struct Agents {
     /// `intake.schedules` is on; `intake.hooks_start` is run.
     pub schedules_on: bool,
     pub hooks_run: bool,
+    /// The tools (MCP servers) of the settings file, which a named agent names by their ids.
+    pub mcp: Vec<McpServer>,
 }
 
 impl Agents {
@@ -1485,7 +1701,9 @@ impl Agents {
             .collect();
         let (choices, left_out) = task_agents(settings, user_home, data)?;
         let orgs = settings.project_orgs();
+        let mcp = mcp_of(settings, user_home, data, &kept)?;
         Ok(Agents {
+            mcp,
             workflows: settings.project_workflows(),
             intakes: settings.project_intakes(),
             hooks: settings.hooks(),
@@ -2289,8 +2507,13 @@ fn orgs_main(settings: &Settings) -> ExitCode {
     let user_home = env("HOME").filter(|s| !s.is_empty()).map(PathBuf::from);
     let accounts = home_folder(None, settings)
         .ok_or_else(|| "no data folder: set home".to_string())
-        .and_then(|data| accounts_of(settings, user_home.as_deref(), &data, &[]));
-    let accounts = match accounts {
+        .and_then(|data| {
+            let accounts = accounts_of(settings, user_home.as_deref(), &data, &[])?;
+            let kept = kept_places(&accounts, &|name| settings.var(name));
+            let tools = mcp_of(settings, user_home.as_deref(), &data, &kept)?;
+            Ok((accounts, tools))
+        });
+    let (accounts, tools) = match accounts {
         Ok(a) => a,
         Err(why) => {
             eprintln!("workroom config: {why}");
@@ -2310,7 +2533,8 @@ fn orgs_main(settings: &Settings) -> ExitCode {
             let read = a
                 .agent
                 .clone()
-                .and_then(|x| x.check_account(&accounts).map(|()| x));
+                .and_then(|x| x.check_account(&accounts).map(|()| x))
+                .and_then(|x| x.check_tools(&tools).map(|()| x));
             match read {
                 Ok(x) => println!("  agent {}   {} ({})", a.id, x.name, x.runs_as()),
                 Err(why) => {
@@ -3033,6 +3257,183 @@ mod tests {
     }
 
     #[test]
+    fn tools_are_tables_of_the_file_each_checked() {
+        let home = accounts_home("mcp");
+        let data = home.join("data");
+        let kept = vec![home.join("logins/work")];
+        let read = |text: &str| from(text).and_then(|s| mcp_of(&s, Some(&home), &data, &kept));
+        let both = read(
+            "[mcp.docs]\ncommand = \"/opt/mcp/docs-server\"\nargs = [\"--root\", \"/srv/docs\"]\nenv = { DOCS_LANG = \"en\" }\n\n\
+             [mcp.search]\nurl = \"https://mcp.example.com/mcp\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            both.iter()
+                .map(|m| (m.id.as_str(), m.kind()))
+                .collect::<Vec<_>>(),
+            [("docs", "stdio"), ("search", "http")]
+        );
+        assert_eq!(both[1].place(), Some(("mcp.example.com".to_string(), 443)));
+        assert_eq!(
+            read("port = 7500\n").unwrap(),
+            vec![],
+            "no table is no tools"
+        );
+        // The shape of a table: the file is refused whole, as for any key this program does not know.
+        for (text, why) in [
+            ("mcp = \"docs\"\n", "is a table of tools"),
+            (
+                "[mcp]\ndocs = \"x\"\n",
+                "must be a table with command, args, env, url",
+            ),
+            ("[mcp.Docs]\ncommand = \"/opt/x\"\n", "not a tool's id"),
+            (
+                "[mcp.workspace]\ncommand = \"/opt/x\"\n",
+                "keeps for a server of its own",
+            ),
+            (
+                "[mcp.docs]\ncommand = \"/opt/x\"\nheaders = { Authorization = \"x\" }\n",
+                "no place for a key or a header",
+            ),
+            (
+                "[mcp.docs]\ncommand = \"/opt/x\"\ntoken = \"x\"\n",
+                "is not something a tool has",
+            ),
+            ("[mcp.docs]\ncommand = 7\n", "must be a string in quotes"),
+            (
+                "[mcp.docs]\ncommand = \"/opt/x\"\nargs = \"--root /srv\"\n",
+                "a list of strings",
+            ),
+            (
+                "[mcp.docs]\ncommand = \"/opt/x\"\nargs = [1]\n",
+                "a list of strings",
+            ),
+            (
+                "[mcp.docs]\ncommand = \"/opt/x\"\nenv = [\"A\"]\n",
+                "a table of strings",
+            ),
+            (
+                "[mcp.docs]\ncommand = \"/opt/x\"\nenv = { A = 1 }\n",
+                "a table of strings",
+            ),
+        ] {
+            let err = from(text).map(|_| ()).unwrap_err();
+            assert!(err.contains(why), "{text}: {err}");
+        }
+        // What the values mean: refused with the table named.
+        let made_up = format!("sk-{}", "Zz9x".repeat(6));
+        for (text, why) in [
+            ("[mcp.docs]\n".to_string(), "needs command"),
+            (
+                "[mcp.docs]\ncommand = \"/opt/x\"\nurl = \"https://a.example\"\n".to_string(),
+                "not both",
+            ),
+            (
+                "[mcp.docs]\ncommand = \"bin/x\"\n".to_string(),
+                "absolute path",
+            ),
+            (
+                "[mcp.docs]\nurl = \"http://mcp.example.com/mcp\"\n".to_string(),
+                "HTTPS only",
+            ),
+            (
+                "[mcp.docs]\nurl = \"https://mcp.example.com/mcp?key=1\"\n".to_string(),
+                "no question mark",
+            ),
+            (
+                "[mcp.docs]\nurl = \"https://a:b@mcp.example.com/mcp\"\n".to_string(),
+                "name or password",
+            ),
+            (
+                "[mcp.docs]\ncommand = \"/opt/x\"\nenv = { API_KEY = \"x\" }\n".to_string(),
+                "looks like a credential by its name",
+            ),
+            (
+                format!("[mcp.docs]\ncommand = \"/opt/x\"\nenv = {{ SETTING = \"{made_up}\" }}\n"),
+                "looks like a key",
+            ),
+            (
+                format!("[mcp.docs]\ncommand = \"/opt/x\"\nargs = [\"{made_up}\"]\n"),
+                "looks like it holds a key",
+            ),
+            (
+                "[mcp.docs]\ncommand = \"/opt/x\"\nargs = [\"--token\", \"x\"]\n".to_string(),
+                "looks like it holds a key",
+            ),
+            (
+                format!("[mcp.docs]\ncommand = \"{}/.claude/x\"\n", home.display()),
+                "~/.claude",
+            ),
+            (
+                format!(
+                    "[mcp.docs]\ncommand = \"{}/logins/work/x\"\n",
+                    home.display()
+                ),
+                "one of your accounts",
+            ),
+            (
+                format!("[mcp.docs]\ncommand = \"{}/data/x\"\n", home.display()),
+                "data folder",
+            ),
+        ] {
+            let err = read(&text).unwrap_err();
+            assert!(
+                err.starts_with("[mcp.docs]: ") && err.contains(why),
+                "{text}: {err}"
+            );
+        }
+        // A program that is not installed yet does not stop the settings: it is said when a task would use it.
+        assert!(read("[mcp.docs]\ncommand = \"/opt/not-there-yet\"\n").is_ok());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_tool_is_written_as_its_own_table_and_taken_out_with_the_rest_kept() {
+        let mut s = from("# mine\nport = 7500\n\n[agent]\nkinds = \"copilot\"  # more\n").unwrap();
+        let docs = McpText {
+            command: "/opt/mcp/docs-server".into(),
+            args: vec!["--root".into(), "/srv/docs".into()],
+            env: vec![("DOCS_LANG".into(), "en".into())],
+            url: String::new(),
+        };
+        s.put_mcp("docs", Some(&docs));
+        let text = s.doc.to_string();
+        assert!(
+            text.contains(
+                "[mcp.docs]\ncommand = \"/opt/mcp/docs-server\"\nargs = [\"--root\", \"/srv/docs\"]\nenv = { DOCS_LANG = \"en\" }\n"
+            ) && !text.contains("url")
+                && !text.contains("[mcp]\n"),
+            "{text}"
+        );
+        assert!(text.starts_with("# mine\nport = 7500\n") && text.contains("# more"));
+        check_doc(&s.doc, Path::new("x")).unwrap();
+        assert_eq!(s.mcp_ids(), ["docs"]);
+        assert_eq!(s.mcp_text("docs"), Some(docs));
+        let search = McpText {
+            url: "https://mcp.example.com/mcp".into(),
+            ..McpText::default()
+        };
+        // A change in place: what is emptied is taken out.
+        s.put_mcp("docs", Some(&search));
+        let text = s.doc.to_string();
+        assert!(
+            text.contains("[mcp.docs]\nurl = \"https://mcp.example.com/mcp\"\n")
+                && !text.contains("command")
+                && !text.contains("args")
+                && !text.contains("env"),
+            "{text}"
+        );
+        s.put_mcp("docs", None);
+        let text = s.doc.to_string();
+        assert!(
+            !text.contains("mcp") && text.contains("kinds = \"copilot\""),
+            "{text}"
+        );
+        s.put_mcp("gone", None);
+        assert_eq!(s.mcp_text("docs"), None);
+    }
+
+    #[test]
     fn an_account_is_written_as_its_own_table_and_taken_out_with_the_rest_kept() {
         let mut s = from("# mine\nport = 7500\n\n[agent]\nkinds = \"copilot\"  # more\n").unwrap();
         let work = AccountText {
@@ -3174,6 +3575,7 @@ mod tests {
             hooks: BTreeMap::new(),
             schedules_on: false,
             hooks_run: false,
+            mcp: vec![],
         };
         assert_eq!(agents.of_kind("/srv/x", "work").unwrap().id, "work");
         assert_eq!(

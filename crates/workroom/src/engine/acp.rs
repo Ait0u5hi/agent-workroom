@@ -46,6 +46,8 @@ pub(super) struct AcpTurn {
     /// Requests that set the task's choices, still to be sent before the prompt, and how many were sent.
     choices: Vec<(String, Value)>,
     sent_choices: i64,
+    /// The task's tools as `mcpServers` of `session/new` and `session/load`: those the agent said it takes.
+    mcp: Vec<Value>,
 }
 
 /// The answer to an ACP permission request: the option of the agent's that allows (or refuses) once, else the one that
@@ -240,12 +242,29 @@ impl Engine {
                 let can_load = r["agentCapabilities"]["loadSession"]
                     .as_bool()
                     .unwrap_or(false);
+                // The task's tools (MCP servers). Every ACP agent takes a program; a remote server is given only to
+                // an agent that says it takes them, and is said to be left out otherwise.
+                let takes_http = r["agentCapabilities"]["mcpCapabilities"]["http"]
+                    .as_bool()
+                    .unwrap_or(false);
+                let (servers, left_out) = self
+                    .agent_of_task(task_id)
+                    .map(|a| agent::mcp::acp_servers(&a.mcp, takes_http))
+                    .unwrap_or_default();
+                if !left_out.is_empty() {
+                    self.emit(task_id, sid, "note", json!({"text": format!(
+                        "{name} does not take remote tools (MCP servers over HTTP), so {} {} not offered to it in this task.",
+                        left_out.join(", "), if left_out.len() == 1 { "is" } else { "are" }), "error": true}));
+                    self.note(task_id, "workroom", "agent.tools_not_offered", json!({"session": sid, "tools": left_out,
+                        "why": "the agent program did not say it takes MCP servers over HTTP (mcpCapabilities.http)"}));
+                }
+                end.acp.mcp = servers;
                 let next = if !ctx.resume.is_empty() && can_load {
                     end.acp.replaying = true;
                     request(
                         LOAD,
                         "session/load",
-                        json!({"sessionId": ctx.resume, "cwd": end.acp.cwd, "mcpServers": []}),
+                        json!({"sessionId": ctx.resume, "cwd": end.acp.cwd, "mcpServers": end.acp.mcp}),
                     )
                 } else {
                     if !ctx.resume.is_empty() {
@@ -254,7 +273,7 @@ impl Engine {
                     request(
                         NEW,
                         "session/new",
-                        json!({"cwd": end.acp.cwd, "mcpServers": []}),
+                        json!({"cwd": end.acp.cwd, "mcpServers": end.acp.mcp}),
                     )
                 };
                 self.emit(task_id, sid, "note", json!({"text": format!("Agent started: {name} {version}, over the Agent Client Protocol.")}));
@@ -269,7 +288,7 @@ impl Engine {
                     let next = request(
                         NEW,
                         "session/new",
-                        json!({"cwd": end.acp.cwd, "mcpServers": []}),
+                        json!({"cwd": end.acp.cwd, "mcpServers": end.acp.mcp}),
                     );
                     if let Err(e) = self.send(live, ctx, &next) {
                         fail(end, e);

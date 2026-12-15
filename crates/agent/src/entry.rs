@@ -19,6 +19,13 @@ pub const LOGIN_LINK_NAME: &str = ".credentials.json";
 /// Where the person's tool folders are shown inside the fence: `/opt/workroom/tools/1` and so on. Not at their own path:
 /// the agent program closes people's home folders to its commands, and that is where such tools are installed.
 const FENCED_TOOLS_DIR: &str = "/opt/workroom/tools";
+/// The folder Claude Code's list of MCP servers is shown in inside the fence, read-only, and the list's file there
+/// (`mcp::claude_config`). The folder is one of Workroom's data folder, written before the sandbox is made.
+pub const FENCED_MCP_DIR: &str = "/opt/workroom/mcp";
+pub const FENCED_MCP_CONFIG: &str = "/opt/workroom/mcp/servers.json";
+/// Where the program of an MCP server is shown inside the fence, read-only, when it lies neither in `/usr` nor in a
+/// tool folder: `/opt/workroom/mcp-programs/ID/NAME`. The file alone is shown, not its folder.
+const FENCED_MCP_PROGRAMS: &str = "/opt/workroom/mcp-programs";
 /// Where Debian and its kin keep the links behind `awk`, `cc`, `which` and others: `/usr/bin/cc` leads here, and from
 /// here back into `/usr`. Without it those commands are not found in the fence. It holds links only.
 pub const SYSTEM_LINKS: &str = "/etc/alternatives";
@@ -203,9 +210,118 @@ pub struct AgentEntry {
     /// [`AgentEntry::login_file`] is none and [`AgentEntry::egress`] is that server's own list: the server when it
     /// speaks HTTPS, nothing when it speaks plain HTTP and is reached through the bridge.
     pub server: Option<crate::server::ModelServer>,
+    /// The MCP servers this entry's agent is given (`mcp.rs`): those its task's named agent names, each as the
+    /// fence shows it. Empty for every entry of the settings themselves; [`AgentEntry::with_mcp`] fills it for one
+    /// task.
+    pub mcp: Vec<crate::mcp::McpUse>,
 }
 
 impl AgentEntry {
+    /// This entry as the agent of a task that uses these MCP servers. A remote server's place is added to the
+    /// network list, of this entry alone. A program is looked for on this machine: an absolute path by where it
+    /// leads, a bare name in the tool folders and then in the system's places, as the fence's PATH would find it.
+    /// One that is not there, is no file, or lies where private files are ([`mcp_program_place`]) is refused, and
+    /// so is the whole entry: a task is not started with fewer tools than its agent names.
+    pub fn with_mcp(
+        mut self,
+        servers: &[crate::mcp::McpServer],
+        data: &Path,
+    ) -> Result<AgentEntry, String> {
+        use crate::mcp::{McpUse, Transport};
+        self.mcp.clear();
+        for server in servers {
+            let at = |why: String| format!("the tool {} ([mcp.{}]): {why}", server.id, server.id);
+            let (command, bind) = match &server.transport {
+                Transport::Http { host, port, .. } => {
+                    if !self.egress.iter().any(|(h, p)| h == host && p == port) {
+                        self.egress.push((host.clone(), *port));
+                    }
+                    (String::new(), None)
+                }
+                Transport::Stdio { command, .. } if command.starts_with('/') => {
+                    mcp_program_place(
+                        command,
+                        self.user_home.as_deref(),
+                        data,
+                        self.login_file.as_deref(),
+                        &self.kept,
+                    )
+                    .map_err(at)?;
+                    let real = std::fs::canonicalize(command)
+                        .ok()
+                        .filter(|p| p.is_file() && p.to_str().is_some())
+                        .ok_or_else(|| {
+                            at(format!(
+                                "its program {command} is not a file on this machine"
+                            ))
+                        })?;
+                    let in_tools = self.tool_binds().into_iter().find_map(|(src, dst)| {
+                        real.strip_prefix(&src)
+                            .ok()
+                            .map(|rest| format!("{dst}/{}", rest.to_string_lossy()))
+                    });
+                    if real.starts_with("/usr") {
+                        (real.to_string_lossy().into_owned(), None)
+                    } else if let Some(shown) = in_tools {
+                        (shown, None)
+                    } else {
+                        let name = real
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| "server".into());
+                        let shown = format!("{FENCED_MCP_PROGRAMS}/{}/{name}", server.id);
+                        (
+                            shown.clone(),
+                            Some((real.to_string_lossy().into_owned(), shown)),
+                        )
+                    }
+                }
+                Transport::Stdio { command, .. } => {
+                    // As the fence's PATH would find it: each tool folder's programs, then the system's places.
+                    let mut places: Vec<(PathBuf, String)> = self
+                        .tool_binds()
+                        .into_iter()
+                        .map(|(src, dst)| {
+                            let programs = programs_of(Path::new(&src));
+                            let shown = if programs == Path::new(&src) {
+                                dst
+                            } else {
+                                format!("{dst}/bin")
+                            };
+                            (programs, shown)
+                        })
+                        .collect();
+                    places.extend(
+                        FENCED_PATH
+                            .split(':')
+                            .map(|dir| (PathBuf::from(dir), dir.to_string())),
+                    );
+                    let found = places
+                        .iter()
+                        .find(|(dir, _)| dir.join(command).is_file())
+                        .map(|(_, shown)| format!("{shown}/{command}"))
+                        .ok_or_else(|| {
+                            at(format!(
+                                "no program {command} was found in the agent's tool folders or in {FENCED_PATH}"
+                            ))
+                        })?;
+                    (found, None)
+                }
+            };
+            self.mcp.push(McpUse {
+                server: server.clone(),
+                command,
+                bind,
+            });
+        }
+        Ok(self)
+    }
+
+    /// The read-only binds of the MCP servers' programs that the fence does not show already (source, destination).
+    pub fn mcp_binds(&self) -> Vec<(String, String)> {
+        self.mcp.iter().filter_map(|m| m.bind.clone()).collect()
+    }
+
     /// This entry as a local-model account's: pointed at the person's server, with no sign-in file and no place on
     /// the network but that server, whatever the settings of its kind say.
     pub fn with_server(mut self, server: crate::server::ModelServer) -> AgentEntry {
@@ -488,6 +604,49 @@ fn tool_folder(
     Ok(real)
 }
 
+/// May the program of an MCP server lie here? It is shown to the agent that uses it, so the rules on a tool folder
+/// hold for the one file: not in a place with private files (the well-known folders of the home folder, this
+/// program's data folder), and not the sign-in file or in the login folder of any account (`kept`). It goes by the
+/// path as written and by where it leads; the file need not be there yet.
+pub fn mcp_program_place(
+    text: &str,
+    user_home: Option<&Path>,
+    data: &Path,
+    login_file: Option<&Path>,
+    kept: &[PathBuf],
+) -> Result<(), String> {
+    let bad = |why: &str| Err(format!("its program {text}: {why}"));
+    let named = Path::new(text);
+    let real = settled(named);
+    // A place may itself be a link, so both its name and where it leads count.
+    let inside = |place: &Path| {
+        [place, &settled(place)]
+            .iter()
+            .any(|p| real.starts_with(p) || named.starts_with(p))
+    };
+    let Some(home) = user_home.map(settled) else {
+        return bad("HOME is not set, so the private folders are not known");
+    };
+    if let Some(name) = PRIVATE_FOLDERS.iter().find(|n| inside(&home.join(n))) {
+        return bad(&format!(
+            "lies in ~/{name}, and agents are shown nothing of that: it can hold keys or sign-ins"
+        ));
+    }
+    if inside(data) {
+        return bad("lies in the data folder of this program");
+    }
+    if login_file.is_some_and(inside) {
+        return bad("is the agent's sign-in file");
+    }
+    if let Some(place) = kept.iter().find(|p| inside(p)) {
+        return bad(&format!(
+            "meets the sign-in of one of your accounts ({}), and agents are shown no account's sign-in",
+            place.display()
+        ));
+    }
+    Ok(())
+}
+
 /// Find a program by name on PATH and give its real path (links resolved).
 pub fn find_program(name: &str) -> Option<PathBuf> {
     if name.contains('/') {
@@ -623,6 +782,7 @@ pub fn agent_from_lookup(
         rules: crate::rules::Rules::from_lookup(var)?,
         kept: kept.to_vec(),
         server: None,
+        mcp: vec![],
     })
 }
 
@@ -862,6 +1022,125 @@ mod tests {
     }
 
     #[test]
+    fn a_tasks_tools_are_resolved_as_the_fence_shows_them_and_a_remote_one_widens_that_entry_alone()
+    {
+        use crate::mcp::McpServer;
+        let base = people_home();
+        let me = base.join("me");
+        let data = me.join(".local/share/workroom");
+        for file in [
+            "plain/docs-server",
+            "node/bin/node-server",
+            ".ssh/key-server",
+            "signs/server",
+        ] {
+            std::fs::write(me.join(file), "#!/bin/sh\n").unwrap();
+        }
+        std::os::unix::fs::symlink(me.join(".ssh/key-server"), me.join("plain/innocent")).unwrap();
+        let agent = AgentEntry {
+            id: "claude".into(),
+            kind: AgentKind::Claude,
+            args: vec![],
+            program: "/x/claude".into(),
+            program_named: "/x/claude".into(),
+            login_file: Some(me.join("signs/in.json")),
+            egress: vec![("api.anthropic.com".into(), 443)],
+            extra_ro: vec![],
+            tools: vec![me.join("node")],
+            user_home: Some(me.clone()),
+            rules: crate::rules::Rules::default(),
+            kept: vec![me.join("signs")],
+            server: None,
+            mcp: vec![],
+        };
+        let program =
+            |id: &str, command: &str| McpServer::parse(id, command, &[], &[], "").unwrap();
+        let remote =
+            McpServer::parse("search", "", &[], &[], "https://mcp.example.com/mcp").unwrap();
+        let own = me.join("plain/docs-server");
+        let with = agent
+            .clone()
+            .with_mcp(
+                &[
+                    program("docs", own.to_str().unwrap()),
+                    program(
+                        "in-tools",
+                        me.join("node/bin/node-server").to_str().unwrap(),
+                    ),
+                    program("by-name", "node-server"),
+                    program("system", "sh"),
+                    remote.clone(),
+                    remote.clone(),
+                ],
+                &data,
+            )
+            .unwrap();
+        let shown: Vec<&str> = with.mcp.iter().map(|m| m.command.as_str()).collect();
+        assert_eq!(
+            shown[..3],
+            [
+                "/opt/workroom/mcp-programs/docs/docs-server",
+                "/opt/workroom/tools/1/bin/node-server",
+                "/opt/workroom/tools/1/bin/node-server"
+            ]
+        );
+        assert!(
+            shown[3].ends_with("/sh") && !shown[3].starts_with("/opt/"),
+            "{shown:?}"
+        );
+        assert_eq!(
+            with.mcp_binds(),
+            vec![(
+                own.to_string_lossy().into_owned(),
+                "/opt/workroom/mcp-programs/docs/docs-server".to_string()
+            )],
+            "only a program the fence does not show already is bound, and as its one file"
+        );
+        assert_eq!(
+            with.egress,
+            vec![
+                ("api.anthropic.com".to_string(), 443),
+                ("mcp.example.com".to_string(), 443)
+            ],
+            "the remote server's place is added once"
+        );
+        assert_eq!(agent.egress.len(), 1, "and to no other entry");
+        let none = agent.clone().with_mcp(&[], &data).unwrap();
+        assert_eq!(
+            format!("{none:?}"),
+            format!("{agent:?}"),
+            "no tools changes nothing"
+        );
+        for (command, why) in [
+            (me.join(".ssh/key-server"), "~/.ssh"),
+            (me.join("plain/innocent"), "~/.ssh"),
+            (me.join("signs/server"), "one of your accounts"),
+            (me.join("signs/in.json"), "sign-in"),
+            (data.join("x"), "data folder"),
+            (me.join("plain/not-there"), "is not a file"),
+            (me.join("plain"), "is not a file"),
+        ] {
+            let err = agent
+                .clone()
+                .with_mcp(&[program("bad", command.to_str().unwrap())], &data)
+                .unwrap_err();
+            assert!(
+                err.contains(why) && err.contains("[mcp.bad]"),
+                "{command:?}: {err}"
+            );
+        }
+        let err = agent
+            .clone()
+            .with_mcp(&[program("bad", "no-such-program-here")], &data)
+            .unwrap_err();
+        assert!(
+            err.contains("no program no-such-program-here was found"),
+            "{err}"
+        );
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn a_tool_folder_is_looked_at_again_before_a_turn() {
         let base = people_home();
         let me = base.join("me");
@@ -879,6 +1158,7 @@ mod tests {
             rules: crate::rules::Rules::default(),
             kept: vec![],
             server: None,
+            mcp: vec![],
         };
         let data = me.join(".local/share/workroom");
         assert_eq!(agent.check_tools(&data), Ok(()));
@@ -1050,6 +1330,7 @@ mod tests {
             rules: crate::rules::Rules::default(),
             kept: vec![],
             server: None,
+            mcp: vec![],
         };
         assert_eq!(agent.fenced_path(), None);
         agent.tools = vec![base.join("me/node"), base.join("me/plain")];

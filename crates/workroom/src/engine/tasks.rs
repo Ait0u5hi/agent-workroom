@@ -206,7 +206,7 @@ impl Engine {
         if let Some(a) = &named {
             // The account a named agent names must still be there, and be of its kind: its task is not made to run
             // with another login.
-            a.check_account(&self.agents().accounts).map_err(|why| {
+            a.check_here(&self.agents()).map_err(|why| {
                 no(
                     400,
                     format!("the named agent {:?} cannot be used: {why}", a.name),
@@ -258,6 +258,26 @@ impl Engine {
             .as_ref()
             .map(|a| (a.id.clone(), a.name.clone(), a.instructions.clone()))
             .unwrap_or_default();
+        // The tools (MCP servers) the task's agent is given: the named agent's, by their ids. A task with no named
+        // agent has none.
+        let agent_tools = named
+            .as_ref()
+            .map(|a| a.tools.join(","))
+            .unwrap_or_default();
+        if let Some(a) = named.as_ref().filter(|a| !a.tools.is_empty()) {
+            // Each must be usable by this agent now (its program found, its place allowed): a task is not made
+            // to run with fewer tools than its agent names.
+            self.with_tools(agent.clone(), &a.tools)
+                .map_err(|refusal| {
+                    no(
+                        400,
+                        format!(
+                            "the named agent {:?} cannot be used: {}",
+                            a.name, refusal.text
+                        ),
+                    )
+                })?;
+        }
         // The workflow the task is on: the one it names, else its project's, as the file is now. The task keeps
         // that version; it starts in the workflow's first step.
         let placed = self.place_new_task(
@@ -273,11 +293,11 @@ impl Engine {
             db::insert(
                 c,
                 "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, kind, named_agent, agent_name, agent_notes, org, org_name, org_notes, created_ts, \
-                 workflow, workflow_sha, step, visits, parent_id, source) \
-                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+                 workflow, workflow_sha, step, visits, parent_id, source, agent_tools) \
+                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
                 params![project_id, title, prompt, model, effort, mode, kind, named_id, agent_name, agent_notes, org.id, org.name, org.notes, now(),
                     placed.id, placed.sha, placed.step, placed.visits, made.as_ref().map_or(0, |m| m.parent),
-                    made.as_ref().map_or("", |m| m.source)],
+                    made.as_ref().map_or("", |m| m.source), agent_tools],
             )
         })?;
         let mut detail = json!({"project": project_id, "title": title, "prompt": clip(&prompt, 4000), "model": model, "effort": effort, "mode": mode, "kind": agent.kind.word(), "account": agent.id});
@@ -285,6 +305,9 @@ impl Engine {
             // The instructions in full: what the agent is told is in the record, as the file said it then.
             detail["named_agent"] =
                 json!({"id": named_id, "name": agent_name, "instructions": agent_notes});
+            if let Some(a) = named.as_ref().filter(|a| !a.tools.is_empty()) {
+                detail["named_agent"]["tools"] = json!(a.tools);
+            }
         }
         detail["org"] = json!(org.id);
         detail["workflow"] = json!({"id": placed.id, "sha": placed.sha, "step": placed.step});

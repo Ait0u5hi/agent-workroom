@@ -37,6 +37,10 @@ There are no dates. The order is what the next piece needs.
   over TLS it speaks itself, and the sandbox holds a placeholder ([agents.md](agents.md#api-keys)). Set from a
   terminal or over the API; checked with stand-ins, not yet with a real provider
 
+- Tools: MCP servers of this machine in the settings file, named by a named agent's file, given to that agent's
+  tasks and to no other; a program runs inside the sandbox, a remote server adds one place to one task's network
+  ([agents.md](agents.md#tools-mcp-servers)). In files and over the API; no page yet, and no keys
+
 ## Next
 
 - **Workflows, what is left**: an outcome reported by a tool call in place of the last line; a changed workflow
@@ -56,6 +60,8 @@ There are no dates. The order is what the next piece needs.
 
 - A first real turn with Antigravity CLI and Copilot CLI (built, through the Agent Client Protocol, and tried so far
   with a stand-in), and a real turn with the sign-in taken out before the prompt
+- Tools, what is left: a page for them, a project that narrows the tools its tasks may be given, and keeping an
+  ACP agent from loading MCP servers a repository names
 - API keys, what is left: the key in the system's keyring in place of a file; providers whose API is not
   Anthropic's, each with a program that speaks it; a first real turn with a real key
 - A final name

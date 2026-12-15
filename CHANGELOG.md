@@ -33,6 +33,17 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - New dependencies: `jiff` (time zones and the calendar for schedules), `hmac` (the webhook signature) and
   `base64ct` (already built as a dependency of the password hash, now used directly).
 
+- **Tools (MCP servers) for named agents.** A tool is a table `[mcp.ID]` of the settings file: a program that runs
+  inside the agent's sandbox (`command`, `args`, `env`) or a remote server over HTTPS (`url`). A named agent's file
+  lists the tools its tasks are given (`tools: [docs, search]`); an agent that lists none gets no MCP server at all.
+  Claude Code is given exactly those servers (`--mcp-config` with `--strict-mcp-config`, so a repository's
+  `.mcp.json` is not loaded), an ACP agent gets them in `session/new`. A remote tool's host and port are on the
+  network list of the task that uses it and of no other. Each call of a tool asks first, under the rule for other
+  tools. No key is taken: a value that looks like one is refused, and a server that needs a token is not supported
+  yet. `GET /api/mcp` lists the tools with the agents that name them, `POST /api/mcp`, `/api/mcp/ID` and
+  `/api/mcp/ID/remove` change them (`settings.mcp.add`, `.change`, `.remove` in the record), and "Before you
+  start" names each tool and asks again when one is added or changed. Antigravity CLI's own `mcp_config.json` in
+  its home folder is removed before each turn. See [docs/agents.md](docs/agents.md#tools-mcp-servers).
 - Accounts with an API key ([docs/agents.md](docs/agents.md#api-keys)). An account can name a provider
   (`api = "anthropic"`) or a gateway of your own that speaks the same API (`base_url`, HTTPS only, with
   `key_header`) in place of a login. The key is never in the settings file or the sandbox: give it to
