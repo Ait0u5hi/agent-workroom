@@ -1,6 +1,7 @@
 //! A session: the answers to what its agent asks, and the fence it runs behind.
 
 use super::*;
+use crate::keys;
 
 impl Engine {
     pub fn answer(&self, perm_id: i64, body: &Value) -> R<Value> {
@@ -199,14 +200,23 @@ impl Engine {
 
     /// The session's fence, made on first use in this process: a private folder, the work copy handed in from the
     /// worktree, the agent's own settings folder, and the proxy that is its only way to the network.
-    pub(super) fn live_for(&self, sid: i64, task: &Value) -> R<Arc<Live>> {
+    ///
+    /// With `read_only` the work copy is shown read-only inside the fence, for a turn of a step that only reads
+    /// (`access: read`). Such a sandbox is made anew for each turn, from the worktree as it is then, and is never
+    /// the one a turn that writes runs in: the two differ in what they are made of, so one is ended before the
+    /// other is made.
+    pub(super) fn live_for(&self, sid: i64, task: &Value, read_only: bool) -> R<Arc<Live>> {
         // The agent chosen for the task, with the project's own network list, tool folders and folders shown, when it
         // has them.
         let agent = self.agent_of_task(task["id"].as_i64().unwrap_or(0))?;
-        let built_for = fence_of(&agent);
+        let built_for = if read_only {
+            format!("{} with the work read-only", fence_of(&agent))
+        } else {
+            fence_of(&agent)
+        };
         let kept = lock(&self.live).get(&sid).cloned();
         if let Some(live) = kept {
-            if live.built_for == built_for {
+            if live.built_for == built_for && !read_only {
                 return Ok(live);
             }
             // The settings changed what this sandbox is made of since it was made (the program, its network, its
@@ -233,6 +243,33 @@ impl Engine {
                 ));
             }
         }
+        // A key account: its key is there and is for the place the account names now, and TLS can be checked,
+        // before anything is made. The key itself is not kept here: the proxy asks for it at each connection.
+        let keyed = match agent.server.as_ref().and_then(keys::Bound::of) {
+            Some(bound) => {
+                keys::for_place(&self.home, &agent.id, &bound).map_err(|why| no(409, why))?;
+                let more = keys::extra_roots();
+                let (tls, _) = proxy::tls_config(more.as_deref()).map_err(|why| {
+                    no(
+                        409,
+                        format!("no TLS connection can be checked, so the key is not sent: {why}"),
+                    )
+                })?;
+                let (home, id, place) = (self.home.clone(), agent.id.clone(), bound.clone());
+                let header = agent.server.as_ref().and_then(|s| s.key.clone());
+                Some(proxy::Keyed {
+                    host: bound.host.clone(),
+                    port: bound.port,
+                    header: bound.header.clone(),
+                    value: Arc::new(move || {
+                        let key = keys::for_place(&home, &id, &place)?;
+                        Ok(header.as_ref().map_or(key.clone(), |h| h.value(&key)))
+                    }),
+                    tls: Some(tls),
+                })
+            }
+            None => None,
+        };
         let dir = self.home.join("sessions").join(format!("s{sid}"));
         let pending = self.row("sessions", sid)?["work_pending"]
             .as_str()
@@ -275,6 +312,7 @@ impl Engine {
 
         let mut start = Start::new(Backend::Bwrap, &agent.id, &dir, &self.cfg.fence_bin);
         start.login_dir = Some(login.clone());
+        start.work_read_only = read_only;
         // A way out is needed for a place on the network list, and for a local-model account's own server.
         let net = !agent.egress.is_empty() || agent.server.is_some();
         start.relay = net;
@@ -427,14 +465,16 @@ impl Engine {
                 .sock_dir()
                 .ok_or_else(|| no(500, "the sandbox has no socket folder"))?
                 .join("relay.sock");
-            Some(
-                Proxy::start_with_server(
+            let started = match keyed {
+                // The place with a key is reached by the proxy's own TLS, with the key's header set there.
+                Some(keyed) => Proxy::start_keyed(&sock, agent.egress.clone(), keyed),
+                None => Proxy::start_with_server(
                     &sock,
                     agent.egress.clone(),
                     agent.server.as_ref().and_then(|s| s.joined()),
-                )
-                .map_err(|e| fail("the network proxy could not start", e.to_string()))?,
-            )
+                ),
+            };
+            Some(started.map_err(|e| fail("the network proxy could not start", e.to_string()))?)
         } else {
             None
         };
@@ -465,12 +505,19 @@ impl Engine {
             .collect();
         lines.extend(mcp.iter().cloned());
         let network = agent.reaches();
-        if let Some(server) = &agent.server {
-            lines.push(format!(
+        match &agent.server {
+            Some(server) if server.key.is_some() => lines.push(format!(
+                "key: this agent reaches only {}, through Workroom's proxy, which adds your key outside the \
+                 sandbox (header {}); the sandbox holds a placeholder and no sign-in",
+                server.base_url(),
+                server.key.as_ref().map_or("", |k| k.header.as_str())
+            )),
+            Some(server) => lines.push(format!(
                 "model: {} on your own server {}, the only place this agent reaches; no sign-in is shown to it",
                 server.model,
                 server.base_url()
-            ));
+            )),
+            None => {}
         }
         let left_out: Vec<Value> = handed
             .left_out
@@ -493,7 +540,13 @@ impl Engine {
             "session.sandbox",
             json!({
                 "session": sid, "backend": Backend::Bwrap.label(), "scope": scoped, "network": network,
-                "model_server": agent.server.as_ref().map(|s| json!({"address": s.base_url(), "model": s.model})),
+                "work": if read_only { "read-only" } else { "writable" },
+                "model_server": agent.server.as_ref().map(|s| match &s.key {
+                    // That a key is added, and in which header. Nothing of the key.
+                    Some(key) => json!({"address": s.base_url(), "model": s.model, "key_header": key.header,
+                        "key": "added by the proxy, outside the sandbox"}),
+                    None => json!({"address": s.base_url(), "model": s.model}),
+                }),
                 "sign_in": match (&agent.login_file, &sign_in) {
                     (None, _) => "none",
                     (Some(_), Some(_)) => "the agent program's own sign-in file, shown read-only until its conversation is open",

@@ -571,6 +571,9 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "mcp"]) => engine.add_mcp(&body),
         ("POST", ["api", "mcp", id]) => engine.change_mcp(id, &body),
         ("POST", ["api", "mcp", id, "remove"]) => engine.remove_mcp(id),
+        // A key account's key: kept outside every sandbox, and in no answer.
+        ("POST", ["api", "accounts", id, "key"]) => engine.set_account_key(id, &body),
+        ("POST", ["api", "accounts", id, "key", "remove"]) => engine.remove_account_key(id),
         ("POST", ["api", "settings"]) => {
             let key = body["key"].as_str().unwrap_or("");
             match (&body["value"], body["unset"].as_bool().unwrap_or(false)) {

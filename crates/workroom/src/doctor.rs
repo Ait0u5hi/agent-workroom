@@ -563,6 +563,7 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
             });
         }
     }
+    out.extend(key_accounts(settings, user_home.as_deref(), &data));
     // The agents a task may choose (agent.kinds): one whose program is not found is left out, not a failure.
     match settings::task_agents(settings, user_home.as_deref(), &data) {
         Err(why) => out.push(check("more agents", Level::Fail, why, vec![])),
@@ -599,6 +600,96 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
             ),
         }),
     }
+    out
+}
+
+/// Key accounts: whether each has its key, and which certificate authorities a key's place is checked against.
+/// Nothing is said on a machine with no key account and no more authorities named. No key is read into this.
+fn key_accounts(settings: &Settings, user_home: Option<&Path>, data: &Path) -> Vec<Check> {
+    use crate::keys::{extra_roots, EXTRA_ROOTS};
+    let mut out = Vec::new();
+    let keyed: Vec<(String, crate::keys::Bound)> =
+        settings::accounts_of(settings, user_home, data, &[])
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|a| Some((a.id.clone(), crate::keys::Bound::of(a.server.as_ref()?)?)))
+            .collect();
+    let more = extra_roots();
+    if keyed.is_empty() && more.is_none() {
+        return out;
+    }
+    for (id, bound) in &keyed {
+        let set = format!("Set it: workroom config account {id} key");
+        out.push(match crate::keys::status(data, id) {
+            Ok(Some(held)) if held.bound == *bound => check(
+                "account key",
+                Level::Ok,
+                format!(
+                    "{id}: a key is kept for {}, outside every sandbox",
+                    bound.words()
+                ),
+                vec![],
+            ),
+            Ok(Some(held)) => check(
+                "account key",
+                Level::Warn,
+                format!(
+                    "{id}: its key was set for {}, and the account now names {}; it is not used",
+                    held.bound.words(),
+                    bound.words()
+                ),
+                vec![set],
+            ),
+            Ok(None) => check(
+                "account key",
+                Level::Warn,
+                format!(
+                    "{id}: no key is set for {}; a task of it does not start",
+                    bound.words()
+                ),
+                vec![set],
+            ),
+            Err(why) => check(
+                "account key",
+                Level::Warn,
+                format!("{id}: {why}"),
+                vec![set],
+            ),
+        });
+    }
+    out.push(match (proxy::tls_config(more.as_deref()), &more) {
+        (Ok((_, roots)), None) => check(
+            "certificate authorities",
+            Level::Ok,
+            format!(
+                "a key's place is checked against this machine's {} certificate authorities",
+                roots.system
+            ),
+            vec![],
+        ),
+        // Said every time: whoever sets it decides which servers a key is trusted to.
+        (Ok((_, roots)), Some(file)) => check(
+            "certificate authorities",
+            Level::Warn,
+            format!(
+                "{EXTRA_ROOTS} is set: {} more certificate authorities from {} are trusted beside this machine's \
+                 {}. A server one of them signed for is taken as a key's place",
+                roots.added,
+                file.display(),
+                roots.system
+            ),
+            vec![format!(
+                "If you did not set it for a gateway of your own, start Workroom without {EXTRA_ROOTS}."
+            )],
+        ),
+        (Err(why), _) => check(
+            "certificate authorities",
+            // A warning, not a failure: it stops a key account's tasks and nothing else.
+            Level::Warn,
+            format!("a key's place cannot be checked, so no key is sent: {why}"),
+            vec![],
+        ),
+    });
     out
 }
 

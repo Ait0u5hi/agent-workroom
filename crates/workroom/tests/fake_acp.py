@@ -145,9 +145,12 @@ def run_prompt(msg):
                 tid, ok = "call_" + uuid.uuid4().hex[:10], True
                 update(sid, {"sessionUpdate": "tool_call", "toolCallId": tid, "title": f"Write {name}", "kind": "edit", "status": "in_progress", "rawInput": {"path": path}})
             if ok:
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                open(path, "w").write(text + "\n")
-                done(sid, tid, f"wrote {path}"); last = f"wrote {name}"
+                try:
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    open(path, "w").write(text + "\n")
+                    done(sid, tid, f"wrote {path}"); last = f"wrote {name}"
+                except OSError as e:
+                    done(sid, tid, f"could not write: {e}", True); last = f"could not write {name}: {e}"
             else:
                 done(sid, tid, "refused", True); last = f"not allowed to write {name}"
             say(sid, last)

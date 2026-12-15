@@ -15,6 +15,41 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   `/api/mcp/ID/remove` change them (`settings.mcp.add`, `.change`, `.remove` in the record), and "Before you
   start" names each tool and asks again when one is added or changed. Antigravity CLI's own `mcp_config.json` in
   its home folder is removed before each turn. See [docs/agents.md](docs/agents.md#tools-mcp-servers).
+- Accounts with an API key ([docs/agents.md](docs/agents.md#api-keys)). An account can name a provider
+  (`api = "anthropic"`) or a gateway of your own that speaks the same API (`base_url`, HTTPS only, with
+  `key_header`) in place of a login. The key is never in the settings file or the sandbox: give it to
+  `workroom config account ID key` (read from standard input) or `POST /api/accounts/ID/key`; it is kept in
+  `keys/ID.json` of the data folder, readable by you alone, bound to that one place and header.
+  `workroom config account ID key status | remove` and `POST /api/accounts/ID/key/remove` go with it, and
+  `GET /api/accounts` says only whether a key is set, when, and its last four characters. The proxy opens the TLS
+  connection itself, checks the certificate against the machine's certificate authorities, sets the key's header
+  on each request and takes out what the program sent; a streamed answer is passed on as it arrives. The agent
+  cannot read the key, and can still spend it at that one place. `WORKROOM_EXTRA_ROOTS` adds certificate
+  authorities for a gateway of your own, and `workroom doctor` says when it is set. Usage of such an account is
+  shown as unknown, with why.
+  - New dependencies: `rustls` (with `ring`) and `rustls-native-certs`, for the proxy's TLS; `rcgen` for the
+    tests' certificates.
+  - A line named `key`, `api_key`, `token`, `secret` or `password` in an account's table now refuses the settings
+    file with where a key goes instead (before: refused as an unknown key).
+- The example review workflow (`docs/examples/workflows/build-and-review.yaml`) uses the new step options: its
+  reviewer has `access: read` and `show: [diff, last_message]`, its builder `show: [last_message]`, and the
+  findings go back as the reviewer's reply. The file `REVIEW.md` is gone from its prompts; a copy of the earlier
+  example still works as it did.
+- A workflow step can show its agent more than its prompt: `show: [diff, last_message, command_output]`
+  ([docs/workflows.md](docs/workflows.md#what-a-step-shows-its-agent)) adds the change on the item's branch
+  against its base, the last message of the agent before it, and the end of the last command's output. An
+  agent's last message, without its `OUTCOME:` line, is kept as the item's note (`workflow.note` in
+  `GET /api/tasks/N`), so findings pass from one agent to the next without a file in the work. A step with no
+  `show` is told what it was told before.
+- A workflow outcome is tied to a commit. Each turn keeps the commit it started on and the one it ended on, and
+  the word an agent reports, or a command's `ok` or `failed`, is followed only while the item's branch is still
+  at the commit that was looked at; otherwise the item waits for you with "the work changed after the agent
+  looked at it". `workflow.action` and `task.move` entries of the record name the commit (`head`).
+- A workflow step can give its agent the work to read and nothing to change: `access: read`
+  ([docs/workflows.md](docs/workflows.md#a-step-that-only-reads)). An agent that starts while an item is in such
+  a step runs in a sandbox of its own with the working folder read-only, nothing it wrote is brought back or
+  committed, and its requests to change a file or to run a command that does more than read are refused. A step
+  that does not say is `write`, as before. `workroom-fence run` takes `--work-read-only` for it.
 - **Removed, reversing earlier choices on purpose:** the built-in review and the keeping of agents' decisions.
   Workroom is where you set up agents and write the steps they work in; whether a second agent reviews, and when,
   is yours to say, so it is a step of a workflow now and not a part of every task.
@@ -24,8 +59,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
     see; `anyway` in its body is read by nothing, and a `task.merge` entry no longer has `verdict`,
     `reviewed_head` or `merged_anyway`. A review as a step of your own:
     [docs/examples/workflows/build-and-review.yaml](docs/examples/workflows/build-and-review.yaml), described in
-    [docs/workflows.md](docs/workflows.md#a-review-as-a-step-of-your-own). It is not the same thing: that agent is
-    not held to reading only, reads the files and not a diff, and its `approve` is not tied to a commit.
+    [docs/workflows.md](docs/workflows.md#a-review-as-a-step-of-your-own). It is not the same thing: its
+    `approve` moves an item to a step and gates nothing, and Finish asks for no review. The example's reviewer
+    reads only, is shown the diff and gives its findings in its reply (`access: read`, `show`, below).
   - Decisions are no longer kept: a `DECISION:` line an agent writes is shown as it was said and written nowhere
     else. The Decisions page, a project's decision areas and levels, reversing a decision, and
     `/api/decisions` with the routes under it are gone.

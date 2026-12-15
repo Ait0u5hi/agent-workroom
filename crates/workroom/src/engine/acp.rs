@@ -116,7 +116,11 @@ impl Engine {
         end.acp.cwd = lock(&live.fence).work_copy().to_string_lossy().into_owned();
         // The same note and project instructions Claude Code is given as its system prompt; ACP has no such place,
         // so they go ahead of the first prompt of a conversation.
-        let note = format!("{AUTHOR_NOTE_ACP}{}", self.chat_note(ctx.task_id));
+        let note = format!(
+            "{AUTHOR_NOTE_ACP}{}{}",
+            if ctx.read_only { READER_NOTE } else { "" },
+            self.chat_note(ctx.task_id)
+        );
         let mut preamble = format!("[Workroom] {note}");
         if let Some(text) = self.org_note(ctx) {
             preamble.push_str(&text);
@@ -665,6 +669,9 @@ impl Engine {
         }
         let edits = rules::Kind::of(&tool) == rules::Kind::Edits;
         let command = rules::command_of(&tool, &input);
+        if let Some(why) = turn::reading_refuses(ctx, &tool, command.as_deref()) {
+            return auto(false, why);
+        }
         let decision = match rules::decide(
             &tool,
             command.as_deref(),

@@ -124,7 +124,7 @@ fn save(path: &Path, hash: &str) -> Result<(), String> {
 }
 
 /// Read one line from the terminal without showing it, or from standard input when that is not a terminal.
-fn read_secret(prompt: &str) -> Result<String, String> {
+pub(crate) fn read_secret(prompt: &str) -> Result<String, String> {
     let stdin = std::io::stdin();
     let mut line = String::new();
     if stdin.is_terminal() {
@@ -139,12 +139,12 @@ fn read_secret(prompt: &str) -> Result<String, String> {
         let read = stdin.lock().read_line(&mut line);
         let _ = rustix::termios::tcsetattr(&stdin, rustix::termios::OptionalActions::Now, &was);
         eprintln!();
-        read.map_err(|e| format!("cannot read the password: {e}"))?;
+        read.map_err(|e| format!("cannot read what was typed: {e}"))?;
     } else {
         stdin
             .lock()
             .read_line(&mut line)
-            .map_err(|e| format!("cannot read the password: {e}"))?;
+            .map_err(|e| format!("cannot read standard input: {e}"))?;
     }
     Ok(line.trim_end_matches(['\n', '\r']).to_string())
 }

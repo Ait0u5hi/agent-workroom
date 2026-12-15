@@ -24,6 +24,7 @@ steps:
     category: active
     agent: builder
     prompt: prompts/build.md
+    show: [last_message]           # when the change comes back: what the reviewer wrote
     max_visits: 3                  # at most three builds by the workflow's own moves
     on_cap: needs-me               # after that the item comes to you
     on:
@@ -40,6 +41,8 @@ steps:
     manual: false                  # nobody drags an item in here: only a finished build leads to it
     agent: reviewer
     prompt: prompts/review.md
+    access: read                   # the reviewer reads the work and cannot change it
+    show: [diff, last_message]     # the change against where the work started, and what the builder said
     max_visits: 3
     on_cap: needs-me
     on:

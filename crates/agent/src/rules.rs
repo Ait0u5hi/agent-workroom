@@ -328,6 +328,23 @@ pub fn decide(tool: &str, command: Option<&str>, grants: &[Grant], rules: &Rules
     }
 }
 
+/// What a turn that may only read the work refuses, before the person's rules and grants are asked: every tool that
+/// changes files, and every command but one that only reads (`reading::only_reads`). Such a command, and every
+/// other tool, is then decided by the rules as in any turn. A refusal here is not undone by a rule or a grant.
+/// This is the polite half of a read-only turn: the half that holds is the sandbox, which shows the work read-only
+/// and brings nothing back.
+pub fn read_only_refuses(tool: &str, command: Option<&str>) -> Option<&'static str> {
+    match Kind::of(tool) {
+        Kind::Edits => Some(
+            "This step only reads the work: no file is changed in it. Say what should change in your reply instead.",
+        ),
+        Kind::Commands if !command.is_some_and(crate::reading::only_reads) => Some(
+            "This step only reads the work: a command runs in it only when it does nothing but read files (listing, reading, searching).",
+        ),
+        _ => None,
+    }
+}
+
 /// Why a command that only reads went ahead.
 pub const READS: &str = "it only reads files, and the person's rules let such commands go ahead";
 
@@ -530,6 +547,47 @@ mod tests {
             decide("Bash", Some("cargo test"), &[g], &deny),
             Decision::Deny(_)
         ));
+    }
+
+    #[test]
+    fn a_turn_that_only_reads_refuses_edits_and_every_command_that_may_write() {
+        for tool in [
+            "Write",
+            "Edit",
+            "MultiEdit",
+            "NotebookEdit",
+            "acp:edit",
+            "acp:delete",
+            "acp:move",
+        ] {
+            assert!(read_only_refuses(tool, None).is_some(), "{tool}");
+        }
+        for (tool, command) in [
+            ("Bash", Some("echo x > a.txt")),
+            ("Bash", Some("cat a.txt; rm a.txt")),
+            ("Bash", Some("make test")),
+            ("Bash", None),
+            ("acp:execute", Some("sed -i s/a/b/ a.txt")),
+            ("acp:execute", None),
+            ("KillShell", None),
+        ] {
+            assert!(
+                read_only_refuses(tool, command).is_some(),
+                "{tool} {command:?}"
+            );
+        }
+        // What only reads is left to the person's rules, as in any turn; so is a tool that is neither.
+        for (tool, command) in [
+            ("Bash", Some("cat a.txt | head -5")),
+            ("acp:execute", Some("ls -la")),
+            ("Read", None),
+            ("Grep", None),
+            ("acp:read", None),
+            ("WebFetch", None),
+            (QUESTION_TOOL, None),
+        ] {
+            assert_eq!(read_only_refuses(tool, command), None, "{tool} {command:?}");
+        }
     }
 
     #[test]

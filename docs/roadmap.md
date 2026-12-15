@@ -22,8 +22,15 @@ There are no dates. The order is what the next piece needs.
 - Workflows that run: a step's triggers and actions carried out (start an agent, follow the outcome it reports,
   run a command in a sandbox with no network, wait for you, make items under an item), with limits on what runs by
   itself ([workflows.md](workflows.md#how-a-workflow-runs)). Workroom places none of these steps itself
+- Step options: a step whose agent only reads the work (`access: read`), what a step shows its agent (`show`: the
+  diff, the last agent's message, the last command's output), an item's note, and outcomes tied to the commit
+  they are about ([workflows.md](workflows.md#a-step-that-only-reads))
 - Local models: an account that runs Claude Code on a model server of your own, which is the only place its tasks
   reach ([agents.md](agents.md#local-models)), and what each account says of its own use
+- API keys: an account with a key for Anthropic's API, or for a gateway of your own that speaks it. The key is
+  kept in a file only you can read, outside the sandbox, bound to one place and one header; the proxy adds it,
+  over TLS it speaks itself, and the sandbox holds a placeholder ([agents.md](agents.md#api-keys)). Set from a
+  terminal or over the API; checked with stand-ins, not yet with a real provider
 
 - Tools: MCP servers of this machine in the settings file, named by a named agent's file, given to that agent's
   tasks and to no other; a program runs inside the sandbox, a remote server adds one place to one task's network
@@ -45,11 +52,10 @@ There are no dates. The order is what the next piece needs.
 
 - A first real turn with Antigravity CLI and Copilot CLI (built, through the Agent Client Protocol, and tried so far
   with a stand-in), and a real turn with the sign-in taken out before the prompt
-- An account with an API key: the key kept outside the sandbox, bound to one place and one header, and added by the
-  proxy's side, where a local-model account's server is already joined. A tool (MCP server) that needs a token
-  comes with the same store
 - Tools, what is left: a page for them, a project that narrows the tools its tasks may be given, and keeping an
   ACP agent from loading MCP servers a repository names
+- API keys, what is left: the key in the system's keyring in place of a file; providers whose API is not
+  Anthropic's, each with a program that speaks it; a first real turn with a real key
 - A final name
 
 ## Not in the first version, on purpose

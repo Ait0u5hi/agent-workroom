@@ -46,6 +46,8 @@ CREATE TABLE IF NOT EXISTS workflow_versions (sha TEXT PRIMARY KEY, workflow TEX
   parsed TEXT NOT NULL, created_ts INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS workflow_prompts (sha TEXT PRIMARY KEY, org TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL,
   created_ts INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS workflow_kept (task_id INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL, ts INTEGER NOT NULL,
+  PRIMARY KEY (task_id, kind));
 ";
 
 fn err(e: rusqlite::Error) -> String {
@@ -117,6 +119,11 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // the agent the task was made to run as (kind, named agent, model, effort, mode), as JSON, kept the first
         // time a step of its workflow names another: a step that names none runs as this one again
         ("tasks", "own_agent"),
+        // the commit the task's branch was at when the turn started, and when it had ended (after the turn's own
+        // commit, when it made one): an outcome the turn reports is about the second, and is followed only while
+        // the branch is still there
+        ("turns", "head_start"),
+        ("turns", "head_end"),
     ] {
         let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?
             .iter()
