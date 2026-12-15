@@ -45,6 +45,11 @@ jobs:
           cd crates/workroom/web-app
           npm ci --no-audit --no-fund
           npx playwright install --with-deps webkit
+      - name: Keep Rust's downloaded crates and build output between runs
+        # Keyed on the toolchain, Cargo.lock and the Cargo.toml files, so a change to any of them starts a fresh cache.
+        # A pull request reads main's cache and keeps its own; only the release workflow, which uses no cache, makes
+        # what is published.
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
       - name: make ci
         env:
           PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}

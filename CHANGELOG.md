@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- CI keeps Rust's downloaded crates and build output between runs (keyed on the toolchain and the lock file), so a
+  run that changes no dependency skips most of the build.
 - A task can be started as a named agent: the New task form's "As" menu, or New task on the agent's card on the Agents
   page, sets its program, model and mode, and the agent is told the named agent's instructions. The task keeps them as
   they were when it was made, its details say which named agent it was started as, and the record has them in full.
