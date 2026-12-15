@@ -136,20 +136,29 @@ reviews is a step like any other, and [`examples/workflows/build-and-review.yaml
 is one to copy and change, with its two prompt files and two named agents beside it
 ([`prompts/build.md`](examples/workflows/prompts/build.md), [`prompts/review.md`](examples/workflows/prompts/review.md),
 [`agents/builder.md`](examples/workflows/agents/builder.md), [`agents/reviewer.md`](examples/workflows/agents/reviewer.md)):
-an agent builds, a second agent reads the work and ends with `approve` or `changes`, `changes` goes back to the
-builder (three visits at most, then the task waits for you), and `approve` waits for you to decide.
+an agent builds, a second agent reads the change and ends with `approve` or `changes`, `changes` goes back to the
+builder with the reviewer's findings (three visits at most, then the task waits for you), and `approve` waits for
+you to decide.
 
-What such a step is, and is not:
+What the example's review step is, and is not:
 
-- The reviewing agent is an ordinary agent under your rules, in the same sandbox. Nothing holds it to reading only
-  unless its step says `access: read`, which the example does not say yet; rules that ask or refuse file changes
-  apply to it as to any agent.
-- It starts in a conversation of its own and is told the step's prompt, the item, how the item came to the step and
-  the outcome words. It is not told what the earlier agent said, and it reads the files as they are, not a diff. So
-  the example's reviewer writes its findings to a file, `REVIEW.md`, which the builder reads and removes; a finding
-  left there when the visits run out is in the task's work, for you to read and remove.
-- Its `approve` is a word that moves the task. It is not tied to a commit and nothing is merged or refused because
-  of it: finishing a task is yours, as before.
+- **It only reads.** The step says `access: read`, so the reviewing agent runs with the work read-only, nothing it
+  writes is brought back or committed, and its requests to change a file are refused
+  ([A step that only reads](#a-step-that-only-reads)). It is still an agent with its own network list and sign-in.
+- **It sees the change, and what the builder said.** The step says `show: [diff, last_message]`: the reviewer is
+  told the change on the item's branch against where the work started and the builder's last message, besides
+  the step's prompt, the item and the outcome words ([What a step shows its agent](#what-a-step-shows-its-agent)).
+  It reads the files too, as they are in the item's last commit and worktree.
+- **Its findings are its reply.** The builder's step says `show: [last_message]`, so when the reviewer ends with
+  `changes` the builder is given what the reviewer wrote. No file in the work carries the findings, and none is
+  left there.
+- **Its `approve` is about one commit.** The word moves the item only while the item's branch is still at the
+  commit the reviewer was started on ([An outcome is about one commit](#how-a-workflow-runs)). It is still a word
+  that moves an item to a step: nothing is merged or refused because of it, and Finish does not ask whether a
+  review approved what it merges. Finishing a task is yours, as before; the item's note and its record say which
+  commit was approved, to compare with the one you finish.
+- **It is told what its step's prompt tells it.** What the person asked the builder along the way (follow-ups,
+  answers to questions) is not passed on unless the builder says it in its last message.
 
 ## The format
 

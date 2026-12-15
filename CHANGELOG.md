@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The example review workflow (`docs/examples/workflows/build-and-review.yaml`) uses the new step options: its
+  reviewer has `access: read` and `show: [diff, last_message]`, its builder `show: [last_message]`, and the
+  findings go back as the reviewer's reply. The file `REVIEW.md` is gone from its prompts; a copy of the earlier
+  example still works as it did.
 - A workflow step can show its agent more than its prompt: `show: [diff, last_message, command_output]`
   ([docs/workflows.md](docs/workflows.md#what-a-step-shows-its-agent)) adds the change on the item's branch
   against its base, the last message of the agent before it, and the end of the last command's output. An
@@ -28,8 +32,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
     see; `anyway` in its body is read by nothing, and a `task.merge` entry no longer has `verdict`,
     `reviewed_head` or `merged_anyway`. A review as a step of your own:
     [docs/examples/workflows/build-and-review.yaml](docs/examples/workflows/build-and-review.yaml), described in
-    [docs/workflows.md](docs/workflows.md#a-review-as-a-step-of-your-own). It is not the same thing: that agent is
-    not held to reading only, reads the files and not a diff, and its `approve` is not tied to a commit.
+    [docs/workflows.md](docs/workflows.md#a-review-as-a-step-of-your-own). It is not the same thing: its
+    `approve` moves an item to a step and gates nothing, and Finish asks for no review. The example's reviewer
+    reads only, is shown the diff and gives its findings in its reply (`access: read`, `show`, below).
   - Decisions are no longer kept: a `DECISION:` line an agent writes is shown as it was said and written nowhere
     else. The Decisions page, a project's decision areas and levels, reversing a decision, and
     `/api/decisions` with the routes under it are gone.

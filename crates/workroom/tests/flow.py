@@ -3032,7 +3032,7 @@ def review_example(base, others):
         entries = lambda task, action: [e for e in h.ok("GET", f"/api/record?task={task}&limit=2000")["entries"] if e["action"] == action]
         acted = lambda task, name: [e for e in entries(task, "workflow.action") if e["detail"]["action"] == name]
         at = lambda step: (lambda v: v["task"]["step"] == step and rested(v))
-        new = lambda title: h.ok("POST", "/api/tasks", {"project_id": pa, "title": title, "prompt": "say hi", "workflow": "build-and-review"})["id"]
+        new = lambda title: h.ok("POST", "/api/tasks", {"project_id": pa, "title": title, "prompt": "Add the file.", "workflow": "build-and-review"})["id"]
 
         # The files as they are shipped: read whole, nothing wrong, nothing to warn of.
         listed = {w["id"]: w for w in h.ok("GET", "/api/orgs/default/workflows")["workflows"]}
@@ -3042,6 +3042,8 @@ def review_example(base, others):
         check(listed["build-and-review"]["ok"] and not listed["build-and-review"].get("problems") and listed["build-and-review"]["warnings"] == [] and got["text"] == text
               and [a["id"] for a in h.ok("GET", "/api/agents")["agents"]] == ["builder", "reviewer"]
               and (steps["build"]["agent"], steps["build"]["prompt"], steps["review"]["agent"], steps["review"]["prompt"]) == ("builder", "prompts/build.md", "reviewer", "prompts/review.md")
+              and (steps["review"]["access"], steps["review"]["show"], steps["build"]["access"], steps["build"]["show"]) == ("read", ["diff", "last_message"], "write", ["last_message"])
+              and "REVIEW.md" not in text + (root / "prompts" / "build.md").read_text() + (root / "prompts" / "review.md").read_text()
               and steps["review"]["max_visits"] == 3 and steps["build"]["max_visits"] == 3 and steps["review"]["on_cap"] == "needs-me" and steps["review"]["manual"] is False
               and {("build", "review", "done", "outcome"), ("review", "approval", "approve", "outcome"), ("review", "build", "changes", "outcome"),
                    ("approval", "finished", "approve", "outcome"), ("approval", "build", "changes", "outcome"), ("review", "needs-me", "", "on_cap")} <= edges,
@@ -3059,8 +3061,8 @@ def review_example(base, others):
 
         # The stand-in agent does what its prompt's lines say, so the two prompt files are written for it here; the
         # workflow file stays the shipped one.
-        (root / "prompts" / "build.md").write_text("writenow work.txt built\noutcome done\n")
-        (root / "prompts" / "review.md").write_text("say the reviewer read it\nread work.txt\noutcome approve\n")
+        (root / "prompts" / "build.md").write_text("writenow work.txt built\nmd I built work.txt.\noutcome done\n")
+        (root / "prompts" / "review.md").write_text("read work.txt\nwritenow REVIEW.md findings\nsay the reviewer read it\noutcome approve\n")
         a = new("Approved")
         h.ok("POST", f"/api/tasks/{a}/move", {"step": "build"})
         v = h.wait(a, at("approval"), secs=90)
@@ -3075,6 +3077,17 @@ def review_example(base, others):
               and "the reviewer read it" in says(v) and v["task"]["state"] == "idle" and v["task"]["merge_sha"] == "",
               "on the example, the build's outcome starts the reviewer, a second named agent in a conversation of its own, told its own prompt and the step's words; its word moves the item on",
               json.dumps({"moves": mv, "starts": [e["detail"] for e in starts]})[:900])
+        wt = pathlib.Path(v["task"]["worktree"])
+        built = v["turns"][0]["commit_sha"]
+        use = acted(a, "use_outcome")[-1]["detail"]
+        check("```diff" in prompts[1]["text"] and "+built" in prompts[1]["text"] and '(Builder in the step "Building")' in prompts[1]["text"] and "I built work.txt." in prompts[1]["text"]
+              and "```diff" not in prompts[0]["text"] and "The last message of the agent" not in prompts[0]["text"],
+              "the example's reviewer is shown the change as a diff and what the builder said last; the builder, with nothing before it, is shown neither", prompts[1]["text"][:900])
+        check("could not write REVIEW.md" in " ".join(says(v)) and v["turns"][1]["commit_sha"] == "" and not (wt / "REVIEW.md").exists()
+              and git(wt, "rev-parse", "HEAD").strip() == built and "REVIEW.md" not in git(wt, "ls-tree", "-r", "--name-only", "HEAD").split()
+              and (use["word"], use["about"], v["workflow"]["note"]["head"], v["workflow"]["note"]["text"]) == ("approve", built, built, "the reviewer read it"),
+              "the example's reviewer only reads: a file it writes is refused and the branch stays at the builder's commit, which is the commit its approve is about",
+              json.dumps({"use": use, "note": v["workflow"]["note"]})[:600])
         w = v["workflow"]
         s_bad, said_bad = h.call("POST", f"/api/tasks/{a}/outcome", {"word": "done"})
         check(w["waiting"] and not w["needs_person"] and [o["word"] for o in w["offered"]] == ["approve", "changes"] and s_bad == 400 and len(acted(a, "start_agent")) == 2,
@@ -3089,7 +3102,7 @@ def review_example(base, others):
               "the person's word ends it; the workflow merges nothing, and Finish is still the person's button", f"{done.get('step')} {merged}")
 
         # A reviewer that asks for changes every time: the loop between the two agents ends at max_visits.
-        (root / "prompts" / "review.md").write_text("say not yet\noutcome changes\n")
+        (root / "prompts" / "review.md").write_text("md Not yet: work.txt needs a second line.\noutcome changes\n")
         b = new("Sent back")
         h.ok("POST", f"/api/tasks/{b}/move", {"step": "build"})
         v = h.wait(b, at("needs-me"), secs=180)
@@ -3102,6 +3115,10 @@ def review_example(base, others):
               and w["waiting"] and [o["word"] for o in w["offered"]] == ["retry", "stop"] and v["task"]["state"] == "idle",
               "a review that asks for changes sends the item back to the builder, and the loop ends at the steps' max_visits: after three builds and three reviews the item waits for the person",
               json.dumps({"visits": visits, "agents": agents, "last": capped})[:600])
+        told = [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"]
+        check(len(told) == 6 and all('(Reviewer in the step "In review")' in t and "Not yet: work.txt needs a second line." in t for t in (told[2], told[4]))
+              and not (pathlib.Path(v["task"]["worktree"]) / "REVIEW.md").exists() and "REVIEW.md" not in git(pathlib.Path(v["task"]["worktree"]), "log", "--name-only", "--format=").split(),
+              "a review that asks for changes reaches the builder as the reviewer's last message: no REVIEW.md is written, and none is in the work when the visits run out", told[2][:700] if len(told) > 2 else "")
         h.kill(signal.SIGTERM)
     except Exception as e:
         import traceback
