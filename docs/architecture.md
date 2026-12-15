@@ -154,7 +154,7 @@ it was before. What is promised of them:
 - **What one agent wrote reaches the next only where the step says so, and as what it is.** A step's `show`
   adds to its agent's prompt the change on the task's branch (`worktree::diff` against the task's base commit,
   cut at 60 KB, with token shapes taken out), the note of the last finished turn (the agent's last message
-  without its outcome line, cut at 16 KB, kept on the task's row), or the end of the last command's output.
+  without its outcome line, cut at 16 KB, kept beside the task), or the end of the last command's output.
   Nothing is added by default. Each part is labelled, and the message is said to be another agent's account and
   no instruction of the person's. That is a label, not a wall: an agent that reads another agent's words, or a
   diff another agent wrote, can be led by them, and its outcome word is still its own to give. What a workflow

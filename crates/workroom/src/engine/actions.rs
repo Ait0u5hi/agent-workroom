@@ -385,6 +385,38 @@ impl Engine {
         still_at(about, &self.head_now(at.task_id), looked).err()
     }
 
+    /// What is kept with a task for the agent of a later step, one of each kind: `note` (the last message of the
+    /// last finished turn) and `command` (the end of the last command's output). They are in a table of their
+    /// own, not in the task's row, which every list of tasks carries.
+    fn flow_keep(&self, task_id: i64, kind: &str, data: &Value) {
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "INSERT INTO workflow_kept (task_id, kind, data, ts) VALUES (?1, ?2, ?3, ?4) \
+                 ON CONFLICT (task_id, kind) DO UPDATE SET data = excluded.data, ts = excluded.ts",
+                params![task_id, kind, data.to_string(), now()],
+            )
+        });
+    }
+
+    fn flow_kept(&self, task_id: i64, kind: &str) -> Value {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT data FROM workflow_kept WHERE task_id = ?1 AND kind = ?2",
+                params![task_id, kind],
+            )
+        })
+        .ok()
+        .flatten()
+        .and_then(|row| {
+            row["data"]
+                .as_str()
+                .and_then(|t| serde_json::from_str(t).ok())
+        })
+        .unwrap_or(Value::Null)
+    }
+
     /// Say what an action did: in the record, to the page, and in the task's row for its view.
     fn flow_log(
         &self,
@@ -991,7 +1023,6 @@ impl Engine {
             parts.push(command);
         }
         let now_task = self.row("tasks", task_id).map_err(|r| r.text)?;
-        let kept = Flow::of(&now_task);
         for what in at.step["show"].as_array().into_iter().flatten() {
             match what.as_str().unwrap_or("") {
                 "diff" => {
@@ -1018,7 +1049,7 @@ impl Engine {
                     shown.push(json!({"what": "diff", "base": base, "head": head, "files": d.files.len(), "cut": d.cut}));
                 }
                 "last_message" => {
-                    let note = &kept.0["note"];
+                    let note = self.flow_kept(task_id, "note");
                     let text = note["text"].as_str().unwrap_or("").trim();
                     if !text.is_empty() {
                         parts.push(format!(
@@ -1031,7 +1062,7 @@ impl Engine {
                 }
                 "command_output" => {
                     // A command that led here in this same run of actions was told above already.
-                    let command = &kept.0["command"];
+                    let command = self.flow_kept(task_id, "command");
                     let text = command["told"].as_str().unwrap_or("");
                     if !told_command && !text.is_empty() {
                         parts.push(text.to_string());
@@ -1202,7 +1233,7 @@ impl Engine {
             json!({"step": note["step"], "turn": note["turn"], "head": note["head"], "agent": note["agent"],
                 "chars": text.chars().count(), "text_sha256": ledger_sha(&text)}),
         );
-        self.flow_put(task_id, |f| f["note"] = note);
+        self.flow_keep(task_id, "note", &note);
     }
 
     // ------------------------------------------------------------------ a person's message and choice
@@ -1467,11 +1498,11 @@ impl Engine {
             tail(&output, MAX_COMMAND_OUTPUT_TOLD)
         );
         // Kept with the item too, for the agent of a later step that says `show: [command_output]`.
-        let step_id = at.step_id().to_string();
-        self.flow_put(task_id, |f| {
-            f["command"] =
-                json!({"step": step_id, "head": head, "result": result, "told": told, "ts": now()});
-        });
+        self.flow_keep(
+            task_id,
+            "command",
+            &json!({"step": at.step_id(), "head": head, "result": result, "told": told, "ts": now()}),
+        );
         chain.command = Some(told);
         if matches!(result, COMMAND_OK | COMMAND_FAILED) {
             // `ok` and `failed` are followed only while the task's branch is still at the commit the command
@@ -1921,7 +1952,7 @@ impl Engine {
         };
         v["children"] = json!(self.children_of(task_id));
         // What the agent of the last finished turn said, without its outcome line.
-        v["note"] = Flow::of(task).0["note"].clone();
+        v["note"] = self.flow_kept(task_id, "note");
         v["limits"] = json!({"moves": MAX_AUTO_MOVES, "chain": MAX_CHAIN, "items_per_action": MAX_ITEMS_PER_ACTION,
             "children": MAX_CHILDREN, "item_depth": MAX_ITEM_DEPTH});
         v

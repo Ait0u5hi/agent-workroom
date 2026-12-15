@@ -3004,8 +3004,8 @@ def step_options(base, others):
         note = v["workflow"]["note"]
         check((note["step"], note["agent"], note["turn"], note["head"], note["text"]) == ("rejudge", "Reader", turns[3]["id"], turns[2]["commit_sha"], "Nothing left to find.")
               and [(n["step"], n["turn"], n["chars"]) for n in notes] == [("make", turns[0]["id"], 35), ("judge", turns[1]["id"], 30), ("remake", turns[2]["id"], 19), ("rejudge", turns[3]["id"], 21)]
-              and all(len(n["text_sha256"]) == 64 for n in notes),
-              "the item's note is the last message of its last finished turn, with the step, the agent, the turn and the commit; the record has each note's hash", json.dumps({"note": note, "notes": notes})[:700])
+              and all(len(n["text_sha256"]) == 64 for n in notes) and "Nothing left to find." not in h.task(sh)["task"]["flow"] and "The command `" not in h.task(sh)["task"]["flow"],
+              "the item's note is the last message of its last finished turn, with the step, the agent, the turn and the commit; the record has each note's hash, and the task's own row, which every list of tasks carries, does not hold the note or the command's output", json.dumps({"note": note, "notes": notes})[:700])
         h.kill(signal.SIGTERM)
     except Exception as e:
         import traceback
