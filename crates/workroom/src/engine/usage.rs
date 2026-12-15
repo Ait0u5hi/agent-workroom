@@ -10,7 +10,7 @@
 //!   was not seen from a real program when this was written, so the reader goes by the names of the fields, wherever
 //!   they are, and says "unknown" when it finds none.
 //! - A local-model account: whether its server answers `GET /v1/models` within three seconds ([`server_answers`]).
-//!   Only that and the status are kept, not the list. An HTTPS server is not asked: Workroom has no TLS of its own.
+//!   Only that and the status are kept, not the list. An HTTPS server is not asked: this check speaks no TLS.
 //! - Anything else is unknown, and shown as unknown.
 
 use std::io::{Read, Write};
@@ -208,6 +208,21 @@ pub(super) fn claude_usage(status: &Value) -> Value {
     })
 }
 
+/// A key account's usage: not known, with why. A provider's key has no documented request that says what is left
+/// of its budget without an administrator's key or a request that costs tokens, and Workroom sends neither: the key
+/// leaves its file only for the requests of a task.
+pub(super) fn key_usage(server: &ModelServer) -> Value {
+    json!({
+        "known": false,
+        "why": format!(
+            "a key's use is not asked: {} has no request that says what is left of a key's budget without spending \
+             from it, and Workroom sends the key only with a task's own requests. Its use is on the provider's own \
+             page",
+            server.place()
+        ),
+    })
+}
+
 /// Does the person's model server answer? One `GET /v1/models`, from this machine, outside any sandbox, with the
 /// placeholder for a token; the whole of it is given [`SERVER_TIME`]. Only the status of the answer is read.
 pub(super) fn server_answers(server: &ModelServer) -> Value {
@@ -231,7 +246,7 @@ pub(super) fn server_answers(server: &ModelServer) -> Value {
             "known": false,
             "source": source,
             "connects": conn.is_some(),
-            "why": "an HTTPS server is not asked: Workroom has no TLS of its own. Only whether its port takes a \
+            "why": "an HTTPS server is not asked: this check speaks no TLS. Only whether its port takes a \
                     connection is told",
         });
     }
