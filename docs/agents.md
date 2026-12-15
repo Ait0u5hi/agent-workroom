@@ -21,17 +21,20 @@ its network list, unless the project sets its own network list. `agent.program`,
 
 ## Choosing the agent for one task
 
-`agent.kinds` names more agents a person may choose in the New task form, in place of the one the project runs:
+`agent.kinds` names more agents a person may choose in the New task form, in place of the one the project runs. Each
+name is a kind, which is that program with its own default login, or the id of an [account](#accounts):
 
 ```
 workroom config set agent.kinds copilot,antigravity
+workroom config set agent.kinds copilot,work        # Copilot CLI, and the account [accounts.work]
 ```
 
 The form's Agent menu then offers them, with the project's own agent first; with nothing named, it shows the one agent
 the project runs and cannot be opened. A task that chooses another runs that kind's
 program as it is found on `PATH`, with that kind's sign-in file and network list, and the project's tool folders, other
 folders and rules. A network list or sign-in set for one kind is never given to another. `acp` cannot be named here: it
-needs a program of its own, which is set for `agent.kind` only. The Model menu lists the models the chosen agent said
+needs a program of its own, which is set for `agent.kind` or in an account. A name that is neither a kind nor an
+account stops the start, so a typing mistake does not quietly take an agent away. The Model menu lists the models the chosen agent said
 it offers when Workroom asked it at start (`initialize`), its default named by the model it stands for, such as
 "Default (Opus 5.5)". An agent that says nothing before it is signed in (Antigravity and Copilot) offers its default
 only in the form; its models are in the task's reply box from its first turn.
@@ -42,6 +45,80 @@ Any other fault in its settings still stops the start. Each agent offered, with 
 list, is in "Before you start", which asks again when the list grows. A task made to run an agent that is no longer
 offered does not start, and its check does not run: neither is run with another agent's sign-in, network list or
 folders instead.
+
+## Accounts
+
+An account is a login you already have: this machine, an agent program, and the folder that program keeps one login
+in. Someone with a personal and a work subscription to the same program has two accounts of its kind, and chooses for
+each task which one it runs as.
+
+Each kind's own default login is an account without being written anywhere, named by the kind's word: `claude` is
+Claude Code signed in at `~/.claude`, as before there were accounts. Settings and tasks from before keep working
+unchanged. A second login is a table in the settings file, named by a short id (lower-case letters, digits and dashes):
+
+```
+[accounts.work]
+kind = "claude"
+label = "Work plan"
+login_dir = "~/.claude-work"
+```
+
+| Key | What it is |
+|---|---|
+| `kind` | `claude`, `copilot`, `antigravity` or `acp` |
+| `label` | What you call it, shown where a task chooses its agent. Without one: the program's name and the id |
+| `login_dir` | The program's own folder for this login. Claude Code and Copilot CLI only |
+| `program` | The program, when it is not the kind's own as found on `PATH`. An `acp` account needs it |
+
+How each program holds a second login:
+
+| Program | A second login | Its sign-in file there | Sign it in with |
+|---|---|---|---|
+| Claude Code | One folder per login, named to the program with `CLAUDE_CONFIG_DIR` | `<login_dir>/.credentials.json` | `CLAUDE_CONFIG_DIR=<login_dir> claude auth login` |
+| Copilot CLI | One folder per login, named with `COPILOT_HOME` | `<login_dir>/config.json`, when the machine has no keyring for it | `COPILOT_HOME=<login_dir> copilot login` |
+| Antigravity CLI | None: it has no setting that moves its folder, so it has the one login of this machine. A `login_dir` for it is refused | | `agy login --no-browser` |
+
+A login folder is given as an absolute path or from your home folder (`~/NAME`). It lies inside your home folder, is
+not the home folder itself, and meets neither Workroom's data folder nor a project, by its name or by where a link
+leads. It is not the kind's default folder, which is the kind's own account already, and two accounts cannot name the
+same login. It need not be there yet: the program makes it when you sign in.
+
+**Signing in is yours.** Workroom shows the command with the account's folder in it; you run it in your own terminal
+on the machine Workroom runs on. Workroom never opens, copies, collects or passes on a sign-in, for an account as for
+the default login. Whether an account is signed in is asked as the Agents page asks it (below), with the account's
+variable set for that one command: `claude auth status` for Claude Code, and for Copilot CLI only whether the sign-in
+file is there.
+
+**A task runs as one account or not at all.** Name the account in `agent.kinds` and the New task form offers it by
+its label; "Before you start" asks again first, naming the account and its sign-in file. The task's sandbox is shown
+that account's sign-in file, read-only, in the place where the default login's would be, and nothing of any other
+login. What holds for the default sign-in holds for it: the wall and the rule that refuses a request naming the
+sign-in, taking it out before the prompt for a program without a wall. No tool folder (`agent.tools`) may hold or lie
+in any account's login folder, whichever account an agent runs as. An account whose sign-in file is not there runs
+with no sign-in, and the program says so; it is never given the default login in its stead. Workroom never moves a
+task from one account to another, for a limit that is used up or for any other reason, and spreads no work across
+accounts by itself. A task made for an account that is no longer in the settings, or no longer named in
+`agent.kinds`, does not start, and its check does not run. An account takes its kind's network list, and the
+project's tool folders, other folders and rules.
+
+A named agent (below) can name an account with `account: work`; the account must be there and of the agent's `kind`.
+
+Accounts are listed and changed over the API, and each change is in the record, by the person:
+
+| Request | What it does |
+|---|---|
+| `GET /api/accounts` | Every account, the default logins included: id, label, kind, whether the program is found and its version, the login folder written from the home folder, `signed_in` (`yes`, `no` or `unknown`), `expires` where Claude Code gives it, the sign-in command, whether it is a kind's default, and whether a task can choose it now |
+| `POST /api/accounts` | Add one: `{"id", "kind", "label", "login_dir", "program"}` |
+| `POST /api/accounts/ID` | Change one; a key left out stays as it is |
+| `POST /api/accounts/ID/remove` | Take one out of the file, and out of `agent.kinds` there. The login folder is not touched |
+
+`workroom config` reads and checks these tables with the rest of the file, but has no command that writes them: edit
+the file (`workroom config path` says where it is), or use the API. A running Workroom reads the file again when it
+changes.
+
+Not there yet: the page for accounts, an account as the agent a whole project runs (`agent.kind` names a kind), and
+a second login of Copilot CLI on a machine where it keeps its sign-in in the keyring, where there is no file to show.
+None of this has run with two real logins: it is checked with a stand-in program (`make test-flow`).
 
 ## The Agents page
 
@@ -76,8 +153,9 @@ mode: ask
 Look for what the change breaks before what it adds.
 ```
 
-Only the keys shown are read, each one line. A file with another key, a `kind` Workroom does not know or a mode that is
-not one of the three is listed with what is wrong and not used. A named agent holds no sign-in, key, machine name or
+Only the keys shown are read, each one line, and one more: `account`, the id of an [account](#accounts) of the same
+`kind`, whose login its tasks run with. A file with another key, a `kind` Workroom does not know, an account that is
+not in the settings file or a mode that is not one of the three is listed with what is wrong and not used. A named agent holds no sign-in, key, machine name or
 path, so the folder can be copied to another machine. It cannot widen what an agent may do: the person's rules and the
 sandbox decide that, as for any task. Each change made from the page is in the record, with the whole file; a removed
 agent's file is kept there.

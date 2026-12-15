@@ -22,6 +22,11 @@
 //! is shown with what is wrong and not used: a choice that is not understood is not quietly dropped. A named agent
 //! holds no sign-in, no key, no machine name and no path, so the folder can be copied to another machine as it is.
 //! What it may do is still set by the person's rules: a named agent cannot widen them.
+//!
+//! One more key, `account`, names the account of the settings file (`[accounts.ID]`) whose login a task started as
+//! this agent runs with. It is the account's id only. The account must be there and be of the agent's `kind`
+//! ([`NamedAgent::check_account`]): on a machine without it the file is shown with that said and not used, and its
+//! task is never run with another login instead.
 
 use std::path::{Path, PathBuf};
 
@@ -29,7 +34,9 @@ use agent::kinds::AgentKind;
 use serde_json::{json, Value};
 
 /// The keys a header may have, in the order they are written.
-pub const KEYS: [&str; 6] = ["name", "about", "kind", "model", "effort", "mode"];
+pub const KEYS: [&str; 7] = [
+    "name", "about", "kind", "account", "model", "effort", "mode",
+];
 /// The modes a named agent may start a task in: as the reply box's mode menu.
 pub const MODES: [&str; 3] = ["ask", "accept-edits", "plan"];
 /// The longest name, and the longest other one-line value.
@@ -49,6 +56,8 @@ pub struct NamedAgent {
     pub about: String,
     /// The agent program's kind (`agent.kind`), as a word.
     pub kind: String,
+    /// The id of the account whose login its tasks run with. Empty: the one a task of its kind gets.
+    pub account: String,
     /// Empty: the program's own default.
     pub model: String,
     pub effort: String,
@@ -124,6 +133,9 @@ impl NamedAgent {
             return Err("a named agent needs its agent program (kind)".into());
         }
         AgentKind::parse(Some(&self.kind))?;
+        if !self.account.is_empty() {
+            agent::accounts::id_ok(&self.account).map_err(|why| format!("account: {why}"))?;
+        }
         if !self.mode.is_empty() && !MODES.contains(&self.mode.as_str()) {
             return Err(format!(
                 "mode is one of {} (got {:?})",
@@ -138,6 +150,37 @@ impl NamedAgent {
             ));
         }
         Ok(())
+    }
+
+    /// The account it names is one of the settings file's, and of its kind. An agent that names none passes.
+    pub fn check_account(&self, accounts: &[agent::accounts::Account]) -> Result<(), String> {
+        if self.account.is_empty() {
+            return Ok(());
+        }
+        let Some(account) = accounts.iter().find(|a| a.id == self.account) else {
+            return Err(format!(
+                "its account {:?} is not in the settings file ([accounts.{}])",
+                self.account, self.account
+            ));
+        };
+        if account.kind.word() != self.kind.trim() {
+            return Err(format!(
+                "its account {:?} is a login of {}, not of its kind {}",
+                self.account,
+                account.kind.word(),
+                self.kind
+            ));
+        }
+        Ok(())
+    }
+
+    /// What a task started as this agent names as its agent: the account, else the kind.
+    pub fn runs_as(&self) -> &str {
+        if self.account.is_empty() {
+            &self.kind
+        } else {
+            &self.account
+        }
     }
 
     /// Read a file's text. `id` is the file's name without `.md`.
@@ -190,6 +233,7 @@ impl NamedAgent {
                 "name" => a.name = v,
                 "about" => a.about = v,
                 "kind" => a.kind = v,
+                "account" => a.account = v,
                 "model" => a.model = v,
                 "effort" => a.effort = v,
                 _ => a.mode = v,
@@ -211,6 +255,7 @@ impl NamedAgent {
             ("name", &self.name),
             ("about", &self.about),
             ("kind", &self.kind),
+            ("account", &self.account),
             ("model", &self.model),
             ("effort", &self.effort),
             ("mode", &self.mode),
@@ -234,6 +279,7 @@ impl NamedAgent {
             "name": self.name,
             "about": self.about,
             "kind": self.kind,
+            "account": self.account,
             "model": self.model,
             "effort": self.effort,
             "mode": self.mode,
@@ -249,6 +295,7 @@ impl NamedAgent {
             name: s("name"),
             about: s("about"),
             kind: s("kind"),
+            account: s("account"),
             model: s("model"),
             effort: s("effort"),
             mode: s("mode"),
@@ -343,6 +390,7 @@ mod tests {
             name: "Careful reviewer".into(),
             about: "Reads a change for what could break".into(),
             kind: "claude".into(),
+            account: String::new(),
             model: "opus".into(),
             effort: "high".into(),
             mode: "ask".into(),
@@ -408,6 +456,50 @@ mod tests {
             ..sample()
         };
         assert!(two_lines.check().is_err());
+    }
+
+    #[test]
+    fn an_account_it_names_must_be_there_and_of_its_kind() {
+        use agent::accounts::Account;
+        let accounts = [
+            Account {
+                id: "work".into(),
+                kind: AgentKind::Claude,
+                label: String::new(),
+                login_dir: Some("/srv/person/.claude-work".into()),
+                program: None,
+            },
+            Account {
+                id: "team".into(),
+                kind: AgentKind::Copilot,
+                label: String::new(),
+                login_dir: None,
+                program: None,
+            },
+        ];
+        let with = |account: &str| NamedAgent {
+            account: account.into(),
+            ..sample()
+        };
+        assert_eq!(sample().check_account(&accounts), Ok(()));
+        assert_eq!(sample().runs_as(), "claude");
+        let work = with("work");
+        assert_eq!(work.check_account(&accounts), Ok(()));
+        assert_eq!(work.runs_as(), "work");
+        let text = work.render();
+        assert!(text.contains("kind: claude\naccount: work\n"), "{text}");
+        assert_eq!(NamedAgent::parse(&work.id, &text), Ok(work));
+        let gone = with("gone").check_account(&accounts).unwrap_err();
+        assert!(gone.contains("not in the settings file"), "{gone}");
+        let other = with("team").check_account(&accounts).unwrap_err();
+        assert!(other.contains("a login of copilot"), "{other}");
+        // A name no account can have is refused with the file, before the settings are asked.
+        for bad in ["Work", "a b", "claude"] {
+            assert!(
+                with(bad).check().unwrap_err().starts_with("account:"),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

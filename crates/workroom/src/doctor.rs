@@ -495,7 +495,17 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
         }
     }
     let data = shown_home.unwrap_or_else(|| PathBuf::from("/nonexistent"));
-    match agent::entry::agent_from_lookup(user_home.as_deref(), &data, &|name| settings.var(name)) {
+    // The accounts' sign-ins, which no tool folder may meet. A fault in the accounts themselves is told below, with
+    // the agents a task may choose.
+    let kept = settings::accounts_of(settings, user_home.as_deref(), &data, &[])
+        .map(|accounts| settings::kept_places(&accounts, &|name| settings.var(name)))
+        .unwrap_or_default();
+    match agent::entry::agent_from_lookup(
+        user_home.as_deref(),
+        &data,
+        &|name| settings.var(name),
+        &kept,
+    ) {
         Err(why) => out.push(check(
             "agent program",
             Level::Fail,
@@ -560,10 +570,10 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
             "more agents",
             Level::Warn,
             left_out.join("; "),
-            vec!["Install the program, or take its kind out of agent.kinds.".into()],
+            vec!["Install the program, or take its name out of agent.kinds.".into()],
         )),
         Ok((choices, _)) if !choices.is_empty() => {
-            let mut kinds: Vec<&str> = choices.keys().map(|(_, k)| *k).collect();
+            let mut kinds: Vec<&str> = choices.keys().map(|(_, k)| k.as_str()).collect();
             kinds.sort_unstable();
             kinds.dedup();
             out.push(check(

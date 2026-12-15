@@ -4,6 +4,18 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Accounts: a second login of the same agent program on one machine. An account is a table of the settings file
+  (`[accounts.work]` with `kind`, `label`, `login_dir` and, if needed, `program`); each kind's own default login stays
+  an account named by the kind's word, so settings and tasks from before work unchanged. Claude Code takes a login
+  folder per account (`CLAUDE_CONFIG_DIR`), Copilot CLI too (`COPILOT_HOME`); Antigravity CLI has one login per
+  machine, and a login folder for it is refused. `agent.kinds` names accounts by their id beside kinds, a named agent
+  can name one (`account: work`), and a task chosen to run as an account is shown that account's sign-in file and no
+  other. A task whose account was removed does not run. No tool folder may hold any account's login. Workroom still
+  opens no sign-in and signs nobody in: `GET /api/accounts` lists each account with whether it is signed in and the
+  exact command to run in a terminal, and `POST /api/accounts`, `/api/accounts/ID` and `/api/accounts/ID/remove`
+  change the file, each change in the record. Nothing moves work between accounts by itself. The page for accounts
+  is not there yet.
+
 - Four things Workroom decided for you are gone; review, checks and the merge are to become steps you place in your
   own workflows. This reverses earlier choices, on purpose.
   - The rule `rules.finish_unreviewed` is removed, with its row in Settings, in the setup steps and in "Before you

@@ -27,9 +27,17 @@ struct Answer {
 }
 
 /// Run a program with no input, in the system's temporary folder, and read what it prints, waiting at most `wait`.
-fn ask(program: &Path, args: &[&str], wait: Duration) -> Result<Answer, String> {
+/// `env` is set for this one run, on top of what Workroom itself runs with: the variable that points the program at
+/// an account's own folder (`agent::accounts`).
+fn ask(
+    program: &Path,
+    args: &[&str],
+    wait: Duration,
+    env: &[(&str, String)],
+) -> Result<Answer, String> {
     let mut child = Command::new(program)
         .args(args)
+        .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -92,8 +100,8 @@ fn first_line(text: &str) -> String {
 }
 
 /// The program's version, as the first line it prints for `--version`.
-fn version(program: &Path) -> Result<String, String> {
-    let a = ask(program, &["--version"], ASK_TIME)?;
+pub(super) fn version(program: &Path) -> Result<String, String> {
+    let a = ask(program, &["--version"], ASK_TIME, &[])?;
     let line = first_line(&a.out);
     if a.status.success() {
         Ok(line)
@@ -104,12 +112,14 @@ fn version(program: &Path) -> Result<String, String> {
     }
 }
 
-/// Whether the program says it is signed in. Only what is named here is kept from its answer.
-pub(super) fn sign_in_status(kind: AgentKind, program: &Path) -> Value {
+/// Whether the program says it is signed in. Only what is named here is kept from its answer. `env` is an
+/// account's own folder, by the program's variable for it, so the program answers for that login; empty asks about
+/// the program's default login.
+pub(super) fn sign_in_status(kind: AgentKind, program: &Path, env: &[(&str, String)]) -> Value {
     let Some(args) = kind.sign_in_status_args() else {
         return json!({"known": false});
     };
-    let a = match ask(program, args, ASK_TIME) {
+    let a = match ask(program, args, ASK_TIME, env) {
         Ok(a) => a,
         Err(why) => return json!({"known": false, "why": format!("it could not be asked: {why}")}),
     };
@@ -136,7 +146,7 @@ pub(super) fn sign_in_status(kind: AgentKind, program: &Path) -> Value {
 }
 
 /// A path under the person's home folder, written from there (`~/.copilot/config.json`).
-fn from_home(path: &Path, home: Option<&Path>) -> String {
+pub(super) fn from_home(path: &Path, home: Option<&Path>) -> String {
     match home.and_then(|h| path.strip_prefix(h).ok()) {
         Some(rest) => format!("~/{}", rest.display()),
         None => path.display().to_string(),
@@ -196,7 +206,7 @@ impl Engine {
                     let (version, sign_in) = match &program {
                         Some(p) => (
                             version(p),
-                            sign_in_status(kind, p),
+                            sign_in_status(kind, p, &[]),
                         ),
                         None => (Err("not found on PATH".to_string()), json!({"known": false})),
                     };
@@ -275,9 +285,11 @@ impl Engine {
     /// may choose from.
     pub fn named_agents(&self) -> R<Value> {
         let dir = folder()?;
+        // An agent whose account is gone, or of another kind, is shown with that said and not used.
+        let accounts = self.agents().accounts.clone();
         let agents: Vec<Value> = agent_files::list(&dir)
             .into_iter()
-            .map(|l| match l.agent {
+            .map(|l| match l.agent.and_then(|a| a.check_account(&accounts).map(|()| a)) {
                 Ok(a) => {
                     let mut v = a.json();
                     v["file"] = json!(l.file.display().to_string());
@@ -315,6 +327,8 @@ impl Engine {
         }
         let a = agent_files::NamedAgent::from_json(&id, body);
         a.check().map_err(|why| no(400, why))?;
+        a.check_account(&self.agents().accounts)
+            .map_err(|why| no(400, why))?;
         let file = agent_files::save(&dir, &a).map_err(|why| no(500, why))?;
         let mut detail = a.json();
         detail["file"] = json!(file.display().to_string());
@@ -338,8 +352,18 @@ impl Engine {
         let file = dir.join(format!("{id}.md"));
         let before = std::fs::read_to_string(&file)
             .map_err(|_| no(404, format!("there is no named agent {id:?}")))?;
-        let a = agent_files::NamedAgent::from_json(id, body);
+        let mut a = agent_files::NamedAgent::from_json(id, body);
+        // A page that does not know accounts sends none: the file's account stays, when the kind stays.
+        if body.get("account").is_none() {
+            if let Ok(was) = agent_files::NamedAgent::parse(id, &before) {
+                if was.kind == a.kind {
+                    a.account = was.account;
+                }
+            }
+        }
         a.check().map_err(|why| no(400, why))?;
+        a.check_account(&self.agents().accounts)
+            .map_err(|why| no(400, why))?;
         if before == a.render() {
             return Ok(json!({"ok": true, "agent": a.json(), "same": true}));
         }
@@ -415,7 +439,7 @@ mod tests {
             "claude-in",
             r#"echo '{"loggedIn": true, "authMethod": "claude.ai", "email": "someone@example.com", "orgName": "Org", "loginExpiresAt": "2027-01-01T00:00:00Z"}'"#,
         );
-        let v = sign_in_status(AgentKind::Claude, &p);
+        let v = sign_in_status(AgentKind::Claude, &p, &[]);
         assert_eq!(v["signed_in"], true);
         assert_eq!(v["method"], "claude.ai");
         assert_eq!(v["until"], "2027-01-01T00:00:00Z");
@@ -428,7 +452,7 @@ mod tests {
             "claude-out",
             r#"echo '{"loggedIn": false, "authMethod": "none"}'; exit 1"#,
         );
-        let v = sign_in_status(AgentKind::Claude, &p);
+        let v = sign_in_status(AgentKind::Claude, &p, &[]);
         assert_eq!(v["signed_in"], false);
         assert!(v["method"].is_null());
     }
@@ -439,22 +463,50 @@ mod tests {
         let no = script("agy-out", "echo not signed in; exit 1");
         let odd = script("agy-odd", "exit 7");
         assert_eq!(
-            sign_in_status(AgentKind::Antigravity, &yes)["signed_in"],
+            sign_in_status(AgentKind::Antigravity, &yes, &[])["signed_in"],
             true
         );
         assert_eq!(
-            sign_in_status(AgentKind::Antigravity, &no)["signed_in"],
+            sign_in_status(AgentKind::Antigravity, &no, &[])["signed_in"],
             false
         );
-        assert_eq!(sign_in_status(AgentKind::Antigravity, &odd)["known"], false);
-        assert_eq!(sign_in_status(AgentKind::Copilot, &yes)["known"], false);
+        assert_eq!(
+            sign_in_status(AgentKind::Antigravity, &odd, &[])["known"],
+            false
+        );
+        assert_eq!(
+            sign_in_status(AgentKind::Copilot, &yes, &[])["known"],
+            false
+        );
+    }
+
+    #[test]
+    fn an_account_is_asked_with_its_own_folder_set_for_that_one_run() {
+        // Signed in only where the account's folder is named, as a program with a second login answers.
+        let p = script(
+            "claude-account",
+            r#"if [ "$CLAUDE_CONFIG_DIR" = /srv/person/.claude-work ]; then echo '{"loggedIn": true, "authMethod": "claude.ai"}'; else echo '{"loggedIn": false}'; exit 1; fi"#,
+        );
+        let work = [("CLAUDE_CONFIG_DIR", "/srv/person/.claude-work".to_string())];
+        assert_eq!(
+            sign_in_status(AgentKind::Claude, &p, &work)["signed_in"],
+            true
+        );
+        assert_eq!(
+            sign_in_status(AgentKind::Claude, &p, &[])["signed_in"],
+            false
+        );
+        assert!(
+            std::env::var_os("CLAUDE_CONFIG_DIR").is_none_or(|v| v != "/srv/person/.claude-work"),
+            "the variable is the one run's, not Workroom's own"
+        );
     }
 
     #[test]
     fn a_program_that_hangs_is_given_up_on() {
         let p = script("slow", "sleep 30");
         let started = Instant::now();
-        assert!(ask(&p, &[], Duration::from_millis(300)).is_err());
+        assert!(ask(&p, &[], Duration::from_millis(300), &[]).is_err());
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 

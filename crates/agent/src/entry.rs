@@ -195,6 +195,10 @@ pub struct AgentEntry {
     pub user_home: Option<PathBuf>,
     /// The person's standing rules on what an agent may do without asking.
     pub rules: crate::rules::Rules,
+    /// The login folder and sign-in file of every account of the settings (`accounts.rs`), whichever account this
+    /// entry runs as. The rules that keep [`AgentEntry::login_file`] out of what an agent is shown hold for each of
+    /// them: an agent that runs as one account is shown nothing of another's sign-in.
+    pub kept: Vec<PathBuf>,
 }
 
 impl AgentEntry {
@@ -221,6 +225,7 @@ impl AgentEntry {
                 self.user_home.as_deref(),
                 data,
                 self.login_file.as_deref(),
+                &self.kept,
             )
             .and_then(|now| {
                 if now == *dir {
@@ -375,7 +380,7 @@ pub fn programs_of(folder: &Path) -> PathBuf {
 }
 
 /// Where a path leads, links resolved, also when its last parts do not exist yet.
-fn settled(path: &Path) -> PathBuf {
+pub(crate) fn settled(path: &Path) -> PathBuf {
     for up in path.ancestors() {
         if let Ok(real) = std::fs::canonicalize(up) {
             return match path.strip_prefix(up) {
@@ -390,12 +395,14 @@ fn settled(path: &Path) -> PathBuf {
 
 /// One folder of `WORKROOM_AGENT_TOOLS`, by its real path, or why it is refused. Every agent can read all of it, so a
 /// folder that holds, lies in or is a place with private files is refused: the home folder, the well-known places in
-/// it, this program's data folder, the agent's sign-in. This catches the plain mistakes; it does not look through the folder.
+/// it, this program's data folder, the agent's sign-in, and the login folder and sign-in file of every account
+/// (`kept`). This catches the plain mistakes; it does not look through the folder.
 fn tool_folder(
     text: &str,
     user_home: Option<&Path>,
     data: &Path,
     login_file: Option<&Path>,
+    kept: &[PathBuf],
 ) -> Result<PathBuf, String> {
     let bad = |why: &str| Err(format!("WORKROOM_AGENT_TOOLS: {text}: {why}"));
     if !text.starts_with('/') {
@@ -432,6 +439,13 @@ fn tool_folder(
     }
     if login_file.is_some_and(meets) {
         return bad("holds the agent's sign-in file; give the tool's own folder");
+    }
+    if let Some(place) = kept.iter().find(|p| meets(p)) {
+        return bad(&format!(
+            "meets the sign-in of one of your accounts ({}), and agents are shown no account's sign-in; give the \
+             tool's own folder",
+            place.display()
+        ));
     }
     let programs = programs_of(&real);
     if let Some(name) = NEEDED_FROM_THE_SYSTEM
@@ -482,15 +496,17 @@ pub fn program_as_named(name: &str) -> Option<PathBuf> {
 ///
 /// `data` is this program's data folder by its real path.
 pub fn agent_from_env(home_dir: Option<&Path>, data: &Path) -> Result<AgentEntry, String> {
-    agent_from_lookup(home_dir, data, &|name| std::env::var(name).ok())
+    agent_from_lookup(home_dir, data, &|name| std::env::var(name).ok(), &[])
 }
 
 /// The same as [`agent_from_env`], with each variable read through `var`: the command line uses it to put the
-/// settings file behind the environment. `var` gives `Some("")` for a value that is set and empty.
+/// settings file behind the environment. `var` gives `Some("")` for a value that is set and empty. `kept` is the
+/// login folder and sign-in file of every account of the settings ([`AgentEntry::kept`]).
 pub fn agent_from_lookup(
     home_dir: Option<&Path>,
     data: &Path,
     var: &dyn Fn(&str) -> Option<String>,
+    kept: &[PathBuf],
 ) -> Result<AgentEntry, String> {
     let kind = AgentKind::parse(var("WORKROOM_AGENT_KIND").as_deref())?;
     let named = var("WORKROOM_AGENT_PROGRAM").filter(|s| !s.is_empty());
@@ -556,7 +572,13 @@ pub fn agent_from_lookup(
         .split(':')
         .filter(|s| !s.is_empty())
     {
-        tools.push(tool_folder(item, home_dir, data, login_file.as_deref())?);
+        tools.push(tool_folder(
+            item,
+            home_dir,
+            data,
+            login_file.as_deref(),
+            kept,
+        )?);
     }
     Ok(AgentEntry {
         id: kind.word().into(),
@@ -570,6 +592,7 @@ pub fn agent_from_lookup(
         tools,
         user_home: home_dir.map(Path::to_path_buf),
         rules: crate::rules::Rules::from_lookup(var)?,
+        kept: kept.to_vec(),
     })
 }
 
@@ -684,7 +707,7 @@ mod tests {
         let me = base.join("me");
         let data = me.join(".local/share/workroom");
         let sign_in = me.join("signs/in.json");
-        let ask = |p: &str| tool_folder(p, Some(&me), &data, Some(&sign_in));
+        let ask = |p: &str| tool_folder(p, Some(&me), &data, Some(&sign_in), &[]);
         let at = |p: &str| ask(me.join(p).to_str().unwrap());
         assert_eq!(at("node").unwrap(), me.join("node"));
         assert_eq!(at("plain").unwrap(), me.join("plain"));
@@ -714,7 +737,7 @@ mod tests {
         // The home folder by the name of a link to it.
         let by_link = |p: &str| {
             let home = base.join("home-link");
-            tool_folder(me.join(p).to_str().unwrap(), Some(&home), &data, None)
+            tool_folder(me.join(p).to_str().unwrap(), Some(&home), &data, None, &[])
         };
         assert!(by_link("node").is_ok());
         assert!(by_link("").unwrap_err().contains("whole home folder"));
@@ -724,8 +747,87 @@ mod tests {
         std::fs::create_dir(me.join(".local")).unwrap();
         std::os::unix::fs::symlink(base.join("far/share"), me.join(".local/share")).unwrap();
         assert!(at("../far/share").unwrap_err().contains("keyrings"));
-        let no_home = tool_folder(me.join("node").to_str().unwrap(), None, &data, None);
+        let no_home = tool_folder(me.join("node").to_str().unwrap(), None, &data, None, &[]);
         assert!(no_home.unwrap_err().contains("HOME is not set"));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_tool_folder_that_meets_a_second_accounts_sign_in_is_refused() {
+        let base = people_home();
+        let me = base.join("me");
+        let data = me.join(".local/share/workroom");
+        // A second account's login folder, with a tool beside its sign-in and one inside it.
+        for d in ["accounts/work/tools/bin", "accounts/tools/bin"] {
+            std::fs::create_dir_all(me.join(d)).unwrap();
+        }
+        std::fs::write(me.join("accounts/work/.credentials.json"), "{}").unwrap();
+        let default_sign_in = me.join("signs/in.json");
+        let kept = vec![
+            me.join("accounts/work"),
+            me.join("accounts/work/.credentials.json"),
+        ];
+        let ask = |p: &str, kept: &[PathBuf]| {
+            tool_folder(
+                me.join(p).to_str().unwrap(),
+                Some(&me),
+                &data,
+                Some(&default_sign_in),
+                kept,
+            )
+        };
+        // Without the accounts' places the rule knows the default sign-in only, and takes these folders.
+        for folder in ["accounts", "accounts/work", "accounts/work/tools"] {
+            assert!(ask(folder, &[]).is_ok(), "{folder}");
+        }
+        for folder in ["accounts", "accounts/work", "accounts/work/tools"] {
+            let said = ask(folder, &kept).unwrap_err();
+            assert!(
+                said.contains("the sign-in of one of your accounts"),
+                "{folder}: {said}"
+            );
+        }
+        assert_eq!(
+            ask("accounts/tools", &kept).unwrap(),
+            me.join("accounts/tools")
+        );
+        // By the name of a link to the account's folder, too.
+        std::os::unix::fs::symlink(me.join("accounts/work"), me.join("handy")).unwrap();
+        assert!(ask("handy", &kept).is_err());
+        // An agent that runs as the default login is held to the second account's places, at its start and before
+        // each turn.
+        let program = me.join("node/bin/agent");
+        std::fs::write(&program, "").unwrap();
+        let look = |tools: &Path, kept: &[PathBuf]| {
+            let pairs = [
+                (
+                    "WORKROOM_AGENT_PROGRAM".to_string(),
+                    program.to_string_lossy().into_owned(),
+                ),
+                (
+                    "WORKROOM_AGENT_TOOLS".to_string(),
+                    tools.to_string_lossy().into_owned(),
+                ),
+            ];
+            agent_from_lookup(
+                Some(&me),
+                &data,
+                &move |name| {
+                    pairs
+                        .iter()
+                        .find(|(k, _)| k == name)
+                        .map(|(_, v)| v.clone())
+                },
+                kept,
+            )
+        };
+        let refused = look(&me.join("accounts"), &kept).unwrap_err();
+        assert!(refused.contains("one of your accounts"), "{refused}");
+        let mut agent = look(&me.join("accounts"), &[]).unwrap();
+        assert_eq!(agent.check_tools(&data), Ok(()));
+        agent.kept = kept;
+        let later = agent.check_tools(&data).unwrap_err();
+        assert!(later.contains("one of your accounts"), "{later}");
         std::fs::remove_dir_all(base).unwrap();
     }
 
@@ -745,6 +847,7 @@ mod tests {
             tools: vec![me.join("node")],
             user_home: Some(me.clone()),
             rules: crate::rules::Rules::default(),
+            kept: vec![],
         };
         let data = me.join(".local/share/workroom");
         assert_eq!(agent.check_tools(&data), Ok(()));
@@ -773,12 +876,17 @@ mod tests {
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect();
-            agent_from_lookup(Some(&me), &data, &move |name| {
-                pairs
-                    .iter()
-                    .find(|(k, _)| k == name)
-                    .map(|(_, v)| v.clone())
-            })
+            agent_from_lookup(
+                Some(&me),
+                &data,
+                &move |name| {
+                    pairs
+                        .iter()
+                        .find(|(k, _)| k == name)
+                        .map(|(_, v)| v.clone())
+                },
+                &[],
+            )
         };
         let copilot = look(&[
             ("WORKROOM_AGENT_KIND", "copilot"),
@@ -852,12 +960,17 @@ mod tests {
                     program.to_string_lossy().into_owned(),
                 ),
             ];
-            agent_from_lookup(Some(&me), &data, &move |name| {
-                pairs
-                    .iter()
-                    .find(|(k, _)| k == name)
-                    .map(|(_, v)| v.clone())
-            })
+            agent_from_lookup(
+                Some(&me),
+                &data,
+                &move |name| {
+                    pairs
+                        .iter()
+                        .find(|(k, _)| k == name)
+                        .map(|(_, v)| v.clone())
+                },
+                &[],
+            )
             .unwrap()
         };
         // Without the native program the launcher stays, and the reason it cannot run is told before a turn.
@@ -904,6 +1017,7 @@ mod tests {
             tools: vec![],
             user_home: None,
             rules: crate::rules::Rules::default(),
+            kept: vec![],
         };
         assert_eq!(agent.fenced_path(), None);
         agent.tools = vec![base.join("me/node"), base.join("me/plain")];

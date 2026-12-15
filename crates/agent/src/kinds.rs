@@ -141,6 +141,29 @@ impl AgentKind {
         }
     }
 
+    /// The variable that moves the program's own folder, and its sign-in with it, for a program that has one. A
+    /// second login of the same program on one machine is a second such folder (`accounts.rs`). Claude Code reads
+    /// `CLAUDE_CONFIG_DIR`; Copilot CLI reads `COPILOT_HOME`. Antigravity CLI has no such setting, so it has the one
+    /// login of its default place.
+    pub fn login_dir_var(self) -> Option<&'static str> {
+        match self {
+            AgentKind::Claude => Some("CLAUDE_CONFIG_DIR"),
+            AgentKind::Copilot => Some("COPILOT_HOME"),
+            AgentKind::Antigravity | AgentKind::Acp => None,
+        }
+    }
+
+    /// The sign-in file's name in the program's own folder, and that folder's usual place in the person's home
+    /// folder: the two parts of [`AgentKind::sign_in`], for a program whose folder can be moved.
+    pub fn login_dir_file(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            AgentKind::Claude => Some((".claude", ".credentials.json")),
+            // The token is in this file only when the machine has no keyring for it.
+            AgentKind::Copilot => Some((".copilot", "config.json")),
+            AgentKind::Antigravity | AgentKind::Acp => None,
+        }
+    }
+
     /// Settings files in the agent's own home folder that can widen what it does without asking. Workroom puts none
     /// there, so one that is there before a turn was written from inside the sandbox: it is removed, unread.
     pub fn own_settings(self) -> &'static [&'static str] {
@@ -312,6 +335,20 @@ mod tests {
         for kind in [AgentKind::Claude, AgentKind::Antigravity, AgentKind::Acp] {
             assert!(!kind.reply_is_error(quota, false), "{kind:?}");
         }
+    }
+
+    #[test]
+    fn a_kind_whose_folder_can_be_moved_keeps_its_sign_in_in_that_folder() {
+        for kind in AgentKind::ALL {
+            assert_eq!(
+                kind.login_dir_var().is_some(),
+                kind.login_dir_file().is_some()
+            );
+            if let Some((dir, file)) = kind.login_dir_file() {
+                assert_eq!(kind.sign_in(), Some(format!("{dir}/{file}").as_str()));
+            }
+        }
+        assert_eq!(AgentKind::Antigravity.login_dir_var(), None);
     }
 
     #[test]

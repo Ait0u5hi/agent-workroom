@@ -1,0 +1,379 @@
+//! Accounts: the logins a person already has, each one an agent program on this machine with the place that program
+//! keeps one login in. A person with two subscriptions to one program has two accounts of its kind.
+//!
+//! - Each kind's own default login (`~/.claude`, `~/.copilot`, Antigravity CLI's one place) is an account without
+//!   being written anywhere. Its id is the kind's word (`claude`), as before there were accounts.
+//! - A second login is a second folder of the program's own, which the program is pointed at with its own variable
+//!   ([`AgentKind::login_dir_var`]): `CLAUDE_CONFIG_DIR` for Claude Code, `COPILOT_HOME` for Copilot CLI. Antigravity
+//!   CLI has no such variable, so it has its one default login on a machine and a login folder for it is refused.
+//! - Nothing here opens, copies or passes on a sign-in. An account names a folder; the program signs in there
+//!   itself, in the person's own terminal ([`Account::sign_in_command`]), and a task that runs as the account is
+//!   shown that folder's sign-in file read-only, exactly as a task of the default login is shown the default one
+//!   (`entry.rs`).
+//! - One account is never tried in place of another: a task runs as the account it was made for or not at all.
+//!
+//! What is promised of a login folder is checked by name and by where links lead ([`login_dir`]), not by looking
+//! into it.
+
+use std::path::{Component, Path, PathBuf};
+
+use crate::entry::settled;
+use crate::kinds::AgentKind;
+
+/// The longest id of an account.
+pub const MAX_ID: usize = 32;
+/// The longest label of an account.
+pub const MAX_LABEL: usize = 60;
+/// The longest login folder, as written.
+const MAX_DIR: usize = 1024;
+
+/// One account of the settings file (`[accounts.ID]`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Account {
+    /// Its name in the settings, in tasks and in the record: lower-case letters, digits and dashes.
+    pub id: String,
+    pub kind: AgentKind,
+    /// What a person calls it. Empty: the program's name with the id.
+    pub label: String,
+    /// The program's own folder for this login, by its full path. None: the kind's default place.
+    pub login_dir: Option<PathBuf>,
+    /// The program, when it is not the kind's own as found on PATH.
+    pub program: Option<String>,
+}
+
+/// Is this a name an account can have? A short slug, and not a kind's word: that is the name of the kind's own
+/// default login.
+pub fn id_ok(id: &str) -> Result<(), String> {
+    let slug = !id.is_empty()
+        && id.len() <= MAX_ID
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !id.starts_with('-')
+        && !id.ends_with('-');
+    if !slug {
+        return Err(format!(
+            "an account is named with at most {MAX_ID} lower-case letters, digits and dashes (got {id:?})"
+        ));
+    }
+    if let Some(kind) = AgentKind::ALL.into_iter().find(|k| k.word() == id) {
+        return Err(format!(
+            "{id} is the name of {}'s own default login, which is there without being written; give the account \
+             another name",
+            kind.name()
+        ));
+    }
+    Ok(())
+}
+
+impl Account {
+    /// The account's sign-in file, when it has a login folder of its own. It is named, never opened.
+    pub fn login_file(&self) -> Option<PathBuf> {
+        let (_, file) = self.kind.login_dir_file()?;
+        self.login_dir.as_ref().map(|d| d.join(file))
+    }
+
+    /// What no agent is shown as a tool folder, whichever account it runs as: the login folder and the sign-in file.
+    pub fn kept(&self) -> Vec<PathBuf> {
+        self.login_dir
+            .iter()
+            .cloned()
+            .chain(self.login_file())
+            .collect()
+    }
+
+    /// The account's name for a person.
+    pub fn name(&self) -> String {
+        if self.label.trim().is_empty() {
+            format!("{} ({})", self.kind.name(), self.id)
+        } else {
+            self.label.trim().to_string()
+        }
+    }
+
+    /// The variable that points the program at this account's folder, with the folder, for one run of the program
+    /// outside the sandbox (its "am I signed in?"). None for an account of the default place.
+    pub fn env(&self) -> Option<(&'static str, String)> {
+        let var = self.kind.login_dir_var()?;
+        let dir = self.login_dir.as_ref()?;
+        Some((var, dir.to_string_lossy().into_owned()))
+    }
+
+    /// The command that signs this account in, for the person to run in a terminal on this machine: the program's
+    /// own command, led by the variable that names the account's folder. Workroom never runs it.
+    pub fn sign_in_command(&self) -> Option<String> {
+        sign_in_command(self.kind, self.login_dir.as_deref())
+    }
+}
+
+/// The program's own sign-in command, with the variable that names a login folder in front when there is one.
+pub fn sign_in_command(kind: AgentKind, login_dir: Option<&Path>) -> Option<String> {
+    let command = kind.sign_in_command()?;
+    match kind.login_dir_var().zip(login_dir) {
+        Some((var, dir)) => Some(format!(
+            "{var}={} {command}",
+            shell_word(&dir.to_string_lossy())
+        )),
+        None => Some(command.to_string()),
+    }
+}
+
+/// A word as a shell takes it whole: as it is when it is plain, else in single quotes.
+pub fn shell_word(text: &str) -> String {
+    let plain = !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+@=,:".contains(c));
+    if plain {
+        text.to_string()
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    }
+}
+
+/// An account's login folder from what the settings say, by its full path, or why it is refused.
+///
+/// It is absolute or starts with `~/`; it lies inside the person's home folder and is not the home folder itself;
+/// it does not meet Workroom's data folder or a project (`projects`, each by its folder), by its name or by where
+/// links lead; and it is not the kind's own default folder, which is the kind's default login already. The folder
+/// need not be there yet: the program makes it when the person signs in. A kind whose folder cannot be moved has no
+/// login folder at all.
+pub fn login_dir(
+    kind: AgentKind,
+    text: &str,
+    home: Option<&Path>,
+    data: &Path,
+    projects: &[PathBuf],
+) -> Result<PathBuf, String> {
+    let bad = |why: &str| Err(format!("login_dir {text:?}: {why}"));
+    let Some((usual, _)) = kind
+        .login_dir_file()
+        .filter(|_| kind.login_dir_var().is_some())
+    else {
+        return Err(match kind {
+            AgentKind::Antigravity => "Antigravity CLI keeps its login in one place and has no setting to move it, \
+                                       so it has the one login of this machine: an account of it has no login_dir"
+                .to_string(),
+            _ => format!("an account of {} has no login_dir", kind.name()),
+        });
+    };
+    if text.len() > MAX_DIR || text.chars().any(char::is_control) {
+        return bad("a folder is one line of plain text");
+    }
+    let Some(home) = home else {
+        return bad("HOME is not set, so the home folder is not known");
+    };
+    let dir = match text.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None if text.starts_with('/') => PathBuf::from(text),
+        None => {
+            return bad("give the folder as an absolute path, or from your home folder as ~/NAME")
+        }
+    };
+    if dir.components().any(|c| c == Component::ParentDir) {
+        return bad("name the folder without `..`");
+    }
+    // As components, so `~/a/./b/` and `~/a/b` are one folder.
+    let dir: PathBuf = dir.components().collect();
+    if dir.to_str().is_none() {
+        return bad("its name is not plain text");
+    }
+    let (real, real_home) = (settled(&dir), settled(home));
+    if !real.starts_with(&real_home) || !dir.starts_with(home) && !dir.starts_with(&real_home) {
+        return bad("an account's login folder lies inside your home folder");
+    }
+    if real == real_home {
+        return bad("is your whole home folder; give the account a folder of its own, such as ~/.claude-work");
+    }
+    if std::fs::symlink_metadata(&real).is_ok_and(|m| !m.is_dir()) {
+        return bad("is not a folder");
+    }
+    let meets = |place: &Path| {
+        [place, &settled(place)].iter().any(|p| {
+            p.starts_with(&real) || real.starts_with(p) || p.starts_with(&dir) || dir.starts_with(p)
+        })
+    };
+    if meets(data) {
+        return bad("meets Workroom's data folder; give the account a folder of its own");
+    }
+    if let Some(project) = projects.iter().find(|p| meets(p)) {
+        return bad(&format!(
+            "meets the project {}; a login is kept outside every project",
+            project.display()
+        ));
+    }
+    if real == settled(&home.join(usual)) {
+        return bad(&format!(
+            "is {}'s own default folder: that login is the account `{}` already",
+            kind.name(),
+            kind.word()
+        ));
+    }
+    Ok(dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn people_home(name: &str) -> PathBuf {
+        let base =
+            std::env::temp_dir().join(format!("workroom-accounts-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for d in [
+            "me/.local/share/workroom",
+            "me/work/site",
+            "me/.claude",
+            "far/logins",
+        ] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
+        std::fs::canonicalize(base).unwrap()
+    }
+
+    #[test]
+    fn an_account_is_named_with_a_short_slug_that_is_not_a_kinds_word() {
+        for id in ["work", "claude-2", "a", "x1-y2"] {
+            assert_eq!(id_ok(id), Ok(()), "{id}");
+        }
+        let long = "a".repeat(MAX_ID + 1);
+        for id in [
+            "",
+            "Work",
+            "my account",
+            "-work",
+            "work-",
+            "a/b",
+            "a.b",
+            long.as_str(),
+        ] {
+            assert!(id_ok(id).is_err(), "{id}");
+        }
+        for kind in AgentKind::ALL {
+            let said = id_ok(kind.word()).unwrap_err();
+            assert!(said.contains("default login"), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_login_folder_lies_in_the_home_folder_and_meets_neither_the_data_folder_nor_a_project() {
+        let base = people_home("dir");
+        let me = base.join("me");
+        let data = me.join(".local/share/workroom");
+        let projects = vec![me.join("work/site")];
+        let ask = |kind, text: &str| login_dir(kind, text, Some(&me), &data, &projects);
+        let claude = |text: &str| ask(AgentKind::Claude, text);
+        assert_eq!(claude("~/.claude-work").unwrap(), me.join(".claude-work"));
+        assert_eq!(claude("~/logins/./work/").unwrap(), me.join("logins/work"));
+        let full = me.join("logins/b");
+        assert_eq!(claude(full.to_str().unwrap()).unwrap(), full);
+        assert_eq!(
+            ask(AgentKind::Copilot, "~/.copilot-work").unwrap(),
+            me.join(".copilot-work")
+        );
+        for (text, why) in [
+            ("logins/work", "absolute path"),
+            ("~", "absolute path"),
+            ("~/", "whole home folder"),
+            ("~/../far/logins", "without `..`"),
+            ("/etc/claude", "inside your home folder"),
+            ("~/.local/share/workroom/logins/a", "data folder"),
+            ("~/.local", "data folder"),
+            ("~/work/site/.login", "the project"),
+            ("~/work", "the project"),
+            ("~/.claude", "default folder"),
+            ("~/a\nb", "one line"),
+        ] {
+            let said = claude(text).unwrap_err();
+            assert!(said.contains(why), "{text}: {said}");
+        }
+        // Copilot's default folder is its own, not Claude Code's.
+        assert!(ask(AgentKind::Copilot, "~/.copilot")
+            .unwrap_err()
+            .contains("default folder"));
+        // A link that leads out of the home folder, into the data folder or into a project is followed.
+        for (to, at, why) in [
+            (base.join("far/logins"), "out", "inside your home folder"),
+            (data.clone(), "to-data", "data folder"),
+            (me.join("work/site"), "to-site", "the project"),
+            (me.join(".claude"), "to-default", "default folder"),
+        ] {
+            std::os::unix::fs::symlink(to, me.join(at)).unwrap();
+            let said = claude(&format!("~/{at}")).unwrap_err();
+            assert!(said.contains(why), "{at}: {said}");
+            let said = claude(&format!("~/{at}/deeper"));
+            assert!(said.is_err() || at == "to-default", "{at}/deeper");
+        }
+        std::fs::write(me.join("a-file"), "").unwrap();
+        assert!(claude("~/a-file").unwrap_err().contains("not a folder"));
+        let no_home = login_dir(AgentKind::Claude, "~/x", None, &data, &[]);
+        assert!(no_home.unwrap_err().contains("HOME is not set"));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn antigravity_and_an_open_acp_agent_have_no_login_folder() {
+        let base = people_home("none");
+        let me = base.join("me");
+        let data = me.join(".local/share/workroom");
+        let agy =
+            login_dir(AgentKind::Antigravity, "~/.agy-work", Some(&me), &data, &[]).unwrap_err();
+        assert!(agy.contains("one login of this machine"), "{agy}");
+        assert!(login_dir(AgentKind::Acp, "~/.acp", Some(&me), &data, &[]).is_err());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn an_account_names_its_sign_in_file_and_the_command_that_signs_it_in() {
+        let work = Account {
+            id: "work".into(),
+            kind: AgentKind::Claude,
+            label: String::new(),
+            login_dir: Some("/srv/person/.claude-work".into()),
+            program: None,
+        };
+        assert_eq!(
+            work.login_file(),
+            Some(PathBuf::from("/srv/person/.claude-work/.credentials.json"))
+        );
+        assert_eq!(work.kept().len(), 2);
+        assert_eq!(work.name(), "Claude Code (work)");
+        assert_eq!(
+            work.env(),
+            Some(("CLAUDE_CONFIG_DIR", "/srv/person/.claude-work".to_string()))
+        );
+        assert_eq!(
+            work.sign_in_command().unwrap(),
+            "CLAUDE_CONFIG_DIR=/srv/person/.claude-work claude auth login"
+        );
+        let team = Account {
+            id: "team".into(),
+            kind: AgentKind::Copilot,
+            label: " The team's plan ".into(),
+            login_dir: Some("/srv/person/copilot team".into()),
+            program: None,
+        };
+        assert_eq!(team.name(), "The team's plan");
+        assert_eq!(
+            team.login_file(),
+            Some(PathBuf::from("/srv/person/copilot team/config.json"))
+        );
+        assert_eq!(
+            team.sign_in_command().unwrap(),
+            "COPILOT_HOME='/srv/person/copilot team' copilot login"
+        );
+        // An account of the default place: the program's own command, and nothing kept beyond the kind's own.
+        let plain = Account {
+            id: "agy-main".into(),
+            kind: AgentKind::Antigravity,
+            label: String::new(),
+            login_dir: None,
+            program: None,
+        };
+        assert_eq!(plain.login_file(), None);
+        assert!(plain.kept().is_empty() && plain.env().is_none());
+        assert_eq!(plain.sign_in_command().unwrap(), "agy login --no-browser");
+        assert_eq!(shell_word("it's"), "'it'\\''s'");
+        assert_eq!(shell_word(""), "''");
+    }
+}

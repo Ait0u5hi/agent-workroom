@@ -611,6 +611,7 @@ mod tests {
             tools: vec![],
             user_home: None,
             rules: Rules::default(),
+            kept: vec![],
         };
         let mut ruled = a.clone();
         ruled.rules.edits = Answer::Allow;
