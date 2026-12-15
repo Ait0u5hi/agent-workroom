@@ -69,6 +69,8 @@ login_dir = "~/.claude-work"
 | `label` | What you call it, shown where a task chooses its agent. Without one: the program's name and the id |
 | `login_dir` | The program's own folder for this login. Claude Code and Copilot CLI only |
 | `program` | The program, when it is not the kind's own as found on `PATH`. An `acp` account needs it |
+| `base_url` | For a [local-model account](#local-models): the address of your own model server. Claude Code only, and never with `login_dir` |
+| `model` | For a local-model account: the model's name as its server knows it |
 
 How each program holds a second login:
 
@@ -103,20 +105,76 @@ project's tool folders, other folders and rules.
 
 A named agent (below) can name an account with `account: work`; the account must be there and of the agent's `kind`.
 
+### Local models
+
+A local-model account runs an agent program on a model server of your own in place of its maker's service. Workroom
+has no agent loop of its own: the first supported way is Claude Code with a server that speaks Anthropic's Messages
+API (`POST /v1/messages`), which llama.cpp's server does, and a LiteLLM proxy in front of other servers.
+
+```
+[accounts.local-qwen]
+kind = "claude"
+label = "Qwen on this machine"
+base_url = "http://127.0.0.1:8010"
+model = "qwen3-coder"
+```
+
+- `base_url` is `http://HOST[:PORT]` or `https://HOST[:PORT]` and nothing more. A name and password in it, a path, a
+  question mark and an IPv6 address are refused; the host is a plain name or an IPv4 address. A server behind a path
+  (`/anthropic`) is not supported yet. `model` is needed with it. A `login_dir` beside it is refused: such an
+  account has no sign-in, and a sign-in is never sent to another server.
+- A task on it reaches that server and no other place: not Anthropic's service and not your `agent.egress` list
+  either. A plain HTTP server is reached through the sandbox's own address, which the proxy outside joins to your
+  server; the agent is never told the server's address. An HTTPS server is the one place on the task's network list,
+  and its certificate must be one Claude Code accepts (it carries its own list of authorities, so a self-signed
+  certificate does not pass).
+- No sign-in file is shown to it. Claude Code is started with `ANTHROPIC_BASE_URL`, a placeholder in
+  `ANTHROPIC_AUTH_TOKEN` (`workroom-local-model-no-key`, which is no secret), and your model in `ANTHROPIC_MODEL`
+  and in the names it maps its own model words to (`ANTHROPIC_DEFAULT_OPUS_MODEL`, `..._SONNET_MODEL`,
+  `..._HAIKU_MODEL`, and `ANTHROPIC_SMALL_FAST_MODEL`), so whatever the Model menu says, the server is asked for the
+  one model. None of these is set for an account with a sign-in.
+- Your server sees the placeholder as a bearer token and a `Host` line that names the sandbox's address, not its
+  own. A server that wants a real key is not supported yet (below).
+- Name it in `agent.kinds` to offer it for a task; "Before you start" asks again and names the server.
+
+What was tried: Claude Code 2.1.347, outside the sandbox, with these variables and a stand-in server, sent
+`POST /v1/messages?beta=true` with the placeholder and the model, straight to the server when `NO_PROXY` names it,
+and as a request that names the address (no `CONNECT`) when told to use a proxy. In the sandbox it is checked with a
+stand-in program and a stand-in server (`make test-flow`); no real model has answered a task yet.
+
+**Not there yet: keys.** An account with an API key in place of a login (Anthropic's, or another provider's) is the
+next step, and it is not built. The plan: the key is kept outside the sandbox, in a file of Workroom's data folder
+that only you can read, bound to one host and port and one header; the proxy's side adds it to requests for that
+place, and the sandbox only ever holds a placeholder. Until then, do not put a key in `base_url` (it is refused) or
+in the program's variables.
+
 Accounts are listed and changed over the API, and each change is in the record, by the person:
 
 | Request | What it does |
 |---|---|
-| `GET /api/accounts` | Every account, the default logins included: id, label, kind, whether the program is found and its version, the login folder written from the home folder, `signed_in` (`yes`, `no` or `unknown`), `expires` where Claude Code gives it, the sign-in command, whether it is a kind's default, and whether a task can choose it now |
-| `POST /api/accounts` | Add one: `{"id", "kind", "label", "login_dir", "program"}` |
+| `GET /api/accounts` | Every account, the default logins included: id, label, kind, whether the program is found and its version, the login folder written from the home folder, `signed_in` (`yes`, `no` or `unknown`; `none` for a local-model account), `expires` where Claude Code gives it, the sign-in command, `base_url` and `model` of a local-model account, `usage` (below), whether it is a kind's default, and whether a task can choose it now |
+| `POST /api/accounts` | Add one: `{"id", "kind", "label", "login_dir", "program", "base_url", "model"}` |
 | `POST /api/accounts/ID` | Change one; a key left out stays as it is |
 | `POST /api/accounts/ID/remove` | Take one out of the file, and out of `agent.kinds` there. The login folder is not touched |
+
+`usage` is what the account says of its own use, asked when the list is asked for and not stored. It always has
+`known`; when that is false, `why` says so in words, and nothing is guessed.
+
+| Account | Asked | Kept |
+|---|---|---|
+| Claude Code, with a sign-in | `claude auth status`, with the account's folder set | `signed_in`, `method`, `expires`. The program has no command that says how much of a plan is used |
+| Antigravity CLI | `agy usage --json`, from version 1.5.22 on; an older one is not asked | `quotas`: for each, its numbers (`used`, `limit`, `remaining`, or the same as a share), `resets`, and its short `name`. The account and everything else in the answer are dropped. The answer's shape was not seen from a real program yet: the reader goes by the names of its fields |
+| A local-model account | `GET /v1/models` on its server, from this machine, for at most 3 seconds | `server_answers`, and the `status` of the answer. An HTTPS server is not asked (Workroom has no TLS of its own): only `connects`, whether its port takes a connection |
+| Copilot CLI, another ACP agent | Nothing: they have no such command | |
+
+No sign-in file or token is read for this, and Workroom does nothing with it by itself: a task stays on its account
+when a quota is used up.
 
 `workroom config` reads and checks these tables with the rest of the file, but has no command that writes them: edit
 the file (`workroom config path` says where it is), or use the API. A running Workroom reads the file again when it
 changes.
 
-Not there yet: the page for accounts, an account as the agent a whole project runs (`agent.kind` names a kind), and
+Not there yet: the page for accounts, an account with an API key (above), an account as the agent a whole project runs (`agent.kind` names a kind), and
 a second login of Copilot CLI on a machine where it keeps its sign-in in the keyring, where there is no file to show.
 None of this has run with two real logins: it is checked with a stand-in program (`make test-flow`).
 

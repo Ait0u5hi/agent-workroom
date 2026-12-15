@@ -12,6 +12,8 @@ There are no dates. The order is what the next piece needs.
   second agent, and the merge
 - Accounts: several logins of one agent program on this machine, each chosen for a task, in the settings file and
   over the API ([agents.md](agents.md#accounts)). The page for them is next
+- Local models: an account that runs Claude Code on a model server of your own, which is the only place its tasks
+  reach ([agents.md](agents.md#local-models)), and what each account says of its own use
 
 ## Next
 
@@ -25,7 +27,8 @@ There are no dates. The order is what the next piece needs.
 
 - A first real turn with Antigravity CLI and Copilot CLI (built, through the Agent Client Protocol, and tried so far
   with a stand-in), and a real turn with the sign-in taken out before the prompt
-- Keeping an API key outside the sandbox, with a relay that adds it
+- An account with an API key: the key kept outside the sandbox, bound to one place and one header, and added by the
+  proxy's side, where a local-model account's server is already joined
 - A final name
 
 ## Not in the first version, on purpose
