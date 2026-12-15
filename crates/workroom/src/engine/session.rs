@@ -216,7 +216,6 @@ impl Engine {
             self.drop_live(sid, !pending);
         }
         let task_id = task["id"].as_i64().unwrap_or(0);
-        let agent = self.agent_of_task(task_id)?;
         let fail = |what: &str, e: String| no(500, format!("{what}: {e}"));
         if let Some(why) = agent.program_problem() {
             return Err(no(409, why));
