@@ -44,6 +44,7 @@ mod agents_page;
 mod chats;
 mod check;
 mod composer;
+mod intake;
 mod orgs;
 mod probe;
 mod recover;
@@ -465,6 +466,10 @@ pub struct Engine {
     flowing: Mutex<HashSet<i64>>,
     /// Tasks whose workflow runs a command now, each with the flag that stops it.
     commands: Mutex<HashMap<i64, Arc<AtomicBool>>>,
+    /// Schedules' next times and hooks' counts, in memory (`intake.rs`).
+    intake: Mutex<intake::Intake>,
+    /// Held while a schedule or a hook makes an item: one at a time.
+    firing: Mutex<()>,
     /// This engine, for what starts a thread from a place that has only `&self`.
     me: std::sync::OnceLock<std::sync::Weak<Engine>>,
 }
@@ -556,6 +561,8 @@ impl Engine {
             agents: Mutex::new(agents),
             flowing: Mutex::new(HashSet::new()),
             commands: Mutex::new(HashMap::new()),
+            intake: Mutex::new(intake::Intake::default()),
+            firing: Mutex::new(()),
             me: std::sync::OnceLock::new(),
         });
         let _ = engine.me.set(Arc::downgrade(&engine));
@@ -575,6 +582,7 @@ impl Engine {
         engine.recover();
         engine.flow_recover();
         engine.probe_agents();
+        engine.start_schedules();
         Ok(engine)
     }
 
@@ -1278,6 +1286,7 @@ impl Engine {
         crate::consent::Facts::of(&agents.every, &self.home)
             .with_projects(&agents.projects, &agents.own)
             .with_choices(&agents.choices)
+            .with_intake(agents.schedules_on, agents.hooks_run)
     }
 
     fn record_file(&self) -> PathBuf {

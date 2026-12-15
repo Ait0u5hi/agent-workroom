@@ -145,11 +145,59 @@ it was before. What is promised of them:
   (`workflow.interrupted`).
 - **What this does not hold.** A workflow file takes effect as soon as it is saved, for tasks made from then on;
   nothing asks the person to confirm a changed file, so whoever can write to the settings folder decides what
-  runs. An agent's sandbox is not shown that folder. A command's output is given to the agent that is started
+  runs (the record says afterwards that a file was changed by hand). An agent's sandbox is not shown that folder. A command's output is given to the agent that is started
   after it, as the agent would read its own test run. A prompt file is read when it is used, and its text then is
   kept under its hash.
 - **The layout is not the workflow.** Where the boxes of the graph are drawn is in a side file
   (`workflows/.layout/ID.json`) that nothing but drawing reads.
+- **A file changed by hand is in the record.** The engine keeps the SHA-256 of each workflow file as it last saw
+  it. A file read with another hash that no change through the API wrote is written to the record as
+  `workflow.change` by the actor `file`, with its text, once (`engine/workflows.rs`, `file_seen`). It is looked at
+  where a file is read anyway; no watcher runs. This records a change, it does not stop one, and a version that
+  was replaced before anything read it is not there.
+- **Every entry a workflow's run writes names who set it off.** `detail.principal` is on each: the person, a
+  turn, an item, a schedule or a hook. The run's thread carries it, so an entry written on the way by another
+  part of the engine (`task.start`, `prompt.send`) has it too.
+
+Work that starts by itself (`engine/intake.rs`, `cron.rs`, `hooks.rs`, [workflows.md](workflows.md#schedules),
+[intake.md](intake.md)) makes a new item and nothing else: what follows is the item's workflow, under every rule
+above. What is promised of it:
+
+- **Nothing starts by itself unless this machine's settings say so.** A schedule is written in a workflow file,
+  which holds nothing of the machine: it names a project by a word, and fires only where `intake.schedules` is
+  `on` (off by default) and one project of its organization carries that word in the settings file. An
+  organization's folder copied to a machine therefore starts nothing. Both `intake` settings are among those
+  that show "Before you start" again when they are turned on, and its text names them.
+- **A schedule makes a new item, never runs an old one**, and a time that passed while Workroom was not running,
+  or more than five minutes before it next looked at the clock, is let pass. While the item a schedule made last
+  has not ended it makes no other, unless its file says `overlap: allow`.
+- **One address is answered without the page password: `POST /hooks/ID`.** It is handled before the password is
+  asked for (`api.rs`, `handle`), for any sender that reaches the port, and reaches only `Engine::hook_receive`:
+  no route of `/api/`, no file of the page. What guards it, in order: a body over 256 KB is refused before it is
+  kept; each hook is asked at most 30 times a minute, refused requests counted; its time must be
+  within five minutes of this machine's; it must carry a Standard Webhooks signature (HMAC-SHA256 under the
+  hook's key over `id.timestamp.body`, the time included, compared in constant time); and a `webhook-id` that was taken makes
+  nothing a second time (kept in the database for as long as its time would still be taken).
+- **A refused request leaves a count in memory and nothing else.** Nothing is written to the record or the
+  database before the signature holds, so a sender without the key cannot fill them. The answer is `401` with
+  the same words whatever was wrong, a missing hook included.
+- **A hook's key is kept like a sign-in, apart from everything that is shown.** Workroom makes it (32 bytes from
+  the kernel) and keeps it in `hooks/ID.secret` of the data folder, readable by its owner alone; a file that
+  others may read, or a link, is not read as a key. It is in no settings file, no record entry and no answer of
+  the API but the one that made it. An agent's sandbox is not shown the data folder's `hooks/`.
+- **An item from outside does not run by itself.** Its text holds the request's body between two marker lines
+  with a random word in them, said to be data. Its first step's actions wait for the person
+  (`intake.hooks_start = wait`, the default; `Engine::release_task`), because an agent may follow what a
+  stranger wrote. With `run` they start at once, and "Before you start" says so.
+- **It is in the record by its own name.** `schedule.fire` by `schedule:ORG/WORKFLOW/ID`, `hook.receive` by
+  `hook:ID`, the item's `task.create` by the same actor, and that actor as the principal of what the item's
+  workflow then does.
+- **What this does not hold.** The hook is open to whoever reaches the port: the rate limit bounds what one hook
+  is asked, not the connections a machine takes, and Workroom speaks plain HTTP, so a tunnel or proxy in front
+  is the person's to set up. A sender on this machine under another account is read as far as its request's
+  head once a hook exists (it was refused unread before), and gets nothing but a hook. The fence around a body
+  is a label for the agent, not a boundary. Counts of refused requests are lost at a restart. Whoever can write
+  to the settings folder can write a schedule; whoever can write the settings file can turn schedules on.
 
 A local-model account (`agent/src/server.rs`) names a model server of the person's own in place of a login: an
 address that is a scheme, a host and a port and nothing more, and a model. Workroom has no agent loop of its own: the

@@ -445,6 +445,71 @@ impl Engine {
         self.flow_state(task_id);
     }
 
+    /// A task that was made from outside (a webhook) is held: it is in its first step, and nothing of that step
+    /// runs until the person lets it. A task on the built-in workflow runs nothing by itself anyway.
+    pub(super) fn flow_hold(&self, task_id: i64, why: &str) {
+        self.flow_put(task_id, |f| {
+            f["waiting"] = json!("held");
+            f["why"] = json!(why);
+            f["running"] = Value::Null;
+        });
+        self.emit(
+            task_id,
+            0,
+            "note",
+            json!({"text": why, "workflow": {"waiting": "held"}}),
+        );
+        self.flow_state(task_id);
+    }
+
+    /// The person lets a held task go: its first step's `enter` list runs now, as it would have when the task
+    /// was made, and it is the person who set it off.
+    pub fn release_task(&self, task_id: i64) -> R<Value> {
+        let claim = self.flow_claim(task_id)?;
+        let task = self.row("tasks", task_id)?;
+        if Flow::of(&task).waiting() != "held" {
+            return Err(no(
+                409,
+                "this task is not held: only an item that came from outside waits to be let go",
+            ));
+        }
+        if ["merged", "discarded"].contains(&task["state"].as_str().unwrap_or("")) {
+            return Err(no(
+                409,
+                format!(
+                    "this task is {}",
+                    task["state"].as_str().unwrap_or("closed")
+                ),
+            ));
+        }
+        self.rec(
+            "person",
+            "task.release",
+            &subject(task_id),
+            json!({"step": task["step"], "source": task["source"], "workflow": task["workflow"],
+                "workflow_sha": task["workflow_sha"], "principal": "person"}),
+        )
+        .map_err(|e| {
+            no(
+                500,
+                format!("the choice could not be written to the record ({e}), so the task is still held"),
+            )
+        })?;
+        self.flow_put(task_id, |f| {
+            f["waiting"] = json!("");
+            f["why"] = json!("");
+        });
+        self.emit(
+            task_id,
+            0,
+            "note",
+            json!({"text": "Let go by a person: its step's actions run now.", "workflow": {"waiting": ""}}),
+        );
+        self.flow_state(task_id);
+        self.flow_arrived(claim, Cause::person("release"));
+        Ok(json!({"ok": true, "task": self.row("tasks", task_id)?}))
+    }
+
     /// Tell the page that the task's place in its workflow changed.
     fn flow_state(&self, task_id: i64) {
         if let Ok(task) = self.row("tasks", task_id) {
@@ -1489,7 +1554,14 @@ impl Engine {
             if let Some(workflow) = item["workflow"].as_str() {
                 body["workflow"] = json!(workflow);
             }
-            match self.create_task_by(&body, &at.actor, Some((task_id, &chain.cause.principal))) {
+            let by = tasks::Made {
+                parent: task_id,
+                principal: &chain.cause.principal,
+                source: "",
+                by: "create_items",
+                hold: None,
+            };
+            match self.create_task_by(&body, &at.actor, Some(by)) {
                 Ok(child) => made.push(child["id"].clone()),
                 Err(r) => refused.push(json!({"title": title, "why": r.text})),
             }
@@ -1707,6 +1779,8 @@ impl Engine {
             // The person is waited for: a wait_for_person asked, or the workflow could not go on by itself.
             "waiting": own && open && !flow.waiting().is_empty(),
             "needs_person": own && open && flow.waiting() == "flagged",
+            // It came from outside and its first step has not run: `POST /api/tasks/N/release` lets it.
+            "held": own && open && flow.waiting() == "held",
             "why": if own && open { flow.0["why"].clone() } else { json!("") },
             "offered": offered,
             // The workflow is acting on it now: an agent it started, a command, or a list of actions.

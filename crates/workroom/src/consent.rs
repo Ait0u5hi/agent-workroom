@@ -50,7 +50,15 @@ pub struct Facts {
     /// What an agent of each of those projects can reach and do, as `reach` gives it, by the project's folder. Kept
     /// with an acceptance so that a later change can be weighed against it (`covers`); not part of the text.
     pub each_project: BTreeMap<String, Value>,
+    /// What starts with nobody at the page (`intake.schedules`, `intake.hooks_start`), in words. Empty: nothing
+    /// does, and the text says nothing of it.
+    pub intake: Vec<String>,
 }
+
+/// What the text says when the schedules of workflow files are on.
+pub const SCHEDULES_ON: &str = "Schedules are on (intake.schedules): a schedule written in a workflow file makes an     item at its times and runs that item's first step, agents included, with nobody at the page";
+/// What the text says when an item a webhook made runs by itself.
+pub const HOOKS_RUN: &str = "Items made by webhooks run by themselves (intake.hooks_start): a request signed with a     hook's key makes an item and runs its first step, agents included, and the item holds text that was written     outside this machine";
 
 impl Facts {
     pub fn of(agent: &AgentEntry, data: &Path) -> Facts {
@@ -85,7 +93,18 @@ impl Facts {
             projects: vec![],
             choices: vec![],
             each_project: BTreeMap::new(),
+            intake: vec![],
         }
+    }
+
+    /// With what starts by itself, as the settings say.
+    pub fn with_intake(mut self, schedules_on: bool, hooks_run: bool) -> Facts {
+        self.intake = [(schedules_on, SCHEDULES_ON), (hooks_run, HOOKS_RUN)]
+            .iter()
+            .filter(|(on, _)| *on)
+            .map(|(_, line)| line.to_string())
+            .collect();
+        self
     }
 
     /// With the other agents a person may choose for a task: one line each, by kind and project.
@@ -102,7 +121,7 @@ impl Facts {
     fn reach(&self) -> Value {
         let mut v = self.to_json();
         if let Some(o) = v.as_object_mut() {
-            for key in ["data", "projects", "each_project", "choices"] {
+            for key in ["data", "projects", "each_project", "choices", "intake"] {
                 o.remove(key);
             }
         }
@@ -139,6 +158,7 @@ impl Facts {
             "kind": self.kind.word(), "program": self.program, "network": self.network, "data": self.data,
             "tools": self.tools, "extra_ro": self.extra_ro, "sign_in": self.sign_in, "rules": self.rules,
             "projects": self.projects, "choices": self.choices, "each_project": self.each_project,
+            "intake": self.intake,
         })
     }
 }
@@ -209,6 +229,11 @@ pub fn covers(then: &Value, now: &Facts) -> bool {
         .iter()
         .all(|line| chosen_then.iter().any(|c| c.as_str() == Some(line)))
     {
+        return false;
+    }
+    // Nothing starts by itself now that did not when accepted. An acceptance from before there was intake had none.
+    let started_then = then.get("intake").cloned().unwrap_or_else(|| json!([]));
+    if !within(&started_then, &now_json["intake"]) {
         return false;
     }
     if then.get("projects").unwrap_or(&json!([])) == &now_json["projects"] {
@@ -656,6 +681,10 @@ pub fn text(f: &Facts) -> Value {
         details.push(row(&format!("Project {}", folder_name(dir)), items, true));
     }
 
+    if !f.intake.is_empty() {
+        details.push(row("Starts by itself", f.intake.clone(), true));
+    }
+
     json!({
         "intro": INTRO,
         "can": can,
@@ -910,7 +939,8 @@ pub fn facts_here(home: Option<String>) -> Result<(PathBuf, Facts), String> {
     let agents = settings::Agents::of(&settings, user_home.as_deref(), &home)?;
     let facts = Facts::of(&agents.every, &home)
         .with_projects(&agents.projects, &agents.own)
-        .with_choices(&agents.choices);
+        .with_choices(&agents.choices)
+        .with_intake(agents.schedules_on, agents.hooks_run);
     Ok((home, facts))
 }
 
@@ -1007,6 +1037,7 @@ mod tests {
             projects: vec![],
             choices: vec![],
             each_project: BTreeMap::new(),
+            intake: vec![],
         }
     }
 
@@ -1376,6 +1407,42 @@ mod tests {
             "another file shown as the sign-in asks again"
         );
         assert_eq!(hash(&facts()), before, "the same facts give the same hash");
+    }
+
+    #[test]
+    fn what_starts_by_itself_is_named_and_turning_it_on_asks_again() {
+        let one_line = |f: &Facts| render(f).split_whitespace().collect::<Vec<_>>().join(" ");
+        let off = facts();
+        assert!(!one_line(&off).contains("Starts by itself"));
+        assert_eq!(
+            off.clone().with_intake(false, false),
+            off,
+            "off says nothing, and reads as before there was intake"
+        );
+        let schedules = facts().with_intake(true, false);
+        let both = facts().with_intake(true, true);
+        assert!(
+            one_line(&schedules).contains("Starts by itself: Schedules are on (intake.schedules)")
+        );
+        assert!(!one_line(&schedules).contains("intake.hooks_start"));
+        assert!(one_line(&both)
+            .contains("Items made by webhooks run by themselves (intake.hooks_start)"));
+        assert_ne!(hash(&schedules), hash(&off));
+        assert_ne!(hash(&both), hash(&schedules));
+        // An acceptance from before covers neither; one given with both on covers turning either off again.
+        assert!(!covers(&off.to_json(), &schedules));
+        assert!(!covers(&schedules.to_json(), &both));
+        assert!(!covers(
+            &schedules.to_json(),
+            &facts().with_intake(false, true)
+        ));
+        assert!(covers(&both.to_json(), &schedules) && covers(&both.to_json(), &off));
+        let mut older = off.to_json();
+        older.as_object_mut().unwrap().remove("intake");
+        assert!(
+            covers(&older, &off) && !covers(&older, &schedules),
+            "an acceptance from before there was intake"
+        );
     }
 
     #[test]

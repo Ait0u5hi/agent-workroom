@@ -12,7 +12,8 @@ use serde_json::{json, Map, Value};
 /// database that has them keeps them, with every row, untouched (`migrate` does not name them).
 ///
 /// `workflow_files` holds the SHA-256 of each workflow file as Workroom last saw it, so that a file changed by hand
-/// is noticed and written to the record once.
+/// is noticed and written to the record once. `hook_seen` holds the `webhook-id` of each request a hook took, for
+/// as long as a request of that time would still be taken, so that the same request makes one item.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
   base_branch TEXT NOT NULL, created_ts INTEGER NOT NULL);
@@ -49,6 +50,8 @@ CREATE TABLE IF NOT EXISTS workflow_versions (sha TEXT PRIMARY KEY, workflow TEX
   parsed TEXT NOT NULL, created_ts INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS workflow_files (org TEXT NOT NULL, id TEXT NOT NULL, sha TEXT NOT NULL, seen_ts INTEGER NOT NULL,
   PRIMARY KEY (org, id));
+CREATE TABLE IF NOT EXISTS hook_seen (hook TEXT NOT NULL, msg_id TEXT NOT NULL, expires INTEGER NOT NULL,
+  task_id INTEGER NOT NULL, PRIMARY KEY (hook, msg_id));
 CREATE TABLE IF NOT EXISTS workflow_prompts (sha TEXT PRIMARY KEY, org TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL,
   created_ts INTEGER NOT NULL);
 ";
@@ -119,6 +122,8 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // the agent the task was made to run as (kind, named agent, model, effort, mode), as JSON, kept the first
         // time a step of its workflow names another: a step that names none runs as this one again
         ("tasks", "own_agent"),
+        // what made the task when no person and no other item did: `schedule:ORG/WORKFLOW/ID` or `hook:ID`
+        ("tasks", "source"),
     ] {
         let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?
             .iter()

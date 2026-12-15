@@ -3,11 +3,13 @@
 mod agent_files;
 mod api;
 mod consent;
+mod cron;
 mod db;
 mod doctor;
 mod engine;
 mod first_project;
 mod folders;
+mod hooks;
 mod orgs;
 mod password;
 mod record;

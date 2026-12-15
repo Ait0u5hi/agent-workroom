@@ -22,6 +22,11 @@ There are no dates. The order is what the next piece needs.
 - Workflows that run: a step's triggers and actions carried out (start an agent, follow the outcome it reports,
   run a command in a sandbox with no network, wait for you, make items under an item), with limits on what runs by
   itself ([workflows.md](workflows.md#how-a-workflow-runs)). Workroom places none of these steps itself
+- Work that starts by itself: schedules written in a workflow file, which fire only where the machine's settings
+  turn them on and name a project for them ([workflows.md](workflows.md#schedules)), and webhooks, let in by a
+  Standard Webhooks signature and no page password, whose items wait for you ([intake.md](intake.md)). A
+  workflow file changed by hand is written to the record. Over the API and on the command line; the page does
+  not show them yet
 - Local models: an account that runs Claude Code on a model server of your own, which is the only place its tasks
   reach ([agents.md](agents.md#local-models)), and what each account says of its own use
 
@@ -30,7 +35,10 @@ There are no dates. The order is what the next piece needs.
 - **Workflows, what is left**: an outcome reported by a tool call in place of the last line; a changed workflow
   file that takes effect only when you confirm it; secrets by name; a check of workflow files for text that looks
   like a key.
-- **Workflows on the page**: the board, a graph whose boxes you place, and the text, as three views of one file.
+- **Workflows on the page**: the board, a graph whose boxes you place, and the text, as three views of one file;
+  schedules and hooks beside them, and a held item's "let it go".
+- **Intake, what is left**: a key for a hook that Workroom did not make (a sender that fixes its own), asymmetric
+  signatures (`v1a`), and a list of addresses a hook takes requests from.
 - **A first real project**: one feature of a real program, driven through Workroom from the task to the person's own
   push.
 - **An installed program and a service**: a prebuilt release and a systemd user unit, so a first run needs no Rust.

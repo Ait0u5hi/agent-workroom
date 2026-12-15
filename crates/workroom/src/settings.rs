@@ -55,6 +55,23 @@
 //!
 //!   workroom config project DIR get workflow | set workflow ID | unset workflow
 //!   workroom config workflows
+//!
+//! Work that starts by itself is the machine's to allow (`engine/intake.rs`). `intake.schedules = "on"` lets the
+//! schedules written in workflow files fire, and a project carries the word such a schedule names it by
+//! (`intake = "WORD"` in the project's table), since a workflow file holds no folder. A webhook is a table,
+//! `[hooks.ID]` with `project`, `workflow`, `org` and `title`; its key is not here but in the data folder
+//! (`hooks.rs`). `intake.hooks_start = "run"` lets an item a webhook made run its first step without the person.
+//!
+//!   [intake]
+//!   schedules = "on"
+//!
+//!   [hooks.inbox]
+//!   project = "/srv/work/letter"
+//!   workflow = "triage"
+//!
+//!   workroom config project DIR get intake | set intake WORD | unset intake
+//!   workroom config schedules
+//!   workroom config hooks
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
@@ -68,7 +85,7 @@ use agent::kinds::AgentKind;
 use toml_edit::{value, DocumentMut, Item, Table};
 
 /// Every setting: its key in the file, the environment variable that wins over it, and what it is.
-pub const KEYS: [(&str, &str, &str); 15] = [
+pub const KEYS: [(&str, &str, &str); 17] = [
     (
         "home",
         "WORKROOM_HOME",
@@ -144,20 +161,39 @@ pub const KEYS: [(&str, &str, &str); 15] = [
         "WORKROOM_RULES_OTHER_TOOLS",
         "when an agent asks to use another tool: allow, ask or deny (default ask)",
     ),
+    (
+        "intake.schedules",
+        "WORKROOM_INTAKE_SCHEDULES",
+        "whether the schedules written in workflow files make items by themselves: on or off (default off)",
+    ),
+    (
+        "intake.hooks_start",
+        "WORKROOM_INTAKE_HOOKS_START",
+        "an item a webhook made: wait (its first step's actions wait for you) or run (default wait)",
+    ),
 ];
 
 /// Settings with a few words to choose from, as the page offers them. The empty word is the default.
-pub const CHOICES: [(&str, &[&str]); 5] = [
+pub const CHOICES: [(&str, &[&str]); 7] = [
     ("agent.kind", &["claude", "antigravity", "copilot", "acp"]),
     ("rules.edits", &["allow", "ask", "deny"]),
     ("rules.commands", &["allow", "ask", "deny"]),
     ("rules.read_commands", &["allow", "ask"]),
     ("rules.other_tools", &["allow", "ask", "deny"]),
+    (INTAKE_SCHEDULES, &["off", "on"]),
+    (INTAKE_HOOKS_START, &["wait", "run"]),
 ];
 
+/// Whether the schedules of workflow files fire. Off unless the person turns it on, on this machine: an
+/// organization's folder that was copied here starts nothing by being here.
+pub const INTAKE_SCHEDULES: &str = "intake.schedules";
+/// Whether an item a webhook made runs its first step's actions by itself (`run`) or waits for the person
+/// (`wait`, the default): what such an item holds was written outside.
+pub const INTAKE_HOOKS_START: &str = "intake.hooks_start";
+
 /// Settings that change what an agent can reach, run or do without asking. Setting one shows "Before you start"
-/// again.
-pub const WIDENING: [&str; 12] = [
+/// again. The two of `intake` let work start with nobody at the page.
+pub const WIDENING: [&str; 14] = [
     "agent.kind",
     "agent.kinds",
     "agent.program",
@@ -170,6 +206,8 @@ pub const WIDENING: [&str; 12] = [
     "rules.commands",
     "rules.read_commands",
     "rules.other_tools",
+    INTAKE_SCHEDULES,
+    INTAKE_HOOKS_START,
 ];
 
 /// Settings a project can have of its own. Each takes the place of the setting of the same name for an agent that works
@@ -207,6 +245,20 @@ pub const PROJECT_ORG: &str = "org";
 /// they get the organization's default.
 pub const PROJECT_WORKFLOW: &str = "workflow";
 
+/// The word a workflow's schedule names a project by: one more key of a project's table, `intake = "WORD"`. A
+/// workflow file holds nothing of the machine, so it cannot name a folder: it names this word, and the settings
+/// of each machine say which project carries it. Like `org` it is not one of `PROJECT_KEYS`.
+pub const PROJECT_INTAKE: &str = "intake";
+
+/// The table of the file that holds the webhooks, one table per hook id.
+const HOOKS: &str = "hooks";
+
+/// What a hook's table may hold: the project its items are made in (by its folder), the workflow they are put on
+/// (else the one any new task of the project gets), the organization the person means (checked against the
+/// project's, never used to choose), and a JSON pointer to an item's title in a request's body. No key is among
+/// them: a hook's key is kept apart (`hooks.rs`).
+pub const HOOK_KEYS: [&str; 4] = ["project", "workflow", "org", "title"];
+
 /// The table of the file that holds the accounts, one table per account id.
 const ACCOUNTS: &str = "accounts";
 
@@ -215,7 +267,9 @@ const ACCOUNTS: &str = "accounts";
 pub const ACCOUNT_KEYS: [&str; 6] = ["kind", "label", "login_dir", "program", "base_url", "model"];
 
 /// Settings whose empty value means the default, not none.
-const EMPTY_IS_DEFAULT: [&str; 9] = [
+const EMPTY_IS_DEFAULT: [&str; 11] = [
+    INTAKE_SCHEDULES,
+    INTAKE_HOOKS_START,
     "agent.kind",
     "home",
     "host",
@@ -301,6 +355,8 @@ fn check_doc(doc: &DocumentMut, path: &Path) -> Result<(), String> {
             check_projects(item, path)?;
         } else if name == ACCOUNTS {
             check_accounts(item, path)?;
+        } else if name == HOOKS {
+            check_hooks(item, path)?;
         } else if let Some(table) = item.as_table_like() {
             for (inner, item) in table.iter() {
                 let key = format!("{name}.{inner}");
@@ -363,6 +419,16 @@ fn check_projects(item: &Item, path: &Path) -> Result<(), String> {
                     }
                 }
             }
+            if group == PROJECT_INTAKE {
+                match item.as_str() {
+                    Some(word) if crate::workflows::word_ok(word) => continue,
+                    _ => {
+                        return Err(format!(
+                            "{at}: {PROJECT_INTAKE} in [{PROJECTS}.\"{dir}\"] must be the word schedules name this project by: a lower-case letter, then lower-case letters, digits and dashes, in quotes"
+                        ))
+                    }
+                }
+            }
             let inner = item.as_table_like().ok_or(format!(
                 "{at}: {group} in [{PROJECTS}.\"{dir}\"] is not a setting a project can have ({})",
                 PROJECT_KEYS.join(", ")
@@ -417,6 +483,82 @@ fn check_accounts(item: &Item, path: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// `[hooks.ID]` tables: each named by a short id, each with only the keys a hook has, as strings, each of the
+/// form it must have. Whether the project and the workflow are there is asked when a request comes.
+fn check_hooks(item: &Item, path: &Path) -> Result<(), String> {
+    let at = path.display();
+    let hooks = item.as_table_like().ok_or(format!(
+        "{at}: {HOOKS} is a table of webhooks, as [{HOOKS}.inbox]"
+    ))?;
+    for (id, item) in hooks.iter() {
+        if !crate::hooks::id_ok(id) {
+            return Err(format!(
+                "{at}: [{HOOKS}.{id}]: a hook's id is a lower-case letter, then lower-case letters, digits and dashes"
+            ));
+        }
+        let table = item.as_table_like().ok_or(format!(
+            "{at}: [{HOOKS}.{id}] must be a table with {}",
+            HOOK_KEYS.join(", ")
+        ))?;
+        for (key, item) in table.iter() {
+            let ok = match (key, item.as_str()) {
+                (_, None) => {
+                    return Err(format!(
+                        "{at}: {key} in [{HOOKS}.{id}] must be a string in quotes"
+                    ))
+                }
+                ("project", Some(v)) => v.starts_with('/'),
+                ("workflow", Some(v)) => crate::workflows::word_ok(v),
+                ("org", Some(v)) => crate::orgs::id_ok(v),
+                ("title", Some(v)) => crate::hooks::pointer_ok(v),
+                _ => {
+                    return Err(format!(
+                        "{at}: {key} in [{HOOKS}.{id}] is not something a hook has ({})",
+                        HOOK_KEYS.join(", ")
+                    ))
+                }
+            };
+            if !ok {
+                return Err(format!(
+                    "{at}: {key} in [{HOOKS}.{id}] must be {}",
+                    match key {
+                        "project" => "a project's absolute folder",
+                        "workflow" => "a workflow's id",
+                        "org" => "an organization's id",
+                        _ => "a JSON pointer, such as /issue/title",
+                    }
+                ));
+            }
+        }
+        if table.get("project").is_none() {
+            return Err(format!(
+                "{at}: [{HOOKS}.{id}] names no project (project = \"/path/to/project\")"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A hook as its table says it, each value a string. Empty is not set.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HookText {
+    pub project: String,
+    pub workflow: String,
+    pub org: String,
+    pub title: String,
+}
+
+impl HookText {
+    fn pairs(&self) -> [(&'static str, &str); 4] {
+        [
+            ("project", &self.project),
+            ("workflow", &self.workflow),
+            ("org", &self.org),
+            ("title", &self.title),
+        ]
+    }
 }
 
 /// An account as its table says it, each value a string. Empty is not set.
@@ -588,6 +730,114 @@ impl Settings {
         }
     }
 
+    /// The ids of the hooks in the file, in the file's order.
+    pub fn hook_ids(&self) -> Vec<String> {
+        self.doc
+            .get(HOOKS)
+            .and_then(Item::as_table_like)
+            .map(|t| t.iter().map(|(k, _)| k.to_string()).collect())
+            .unwrap_or_default()
+    }
+
+    /// A hook's table, as written.
+    pub fn hook_text(&self, id: &str) -> Option<HookText> {
+        let table = self
+            .doc
+            .get(HOOKS)?
+            .as_table_like()?
+            .get(id)?
+            .as_table_like()?;
+        let s = |key: &str| {
+            table
+                .get(key)
+                .and_then(Item::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        };
+        Some(HookText {
+            project: s("project"),
+            workflow: s("workflow"),
+            org: s("org"),
+            title: s("title"),
+        })
+    }
+
+    /// Every hook of the file, by its id.
+    pub fn hooks(&self) -> BTreeMap<String, HookText> {
+        self.hook_ids()
+            .into_iter()
+            .filter_map(|id| Some((id.clone(), self.hook_text(&id)?)))
+            .collect()
+    }
+
+    /// Write a hook's table, or take it out. Values that are empty are left out; the last hook takes the table of
+    /// hooks with it.
+    pub(crate) fn put_hook(&mut self, id: &str, new: Option<&HookText>) {
+        let root = self.doc.as_table_mut();
+        if new.is_some() && !root.contains_key(HOOKS) {
+            let mut t = Table::new();
+            t.set_implicit(true);
+            root.insert(HOOKS, Item::Table(t));
+        }
+        let Some(hooks) = root.get_mut(HOOKS).and_then(Item::as_table_like_mut) else {
+            return;
+        };
+        match new {
+            Some(text) => {
+                if !hooks.contains_key(id) {
+                    hooks.insert(id, Item::Table(Table::new()));
+                }
+                if let Some(table) = hooks.get_mut(id).and_then(Item::as_table_like_mut) {
+                    for (key, v) in text.pairs() {
+                        if v.is_empty() {
+                            table.remove(key);
+                        } else {
+                            table.insert(key, value(v));
+                        }
+                    }
+                }
+            }
+            None => {
+                hooks.remove(id);
+            }
+        }
+        if hooks.is_empty() {
+            root.remove(HOOKS);
+        }
+    }
+
+    /// Are the schedules of workflow files on, on this machine?
+    pub fn schedules_on(&self) -> bool {
+        self.get(INTAKE_SCHEDULES).is_some_and(|(v, _)| v == "on")
+    }
+
+    /// Does an item a webhook made run its first step's actions by itself?
+    pub fn hooks_run(&self) -> bool {
+        self.get(INTAKE_HOOKS_START)
+            .is_some_and(|(v, _)| v == "run")
+    }
+
+    /// The word schedules name each project by, by the project's folder.
+    pub fn project_intakes(&self) -> BTreeMap<String, String> {
+        self.project_tables()
+            .into_iter()
+            .filter_map(|(dir, _)| {
+                let word = project_table(&self.doc, &dir)?
+                    .get(PROJECT_INTAKE)?
+                    .as_str()
+                    .filter(|w| !w.is_empty())?
+                    .to_string();
+                Some((dir, word))
+            })
+            .collect()
+    }
+
+    /// Give the project the word schedules name it by, or (none) take it away.
+    pub(crate) fn put_project_intake(&mut self, dir: &str, new: Option<&str>) {
+        self.put_project_word(dir, PROJECT_INTAKE, new)
+    }
+
     /// The project folders that have settings of their own, in the file's order. A project whose table only says
     /// which organization it is in, or which workflow its tasks get, has none: its agents run with what every
     /// project's run with.
@@ -610,8 +860,9 @@ impl Settings {
                     .map(|(dir, item)| {
                         let only_org = item.as_table_like().is_some_and(|p| {
                             !p.is_empty()
-                                && p.iter()
-                                    .all(|(k, _)| k == PROJECT_ORG || k == PROJECT_WORKFLOW)
+                                && p.iter().all(|(k, _)| {
+                                    [PROJECT_ORG, PROJECT_WORKFLOW, PROJECT_INTAKE].contains(&k)
+                                })
                         });
                         (dir.to_string(), only_org)
                     })
@@ -684,7 +935,7 @@ impl Settings {
         self.put_project_word(dir, PROJECT_ORG, new)
     }
 
-    /// One of the two keys of a project's table that are a word of their own and no setting of its agents.
+    /// One of the keys of a project's table that are a word of their own and no setting of its agents.
     fn put_project_word(&mut self, dir: &str, key: &str, new: Option<&str>) {
         let root = self.doc.as_table_mut();
         if new.is_some() && !root.contains_key(PROJECTS) {
@@ -941,6 +1192,14 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
         p.parse::<u16>()
             .map_err(|_| format!("port is not a port number: {p}"))?;
     }
+    for (key, words) in [
+        (INTAKE_SCHEDULES, ["off", "on"]),
+        (INTAKE_HOOKS_START, ["wait", "run"]),
+    ] {
+        if let Some(v) = pick(key).filter(|v| !v.is_empty() && !words.contains(&v.as_str())) {
+            return Err(format!("{key} is {} or {}, not {v:?}", words[0], words[1]));
+        }
+    }
     let home = pick("home")
         .filter(|h| !h.is_empty())
         .map(PathBuf::from)
@@ -1120,6 +1379,13 @@ pub struct Agents {
     pub orgs: BTreeMap<String, String>,
     /// The workflow each project names for its new tasks, by the project's folder.
     pub workflows: BTreeMap<String, String>,
+    /// The word schedules name each project by, by the project's folder.
+    pub intakes: BTreeMap<String, String>,
+    /// The webhooks, by their id.
+    pub hooks: BTreeMap<String, HookText>,
+    /// `intake.schedules` is on; `intake.hooks_start` is run.
+    pub schedules_on: bool,
+    pub hooks_run: bool,
 }
 
 impl Agents {
@@ -1145,6 +1411,10 @@ impl Agents {
         let orgs = settings.project_orgs();
         Ok(Agents {
             workflows: settings.project_workflows(),
+            intakes: settings.project_intakes(),
+            hooks: settings.hooks(),
+            schedules_on: settings.schedules_on(),
+            hooks_run: settings.hooks_run(),
             orgs,
             every,
             projects,
@@ -1444,6 +1714,9 @@ fn usage() -> ExitCode {
     eprintln!("       workroom config orgs");
     eprintln!("       workroom config project DIR get workflow | set workflow ID | unset workflow");
     eprintln!("       workroom config workflows");
+    eprintln!("       workroom config project DIR get intake | set intake WORD | unset intake");
+    eprintln!("       workroom config schedules");
+    eprintln!("       workroom config hooks");
     eprintln!("settings:");
     for (key, var, what) in KEYS {
         eprintln!("  {key:<18} {what}\n  {:<18} (environment: {var})", "");
@@ -1455,6 +1728,10 @@ fn usage() -> ExitCode {
     eprintln!(
         "accounts are tables of the file, [accounts.ID] with {}: change them from the page or in a text editor",
         ACCOUNT_KEYS.join(", ")
+    );
+    eprintln!(
+        "webhooks are tables of the file, [hooks.ID] with {}: make them from the page's API (POST /api/hooks), which also makes each one's key",
+        HOOK_KEYS.join(", ")
     );
     eprintln!(
         "organizations are folders of files beside the settings file (orgs/ID/org.md, orgs/ID/agents/): `workroom config orgs` reads and checks them"
@@ -1515,6 +1792,8 @@ pub fn main(args: &[String]) -> ExitCode {
         },
         ["orgs"] => orgs_main(&settings),
         ["workflows"] => workflows_main(),
+        ["schedules"] => schedules_main(&settings),
+        ["hooks"] => hooks_main(&settings),
         ["project", dir, rest @ ..] => project_main(&mut settings, dir, rest),
         ["set", key, v] if known(key) => change(&mut settings, key, Some(v)),
         ["unset", key] if known(key) => change(&mut settings, key, None),
@@ -1566,8 +1845,21 @@ fn project_main(settings: &mut Settings, dir: &str, words: &[&str]) -> ExitCode 
         },
         ["set", PROJECT_WORKFLOW, id] => change_project_workflow(settings, &dir, Some(id)),
         ["unset", PROJECT_WORKFLOW] => change_project_workflow(settings, &dir, None),
+        ["get", PROJECT_INTAKE] => match settings.project_intakes().get(&dir) {
+            Some(word) => {
+                println!("{word}");
+                ExitCode::SUCCESS
+            }
+            None => ExitCode::from(1),
+        },
+        ["set", PROJECT_INTAKE, word] => change_project_intake(settings, &dir, Some(word)),
+        ["unset", PROJECT_INTAKE] => change_project_intake(settings, &dir, None),
         ["list"] => {
             println!("{PROJECT_ORG} = {}", settings.project_org(&dir));
+            match settings.project_intakes().get(&dir) {
+                Some(word) => println!("{PROJECT_INTAKE} = {word}"),
+                None => println!("{PROJECT_INTAKE}   (not set: no schedule names this project)"),
+            }
             match settings.project_workflow(&dir) {
                 Some(id) => println!("{PROJECT_WORKFLOW} = {id}"),
                 None => println!("{PROJECT_WORKFLOW}   (not set: its organization's default)"),
@@ -1688,6 +1980,160 @@ fn change_project_workflow(settings: &mut Settings, dir: &str, new: Option<&str>
             eprintln!("workroom config: not saved: {why}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// `workroom config project DIR set intake WORD`: the word a workflow's schedule names this project by.
+fn change_project_intake(settings: &mut Settings, dir: &str, new: Option<&str>) -> ExitCode {
+    if let Some(word) = new.filter(|w| !crate::workflows::word_ok(w)) {
+        eprintln!("workroom config: not saved: {word:?} is not a word: a lower-case letter, then lower-case letters, digits and dashes");
+        return ExitCode::FAILURE;
+    }
+    settings.put_project_intake(dir, new);
+    let saved = check_all(settings, None).and_then(|()| settings.save());
+    match saved {
+        Ok(path) => {
+            match new {
+                Some(word) => println!(
+                    "a schedule of this project's organization that says `project: {word}` makes its items in {dir}, in {}",
+                    path.display()
+                ),
+                None => println!("no schedule names the project {dir}, in {}", path.display()),
+            }
+            println!("Schedules fire only while intake.schedules is on. A running Workroom uses this at once.");
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("workroom config: not saved: {why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `workroom config schedules`: every schedule of every workflow as the files are now, with when it fires next
+/// and the project it makes its items in on this machine. Ends with 1 when one would make nothing.
+fn schedules_main(settings: &Settings) -> ExitCode {
+    let Some(root) = crate::orgs::root() else {
+        eprintln!("workroom config: no place for workflows: set HOME or WORKROOM_CONFIG");
+        return ExitCode::FAILURE;
+    };
+    let on = settings.schedules_on();
+    println!(
+        "intake.schedules is {}",
+        if on {
+            "on: schedules fire while Workroom runs"
+        } else {
+            "off: no schedule fires (workroom config set intake.schedules on)"
+        }
+    );
+    let now = ledger::record::now_ts() as i64;
+    let intakes = settings.project_intakes();
+    let mut wrong = 0;
+    for org in crate::orgs::list(&root) {
+        if org.org.is_err() {
+            continue;
+        }
+        for l in crate::workflows::list(&root, &org.id) {
+            let Ok(w) = l.usable() else {
+                continue;
+            };
+            for s in &w.schedules {
+                let dirs: Vec<&String> = intakes
+                    .iter()
+                    .filter(|(dir, word)| {
+                        **word == s.project && settings.project_org(dir) == org.id
+                    })
+                    .map(|(dir, _)| dir)
+                    .collect();
+                let next = crate::cron::zone(&s.tz).and_then(|tz| {
+                    crate::cron::Cron::parse(&s.cron)?
+                        .next_after(now, &tz)
+                        .map(crate::cron::utc_text)
+                        .ok_or_else(|| "its cron line names no time".to_string())
+                });
+                let place = match dirs.as_slice() {
+                    [dir] => Ok(dir.to_string()),
+                    [] => Err(format!(
+                        "no project of {} carries the word {:?} (workroom config project DIR set intake {})",
+                        org.id, s.project, s.project
+                    )),
+                    more => Err(format!(
+                        "{} projects carry the word {:?}: only one may",
+                        more.len(),
+                        s.project
+                    )),
+                };
+                let tz = if s.tz.is_empty() { "UTC" } else { &s.tz };
+                match (next, place) {
+                    (Ok(next), Ok(dir)) => println!(
+                        "{}/{}/{}   {} ({tz})   next {next}   in {dir}   overlap: {}",
+                        org.id, l.id, s.id, s.cron, s.overlap
+                    ),
+                    (next, place) => {
+                        wrong += 1;
+                        println!(
+                            "{}/{}/{}   {} ({tz})   MAKES NOTHING: {}",
+                            org.id,
+                            l.id,
+                            s.id,
+                            s.cron,
+                            next.err().or(place.err()).unwrap_or_default()
+                        );
+                    }
+                }
+            }
+        }
+    }
+    if wrong == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// `workroom config hooks`: every webhook of the settings file, and whether it has a key. Never the key.
+fn hooks_main(settings: &Settings) -> ExitCode {
+    let home = home_folder(None, settings);
+    println!(
+        "intake.hooks_start is {}",
+        if settings.hooks_run() {
+            "run: an item a hook makes runs its first step by itself"
+        } else {
+            "wait: an item a hook makes waits for you"
+        }
+    );
+    let mut wrong = 0;
+    for (id, hook) in settings.hooks() {
+        let has_key = home
+            .as_deref()
+            .is_some_and(|home| crate::hooks::read_key(home, &id).is_some());
+        if !has_key {
+            wrong += 1;
+        }
+        println!(
+            "{id}   POST /hooks/{id}   in {}{}{}   {}",
+            hook.project,
+            if hook.workflow.is_empty() {
+                String::new()
+            } else {
+                format!("   workflow {}", hook.workflow)
+            },
+            if hook.title.is_empty() {
+                String::new()
+            } else {
+                format!("   title {}", hook.title)
+            },
+            if has_key {
+                "key: kept"
+            } else {
+                "TAKES NOTHING: no key yet (POST /api/hooks/ID/secret makes one)"
+            }
+        );
+    }
+    if wrong == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 
@@ -1946,6 +2392,143 @@ mod tests {
         s.put("agent.egress", None);
         assert_eq!(s.file_value("agent.egress"), None, "{}", s.doc);
         assert_eq!(s.file_value("agent.tools").as_deref(), Some("/opt/node"));
+    }
+
+    #[test]
+    fn hooks_are_tables_of_the_file_with_no_key_in_them() {
+        let s = from(
+            "[hooks.inbox]\nproject = \"/srv/work/letter\"\nworkflow = \"triage\"\norg = \"newsroom\"\ntitle = \"/issue/title\"\n\n\
+             [hooks.plain]\nproject = \"/srv/work/game\"\n",
+        )
+        .unwrap();
+        assert_eq!(s.hook_ids(), ["inbox", "plain"]);
+        let inbox = s.hook_text("inbox").unwrap();
+        assert_eq!(
+            (
+                inbox.project.as_str(),
+                inbox.workflow.as_str(),
+                inbox.org.as_str(),
+                inbox.title.as_str()
+            ),
+            ("/srv/work/letter", "triage", "newsroom", "/issue/title")
+        );
+        assert_eq!(
+            s.hooks()["plain"],
+            HookText {
+                project: "/srv/work/game".into(),
+                ..HookText::default()
+            }
+        );
+        // A key, or any other thing a hook does not have, refuses the file: a hook's key is never a setting.
+        for (text, said) in [
+            (
+                "[hooks.a]\nproject = \"/p\"\nsecret = \"whsec_abc\"\n",
+                "secret in [hooks.a] is not something a hook has",
+            ),
+            (
+                "[hooks.a]\nproject = \"/p\"\nkey = \"x\"\n",
+                "is not something a hook has",
+            ),
+            ("[hooks.a]\nworkflow = \"w\"\n", "names no project"),
+            (
+                "[hooks.a]\nproject = \"relative\"\n",
+                "a project's absolute folder",
+            ),
+            (
+                "[hooks.a]\nproject = \"/p\"\nworkflow = \"Not A Word\"\n",
+                "a workflow's id",
+            ),
+            (
+                "[hooks.a]\nproject = \"/p\"\ntitle = \"issue.title\"\n",
+                "a JSON pointer",
+            ),
+            (
+                "[hooks.a]\nproject = \"/p\"\norg = \"../x\"\n",
+                "an organization's id",
+            ),
+            ("[hooks.a]\nproject = 7\n", "must be a string"),
+            ("[hooks.\"../x\"]\nproject = \"/p\"\n", "a hook's id is"),
+            ("[hooks.UPPER]\nproject = \"/p\"\n", "a hook's id is"),
+            ("hooks = \"x\"\n", "a table of webhooks"),
+        ] {
+            let e = from(text).expect_err(text);
+            assert!(e.contains(said), "{text}: {e}");
+        }
+        // Written as its own table, changed in place, and taken out with the rest kept.
+        let mut s = from("# mine\nport = 7500\n").unwrap();
+        s.put_hook(
+            "inbox",
+            Some(&HookText {
+                project: "/srv/p".into(),
+                title: "/t".into(),
+                ..HookText::default()
+            }),
+        );
+        assert_eq!(
+            s.doc.to_string(),
+            "# mine\nport = 7500\n\n[hooks.inbox]\nproject = \"/srv/p\"\ntitle = \"/t\"\n"
+        );
+        s.put_hook(
+            "inbox",
+            Some(&HookText {
+                project: "/srv/p".into(),
+                workflow: "w".into(),
+                ..HookText::default()
+            }),
+        );
+        assert_eq!(s.hook_text("inbox").unwrap().title, "");
+        assert_eq!(s.hook_text("inbox").unwrap().workflow, "w");
+        check_doc(&s.doc, Path::new("x")).unwrap();
+        s.put_hook("inbox", None);
+        assert_eq!(s.doc.to_string(), "# mine\nport = 7500\n");
+    }
+
+    #[test]
+    fn nothing_starts_by_itself_unless_the_machines_settings_say_so() {
+        if std::env::var_os("WORKROOM_INTAKE_SCHEDULES").is_some()
+            || std::env::var_os("WORKROOM_INTAKE_HOOKS_START").is_some()
+        {
+            return;
+        }
+        let none = from("").unwrap();
+        assert!(!none.schedules_on() && !none.hooks_run());
+        let on = from("[intake]\nschedules = \"on\"\nhooks_start = \"run\"\n").unwrap();
+        assert!(on.schedules_on() && on.hooks_run());
+        let off = from("[intake]\nschedules = \"off\"\nhooks_start = \"wait\"\n").unwrap();
+        assert!(!off.schedules_on() && !off.hooks_run());
+        // Any other word is not "on": it is refused when it is saved, and starts nothing if it is in the file.
+        let odd = from("[intake]\nschedules = \"yes\"\nhooks_start = \"go\"\n").unwrap();
+        assert!(!odd.schedules_on() && !odd.hooks_run());
+        for key in [INTAKE_SCHEDULES, INTAKE_HOOKS_START] {
+            assert!(
+                WIDENING.contains(&key),
+                "{key} shows Before you start again"
+            );
+            assert!(
+                !PROJECT_KEYS.contains(&key),
+                "{key} is the machine's, not a project's"
+            );
+        }
+        // The word a schedule names a project by is a word of the project's table, and no setting of its agents.
+        let mut s = from("[projects.\"/srv/work/letter\"]\norg = \"newsroom\"\n").unwrap();
+        s.put_project_intake("/srv/work/letter", Some("letters"));
+        s.put_project_intake("/srv/work/game", Some("game"));
+        assert_eq!(
+            s.project_intakes().into_iter().collect::<Vec<_>>(),
+            [
+                ("/srv/work/game".to_string(), "game".to_string()),
+                ("/srv/work/letter".to_string(), "letters".to_string())
+            ]
+        );
+        assert!(
+            s.project_dirs().is_empty(),
+            "it gives a project no settings of its own"
+        );
+        check_doc(&s.doc, Path::new("x")).unwrap();
+        s.put_project_intake("/srv/work/game", None);
+        assert_eq!(s.project_intakes().len(), 1);
+        let e = from("[projects.\"/srv/p\"]\nintake = \"/srv/other\"\n").unwrap_err();
+        assert!(e.contains("the word schedules name this project by"), "{e}");
     }
 
     #[test]
@@ -2502,6 +3085,10 @@ mod tests {
             left_out: vec![],
             orgs: BTreeMap::new(),
             workflows: BTreeMap::new(),
+            intakes: BTreeMap::new(),
+            hooks: BTreeMap::new(),
+            schedules_on: false,
+            hooks_run: false,
         };
         assert_eq!(agents.of_kind("/srv/x", "work").unwrap().id, "work");
         assert_eq!(
