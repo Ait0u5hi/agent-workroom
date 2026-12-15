@@ -10,6 +10,8 @@ There are no dates. The order is what the next piece needs.
 - The network proxy: a sandboxed agent reaches the places on its list and nothing else
 - The page that runs agents: projects and tasks, a live session, answering an agent's requests, the diff, a review by a
   second agent, and the merge
+- Accounts: several logins of one agent program on this machine, each chosen for a task, in the settings file and
+  over the API ([agents.md](agents.md#accounts)). The page for them is next
 
 ## Next
 
@@ -28,7 +30,8 @@ There are no dates. The order is what the next piece needs.
 
 ## Not in the first version, on purpose
 
-- **A hosted version**, and accounts for several people.
+- **A hosted version**, and several people on one Workroom. (An "account" in Workroom is one of your own logins to
+  an agent program, not a person.)
 - **Merging without a person.** An agent's review informs you. How much agents may decide alone, and who sets that, is
   open for later.
 - **Pushing for you.** The merge is local.

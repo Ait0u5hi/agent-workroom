@@ -14,7 +14,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    itself, such as Antigravity CLI or Copilot CLI ([agents.md](agents.md)).
 4. Its network is one socket. A proxy on the other side passes connections to listed places and refuses the rest:
    the list of the agent the task runs. An agent chosen for one task (`agent.kinds`) gets its own list, never the
-   project's list for another agent.
+   project's list for another agent. A task chosen to run as an account, a second login of the same program
+   ([agents.md](agents.md#accounts)), is shown that account's sign-in file and no other.
 5. The page shows what the agent says, and you answer what it asks.
 6. The work copy is read back into the worktree, and the program commits it on the task's branch, leaving out build
    output such as `__pycache__` that the project does not track. If you gave the project a check command (`make test`,
@@ -54,7 +55,18 @@ its `--version`, and its own question "am I signed in?" where it has one (`claud
 Each runs with the person's own home folder, as the program would in their terminal, in the system's temporary folder,
 with no input, for at most 15 seconds; no prompt is sent and no model is called. Of Claude Code's answer only whether it
 is signed in, how, and until when are kept; its account is dropped. Workroom does not open a sign-in file: for a program
-with no such question it only looks whether the file is there. Named agents (`agent_files.rs`) are Markdown files in
+with no such question it only looks whether the file is there.
+
+An account (`agent/src/accounts.rs`, `engine/accounts.rs`) is an agent program with the folder it keeps one login in,
+written in the settings file; each kind's default login is one without being written. Workroom keeps to four things
+about them. It never opens, copies, collects or passes on a sign-in: a person signs an account in with the program's
+own command in their own terminal, and to ask "am I signed in?" Workroom sets the account's folder
+(`CLAUDE_CONFIG_DIR`, `COPILOT_HOME`) for that one run of the program. A task runs as the account it was made for or
+not at all: its sandbox is shown that account's sign-in file, in the same place and behind the same wall as the default
+login's, and a task whose account is gone does not start with another login. Every agent, whichever account it runs
+as, is refused a tool folder that holds or lies in any account's login folder. And Workroom never moves or spreads work
+between accounts by itself. A login folder is checked by its name and by where links lead (inside the home folder,
+outside the data folder and every project), not by looking into it. Named agents (`agent_files.rs`) are Markdown files in
 `agents/` beside the settings file; they choose among what the settings already allow and widen nothing. A task started
 as one keeps a copy of its instructions in its own row, so what its author agent is told cannot change under it; they
 are the person's words and go to the author only, never to a reviewer, like the rest of the author's note.
