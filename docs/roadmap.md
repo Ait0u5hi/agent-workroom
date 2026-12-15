@@ -8,8 +8,8 @@ There are no dates. The order is what the next piece needs.
 - The tamper-evident record, and the command that checks one
 - The sandbox, with files in and out and the environment rules
 - The network proxy: a sandboxed agent reaches the places on its list and nothing else
-- The page that runs agents: projects and tasks, a live session, answering an agent's requests, the diff, a review by a
-  second agent, and the merge
+- The page that runs agents: projects and tasks, a live session, answering an agent's requests, the diff, and the
+  merge
 - Accounts: several logins of one agent program on this machine, each chosen for a task, in the settings file and
   over the API ([agents.md](agents.md#accounts)). The page for them is next
 - Organizations: folders of plain files, each with standing notes and named agents; a project belongs to one, its
@@ -49,7 +49,7 @@ There are no dates. The order is what the next piece needs.
 
 - **A hosted version**, and several people on one Workroom. (An "account" in Workroom is one of your own logins to
   an agent program, not a person.)
-- **Merging without a person.** An agent's review informs you. How much agents may decide alone, and who sets that, is
+- **Merging without a person.** A review step in your workflow informs you. How much agents may decide alone, and who sets that, is
   open for later.
 - **Pushing for you.** The merge is local.
 - **Virtual machines as the sandbox.** bubblewrap keeps the boundary small and leaves its fixes to the distribution.

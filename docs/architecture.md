@@ -28,14 +28,16 @@ copy of your files. What it wrote comes back through one checked path, and you r
    prepare step that fails, or a program that is not there, means the check could not run: that is not a failure.
    The check runs on a task's work only, never on a branch of your own, and nothing is merged or refused because of
    its result.
-7. You read the diff, ask a second agent for a review if you want one, and merge it or send it back.
+7. You read the diff, and merge it or discard it. Workroom runs no review of its own: an agent that reviews is a step
+   of a workflow the person writes ([workflows.md](workflows.md)), an agent like any other, with no boundary of its
+   own.
 
 Each step goes into the record.
 
 A quick chat is a task with no project of the person's. Workroom keeps one repository of its own for them, `chats` in
 its data folder, made on the first chat with one empty commit, and not listed among the projects. Each chat is a task
 of it: steps 2 to 6 are the same, so the agent has the same sandbox, network and rules, on a work copy that starts
-empty. Step 7 is not there: a chat is never reviewed, checked, updated or merged. A chat that turns into work is carried
+empty. Step 7 is not there: a chat is never checked, updated or merged. A chat that turns into work is carried
 into a new task on one of the person's projects, whose prompt holds what was said in the chat; the files stay with
 the chat.
 
@@ -49,7 +51,7 @@ the chat.
 | `crates/proxy` | The one way out to the network: tunnels to listed places, for a local-model account the one model server, and a count of what passed and what was refused |
 | `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge |
 | `crates/agent` | The agent program: which kinds there are and what each needs, how it is shown in the sandbox, what it may do without asking, and the wall around Claude Code's sign-in |
-| `crates/workroom` | The command line, and `workroom start`: tasks, sessions, reviews, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config`, and the page password, `password` |
+| `crates/workroom` | The command line, and `workroom start`: tasks, sessions, workflows, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config`, and the page password, `password` |
 
 The top of each source file says what it promises and what it does not.
 
@@ -72,7 +74,7 @@ between accounts by itself. A login folder is checked by its name and by where l
 outside the data folder and every project), not by looking into it. Named agents (`agent_files.rs`) are Markdown files in
 the `agents/` folder of their organization; they choose among what the settings already allow and widen nothing. A task started
 as one keeps a copy of its instructions in its own row, so what its author agent is told cannot change under it; they
-are the person's words and go to the author only, never to a reviewer, like the rest of the author's note.
+are the person's words.
 
 An organization (`orgs.rs`, `engine/orgs.rs`, [agents.md](agents.md#organizations)) is a folder of plain files in the
 settings folder: `org.md`, with a short header and the standing notes its author agents are given, and `agents/` with
@@ -84,7 +86,7 @@ that is wrong is said and not used, never half-used: a wrong `org.md` takes the 
 agent file that agent alone. A project is in one organization, by the key `org` of its table in the settings file,
 which gives its agents nothing more to reach or do; a task is made in its project's organization, started only as one
 of that organization's named agents, and keeps the organization's id, name and notes in its own row, so they cannot
-change under it. The notes go to the author only, never to a reviewer. And the record says where each step belongs:
+change under it. And the record says where each step belongs:
 from this version on, every entry about a task or a project, and every entry that changes an organization or its
 agents, has the organization's id as `detail.org`; an agent at work outside the built-in organization is the actor
 `agent:ORG/ID`. Earlier entries are not rewritten: an entry with no `detail.org` is from before, or is about the
@@ -191,7 +193,7 @@ the Makefile. The program owns the page's one live connection (`/api/events`) an
 event that changes it. The page's shell (`web-app/src/shell`) is the top bar with the jump box and the record and
 sandbox buttons, the left column, a phone's tab bar and More sheet, the toast, the tab's title and notifications, and
 which view shows. The address says which view (`#cockpit`, `#task-7`), read as it is, so links people keep still work.
-The Cockpit, Needs you, Tasks, Decisions, the Record, the Sandbox page, Settings, a project's settings, Add a project,
+The Cockpit, Needs you, Tasks, the Record, the Sandbox page, Settings, a project's settings, Add a project,
 New task, "Before you start" and the setup steps are in `web-app/src/views`; a task's whole view (its head,
 conversation, requests, reply box, Review & finish, record and details) is in `web-app/src/task` and reads the task
 with [TanStack Query](https://tanstack.com/query). The sign-in page (`web/signin.html`, `signin.js`) stays a small page

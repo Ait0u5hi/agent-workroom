@@ -280,7 +280,7 @@ another one later changes the next task, not this one.
 standing notes: with Workroom's own note, before its named agent's instructions and the project's `CLAUDE.md`, the
 same way a named agent's instructions are given. A task with no named agent is told them too. The task keeps the
 organization's name and notes as they were when it was made, in its own row, so a later change to `org.md` does not
-reach a task that is already made; the record's `task.create` entry holds them in full. A reviewer is not told them.
+reach a task that is already made; the record's `task.create` entry holds them in full.
 
 **In the record.** From now on every entry about a task or a project carries the id of its organization as
 `detail.org` (`default` for the built-in one), and so does every entry that makes, changes or removes an
@@ -343,8 +343,7 @@ form takes its program, model and mode, which can still be changed (choosing ano
 a thinking level the form leaves unset comes from the file. The task keeps the named agent's name and instructions as
 they were when it was made, and its agent is told them with Workroom's own note, before the project's `CLAUDE.md`
 (Claude Code in its system prompt, an ACP agent ahead of the conversation's first prompt). A later change to the file
-does not reach a task that is already made. A reviewer is not told them. The record's `task.create` entry holds them in
-full.
+does not reach a task that is already made. The record's `task.create` entry holds them in full.
 
 ## What each needs
 
@@ -407,24 +406,14 @@ Each turn is one run of the program behind the session's fence, as with Claude C
 7. When the prompt ends, Workroom closes the program's input, brings the work back and commits it.
 
 Workroom's note says where the agent runs and how its work comes back. It does not ask an agent to report its
-decisions. An author that reports one anyway, because your own instructions ask for it (a named agent's, or the
-project's `CLAUDE.md`), writes it on a line of its own: `DECISION:` and one JSON object with `area`, `options`,
-`choice`, `reason` and `reversible`. Workroom reads those lines from what the agent says (from either kind of program)
-and keeps each as the record's own decision entry (the one `workroom record decide` writes): by the agent, about its
-area, with the task it was made in. It shows them in the task and on the Decisions page, and `workroom record
-decisions` counts them. A line that cannot be read is said in the task. A reviewer's are not taken.
+decisions, and it reads nothing out of what an agent says but a workflow step's `OUTCOME:` line
+([workflows.md](workflows.md#how-a-workflow-runs)). A line that starts with `DECISION:` is words like any other: it is
+shown as the agent said it and written nowhere else. Decision entries that an earlier version wrote to the record stay
+there as they are, and `workroom record decisions` still counts them; `workroom record decide` still writes one of
+your own.
 
-Each area of a project has a level the person sets on the Decisions page, and the level is the entry's tier: ask first
-(3: Workroom does not tell the agent to ask; your own instructions do, if you want that), decide and report (2, the
-default: each decision shows in the task),
-or decide alone (1: kept and counted, but not shown in the task unless it may not be undone easily). Workroom does not
-check that an agent asked first; the tier is the level's. A person can reverse a decision from the Decisions page: that
-is their own decision entry, with `reverses` naming the agent's. From the last 28 days Workroom proposes a level for
-each area: one step more room after ten decisions with none reversed (never "alone" for an area that had a one-way
-decision), one step less when two or more, and at least a fifth, were reversed. A proposal changes nothing until the
-person accepts it, and can be put off for 28 days; each change is in the record.
-
-A reviewer is refused every call that does more than read.
+No agent is a reviewer to Workroom. An agent that reviews is a named agent on a step of your workflow, under the same
+rules, sandbox and network as any other: it is not held to reading only, unless your rules refuse file changes.
 
 ## The reply box's menus
 
@@ -511,7 +500,8 @@ Each program's maker sets what it may be used for. As read on 2026-12-13:
 
 ## Checked so far
 
-- Each kind's start, sign-in link, permission requests, resume, review and settings removal, with a stand-in ACP agent
+- Each kind's start, sign-in link, permission requests, resume, a workflow's review step and settings removal, with a
+  stand-in ACP agent
   in the real sandbox (`make test-flow`, `crates/workroom/tests/fake_acp.py`).
 - Copilot CLI 1.0.125, unmodified, started by Workroom in the sandbox: it answers `initialize` with version 1 and, with
   no sign-in, refuses `session/new` with "Authentication required", which the page shows as a sign-in to do.

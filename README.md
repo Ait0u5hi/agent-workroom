@@ -1,7 +1,8 @@
 # agent-workroom
 
 Run coding agents from a page in your browser, on your own machine. Each task gets its own git worktree and sandbox;
-you watch the agent, answer what it asks, read the diff, have a second agent review it, and merge it or send it back.
+you watch the agent, answer what it asks, read the diff, and merge it or discard it. A review by a second agent is a
+step you put in a workflow of your own, if you want one.
 Every step goes into a record that shows if anyone changed it.
 
 **Status: early.** It runs on Linux (x86-64 and ARM64), with Claude Code as the agent. The name is a placeholder.
@@ -126,8 +127,8 @@ where it comes from. An environment variable of the same meaning wins over the f
 The `rules.*` settings are yours: Workroom ships no rules of its own beyond the defaults above, which ask you about
 everything but a command that only reads files, as the agent's own reading tools do not ask either. That command is
 judged by its shape (each program in it, joined by `|`, `;`, `&&` or `||`, with no redirection but to `/dev/null`, no
-`$`, no backquote) and it still runs in the sandbox; a refusal of commands refuses it too. A rule that refuses a kind of request wins over "always allow" given in a task. Two things are not rules
-and do not change: a question an agent puts to you is yours to answer, and a reviewing agent may only read. An agent
+`$`, no backquote) and it still runs in the sandbox; a refusal of commands refuses it too. A rule that refuses a kind of request wins over "always allow" given in a task. One thing is not a rule
+and does not change: a question an agent puts to you is yours to answer. An agent
 cannot change your rules, since the settings file is outside its sandbox. A rule made stricter holds at once, from the
 agent's next request, even in a turn that runs; a rule that lets agents do more is used from their next turn, and
 "Before you start" asks you again first.
@@ -168,11 +169,12 @@ typo) leaves agents with the settings from before, and the panel says why.
 2. **Make a task and start the agent.** It gets a branch and a worktree of its own, and works on a copy in a sandbox.
 3. **Answer it.** When the agent wants to use a tool or asks something, a card appears under its output. Your rules
    (below) can let a kind of request through or refuse it without asking you.
-4. **Read the diff** in the Changes tab. You can send a follow-up, or have a second agent review the change. The second
-   agent may only read. If you gave the project a check command, such as `make test`, the task also shows whether it
-   passed on that commit: the program runs it after each turn on the commit's files alone, in a sandbox with no
-   network, and tells the reviewer.
-5. **Merge it or send it back.** The merge is a local `git merge` into the branch that is checked out in your project
+4. **Read the diff** in the Changes tab. You can send a follow-up. If you gave the project a check command, such as
+   `make test`, the task also shows whether it passed on that commit: the program runs it after each turn on the
+   commit's files alone, in a sandbox with no network. Workroom has no review of its own: a second agent that
+   reviews the work is a step of a workflow you write
+   ([an example](docs/examples/workflows/build-and-review.yaml)).
+5. **Merge it or discard it.** The merge is a local `git merge` into the branch that is checked out in your project
    folder. If the branch conflicts, "Update from" brings the base branch in and the agent resolves it.
 
 You can run several tasks at once. If the program is stopped or killed, its agents end with it. At the next start, what
