@@ -77,7 +77,7 @@ export function SandboxFacts() {
   );
 }
 
-const RULE_KEYS = ["edits", "commands", "read_commands", "other_tools", "finish_unreviewed"];
+const RULE_KEYS = ["edits", "commands", "read_commands", "other_tools"];
 // How a project's agents differ from every project's, in words: each rule and the network, only where they differ.
 function differences(p: any, every: any): string[] {
   const out: string[] = [];

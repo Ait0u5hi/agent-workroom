@@ -2,10 +2,10 @@
 // main"). The Record page, a task's Record tab and the Cockpit's "What just happened" read these.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { AUTONOMY_WORDS, CHOICE_WORDS, choiceLabel, SETTING_WORDS } from "./settingWords";
-import { agentName, capital, CHECK_WORDS, local, short } from "./words";
+import { agentName, capital, local, short } from "./words";
 
 // A setting as a person names it in a sentence ("set commands to Deny"), and its value in the page's words.
-const SETTING_NOUNS: Record<string, string> = { "rules.edits": "file edits", "rules.commands": "commands", "rules.other_tools": "other tools", "rules.finish_unreviewed": "finishing without a review", "agent.egress": "the network list", "agent.tools": "the tool folders", "agent.extra_ro": "the read-only folders" };
+const SETTING_NOUNS: Record<string, string> = { "rules.edits": "file edits", "rules.commands": "commands", "rules.other_tools": "other tools", "agent.egress": "the network list", "agent.tools": "the tool folders", "agent.extra_ro": "the read-only folders" };
 const settingNoun = (key: string) => SETTING_NOUNS[key] ?? (SETTING_WORDS[key]?.[1] ?? key ?? "a setting").toLowerCase();
 export function settingValue(key: string, value: any) {
   if (value === null || value === undefined) return "the default";
@@ -37,7 +37,6 @@ const ACTION_WORDS: Record<string, (d: any) => string> = {
   "named_agent.add": (d) => `added the agent ${d.name ?? d.id ?? ""}`, "named_agent.change": (d) => `changed the agent ${d.name ?? d.id ?? ""}`, "named_agent.remove": (d) => `removed the agent ${d.id ?? ""}`,
   "workroom.restart": () => "restarted Workroom", "project.check_command": (d) => (d.command ? `set the check command to ${d.command}` : "took the check command away"),
   "project.check_prepare": (d) => (d.prepare ? `set the check's prepare step to ${d.prepare}` : "took the check's prepare step away"),
-  "check.base": (d) => `checked ${d.branch} at ${short(d.head ?? "").slice(0, 7)}: ${(CHECK_WORDS[d.state] ?? [d.state])[0].replace(/^check /, "")}`,
   "project.check_carry": (d) => (d.carry ? `let the check carry in ${String(d.carry).split(",").join(", ")}` : "let the check carry nothing in"),
   "project.clone": (d) => `cloned ${d.url ?? "a repository"}`, "project.new_folder": (d) => `made a new folder ${folderName(d.path ?? d.folder)}`, "project.track": () => "started tracking a folder with git",
   "page.password_chosen": () => "chose the page password", "page.sign_in": () => "signed in to the page", "page.sign_out": () => "signed out of the page", "workroom.start": () => "Workroom started", "session.sandbox": () => "sandbox up", "session.stop": () => "stopped", "work.problem": (d) => `problem: ${d.what ?? ""}`,

@@ -8,9 +8,10 @@
 //! and report, or decide alone. From the last weeks' counts Workroom proposes a level, more room where nothing was
 //! reversed and less where much was; the level changes only when the person accepts, and each change is in the record.
 //!
-//! What this does not promise: that an agent reports its decisions, or that it asks first where it is told to. It is
-//! asked to, in its note; a decision it does not report is not here, and the tier of one kept in an "ask" area is the
-//! level's, not proof that it asked. Nothing is allowed or refused because of a decision: the digest is for reading.
+//! What this does not promise: that an agent reports its decisions, or that it asks first in an "ask" area. Workroom
+//! does not tell it to do either: it reads the lines an agent writes because the person's own instructions ask for
+//! them. A decision it does not report is not here, and the tier of one kept in an "ask" area is the level's, not proof
+//! that it asked. Nothing is allowed or refused because of a decision: the digest is for reading.
 
 use super::*;
 use agent::decisions::{self, Level};
@@ -63,19 +64,6 @@ impl Engine {
         self.decision_levels(project_id)
             .get(area)
             .map_or(Level::Report, |l| l.0)
-    }
-
-    /// What an author is told about reporting decisions, for the project of `task_id`.
-    pub(super) fn decision_note(&self, task_id: i64) -> String {
-        let project = self.project_of(task_id);
-        let mut ask: Vec<String> = self
-            .decision_levels(project)
-            .into_iter()
-            .filter(|(_, l)| l.0 == Level::Ask)
-            .map(|(a, _)| a)
-            .collect();
-        ask.sort();
-        decisions::instructions(&self.decision_areas(project), &ask)
     }
 
     /// Take the decision lines out of what an author said, and keep each: in the record as a decision entry (by the

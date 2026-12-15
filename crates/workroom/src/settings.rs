@@ -36,7 +36,7 @@ use agent::kinds::AgentKind;
 use toml_edit::{value, DocumentMut, Item, Table};
 
 /// Every setting: its key in the file, the environment variable that wins over it, and what it is.
-pub const KEYS: [(&str, &str, &str); 16] = [
+pub const KEYS: [(&str, &str, &str); 15] = [
     (
         "home",
         "WORKROOM_HOME",
@@ -112,26 +112,20 @@ pub const KEYS: [(&str, &str, &str); 16] = [
         "WORKROOM_RULES_OTHER_TOOLS",
         "when an agent asks to use another tool: allow, ask or deny (default ask)",
     ),
-    (
-        "rules.finish_unreviewed",
-        "WORKROOM_RULES_FINISH_UNREVIEWED",
-        "finishing a task (a merge) that no review approved as it is: allow or deny (default allow)",
-    ),
 ];
 
 /// Settings with a few words to choose from, as the page offers them. The empty word is the default.
-pub const CHOICES: [(&str, &[&str]); 6] = [
+pub const CHOICES: [(&str, &[&str]); 5] = [
     ("agent.kind", &["claude", "antigravity", "copilot", "acp"]),
     ("rules.edits", &["allow", "ask", "deny"]),
     ("rules.commands", &["allow", "ask", "deny"]),
     ("rules.read_commands", &["allow", "ask"]),
     ("rules.other_tools", &["allow", "ask", "deny"]),
-    ("rules.finish_unreviewed", &["allow", "deny"]),
 ];
 
 /// Settings that change what an agent can reach, run or do without asking. Setting one shows "Before you start"
 /// again.
-pub const WIDENING: [&str; 13] = [
+pub const WIDENING: [&str; 12] = [
     "agent.kind",
     "agent.kinds",
     "agent.program",
@@ -144,13 +138,12 @@ pub const WIDENING: [&str; 13] = [
     "rules.commands",
     "rules.read_commands",
     "rules.other_tools",
-    "rules.finish_unreviewed",
 ];
 
 /// Settings a project can have of its own. Each takes the place of the setting of the same name for an agent that works
 /// on that project. The rest (the data folder, the port, the agent program and its sign-in) are the same for every
 /// project; a project that runs another kind of agent gets that kind's program and sign-in as they are found.
-pub const PROJECT_KEYS: [&str; 9] = [
+pub const PROJECT_KEYS: [&str; 8] = [
     "agent.kind",
     "agent.egress",
     "agent.tools",
@@ -159,7 +152,6 @@ pub const PROJECT_KEYS: [&str; 9] = [
     "rules.commands",
     "rules.read_commands",
     "rules.other_tools",
-    "rules.finish_unreviewed",
 ];
 
 /// What is set for one kind of agent program, and not taken by a project that runs another kind.
@@ -174,7 +166,7 @@ const FOLLOW_THE_KIND: [&str; 4] = [
 const PROJECTS: &str = "projects";
 
 /// Settings whose empty value means the default, not none.
-const EMPTY_IS_DEFAULT: [&str; 10] = [
+const EMPTY_IS_DEFAULT: [&str; 9] = [
     "agent.kind",
     "home",
     "host",
@@ -184,7 +176,6 @@ const EMPTY_IS_DEFAULT: [&str; 10] = [
     "rules.commands",
     "rules.read_commands",
     "rules.other_tools",
-    "rules.finish_unreviewed",
 ];
 
 fn env(name: &str) -> Option<String> {
@@ -1472,8 +1463,8 @@ mod tests {
             assert_eq!(env_of_key(key), Some(var));
         }
         assert_eq!(
-            env_of_key("rules.finish_unreviewed"),
-            Some(agent::rules::FINISH_UNREVIEWED_VAR)
+            env_of_key("rules.read_commands"),
+            Some(agent::rules::READ_COMMANDS_VAR)
         );
     }
 }

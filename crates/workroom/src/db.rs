@@ -116,7 +116,7 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("decisions", "tier", "INTEGER NOT NULL DEFAULT 2"),
         // where a waiting message stands among its task's: they go lowest first; 0 for one kept before there was
         ("queued", "pos", "INTEGER NOT NULL DEFAULT 0"),
-        // the project a check ran for; a check of the project's base branch has task 0
+        // the project a check ran for
         ("checks", "project_id", "INTEGER NOT NULL DEFAULT 0"),
     ] {
         let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?

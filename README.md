@@ -122,7 +122,6 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `rules.commands` | `WORKROOM_RULES_COMMANDS` | When it asks to run a command: `allow`, `ask` or `deny` (default `ask`) |
 | `rules.read_commands` | `WORKROOM_RULES_READ_COMMANDS` | A command that only lists, reads or searches files (`ls`, `cat`, `grep`, `sed -n`, `find` without `-exec`...): `allow`, or `ask` to treat it as any other command (default `allow`) |
 | `rules.other_tools` | `WORKROOM_RULES_OTHER_TOOLS` | When it asks to use another tool: `allow`, `ask` or `deny` (default `ask`) |
-| `rules.finish_unreviewed` | `WORKROOM_RULES_FINISH_UNREVIEWED` | Merging a task no review approved as it is: `allow` or `deny` (default `allow`) |
 
 The `rules.*` settings are yours: Workroom ships no rules of its own beyond the defaults above, which ask you about
 everything but a command that only reads files, as the agent's own reading tools do not ask either. That command is

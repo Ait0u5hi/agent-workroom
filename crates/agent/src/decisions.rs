@@ -1,6 +1,9 @@
 //! Decisions an agent reports as it works: one line each in its reply, read by Workroom and kept in the record as a
 //! decision entry (`ledger::decision`, tier 2: made and reported), so a person can read a few of them instead of every
 //! step. What an area is belongs to the person: a project names its own areas, and none are built in.
+//!
+//! Workroom reads such lines; it does not ask an agent for them. An agent writes them when the person's own
+//! instructions say so.
 
 use serde_json::Value;
 
@@ -124,36 +127,6 @@ pub fn propose(level: Level, decided: i64, reversed: i64, one_way: i64) -> Optio
         ));
     }
     None
-}
-
-/// What the agent is told about decision lines, added to what it is told about where it runs. `areas` are the
-/// project's own; with none, the agent picks a short word of its own. `ask` are the areas where it asks first.
-pub fn instructions(areas: &[String], ask: &[String]) -> String {
-    let areas = if areas.is_empty() {
-        "a word or two of your own for the part of the work it is about".to_string()
-    } else {
-        format!(
-            "one of this project's areas: {} (or \"other\")",
-            areas.join(", ")
-        )
-    };
-    format!(
-        "When you make a decision the person may want to know about or undo (a choice between options, an assumption, a \
-trade-off), write it in your reply on a line of its own: {MARK} followed by one JSON object, such as \
-{MARK} {{\"area\": \"…\", \"options\": [\"what you chose\", \"what you chose it over\"], \"choice\": \"what you chose\", \
-\"reason\": \"why, in one sentence\", \"reversible\": true}}. Name at least two options, the choice being one of them. \
-The area is {areas}. Set reversible to false when it cannot be undone easily: it deletes, sends, publishes, pays or \
-reaches beyond the working folder. Report decisions, not every step.{}",
-        if ask.is_empty() {
-            String::new()
-        } else {
-            format!(
-                " Before you decide anything in these areas, ask the person and wait for their answer, then report the \
-decision with what they chose: {}.",
-                ask.join(", ")
-            )
-        }
-    )
 }
 
 /// The decision lines in `text`, in order: each a decision, or why the line could not be read. A line counts when it
@@ -306,13 +279,6 @@ mod tests {
             vec!["gameplay", "art", "sound-design"]
         );
         assert!(areas_of(" , ").is_empty());
-        assert!(instructions(&[], &[]).contains("of your own"));
-        assert!(instructions(&["art".into()], &[]).contains("areas: art"));
-        assert!(!instructions(&[], &[]).contains("ask the person"));
-        assert!(instructions(&[], &["deps".into(), "data".into()])
-            .ends_with("ask the person and wait for their answer, then report the decision with what they chose: deps, data."));
-        // Its example is not itself a decision line, so an agent that quotes it reports nothing.
-        assert!(in_text(&instructions(&[], &["x".into()])).is_empty());
     }
 
     #[test]

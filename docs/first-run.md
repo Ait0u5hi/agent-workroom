@@ -152,9 +152,10 @@ Adding a project checks that it is a git repository with a commit, and says what
 | No `.gitignore`, or one that misses common build output | "A task commits every file the agent leaves. Build output such as `__pycache__`, `node_modules` or `target` would be committed. Add a `.gitignore`?" The page shows a starting file for the languages it sees and commits it on its own branch only when asked |
 | Uncommitted changes | "Tasks start from your last commit. Your uncommitted changes are not in the copy" |
 | Size | "Each task copies the project's files, about 1.2 GB here, once per task" |
-| The project needs tools the agent lacks | Seeing `package.json`, `Cargo.toml`, `pyproject.toml` and the like, it names the tool and how to add its folder |
-| Packages not in the repository | "The agent's commands have no network, so they cannot install packages" |
 | A `CLAUDE.md` | "Passed to the agent" when present; nothing when absent |
+
+It does not say which programs or packages the project's work needs, or whether an agent can reach them: what an
+agent is shown and may reach is yours to set (`agent.tools`, `agent.egress`).
 
 ## Commands
 
