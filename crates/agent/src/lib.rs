@@ -8,4 +8,5 @@ pub mod guards;
 pub mod kinds;
 pub mod reading;
 pub mod rules;
+pub mod server;
 pub mod wall;

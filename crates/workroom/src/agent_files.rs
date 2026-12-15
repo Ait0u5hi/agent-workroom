@@ -468,6 +468,7 @@ mod tests {
                 label: String::new(),
                 login_dir: Some("/srv/person/.claude-work".into()),
                 program: None,
+                server: None,
             },
             Account {
                 id: "team".into(),
@@ -475,6 +476,7 @@ mod tests {
                 label: String::new(),
                 login_dir: None,
                 program: None,
+                server: None,
             },
         ];
         let with = |account: &str| NamedAgent {

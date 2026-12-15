@@ -145,6 +145,7 @@ def main():
         harder(base, others)
         renewal(base, others)
         accounts(base, others)
+        local_models(base, others)
         acp_flow(base, others)
     finally:
         for one in [h] + others:
@@ -2021,6 +2022,178 @@ def accounts(base, others):
         h.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the account checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")
+
+
+class ModelServer:
+    """A stand-in for a model server of the person's own that speaks Anthropic's Messages API over plain HTTP, as
+    llama.cpp's server does: `GET /v1/models` and `POST /v1/messages`. It calls no model, and keeps what it was asked."""
+    def __init__(self):
+        import http.server, threading
+        asked = self.asked = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            def log_message(self, *a): pass
+            def answer(self):
+                body = self.rfile.read(int(self.headers.get("content-length") or 0))
+                sent = json.loads(body) if body else {}
+                asked.append({"method": self.command, "path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}, "model": sent.get("model")})
+                if self.command == "GET" and self.path == "/v1/models":
+                    out = {"data": [{"id": "stand-in-qwen", "type": "model"}], "has_more": False}
+                elif self.command == "POST" and self.path.split("?")[0] == "/v1/messages":
+                    out = {"id": "msg_stand_in", "type": "message", "role": "assistant", "model": sent.get("model"),
+                           "content": [{"type": "text", "text": f"pong from {sent.get('model')}"}], "stop_reason": "end_turn",
+                           "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}}
+                else:
+                    out = None
+                data = json.dumps(out or {"type": "error", "error": {"type": "not_found_error", "message": "no such path"}}).encode()
+                self.send_response(200 if out else 404)
+                self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(data)))
+                self.end_headers(); self.wfile.write(data)
+            do_GET = do_POST = answer
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown(); self.httpd.server_close()
+
+
+def local_models(base, others):
+    """A local-model account: Claude Code pointed at a model server of the person's own. Its task reaches that server
+    and no other place, is shown no sign-in, and is given a placeholder for a token and no key; an account with a
+    sign-in is given none of that. And what each account says of its own use, in the list of accounts."""
+    server, other = ModelServer(), ModelServer()
+    try:
+        me = base / "local-home"
+        default = me / ".claude" / ".credentials.json"
+        default.parent.mkdir(parents=True); default.write_text("default sign-in\n")
+        # A stand-in for Antigravity CLI that says its usage, with an account a reader must drop.
+        bin_dir = base / "local-bin"; bin_dir.mkdir()
+        agy_said = {"account": {"email": "someone@example.com"}, "plan": {"name": "Pro"},
+                    "quotas": [{"model": "gemini-3-pro", "used": 120, "limit": 500, "resetTime": "2031-01-01T00:00:00Z"}]}
+        (bin_dir / "agy").write_text("#!/bin/sh\ncase \"$*\" in\n  --version) echo 'agy 1.5.22 (stand-in)';;\n  'login --status') exit 0;;\n"
+                                     "  'usage --json') cat <<'END'\n" + json.dumps(agy_said) + "\nEND\n  ;;\n  *) exit 2;;\nesac\n")
+        (bin_dir / "agy").chmod(0o755)
+        home, repo, cfg = base / "h-local", new_repo(base / "repo-local"), base / "local-settings" / "config.toml"
+        h = Workroom(home, {"WORKROOM_CONFIG": str(cfg), "HOME": str(me)})
+        h.env.pop("WORKROOM_AGENT_LOGIN_FILE")
+        h.env["PATH"] = f"{bin_dir}:{h.env['PATH']}"
+        h.start(); others.append(h)
+        project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
+        url = f"http://127.0.0.1:{server.port}"
+
+        # Adding: an address that is more than a host and a port, a sign-in beside it, or another program is refused.
+        refused = []
+        for body, why in (({"base_url": url, "model": "m", "login_dir": "~/logins/x"}, "not both"),
+                          ({"base_url": f"http://someone:word@127.0.0.1:{server.port}", "model": "m"}, "name or password"),
+                          ({"base_url": url + "/v1", "model": "m"}, "no path"),
+                          ({"base_url": f"127.0.0.1:{server.port}", "model": "m"}, "http://HOST:PORT"),
+                          ({"base_url": url}, "needs model"),
+                          ({"model": "m"}, "needs base_url"),
+                          ({"base_url": url, "model": "m", "kind": "copilot"}, "account of Claude Code")):
+            status, said = h.call("POST", "/api/accounts", {"id": "local", "kind": "claude", **body})
+            refused.append(status == 400 and why in said.get("error", "") or (body, said))
+        check(all(r is True for r in refused) and not cfg.exists(), "a local-model account that may not be had is refused, and nothing is written",
+              str([r for r in refused if r is not True])[:600])
+        added = h.ok("POST", "/api/accounts", {"id": "local", "kind": "claude", "label": "Local Qwen", "base_url": url, "model": "stand-in-qwen"})
+        check(f'[accounts.local]\nkind = "claude"\nlabel = "Local Qwen"\nbase_url = "{url}"\nmodel = "stand-in-qwen"\n' in cfg.read_text()
+              and added["account"]["sign_in_command"] is None and "no sign-in" in added["said"],
+              "a local-model account is a table of the settings file with its server and model, and has no sign-in command", str(added)[:400])
+        h.ok("POST", "/api/accounts", {"id": "down", "kind": "claude", "base_url": "http://127.0.0.1:9", "model": "m"})
+        page_port = int(h.url.rsplit(":", 1)[1])
+        h.ok("POST", "/api/accounts", {"id": "page", "kind": "claude", "base_url": f"http://localhost:{page_port}", "model": "m"})
+
+        # The list: what each account says of its own use, asked of the program or the server, and nothing more.
+        listed = h.ok("GET", "/api/accounts")
+        rows = {a["id"]: a for a in listed["accounts"]}
+        local, down = rows["local"], rows["down"]
+        check(local["signed_in"] == "none" and local["sign_in_file"] is None and local["login_dir"] is None and local["sign_in_command"] is None
+              and local["base_url"] == url and local["model"] == "stand-in-qwen" and local["found"] is True,
+              "a local-model account is listed with its server and model, and with no sign-in", json.dumps(local)[:600])
+        check(local["usage"] == {"known": True, "source": f"GET {url}/v1/models", "server_answers": True, "status": 200, "ok": True}
+              and [(a["method"], a["path"]) for a in server.asked] == [("GET", "/v1/models")],
+              "its usage says that its server answers, from one request for the list of models", json.dumps(local["usage"]) + str(server.asked)[:300])
+        check(down["usage"]["known"] is True and down["usage"]["server_answers"] is False and "status" not in down["usage"],
+              "a server that does not answer is said so", json.dumps(down["usage"]))
+        check(rows["claude"]["usage"] == {"known": True, "source": "claude auth status", "signed_in": True, "method": "claude.ai", "expires": "2031-01-01T00:00:00Z"},
+              "Claude Code's usage is what it says of its sign-in: signed in, how and until when", json.dumps(rows["claude"]["usage"]))
+        check(rows["antigravity"]["usage"] == {"known": True, "source": "agy usage --json", "quotas": [
+                  {"name": "gemini-3-pro", "used": 120.0, "limit": 500.0, "resets": "2031-01-01T00:00:00Z"}]},
+              "Antigravity CLI's usage is its plan's quota numbers and reset time", json.dumps(rows["antigravity"]["usage"]))
+        check(rows["copilot"]["usage"]["known"] is False and rows["copilot"]["usage"].get("why"),
+              "a program that cannot say its usage is shown as unknown, with why", json.dumps(rows["copilot"]["usage"]))
+        check("someone" not in json.dumps(listed) and '"Pro"' not in json.dumps(listed), "whose account it is, and the rest of what a program says, is not kept")
+
+        # Offered for a task: "Before you start" asks again and names the server.
+        h.ok("POST", "/api/settings", {"key": "agent.kinds", "value": "local,page"})
+        c = h.ok("GET", "/api/consent")
+        text = json.dumps(c)
+        check(c["accepted"] is False and "account local" in text and f"your own model server {url}" in text and "no sign-in file" in text,
+              "offering the account asks \"Before you start\" again, which names its server and that it has no sign-in", text[:700])
+        h.ok("POST", "/api/consent", {"hash": c["hash"]})
+
+        # An account whose server is this page: the page answers an agent's requests, so its task does not start.
+        tp = h.ok("POST", "/api/tasks", {"project_id": project, "title": "On the page", "prompt": "model hello", "kind": "page"})["id"]
+        status, said = h.call("POST", f"/api/tasks/{tp}/start")
+        check(status == 409 and "Workroom's own page" in said.get("error", "") and not h.ok("GET", f"/api/tasks/{tp}")["turns"],
+              "a task whose account's base_url is this page's own port does not start", f"{status} {said}"[:400])
+
+        # A task on it: the stand-in sends a message as the real program does, and tries other ways out.
+        envs = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]
+        ways = [f"net 127.0.0.1 {other.port}", f"net 127.0.0.1 {server.port}", "net api.anthropic.com 443",
+                f"plain http://127.0.0.1:{other.port}/v1/models", f"plain http://127.0.0.1:{server.port}/v1/models"]
+        prompt = "\n".join(["model hello"] + [f"env {n}" for n in envs] + ["signinwait 1 sign-in"] + ways)
+        del server.asked[:]
+        tl = h.ok("POST", "/api/tasks", {"project_id": project, "title": "On the local model", "prompt": prompt, "kind": "local"})["id"]
+        td = h.ok("POST", "/api/tasks", {"project_id": project, "title": "On the default", "prompt": prompt})["id"]
+        for t in (tl, td):
+            h.ok("POST", f"/api/tasks/{t}/start")
+        vl, vd = h.wait(tl, idle), h.wait(td, idle)
+        said = says(vl)
+        check("model said: pong from stand-in-qwen" in said, "a task on the local-model account reaches its server and gets its answer", str(said)[:500])
+        posts = [a for a in server.asked if a["method"] == "POST"]
+        check(len(posts) == 1 and posts[0]["path"] == "/v1/messages?beta=true" and posts[0]["model"] == "stand-in-qwen"
+              and posts[0]["headers"].get("authorization") == "Bearer workroom-local-model-no-key" and "x-api-key" not in posts[0]["headers"],
+              "the server is asked for the account's model, with a placeholder for a token and no key", str(server.asked)[:600])
+        check("ANTHROPIC_BASE_URL=http://127.0.0.1:8080" in said and "ANTHROPIC_MODEL=stand-in-qwen" in said and "ANTHROPIC_DEFAULT_HAIKU_MODEL=stand-in-qwen" in said
+              and "ANTHROPIC_API_KEY is not set" in said and "CLAUDE_CODE_OAUTH_TOKEN is not set" in said and not any(str(server.port) in x for x in said if x.startswith("ANTHROPIC")),
+              "the program is told the sandbox's own address for the server, the model, and no key", str(said)[:600])
+        check(any(x.startswith("sign-in read: unreadable") for x in said) and not any("default sign-in" in x for x in said)
+              and not any(p.is_file() for p in (home / "sign-in" / f"s{vl['sessions'][0]['id']}").rglob("*")),
+              "no sign-in is shown to it, the default login's neither", str(said)[:600])
+        check(said.count("proxy said: HTTP/1.1 403 Forbidden") == 5 and other.asked == [] and len(server.asked) == 1,
+              "it reaches no other place, by a tunnel or by a request that names one, and its own server only as the proxy joins it",
+              str(said)[-500:] + str(other.asked)[:200])
+        net = record_of(h, tl, "turn.end")[-1]["network"]
+        check(net.get(f"127.0.0.1:{server.port}") == {"passed": 1, "refused_or_failed": 1} and net.get(f"127.0.0.1:{other.port}") == {"passed": 0, "refused_or_failed": 1}
+              and net.get("api.anthropic.com:443") == {"passed": 0, "refused_or_failed": 1} and net.get("(not a tunnel request)") == {"passed": 0, "refused_or_failed": 2},
+              "what reached the server and what was refused is counted, as tunnels are", str(net))
+        box = record_of(h, tl, "session.sandbox")[-1]
+        check(box["network"] == [f"127.0.0.1:{server.port}"] and box["sign_in"] == "none" and box["model_server"] == {"address": url, "model": "stand-in-qwen"},
+              "the record says which server the sandbox reaches, and that it has no sign-in", str({k: box[k] for k in ("network", "sign_in", "model_server")}))
+
+        # An account with a sign-in is given no base address, token or key: the program would prefer them to its sign-in.
+        said = says(vd)
+        check(all(f"{n} is not set" in said for n in envs) and "no model server: ANTHROPIC_BASE_URL is not set" in said
+              and "sign-in read: default sign-in" in said and len(server.asked) == 1 and other.asked == [],
+              "a task on the default login is given its sign-in and none of the local model's variables, and reaches no model server", str(said)[:700])
+
+        # A server that is gone: the turn says so, and the request is counted as one that did not pass.
+        server.close()
+        h.ok("POST", f"/api/tasks/{tl}/prompt", {"text": "model again"})
+        vl = h.wait(tl, lambda v: idle(v) and len(v["turns"]) == 2)
+        net = record_of(h, tl, "turn.end")[-1]["network"]
+        check(any(x.startswith("model server not reached") for x in says(vl)) and net.get(f"127.0.0.1:{server.port}", {}).get("refused_or_failed", 0) >= 1,
+              "when the server is gone the program is told, and it is counted", str(says(vl))[-300:] + str(net))
+        h.kill(signal.SIGTERM)
+    except Exception as e:
+        check(False, "the local-model checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")
+    finally:
+        for one in (server, other):
+            try: one.close()
+            except Exception: pass
 
 
 def acp_flow(base, others):

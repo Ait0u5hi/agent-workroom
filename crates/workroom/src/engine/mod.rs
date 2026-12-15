@@ -50,6 +50,7 @@ mod session;
 mod settings_page;
 mod tasks;
 mod turn;
+mod usage;
 use proxy::Proxy;
 
 /// The longest line taken from the agent. A longer one ends the turn.
@@ -719,6 +720,36 @@ impl Engine {
             }
         }
         now.1.clone()
+    }
+
+    /// Whether `host:port` is this program's own page: its port, on a name or address of this machine that the page
+    /// may listen on (loopback, `localhost`, every address, or the host it was started with). A model server's address
+    /// must never be this page, which answers an agent's requests and takes no password from this machine.
+    pub(crate) fn is_this_page(&self, host: &str, port: u16) -> bool {
+        let started = |key: &str| {
+            self.cfg
+                .settings_at_start
+                .iter()
+                .find(|r| r.key == key)
+                .and_then(|r| r.value.clone())
+                .filter(|v| !v.is_empty())
+        };
+        let page_port = crate::api::listening_port()
+            .or_else(|| started("port").and_then(|p| p.parse::<u16>().ok()))
+            .unwrap_or(crate::api::DEFAULT_PORT);
+        if port != page_port {
+            return false;
+        }
+        let host = host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_ascii_lowercase();
+        let local = host == "localhost"
+            || host.ends_with(".localhost")
+            || host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|a| a.is_loopback() || a.is_unspecified());
+        local || started("host").is_some_and(|h| h.eq_ignore_ascii_case(&host))
     }
 
     /// Why the settings file as it is now is not what agents run with, when it is not.
