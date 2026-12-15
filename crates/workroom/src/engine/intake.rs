@@ -16,7 +16,8 @@
 //! - nothing is made, and nothing is written to the record, for a request without a right signature of that
 //!   hook's key over its own bytes, with a time within five minutes of this machine's. Such a request is counted,
 //!   in memory, and that is all: a stranger cannot fill the record or the database;
-//! - a hook is asked at most `hooks::PER_MINUTE` times a minute, refused requests included;
+//! - a hook takes at most `hooks::PER_MINUTE` signed requests a minute; requests without its key only count, so
+//!   however many there are they never keep the real sender out;
 //! - one `webhook-id` makes one item: the ids of taken requests are kept for as long as a request of their time
 //!   would still be taken, in the database, so a restart does not forget them;
 //! - the item's text holds the request's body as data between two marker lines, said to be from outside;
@@ -688,12 +689,6 @@ impl Engine {
             // The same words whatever was wrong: a sender without the key learns nothing from them.
             (401, json!({"error": "not taken"}))
         };
-        if !lock(&self.intake).counters.admit(name, at) {
-            return (
-                429,
-                json!({"error": "too many requests for this hook; try again in a minute"}),
-            );
-        }
         if body.len() > hooks::MAX_BODY {
             lock(&self.intake).counters.refused(name, "too large", at);
             return (413, json!({"error": "the request is too large"}));
@@ -710,6 +705,14 @@ impl Engine {
             Err(Bad::Time) => return refuse("time"),
             Err(Bad::Signature) => return refuse("signature"),
         };
+        // Only a request signed with the hook's key counts toward its limit, so that requests without the key,
+        // however many, never keep the real sender out.
+        if !lock(&self.intake).counters.admit(id, at) {
+            return (
+                429,
+                json!({"error": "too many requests for this hook; try again in a minute"}),
+            );
+        }
         let msg_id = msg_id.unwrap_or("");
         let who = hook_actor(id);
         // From here on the sender holds the key. One request at a time: the look for its id and the making of

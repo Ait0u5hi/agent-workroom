@@ -131,18 +131,18 @@ To check your own signing: the key `whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw`, the
 | `405` | not a `POST` |
 | `409` | the signature was right and no item could be made: the hook's project or workflow is gone or cannot be used. The answer says which |
 | `413` | the body is over 256 KB |
-| `429` | more than 30 requests to this hook in a minute, the refused ones counted |
+| `429` | more than 30 signed requests to this hook in a minute |
 
 ## What guards the address
 
 In the order they are applied:
 
 1. **Size.** A request that declares a body over 256 KB is refused before its body is kept.
-2. **Rate.** Each hook is asked at most 30 times a minute, whoever asks and whatever the answer was. Requests for
-   ids that are no hook share one such count.
-3. **Time.** The request's time is within five minutes of this machine's clock, either way.
-4. **Signature.** HMAC-SHA256 under the hook's key over the id, the time and the body, compared in constant time.
+2. **Time.** The request's time is within five minutes of this machine's clock, either way.
+3. **Signature.** HMAC-SHA256 under the hook's key over the id, the time and the body, compared in constant time.
    The time is among what is signed, so it cannot be changed without the key.
+4. **Rate.** Each hook takes at most 30 signed requests a minute; more get 429. Requests without the hook's key
+   are refused before this and only counted, so however many come they never keep the real sender out.
 5. **Once.** The `webhook-id` of each request taken is kept, in the database so that a restart keeps it, for as
    long as a request of that time would still be taken. The same id again makes nothing and is told it was taken,
    so a sender that did not hear the first answer stops sending.

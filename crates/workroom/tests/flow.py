@@ -2697,22 +2697,25 @@ def intake(base, others):
         check(secret not in seen and secret[6:] not in seen and "No such file or directory" in seen,
               "an agent that is allowed to run a command cannot read a hook's key: the folder is not in its sandbox", seen[-600:])
 
-        # One hook is asked only so often: the refused ones count too.
+        # One hook takes only so many signed requests a minute; requests without its key never use them up.
         h.ok("POST", "/api/hooks", {"id": "burst", "project_id": pa})
+        key_b = h.ok("POST", "/api/hooks/burst/secret")["secret"]
         before = len(record())
-        answers = [post("/hooks/burst", b"{}", {"content-type": "application/json"})[0] for _ in range(34)]
+        unsigned = [post("/hooks/burst", b"{}", {"content-type": "application/json"})[0] for _ in range(34)]
+        check(unsigned == [401] * 34 and len(record()) == before and h.ok("GET", "/api/hooks")["hooks"][0]["since_start"]["too_many"] == 0,
+              "requests without the key are refused and only counted, however many, and use up nothing of the hook's limit", str(unsigned))
+        taken = [post("/hooks/burst", b"{}", signed(key_b, b"{}", f"burst_{i}"))[0] for i in range(31)]
         still = post("/hooks/inbox", b"{\"n\": 3}", signed(secret, b"{\"n\": 3}", "msg_3"))
-        check(answers == [401] * 30 + [429] * 4 and len(record()) - before == 2 and still[0] == 200
-              and h.ok("GET", "/api/hooks")["hooks"][0]["since_start"]["too_many"] == 4,
-              "a hook is asked thirty times a minute and then answers 429, with nothing recorded; another hook is still answered", f"{answers} {still}")
+        burst = [x for x in h.ok("GET", "/api/hooks")["hooks"] if x["id"] == "burst"][0]
+        check(taken == [200] * 30 + [429] and still[0] == 200 and burst["since_start"]["too_many"] == 1,
+              "a hook takes thirty signed requests a minute and then answers 429; another hook is still answered", f"{taken} {still}")
         t3 = still[1]["task"]
 
         # A hook taken away: its table, its key, and its address.
-        key_b = h.ok("POST", "/api/hooks/burst/secret")["secret"]
         h.ok("POST", "/api/hooks/burst/remove")
         r = subprocess.run([WORKROOM, "config", "hooks"], env={**h.env, "WORKROOM_HOME": str(h.home)}, capture_output=True, text=True, timeout=60)
         check("[hooks.burst]" not in cfg.read_text() and not (h.home / "hooks" / "burst.secret").exists() and [x["id"] for x in h.ok("GET", "/api/hooks")["hooks"]] == ["inbox"]
-              and [e["action"] for e in record() if e["subject"] == "hook/burst"] == ["hook.add", "hook.secret", "hook.remove"] and key_b not in (h.home / "record" / "ledger.ndjson").read_text()
+              and [e["action"] for e in record() if e["subject"] == "hook/burst" and e["action"] in ("hook.add", "hook.secret", "hook.remove")] == ["hook.add", "hook.secret", "hook.remove"] and key_b not in (h.home / "record" / "ledger.ndjson").read_text()
               and r.returncode == 0 and "inbox   POST /hooks/inbox" in r.stdout and "key: kept" in r.stdout and secret not in r.stdout and "burst" not in r.stdout,
               "a removed hook is gone from the settings with its key, and the record has its adding, its key's making and its removal; `workroom config hooks` lists what is left, never a key", r.stdout + r.stderr)
 

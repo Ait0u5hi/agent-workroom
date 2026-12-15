@@ -26,7 +26,7 @@ use sha2::Sha256;
 pub const MAX_BODY: usize = 256 * 1024;
 /// How far a request's time may be from this machine's, either way, in seconds.
 pub const TOLERANCE: i64 = 5 * 60;
-/// How many requests one hook is asked in a minute, the refused ones counted too. More get 429.
+/// How many signed requests one hook takes in a minute. More get 429. Requests without its key are only counted.
 pub const PER_MINUTE: usize = 30;
 /// The longest `webhook-id` taken.
 pub const MAX_ID: usize = 256;
@@ -198,7 +198,7 @@ pub struct Counts {
 pub const UNKNOWN: &str = "";
 
 impl Counters {
-    /// May this hook be asked once more now? Every request counts, taken or refused.
+    /// May this hook take one more signed request now?
     pub fn admit(&mut self, hook: &str, now: i64) -> bool {
         let asked = self.asked.entry(hook.to_string()).or_default();
         while asked.front().is_some_and(|t| *t <= now - 60) {
