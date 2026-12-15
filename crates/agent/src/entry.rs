@@ -199,9 +199,38 @@ pub struct AgentEntry {
     /// entry runs as. The rules that keep [`AgentEntry::login_file`] out of what an agent is shown hold for each of
     /// them: an agent that runs as one account is shown nothing of another's sign-in.
     pub kept: Vec<PathBuf>,
+    /// The person's own model server, when this entry runs as a local-model account (`server.rs`). Then
+    /// [`AgentEntry::login_file`] is none and [`AgentEntry::egress`] is that server's own list: the server when it
+    /// speaks HTTPS, nothing when it speaks plain HTTP and is reached through the bridge.
+    pub server: Option<crate::server::ModelServer>,
 }
 
 impl AgentEntry {
+    /// This entry as a local-model account's: pointed at the person's server, with no sign-in file and no place on
+    /// the network but that server, whatever the settings of its kind say.
+    pub fn with_server(mut self, server: crate::server::ModelServer) -> AgentEntry {
+        self.login_file = None;
+        self.egress = server.tunnels();
+        self.server = Some(server);
+        self
+    }
+
+    /// Every place a fenced program of this entry can reach, each `host:port`: its network list, and its model
+    /// server.
+    pub fn reaches(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .egress
+            .iter()
+            .map(|(h, p)| format!("{h}:{p}"))
+            .collect();
+        if let Some(place) = self.server.as_ref().map(|s| s.place()) {
+            if !out.contains(&place) {
+                out.push(place);
+            }
+        }
+        out
+    }
+
     pub fn protocol(&self) -> Protocol {
         self.kind.protocol()
     }
@@ -593,6 +622,7 @@ pub fn agent_from_lookup(
         user_home: home_dir.map(Path::to_path_buf),
         rules: crate::rules::Rules::from_lookup(var)?,
         kept: kept.to_vec(),
+        server: None,
     })
 }
 
@@ -848,6 +878,7 @@ mod tests {
             user_home: Some(me.clone()),
             rules: crate::rules::Rules::default(),
             kept: vec![],
+            server: None,
         };
         let data = me.join(".local/share/workroom");
         assert_eq!(agent.check_tools(&data), Ok(()));
@@ -1018,6 +1049,7 @@ mod tests {
             user_home: None,
             rules: crate::rules::Rules::default(),
             kept: vec![],
+            server: None,
         };
         assert_eq!(agent.fenced_path(), None);
         agent.tools = vec![base.join("me/node"), base.join("me/plain")];

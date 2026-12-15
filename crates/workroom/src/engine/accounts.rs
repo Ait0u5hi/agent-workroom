@@ -9,6 +9,8 @@
 //! - `POST /api/accounts`, `/api/accounts/ID` and `/api/accounts/ID/remove` write the `[accounts.ID]` table of the
 //!   settings file. A change is checked as a start would check it, written to the file and to the record (by
 //!   "person"); one the record could not take is taken back.
+//! - A local-model account (`base_url` and `model`, `agent::server`) has no sign-in: its program is not asked about
+//!   one, and the list shows its server and model instead.
 //! - Workroom signs nobody in and moves no sign-in: the command is for the person's own terminal.
 //! - An account is offered for a task once `agent.kinds` names it, and "Before you start" asks again then.
 
@@ -35,6 +37,8 @@ struct Row {
     env: Vec<(&'static str, String)>,
     sign_in_command: Option<String>,
     offered: bool,
+    /// The person's own model server, for a local-model account: it has no sign-in to ask about.
+    server: Option<agent::server::ModelServer>,
 }
 
 fn user_home() -> Option<PathBuf> {
@@ -60,6 +64,8 @@ fn static_json(a: &Account, text: &AccountText) -> Value {
         "name": a.name(),
         "login_dir": text.login_dir,
         "program": text.program,
+        "base_url": text.base_url,
+        "model": text.model,
         "sign_in_command": a.sign_in_command(),
     })
 }
@@ -115,14 +121,17 @@ impl Engine {
                 env: vec![],
                 sign_in_command: accounts::sign_in_command(kind, None),
                 offered: offered(kind.word()),
+                server: None,
             });
         }
         for a in &now.accounts {
             let agent = used(&a.id);
-            // An account of the kind's default place is the default login under another name.
+            // An account of the kind's default place is the default login under another name. A local-model
+            // account has no login at all.
             let login_file = a
                 .login_file()
-                .or_else(|| a.kind.sign_in().zip(home.as_ref()).map(|(f, h)| h.join(f)));
+                .or_else(|| a.kind.sign_in().zip(home.as_ref()).map(|(f, h)| h.join(f)))
+                .filter(|_| a.server.is_none());
             rows.push(Row {
                 id: a.id.clone(),
                 label: a.name(),
@@ -147,6 +156,7 @@ impl Engine {
                 env: a.env().into_iter().collect(),
                 sign_in_command: a.sign_in_command(),
                 offered: offered(&a.id),
+                server: a.server.clone(),
             });
         }
         let mut out = Vec::new();
@@ -157,6 +167,9 @@ impl Engine {
                     let home = home.clone();
                     scope.spawn(move || {
                         let (said, status) = match &row.program {
+                            // A local-model account has no sign-in: the program is not asked about one, which
+                            // would be the default login's.
+                            Some(p) if row.server.is_some() => (version(p), json!({"known": false})),
                             Some(p) => (version(p), sign_in_status(row.kind, p, &row.env)),
                             None => (
                                 Err("not found on PATH".to_string()),
@@ -178,7 +191,10 @@ impl Engine {
                             "sign_in_file": at(&row.login_file),
                             // Whether the file is there: a look at its folder; the file itself is not opened.
                             "sign_in_file_there": row.login_file.as_ref().map(|f| f.symlink_metadata().is_ok()),
-                            "signed_in": signed_in(&status),
+                            // "none": a local-model account, which has no sign-in.
+                            "signed_in": if row.server.is_some() { "none" } else { signed_in(&status) },
+                            "base_url": row.server.as_ref().map(|s| s.base_url()),
+                            "model": row.server.as_ref().map(|s| s.model.clone()),
                             "sign_in_method": status["method"],
                             "expires": status["until"],
                             "sign_in_unknown_why": status["why"],
@@ -285,6 +301,12 @@ impl Engine {
                 "Sign it in in a terminal on this machine: {command}"
             ));
         }
+        if let Some(server) = &account.server {
+            said.push(format!(
+                "It has no sign-in: its tasks reach {} and no other place.",
+                server.base_url()
+            ));
+        }
         said.push(format!(
             "A task can run as it once agent.kinds names {id}; \"Before you start\" asks you again then."
         ));
@@ -310,6 +332,9 @@ impl Engine {
         let shown = static_json(&account, &text);
         let file = self.save_accounts(&before, &after, "settings.account.change", shown.clone())?;
         let mut said = vec![format!("Account {id} saved to {}.", file.display())];
+        if was.base_url != text.base_url || was.model != text.model {
+            said.push("Its tasks reach the server and ask for the model it names now, from their next turn.".into());
+        }
         if was.login_dir != text.login_dir || was.kind != text.kind {
             said.push("Its tasks run with the login it names now, from their next turn.".into());
             if let Some(command) = account.sign_in_command() {
@@ -346,6 +371,7 @@ impl Engine {
         }
         let detail = json!({
             "id": id, "kind": was.kind, "label": was.label, "login_dir": was.login_dir, "program": was.program,
+            "base_url": was.base_url, "model": was.model,
         });
         let file = self.save_accounts(&before, &after, "settings.account.remove", detail)?;
         Ok(json!({
@@ -385,6 +411,8 @@ fn text_of(body: &Value, was: Option<&AccountText>) -> AccountText {
         label: pick("label", was.map(|w| &w.label)),
         login_dir: pick("login_dir", was.map(|w| &w.login_dir)),
         program: pick("program", was.map(|w| &w.program)),
+        base_url: pick("base_url", was.map(|w| &w.base_url)),
+        model: pick("model", was.map(|w| &w.model)),
     }
 }
 
@@ -399,6 +427,7 @@ mod tests {
             label: "Work".into(),
             login_dir: "~/.claude-work".into(),
             program: String::new(),
+            ..AccountText::default()
         };
         let renamed = text_of(&json!({"label": " Work plan "}), Some(&was));
         assert_eq!(renamed.label, "Work plan");

@@ -10,6 +10,9 @@
 //!   itself, in the person's own terminal ([`Account::sign_in_command`]), and a task that runs as the account is
 //!   shown that folder's sign-in file read-only, exactly as a task of the default login is shown the default one
 //!   (`entry.rs`).
+//! - An account can instead name a model server of the person's own (`server.rs`): a local-model account. It has no
+//!   sign-in at all, so no sign-in file is shown to its tasks, the default login's neither, and a login folder for
+//!   it is refused.
 //! - One account is never tried in place of another: a task runs as the account it was made for or not at all.
 //!
 //! What is promised of a login folder is checked by name and by where links lead ([`login_dir`]), not by looking
@@ -19,6 +22,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::entry::settled;
 use crate::kinds::AgentKind;
+use crate::server::ModelServer;
 
 /// The longest id of an account.
 pub const MAX_ID: usize = 32;
@@ -39,6 +43,8 @@ pub struct Account {
     pub login_dir: Option<PathBuf>,
     /// The program, when it is not the kind's own as found on PATH.
     pub program: Option<String>,
+    /// The person's own model server, for a local-model account (`server.rs`). Such an account has no sign-in.
+    pub server: Option<ModelServer>,
 }
 
 /// Is this a name an account can have? A short slug, and not a kind's word: that is the name of the kind's own
@@ -102,6 +108,10 @@ impl Account {
     /// The command that signs this account in, for the person to run in a terminal on this machine: the program's
     /// own command, led by the variable that names the account's folder. Workroom never runs it.
     pub fn sign_in_command(&self) -> Option<String> {
+        if self.server.is_some() {
+            // A local-model account has nothing to sign in to.
+            return None;
+        }
         sign_in_command(self.kind, self.login_dir.as_deref())
     }
 }
@@ -331,6 +341,7 @@ mod tests {
             label: String::new(),
             login_dir: Some("/srv/person/.claude-work".into()),
             program: None,
+            server: None,
         };
         assert_eq!(
             work.login_file(),
@@ -352,6 +363,7 @@ mod tests {
             label: " The team's plan ".into(),
             login_dir: Some("/srv/person/copilot team".into()),
             program: None,
+            server: None,
         };
         assert_eq!(team.name(), "The team's plan");
         assert_eq!(
@@ -369,6 +381,7 @@ mod tests {
             label: String::new(),
             login_dir: None,
             program: None,
+            server: None,
         };
         assert_eq!(plain.login_file(), None);
         assert!(plain.kept().is_empty() && plain.env().is_none());
