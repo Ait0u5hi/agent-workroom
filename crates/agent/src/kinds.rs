@@ -172,6 +172,8 @@ impl AgentKind {
             AgentKind::Antigravity => &[
                 ".gemini/antigravity-cli/settings.json",
                 ".gemini/config/hooks.json",
+                // Its own list of MCP servers for every project: the servers a task is given come from Workroom.
+                ".gemini/config/mcp_config.json",
             ],
             AgentKind::Copilot => &[".copilot/settings.json", ".copilot/mcp-config.json"],
             AgentKind::Acp => &[],

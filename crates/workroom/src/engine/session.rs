@@ -643,6 +643,7 @@ mod tests {
             rules: Rules::default(),
             kept: vec![],
             server: None,
+            mcp: vec![],
         };
         let mut ruled = a.clone();
         ruled.rules.edits = Answer::Allow;
