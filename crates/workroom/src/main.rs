@@ -13,6 +13,8 @@ mod password;
 mod record;
 mod settings;
 mod setup;
+#[allow(dead_code)]
+mod yaml;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
