@@ -107,13 +107,45 @@ it was before. What is promised of them:
 - **A task follows the version it was made with.** Its row holds the workflow's id and the SHA-256 of the file as it
   was then; the text and its parsed form are kept in the database under that hash. A file that is changed, broken
   or deleted afterwards changes nothing for a task under way.
-- **A move is the person's, and is in the record.** `task.move` says the step left, the step come to, the workflow
-  and its hash, and the organization. Every change of a workflow file is in the record with its text
-  (`workflow.add`, `workflow.change`, `workflow.remove`), and so is the layout (`workflow.layout`).
-- **Nothing in a workflow runs yet.** Triggers and actions are checked and kept, and carried out nowhere: a move
-  changes the step and nothing else. A command is a list of words, never a line for a shell, with nothing filled
-  in. When commands run, they will run inside the sandbox, on the task's work copy, with the sandbox's network rules
-  and an environment that is an allowed list; that is the next piece of work, and this section changes with it.
+- **A move is in the record, with who made it.** `task.move` says the step left, the step come to, the workflow
+  and its hash, and the organization: by `person` for a move by hand or a chosen outcome, by `workflow:ORG/ID`
+  for one an action made, with the person or event that set it off as `principal`. Every change of a workflow
+  file is in the record with its text (`workflow.add`, `workflow.change`, `workflow.remove`), and so is the
+  layout (`workflow.layout`).
+- **A workflow runs only what its file says** (`engine/actions.rs`). A step's actions are set off by the item
+  coming into the step, the end of its agent's turn, a person's message, or the end of the items it made. The
+  built-in workflow has none, and a task on it never reaches this code. An agent is started through the one path
+  every turn takes (`begin_turn_with`): the same sandbox, network list, rules and consent as a turn the person
+  starts, as a named agent of the task's organization, and never over a running turn. A workflow never merges.
+- **A workflow's command runs behind a fence, with less than an agent has.** `run_command` runs in a sandbox of
+  its own, made for that one run: the files of the task's last commit as its working folder (the copy a
+  project's check uses, so nothing uncommitted reaches it), `/usr` and the project's tool folders read-only, no
+  login folder, no sign-in, and no relay socket, so no network at all. Its environment is the fence's allowed
+  list and three names Workroom sets (`WORKROOM_ITEM_ID`, `WORKROOM_STEP`, `WORKROOM_WORKFLOW`); nothing of
+  Workroom's own environment is passed. Its words go to the fence as they are written: no shell, nothing filled
+  in. Its output is cut to its last 32 KB, has anything shaped like a sign-in token taken out, and is kept as an
+  event; the record has its hash. What it writes does not come back to the task's branch. It may run for its
+  `timeout` (an hour at most) and is ended with everything it started. It starts only after "Before you start" is
+  accepted. That text does not name workflow commands: a command reaches less than the agent the text already
+  describes (the same fence, no network, no sign-in), and a change that only lets less happen asks nothing
+  (`consent::covers`). A test in `tests/flow.py` holds the fence: the command cannot read a file outside the
+  task's files or reach a port of this machine, both of which the same command does outside the fence.
+- **An agent's word chooses among the step's own words, and nothing else.** The outcome of a turn is the last
+  line of the agent's last message when it is exactly `OUTCOME: word`; it is followed only where the step's
+  `outcomes` have that word. It cannot name a step, a command or a workflow. A word the step does not have, or
+  none, moves nothing: the task waits for the person.
+- **What runs by itself ends by itself.** A step takes a task at most `max_visits` times by the workflow's own
+  move, then its `on_cap` step does, or the task stops; at most 20 moves follow one another with no turn of an
+  agent between them; a workflow moves one task 100 times in all; made items are at most 20 an action, 50 for one
+  task, and two deep. At each limit the task stops and waits for the person. A person's own moves are not held.
+- **Nothing is run again after a restart.** What a workflow does on a task is written to the task's row before it
+  starts. A start that finds such a note leaves the task in its step, waiting for the person
+  (`workflow.interrupted`).
+- **What this does not hold.** A workflow file takes effect as soon as it is saved, for tasks made from then on;
+  nothing asks the person to confirm a changed file, so whoever can write to the settings folder decides what
+  runs. An agent's sandbox is not shown that folder. A command's output is given to the agent that is started
+  after it, as the agent would read its own test run. A prompt file is read when it is used, and its text then is
+  kept under its hash.
 - **The layout is not the workflow.** Where the boxes of the graph are drawn is in a side file
   (`workflows/.layout/ID.json`) that nothing but drawing reads.
 

@@ -4,6 +4,20 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Workflows run. A step's `on` lists are carried out ([docs/workflows.md](docs/workflows.md#how-a-workflow-runs)):
+  on `enter`, `turn_end`, `comment` and `children_done`, the actions `start_agent` (a turn of the step's named
+  agent with the step's prompt file, through the same session and sandbox as any turn), `use_outcome` (the last
+  line of the agent's message, exactly `OUTCOME: word`, with one of the step's own words), `wait_for_person`,
+  `move_to`, `run_command` (in a sandbox of its own, on the task's last commit, with no network and no sign-in;
+  `ok` for 0, else `failed`) and `create_items`. An outcome the step does not have, or none, moves nothing: the
+  task waits for you with the reason. Limits: `max_visits` and `on_cap`, 20 moves in a row with no turn between
+  them, 100 moves by a workflow for one task, 20 made items an action, 50 for one task, two deep. New:
+  `POST /api/tasks/N/outcome {"word": W}` to choose one of the step's words yourself; `workflow` in a task's view
+  and `status` on a board's card (waiting, why, the words offered, the last actions); stopping a task stops its
+  workflow's command. Everything a workflow does is in the record as `workflow:ORG/ID`, with what set it off.
+  After a restart nothing is run again. **Changed:** moving a task into a step now runs that step's `enter` list,
+  and making a task runs its first step's. The built-in workflow `simple` has no actions and is as it was. The
+  page does not show workflows yet.
 - Workflows, first part: the files. A workflow is the steps a task goes through, written by you as one YAML file,
   `workflows/ID.yaml` in an organization's folder ([docs/workflows.md](docs/workflows.md), with a JSON Schema in
   `docs/workflow.schema.json`): steps with a fixed `id`, a free `name` and one of five categories (`backlog`,
