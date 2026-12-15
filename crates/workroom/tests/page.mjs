@@ -53,12 +53,12 @@ try {
   await b.goto(url); await b.wait("#project-path", 5000); await sleep(300);
   ok(await b.evaluate("document.querySelector('#consent').hidden"), "accepted once, it is not asked again");
 
-  // Settings: seen and changed on the page, saved to the file, used from the next start.
+  // Settings: seen and changed on the page, saved to the file, used without a restart.
   fs.mkdirSync(`${base}/tools/bin`, { recursive: true });
   await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
   ok(await b.evaluate("document.querySelectorAll('#settings .setting:not([data-key^=\"browser.\"])').length") === 16 && /given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "the Settings panel lists every setting and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));
   ok(await b.evaluate("!document.querySelector('[data-key=home] input')"), "the data folder is not changed from the page");
-  ok(await b.evaluate("[...document.querySelectorAll('#settings-nav [data-section]')].map((x) => x.textContent.replace(/\\d+$/, '')).join(',')") === "General,Agent,Network,Rules,Advanced"
+  ok(await b.evaluate("[...document.querySelectorAll('#settings-nav [data-section]')].map((x) => x.textContent.replace(/\\d+$/, '')).join(',')") === "General,Agent,Network,Rules,Files and projects"
     && await b.evaluate("document.querySelectorAll('#settings .settings-sec:not([hidden])').length") === 1, "Settings is in sections, one shown at a time", await b.text("#settings-nav"));
   ok(await b.evaluate(`document.querySelector('[data-key="rules.edits"] .setting-label').textContent.startsWith('Changing a file') && document.querySelector('[data-key="rules.edits"] .setting-key .mono').textContent === 'rules.edits'`)
     && await b.evaluate("document.querySelectorAll('#settings .setting-save').length") === 0, "each setting has a plain label first and its key beneath, and no Save button of its own");
@@ -66,25 +66,35 @@ try {
     "the network list shows what agents reach now, and says when the environment decides it over the file", await b.evaluate(`document.querySelector('[data-key="agent.egress"]').textContent`));
   await b.click('#settings-nav [data-section="agent"]');
   await b.type('[data-key="agent.tools"] input', `${base}/tools`); await b.click('[data-key="agent.tools"] .setting-list button[data-fid$=":addbtn"]');
-  await b.until("!document.querySelector('#settings-restart').hidden && /Saved/.test(document.querySelector('[data-key=\"agent.tools\"] .setting-label').textContent)", "the setting to be saved");
-  ok(fs.readFileSync(`${base}/settings.toml`, "utf8").includes(`${base}/tools`) && /after a restart/.test(await b.text("#settings-restart")) && /Before you start/.test(await b.text("#settings-restart")) && await b.evaluate("document.querySelector('#toast').hidden"),
-    "a saved setting is in the file, says Saved on its row, and one bar says it waits for a restart and that Before you start asks again; no toast", await b.text("#settings-restart"));
+  await b.until("!document.querySelector('#settings-consent').hidden && /Saved/.test(document.querySelector('[data-key=\"agent.tools\"] .setting-label').textContent)", "the setting to be saved");
+  ok(fs.readFileSync(`${base}/settings.toml`, "utf8").includes(`${base}/tools`) && /used from the next turn/.test(await b.text('[data-key="agent.tools"] .setting-label'))
+    && await b.evaluate("document.querySelector('#settings-restart').hidden") && /Before you start/.test(await b.text("#settings-consent")) && await b.evaluate("document.querySelector('#toast').hidden"),
+    "a saved setting is in the file, says on its row that it is used from the next turn, waits for no restart, and one bar says Before you start asks again first; no toast", await b.text("#settings-consent"));
   await b.click('#settings-nav [data-section="rules"]');
   await b.click('[data-key="rules.commands"] button[data-value="deny"]');
   await b.until(`document.querySelector('[data-key="rules.commands"] button[data-value="deny"]').getAttribute('aria-pressed') === 'true'`, "the rule to be saved");
-  ok(/commands = "deny"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")) && /2 saved changes/.test(await b.text("#settings-restart")), "a rule is one click of Allow, Ask or Deny, saved to the file at once", await b.text("#settings-restart"));
+  await b.until(`/used now/.test(document.querySelector('[data-key="rules.commands"] .setting-label').textContent)`, "the rule's row to say when it is used");
+  ok(/commands = "deny"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")) && await b.evaluate("document.querySelector('#settings-restart').hidden"),
+    "a rule is one click of Allow, Ask or Deny, saved to the file and used at once", await b.text('[data-key="rules.commands"]'));
+  await b.until("fetch('/api/state').then((r) => r.json()).then((s) => s.agent.rules.commands === 'deny')", "the running program to use the rule");
+  ok(true, "the running program uses the saved rule, with no restart");
   await b.click('#settings-nav [data-section="general"]');
   await b.type('[data-key="port"] input', "not a port"); await b.evaluate(`document.querySelector('[data-key="port"] input').blur()`);
   await b.wait('[data-key="port"] .setting-error', 5000);
   ok(/not a port number/.test(await b.text('[data-key="port"] .setting-error')) && await b.evaluate("document.querySelector('#toast').hidden"), "a refused value is said on its own row, not in a toast", await b.text('[data-key="port"]'));
   await b.click('#settings-nav [data-section="rules"]');
   await shot("settings.png");
-  // The restart bar starts Workroom again, in the same process: the page comes back by itself, with the new settings.
+  // Only where the page is served from waits for a start. Changed in the file (it is not changed from the page), the
+  // restart bar says so, and starts Workroom again, in the same process: the page comes back by itself.
+  ok(await b.evaluate("fetch('/api/settings').then((r) => r.json()).then((v) => !v.restart)"), "nothing saved so far waits for a restart");
+  fs.writeFileSync(`${base}/settings.toml`, `host = "127.0.0.1"\n${fs.readFileSync(`${base}/settings.toml`, "utf8")}`);
+  await b.click("#settings-close"); await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
+  ok(await b.evaluate("!document.querySelector('#settings-restart').hidden") && /next start/.test(await b.text("#settings-restart")), "a changed page address waits for a restart, and the bar says so", await b.text("#settings-restart"));
   const waited = await b.evaluate("fetch('/api/settings').then((r) => r.json()).then((v) => v.restart)");
   await b.click("#settings-restart .rb-go");
   await b.until("!document.querySelector('#consent').hidden && /changed/.test(document.querySelector('#consent-changed').textContent)", "the page to come back after the restart", 40000);
   ok(waited === true && await b.evaluate("fetch('/api/settings').then((r) => r.json()).then((v) => !v.restart)") && /workroom\.restart/.test(await b.evaluate("fetch('/api/record?limit=50').then((r) => r.text())")),
-    "Restart Workroom starts it again with the saved settings, writes it to the record, and \"Before you start\" asks again");
+    "Restart Workroom starts it again, writes it to the record, and \"Before you start\" still asks about the tool folder");
   await b.click("#consent-accept"); await b.until("document.querySelector('#consent').hidden", "the acceptance");
   // The look and notifications are this browser's own, in Settings too: light, dark, or as the system is.
   await b.click("#settings-open"); await b.click('#settings-nav [data-section="general"]');
@@ -100,7 +110,7 @@ try {
   // The top bar says where agents run in words, the detail in a popover.
   ok(/^Sandboxed, no network$/.test(await b.text("#agent-line")) && /Record verified/.test(await b.text("#record-pill")), "the top bar says \"Sandboxed, no network\" and \"Record verified\", not the program's own terms", `${await b.text("#agent-line")} | ${await b.text("#record-pill")}`);
   await b.click("#agent-line"); await b.until("document.querySelector('#wall-pop').matches(':popover-open')", "the sandbox popover");
-  ok(/process fence/.test(await b.text("#wall-pop")) && /Your rules/.test(await b.text("#wall-pop")), "its popover has the detail", await b.text("#wall-pop"));
+  ok(/in a sandbox/.test(await b.text("#wall-pop")) && /Rules/.test(await b.text("#wall-pop")) && /none at all/.test(await b.text("#wall-pop")), "its popover has the detail, in plain words", await b.text("#wall-pop"));
   await b.evaluate("document.querySelector('#wall-pop').hidePopover()");
 
   // A project is checked before it is added: what a task's copy holds, and what would go wrong in it.
@@ -144,6 +154,19 @@ try {
     "a project's own rule is saved under the project, beside the rule every project has", file);
   await shot("project-settings.png");
   await b.click("#ps-close");
+  // The Sandbox page says what agents can and can't do in the words of "Before you start", with where to change each
+  // part, and each project that differs from the rest.
+  await b.evaluate("location.hash = 'sandbox'"); await b.wait("#sandbox-all .cs-picture", 5000);
+  await b.until("/Running a command: Allow \\(every project: Deny\\)/.test(document.querySelector('#sandbox-projects').textContent)", "the project's own rule on the Sandbox page");
+  ok(/Agents can't/.test(await b.text("#sandbox-all")) && /Changed since you accepted it: the settings of a project/.test(await b.text("#sandbox-consent")) && await b.evaluate("document.querySelectorAll('#sandbox-all [data-change]').length") === 3,
+    "the Sandbox page shows what agents can and can't do, that a project's rule lets its agents do more than was accepted, and buttons to change each part", await b.text("#sandbox-all"));
+  await b.click("#sandbox-consent button"); await b.wait("#consent:not([hidden])", 5000);
+  await b.click("#consent-accept"); await b.until("document.querySelector('#consent').hidden && /You accepted this/.test(document.querySelector('#sandbox-consent').textContent)", "the acceptance on the Sandbox page");
+  ok(true, "read and accepted from the Sandbox page, it says so, with no restart");
+  await b.click('#sandbox-all [data-change="network"]'); await b.wait('#settings:not([hidden]) .settings-sec[data-section="network"]:not([hidden])', 5000);
+  ok(true, "its Network button opens Settings at the network");
+  await b.click("#settings-close");
+  await shot("sandbox.png");
 
   await b.click("#task-new", 10000);
   // The task's lists are the browser's own select, drawn in the page's colours, with a line of help under each choice.

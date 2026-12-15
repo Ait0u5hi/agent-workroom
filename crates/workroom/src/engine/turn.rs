@@ -78,6 +78,7 @@ impl Engine {
         extra.mentions =
             composer::mentions_in(text, Path::new(task["worktree"].as_str().unwrap_or("")));
         let ctx = TurnCtx {
+            rules: agent.rules.clone(),
             sid,
             task_id,
             turn_id,
@@ -826,7 +827,7 @@ impl Engine {
             &tool,
             command.as_deref(),
             &self.grants(task_id),
-            &agent.rules,
+            &agent.rules.stricter(&ctx.rules),
         ) {
             Decision::Allow(why) => auto(true, why),
             Decision::Deny(why) => auto(false, why),
@@ -1130,7 +1131,7 @@ impl Engine {
             }
         }
         if let Ok(agent) = self.agent_of_task(task_id) {
-            self.keep_login_link(&self.home.join("login").join(format!("s{sid}")), agent);
+            self.keep_login_link(&self.home.join("login").join(format!("s{sid}")), &agent);
         }
         if let Some(text) = &problem {
             if state == "done" {

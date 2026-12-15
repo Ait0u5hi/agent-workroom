@@ -37,6 +37,7 @@ use agent::wall;
 
 mod acp;
 mod adding;
+mod agents_page;
 mod check;
 mod composer;
 mod decisions;
@@ -349,18 +350,14 @@ pub struct Config {
     pub fence_bin: PathBuf,
     /// This program, shown inside the sandbox for the check before every tool call (`wall.rs`).
     pub program_bin: PathBuf,
-    pub agent: AgentEntry,
-    /// The agent of each project that has settings of its own, by the project's folder. A project not named here gets
-    /// `agent`.
-    pub projects: BTreeMap<String, AgentEntry>,
-    /// The agents a person may choose for a task in place of the one its project runs (`agent.kinds`).
-    pub choices: crate::settings::TaskAgents,
+    /// The agents as the settings said when this program started. The engine reads them again when the settings file
+    /// changes (`Engine::agents`).
+    pub agents: crate::settings::Agents,
     /// The settings given on the command line (`--home`, `--port`), and every setting as this program started with
-    /// it. The Settings panel compares the file with them to say what a restart would change.
+    /// it. The Settings panel compares the file with them to say what a restart would change: only where the page is
+    /// served from (`settings::AT_START`).
     pub flags: Vec<(&'static str, String)>,
     pub settings_at_start: Vec<crate::settings::Resolved>,
-    /// Each project's own settings as this program started with them.
-    pub project_settings_at_start: BTreeMap<String, Vec<(&'static str, String)>>,
 }
 
 struct TurnHandle {
@@ -400,10 +397,15 @@ pub struct Live {
     /// The sign-in of an agent other than Claude Code, shown only until its conversation is open. None: Claude Code,
     /// no sign-in, or one that is shown for the whole turn.
     sign_in: Option<entry::SignInShown>,
+    /// What the sandbox was made of (`session::fence_of`). A session whose agent's settings changed since gets a new
+    /// sandbox before its next turn.
+    built_for: String,
 }
 
 #[derive(Clone)]
 struct TurnCtx {
+    /// The rules the turn started with. A request is decided by the stricter of these and the rules as they are now.
+    rules: agent::rules::Rules,
     sid: i64,
     task_id: i64,
     turn_id: i64,
@@ -455,6 +457,9 @@ pub struct Engine {
     checking: Mutex<HashMap<i64, bool>>,
     /// What each agent said it offers when Workroom started, by the agent's name (see `probe`).
     offers: Mutex<HashMap<String, Value>>,
+    /// The agents as the settings file says now, the file as it was when they were read, and why the file as it is
+    /// now could not be used, when it could not (the agents before it stay).
+    agents: Mutex<(Seen, Arc<crate::settings::Agents>, Option<String>)>,
 }
 
 /// What a set of files looked like: which file each is, its size and its modification and status-change times.
@@ -522,6 +527,11 @@ impl Engine {
         let conn = db::open(&home.join("workroom.db"))?;
         let store = Store::open(&home.join("workroom.db"))?;
         let record = Record::new(home.join("record").join("ledger.ndjson"));
+        let agents = (
+            Seen::of(&crate::settings::file_path().into_iter().collect::<Vec<_>>()),
+            Arc::new(cfg.agents.clone()),
+            None,
+        );
         let engine = Arc::new(Engine {
             home,
             cfg,
@@ -535,6 +545,7 @@ impl Engine {
             consent_word: Mutex::new(None),
             checking: Mutex::new(HashMap::new()),
             offers: Mutex::new(HashMap::new()),
+            agents: Mutex::new(agents),
         });
         engine.rec(
             "workroom",
@@ -542,8 +553,8 @@ impl Engine {
             "workroom",
             json!({
                 "version": env!("CARGO_PKG_VERSION"),
-                "agent": engine.cfg.agent.id,
-                "program": engine.cfg.agent.program.to_string_lossy(),
+                "agent": engine.cfg.agents.every.id,
+                "program": engine.cfg.agents.every.program.to_string_lossy(),
                 "pid": std::process::id(),
             }),
         )?;
@@ -675,47 +686,66 @@ impl Engine {
         });
     }
 
+    /// Every agent as the settings file says now. The file is read again when it has changed since the last read,
+    /// whoever changed it (this page, `workroom config`, a text editor), so a change needs no restart: a turn that
+    /// starts after it runs with it. A file that cannot be used leaves the agents as they were, and says why
+    /// (`agents_problem`).
+    pub(crate) fn agents(&self) -> Arc<crate::settings::Agents> {
+        let file: Vec<PathBuf> = crate::settings::file_path().into_iter().collect();
+        let seen = Seen::of(&file);
+        let mut now = lock(&self.agents);
+        if now.0 == seen {
+            return now.1.clone();
+        }
+        let user_home = std::env::var_os("HOME")
+            .filter(|h| !h.is_empty())
+            .map(PathBuf::from);
+        let read = crate::settings::Settings::load().and_then(|s| {
+            crate::settings::check_all(&s, None)?;
+            crate::settings::Agents::of(&s, user_home.as_deref(), &self.home)
+        });
+        now.0 = seen;
+        match read {
+            Ok(agents) => {
+                now.1 = Arc::new(agents);
+                now.2 = None;
+            }
+            Err(why) => {
+                eprintln!("workroom: the settings file changed but cannot be used, so agents keep the settings from before: {why}");
+                now.2 = Some(why);
+            }
+        }
+        now.1.clone()
+    }
+
+    /// Why the settings file as it is now is not what agents run with, when it is not.
+    pub(crate) fn agents_problem(&self) -> Option<String> {
+        self.agents();
+        lock(&self.agents).2.clone()
+    }
+
     /// The agent for work on the project in `dir`: with the project's own settings, when it has some, else with the
     /// settings of every project.
-    pub(crate) fn agent_for(&self, dir: &str) -> &AgentEntry {
-        self.cfg.projects.get(dir).unwrap_or(&self.cfg.agent)
+    pub(crate) fn agent_for(&self, dir: &str) -> AgentEntry {
+        self.agents().for_dir(dir).clone()
     }
 
     /// The agents a person may choose for a task on the project in `dir`: the one the project runs first, then the
     /// others `agent.kinds` names, each built with the project's settings.
-    pub(crate) fn agents_offered(&self, dir: &str) -> Vec<&AgentEntry> {
-        let own = self.agent_for(dir);
-        let key = if self.cfg.projects.contains_key(dir) {
-            dir
-        } else {
-            ""
-        };
-        let mut out = vec![own];
-        out.extend(
-            self.cfg
-                .choices
-                .iter()
-                .filter(|((d, _), _)| d == key)
-                .map(|(_, a)| a),
-        );
-        out
+    pub(crate) fn agents_offered(&self, dir: &str) -> Vec<AgentEntry> {
+        self.agents().offered(dir).into_iter().cloned().collect()
     }
 
     /// The agent of the kind named by its word, as offered for a task on the project in `dir`. The empty word is the
     /// project's own.
-    pub(crate) fn agent_of_kind(&self, dir: &str, kind: &str) -> Option<&AgentEntry> {
-        if kind.is_empty() {
-            return Some(self.agent_for(dir));
-        }
-        self.agents_offered(dir)
-            .into_iter()
-            .find(|a| a.kind.word() == kind)
+    pub(crate) fn agent_of_kind(&self, dir: &str, kind: &str) -> Option<AgentEntry> {
+        self.agents().of_kind(dir, kind).cloned()
     }
 
     /// The agent for a task's work: the kind chosen for the task, with its project's settings. A task whose project
     /// cannot be read gets no agent: a project's rules may be narrower than the others', so none are guessed. Nor does
     /// a task whose kind is no longer offered: it does not run with another's sign-in and network list instead.
-    pub(crate) fn agent_of_task(&self, task_id: i64) -> R<&AgentEntry> {
+    pub(crate) fn agent_of_task(&self, task_id: i64) -> R<AgentEntry> {
         let task = self.row("tasks", task_id)?;
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let kind = task["kind"].as_str().unwrap_or("");
@@ -725,7 +755,7 @@ impl Engine {
                     409,
                     format!(
                         "this task was made to run {kind}, which the settings no longer offer: add it to agent.kinds \
-                         and start the program again"
+                         in Settings"
                     ),
                 )
             })
@@ -735,7 +765,7 @@ impl Engine {
     pub(crate) fn agent_id(&self, task_id: i64) -> String {
         self.agent_of_task(task_id)
             .map(|a| a.id.clone())
-            .unwrap_or_else(|_| self.cfg.agent.id.clone())
+            .unwrap_or_else(|_| self.agents().every.id.clone())
     }
 
     /// What a person allowed for every task of a project, in answer to a request.
@@ -775,7 +805,8 @@ impl Engine {
     // ------------------------------------------------------------------ reading
 
     pub fn state(&self) -> R<Value> {
-        let agent = &self.cfg.agent;
+        let agents = self.agents();
+        let agent = &agents.every;
         let (mut projects, mut tasks, pending, sessions, last, waiting, checks, granted) = self.db(|c| {
             Ok((
                 db::rows(c, "SELECT * FROM projects ORDER BY id", [])?,
@@ -856,13 +887,12 @@ impl Engine {
         // What each project's agents run with, where the project has settings of its own.
         for project in projects.iter_mut() {
             let dir = project["path"].as_str().unwrap_or("").to_string();
-            let own: Vec<&str> = self
-                .cfg
-                .project_settings_at_start
+            let own: Vec<&str> = agents
+                .own
                 .get(&dir)
                 .map(|v| v.iter().map(|(k, _)| *k).collect())
                 .unwrap_or_default();
-            let a = self.agent_for(&dir);
+            let a = agents.for_dir(&dir);
             project["own_settings"] = json!(own);
             // The last check of its base branch, so a broken base shows before any task runs.
             project["base_check"] = self.base_check(project["id"].as_i64().unwrap_or(0), None);
@@ -1174,9 +1204,10 @@ impl Engine {
     }
 
     fn facts(&self) -> crate::consent::Facts {
-        crate::consent::Facts::of(&self.cfg.agent, &self.home)
-            .with_projects(&self.cfg.projects, &self.cfg.project_settings_at_start)
-            .with_choices(&self.cfg.choices)
+        let agents = self.agents();
+        crate::consent::Facts::of(&agents.every, &self.home)
+            .with_projects(&agents.projects, &agents.own)
+            .with_choices(&agents.choices)
     }
 
     fn record_file(&self) -> PathBuf {

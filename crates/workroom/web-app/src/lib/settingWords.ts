@@ -1,7 +1,7 @@
 // The settings and rules in the page's words: each setting's section, label and help, the words for its choices, and
 // each rule as a sentence. The record's sentences, the Sandbox page, Settings and the setup steps all read these.
 
-export const SECTIONS: [string, string][] = [["general", "General"], ["agent", "Agent"], ["network", "Network"], ["rules", "Rules"], ["advanced", "Advanced"]];
+export const SECTIONS: [string, string][] = [["general", "General"], ["agent", "Agent"], ["network", "Network"], ["rules", "Rules"], ["advanced", "Files and projects"]];
 // Each setting's section, label and help. A setting this page does not know yet goes by its key's first word.
 export const SETTING_WORDS: Record<string, [string, string, string]> = {
   host: ["general", "Page address", "Where the page listens. Any address other than this computer's own asks other browsers for the page password."],
@@ -16,7 +16,7 @@ export const SETTING_WORDS: Record<string, [string, string, string]> = {
   "rules.read_commands": ["rules", "A command that only reads", "Listing, reading and searching files (ls, cat, grep and the like). Ask: these follow the rule on commands."],
   "rules.other_tools": ["rules", "Other tools", "Anything else an agent asks to use."],
   "rules.finish_unreviewed": ["rules", "Finishing without an approving review", "Finishing a change that no review approved as it is."],
-  home: ["advanced", "Data folder", "Where tasks, their copies and the record are kept."],
+  home: ["advanced", "Data folder", "Workroom's own data, one folder for all projects in the usual place on Linux: each task's working copy, the record of what happened, and its database."],
   "agent.kind": ["agent", "Kind of agent", "Which agent program runs, and how Workroom talks to it."],
   "agent.kinds": ["agent", "More agents to choose for a task", "Each one a person may pick in a new task instead, with its own sign-in and network list. Its program must be installed."],
   "agent.args": ["agent", "Words that start its ACP mode", "For an agent that speaks ACP. Split at spaces."],

@@ -43,6 +43,45 @@ list, is in "Before you start", which asks again when the list grows. A task mad
 offered does not start, and its check does not run: neither is run with another agent's sign-in, network list or
 folders instead.
 
+## The Agents page
+
+The page's Agents view lists each program above with whether it is installed (found on `PATH`, and what `--version`
+says), whether it is signed in, and the command that signs it in, to run in a terminal on the machine Workroom runs on:
+
+| Program | How Workroom knows it is signed in | Sign in with |
+|---|---|---|
+| Claude Code | It asks the program: `claude auth status`. Only `loggedIn`, `authMethod` and `loginExpiresAt` are kept. | `claude auth login` |
+| Antigravity CLI | It asks the program: `agy login --status`, which ends with 0 when signed in and 1 when not. | `agy login --no-browser` (prints a link; paste back the code the browser shows) |
+| Copilot CLI | It cannot ask: Copilot CLI 1.0.126 has no such command. The page says whether its sign-in file is there; a turn says when the sign-in no longer works. | `copilot login` (a device code when the machine has no display) |
+
+Workroom never opens a sign-in file, here as elsewhere: looking whether one is there reads the folder, not the file.
+"Check again" asks every program again.
+
+## Named agents
+
+A named agent is an agent program with choices made once and a name: its model, its thinking level, the mode a task
+starts in (`ask`, `accept-edits` or `plan`), one line on what it is for, and standing instructions. Make, change and
+remove them on the Agents page, or edit the files: each is a Markdown file in `agents/` beside the settings file
+(`~/.config/workroom/agents/careful-reviewer.md`):
+
+```
+---
+name: Careful reviewer
+about: Reads a change for what could break
+kind: claude
+model: opus
+effort: high
+mode: ask
+---
+Look for what the change breaks before what it adds.
+```
+
+Only the keys shown are read, each one line. A file with another key, a `kind` Workroom does not know or a mode that is
+not one of the three is listed with what is wrong and not used. A named agent holds no sign-in, key, machine name or
+path, so the folder can be copied to another machine. It cannot widen what an agent may do: the person's rules and the
+sandbox decide that, as for any task. Each change made from the page is in the record, with the whole file; a removed
+agent's file is kept there.
+
 ## What each needs
 
 | | Antigravity CLI | Copilot CLI |

@@ -60,6 +60,24 @@ impl Answer {
             Answer::Deny => "deny",
         }
     }
+
+    /// How much it lets through: a refusal least, a "go ahead" most.
+    pub fn reach(self) -> u8 {
+        match self {
+            Answer::Deny => 0,
+            Answer::Ask => 1,
+            Answer::Allow => 2,
+        }
+    }
+
+    /// The one of two answers that lets less through.
+    pub fn stricter(self, other: Answer) -> Answer {
+        if other.reach() < self.reach() {
+            other
+        } else {
+            self
+        }
+    }
 }
 
 /// The kinds of request an agent makes, as the person's rules name them. Reading the work copy is not one: the agent
@@ -182,6 +200,18 @@ impl Rules {
             }
         };
         Ok(rules)
+    }
+
+    /// Each rule as the stricter of the two. A turn that runs keeps the rules it started with, and a rule the person
+    /// made stricter meanwhile holds at once: a looser one waits for the next turn, after "Before you start".
+    pub fn stricter(&self, other: &Rules) -> Rules {
+        Rules {
+            edits: self.edits.stricter(other.edits),
+            commands: self.commands.stricter(other.commands),
+            other_tools: self.other_tools.stricter(other.other_tools),
+            read_commands: self.read_commands && other.read_commands,
+            finish_unreviewed: self.finish_unreviewed && other.finish_unreviewed,
+        }
     }
 }
 
@@ -365,6 +395,32 @@ pub fn verdict_of(text: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn of_two_rules_the_stricter_holds() {
+        let open = Rules {
+            edits: Answer::Allow,
+            commands: Answer::Ask,
+            other_tools: Answer::Deny,
+            read_commands: true,
+            finish_unreviewed: true,
+        };
+        let shut = Rules {
+            edits: Answer::Ask,
+            commands: Answer::Allow,
+            other_tools: Answer::Allow,
+            read_commands: false,
+            finish_unreviewed: true,
+        };
+        let both = open.stricter(&shut);
+        assert_eq!(both, shut.stricter(&open));
+        assert_eq!(
+            (both.edits, both.commands, both.other_tools),
+            (Answer::Ask, Answer::Ask, Answer::Deny)
+        );
+        assert!(!both.read_commands && both.finish_unreviewed);
+        assert_eq!(open.stricter(&open), open);
+    }
 
     #[test]
     fn a_reviewer_reads_and_nothing_else() {

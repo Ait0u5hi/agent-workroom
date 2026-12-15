@@ -200,11 +200,21 @@ impl Engine {
     /// The session's fence, made on first use in this process: a private folder, the work copy handed in from the
     /// worktree, the agent's own settings folder, and the proxy that is its only way to the network.
     pub(super) fn live_for(&self, sid: i64, task: &Value) -> R<Arc<Live>> {
-        if let Some(live) = lock(&self.live).get(&sid) {
-            return Ok(live.clone());
-        }
         // The agent chosen for the task, with the project's own network list, tool folders and folders shown, when it
         // has them.
+        let agent = self.agent_of_task(task["id"].as_i64().unwrap_or(0))?;
+        let built_for = fence_of(&agent);
+        let kept = lock(&self.live).get(&sid).cloned();
+        if let Some(live) = kept {
+            if live.built_for == built_for {
+                return Ok(live);
+            }
+            // The settings changed what this sandbox is made of since it was made (the program, its network, its
+            // folders): it ends between turns, as a restart would end it, and the new one is made below. A turn
+            // never runs here (the caller starts no turn in a session that has one), so nothing is cut off.
+            let pending = self.row("sessions", sid)?["work_pending"] != "";
+            self.drop_live(sid, !pending);
+        }
         let task_id = task["id"].as_i64().unwrap_or(0);
         let agent = self.agent_of_task(task_id)?;
         let fail = |what: &str, e: String| no(500, format!("{what}: {e}"));
@@ -248,7 +258,7 @@ impl Engine {
         make_private_dir(&dir).map_err(|e| no(500, e))?;
         let login = self.home.join("login").join(format!("s{sid}"));
         make_private_dir(&login).map_err(|e| no(500, e))?;
-        self.keep_login_link(&login, agent);
+        self.keep_login_link(&login, &agent);
         let claude = agent.protocol() == Protocol::ClaudeStream;
 
         let mut start = Start::new(Backend::Bwrap, &agent.id, &dir, &self.cfg.fence_bin);
@@ -436,6 +446,7 @@ impl Engine {
             lingered: AtomicBool::new(false),
             steerable: Mutex::new(None),
             sign_in,
+            built_for,
         });
         lock(&self.live).insert(sid, live.clone());
         Ok(live)
@@ -573,9 +584,45 @@ fn ptrace_scope() -> Option<String> {
     std::fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope").ok()
 }
 
+/// What a session's sandbox is made of, from the agent's settings: everything but its rules, which are asked at each
+/// request and need no new sandbox.
+pub(super) fn fence_of(agent: &AgentEntry) -> String {
+    let mut a = agent.clone();
+    a.rules = agent::rules::Rules::default();
+    format!("{a:?}")
+}
+
 #[cfg(test)]
 mod tests {
-    use super::acp_wall_lines;
+    use super::{acp_wall_lines, fence_of};
+    use agent::kinds::AgentKind;
+    use agent::rules::{Answer, Rules};
+
+    #[test]
+    fn a_rule_needs_no_new_sandbox_and_a_place_on_the_network_does() {
+        let a = agent::entry::AgentEntry {
+            id: "claude".into(),
+            kind: AgentKind::Claude,
+            args: vec![],
+            program: "/usr/local/bin/claude".into(),
+            program_named: "/usr/local/bin/claude".into(),
+            login_file: None,
+            egress: vec![("api.anthropic.com".into(), 443)],
+            extra_ro: vec![],
+            tools: vec![],
+            user_home: None,
+            rules: Rules::default(),
+        };
+        let mut ruled = a.clone();
+        ruled.rules.edits = Answer::Allow;
+        assert_eq!(fence_of(&ruled), fence_of(&a));
+        let mut wider = a.clone();
+        wider.egress.push(("example.com".into(), 443));
+        assert_ne!(fence_of(&wider), fence_of(&a));
+        let mut tools = a.clone();
+        tools.tools.push("/opt/node".into());
+        assert_ne!(fence_of(&tools), fence_of(&a));
+    }
 
     #[test]
     fn the_wall_of_another_agent_says_what_holds_and_what_does_not() {

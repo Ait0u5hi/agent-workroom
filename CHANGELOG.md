@@ -10,6 +10,22 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   one asks again. The Model menu lists the models the chosen agent reported, and names the model its default stands
   for. An agent whose program is not installed is left out with a warning instead of stopping the start, and a task
   whose agent is no longer offered gets no check.
+- Settings are used without a restart. A running Workroom reads the settings file again whenever it changes: a rule
+  holds at once (a stricter one from the agent's next request, even mid-turn; a looser one from its next turn), and
+  every other agent setting from the next turn, in a new sandbox. Only the data folder, the address and the port wait
+  for a start. "Before you start" asks again only when a change lets agents do more than what was accepted; one that
+  only takes away needs nothing. Before, every saved change waited for a restart, and the restart asked again.
+- The Sandbox page says what agents can and can't do in the words of "Before you start", with whether it is accepted,
+  buttons to change rules, network and folders, and each project that differs from the rest. Settings says that its
+  settings are every project's, and its last section, now "Files and projects", says what the data folder and the
+  settings file hold and where each project and its tasks' copies are.
+- An Agents page. It lists every agent program Workroom knows (Claude Code, Antigravity CLI, Copilot CLI, and an ACP
+  program the settings name): whether it is installed and its version, whether it is signed in, the command that signs
+  it in and the one that installs it. A program that can say whether it is signed in is asked (`claude auth status`,
+  `agy login --status`); Copilot CLI cannot, so the page says whether its sign-in file is there. Workroom still never
+  opens a sign-in. The same page makes named agents: an agent program with its model, thinking level, starting mode
+  and standing instructions chosen once. Each is a Markdown file in `agents/` beside the settings file, which a text
+  editor can change too; each change from the page is in the record. Picking a named agent for a task comes next.
 - What an agent says shows as formatted text, as chat programs show it: bold, `code`, lists (nested too), headings,
   tables, quotes and code blocks, in the conversation, its question to you and the Review screen. Before, the Markdown
   showed as written, with its stars and backticks. HTML in it shows as text, only http(s) and mailto links are links

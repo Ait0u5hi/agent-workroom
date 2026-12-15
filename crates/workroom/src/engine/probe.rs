@@ -298,10 +298,11 @@ impl Engine {
 
     /// Ask every agent of the settings what it offers, one after another, in the background. Each answer is kept
     /// until Workroom stops, and the page is told.
-    pub(super) fn probe_agents(self: &Arc<Self>) {
-        let mut agents: Vec<AgentEntry> = vec![self.cfg.agent.clone()];
+    pub(crate) fn probe_agents(self: &Arc<Self>) {
+        let now = self.agents();
+        let mut agents: Vec<AgentEntry> = vec![now.every.clone()];
         // Every project's own agent, and each agent a task may choose instead (`agent.kinds`).
-        for a in self.cfg.projects.values().chain(self.cfg.choices.values()) {
+        for a in now.projects.values().chain(now.choices.values()) {
             if !agents
                 .iter()
                 .any(|b| b.id == a.id && b.program == a.program && b.args == a.args)

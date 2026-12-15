@@ -69,7 +69,7 @@ function Rules({ v, setV }: StepProps) {
     // The default chosen again takes the rule out of the file, as it was.
     const body = value === def && r.file_value === null ? null : value === def ? { key: r.key, unset: true } : { key: r.key, value };
     if (!body) return;
-    try { setV(await api("POST", "/api/settings", body)); } catch (e) { toast((e as Error).message, true); }
+    try { setV(await api("POST", "/api/settings", body)); void loadState().catch(() => {}); } catch (e) { toast((e as Error).message, true); }
   };
   return (
     <div id="su-rules" className="box su-rules">
@@ -86,7 +86,7 @@ function Rules({ v, setV }: StepProps) {
           </div>
         );
       })}
-      {v.restart ? <div className="banner info spaced">Saved. Rules are used from the next start, and "Before you start" asks again with them.</div> : null}
+      {v.said ? <div className="banner info spaced" id="su-rules-said">Saved. Agents use a rule at once. "Before you start", a step further on, shows it.</div> : null}
       <div className="dim small spaced">A question an agent asks you is always yours to answer, and a second agent that reviews a change may only read.</div>
     </div>
   );
@@ -100,7 +100,7 @@ function Network({ v, setV }: StepProps) {
   // Nothing set: the agent kind's own list, which is the one in force.
   const list: string[] = (r.file_value ?? r.value ?? (st?.agent?.network ?? []).join(",")).split(",").map((x: string) => x.trim()).filter(Boolean);
   const save = async (next: string[]) => {
-    try { setV(await api("POST", "/api/settings", { key: "agent.egress", value: next.join(",") })); } catch (e) { toast((e as Error).message, true); }
+    try { setV(await api("POST", "/api/settings", { key: "agent.egress", value: next.join(",") })); void loadState().catch(() => {}); } catch (e) { toast((e as Error).message, true); }
   };
   const add = () => { const x = text.trim(); if (!x) return; setText(""); void save([...list, /:\d+$/.test(x) ? x : `${x}:443`]); };
   const now: string[] = st?.agent?.network ?? [];
@@ -115,7 +115,7 @@ function Network({ v, setV }: StepProps) {
         <button className="primary" id="su-egress-add" type="button" onClick={add}>Add</button></div>
       <div className="dim small">{`Agents reach now: ${now.length ? now.join(", ") : "nothing"}. ${r.file_value === null ? "The list above is the default; adding to it writes it to the file." : ""}`}</div>
       {r.by === "environment" ? <div className="small warn-text">{`${r.variable} is set where Workroom runs, and it wins over the file.`}</div> : null}
-      {r.restart ? <div className="banner info">Saved. It is used from the next start, and "Before you start" asks again if it widens what an agent reaches.</div> : null}
+      {v.said && r.by !== "environment" ? <div className="banner info">Saved. Agents use it from their next turn. "Before you start", the next step, shows it.</div> : null}
     </div>
   );
 }
@@ -249,7 +249,7 @@ export function Setup() {
           <section data-step="consent" hidden={key !== "consent"}>
             <h1>Before you start</h1>
             <p id="su-consent-intro" className="dim">{consent?.text?.intro ?? ""}</p>
-            <div id="su-consent-later" className="banner info" hidden={!v?.restart}>You changed settings in these steps. They are used from the next start, and this text is shown again then, with them.</div>
+            <div id="su-consent-later" className="banner info" hidden={!consent?.covered}>You changed settings in these steps, and agents can do less now than when you accepted this: what you accepted still holds.</div>
             <div id="su-consent">{key === "consent" && consent ? <>{consent.accepted ? <div className="banner ok">You have accepted this. It is in the record.</div> : null}<ConsentBody t={consent.text} /></> : null}</div>
             <label className="su-agree" hidden={!!consent?.accepted}><input id="su-agree" type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /> I understand what agents can reach and do on this machine.</label>
           </section>

@@ -42,6 +42,14 @@ Each step goes into the record.
 
 The top of each source file says what it promises and what it does not.
 
+The Agents page (`engine/agents_page.rs`) runs each agent program on the host, outside the sandbox, when the page asks:
+its `--version`, and its own question "am I signed in?" where it has one (`claude auth status`, `agy login --status`).
+Each runs with the person's own home folder, as the program would in their terminal, in the system's temporary folder,
+with no input, for at most 15 seconds; no prompt is sent and no model is called. Of Claude Code's answer only whether it
+is signed in, how, and until when are kept; its account is dropped. Workroom does not open a sign-in file: for a program
+with no such question it only looks whether the file is there. Named agents (`agent_files.rs`) are Markdown files in
+`agents/` beside the settings file; they choose among what the settings already allow and widen nothing.
+
 The page is React. Its program is in `crates/workroom/web-app` (React, TypeScript, Vite and Tailwind), built into
 `web/ui.js` and `web/ui.css`; the page's own styles are `web-app/src/page.css`, built into `ui.css` with the rest.
 `web/index.html` only holds the places the program draws into: the frame's parts and the dialogs, each shown by taking
