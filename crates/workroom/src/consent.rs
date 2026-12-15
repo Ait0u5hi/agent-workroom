@@ -131,7 +131,14 @@ impl Facts {
     fn reach(&self) -> Value {
         let mut v = self.to_json();
         if let Some(o) = v.as_object_mut() {
-            for key in ["data", "projects", "each_project", "choices", "intake", "mcp"] {
+            for key in [
+                "data",
+                "projects",
+                "each_project",
+                "choices",
+                "intake",
+                "mcp",
+            ] {
                 o.remove(key);
             }
         }
@@ -272,7 +279,14 @@ pub fn covers(then: &Value, now: &Facts) -> bool {
     let every_then = {
         let mut v = then.clone();
         if let Some(o) = v.as_object_mut() {
-            for key in ["data", "projects", "each_project", "choices", "intake", "mcp"] {
+            for key in [
+                "data",
+                "projects",
+                "each_project",
+                "choices",
+                "intake",
+                "mcp",
+            ] {
                 o.remove(key);
             }
         }
