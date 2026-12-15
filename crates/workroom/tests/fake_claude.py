@@ -32,6 +32,13 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            later one replaces an earlier one, and `outcome -` takes it away again
   context TOKENS [silent]  report a conversation of so many tokens (by default 3000 and 2000 more each turn) of a
                            1M window that compacts at 400K; silent: do not answer get_context_usage after the result
+  mcp                      say which MCP servers this run loads: those of the file given with `--mcp-config`, and,
+                           unless `--strict-mcp-config` is given, those of a `.mcp.json` in the working folder, which
+                           the real program's documentation says it loads without asking when it runs with `-p`
+                           (2.1.347 did not, in a folder nobody had trusted: the stand-in takes the wider case)
+  mcpcall SERVER TOOL TEXT ask to use the tool `mcp__SERVER__TOOL` of a loaded server that is a program, as the real
+                           program names and asks about an MCP tool; if allowed, start the server, call the tool
+                           with {"text": TEXT} and say what it answered
   blocks                   say what the person's message held besides text (images, with their type and size) and how
                            many text parts, and the model, effort and permission mode it was started with
 Before the message it answers an `initialize` control request, as the real program does, with a short list of models
@@ -58,6 +65,41 @@ if args[:2] == ["auth", "status"]:
 
 def opt(name):
     return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else None
+
+def mcp_servers():
+    """The MCP servers this run loads, by name, and where each list came from."""
+    found = {}
+    lists = [] if "--strict-mcp-config" in args else [os.path.join(os.getcwd(), ".mcp.json")]
+    if opt("--mcp-config"):
+        lists.append(opt("--mcp-config"))
+    for path in lists:
+        try:
+            found.update(json.load(open(path)).get("mcpServers", {}))
+        except (OSError, ValueError) as e:
+            if path == opt("--mcp-config"):
+                sys.stderr.write(f"Error: Invalid MCP configuration: {path}: {e}\n"); sys.exit(1)
+    return found
+
+def mcp_call(server, name, text):
+    """One tool call of a server that is a program: start it, initialize, call, and end it."""
+    p = subprocess.Popen([server["command"], *server.get("args", [])], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                         env={**os.environ, **server.get("env", {})})
+    def rpc(mid, method, params):
+        p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": mid, "method": method, "params": params}) + "\n"); p.stdin.flush()
+        while True:
+            line = p.stdout.readline()
+            if not line:
+                raise OSError("the server ended")
+            answer = json.loads(line)
+            if answer.get("id") == mid:
+                return answer.get("result") or {}
+    try:
+        rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "stand-in", "version": "0"}})
+        p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n"); p.stdin.flush()
+        said = rpc(2, "tools/call", {"name": name, "arguments": {"text": text}})
+        return "".join(part.get("text", "") for part in said.get("content", []))
+    finally:
+        p.stdin.close(); p.wait(timeout=5)
 
 store = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "fake-sessions")
 os.makedirs(store, exist_ok=True)
@@ -298,6 +340,27 @@ for raw in prompt.split("\n"):
         say(last)
     elif verb == "argv":
         last = "args: " + " ".join(args); say(last)
+    elif verb == "mcp":
+        servers = mcp_servers()
+        last = "mcp servers: " + (", ".join(f"{name} ({s.get('type', 'stdio')} {s.get('command') or s.get('url')})" for name, s in sorted(servers.items())) or "none")
+        say(last)
+    elif verb == "mcpcall":
+        server_name, _, more = rest.partition(" ")
+        tool_name, _, text = more.partition(" ")
+        server = mcp_servers().get(server_name)
+        if server is None or "command" not in server:
+            last = f"no MCP server {server_name} that is a program is loaded"
+        else:
+            tid, ok, got = tool(f"mcp__{server_name}__{tool_name}", {"text": text}, ask=True)
+            if ok:
+                try:
+                    answer = mcp_call(server, tool_name, got.get("text", ""))
+                    result_of(tid, answer); last = f"tool said: {answer}"
+                except (OSError, ValueError) as e:
+                    result_of(tid, f"the server failed: {e}", True); last = f"the MCP server {server_name} failed: {e}"
+            else:
+                result_of(tid, got, True); last = f"not allowed to use the tool: {got}"
+        say(last)
     elif verb == "signinwait":
         secs, _, want = rest.partition(" ")
         link = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR", ""), ".credentials.json")

@@ -16,6 +16,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
   signin                   say whether the sign-in link in its home folder leads to a file it can read
   blocks                   say what kinds of parts the prompt had (an image with its type, a resource link with its
                            name) and the model, thinking level and mode its conversation is set to
+  mcp                      say which MCP servers its conversation was opened with (`mcpServers` of `session/new` or
+                           `session/load`)
   silent                   end the turn without a word, as Antigravity CLI did after a refused command
   only TEXT                the whole answer is TEXT and nothing else, as Copilot CLI sends a failed request to its
                            model service ("Error: You have exceeded your monthly quota ...")
@@ -25,7 +27,8 @@ commands, and takes images; after each prompt it reports how full its conversati
 128000); started with `--old-lists`, it offers models and modes the older way instead (`models` and
 `modes`, set with `session/set_model` and `session/set_mode`). Every setting it is asked for is said in a line of its
 standard error. Started with `--sign-in PATH` (a path below its home folder), `session/new` refuses unless that file can be read, as a
-real agent that is not signed in does.
+real agent that is not signed in does. Started with `--mcp-http`, it says at `initialize` that it takes MCP servers
+over HTTP (`mcpCapabilities.http`); every ACP agent takes one that is a program.
 """
 import json, os, subprocess, sys, uuid
 
@@ -38,6 +41,7 @@ offered = {}
 old_lists = "--old-lists" in args
 config = {"model": "fast", "think": "low", "mode": "default"}
 conversation = None
+mcp_given = []
 next_id = 1000
 
 
@@ -171,6 +175,9 @@ def run_prompt(msg):
         elif verb == "blocks":
             kinds = [p["type"] + (f" {p['mimeType']}" if p["type"] == "image" else f" {p.get('name')}" if p["type"] == "resource_link" else "") for p in blocks]
             last = f"parts: {', '.join(kinds)}; model {config['model']}, thinking {config['think']}, mode {config['mode']}"; say(sid, last)
+        elif verb == "mcp":
+            last = "mcp servers: " + (", ".join(f"{s.get('name')} ({s.get('type', 'stdio')} {s.get('command') or s.get('url')})" for s in mcp_given) or "none")
+            say(sid, last)
         elif verb == "argv":
             last = "args: " + " ".join(args) + " offered: " + json.dumps(offered, sort_keys=True); say(sid, last)
         elif verb == "env":
@@ -197,11 +204,14 @@ def commands():
 
 
 def handle(msg):
-    global conversation, offered
+    global conversation, offered, mcp_given
     method, mid = msg.get("method"), msg.get("id")
+    if method in ("session/new", "session/load"):
+        mcp_given = msg["params"].get("mcpServers", [])
     if method == "initialize":
         offered = msg["params"].get("clientCapabilities", {})
-        out({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True, "promptCapabilities": {"image": True}},
+        out({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True, "promptCapabilities": {"image": True},
+                                                                                              "mcpCapabilities": {"http": "--mcp-http" in args, "sse": False}},
              "authMethods": [], "agentInfo": {"name": "fake-acp", "title": "Stand-in ACP agent", "version": "0.1"}}})
     elif method == "session/new":
         if sign_in:
