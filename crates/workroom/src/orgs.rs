@@ -6,12 +6,12 @@
 //! config.toml            the machine's settings: accounts, rules, network, folders, which project is in which org
 //! org.md                 the built-in organization `default` (optional)
 //! agents/                its named agents, as before there were organizations
-//! workflows/             (kept for workflows, which are not built yet: nothing here is read)
+//! workflows/             its workflows, one YAML file each (`workflows.rs`)
 //! orgs/
 //!   newsroom/
 //!     org.md             the organization: a header, then its standing notes
 //!     agents/            its named agents, one file each (`agent_files.rs`)
-//!     workflows/         (kept for workflows)
+//!     workflows/         its workflows
 //! ```
 //!
 //! The settings folder itself is the organization `default`: its `agents/` folder is the one named agents were

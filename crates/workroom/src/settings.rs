@@ -48,6 +48,13 @@
 //!
 //!   workroom config project DIR get org | set org ID | unset org
 //!   workroom config orgs
+//!
+//! A project may name the workflow its new tasks get (`workflows.rs`), one of its organization's:
+//! `workflow = "ID"` in the same table. Without it they get the organization's `default.yaml`, or the built-in
+//! workflow. Like `org`, it changes nothing an agent can reach or do.
+//!
+//!   workroom config project DIR get workflow | set workflow ID | unset workflow
+//!   workroom config workflows
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
@@ -195,6 +202,11 @@ const PROJECTS: &str = "projects";
 /// tasks are offered (`orgs.rs`). Without it a project is in the built-in organization.
 pub const PROJECT_ORG: &str = "org";
 
+/// The workflow a project's new tasks get: one more key of a project's table, `workflow = "ID"`, naming a
+/// workflow of the project's organization (`workflows.rs`). Like `org` it is not one of `PROJECT_KEYS`. Without it
+/// they get the organization's default.
+pub const PROJECT_WORKFLOW: &str = "workflow";
+
 /// The table of the file that holds the accounts, one table per account id.
 const ACCOUNTS: &str = "accounts";
 
@@ -337,6 +349,16 @@ fn check_projects(item: &Item, path: &Path) -> Result<(), String> {
                     _ => {
                         return Err(format!(
                             "{at}: {PROJECT_ORG} in [{PROJECTS}.\"{dir}\"] must be an organization's id: lower-case letters, digits and dashes, in quotes"
+                        ))
+                    }
+                }
+            }
+            if group == PROJECT_WORKFLOW {
+                match item.as_str() {
+                    Some(id) if crate::workflows::word_ok(id) => continue,
+                    _ => {
+                        return Err(format!(
+                            "{at}: {PROJECT_WORKFLOW} in [{PROJECTS}.\"{dir}\"] must be a workflow's id: a lower-case letter, then lower-case letters, digits and dashes, in quotes"
                         ))
                     }
                 }
@@ -567,7 +589,8 @@ impl Settings {
     }
 
     /// The project folders that have settings of their own, in the file's order. A project whose table only says
-    /// which organization it is in has none: its agents run with what every project's run with.
+    /// which organization it is in, or which workflow its tasks get, has none: its agents run with what every
+    /// project's run with.
     pub fn project_dirs(&self) -> Vec<String> {
         self.project_tables()
             .into_iter()
@@ -576,7 +599,8 @@ impl Settings {
             .collect()
     }
 
-    /// Every project folder with a table in the file, and whether the table holds nothing but its organization.
+    /// Every project folder with a table in the file, and whether the table holds nothing but its organization
+    /// and its workflow.
     fn project_tables(&self) -> Vec<(String, bool)> {
         self.doc
             .get(PROJECTS)
@@ -585,7 +609,9 @@ impl Settings {
                 t.iter()
                     .map(|(dir, item)| {
                         let only_org = item.as_table_like().is_some_and(|p| {
-                            !p.is_empty() && p.iter().all(|(k, _)| k == PROJECT_ORG)
+                            !p.is_empty()
+                                && p.iter()
+                                    .all(|(k, _)| k == PROJECT_ORG || k == PROJECT_WORKFLOW)
                         });
                         (dir.to_string(), only_org)
                     })
@@ -628,8 +654,38 @@ impl Settings {
             .to_string()
     }
 
+    /// The workflow the project in `dir` names for its new tasks, when it names one.
+    pub fn project_workflow(&self, dir: &str) -> Option<String> {
+        project_table(&self.doc, dir)
+            .and_then(|t| t.get(PROJECT_WORKFLOW))
+            .and_then(Item::as_str)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+    }
+
+    /// The workflow each project names, by the project's folder.
+    pub fn project_workflows(&self) -> BTreeMap<String, String> {
+        self.project_tables()
+            .into_iter()
+            .filter_map(|(dir, _)| {
+                let workflow = self.project_workflow(&dir)?;
+                Some((dir, workflow))
+            })
+            .collect()
+    }
+
+    /// Name the workflow the project's new tasks get, or (none) leave it to its organization.
+    pub(crate) fn put_project_workflow(&mut self, dir: &str, new: Option<&str>) {
+        self.put_project_word(dir, PROJECT_WORKFLOW, new)
+    }
+
     /// Put the project in `dir` in an organization, or (none) back in the built-in one.
     pub(crate) fn put_project_org(&mut self, dir: &str, new: Option<&str>) {
+        self.put_project_word(dir, PROJECT_ORG, new)
+    }
+
+    /// One of the two keys of a project's table that are a word of their own and no setting of its agents.
+    fn put_project_word(&mut self, dir: &str, key: &str, new: Option<&str>) {
         let root = self.doc.as_table_mut();
         if new.is_some() && !root.contains_key(PROJECTS) {
             let mut t = Table::new();
@@ -647,10 +703,10 @@ impl Settings {
         };
         match new {
             Some(id) => {
-                project.insert(PROJECT_ORG, value(id));
+                project.insert(key, value(id));
             }
             None => {
-                project.remove(PROJECT_ORG);
+                project.remove(key);
             }
         }
         if project.is_empty() {
@@ -1062,6 +1118,8 @@ pub struct Agents {
     pub left_out: Vec<String>,
     /// The organization of each project that is not in the built-in one, by the project's folder.
     pub orgs: BTreeMap<String, String>,
+    /// The workflow each project names for its new tasks, by the project's folder.
+    pub workflows: BTreeMap<String, String>,
 }
 
 impl Agents {
@@ -1086,6 +1144,7 @@ impl Agents {
         let (choices, left_out) = task_agents(settings, user_home, data)?;
         let orgs = settings.project_orgs();
         Ok(Agents {
+            workflows: settings.project_workflows(),
             orgs,
             every,
             projects,
@@ -1383,6 +1442,8 @@ fn usage() -> ExitCode {
     eprintln!("       workroom config project DIR list | get KEY | set KEY VALUE | unset KEY");
     eprintln!("       workroom config project DIR get org | set org ID | unset org");
     eprintln!("       workroom config orgs");
+    eprintln!("       workroom config project DIR get workflow | set workflow ID | unset workflow");
+    eprintln!("       workroom config workflows");
     eprintln!("settings:");
     for (key, var, what) in KEYS {
         eprintln!("  {key:<18} {what}\n  {:<18} (environment: {var})", "");
@@ -1453,6 +1514,7 @@ pub fn main(args: &[String]) -> ExitCode {
             None => ExitCode::from(1),
         },
         ["orgs"] => orgs_main(&settings),
+        ["workflows"] => workflows_main(),
         ["project", dir, rest @ ..] => project_main(&mut settings, dir, rest),
         ["set", key, v] if known(key) => change(&mut settings, key, Some(v)),
         ["unset", key] if known(key) => change(&mut settings, key, None),
@@ -1495,8 +1557,21 @@ fn project_main(settings: &mut Settings, dir: &str, words: &[&str]) -> ExitCode 
         }
         ["set", PROJECT_ORG, id] => change_project_org(settings, &dir, Some(id)),
         ["unset", PROJECT_ORG] => change_project_org(settings, &dir, None),
+        ["get", PROJECT_WORKFLOW] => match settings.project_workflow(&dir) {
+            Some(id) => {
+                println!("{id}");
+                ExitCode::SUCCESS
+            }
+            None => ExitCode::from(1),
+        },
+        ["set", PROJECT_WORKFLOW, id] => change_project_workflow(settings, &dir, Some(id)),
+        ["unset", PROJECT_WORKFLOW] => change_project_workflow(settings, &dir, None),
         ["list"] => {
             println!("{PROJECT_ORG} = {}", settings.project_org(&dir));
+            match settings.project_workflow(&dir) {
+                Some(id) => println!("{PROJECT_WORKFLOW} = {id}"),
+                None => println!("{PROJECT_WORKFLOW}   (not set: its organization's default)"),
+            }
             for key in PROJECT_KEYS {
                 match settings.project_value(&dir, key) {
                     Some(v) => println!("{key} = {}", shown(&v)),
@@ -1564,6 +1639,113 @@ fn change_project_org(settings: &mut Settings, dir: &str, new: Option<&str>) -> 
             eprintln!("workroom config: not saved: {why}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// `workroom config project DIR set workflow ID`: the workflow must be one of the project's organization that
+/// can be used, so a typing mistake does not leave the project with no task that can be made.
+fn change_project_workflow(settings: &mut Settings, dir: &str, new: Option<&str>) -> ExitCode {
+    if let Some(id) = new {
+        let org = settings.project_org(dir);
+        let found = crate::orgs::root()
+            .ok_or_else(|| "no place for workflows: set HOME or WORKROOM_CONFIG".to_string())
+            .and_then(|root| {
+                crate::orgs::load(&root, &org)?;
+                match crate::workflows::load(&root, &org, id) {
+                    None => Err(format!(
+                        "the organization {org:?} has no workflow {id:?} ({} has no {id}.yaml)",
+                        crate::workflows::folder_of(&root, &org).display()
+                    )),
+                    Some(l) => l
+                        .usable()
+                        .map(|_| ())
+                        .map_err(|why| format!("the workflow {id:?} cannot be used: {why}")),
+                }
+            });
+        if let Err(why) = found {
+            eprintln!("workroom config: not saved: {why}");
+            return ExitCode::FAILURE;
+        }
+    }
+    settings.put_project_workflow(dir, new);
+    let saved = check_all(settings, None).and_then(|()| settings.save());
+    match saved {
+        Ok(path) => {
+            match settings.project_workflow(dir) {
+                Some(id) => println!(
+                    "new tasks of the project {dir} get the workflow {id}, in {}",
+                    path.display()
+                ),
+                None => println!(
+                    "new tasks of the project {dir} get their organization's default workflow, in {}",
+                    path.display()
+                ),
+            }
+            println!("A running Workroom uses it for the next task made on the project. Tasks made before keep the workflow they were made with.");
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("workroom config: not saved: {why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `workroom config workflows`: every workflow of every organization as its files are now, with what is wrong
+/// with any file. Ends with 1 when a file cannot be used, so a person who edits the files by hand can check them.
+fn workflows_main() -> ExitCode {
+    let Some(root) = crate::orgs::root() else {
+        eprintln!("workroom config: no place for workflows: set HOME or WORKROOM_CONFIG");
+        return ExitCode::FAILURE;
+    };
+    let mut wrong = 0;
+    for org in crate::orgs::list(&root) {
+        // `orgs/default` is not the built-in organization, and has no workflows of its own.
+        if org.id == crate::orgs::DEFAULT && org.folder != root {
+            continue;
+        }
+        let default = crate::workflows::default_of(&root, &org.id);
+        println!(
+            "{}   {}",
+            org.id,
+            crate::workflows::folder_of(&root, &org.id).display()
+        );
+        for l in crate::workflows::list(&root, &org.id) {
+            let marks = format!(
+                "{}{}",
+                if l.builtin() { "   (built in)" } else { "" },
+                if l.id == default && (l.builtin() || l.read.is_ok()) {
+                    "   (new tasks get this one)"
+                } else {
+                    ""
+                }
+            );
+            match &l.read {
+                Ok(p) => {
+                    println!(
+                        "  workflow {}   {} ({} steps){marks}",
+                        l.id,
+                        p.workflow.name,
+                        p.workflow.steps.len()
+                    );
+                    for w in &p.warnings {
+                        println!("    note: {}", w.line_text());
+                    }
+                }
+                Err(said) => {
+                    wrong += 1;
+                    println!("  workflow {}   NOT USED{marks}", l.id);
+                    for s in said {
+                        println!("    {}", s.line_text());
+                    }
+                }
+            }
+        }
+    }
+    if wrong == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 
@@ -1828,6 +2010,36 @@ mod tests {
         s.put_project("/srv/letter", "rules.commands", Some("ask"));
         s.put_project_org("/srv/letter", None);
         assert_eq!(s.project_org("/srv/letter"), crate::orgs::DEFAULT);
+        // The workflow a project names is a second such word, beside its organization.
+        assert_eq!(s.project_workflow("/srv/notes"), None);
+        s.put_project_workflow("/srv/notes", Some("draft-and-check"));
+        s.put_project_org("/srv/notes", Some("newsroom"));
+        assert_eq!(
+            s.project_workflow("/srv/notes").as_deref(),
+            Some("draft-and-check")
+        );
+        assert_eq!(
+            s.project_workflows().into_iter().collect::<Vec<_>>(),
+            [("/srv/notes".to_string(), "draft-and-check".to_string())]
+        );
+        assert!(
+            !s.project_dirs().contains(&"/srv/notes".to_string()),
+            "neither is a setting of the project's agents"
+        );
+        s.put_project_workflow("/srv/notes", None);
+        assert_eq!(s.project_workflow("/srv/notes"), None);
+        assert_eq!(s.project_org("/srv/notes"), "newsroom");
+        s.put_project_org("/srv/notes", None);
+        for bad in [
+            "workflow = \"Draft\"",
+            "workflow = \"../x\"",
+            "workflow = \"\"",
+            "workflow = 3",
+            "workflow.id = \"x\"",
+        ] {
+            let said = from(&format!("[projects.\"/srv/letter\"]\n{bad}\n")).unwrap_err();
+            assert!(said.contains("workflow"), "{bad}: {said}");
+        }
         assert_eq!(
             s.project_value("/srv/letter", "rules.commands").as_deref(),
             Some("ask")
@@ -2289,6 +2501,7 @@ mod tests {
             accounts: accounts.clone(),
             left_out: vec![],
             orgs: BTreeMap::new(),
+            workflows: BTreeMap::new(),
         };
         assert_eq!(agents.of_kind("/srv/x", "work").unwrap().id, "work");
         assert_eq!(

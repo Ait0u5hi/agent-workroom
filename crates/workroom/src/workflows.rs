@@ -1,0 +1,2262 @@
+//! Workflows: the steps a work item goes through, made by the person and kept as one YAML file each, in the
+//! `workflows/` folder of an organization (`orgs.rs`). The format is in `docs/workflows.md`, and as a JSON Schema
+//! in `docs/workflow.schema.json`.
+//!
+//! ```text
+//! workflows/
+//!   default.yaml         the workflow a new task of this organization gets, when there is one
+//!   build-and-check.yaml
+//!   .layout/
+//!     build-and-check.json   where the person put each box on a canvas; never read for anything else
+//! ```
+//!
+//! A workflow is a small status machine: steps, each in one of five categories, and the words that lead from one
+//! step to another. Workroom has no steps of its own to add: no review, no check and no approval is in a
+//! workflow unless its file says so. With no file at all there is the built-in workflow `simple`, whose steps
+//! follow what a person does with a task today.
+//!
+//! What this file promises:
+//!
+//! - **A file is used whole or not at all.** A key that is not known, a step that is named and not there, a value
+//!   of the wrong kind: each is said with its line, and the workflow is not used. Other workflows of the
+//!   organization still load.
+//! - **A workflow file holds nothing of the machine and widens nothing.** Its keys are a closed set, none for a
+//!   sign-in, a rule, the network or a folder. A step names an agent by the id of a named agent of the same
+//!   organization, and a prompt by a path that stays inside the organization's folder.
+//! - **A command is a list of words**, never a line for a shell, and nothing is filled into it.
+//! - **The layout is not the workflow.** The side file may be deleted, or be wrong, and nothing changes but
+//!   where the boxes are drawn.
+//!
+//! What it does not do: run anything. This file reads, checks and writes workflows; `engine/workflows.rs` puts
+//! tasks on them and moves them by a person's hand. Triggers and actions are checked here and carried out
+//! nowhere yet.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
+
+use serde_json::{json, Map, Value};
+
+use crate::yaml::{self, Entry, Item, Node};
+use crate::{agent_files, orgs};
+
+/// The one version of the file this program reads.
+pub const SCHEMA: i64 = 1;
+/// The built-in workflow: what a task gets where no file says otherwise. No file may have this name.
+pub const BUILTIN: &str = "simple";
+/// The file of an organization that its new tasks get, when it is there (`default.yaml`).
+pub const ORG_DEFAULT: &str = "default";
+/// The five kinds of step, in the order a board shows them (`category_rank`; inside one, the file's order). `done` and `stopped` are final.
+pub const CATEGORIES: [&str; 5] = ["backlog", "active", "waiting", "done", "stopped"];
+/// The keys a workflow file may have.
+pub const KEYS: [&str; 6] = ["schema", "id", "name", "about", "start", "steps"];
+/// The keys a step may have.
+pub const STEP_KEYS: [&str; 10] = [
+    "id",
+    "name",
+    "category",
+    "agent",
+    "prompt",
+    "max_visits",
+    "on_cap",
+    "manual",
+    "on",
+    "outcomes",
+];
+/// What a step's actions may hang on.
+pub const TRIGGERS: [&str; 4] = ["enter", "turn_end", "comment", "children_done"];
+/// The actions that are one word.
+pub const PLAIN_ACTIONS: [&str; 3] = ["start_agent", "use_outcome", "wait_for_person"];
+/// The actions that take a value.
+pub const VALUE_ACTIONS: [&str; 3] = ["move_to", "run_command", "create_items"];
+/// How often an item may come into a step, where the step does not say.
+pub const DEFAULT_MAX_VISITS: i64 = 3;
+pub const MAX_VISITS: i64 = 50;
+/// How long a command may run, in seconds, where it does not say; and the longest it may say.
+pub const DEFAULT_TIMEOUT: i64 = 600;
+pub const MAX_TIMEOUT: i64 = 3600;
+/// The longest workflow file.
+pub const MAX_TEXT: usize = 64 << 10;
+const MAX_STEPS: usize = 50;
+const MAX_NAME: usize = 60;
+const MAX_ABOUT: usize = 300;
+const MAX_LIST: usize = 20;
+const MAX_WORD: usize = 40;
+const MAX_ARG: usize = 1000;
+/// The most workflow files read from one folder.
+const MAX_FILES: usize = 200;
+
+/// The built-in workflow, as a file would say it. Its steps follow the task: a person does not drag an item
+/// between them, and the words on its arrows are what a person does with a task today.
+pub const BUILTIN_TEXT: &str = "\
+schema: 1
+id: simple
+name: Simple
+about: To do, doing, done. Its steps follow what you do with the task.
+start: todo
+
+steps:
+  - id: todo
+    name: To do
+    category: backlog
+    manual: false
+    outcomes:
+      start: doing
+      discard: stopped
+
+  - id: doing
+    name: Doing
+    category: active
+    manual: false
+    outcomes:
+      merge: done
+      discard: stopped
+
+  - id: done
+    name: Done
+    category: done
+    manual: false
+    outcomes:
+      reopen: doing
+
+  - id: stopped
+    name: Stopped
+    category: stopped
+    manual: false
+    outcomes:
+      reopen: doing
+";
+
+/// The step of the built-in workflow a task is in, by the state Workroom keeps for it. A task that was never
+/// started is to do; a merged one is done; a discarded one is stopped; everything between (an agent at work, a
+/// review running, work that waits for the person) is doing.
+pub fn builtin_step(state: &str) -> &'static str {
+    match state {
+        "new" => "todo",
+        "merged" => "done",
+        "discarded" => "stopped",
+        _ => "doing",
+    }
+}
+
+/// One thing that is wrong with a file, or worth a word: where, and what.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Said {
+    /// The line of the file; 0 where it is about the whole file.
+    pub line: usize,
+    /// The step it is about, by its id; empty for the file.
+    pub step: String,
+    pub text: String,
+}
+
+impl Said {
+    pub fn json(&self) -> Value {
+        json!({"line": self.line, "step": self.step, "text": self.text})
+    }
+
+    /// One line for a person.
+    pub fn line_text(&self) -> String {
+        match (self.line, self.step.is_empty()) {
+            (0, true) => self.text.clone(),
+            (0, false) => format!("step {}: {}", self.step, self.text),
+            (line, true) => format!("line {line}: {}", self.text),
+            (line, false) => format!("line {line}, step {}: {}", self.step, self.text),
+        }
+    }
+}
+
+/// The first of several, as one sentence, with how many more there are.
+pub fn first(said: &[Said]) -> String {
+    match said {
+        [] => String::new(),
+        [one] => one.line_text(),
+        [one, rest @ ..] => format!("{} (and {} more)", one.line_text(), rest.len()),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewItem {
+    pub title: String,
+    pub prompt: String,
+    pub workflow: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    StartAgent,
+    UseOutcome,
+    WaitForPerson,
+    MoveTo(String),
+    RunCommand { run: Vec<String>, timeout: i64 },
+    CreateItems(Vec<NewItem>),
+}
+
+impl Action {
+    fn json(&self) -> Value {
+        match self {
+            Action::StartAgent => json!("start_agent"),
+            Action::UseOutcome => json!("use_outcome"),
+            Action::WaitForPerson => json!("wait_for_person"),
+            Action::MoveTo(step) => json!({"move_to": step}),
+            Action::RunCommand { run, timeout } => {
+                json!({"run_command": {"run": run, "timeout": timeout}})
+            }
+            Action::CreateItems(items) => json!({"create_items": items.iter().map(|i| {
+                let mut v = json!({"title": i.title});
+                if !i.prompt.is_empty() {
+                    v["prompt"] = json!(i.prompt);
+                }
+                if !i.workflow.is_empty() {
+                    v["workflow"] = json!(i.workflow);
+                }
+                v
+            }).collect::<Vec<_>>()}),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Step {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    /// A named agent of the same organization, by its id. Empty: none.
+    pub agent: String,
+    /// A file inside the organization's folder. Empty: none.
+    pub prompt: String,
+    pub max_visits: i64,
+    /// Where an item goes when it has been here `max_visits` times. Empty: not said.
+    pub on_cap: String,
+    /// May a person move an item here by hand?
+    pub manual: bool,
+    /// The actions of each trigger, in the file's order.
+    pub on: Vec<(String, Vec<Action>)>,
+    /// The words that lead on from here, each with the step it leads to, in the file's order.
+    pub outcomes: Vec<(String, String)>,
+    pub line: usize,
+}
+
+impl Step {
+    pub fn is_final(&self) -> bool {
+        is_final(&self.category)
+    }
+}
+
+/// A step of these categories ends an item's way.
+pub fn is_final(category: &str) -> bool {
+    category == "done" || category == "stopped"
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Workflow {
+    pub id: String,
+    pub name: String,
+    pub about: String,
+    pub start: String,
+    pub steps: Vec<Step>,
+}
+
+/// One arrow of the graph: from a step to a step. `kind` says what makes it: `outcome` (with its word),
+/// `move_to` (an action that moves on by itself) or `on_cap`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edge {
+    pub from: String,
+    pub to: String,
+    pub word: String,
+    pub kind: &'static str,
+}
+
+impl Workflow {
+    pub fn step(&self, id: &str) -> Option<&Step> {
+        self.steps.iter().find(|s| s.id == id)
+    }
+
+    /// The file as it was read, with what a step leaves out filled in. An action is as the file writes it: a
+    /// word, or a map of one key.
+    pub fn json(&self) -> Value {
+        let steps: Vec<Value> = self
+            .steps
+            .iter()
+            .map(|s| {
+                let mut v = json!({
+                    "id": s.id, "name": s.name, "category": s.category, "final": s.is_final(),
+                    "max_visits": s.max_visits, "manual": s.manual, "line": s.line,
+                });
+                for (key, text) in [
+                    ("agent", &s.agent),
+                    ("prompt", &s.prompt),
+                    ("on_cap", &s.on_cap),
+                ] {
+                    if !text.is_empty() {
+                        v[key] = json!(text);
+                    }
+                }
+                let on: Map<String, Value> =
+                    s.on.iter()
+                        .map(|(t, acts)| (t.clone(), acts.iter().map(Action::json).collect()))
+                        .collect();
+                v["on"] = Value::Object(on);
+                v["outcomes"] = Value::Object(
+                    s.outcomes
+                        .iter()
+                        .map(|(w, to)| (w.clone(), json!(to)))
+                        .collect(),
+                );
+                v
+            })
+            .collect();
+        json!({"schema": SCHEMA, "id": self.id, "name": self.name, "about": self.about, "start": self.start, "steps": steps})
+    }
+
+    /// Every arrow, in the file's order: each step's outcome words, then its `move_to` actions, then its
+    /// `on_cap`.
+    pub fn edges(&self) -> Vec<Edge> {
+        let mut out = Vec::new();
+        for s in &self.steps {
+            for (word, to) in &s.outcomes {
+                out.push(Edge {
+                    from: s.id.clone(),
+                    to: to.clone(),
+                    word: word.clone(),
+                    kind: "outcome",
+                });
+            }
+            for (_, actions) in &s.on {
+                for a in actions {
+                    if let Action::MoveTo(to) = a {
+                        out.push(Edge {
+                            from: s.id.clone(),
+                            to: to.clone(),
+                            word: String::new(),
+                            kind: "move_to",
+                        });
+                    }
+                }
+            }
+            if !s.on_cap.is_empty() {
+                out.push(Edge {
+                    from: s.id.clone(),
+                    to: s.on_cap.clone(),
+                    word: String::new(),
+                    kind: "on_cap",
+                });
+            }
+        }
+        out
+    }
+
+    /// The arrows for a page that draws them: `back` is true for one that leads to its own step or to one
+    /// written earlier in the file.
+    pub fn edges_json(&self) -> Value {
+        let at = |id: &str| self.steps.iter().position(|s| s.id == id).unwrap_or(0);
+        self.edges()
+            .iter()
+            .map(|e| {
+                json!({"from": e.from, "to": e.to, "word": e.word, "kind": e.kind, "back": at(&e.to) <= at(&e.from)})
+            })
+            .collect()
+    }
+
+    /// What is worth a word and does not refuse the file.
+    fn warnings(&self) -> Vec<Said> {
+        let mut out = Vec::new();
+        // A step is reached along an arrow from a step that is reached, or by a person's hand.
+        let mut reached: BTreeSet<&str> = self
+            .steps
+            .iter()
+            .filter(|s| s.manual || s.id == self.start)
+            .map(|s| s.id.as_str())
+            .collect();
+        let edges = self.edges();
+        loop {
+            let more: Vec<&str> = edges
+                .iter()
+                .filter(|e| reached.contains(e.from.as_str()) && !reached.contains(e.to.as_str()))
+                .map(|e| e.to.as_str())
+                .collect();
+            if more.is_empty() {
+                break;
+            }
+            reached.extend(more);
+        }
+        if !self
+            .steps
+            .iter()
+            .any(|s| s.is_final() && reached.contains(s.id.as_str()))
+        {
+            out.push(Said {
+                line: 0,
+                step: String::new(),
+                text: "no step of the category done or stopped can be reached from the start, so an item here never ends".into(),
+            });
+        }
+        for s in &self.steps {
+            if !reached.contains(s.id.as_str()) {
+                out.push(Said {
+                    line: s.line,
+                    step: s.id.clone(),
+                    text:
+                        "nothing leads here, and manual is false: no item can come into this step"
+                            .into(),
+                });
+            }
+            let uses =
+                s.on.iter()
+                    .any(|(_, acts)| acts.contains(&Action::UseOutcome));
+            if uses && s.outcomes.is_empty() {
+                out.push(Said {
+                    line: s.line,
+                    step: s.id.clone(),
+                    text: "use_outcome is asked for and the step has no outcomes".into(),
+                });
+            }
+            for (_, actions) in &s.on {
+                for a in actions {
+                    if let Action::RunCommand { run, .. } = a {
+                        if run.iter().any(|w| w.contains("{{") || w.contains("${{")) {
+                            out.push(Said {
+                                line: s.line,
+                                step: s.id.clone(),
+                                text: "a command's words are passed as they are written: nothing is filled into {{...}}".into(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+pub fn category_rank(category: &str) -> usize {
+    CATEGORIES
+        .iter()
+        .position(|c| *c == category)
+        .unwrap_or(CATEGORIES.len())
+}
+
+/// A fixed word of a workflow: a step's id, an outcome, a workflow's own id. A lower-case letter, then
+/// lower-case letters, digits and dashes.
+pub fn word_ok(word: &str) -> bool {
+    word.len() <= MAX_WORD
+        && word.starts_with(|c: char| c.is_ascii_lowercase())
+        && word
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+const WORD_RULE: &str = "a lower-case letter, then lower-case letters, digits and dashes";
+
+/// A prompt's path as it is written: inside the organization's folder by its words alone. Where links lead is
+/// looked at when the organization is known (`check_in`).
+fn prompt_path_ok(path: &str) -> Result<(), String> {
+    if path.is_empty() || path.len() > 200 {
+        return Err("prompt is a short path to a file in the organization's folder".into());
+    }
+    if path.starts_with('/') || path.starts_with('~') || path.contains('\\') {
+        return Err(format!(
+            "prompt {path:?} must be a path inside the organization's folder, written from that folder (prompts/build.md)"
+        ));
+    }
+    if path.chars().any(char::is_control) {
+        return Err("prompt is one line of plain text".into());
+    }
+    for part in Path::new(path).components() {
+        match part {
+            Component::Normal(name) if !name.to_string_lossy().starts_with('.') => {}
+            _ => {
+                return Err(format!(
+                    "prompt {path:?} must stay inside the organization's folder: no \"..\", no \".\" and no hidden file"
+                ))
+            }
+        }
+    }
+    if path.split('/').any(str::is_empty) {
+        return Err(format!("prompt {path:?} is not a path to a file"));
+    }
+    if !(path.ends_with(".md") || path.ends_with(".txt")) {
+        return Err(format!(
+            "prompt {path:?} must be a .md or .txt file: no other file of the folder is given to an agent"
+        ));
+    }
+    Ok(())
+}
+
+/// The reading of one file: what is wrong is gathered, not stopped at, so a person sees all of it at once.
+struct Reader {
+    wrong: Vec<Said>,
+    step: String,
+}
+
+impl Reader {
+    fn no(&mut self, line: usize, text: impl Into<String>) {
+        self.wrong.push(Said {
+            line,
+            step: self.step.clone(),
+            text: text.into(),
+        });
+    }
+
+    fn map<'a>(&mut self, item: &'a Item, what: &str) -> Option<&'a [Entry]> {
+        match &item.node {
+            Node::Map(entries) => Some(entries),
+            other => {
+                self.no(
+                    item.line,
+                    format!("{what} must be a map of keys, not {}", other.kind()),
+                );
+                None
+            }
+        }
+    }
+
+    fn list<'a>(&mut self, item: &'a Item, what: &str) -> Option<&'a [Item]> {
+        match &item.node {
+            Node::Seq(items) if items.len() <= MAX_LIST.max(MAX_STEPS) => Some(items),
+            Node::Seq(_) => {
+                self.no(item.line, format!("{what} is too long a list"));
+                None
+            }
+            other => {
+                self.no(
+                    item.line,
+                    format!("{what} must be a list, not {}", other.kind()),
+                );
+                None
+            }
+        }
+    }
+
+    fn text(&mut self, item: &Item, what: &str) -> Option<String> {
+        match &item.node {
+            Node::Str(s) => Some(s.clone()),
+            Node::Int(_) | Node::Float(_) | Node::Bool(_) => {
+                self.no(
+                    item.line,
+                    format!(
+                        "{what} must be text, not {}: put it in quotes",
+                        item.node.kind()
+                    ),
+                );
+                None
+            }
+            other => {
+                self.no(
+                    item.line,
+                    format!("{what} must be text, not {}", other.kind()),
+                );
+                None
+            }
+        }
+    }
+
+    /// One line of plain text, no longer than `max`.
+    fn line(&mut self, item: &Item, what: &str, max: usize) -> Option<String> {
+        let text = self.text(item, what)?;
+        match agent_files::plain(what, &text, max) {
+            Ok(()) => Some(text),
+            Err(why) => {
+                self.no(item.line, why);
+                None
+            }
+        }
+    }
+
+    /// A fixed word.
+    fn word(&mut self, item: &Item, what: &str) -> Option<String> {
+        let text = self.text(item, what)?;
+        if word_ok(&text) {
+            Some(text)
+        } else {
+            self.no(item.line, format!("{what} {text:?} must be {WORD_RULE}"));
+            None
+        }
+    }
+
+    fn whole(&mut self, item: &Item, what: &str, min: i64, max: i64) -> Option<i64> {
+        match item.node {
+            Node::Int(n) if (min..=max).contains(&n) => Some(n),
+            _ => {
+                self.no(
+                    item.line,
+                    format!("{what} must be a whole number from {min} to {max}"),
+                );
+                None
+            }
+        }
+    }
+
+    /// Refuse each key that is not one of `known`.
+    fn keys(&mut self, entries: &[Entry], known: &[&str], what: &str) {
+        for e in entries {
+            if !known.contains(&e.key.as_str()) {
+                self.no(
+                    e.line,
+                    format!("{:?} is not a key {what} has ({})", e.key, known.join(", ")),
+                );
+            }
+        }
+    }
+
+    fn action(&mut self, item: &Item) -> Option<Action> {
+        let entries = match &item.node {
+            Node::Str(word) => {
+                return match word.as_str() {
+                    "start_agent" => Some(Action::StartAgent),
+                    "use_outcome" => Some(Action::UseOutcome),
+                    "wait_for_person" => Some(Action::WaitForPerson),
+                    w if VALUE_ACTIONS.contains(&w) => {
+                        self.no(item.line, format!("{w} needs a value ({w}: ...)"));
+                        None
+                    }
+                    other => {
+                        self.no(
+                            item.line,
+                            format!(
+                                "{other:?} is not an action ({}, {})",
+                                PLAIN_ACTIONS.join(", "),
+                                VALUE_ACTIONS.join(", ")
+                            ),
+                        );
+                        None
+                    }
+                }
+            }
+            Node::Map(entries) => entries,
+            other => {
+                self.no(
+                    item.line,
+                    format!(
+                        "an action is a word or a map of one key, not {}",
+                        other.kind()
+                    ),
+                );
+                return None;
+            }
+        };
+        let [one] = entries.as_slice() else {
+            self.no(
+                item.line,
+                "an action is one key with its value: write each action as its own item of the list",
+            );
+            return None;
+        };
+        match one.key.as_str() {
+            "move_to" => self.word(&one.value, "move_to").map(Action::MoveTo),
+            "run_command" => self.run_command(&one.value),
+            "create_items" => self.create_items(&one.value),
+            w if PLAIN_ACTIONS.contains(&w) => {
+                self.no(
+                    one.line,
+                    format!("{w} takes no value: write the word alone"),
+                );
+                None
+            }
+            other => {
+                self.no(
+                    one.line,
+                    format!(
+                        "{other:?} is not an action ({}, {})",
+                        PLAIN_ACTIONS.join(", "),
+                        VALUE_ACTIONS.join(", ")
+                    ),
+                );
+                None
+            }
+        }
+    }
+
+    fn run_command(&mut self, item: &Item) -> Option<Action> {
+        if matches!(item.node, Node::Str(_) | Node::Seq(_)) {
+            self.no(
+                item.line,
+                "run_command is a map: run_command: {run: [\"make\", \"test\"], timeout: 600}",
+            );
+            return None;
+        }
+        let entries = self.map(item, "run_command")?;
+        self.keys(entries, &["run", "timeout"], "run_command");
+        let mut run = None;
+        let mut timeout = Some(DEFAULT_TIMEOUT);
+        for e in entries {
+            match e.key.as_str() {
+                "run" => {
+                    run = match &e.value.node {
+                        Node::Str(_) => {
+                            self.no(
+                                e.value.line,
+                                "run is a list of words, the program first ([\"make\", \"test\"]), never one line for a shell",
+                            );
+                            None
+                        }
+                        _ => self.list(&e.value, "run").and_then(|words| {
+                            let read: Vec<Option<String>> = words
+                                .iter()
+                                .map(|w| {
+                                    let text = self.text(w, "a word of run")?;
+                                    if text.len() > MAX_ARG || text.contains('\0') {
+                                        self.no(
+                                            w.line,
+                                            "a word of run is too long, or holds a NUL",
+                                        );
+                                        return None;
+                                    }
+                                    Some(text)
+                                })
+                                .collect();
+                            let words: Vec<String> = read.into_iter().collect::<Option<_>>()?;
+                            if words.first().is_none_or(|p| p.trim().is_empty()) {
+                                self.no(e.value.line, "run must name a program as its first word");
+                                return None;
+                            }
+                            Some(words)
+                        }),
+                    }
+                }
+                "timeout" => timeout = self.whole(&e.value, "timeout", 1, MAX_TIMEOUT),
+                _ => {}
+            }
+        }
+        if !entries.iter().any(|e| e.key == "run") {
+            self.no(item.line, "run_command needs run, a list of words");
+        }
+        Some(Action::RunCommand {
+            run: run?,
+            timeout: timeout?,
+        })
+    }
+
+    fn create_items(&mut self, item: &Item) -> Option<Action> {
+        let items = self.list(item, "create_items")?;
+        if items.is_empty() {
+            self.no(item.line, "create_items needs at least one item");
+            return None;
+        }
+        let mut out = Vec::new();
+        let mut whole = true;
+        for it in items {
+            let Some(entries) = self.map(it, "an item of create_items") else {
+                whole = false;
+                continue;
+            };
+            self.keys(
+                entries,
+                &["title", "prompt", "workflow"],
+                "an item of create_items",
+            );
+            let mut new = NewItem {
+                title: String::new(),
+                prompt: String::new(),
+                workflow: String::new(),
+            };
+            for e in entries {
+                let read = match e.key.as_str() {
+                    "title" => self.line(&e.value, "title", 200).map(|t| new.title = t),
+                    "prompt" => self.text(&e.value, "prompt").map(|t| {
+                        if t.len() > agent_files::MAX_INSTRUCTIONS {
+                            self.no(e.value.line, "an item's prompt is too long");
+                        }
+                        new.prompt = t
+                    }),
+                    "workflow" => self.word(&e.value, "workflow").map(|t| new.workflow = t),
+                    _ => Some(()),
+                };
+                whole &= read.is_some();
+            }
+            if new.title.trim().is_empty() {
+                self.no(it.line, "an item of create_items needs a title");
+                whole = false;
+            }
+            out.push(new);
+        }
+        whole.then_some(Action::CreateItems(out))
+    }
+
+    fn step(&mut self, item: &Item) -> Option<Step> {
+        let entries = self.map(item, "a step")?;
+        let mut step = Step {
+            max_visits: DEFAULT_MAX_VISITS,
+            manual: true,
+            line: item.line,
+            ..Step::default()
+        };
+        // The id first, so everything else that is wrong is said with the step it is in.
+        if let Some(e) = entries.iter().find(|e| e.key == "id") {
+            step.id = self.word(&e.value, "a step's id").unwrap_or_default();
+        } else {
+            self.no(item.line, "a step needs an id");
+        }
+        self.step = step.id.clone();
+        self.keys(entries, &STEP_KEYS, "a step");
+        for e in entries {
+            let v = &e.value;
+            match e.key.as_str() {
+                "name" => step.name = self.line(v, "name", MAX_NAME).unwrap_or_default(),
+                "category" => match self.text(v, "category") {
+                    Some(c) if CATEGORIES.contains(&c.as_str()) => step.category = c,
+                    Some(c) => self.no(
+                        v.line,
+                        format!("category {c:?} is not one of {}", CATEGORIES.join(", ")),
+                    ),
+                    None => {}
+                },
+                "agent" => match self.text(v, "agent") {
+                    Some(a) if agent_files::id_ok(&a) => step.agent = a,
+                    Some(a) => self.no(
+                        v.line,
+                        format!("agent {a:?} must be the id of a named agent of this organization: lower-case letters, digits and dashes"),
+                    ),
+                    None => {}
+                },
+                "prompt" => {
+                    if let Some(p) = self.text(v, "prompt") {
+                        match prompt_path_ok(&p) {
+                            Ok(()) => step.prompt = p,
+                            Err(why) => self.no(v.line, why),
+                        }
+                    }
+                }
+                "max_visits" => {
+                    step.max_visits = self
+                        .whole(v, "max_visits", 1, MAX_VISITS)
+                        .unwrap_or(DEFAULT_MAX_VISITS)
+                }
+                "on_cap" => step.on_cap = self.word(v, "on_cap").unwrap_or_default(),
+                "manual" => match v.node {
+                    Node::Bool(b) => step.manual = b,
+                    _ => self.no(v.line, "manual must be true or false"),
+                },
+                "on" => {
+                    let Some(triggers) = self.map(v, "on") else {
+                        continue;
+                    };
+                    for t in triggers {
+                        if !TRIGGERS.contains(&t.key.as_str()) {
+                            self.no(
+                                t.line,
+                                format!("{:?} is not a trigger ({})", t.key, TRIGGERS.join(", ")),
+                            );
+                            continue;
+                        }
+                        let Some(actions) = self.list(&t.value, &format!("on.{}", t.key)) else {
+                            continue;
+                        };
+                        if actions.len() > MAX_LIST {
+                            self.no(t.line, format!("on.{} has too many actions", t.key));
+                            continue;
+                        }
+                        let read: Vec<Action> =
+                            actions.iter().filter_map(|a| self.action(a)).collect();
+                        step.on.push((t.key.clone(), read));
+                    }
+                }
+                "outcomes" => {
+                    let Some(words) = self.map(v, "outcomes") else {
+                        continue;
+                    };
+                    if words.len() > MAX_LIST {
+                        self.no(v.line, "outcomes has too many words");
+                        continue;
+                    }
+                    for w in words {
+                        if !word_ok(&w.key) {
+                            self.no(
+                                w.line,
+                                format!("the outcome word {:?} must be {WORD_RULE}", w.key),
+                            );
+                            continue;
+                        }
+                        if let Some(to) = self.word(&w.value, "an outcome's step") {
+                            step.outcomes.push((w.key.clone(), to));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if step.name.trim().is_empty() && entries.iter().all(|e| e.key != "name") {
+            self.no(item.line, "a step needs a name");
+        } else if step.name.trim().is_empty()
+            && !self.wrong.iter().any(|w| w.text.starts_with("name"))
+        {
+            self.no(item.line, "a step's name is empty");
+        }
+        if entries.iter().all(|e| e.key != "category") {
+            self.no(
+                item.line,
+                format!("a step needs a category ({})", CATEGORIES.join(", ")),
+            );
+        }
+        self.step.clear();
+        Some(step)
+    }
+}
+
+/// A workflow that was read, and what is worth a word about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Parsed {
+    pub workflow: Workflow,
+    pub warnings: Vec<Said>,
+}
+
+/// Read a workflow file. `stem` is the file's name without `.yaml`, which the file's own `id` must equal. This
+/// looks at the text alone: whether its agents and prompts are there is `check_in`.
+pub fn parse(stem: &str, text: &str) -> Result<Parsed, Vec<Said>> {
+    let whole = |text: String| {
+        vec![Said {
+            line: 0,
+            step: String::new(),
+            text,
+        }]
+    };
+    if text.len() > MAX_TEXT {
+        return Err(whole(format!(
+            "the file is longer than {} KB",
+            MAX_TEXT >> 10
+        )));
+    }
+    let doc = yaml::load(text).map_err(|why| {
+        // The reader says "line N: ..." itself.
+        let (line, rest) = why
+            .strip_prefix("line ")
+            .and_then(|r| r.split_once(": "))
+            .and_then(|(n, rest)| Some((n.parse().ok()?, rest.to_string())))
+            .unwrap_or((0, why.clone()));
+        vec![Said {
+            line,
+            step: String::new(),
+            text: rest,
+        }]
+    })?;
+    let mut r = Reader {
+        wrong: Vec::new(),
+        step: String::new(),
+    };
+    let Some(entries) = r.map(&doc, "a workflow file") else {
+        return Err(r.wrong);
+    };
+    r.keys(entries, &KEYS, "a workflow");
+    let mut w = Workflow::default();
+    let get = |key: &str| entries.iter().find(|e| e.key == key);
+    match get("schema") {
+        Some(e) if e.value.node == Node::Int(SCHEMA) => {}
+        Some(e) => r.no(
+            e.value.line,
+            format!("schema must be {SCHEMA}: this Workroom reads no other"),
+        ),
+        None => r.no(0, format!("the file has no schema (schema: {SCHEMA})")),
+    }
+    match get("id") {
+        Some(e) => {
+            if let Some(id) = r.word(&e.value, "id") {
+                if id != stem {
+                    r.no(
+                        e.value.line,
+                        format!("id is {id:?} and the file is {stem}.yaml: they must be the same"),
+                    );
+                }
+                w.id = id;
+            }
+        }
+        None => r.no(0, "the file has no id (the file's name without .yaml)"),
+    }
+    match get("name") {
+        Some(e) => {
+            w.name = r.line(&e.value, "name", MAX_NAME).unwrap_or_default();
+            if w.name.trim().is_empty() && r.wrong.iter().all(|s| !s.text.starts_with("name")) {
+                r.no(e.value.line, "a workflow's name is empty");
+            }
+        }
+        None => r.no(0, "the file has no name"),
+    }
+    if let Some(e) = get("about") {
+        w.about = r.line(&e.value, "about", MAX_ABOUT).unwrap_or_default();
+    }
+    let start = get("start");
+    match start {
+        Some(e) => w.start = r.word(&e.value, "start").unwrap_or_default(),
+        None => r.no(
+            0,
+            "the file has no start (the id of the step a new item is in)",
+        ),
+    }
+    match get("steps") {
+        Some(e) => {
+            if let Some(items) = r.list(&e.value, "steps") {
+                if items.is_empty() {
+                    r.no(e.value.line, "a workflow needs at least one step");
+                }
+                if items.len() > MAX_STEPS {
+                    r.no(e.value.line, format!("more than {MAX_STEPS} steps"));
+                }
+                for item in items.iter().take(MAX_STEPS) {
+                    if let Some(step) = r.step(item) {
+                        w.steps.push(step);
+                    }
+                }
+            }
+        }
+        None => r.no(0, "the file has no steps"),
+    }
+    // Every step that is named is there, and no id is there twice.
+    let mut seen = BTreeSet::new();
+    for s in &w.steps {
+        if !s.id.is_empty() && !seen.insert(s.id.clone()) {
+            r.wrong.push(Said {
+                line: s.line,
+                step: s.id.clone(),
+                text: format!("the step id {:?} is there twice", s.id),
+            });
+        }
+    }
+    let known = |id: &str| id.is_empty() || seen.contains(id);
+    if !known(&w.start) {
+        r.no(
+            start.map_or(0, |e| e.value.line),
+            format!("start names the step {:?}, which is not there", w.start),
+        );
+    }
+    for s in &w.steps {
+        let mut missing = |what: String, to: &str| {
+            if !known(to) {
+                r.wrong.push(Said {
+                    line: s.line,
+                    step: s.id.clone(),
+                    text: format!("{what} names the step {to:?}, which is not there"),
+                });
+            }
+        };
+        missing("on_cap".into(), &s.on_cap);
+        for (word, to) in &s.outcomes {
+            missing(format!("the outcome {word}"), to);
+        }
+        for (trigger, actions) in &s.on {
+            for a in actions {
+                if let Action::MoveTo(to) = a {
+                    missing(format!("move_to in on.{trigger}"), to);
+                }
+            }
+        }
+    }
+    if !r.wrong.is_empty() {
+        r.wrong.sort_by_key(|s| s.line);
+        return Err(r.wrong);
+    }
+    let warnings = w.warnings();
+    Ok(Parsed {
+        workflow: w,
+        warnings,
+    })
+}
+
+/// The built-in workflow, read from its own text as a file is.
+pub fn builtin() -> Workflow {
+    parse(BUILTIN, BUILTIN_TEXT)
+        .map(|p| p.workflow)
+        .unwrap_or_default()
+}
+
+/// The name a version of a workflow is kept under: the SHA-256 of the file's bytes, in hex.
+pub fn sha_of(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// The folder of an organization's workflows.
+pub fn folder_of(root: &Path, org: &str) -> PathBuf {
+    orgs::folder_of(root, org).join("workflows")
+}
+
+pub fn file_of(root: &Path, org: &str, id: &str) -> PathBuf {
+    folder_of(root, org).join(format!("{id}.yaml"))
+}
+
+/// What a workflow needs of its organization: each agent it names is a named agent there that can be read, and
+/// each prompt is a file inside the organization's folder, wherever links lead. Gives what refuses the workflow,
+/// and what is only worth a word.
+pub fn check_in(root: &Path, org: &str, w: &Workflow) -> (Vec<Said>, Vec<Said>) {
+    let (mut wrong, mut warn) = (Vec::new(), Vec::new());
+    let folder = orgs::folder_of(root, org);
+    let said = |s: &Step, text: String| Said {
+        line: s.line,
+        step: s.id.clone(),
+        text,
+    };
+    for s in &w.steps {
+        if !s.agent.is_empty() {
+            if let Err(why) = agent_files::load(&orgs::agents_of(root, org), &s.agent) {
+                wrong.push(said(s, format!("agent {:?}: {why}", s.agent)));
+            }
+        }
+        if !s.prompt.is_empty() {
+            if let Err(why) = prompt_in(&folder, org, &s.prompt) {
+                wrong.push(said(s, why));
+            }
+        }
+        for (_, actions) in &s.on {
+            for a in actions {
+                let Action::CreateItems(items) = a else {
+                    continue;
+                };
+                for i in items {
+                    if !i.workflow.is_empty()
+                        && i.workflow != BUILTIN
+                        && !file_of(root, org, &i.workflow).is_file()
+                    {
+                        warn.push(said(
+                            s,
+                            format!(
+                                "create_items names the workflow {:?}, which this organization does not have",
+                                i.workflow
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    (wrong, warn)
+}
+
+/// A prompt's file, by its real place: inside the organization's folder, a plain file, and not too long.
+pub fn prompt_in(folder: &Path, org: &str, path: &str) -> Result<PathBuf, String> {
+    prompt_path_ok(path)?;
+    // The built-in organization's folder is the settings folder, which holds the others.
+    if org == orgs::DEFAULT && path.starts_with("orgs/") {
+        return Err(format!(
+            "prompt {path:?} is in another organization's folder"
+        ));
+    }
+    let inside = std::fs::canonicalize(folder)
+        .map_err(|_| "the organization's folder cannot be read".to_string())?;
+    let real = std::fs::canonicalize(folder.join(path)).map_err(|_| {
+        format!("prompt {path:?}: there is no such file in the organization's folder")
+    })?;
+    if !real.starts_with(&inside) {
+        return Err(format!(
+            "prompt {path:?} leads out of the organization's folder (a link), and is not read"
+        ));
+    }
+    match std::fs::metadata(&real) {
+        Ok(m) if !m.is_file() => Err(format!("prompt {path:?} is not a file")),
+        Ok(m) if m.len() > agent_files::MAX_INSTRUCTIONS as u64 => Err(format!(
+            "prompt {path:?} is longer than {} KB",
+            agent_files::MAX_INSTRUCTIONS >> 10
+        )),
+        Ok(_) => Ok(real),
+        Err(e) => Err(format!("prompt {path:?} cannot be read: {e}")),
+    }
+}
+
+/// One workflow of an organization: its text as it is, and what it says or why it is not used.
+#[derive(Debug, Clone)]
+pub struct Listed {
+    pub id: String,
+    /// None for the built-in one.
+    pub file: Option<PathBuf>,
+    pub text: String,
+    pub sha: String,
+    pub read: Result<Parsed, Vec<Said>>,
+}
+
+impl Listed {
+    pub fn builtin(&self) -> bool {
+        self.file.is_none()
+    }
+
+    /// The workflow, or why it is not used, in one sentence.
+    pub fn usable(&self) -> Result<&Workflow, String> {
+        match &self.read {
+            Ok(p) => Ok(&p.workflow),
+            Err(wrong) => Err(first(wrong)),
+        }
+    }
+}
+
+fn the_builtin() -> Listed {
+    Listed {
+        id: BUILTIN.into(),
+        file: None,
+        text: BUILTIN_TEXT.into(),
+        sha: sha_of(BUILTIN_TEXT),
+        read: parse(BUILTIN, BUILTIN_TEXT),
+    }
+}
+
+fn read_file(root: &Path, org: &str, file: PathBuf) -> Listed {
+    let id = file
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let whole = |text: &str| {
+        Err(vec![Said {
+            line: 0,
+            step: String::new(),
+            text: text.to_string(),
+        }])
+    };
+    let too_long = std::fs::metadata(&file).is_ok_and(|m| m.len() > MAX_TEXT as u64);
+    let (text, read) = if too_long {
+        (
+            String::new(),
+            whole("the file is too long to be a workflow"),
+        )
+    } else {
+        match std::fs::read_to_string(&file) {
+            Err(e) => (String::new(), whole(&format!("it cannot be read: {e}"))),
+            Ok(text) => {
+                let read = if id == BUILTIN {
+                    whole("simple is the built-in workflow's name: give the file, and its id, another")
+                } else if !word_ok(&id) {
+                    whole(&format!("its file name must be {WORD_RULE}, then .yaml"))
+                } else {
+                    parse(&id, &text).and_then(|mut p| {
+                        let (wrong, warn) = check_in(root, org, &p.workflow);
+                        if wrong.is_empty() {
+                            p.warnings.extend(warn);
+                            Ok(p)
+                        } else {
+                            Err(wrong)
+                        }
+                    })
+                };
+                (text, read)
+            }
+        }
+    };
+    Listed {
+        id,
+        sha: sha_of(&text),
+        text,
+        file: Some(file),
+        read,
+    }
+}
+
+/// Every workflow of an organization: the built-in one first, then each `.yaml` file of its folder by name. A
+/// file named `.yml` is listed with that said, since it would otherwise be passed over without a word.
+pub fn list(root: &Path, org: &str) -> Vec<Listed> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(folder_of(root, org))
+        .map(|read| {
+            read.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file() || p.is_symlink())
+                .filter(|p| {
+                    p.file_name()
+                        .is_some_and(|n| !n.to_string_lossy().starts_with('.'))
+                        && p.extension().is_some_and(|x| x == "yaml" || x == "yml")
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort();
+    files.truncate(MAX_FILES);
+    let mut out = vec![the_builtin()];
+    for file in files {
+        if file.extension().is_some_and(|x| x == "yml") {
+            let mut l = read_file(root, org, file);
+            l.read = Err(vec![Said {
+                line: 0,
+                step: String::new(),
+                text: "a workflow file is named ID.yaml, not .yml".into(),
+            }]);
+            out.push(l);
+        } else {
+            out.push(read_file(root, org, file));
+        }
+    }
+    out
+}
+
+/// One workflow by its id: the built-in one, or the organization's file. None: there is no such file.
+pub fn load(root: &Path, org: &str, id: &str) -> Option<Listed> {
+    if id == BUILTIN {
+        return Some(the_builtin());
+    }
+    if !word_ok(id) {
+        return None;
+    }
+    let file = file_of(root, org, id);
+    file.is_file().then(|| read_file(root, org, file))
+}
+
+/// The workflow a new task of an organization gets where its project names none: the organization's
+/// `default.yaml` when it is there, else the built-in one.
+pub fn default_of(root: &Path, org: &str) -> &'static str {
+    if file_of(root, org, ORG_DEFAULT).is_file() {
+        ORG_DEFAULT
+    } else {
+        BUILTIN
+    }
+}
+
+/// Write `text` to `path` whole: to a file beside it, then moved into place.
+fn write_whole(path: &Path, text: &str) -> Result<(), String> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let new = dir.join(format!(".{name}.{}.new", std::process::id()));
+    std::fs::write(&new, text)
+        .and_then(|_| std::fs::rename(&new, path))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&new);
+            format!("cannot write {}: {e}", path.display())
+        })
+}
+
+/// Write a workflow's file with exactly the text given. The text is read first as it will be read from the
+/// file: one that would not be used is not written.
+pub fn save(root: &Path, org: &str, id: &str, text: &str) -> Result<(PathBuf, Parsed), Vec<Said>> {
+    let whole = |text: String| {
+        vec![Said {
+            line: 0,
+            step: String::new(),
+            text,
+        }]
+    };
+    if id == BUILTIN {
+        return Err(whole(
+            "simple is the built-in workflow's name: give yours another id".into(),
+        ));
+    }
+    if !word_ok(id) {
+        return Err(whole(format!("a workflow's id must be {WORD_RULE}")));
+    }
+    let mut parsed = parse(id, text)?;
+    let (wrong, warn) = check_in(root, org, &parsed.workflow);
+    if !wrong.is_empty() {
+        return Err(wrong);
+    }
+    parsed.warnings.extend(warn);
+    let path = file_of(root, org, id);
+    write_whole(&path, text).map_err(whole)?;
+    Ok((path, parsed))
+}
+
+// ------------------------------------------------------------------ the layout side file
+
+/// Where a person put each step's box, by the step's id.
+pub type Positions = BTreeMap<String, (f64, f64)>;
+
+/// The farthest from the middle a box may be put.
+const MAX_PLACE: f64 = 1_000_000.0;
+
+pub fn layout_file(root: &Path, org: &str, id: &str) -> PathBuf {
+    folder_of(root, org)
+        .join(".layout")
+        .join(format!("{id}.json"))
+}
+
+/// Positions out of a JSON value `{"step": {"x": 1, "y": 2}}`, for the steps of `w` only: a step the workflow
+/// does not have is passed over. A place that is not two numbers within reach is refused.
+pub fn positions_of(w: &Workflow, v: &Value) -> Result<Positions, String> {
+    let map = v
+        .as_object()
+        .ok_or("positions is a map of step ids, each with x and y")?;
+    let mut out = Positions::new();
+    for (id, place) in map {
+        if w.step(id).is_none() {
+            continue;
+        }
+        let num = |k: &str| {
+            place[k]
+                .as_f64()
+                .filter(|n| n.is_finite() && n.abs() <= MAX_PLACE)
+        };
+        match (num("x"), num("y")) {
+            (Some(x), Some(y)) => {
+                out.insert(id.clone(), (x, y));
+            }
+            _ => return Err(format!("the place of {id:?} needs x and y, two numbers")),
+        }
+    }
+    Ok(out)
+}
+
+pub fn positions_json(p: &Positions) -> Value {
+    Value::Object(
+        p.iter()
+            .map(|(id, (x, y))| (id.clone(), json!({"x": x, "y": y})))
+            .collect(),
+    )
+}
+
+/// The layout as its file says it: empty when there is no file. A file that is wrong gives no positions and the
+/// reason; nothing else depends on it.
+pub fn read_layout(root: &Path, org: &str, w: &Workflow) -> (Positions, Option<String>) {
+    let file = layout_file(root, org, &w.id);
+    let text = match std::fs::metadata(&file) {
+        Err(_) => return (Positions::new(), None),
+        Ok(m) if m.len() > MAX_TEXT as u64 => {
+            return (Positions::new(), Some("the layout file is too long".into()))
+        }
+        Ok(_) => match std::fs::read_to_string(&file) {
+            Ok(t) => t,
+            Err(e) => return (Positions::new(), Some(format!("it cannot be read: {e}"))),
+        },
+    };
+    let read = serde_json::from_str::<Value>(&text)
+        .map_err(|e| format!("the layout file is not JSON: {e}"))
+        .and_then(|v| {
+            if v["schema"] != json!(1) {
+                return Err("the layout file's schema is not 1".into());
+            }
+            positions_of(w, &v["positions"])
+        });
+    match read {
+        Ok(p) => (p, None),
+        Err(why) => (Positions::new(), Some(why)),
+    }
+}
+
+pub fn write_layout(root: &Path, org: &str, id: &str, p: &Positions) -> Result<PathBuf, String> {
+    let file = layout_file(root, org, id);
+    let text = format!(
+        "{:#}\n",
+        json!({"schema": 1, "positions": positions_json(p)})
+    );
+    write_whole(&file, &text)?;
+    Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PLAIN: &str = "\
+schema: 1
+id: plain
+name: Plain
+start: todo
+steps:
+  - id: todo
+    name: To do
+    category: backlog
+  - id: doing
+    name: Doing
+    category: active
+  - id: done
+    name: Done
+    category: done
+";
+
+    /// A person's own workflow with a build, a check and an approval: every trigger and action of the format.
+    const FULL: &str = "\
+schema: 1
+id: build-and-check
+name: Build and check
+about: Builds, runs the tests, then asks me
+start: todo
+
+steps:
+  - id: todo
+    name: To do
+    category: backlog
+
+  - id: build
+    name: Building
+    category: active
+    agent: builder
+    prompt: prompts/build.md
+    max_visits: 4
+    on_cap: needs-me
+    on:
+      enter: [start_agent]
+      turn_end: [use_outcome]
+      comment: [start_agent]
+    outcomes:
+      done: check
+      blocked: needs-me
+
+  - id: check
+    name: Checking
+    category: active
+    manual: false
+    on:
+      enter:
+        - run_command: { run: [\"make\", \"test\"], timeout: 600 }
+        - use_outcome
+    outcomes:
+      ok: approve
+      failed: build
+
+  - id: split
+    name: Split up
+    category: waiting
+    on:
+      enter:
+        - create_items:
+            - title: Write the notes
+              prompt: |
+                Write the release notes.
+                Keep them short.
+              workflow: simple
+            - title: Tell the others
+      children_done:
+        - move_to: approve
+
+  - id: approve
+    name: Waiting for me
+    category: waiting
+    on:
+      enter: [wait_for_person]
+    outcomes:
+      approve: finished
+      reject: build
+
+  - id: needs-me
+    name: Needs me
+    category: waiting
+    outcomes:
+      retry: build
+      stop: dropped
+
+  - id: finished
+    name: Done
+    category: done
+
+  - id: dropped
+    name: Stopped
+    category: stopped
+";
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("workroom-wf-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn refusal(stem: &str, text: &str) -> String {
+        match parse(stem, text) {
+            Ok(_) => "(it was read)".into(),
+            Err(wrong) => wrong
+                .iter()
+                .map(Said::line_text)
+                .collect::<Vec<_>>()
+                .join(" | "),
+        }
+    }
+
+    #[test]
+    fn a_plain_board_reads_with_what_it_leaves_out_filled_in() {
+        let p = parse("plain", PLAIN).unwrap();
+        assert_eq!(p.warnings, []);
+        let w = p.workflow;
+        assert_eq!((w.id.as_str(), w.start.as_str()), ("plain", "todo"));
+        assert_eq!(w.steps.len(), 3);
+        assert!(w
+            .steps
+            .iter()
+            .all(|s| s.manual && s.max_visits == DEFAULT_MAX_VISITS));
+        assert_eq!(w.edges(), []);
+        assert!(w.step("done").unwrap().is_final() && !w.step("doing").unwrap().is_final());
+        assert_eq!(w.steps[1].line, 9);
+    }
+
+    #[test]
+    fn every_trigger_and_action_reads_and_the_arrows_come_from_the_steps() {
+        let p = parse("build-and-check", FULL).unwrap();
+        assert_eq!(p.warnings, [], "{:?}", p.warnings);
+        let w = p.workflow;
+        let build = w.step("build").unwrap();
+        assert_eq!(
+            (
+                build.agent.as_str(),
+                build.prompt.as_str(),
+                build.max_visits
+            ),
+            ("builder", "prompts/build.md", 4)
+        );
+        assert_eq!(build.on[0], ("enter".to_string(), vec![Action::StartAgent]));
+        assert_eq!(
+            w.step("check").unwrap().on[0].1,
+            [
+                Action::RunCommand {
+                    run: vec!["make".into(), "test".into()],
+                    timeout: 600
+                },
+                Action::UseOutcome
+            ]
+        );
+        assert!(!w.step("check").unwrap().manual);
+        match &w.step("split").unwrap().on[0].1[0] {
+            Action::CreateItems(items) => {
+                assert_eq!(items.len(), 2);
+                assert_eq!(
+                    items[0].prompt,
+                    "Write the release notes.\nKeep them short.\n"
+                );
+                assert_eq!(items[0].workflow, "simple");
+            }
+            other => panic!("{other:?}"),
+        }
+        let edges: Vec<String> = w
+            .edges()
+            .iter()
+            .map(|e| format!("{}-{}->{}:{}", e.from, e.word, e.to, e.kind))
+            .collect();
+        assert_eq!(
+            edges,
+            [
+                "build-done->check:outcome",
+                "build-blocked->needs-me:outcome",
+                "build-->needs-me:on_cap",
+                "check-ok->approve:outcome",
+                "check-failed->build:outcome",
+                "split-->approve:move_to",
+                "approve-approve->finished:outcome",
+                "approve-reject->build:outcome",
+                "needs-me-retry->build:outcome",
+                "needs-me-stop->dropped:outcome",
+            ]
+        );
+        let drawn = w.edges_json();
+        assert_eq!(drawn[4]["back"], true, "check -> build leads back");
+        assert_eq!(drawn[0]["back"], false);
+        // The board: by category in the fixed order, then as the file has them.
+        let mut board: Vec<&Step> = w.steps.iter().collect();
+        board.sort_by_key(|s| category_rank(&s.category));
+        let board: Vec<&str> = board.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(
+            board,
+            ["todo", "build", "check", "split", "approve", "needs-me", "finished", "dropped"]
+        );
+        // As JSON an action is what the file writes.
+        let v = w.json();
+        assert_eq!(v["steps"][1]["on"]["enter"], json!(["start_agent"]));
+        assert_eq!(
+            v["steps"][2]["on"]["enter"][0],
+            json!({"run_command": {"run": ["make", "test"], "timeout": 600}})
+        );
+        assert_eq!(v["steps"][4]["outcomes"]["reject"], "build");
+    }
+
+    #[test]
+    fn the_built_in_workflow_reads_as_a_file_and_follows_the_task() {
+        let p = parse(BUILTIN, BUILTIN_TEXT).unwrap();
+        assert_eq!(p.warnings, [], "{:?}", p.warnings);
+        let w = builtin();
+        let steps: Vec<(&str, &str)> = w
+            .steps
+            .iter()
+            .map(|s| (s.id.as_str(), s.category.as_str()))
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                ("todo", "backlog"),
+                ("doing", "active"),
+                ("done", "done"),
+                ("stopped", "stopped")
+            ]
+        );
+        assert!(
+            w.steps.iter().all(|s| !s.manual),
+            "its steps follow the task"
+        );
+        // Every state a task has is a step of it.
+        for (state, step) in [
+            ("new", "todo"),
+            ("working", "doing"),
+            ("reviewing", "doing"),
+            ("idle", "doing"),
+            ("reviewed", "doing"),
+            ("merged", "done"),
+            ("discarded", "stopped"),
+        ] {
+            assert_eq!(builtin_step(state), step);
+            assert!(w.step(builtin_step(state)).is_some());
+        }
+        assert_eq!(w.start, builtin_step("new"));
+        assert_eq!(sha_of(BUILTIN_TEXT).len(), 64);
+    }
+
+    #[test]
+    fn each_thing_that_is_wrong_refuses_the_file_and_says_where() {
+        let with = |old: &str, new: &str| {
+            assert!(FULL.contains(old), "{old}");
+            FULL.replacen(old, new, 1)
+        };
+        let cases: Vec<(String, &str)> = vec![
+            // A key that is not known, at each level.
+            (
+                with("start: todo", "start: todo\nsecrets: [KEY]"),
+                "line 6: \"secrets\" is not a key a workflow has",
+            ),
+            (
+                with("    agent: builder", "    agent: builder\n    model: big"),
+                "step build: \"model\" is not a key a step has",
+            ),
+            (
+                with(
+                    "    agent: builder",
+                    "    agent: builder\n    egress: example.com:443",
+                ),
+                "\"egress\" is not a key a step has",
+            ),
+            (
+                with("timeout: 600 }", "timeout: 600, shell: true }"),
+                "\"shell\" is not a key run_command has",
+            ),
+            (
+                with(
+                    "- title: Tell the others",
+                    "- title: Tell the others\n              agent: x",
+                ),
+                "\"agent\" is not a key an item of create_items has",
+            ),
+            (
+                with("comment: [start_agent]", "push: [start_agent]"),
+                "\"push\" is not a trigger",
+            ),
+            (
+                with("comment: [start_agent]", "comment: [merge]"),
+                "\"merge\" is not an action",
+            ),
+            (
+                with("- move_to: approve", "- merge: now"),
+                "\"merge\" is not an action",
+            ),
+            // A step that is named and not there.
+            (
+                with("start: todo", "start: nowhere"),
+                "start names the step \"nowhere\", which is not there",
+            ),
+            (
+                with("on_cap: needs-me", "on_cap: nowhere"),
+                "step build: on_cap names the step \"nowhere\"",
+            ),
+            (
+                with("done: check", "done: nowhere"),
+                "the outcome done names the step \"nowhere\"",
+            ),
+            (
+                with("- move_to: approve", "- move_to: nowhere"),
+                "move_to in on.children_done names the step \"nowhere\"",
+            ),
+            // Ids and words.
+            (
+                with("  - id: check", "  - id: build"),
+                "the step id \"build\" is there twice",
+            ),
+            (
+                with("  - id: check", "  - id: Check"),
+                "a step's id \"Check\" must be a lower-case letter",
+            ),
+            (
+                with("  - id: check", "  - id: 2check"),
+                "must be a lower-case letter",
+            ),
+            (
+                with("      ok: approve", "      OK: approve"),
+                "the outcome word \"OK\" must be",
+            ),
+            (
+                with("      ok: approve", "      all_good: approve"),
+                "the outcome word \"all_good\"",
+            ),
+            (
+                with("category: waiting", "category: review"),
+                "category \"review\" is not one of backlog, active, waiting, done, stopped",
+            ),
+            (
+                with("category: waiting", "category: in_progress"),
+                "is not one of",
+            ),
+            // Values of the wrong kind.
+            (with("schema: 1", "schema: 2"), "schema must be 1"),
+            (with("schema: 1", "schema: \"1\""), "schema must be 1"),
+            (with("schema: 1\n", ""), "the file has no schema"),
+            (
+                with("name: Build and check", "name: 7"),
+                "name must be text, not a number: put it in quotes",
+            ),
+            (with("name: Build and check\n", ""), "the file has no name"),
+            (
+                with("name: Build and check", "name: \"\""),
+                "a workflow's name is empty",
+            ),
+            (
+                with("    name: Building\n", ""),
+                "step build: a step needs a name",
+            ),
+            (
+                with("    name: Building", "    name: \"a\\nb\""),
+                "name is one line of plain text",
+            ),
+            (
+                with("    category: active\n    agent", "    agent"),
+                "step build: a step needs a category",
+            ),
+            (
+                with("max_visits: 4", "max_visits: 0"),
+                "max_visits must be a whole number from 1 to 50",
+            ),
+            (with("max_visits: 4", "max_visits: 51"), "from 1 to 50"),
+            (
+                with("max_visits: 4", "max_visits: 2.5"),
+                "max_visits must be a whole number",
+            ),
+            (
+                with("max_visits: 4", "max_visits: many"),
+                "max_visits must be a whole number",
+            ),
+            (
+                with("manual: false", "manual: no"),
+                "manual must be true or false",
+            ),
+            (
+                with("agent: builder", "agent: The Builder"),
+                "agent \"The Builder\" must be the id of a named agent",
+            ),
+            (
+                with("agent: builder", "agent: ../other/agents/x"),
+                "must be the id of a named agent",
+            ),
+            // A command is a list of words.
+            (
+                with("run: [\"make\", \"test\"]", "run: make test"),
+                "run is a list of words, the program first",
+            ),
+            (
+                with(
+                    "run_command: { run: [\"make\", \"test\"], timeout: 600 }",
+                    "run_command: make test",
+                ),
+                "run_command is a map",
+            ),
+            (
+                with(
+                    "run_command: { run: [\"make\", \"test\"], timeout: 600 }",
+                    "run_command: [make, test]",
+                ),
+                "run_command is a map",
+            ),
+            (
+                with("run: [\"make\", \"test\"]", "run: []"),
+                "run must name a program",
+            ),
+            (
+                with("run: [\"make\", \"test\"]", "run: [make, 3]"),
+                "a word of run must be text, not a number",
+            ),
+            (
+                with("run: [\"make\", \"test\"]", "run: [make, [a]]"),
+                "a word of run must be text, not a list",
+            ),
+            (
+                with("run: [\"make\", \"test\"], ", ""),
+                "run_command needs run",
+            ),
+            (
+                with("timeout: 600", "timeout: 0"),
+                "timeout must be a whole number from 1 to 3600",
+            ),
+            (
+                with("timeout: 600", "timeout: 99999"),
+                "timeout must be a whole number",
+            ),
+            (
+                with("enter: [start_agent]", "enter: start_agent"),
+                "on.enter must be a list",
+            ),
+            (
+                with("enter: [start_agent]", "enter: [{start_agent: true}]"),
+                "start_agent takes no value",
+            ),
+            (
+                with("enter: [start_agent]", "enter: [move_to]"),
+                "move_to needs a value",
+            ),
+            (
+                with(
+                    "enter: [start_agent]",
+                    "enter: [{move_to: check, use_outcome: x}]",
+                ),
+                "an action is one key",
+            ),
+            (
+                with("- title: Tell the others", "- prompt: Tell the others"),
+                "an item of create_items needs a title",
+            ),
+            (
+                with("workflow: simple", "workflow: ../x"),
+                "workflow \"../x\" must be",
+            ),
+            // A prompt stays inside the organization's folder.
+            (
+                with("prompts/build.md", "/etc/passwd"),
+                "must be a path inside the organization's folder",
+            ),
+            (
+                with("prompts/build.md", "../other/build.md"),
+                "must stay inside the organization's folder",
+            ),
+            (
+                with("prompts/build.md", "prompts/../../build.md"),
+                "must stay inside",
+            ),
+            (
+                with("prompts/build.md", "~/build.md"),
+                "must be a path inside",
+            ),
+            (
+                with("prompts/build.md", "prompts/.hidden.md"),
+                "no hidden file",
+            ),
+            (
+                with("prompts/build.md", "config.toml"),
+                "must be a .md or .txt file",
+            ),
+            (
+                with("prompts/build.md", "prompts\\\\build.md"),
+                "must be a path inside",
+            ),
+            // The strict part of YAML.
+            (
+                with("category: backlog", "category: &c backlog"),
+                "an anchor",
+            ),
+            (with("category: waiting", "category: *c"), "not YAML"),
+            (with("name: Build and check", "name: !!str Build"), "a tag"),
+            (format!("{FULL}---\nschema: 1\n"), "a second document"),
+            (
+                with("start: todo", "start: todo\nstart: build"),
+                "the key \"start\" is there twice",
+            ),
+            (with("steps:", "steps: {}\nwas:"), "steps must be a list"),
+            ("- a\n- b\n".to_string(), "a workflow file must be a map"),
+            (String::new(), "a workflow file must be a map"),
+            (
+                format!("{FULL}#{}\n", "x".repeat(MAX_TEXT)),
+                "longer than 64 KB",
+            ),
+        ];
+        for (text, why) in &cases {
+            let said = refusal("build-and-check", text);
+            assert!(said.contains(why), "wanted {why:?}, got: {said}");
+        }
+        // The file's name is the id.
+        assert!(
+            refusal("other", FULL).contains("id is \"build-and-check\" and the file is other.yaml")
+        );
+        // Everything that is wrong is said at once, each with its line.
+        let two = with("start: todo", "start: nowhere").replace("max_visits: 4", "max_visits: 0");
+        let wrong = parse("build-and-check", &two).unwrap_err();
+        assert_eq!(wrong.len(), 2, "{wrong:?}");
+        assert_eq!((wrong[0].line, wrong[1].line), (5, 17));
+        assert_eq!(wrong[1].step, "build");
+        assert!(first(&wrong).ends_with("(and 1 more)"));
+    }
+
+    #[test]
+    fn a_workflow_no_item_can_end_in_is_read_with_a_warning() {
+        let open = PLAIN.replace("category: done", "category: waiting");
+        let p = parse("plain", &open).unwrap();
+        assert!(
+            p.warnings[0].text.contains("never ends"),
+            "{:?}",
+            p.warnings
+        );
+        // A final step no arrow leads to, where a person may not put an item either.
+        let shut = PLAIN.replace("category: done", "category: done\n    manual: false");
+        let p = parse("plain", &shut).unwrap();
+        assert_eq!(p.warnings.len(), 2, "{:?}", p.warnings);
+        assert!(p.warnings[1].text.contains("nothing leads here") && p.warnings[1].step == "done");
+        // An arrow reaches it.
+        let led = shut.replace(
+            "category: active",
+            "category: active\n    outcomes: {ok: done}",
+        );
+        assert_eq!(parse("plain", &led).unwrap().warnings, []);
+        let asked = PLAIN.replace(
+            "category: active",
+            "category: active\n    on: {turn_end: [use_outcome, {run_command: {run: [echo, \"{{item.title}}\"]}}]}",
+        );
+        let p = parse("plain", &asked).unwrap();
+        let texts: Vec<&str> = p.warnings.iter().map(|w| w.text.as_str()).collect();
+        assert!(
+            texts[0].contains("no outcomes") && texts[1].contains("nothing is filled into"),
+            "{texts:?}"
+        );
+        // A command that does not say how long it may run gets the default.
+        assert_eq!(
+            p.workflow.steps[1].on[0].1[1],
+            Action::RunCommand {
+                run: vec!["echo".into(), "{{item.title}}".into()],
+                timeout: DEFAULT_TIMEOUT
+            }
+        );
+    }
+
+    #[test]
+    fn a_workflow_is_checked_against_its_organization_and_a_wrong_one_is_left_out_alone() {
+        let root = scratch("org");
+        let folder = folder_of(&root, orgs::DEFAULT);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(root.join("agents")).unwrap();
+        std::fs::create_dir_all(root.join("prompts")).unwrap();
+        // With no file there is the built-in one, and it is the default.
+        let all = list(&root, orgs::DEFAULT);
+        assert_eq!(all.len(), 1);
+        assert!(all[0].builtin() && all[0].id == BUILTIN && all[0].read.is_ok());
+        assert_eq!(default_of(&root, orgs::DEFAULT), BUILTIN);
+
+        // The agent and the prompt it names are not there yet.
+        let wrong = save(&root, orgs::DEFAULT, "build-and-check", FULL).unwrap_err();
+        assert!(first(&wrong).contains("agent \"builder\""), "{wrong:?}");
+        assert!(
+            !file_of(&root, orgs::DEFAULT, "build-and-check").exists(),
+            "a refused text is not written"
+        );
+        std::fs::write(
+            root.join("agents/builder.md"),
+            "---\nname: Builder\nkind: claude\n---\nBuild.\n",
+        )
+        .unwrap();
+        let wrong = save(&root, orgs::DEFAULT, "build-and-check", FULL).unwrap_err();
+        assert!(first(&wrong).contains("there is no such file"), "{wrong:?}");
+        std::fs::write(root.join("prompts/build.md"), "Build it.\n").unwrap();
+        let (file, parsed) = save(&root, orgs::DEFAULT, "build-and-check", FULL).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            FULL,
+            "the text is written as it was given"
+        );
+        assert_eq!(parsed.warnings, []);
+
+        // A prompt that is a link out of the folder is not read, whatever its name says.
+        let outside = scratch("outside");
+        std::fs::write(outside.join("secret.md"), "x").unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.md"), root.join("prompts/link.md"))
+            .unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("prompts/far")).unwrap();
+        for path in ["prompts/link.md", "prompts/far/secret.md"] {
+            let text = FULL.replace("prompts/build.md", path);
+            let wrong = save(&root, orgs::DEFAULT, "build-and-check", &text).unwrap_err();
+            assert!(
+                first(&wrong).contains("leads out of the organization's folder"),
+                "{path}: {wrong:?}"
+            );
+        }
+        // A link that stays inside is a file of the folder.
+        std::os::unix::fs::symlink(root.join("prompts/build.md"), root.join("prompts/same.md"))
+            .unwrap();
+        assert!(prompt_in(&root, orgs::DEFAULT, "prompts/same.md").is_ok());
+        assert!(prompt_in(&root, orgs::DEFAULT, "orgs/other/prompts/x.md")
+            .unwrap_err()
+            .contains("another organization"));
+        assert!(prompt_in(&root, orgs::DEFAULT, "prompts").is_err());
+        std::fs::write(
+            root.join("prompts/long.md"),
+            "x".repeat(agent_files::MAX_INSTRUCTIONS + 1),
+        )
+        .unwrap();
+        assert!(prompt_in(&root, orgs::DEFAULT, "prompts/long.md")
+            .unwrap_err()
+            .contains("longer"));
+
+        // Files by hand: one wrong, one with the built-in one's name, one .yml, and things that are no workflow.
+        std::fs::write(folder.join("plain.yaml"), PLAIN).unwrap();
+        std::fs::write(
+            folder.join("broken.yaml"),
+            PLAIN.replace("id: plain", "id: broken\nrules: allow"),
+        )
+        .unwrap();
+        std::fs::write(
+            folder.join("simple.yaml"),
+            PLAIN.replace("id: plain", "id: simple"),
+        )
+        .unwrap();
+        std::fs::write(
+            folder.join("old.yml"),
+            PLAIN.replace("id: plain", "id: old"),
+        )
+        .unwrap();
+        std::fs::write(folder.join("Not Ok.yaml"), PLAIN).unwrap();
+        std::fs::write(folder.join("README.md"), "notes").unwrap();
+        std::fs::write(folder.join(".hidden.yaml"), "x").unwrap();
+        let all = list(&root, orgs::DEFAULT);
+        let seen: Vec<(&str, bool)> = all
+            .iter()
+            .map(|l| (l.id.as_str(), l.read.is_ok()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("simple", true),
+                ("Not Ok", false),
+                ("broken", false),
+                ("build-and-check", true),
+                ("old", false),
+                ("plain", true),
+                ("simple", false)
+            ]
+        );
+        let why = |i: usize| all[i].usable().unwrap_err();
+        assert!(why(1).contains("file name"), "{}", why(1));
+        assert!(why(2).contains("\"rules\" is not a key"), "{}", why(2));
+        assert!(why(4).contains("not .yml"), "{}", why(4));
+        assert!(why(6).contains("built-in"), "{}", why(6));
+        assert_eq!(all[5].sha, sha_of(PLAIN));
+        // By id: the built-in one is never the file of its name; a name that is no id finds nothing.
+        assert!(load(&root, orgs::DEFAULT, BUILTIN).unwrap().builtin());
+        assert!(load(&root, orgs::DEFAULT, "plain").unwrap().read.is_ok());
+        assert!(load(&root, orgs::DEFAULT, "broken").unwrap().read.is_err());
+        for none in ["nobody", "../plain", "Not Ok", "", ".hidden"] {
+            assert!(load(&root, orgs::DEFAULT, none).is_none(), "{none}");
+        }
+        assert!(
+            first(&save(&root, orgs::DEFAULT, "simple", PLAIN).unwrap_err()).contains("built-in")
+        );
+        assert!(save(&root, orgs::DEFAULT, "../x", PLAIN).is_err());
+        // The agent's file taken away: the workflow that names it says so and is not used; the others still load.
+        std::fs::remove_file(root.join("agents/builder.md")).unwrap();
+        assert!(load(&root, orgs::DEFAULT, "build-and-check")
+            .unwrap()
+            .read
+            .is_err());
+        assert!(load(&root, orgs::DEFAULT, "plain").unwrap().read.is_ok());
+        // An organization's default.yaml is what its new tasks get.
+        std::fs::write(
+            folder.join("default.yaml"),
+            PLAIN.replace("id: plain", "id: default"),
+        )
+        .unwrap();
+        assert_eq!(default_of(&root, orgs::DEFAULT), ORG_DEFAULT);
+        // Another organization has its own folder, agents and prompts.
+        assert_eq!(
+            folder_of(&root, "newsroom"),
+            root.join("orgs/newsroom/workflows")
+        );
+        assert_eq!(list(&root, "newsroom").len(), 1);
+        assert_eq!(default_of(&root, "newsroom"), BUILTIN);
+        assert!(std::fs::read_dir(&folder)
+            .unwrap()
+            .flatten()
+            .all(|e| !e.file_name().to_string_lossy().ends_with(".new")));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn the_layout_is_a_side_file_that_changes_nothing_else() {
+        let root = scratch("layout");
+        let w = parse("plain", PLAIN).unwrap().workflow;
+        assert_eq!(
+            read_layout(&root, orgs::DEFAULT, &w),
+            (Positions::new(), None)
+        );
+        // A step the workflow does not have is passed over.
+        let asked = json!({"todo": {"x": 10, "y": -20.5}, "done": {"x": 300, "y": 0}, "gone": {"x": 1, "y": 1}});
+        let p = positions_of(&w, &asked).unwrap();
+        assert_eq!(p.len(), 2);
+        let file = write_layout(&root, orgs::DEFAULT, "plain", &p).unwrap();
+        assert_eq!(file, root.join("workflows/.layout/plain.json"));
+        let stored: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(
+            stored,
+            json!({"schema": 1, "positions": {"todo": {"x": 10.0, "y": -20.5}, "done": {"x": 300.0, "y": 0.0}}})
+        );
+        assert_eq!(read_layout(&root, orgs::DEFAULT, &w), (p.clone(), None));
+        // The side file is not a workflow of the folder.
+        assert_eq!(list(&root, orgs::DEFAULT).len(), 1);
+        for bad in [
+            json!({"todo": {"x": "left", "y": 0}}),
+            json!({"todo": {"x": 1}}),
+            json!({"todo": {"x": 1e9, "y": 0}}),
+            json!([1, 2]),
+        ] {
+            assert!(positions_of(&w, &bad).is_err(), "{bad}");
+        }
+        // A wrong file gives no positions and says why; a file with a step from before keeps the rest.
+        std::fs::write(&file, "{not json").unwrap();
+        let (none, why) = read_layout(&root, orgs::DEFAULT, &w);
+        assert!(none.is_empty() && why.unwrap().contains("not JSON"));
+        std::fs::write(&file, "{\"schema\": 2, \"positions\": {}}").unwrap();
+        assert!(read_layout(&root, orgs::DEFAULT, &w)
+            .1
+            .unwrap()
+            .contains("schema"));
+        std::fs::write(&file, "{\"schema\": 1, \"positions\": {\"was\": {\"x\": 1, \"y\": 1}, \"doing\": {\"x\": 5, \"y\": 6}}}").unwrap();
+        let (kept, why) = read_layout(&root, orgs::DEFAULT, &w);
+        assert_eq!((kept.len(), kept["doing"], why), (1, (5.0, 6.0), None));
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(read_layout(&root, orgs::DEFAULT, &w).0.len(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_published_schema_names_the_same_words_as_the_reader() {
+        let schema: Value =
+            serde_json::from_str(include_str!("../../../docs/workflow.schema.json")).unwrap();
+        let words = |v: &Value| -> Vec<String> {
+            v.as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let keys = |v: &Value| -> Vec<String> {
+            v.as_object()
+                .map(|m| m.keys().cloned().collect())
+                .unwrap_or_default()
+        };
+        let sorted = |list: &[&str]| {
+            let mut v: Vec<String> = list.iter().map(|s| s.to_string()).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(schema["properties"]["schema"]["const"], SCHEMA);
+        assert_eq!(keys(&schema["properties"]), sorted(&KEYS));
+        assert_eq!(schema["additionalProperties"], false);
+        let step = &schema["$defs"]["step"];
+        assert_eq!(keys(&step["properties"]), sorted(&STEP_KEYS));
+        assert_eq!(step["additionalProperties"], false);
+        assert_eq!(words(&step["properties"]["category"]["enum"]), CATEGORIES);
+        assert_eq!(
+            keys(&step["properties"]["on"]["properties"]),
+            sorted(&TRIGGERS)
+        );
+        assert_eq!(step["properties"]["max_visits"]["maximum"], MAX_VISITS);
+        assert_eq!(
+            step["properties"]["max_visits"]["default"],
+            DEFAULT_MAX_VISITS
+        );
+        let action = &schema["$defs"]["action"]["oneOf"];
+        assert_eq!(words(&action[0]["enum"]), PLAIN_ACTIONS);
+        let valued: Vec<String> = (1..=3)
+            .flat_map(|i| keys(&action[i]["properties"]))
+            .collect();
+        assert_eq!(valued, VALUE_ACTIONS);
+        let run = &action[2]["properties"]["run_command"];
+        assert_eq!(run["properties"]["timeout"]["maximum"], MAX_TIMEOUT);
+        assert_eq!(run["properties"]["run"]["type"], "array");
+        // The two examples of docs/workflows.md are read by this reader as they are printed there.
+        let doc = include_str!("../../../docs/workflows.md");
+        let mut found = 0;
+        for block in doc.split("```yaml\n").skip(1) {
+            let text = block.split("```").next().unwrap();
+            if !text.starts_with("schema: 1") {
+                continue;
+            }
+            let id = text.lines().find_map(|l| l.strip_prefix("id: ")).unwrap();
+            let p = parse(id, text).unwrap_or_else(|w| panic!("{id}: {w:?}"));
+            assert_eq!(p.warnings, [], "{id}");
+            found += 1;
+        }
+        assert!(found >= 2, "the examples of docs/workflows.md");
+        assert!(
+            doc.contains(BUILTIN_TEXT.trim_end()),
+            "docs/workflows.md prints the built-in workflow as it is"
+        );
+    }
+}

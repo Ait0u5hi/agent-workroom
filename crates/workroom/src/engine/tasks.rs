@@ -237,12 +237,25 @@ impl Engine {
             .as_ref()
             .map(|a| (a.id.clone(), a.name.clone(), a.instructions.clone()))
             .unwrap_or_default();
+        // The workflow the task is on: the one it names, else its project's, as the file is now. The task keeps
+        // that version; it starts in the workflow's first step.
+        let placed = self.place_new_task(
+            &project,
+            &org_id,
+            body["workflow"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+            chat,
+        )?;
         let id = self.db(|c| {
             db::insert(
                 c,
-                "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, kind, named_agent, agent_name, agent_notes, org, org_name, org_notes, created_ts) \
-                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
-                params![project_id, title, prompt, model, effort, mode, kind, named_id, agent_name, agent_notes, org.id, org.name, org.notes, now()],
+                "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, kind, named_agent, agent_name, agent_notes, org, org_name, org_notes, created_ts, \
+                 workflow, workflow_sha, step, visits) \
+                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                params![project_id, title, prompt, model, effort, mode, kind, named_id, agent_name, agent_notes, org.id, org.name, org.notes, now(),
+                    placed.id, placed.sha, placed.step, placed.visits],
             )
         })?;
         let mut detail = json!({"project": project_id, "title": title, "prompt": clip(&prompt, 4000), "model": model, "effort": effort, "mode": mode, "kind": agent.kind.word(), "account": agent.id});
@@ -252,6 +265,7 @@ impl Engine {
                 json!({"id": named_id, "name": agent_name, "instructions": agent_notes});
         }
         detail["org"] = json!(org.id);
+        detail["workflow"] = json!({"id": placed.id, "sha": placed.sha, "step": placed.step});
         if !org.notes.is_empty() {
             // The organization's standing notes in full, as its file said them then: its author is told them.
             detail["org_notes"] = json!({"name": org.name, "notes": org.notes});
