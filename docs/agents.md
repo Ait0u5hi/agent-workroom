@@ -228,15 +228,17 @@ Each turn is one run of the program behind the session's fence, as with Claude C
    task of the project; on `execute` it can hold only for commands that start with the same words.
 7. When the prompt ends, Workroom closes the program's input, brings the work back and commits it.
 
-An author is also told, in Workroom's note, to report the decisions it makes on a line of their own:
-`DECISION:` and one JSON object with `area`, `options`, `choice`, `reason` and `reversible`. Workroom reads those lines
-from what the agent says (from either kind of program) and keeps each as the record's own decision entry (the one
-`workroom record decide` writes): by the agent, about its area, with the task it was made in. It shows them in the task
-and on the Decisions page, and `workroom record decisions` counts them. A line that cannot be read is said in the task.
-A reviewer's are not taken.
+Workroom's note says where the agent runs and how its work comes back. It does not ask an agent to report its
+decisions. An author that reports one anyway, because your own instructions ask for it (a named agent's, or the
+project's `CLAUDE.md`), writes it on a line of its own: `DECISION:` and one JSON object with `area`, `options`,
+`choice`, `reason` and `reversible`. Workroom reads those lines from what the agent says (from either kind of program)
+and keeps each as the record's own decision entry (the one `workroom record decide` writes): by the agent, about its
+area, with the task it was made in. It shows them in the task and on the Decisions page, and `workroom record
+decisions` counts them. A line that cannot be read is said in the task. A reviewer's are not taken.
 
 Each area of a project has a level the person sets on the Decisions page, and the level is the entry's tier: ask first
-(3: the agent is told to ask before deciding in it), decide and report (2, the default: each decision shows in the task),
+(3: Workroom does not tell the agent to ask; your own instructions do, if you want that), decide and report (2, the
+default: each decision shows in the task),
 or decide alone (1: kept and counted, but not shown in the task unless it may not be undone easily). Workroom does not
 check that an agent asked first; the tier is the level's. A person can reverse a decision from the Decisions page: that
 is their own decision entry, with `reverses` naming the agent's. From the last 28 days Workroom proposes a level for

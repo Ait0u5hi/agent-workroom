@@ -5,7 +5,7 @@
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
-import { baseWords, seconds, short } from "../lib/words";
+import { seconds, short } from "../lib/words";
 import { CheckPill } from "./TaskView";
 import { Markdown } from "../lib/Markdown";
 import { useVerified } from "../shell/record";
@@ -120,7 +120,6 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
               : !c ? <><div className="dim">Check </div><span className="mono">{project.check_command}</span><span className="dim">: not run yet.</span></>
               : <><div><CheckPill c={{ ...c, current: c.head === diff?.head }} /></div><div className="mono dim">{`$ ${c.command}`}</div>
                 <div className="dim">{`${c.head === diff?.head ? "on the commit you read" : `on ${short(c.head).slice(0, 7)}, not the commit you read`}${c.state === "running" ? "" : ` · ${seconds(c.duration_ms)}`}${c.why ? ` · ${c.why}` : ""}`}</div>
-                {baseWords(c, v.base_check) ? <div className="base-words">{baseWords(c, v.base_check)}</div> : null}
                 {c.output && c.state !== "passed" ? <pre className="step-out">{String(c.output).split("\n").slice(-12).join("\n")}</pre> : null}</>}
           </div>
           <div className="row spaced"><h4 className="rv-h">Second-agent review</h4>

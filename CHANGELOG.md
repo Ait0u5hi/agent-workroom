@@ -16,6 +16,25 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   change the file, each change in the record. Nothing moves work between accounts by itself. The page for accounts
   is not there yet.
 
+- Four things Workroom decided for you are gone; review, checks and the merge are to become steps you place in your
+  own workflows. This reverses earlier choices, on purpose.
+  - The rule `rules.finish_unreviewed` is removed, with its row in Settings, in the setup steps and in "Before you
+    start". Finishing works as it did under `allow`: a task no review approved is finished with "Finish without a
+    review". The text of "Before you start" is version 5, so it is shown again. A settings file that still has the
+    key is read as before and the line does nothing; setting it again is refused. The variable
+    `WORKROOM_RULES_FINISH_UNREVIEWED` is read by nothing.
+  - The check is no longer run on a project's base branch: no "Check main" beside the project, no
+    `POST /api/projects/:id/check-base`, no `base_check` in the page's state or a task's, no line under a task's
+    failing check or in a reviewer's prompt that compares it with the base, and no new `check.base` entries. The
+    check command, its prepare step and the folders it carries in are as before, for a task's work. A start removes
+    the base branch's earlier results and its check copy from the data folder; the record keeps its entries.
+  - Add a project no longer says which programs a project needs (`cargo`, `node` and the like) or that its package
+    registries are off the network list. The git and repository checks, the offer to start tracking a plain folder,
+    build output that would be committed, and the size are as before.
+  - Workroom's note to an author agent no longer asks it to write `DECISION:` lines, names the project's decision
+    areas, or tells it to ask first in an area. Lines an agent writes because your own instructions ask for them are
+    still read and kept, and the Decisions page and `workroom record decide` are unchanged. An area's "ask first"
+    level is now only the tier its decisions are kept with.
 - CI keeps Rust's downloaded crates and build output between runs (keyed on the toolchain and the lock file), so a
   run that changes no dependency skips most of the build.
 - The page's colours now come from the shared design system, as a pinned copy in `crates/workroom/web/design`

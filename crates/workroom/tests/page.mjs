@@ -56,7 +56,7 @@ try {
   // Settings: seen and changed on the page, saved to the file, used without a restart.
   fs.mkdirSync(`${base}/tools/bin`, { recursive: true });
   await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
-  ok(await b.evaluate("document.querySelectorAll('#settings .setting:not([data-key^=\"browser.\"])').length") === 16 && /given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "the Settings panel lists every setting and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));
+  ok(await b.evaluate("document.querySelectorAll('#settings .setting:not([data-key^=\"browser.\"])').length") === 15 && /given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "the Settings panel lists every setting and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));
   ok(await b.evaluate("!document.querySelector('[data-key=home] input')"), "the data folder is not changed from the page");
   ok(await b.evaluate("[...document.querySelectorAll('#settings-nav [data-section]')].map((x) => x.textContent.replace(/\\d+$/, '')).join(',')") === "General,Agent,Network,Rules,Files and projects"
     && await b.evaluate("document.querySelectorAll('#settings .settings-sec:not([hidden])').length") === 1, "Settings is in sections, one shown at a time", await b.text("#settings-nav"));
@@ -131,8 +131,7 @@ try {
   await b.type("#project-table .check-carry", "node_modules, web/vendor/"); await b.click("#project-table .check-save");
   await b.until("document.querySelector('#project-table .check-carry')?.value === 'node_modules,web/vendor'", "the folders to carry in to be saved");
   ok(true, "beside it, the folders the check carries in from the work are kept, tidied");
-  await b.until("/main: check (passed|failed|could not run)/.test(document.querySelector('#project-table .base-row')?.textContent ?? '')", "the base branch's check beside the project", 30000);
-  ok(/Check main/.test(await b.text("#project-table .base-row")), "the project shows its base branch's check, with a button to run it again", await b.text("#project-table .base-row"));
+  ok(!/Check main|not checked yet/.test(await b.text("#project-table")), "the project's base branch is not checked: there is no result and no button beside the project", await b.text("#project-table"));
   await shot("project-check.png");
   await b.click("#record-pill"); await b.until("document.querySelector('#record-pop').matches(':popover-open') && /entries, each chained/.test(document.querySelector('#record-pop').textContent)", "the record popover");
   ok(/It checks out/.test(await b.text("#record-pop")), "the record button's popover says how many entries there are and that they check out", await b.text("#record-pop"));
@@ -145,7 +144,7 @@ try {
   // A project's own settings: beside the project, saved under it in the same file, used from the next start.
   await b.evaluate("location.hash = 'tasks'"); await b.wait("#project-table .project-settings-open", 5000);
   await b.click("#project-table .project-settings-open"); await b.wait("#project-settings:not([hidden]) .setting", 5000);
-  ok(await b.evaluate("document.querySelectorAll('#project-settings .setting').length") === 9 && /inherits every project's: Deny/.test(await b.text("#ps-body")),
+  ok(await b.evaluate("document.querySelectorAll('#project-settings .setting').length") === 8 && /inherits every project's: Deny/.test(await b.text("#ps-body")),
     "a project's settings list what it may set and, where it sets nothing, what every project has", await b.text("#ps-body"));
   await b.click('#ps-body [data-key="rules.commands"] button[data-value="allow"]');
   await b.until("/this project's own/.test(document.querySelector('#ps-body [data-key=\"rules.commands\"]').textContent)", "the project's rule to be saved");
@@ -329,11 +328,11 @@ try {
   await b.click("#su-next"); await b.wait(".su-check[data-check=bubblewrap]", 30000);
   ok(/agent program/.test(await b.text("#su-checks")) && !/\bport\b/.test(await b.text("#su-checks")), "setup shows the machine's checks", await b.text("#su-checks"));
   await shot("setup-checks.png");
-  await b.click("#su-next"); await b.wait("#su-rules [data-key='rules.finish_unreviewed'] select", 5000);
-  ok(await b.evaluate("document.querySelectorAll('#su-rules .su-rule').length") === 5 && /Running a command/.test(await b.text("#su-rules")), "setup asks for the person's rules, in words", await b.text("#su-rules"));
-  await b.evaluate(`(() => { const s = document.querySelector("#su-rules [data-key='rules.finish_unreviewed'] select"); s.value = "deny"; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
-  await b.until("/finish_unreviewed = \"deny\"/.test(document.querySelector('#su-file').textContent)", "the rule to be saved");
-  ok(/finish_unreviewed = "deny"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "a rule chosen in setup is saved to the settings file");
+  await b.click("#su-next"); await b.wait("#su-rules [data-key='rules.other_tools'] select", 5000);
+  ok(await b.evaluate("document.querySelectorAll('#su-rules .su-rule').length") === 4 && /Running a command/.test(await b.text("#su-rules")), "setup asks for the person's rules, in words", await b.text("#su-rules"));
+  await b.evaluate(`(() => { const s = document.querySelector("#su-rules [data-key='rules.other_tools'] select"); s.value = "deny"; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  await b.until("/other_tools = \"deny\"/.test(document.querySelector('#su-file').textContent)", "the rule to be saved");
+  ok(/other_tools = "deny"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "a rule chosen in setup is saved to the settings file");
   await b.click("#su-next"); await b.wait("#su-egress", 5000);
   await b.type("#su-egress", "example.org"); await b.click("#su-egress-add"); await b.wait("#su-network [data-host='example.org:443']", 5000);
   ok(/agent\.egress = "example\.org:443"/.test(await b.text("#su-file")) && /wins over the file/.test(await b.text("#su-network")) && !/\bnull\b/.test(await b.text("#su-network")), "the network step adds a place to the list, and says what wins over the file", await b.text("#su-network"));

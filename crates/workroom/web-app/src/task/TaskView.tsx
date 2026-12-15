@@ -8,7 +8,7 @@ import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { live, type LiveEvent } from "../live";
 import { queryClient } from "../lib/query";
-import { agentName, baseWords, CHAT_IDLE, CHECK_WORDS, failWords, money, short, seconds, stageOf, STATE_WORDS, turnFailed } from "../lib/words";
+import { agentName, CHAT_IDLE, CHECK_WORDS, failWords, money, short, seconds, stageOf, STATE_WORDS, turnFailed } from "../lib/words";
 import { PermissionCard, QuestionCard } from "./Asks";
 import { chatView, reportOf, steersIn } from "./chatView";
 import { BlockView } from "./Conversation";
@@ -113,7 +113,6 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
 
   if (!v) return <div className="task-main"><div className="dim small">{error ? `The task could not be read: ${error.message}` : ""}</div></div>;
   const { project, sessions, permissions } = v;
-  const rules = st?.agent?.rules ?? {};
   const running = ["working", "reviewing"].includes(task.state);
   const ready = ["idle", "reviewed"].includes(task.state);
   const review = v.review ?? null;
@@ -128,7 +127,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     start: task.state === "new", stop: running, retry: failed,
     review: !chat && ready && !unchanged,
     merge: !chat && ready && approved && !unchanged,
-    anyway: !chat && ready && !approved && !unchanged && rules.finish_unreviewed !== "deny",
+    anyway: !chat && ready && !approved && !unchanged,
     check: !chat && !!project.check_command && !!task.worktree && !["merged", "discarded"].includes(task.state) && check?.state !== "running",
     update: !chat && ready, discard: !running && !["merged", "discarded"].includes(task.state),
     carry: chat && task.state !== "new",
@@ -221,7 +220,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         <div id="t-meta" className="dim small">{[projectName, cost ? `${money(cost)} so far` : ""].filter(Boolean).join("  ·  ")}</div>
         <div id="t-note" className={`dim small${failed ? " bad" : ""}`}>{note}</div>
         <div id="t-check" className="dim small">{!project.check_command || !check ? null : <>
-          <CheckPill c={check} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${check.why}` : ""}{baseWords(check, v.base_check) ? ` ${baseWords(check, v.base_check)}` : ""}</>}</div>
+          <CheckPill c={check} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${check.why}` : ""}</>}</div>
         <div id="t-actions" className="phone-actions" aria-label="What you can do with this task">
           {phoneButtons.map((k) => <button key={k} type="button" className={phoneCls[k] || undefined} data-for={`act-${k}`} onClick={() => void actions[k]()}>{phoneWords[k]}</button>)}
         </div>

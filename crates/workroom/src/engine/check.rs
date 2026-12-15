@@ -106,7 +106,6 @@ impl Engine {
                 ))
             }
         };
-        let mut changed = false;
         // The folders the check carries in, when they are sent: checked before anything is changed.
         let carry = match &body["carry"] {
             Value::Null => None,
@@ -160,10 +159,6 @@ impl Engine {
                     self.drop_check_copy(&format!("t{id}"));
                 }
             }
-            if !lock(&self.checking).contains_key(&-project_id) {
-                self.drop_check_copy(&format!("p{project_id}"));
-            }
-            changed = true;
             self.emit(0, 0, "state", json!({"project": project_id}));
         }
         if let Some(prepare) =
@@ -189,12 +184,8 @@ impl Engine {
                 )
             })?;
             self.emit(0, 0, "state", json!({"project": project_id}));
-            changed = true;
         }
         if project["check_command"].as_str() == Some(command.as_str()) {
-            if changed {
-                self.check_base_again(project_id);
-            }
             return self.row("projects", project_id);
         }
         self.db(|c| {
@@ -217,169 +208,7 @@ impl Engine {
             )
         })?;
         self.emit(0, 0, "state", json!({"project": project_id}));
-        self.check_base_again(project_id);
         self.row("projects", project_id)
-    }
-
-    /// The person asks for the check on the project's base branch now, at its tip.
-    pub fn run_base_check(self: &Arc<Self>, project_id: i64) -> R<Value> {
-        let project = self.row("projects", project_id)?;
-        if project["check_command"].as_str().unwrap_or("").is_empty() {
-            return Err(no(
-                409,
-                "this project has no check command; set one beside the project",
-            ));
-        }
-        self.start_base_check(project_id, "person")?;
-        self.row("projects", project_id)
-    }
-
-    /// Check the base branch's tip again after the check changed (when there is a command to run).
-    fn check_base_again(self: &Arc<Self>, project_id: i64) {
-        let has = self
-            .row("projects", project_id)
-            .is_ok_and(|p| !p["check_command"].as_str().unwrap_or("").is_empty());
-        if has {
-            let _ = self.start_base_check(project_id, "workroom");
-        }
-    }
-
-    /// Check `sha` of the project's base branch, unless it has been checked with the project's command already: a task
-    /// started or updated from it then says whether its base was already broken.
-    pub(super) fn check_base_if_new(self: &Arc<Self>, project_id: i64, sha: &str) {
-        let Ok(project) = self.row("projects", project_id) else {
-            return;
-        };
-        let command = project["check_command"].as_str().unwrap_or("");
-        if command.is_empty() || sha.is_empty() {
-            return;
-        }
-        let seen = self
-            .db(|c| {
-                db::one(
-                    c,
-                    "SELECT id FROM checks WHERE task_id = 0 AND project_id = ?1 AND head = ?2 AND command = ?3 AND state != 'running'",
-                    params![project_id, sha, command],
-                )
-            })
-            .ok()
-            .flatten()
-            .is_some();
-        if !seen {
-            let _ = self.start_base_check(project_id, "workroom");
-        }
-    }
-
-    /// Like `start_check`, for the project's base branch. One at a time per project; the `checking` map keeps it
-    /// under the project's id made negative.
-    fn start_base_check(self: &Arc<Self>, project_id: i64, by: &str) -> R<()> {
-        {
-            let mut checking = lock(&self.checking);
-            if let Some(again) = checking.get_mut(&-project_id) {
-                *again = true;
-                return Ok(());
-            }
-            checking.insert(-project_id, false);
-        }
-        let me = self.clone();
-        let by = by.to_string();
-        let started = std::thread::Builder::new()
-            .name(format!("check-base-{project_id}"))
-            .spawn(move || loop {
-                me.base_check_once(project_id, &by);
-                let mut checking = lock(&me.checking);
-                if checking.get(&-project_id) == Some(&true) {
-                    checking.insert(-project_id, false);
-                    continue;
-                }
-                checking.remove(&-project_id);
-                break;
-            });
-        if let Err(e) = started {
-            lock(&self.checking).remove(&-project_id);
-            return Err(no(500, format!("the check could not be started: {e}")));
-        }
-        Ok(())
-    }
-
-    /// Run the project's check once on the tip of its base branch, in the project's own copy, and keep and record it.
-    fn base_check_once(&self, project_id: i64, by: &str) {
-        let Ok(project) = self.row("projects", project_id) else {
-            return;
-        };
-        let command = project["check_command"].as_str().unwrap_or("").to_string();
-        let repo = PathBuf::from(project["path"].as_str().unwrap_or(""));
-        let base = project["base_branch"].as_str().unwrap_or("").to_string();
-        if command.is_empty() || !repo.is_dir() {
-            return;
-        }
-        let head = worktree::head_of(&repo, &base).unwrap_or_default();
-        let Ok(cid) = self.db(|c| {
-            db::insert(
-                c,
-                "INSERT INTO checks (task_id, project_id, head, command, by, state, started_ts) VALUES (0, ?1, ?2, ?3, ?4, 'running', ?5)",
-                params![project_id, head, command, by, now()],
-            )
-        }) else {
-            return;
-        };
-        self.emit(0, 0, "state", json!({"project": project_id}));
-        let clock = std::time::Instant::now();
-        let end = self.check_commit(cid, &project, &repo, &head, &format!("p{project_id}"));
-        let ms = clock.elapsed().as_millis() as i64;
-        let output = tail(&redact(&end.output), MAX_CHECK_OUTPUT);
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE checks SET state = ?1, exit_code = ?2, output = ?3, why = ?4, ended_ts = ?5, duration_ms = ?6 WHERE id = ?7",
-                params![end.state, end.exit_code, output, end.why, now(), ms, cid],
-            )
-        });
-        let _ = self.rec(
-            "workroom",
-            "check.base",
-            &format!("project/{project_id}"),
-            json!({"check": cid, "by": by, "command": command, "branch": base, "head": head, "state": end.state,
-                   "exit_code": end.exit_code, "duration_ms": ms, "why": clip(&end.why, 600), "output_sha256": ledger_sha(&output)}),
-        );
-        self.emit(0, 0, "state", json!({"project": project_id}));
-    }
-
-    /// The latest check of the project's base branch: at `sha` when one is given, else at any commit, with whether
-    /// it is at the branch's tip now. Null when there was none.
-    pub(super) fn base_check(&self, project_id: i64, sha: Option<&str>) -> Value {
-        let row = self
-            .db(|c| match sha {
-                Some(sha) => db::one(
-                    c,
-                    "SELECT * FROM checks WHERE task_id = 0 AND project_id = ?1 AND head = ?2 ORDER BY id DESC LIMIT 1",
-                    params![project_id, sha],
-                ),
-                None => db::one(
-                    c,
-                    "SELECT * FROM checks WHERE task_id = 0 AND project_id = ?1 ORDER BY id DESC LIMIT 1",
-                    params![project_id],
-                ),
-            })
-            .ok()
-            .flatten();
-        let Some(mut row) = row else {
-            return Value::Null;
-        };
-        let tip = self
-            .row("projects", project_id)
-            .ok()
-            .and_then(|p| {
-                worktree::head_of(
-                    Path::new(p["path"].as_str().unwrap_or("")),
-                    p["base_branch"].as_str().unwrap_or(""),
-                )
-                .ok()
-            })
-            .unwrap_or_default();
-        row["current"] = json!(!tip.is_empty() && row["head"].as_str() == Some(tip.as_str()));
-        row["output"] = json!(tail(row["output"].as_str().unwrap_or(""), 4000));
-        row
     }
 
     /// The person asks for the check now, on the task's branch as it is.
@@ -525,7 +354,7 @@ impl Engine {
         );
     }
 
-    /// Run the project's check on `head` of the repository whose worktree (or folder) is `repo`: lay the commit out
+    /// Run the project's check on `head` of the task whose worktree is `repo`: lay the commit out
     /// in the check copy named `key`, carry in what the project names, and run the prepare step and the command in a
     /// sandbox. The project's own tool folders are there: the check runs what the agent ran with.
     fn check_commit(
@@ -818,7 +647,7 @@ impl Engine {
     /// left (`worktree::check_copy`). So a check's result is about the commit it is recorded with: a file an agent or
     /// a tool left in the worktree and did not commit (an empty folder that breaks a build, say), or build output
     /// the agent made, never reaches it. A copy that cannot be brought to the commit is made again from nothing.
-    /// `key` names the copy: `tN` for task N, `pN` for project N's base branch.
+    /// `key` names the copy: `tN` for task N.
     fn check_copy(&self, key: &str, worktree: &Path, head: &str) -> Result<PathBuf, String> {
         if head.is_empty() {
             return Err("the worktree has no commit".into());
@@ -898,24 +727,24 @@ impl Engine {
         if c["state"] == "error" {
             said.push_str("The check could not run, so it says nothing about whether the work is right or wrong; judge the work by reading it.\n");
         }
-        // Did the same check pass on the commit the task started from? A failure there is not this work's.
-        let task = self.row("tasks", task_id).unwrap_or(Value::Null);
-        let b = self.base_check(
-            task["project_id"].as_i64().unwrap_or(0),
-            task["base_sha"].as_str(),
-        );
-        if c["state"] != "passed" && b["command"] == c["command"] {
-            let short =
-                &b["head"].as_str().unwrap_or("")[..b["head"].as_str().unwrap_or("").len().min(10)];
-            match b["state"].as_str().unwrap_or("") {
-                "passed" => said.push_str(&format!("On the commit the task started from ({short}) the same check passed.\n")),
-                "failed" | "error" => said.push_str(&format!(
-                    "On the commit the task started from ({short}) the same check did not pass either, so its failure may not be this work's.\n"
-                )),
-                _ => {}
+        said
+    }
+
+    /// Workroom once ran the check on a project's base branch too. What that left is removed at a start: its results
+    /// (task 0) and its check copies (`pN`), which hold build output nothing reads again. The record keeps its
+    /// `check.base` entries, as it keeps every entry.
+    pub(super) fn drop_base_check_leftovers(&self) {
+        let _ = self.db(|c| db::exec(c, "DELETE FROM checks WHERE task_id = 0", []));
+        let Ok(copies) = std::fs::read_dir(self.home.join("check-copies")) else {
+            return;
+        };
+        for entry in copies.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let number = name.strip_prefix('p').unwrap_or("");
+            if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) {
+                self.drop_check_copy(&name);
             }
         }
-        said
     }
 
     /// A check that was running when this program last ended did not finish.

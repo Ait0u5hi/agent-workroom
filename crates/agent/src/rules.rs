@@ -122,14 +122,11 @@ impl Kind {
     }
 }
 
-/// The variable of the rule on finishing a task without an approving review.
-pub const FINISH_UNREVIEWED_VAR: &str = "WORKROOM_RULES_FINISH_UNREVIEWED";
 /// The variable of the rule on commands that only read (`reading::only_reads`).
 pub const READ_COMMANDS_VAR: &str = "WORKROOM_RULES_READ_COMMANDS";
 
 /// The person's standing rules. Every request asks by default, but for a command that only reads files (listing,
-/// reading, searching), which goes ahead as the agent program's own reading tools do; and a task may be finished
-/// without a review when the person chooses to.
+/// reading, searching), which goes ahead as the agent program's own reading tools do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rules {
     pub edits: Answer,
@@ -138,8 +135,6 @@ pub struct Rules {
     /// May a command that only reads go ahead without asking? Otherwise it is a command like any other. A refusal of
     /// commands refuses it too.
     pub read_commands: bool,
-    /// May a person finish a task (merge it, for a git project) that no review approved as it is now?
-    pub finish_unreviewed: bool,
 }
 
 impl Default for Rules {
@@ -149,7 +144,6 @@ impl Default for Rules {
             commands: Answer::Ask,
             other_tools: Answer::Ask,
             read_commands: true,
-            finish_unreviewed: true,
         }
     }
 }
@@ -190,15 +184,6 @@ impl Rules {
                 ))
             }
         };
-        rules.finish_unreviewed = match var(FINISH_UNREVIEWED_VAR).as_deref().map(str::trim) {
-            None | Some("") | Some("allow") => true,
-            Some("deny") => false,
-            Some(other) => {
-                return Err(format!(
-                    "rules.finish_unreviewed is allow or deny (got {other:?})"
-                ))
-            }
-        };
         Ok(rules)
     }
 
@@ -210,7 +195,6 @@ impl Rules {
             commands: self.commands.stricter(other.commands),
             other_tools: self.other_tools.stricter(other.other_tools),
             read_commands: self.read_commands && other.read_commands,
-            finish_unreviewed: self.finish_unreviewed && other.finish_unreviewed,
         }
     }
 }
@@ -403,14 +387,12 @@ mod tests {
             commands: Answer::Ask,
             other_tools: Answer::Deny,
             read_commands: true,
-            finish_unreviewed: true,
         };
         let shut = Rules {
             edits: Answer::Ask,
             commands: Answer::Allow,
             other_tools: Answer::Allow,
             read_commands: false,
-            finish_unreviewed: true,
         };
         let both = open.stricter(&shut);
         assert_eq!(both, shut.stricter(&open));
@@ -418,7 +400,7 @@ mod tests {
             (both.edits, both.commands, both.other_tools),
             (Answer::Ask, Answer::Ask, Answer::Deny)
         );
-        assert!(!both.read_commands && both.finish_unreviewed);
+        assert!(!both.read_commands);
         assert_eq!(open.stricter(&open), open);
     }
 
@@ -471,9 +453,9 @@ mod tests {
         assert!(with(&[("WORKROOM_RULES_COMMANDS", "yes")])
             .unwrap_err()
             .contains("rules.commands is allow, ask or deny"));
-        assert!(with(&[(FINISH_UNREVIEWED_VAR, "ask")])
+        assert!(with(&[(READ_COMMANDS_VAR, "deny")])
             .unwrap_err()
-            .contains("allow or deny"));
+            .contains("allow or ask"));
     }
 
     #[test]

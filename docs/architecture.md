@@ -22,9 +22,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    a linter, anything that ends with 0 when the work is fine), the program runs it on that commit, in a sandbox of its
    own with no network and no sign-in, and shows you the result. The check gets the commit's files, not the worktree:
    nothing the agent or a tool left there and did not commit, and none of the agent's build output. Only the build
-   output of the task's earlier checks is kept beside them, so a build need not start from nothing each time. The same
-   check runs on the base branch, so a task whose check fails shows whether it failed where the task started too. A
+   output of the task's earlier checks is kept beside them, so a build need not start from nothing each time. A
    prepare step that fails, or a program that is not there, means the check could not run: that is not a failure.
+   The check runs on a task's work only, never on a branch of your own, and nothing is merged or refused because of
+   its result.
 7. You read the diff, ask a second agent for a review if you want one, and merge it or send it back.
 
 Each step goes into the record.

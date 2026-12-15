@@ -20,15 +20,8 @@ impl Engine {
     /// What a folder would be like as a project, before it is one: the first-project checks. Reads, changes nothing.
     pub fn check_project(&self, body: &Value) -> R<Value> {
         let real = project_folder(body)?;
-        // A folder named in the settings file has the settings of its own already, before it is a project.
-        let agent = self.agent_for(&real.to_string_lossy());
-        let reach = crate::first_project::Reach {
-            tools: &agent.tools,
-            egress: &agent.egress,
-            host_path: std::env::var_os("PATH"),
-        };
         let track = self.may_track(&real);
-        let checks = crate::first_project::checks(&real, &reach, &track);
+        let checks = crate::first_project::checks(&real, &track);
         let shown = real.to_string_lossy().into_owned();
         let already =
             self.db(|c| db::one(c, "SELECT id FROM projects WHERE path = ?1", params![shown]))?;
@@ -318,7 +311,6 @@ impl Engine {
                 )
             };
             self.emit(task_id, sid, "note", json!({ "text": made }));
-            self.check_base_if_new(project["id"].as_i64().unwrap_or(0), &base_sha);
             sid
         };
         if let Err(e) = self.begin_turn(sid, task["prompt"].as_str().unwrap_or(""), "person") {
@@ -646,13 +638,6 @@ impl Engine {
         // A review is of one commit. Work that came after it was never seen by the reviewer.
         let current = !reviewed.is_empty() && reviewed == head;
         let approved = verdict == "approve" && current;
-        if !approved && anyway && !self.agent_of_task(task_id)?.rules.finish_unreviewed {
-            return Err(no(
-                409,
-                "Not merged: your rules finish a task only when a review approved it as it is now \
-                 (rules.finish_unreviewed is deny). Start a review.",
-            ));
-        }
         if !approved && !anyway {
             let why = match verdict.as_str() {
                 "" => "no second agent has reviewed this change".to_string(),
@@ -769,7 +754,6 @@ impl Engine {
                 &format!("Merge {base} into {branch} (Workroom)"),
             )
             .map_err(|e| no(409, e))?;
-            self.check_base_if_new(project["id"].as_i64().unwrap_or(0), &base_tip);
             match outcome {
                 worktree::Updated::UpToDate => {
                     self.emit(task_id, 0, "note", json!({"text": format!("The task's branch already has everything from {base}.")}));
@@ -930,9 +914,6 @@ impl Engine {
         .map_err(|e| no(500, e))?;
         self.emit(task_id, 0, "note", json!({"text": note, "reopened": true}));
         self.set_task(task_id, "idle", "reopened");
-        if state == "merged" {
-            self.check_base_if_new(project["id"].as_i64().unwrap_or(0), &base_sha);
-        }
         Ok(Some(preface))
     }
 

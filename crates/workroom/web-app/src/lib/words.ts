@@ -51,9 +51,3 @@ export function failWords(turn: any) {
 }
 
 export const CHECK_WORDS: Record<string, [string, string]> = { running: ["check running", "info"], passed: ["check passed", "ok"], failed: ["check failed", "bad"], error: ["check could not run", "warn"] };
-// What the check on the commit a task started from says about the task's own result, in a few words.
-export function baseWords(c: any, b: any) {
-  if (!c || c.state === "passed" || c.state === "running" || !b || b.state === "running" || b.command !== c.command) return "";
-  return b.state === "passed" ? `It passed on ${short(b.head).slice(0, 7)}, where the task started.`
-    : `It did not pass on ${short(b.head).slice(0, 7)} either, where the task started: the failure may not be this task's.`;
-}

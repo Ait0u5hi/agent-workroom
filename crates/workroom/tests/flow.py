@@ -10,7 +10,7 @@ worktrees, the processes, the record) and not only what the API says.
 usage: flow.py WORKROOM [--keep]       exit 0 = every check held; the last line is the count
        `workroom-fence` must lie beside WORKROOM.
 """
-import json, os, pathlib, shutil, signal, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import json, os, pathlib, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
 
 WORKROOM = str(pathlib.Path(sys.argv[1]).resolve())
 FAKE = str(pathlib.Path(__file__).resolve().parent / "fake_claude.py")
@@ -28,7 +28,7 @@ def check(ok, what, detail=""):
 
 
 # The version of "Before you start" this program shows, as a script that accepts it must name it.
-CONSENT = "4"
+CONSENT = "5"
 
 
 class Workroom:
@@ -1065,7 +1065,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               "the page's setup gets the machine's checks, without the port this program listens on", json.dumps(d)[:400])
         v = w.ok("GET", "/api/settings")
         rows = {r["key"]: r for r in v["settings"]}
-        check(v["file"] == str(cfg) and len(rows) == 16 and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
+        check(v["file"] == str(cfg) and len(rows) == 15 and "rules.finish_unreviewed" not in rows and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
         check(rows["port"]["by"] == "flag" and rows["port"]["file_value"] == "7999" and rows["agent.program"]["by"] == "environment"
               and rows["agent.tools"]["by"] == "default", "and says what decided each one: a flag, a variable, the file or the default", json.dumps(rows)[:400])
         check(rows["agent.tools"]["widening"] and not rows["port"]["widening"] and not rows["home"]["page_can_change"]
@@ -1190,29 +1190,13 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         v = h.wait(t5, lambda v: len(record_of(h, t5, "check.run")) > n_runs and v["check"]["state"] != "running" and ended(v))
         check(v["check"]["state"] == "passed" and "installed-package" in v["check"]["output"] and "carried in deps" in v["check"]["output"],
               "named, it is carried in from the worktree, and the output says so", str(v["check"]))
-        # The base branch is checked too: on its tip after the check changed, so a base that fails shows first.
-        def base_of(pid, want, secs=40):
-            end = time.time() + secs
-            while time.time() < end:
-                p = next(x for x in h.ok("GET", "/api/state")["projects"] if x["id"] == pid)
-                if want(p.get("base_check")):
-                    return p["base_check"]
-                time.sleep(0.2)
-            raise AssertionError(f"timed out on the base check of project {pid}: {p.get('base_check')}")
-        tip = git(repo24, "rev-parse", "HEAD").strip()
-        b = base_of(p22["id"], lambda b: b and b["head"] == tip and b["command"] == "cat deps/lib.txt" and b["state"] != "running")
-        check(b["state"] == "failed" and b["current"] and b["task_id"] == 0,
-              "after the check changes, Workroom runs it on the base branch's tip too, and its result is beside the project", str(b))
-        check(any(e["action"] == "check.base" and e["detail"]["head"] == tip for e in h.ok("GET", "/api/record?limit=1000")["entries"]),
-              "the base branch's check is in the record")
-        v = h.task(t5)
-        check(v.get("base_check") and v["base_check"]["head"] == v["task"]["base_sha"] and v["base_check"]["state"] == "failed",
-              "a task shows the check on the commit it started from", str(v.get("base_check")))
-        n_base = len([e for e in h.ok("GET", "/api/record?limit=1000")["entries"] if e["action"] == "check.base"])
-        h.ok("POST", f"/api/projects/{p22['id']}/check-base")
-        base_of(p22["id"], lambda b: b and b["by"] == "person" and b["state"] != "running")
-        check(len([e for e in h.ok("GET", "/api/record?limit=1000")["entries"] if e["action"] == "check.base"]) == n_base + 1,
-              "the person can check the base branch by hand")
+        # The check is a task's: Workroom runs it on no branch of the person's own, and compares it with nothing.
+        time.sleep(1.0)
+        p_now = next(x for x in h.ok("GET", "/api/state")["projects"] if x["id"] == p22["id"])
+        status, _ = h.call("POST", f"/api/projects/{p22['id']}/check-base")
+        check("base_check" not in p_now and "base_check" not in h.task(t5) and status == 404
+              and not any(e["action"] == "check.base" for e in h.ok("GET", "/api/record?limit=1000")["entries"]),
+              "the project's base branch is not checked: no result beside the project or in a task, no entry in the record, no route", f"{status} {p_now}")
         # A check that could not run is not a failure: a prepare step that fails, or a program that is not there.
         h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": "cat deps/lib.txt", "prepare": "echo preparing; exit 3"})
         n_runs = len(record_of(h, t5, "check.run"))
@@ -1369,14 +1353,15 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
     def part23():
         """the person's rules"""
         home22, repo22 = base / "h22", new_repo(base / "repo22")
+        # The last variable was a rule on finishing, which is no more: it is read by nothing.
         rules = {"WORKROOM_RULES_EDITS": "allow", "WORKROOM_RULES_COMMANDS": "deny", "WORKROOM_RULES_FINISH_UNREVIEWED": "deny"}
         w = Workroom(home22, rules, accept=False).start(); others.append(w)
         c = w.ok("GET", "/api/consent")
         rows = {r["label"]: r["value"] for r in c["text"]["rules"]}
         check(rows.get("Change files") == "Goes ahead" and rows.get("Run commands") == "Refused"
-              and "after a review approved it" in rows.get("Finish a task", ""), "\"Before you start\" says the person's rules", str(rows))
+              and rows.get("Finish a task") == "Only when you press Finish", "\"Before you start\" says the person's rules", str(rows))
         w.ok("POST", "/api/consent", {"hash": c["hash"]})
-        check(w.ok("GET", "/api/state")["agent"]["rules"] == {"edits": "allow", "commands": "deny", "other_tools": "ask", "read_commands": "ask", "finish_unreviewed": "deny"},
+        check(w.ok("GET", "/api/state")["agent"]["rules"] == {"edits": "allow", "commands": "deny", "other_tools": "ask", "read_commands": "ask"},
               "the page is told the rules")
         pid = w.ok("POST", "/api/projects", {"path": str(repo22)})["id"]
         t = w.ok("POST", "/api/tasks", {"project_id": pid, "title": "Rules", "prompt": "write a.txt hello\nbash echo ran > b.txt\nsay done"})["id"]
@@ -1387,13 +1372,25 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               and not record_of(w, t, "permission.ask"), "an allowed kind goes ahead and a refused kind is refused, and neither asks", str(answers))
         check((wt / "a.txt").exists() and not (wt / "b.txt").exists(), "so the file is written and the command does not run")
         status, d = w.call("POST", f"/api/tasks/{t}/merge", {"anyway": True})
-        check(status == 409 and "rules.finish_unreviewed" in d.get("error", "") and not (repo22 / "a.txt").exists(),
-              "a task no review approved is not finished, even when asked to anyway", str(d))
+        check(status == 200 and (repo22 / "a.txt").exists() and record_of(w, t, "task.merge")[0]["merged_anyway"] is True,
+              "no rule stands between the person and finishing a task no review approved", str(d)[:300])
         w.kill(signal.SIGTERM)
+        # What the check of a base branch left, from before it was taken out, goes at the next start; a task's stays.
+        copies = home22 / "check-copies"
+        (copies / "p7" / "target").mkdir(parents=True); (copies / "p7" / "target" / "built.o").write_text("x")
+        (copies / "p7.index").write_text("x"); (copies / "t9000").mkdir(); (copies / "t9000" / "kept.o").write_text("x")
+        con = sqlite3.connect(home22 / "workroom.db")
+        for task_id in (0, 9000):
+            con.execute("INSERT INTO checks (task_id, project_id, head, command, by, state, started_ts) VALUES (?, 1, 'abc', 'true', 'workroom', 'passed', 1)", (task_id,))
+        con.commit(); con.close()
         no_edits = Workroom(home22, {"WORKROOM_RULES_EDITS": "deny"}, accept=False).start(); others.append(no_edits)
         c = no_edits.ok("GET", "/api/consent")
         check(c["accepted"] is False and "your rules" in c["changed"], "changed rules ask again, and say so", str(c["changed"]))
         no_edits.ok("POST", "/api/consent", {"hash": c["hash"]})
+        con = sqlite3.connect(home22 / "workroom.db")
+        left = [r[0] for r in con.execute("SELECT task_id FROM checks WHERE task_id IN (0, 9000)")]; con.close()
+        check(left == [9000] and not (copies / "p7").exists() and not (copies / "p7.index").exists() and (copies / "t9000" / "kept.o").exists(),
+              "a start removes what the check of a base branch left (its results and its copy), and nothing of a task's", f"{left} {sorted(x.name for x in copies.iterdir())}")
         status, d = no_edits.call("POST", "/api/tasks", {"project_id": pid, "title": "Edits", "prompt": "say x", "mode": "accept-edits"})
         check(status == 400 and "rules.edits" in d.get("error", ""), "a task cannot let an agent edit when the rules refuse edits", str(d))
         no_edits.kill(signal.SIGTERM)
@@ -1461,7 +1458,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         w.ok("POST", f"/api/tasks/{to}/stop")
         v = w.ok("GET", f"/api/projects/{po}/settings")
         rows = {r["key"]: r for r in v["settings"]}
-        check(v["path"] == str(other) and len(rows) == 9 and rows["rules.commands"]["value"] is None and rows["rules.commands"]["every_project"] is None
+        check(v["path"] == str(other) and len(rows) == 8 and rows["rules.commands"]["value"] is None and rows["rules.commands"]["every_project"] is None
               and "restart" not in v, "the page lists the settings a project can have, none of them its own yet", json.dumps(v)[:400])
         status, d = w.call("POST", f"/api/projects/{po}/settings", {"key": "agent.program", "value": "/bin/sh"})
         check(status == 400 and "/bin/sh" not in cfg.read_text(), "the page refuses a setting a project cannot have", str(d))
@@ -1596,8 +1593,9 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         t = new("Decide", f"argv\nwritenow d.txt d\nsay Looked at it.\nDECISION: {keep}\nsay DECISION: {drop}\nsay DECISION: {guess}\nsay DECISION: just do it\n"
                 f"reviewer: say DECISION: {keep}\nreviewer: verdict APPROVE", proj=p30)
         h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle)
-        check(any("DECISION:" in x and "this project's areas: storage, docs" in x for x in says(v)),
-              "the author is told how to report a decision, with the project's areas", next((x for x in says(v) if "--append-system-prompt" in x), "")[:400])
+        told = next((x for x in says(v) if "--append-system-prompt" in x), "")
+        check("--append-system-prompt" in told and "DECISION" not in told and "storage, docs" not in told,
+              "Workroom does not tell the author to report decisions: its note says where the agent runs and no more", told[:600])
         got = [e["data"] for e in v["events"] if e["kind"] == "decision"]
         check([(d["area"], d["choice"], d["options"], d["reversible"]) for d in got] == [("data", "drop the old table", ["drop the old table", "keep it"], False),
               ("docs", "write it in English", ["write it in English", "French"], False)],
@@ -1642,8 +1640,9 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         lines += [one("deps", "add the crate", "write it by hand"), one("notes", "short notes", "long notes"), one("notes", "delete the notes", "keep them", False)]
         t = new("Levels", "argv\nwritenow l.txt l\n" + "\n".join(lines), proj=p31)
         h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle)
-        check(any("ask the person and wait for their answer, then report the decision with what they chose: deps." in x for x in says(v)),
-              "the author is told to ask first in the areas set so", next((x for x in says(v) if "--append-system-prompt" in x), "")[-300:])
+        told = next((x for x in says(v) if "--append-system-prompt" in x), "")
+        check("--append-system-prompt" in told and "ask the person and wait" not in told and "deps" not in told,
+              "Workroom does not tell the author to ask first in an area: the level is what its decisions are kept as", told[-300:])
         shown = [e["data"] for e in v["events"] if e["kind"] == "decision"]
         check(len(shown) == 12 and not any(d["choice"] == "short notes" for d in shown) and any(d["choice"] == "delete the notes" and d["level"] == "alone" for d in shown),
               "a decision made alone is not shown as it is made, unless it may not be undone easily", str([d["choice"] for d in shown]))

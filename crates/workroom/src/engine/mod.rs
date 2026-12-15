@@ -561,6 +561,7 @@ impl Engine {
             }),
         )?;
         engine.forget_running_checks();
+        engine.drop_base_check_leftovers();
         engine.recover();
         engine.probe_agents();
         Ok(engine)
@@ -903,8 +904,6 @@ impl Engine {
                 .unwrap_or_default();
             let a = agents.for_dir(&dir);
             project["own_settings"] = json!(own);
-            // The last check of its base branch, so a broken base shows before any task runs.
-            project["base_check"] = self.base_check(project["id"].as_i64().unwrap_or(0), None);
             // What a person allowed for every task of this project, in answer to a request.
             project["allowed"] = allowed_rows(
                 granted
@@ -928,7 +927,6 @@ impl Engine {
                     "commands": a.rules.commands.word(),
                     "other_tools": a.rules.other_tools.word(),
                     "read_commands": if a.rules.read_commands { "allow" } else { "ask" },
-                    "finish_unreviewed": if a.rules.finish_unreviewed { "allow" } else { "deny" },
                 },
             });
         }
@@ -979,7 +977,6 @@ impl Engine {
                     "commands": agent.rules.commands.word(),
                     "other_tools": agent.rules.other_tools.word(),
                     "read_commands": if agent.rules.read_commands { "allow" } else { "ask" },
-                    "finish_unreviewed": if agent.rules.finish_unreviewed { "allow" } else { "deny" },
                 },
             },
             "projects": projects,
@@ -1099,8 +1096,6 @@ impl Engine {
             "rules": self.grants(task_id).iter().map(|g| if !g.project { g.words() } else if chat { format!("{} (every quick chat)", g.words()) } else { format!("{} (this project)", g.words()) }).collect::<Vec<_>>(),
             "review": review,
             "check": self.last_check(task_id),
-            // The check of the commit the task started from (or was last updated to), when it ran.
-            "base_check": self.base_check(project["id"].as_i64().unwrap_or(0), task["base_sha"].as_str()),
             "queued": self.queued(task_id)?,
             "events_cut": events.len() >= MAX_VIEW_EVENTS,
             "events": Self::parse_events(events),
