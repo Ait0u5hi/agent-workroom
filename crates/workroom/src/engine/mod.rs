@@ -663,6 +663,12 @@ impl Engine {
     ) -> Result<u64, String> {
         // An entry about a task or a project says which organization it happened in, unless its writer said so.
         let mut detail = detail;
+        // An entry written while a workflow's list of actions runs says who or what set that run off.
+        if !detail.contains_key("principal") {
+            if let Some(principal) = actions::acting_for() {
+                detail.insert("principal".into(), LValue::Str(principal));
+            }
+        }
         if !detail.contains_key("org") {
             if let Some(org) = self.org_of_subject(subject, &detail) {
                 detail.insert("org".into(), LValue::Str(org));

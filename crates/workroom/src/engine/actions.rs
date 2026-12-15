@@ -56,6 +56,18 @@ pub(super) fn command_copy(task_id: i64) -> String {
     format!("w{task_id}")
 }
 
+thread_local! {
+    /// The person or event that set off the list of actions this thread is carrying out, while it does.
+    static ACTING_FOR: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Who or what set off the workflow's run that this thread is carrying out, when it is carrying one out. Every
+/// entry the run writes to the record names it (`Engine::rec_map`), whichever part of the engine writes the
+/// entry: the start of a task, a prompt sent, a prompt file kept.
+pub(super) fn acting_for() -> Option<String> {
+    ACTING_FOR.with(|p| p.borrow().clone())
+}
+
 /// The record's actor for what a workflow does.
 fn actor_of(org: &str, workflow: &str) -> String {
     format!("workflow:{org}/{workflow}")
@@ -449,7 +461,15 @@ impl Engine {
 
     /// Run the list the task's step has for `trigger`; when an action moves the task, run the new step's `enter`
     /// list, and so on, until the task rests.
-    fn flow_chain(self: &Arc<Self>, task_id: i64, trigger: &str, mut chain: Chain) {
+    fn flow_chain(self: &Arc<Self>, task_id: i64, trigger: &str, chain: Chain) {
+        // What this thread writes until the run ends is the run's. A run can begin inside another's thread (an
+        // item's end sets off `children_done` on the item that made it): that one's principal comes back after.
+        let outer = ACTING_FOR.with(|p| p.replace(Some(chain.cause.principal.clone())));
+        self.flow_chain_run(task_id, trigger, chain);
+        ACTING_FOR.with(|p| *p.borrow_mut() = outer);
+    }
+
+    fn flow_chain_run(self: &Arc<Self>, task_id: i64, trigger: &str, mut chain: Chain) {
         let mut trigger = trigger.to_string();
         loop {
             let Ok(task) = self.row("tasks", task_id) else {
@@ -1651,7 +1671,7 @@ impl Engine {
                 task_id,
                 "workroom",
                 "workflow.interrupted",
-                json!({"step": task["step"], "was_running": running, "run_again": false}),
+                json!({"step": task["step"], "was_running": running, "run_again": false, "principal": "workroom"}),
             );
             self.emit(
                 task_id,

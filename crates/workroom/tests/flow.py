@@ -2802,6 +2802,18 @@ def workflow_actions(base, others):
         check((v["task"]["workflow"], v["task"]["step"], v["task"]["state"]) == ("simple", "doing", "idle") and v["workflow"]["builtin"] and v["workflow"]["offered"] == []
               and not v["workflow"]["waiting"] and entries(plain, "workflow.action") == [] and entries(plain, "task.move") == [] and s == 409 and "built-in" in said.get("error", ""),
               "a task on the built-in workflow runs nothing by itself, whatever its agent says, and takes no outcome", f"{v['workflow']} {said}")
+
+        # Whatever a workflow's run wrote to the record names who or what set that run off.
+        all_of = h.ok("GET", "/api/record?limit=20000")["entries"]
+        by_workflow = [e for e in all_of if e["actor"].startswith("workflow:")]
+        bare = sorted({e["action"] for e in by_workflow if not e["detail"].get("principal")})
+        kinds = {e["action"] for e in by_workflow}
+        principals = {e["detail"].get("principal", "").split(":")[0] for e in by_workflow}
+        check(bare == [] and {"workflow.action", "workflow.flag", "workflow.prompt", "task.move", "task.start", "task.create", "prompt.send"} <= kinds
+              and principals == {"person", "turn", "item", "children"}
+              and all(e["detail"].get("principal") == "workroom" for e in all_of if e["action"] == "workflow.interrupted"),
+              "every entry a workflow's run wrote (an action, a move, a start, a prompt sent, a prompt file kept, an item made) names the person or event that set the run off",
+              f"{bare} {sorted(kinds)} {principals}")
         h.kill(signal.SIGTERM)
     except Exception as e:
         import traceback
