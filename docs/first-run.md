@@ -109,7 +109,7 @@ How it is kept:
 - A script can pass `workroom setup --accept VERSION` or `workroom consent accept VERSION`, which work only with the
   current version number, so nobody accepts text they have not seen. There is no "yes to everything" flag for this
   step.
-- Every start of an agent asks first: a task's start, a follow-up, a review, an update and a retry.
+- Every start of an agent asks first: a task's start, a follow-up, an update and a retry.
 
 ## 3. Settings
 

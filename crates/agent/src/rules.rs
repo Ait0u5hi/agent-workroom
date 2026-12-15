@@ -1,4 +1,4 @@
-//! Who answers when the agent asks to use a tool (a rule, its role, or the person), and what a reviewer decided.
+//! Who answers when the agent asks to use a tool: a rule or the person.
 
 /// Who answers a request to use a tool.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -8,16 +8,6 @@ pub enum Decision {
     Ask,
 }
 
-/// Tools that only read the work copy: Claude Code's by name, and an ACP agent's by the kind it gives a tool call.
-const READ_ONLY_TOOLS: [&str; 7] = [
-    "Read",
-    "Glob",
-    "Grep",
-    "LS",
-    "acp:read",
-    "acp:search",
-    "acp:think",
-];
 /// How the tool of an ACP agent's request is named here: by the kind the agent gives it (`read`, `edit`, `delete`,
 /// `move`, `search`, `execute`, `think`, `fetch`, `switch_mode` or `other`), not by the agent's own name for it, which
 /// differs from program to program. A request with no kind, or one this program does not know, is `acp:other`.
@@ -41,8 +31,6 @@ pub fn acp_tool(kind: Option<&str>) -> String {
 }
 /// The tool by which the agent asks the person a question. Only a person can answer it.
 pub const QUESTION_TOOL: &str = "AskUserQuestion";
-/// The tools a reviewer is started with.
-pub const REVIEWER_TOOLS: &str = "Read,Glob,Grep";
 
 /// What a rule of the person's says about a kind of request: let it through, ask the person, or refuse it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -310,22 +298,7 @@ pub fn suggest_prefix(command: &str) -> Option<String> {
 /// Who answers when the agent asks to use `tool`, running `command` when the tool runs one. `grants` are the "always
 /// allow" answers a person gave in this task and in its project; `rules` are the person's standing rules. A question
 /// to the person is always theirs to answer, and a rule that refuses a kind of request wins over any grant.
-pub fn decide(
-    role: &str,
-    tool: &str,
-    command: Option<&str>,
-    grants: &[Grant],
-    rules: &Rules,
-) -> Decision {
-    if role == "reviewer" {
-        return if READ_ONLY_TOOLS.contains(&tool) {
-            Decision::Allow("a reviewer may read")
-        } else {
-            Decision::Deny(
-                "A reviewer reads the change and reports. It changes nothing and runs nothing.",
-            )
-        };
-    }
+pub fn decide(tool: &str, command: Option<&str>, grants: &[Grant], rules: &Rules) -> Decision {
     if tool == QUESTION_TOOL {
         return Decision::Ask;
     }
@@ -358,24 +331,6 @@ pub fn decide(
 /// Why a command that only reads went ahead.
 pub const READS: &str = "it only reads files, and the person's rules let such commands go ahead";
 
-/// What a reviewer decided: `approve`, `request_changes` or nothing. Its last line that starts with `VERDICT:` counts,
-/// and no earlier one, also when the last one says something else.
-pub fn verdict_of(text: &str) -> Option<&'static str> {
-    let said = text.lines().rev().find_map(|line| {
-        line.trim()
-            .trim_matches(['*', '`', ' '])
-            .to_ascii_uppercase()
-            .strip_prefix("VERDICT:")
-            .map(|rest| rest.trim_matches(['*', '`', ' ']).to_string())
-    })?;
-    // The whole word decides: APPROVE_WITH_CHANGES is not an approval.
-    match said.trim_end_matches(['.', '!']).replace(' ', "_").as_str() {
-        "APPROVE" | "APPROVED" => Some("approve"),
-        "REQUEST_CHANGES" => Some("request_changes"),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -402,28 +357,6 @@ mod tests {
         );
         assert!(!both.read_commands);
         assert_eq!(open.stricter(&open), open);
-    }
-
-    #[test]
-    fn a_reviewer_reads_and_nothing_else() {
-        assert!(matches!(
-            decide("reviewer", "Read", None, &[], &Rules::default()),
-            Decision::Allow(_)
-        ));
-        assert!(matches!(
-            decide("reviewer", "Write", None, &[], &Rules::default()),
-            Decision::Deny(_)
-        ));
-        assert!(matches!(
-            decide(
-                "reviewer",
-                "Bash",
-                None,
-                &[Grant::task("Bash")],
-                &Rules::default()
-            ),
-            Decision::Deny(_)
-        ));
     }
 
     fn with(pairs: &[(&str, &str)]) -> Result<Rules, String> {
@@ -465,55 +398,29 @@ mod tests {
             ("WORKROOM_RULES_COMMANDS", "deny"),
         ])
         .unwrap();
-        assert!(matches!(
-            decide("author", "Write", None, &[], &r),
-            Decision::Allow(_)
-        ));
-        assert!(matches!(
-            decide("author", "Edit", None, &[], &r),
-            Decision::Allow(_)
-        ));
-        assert!(matches!(
-            decide("author", "Bash", None, &[], &r),
-            Decision::Deny(_)
-        ));
+        assert!(matches!(decide("Write", None, &[], &r), Decision::Allow(_)));
+        assert!(matches!(decide("Edit", None, &[], &r), Decision::Allow(_)));
+        assert!(matches!(decide("Bash", None, &[], &r), Decision::Deny(_)));
         // A refusal in the rules is not undone by an "always allow" given in a task.
         assert!(matches!(
-            decide("author", "Bash", Some("ls"), &[Grant::task("Bash")], &r),
+            decide("Bash", Some("ls"), &[Grant::task("Bash")], &r),
             Decision::Deny(_)
         ));
-        assert_eq!(decide("author", "WebFetch", None, &[], &r), Decision::Ask);
-        // A question is the person's, whatever the rules; a reviewer reads, whatever the rules.
+        assert_eq!(decide("WebFetch", None, &[], &r), Decision::Ask);
+        // A question is the person's, whatever the rules.
         let all = with(&[("WORKROOM_RULES_OTHER_TOOLS", "allow")]).unwrap();
-        assert_eq!(
-            decide("author", QUESTION_TOOL, None, &[], &all),
-            Decision::Ask
-        );
-        assert!(matches!(
-            decide("reviewer", "Write", None, &[], &r),
-            Decision::Deny(_)
-        ));
+        assert_eq!(decide(QUESTION_TOOL, None, &[], &all), Decision::Ask);
     }
 
     #[test]
     fn an_author_asks_until_a_person_made_a_rule_and_a_question_always_asks() {
-        assert_eq!(
-            decide("author", "Write", None, &[], &Rules::default()),
-            Decision::Ask
-        );
+        assert_eq!(decide("Write", None, &[], &Rules::default()), Decision::Ask);
         assert!(matches!(
-            decide(
-                "author",
-                "Write",
-                None,
-                &[Grant::task("Write")],
-                &Rules::default()
-            ),
+            decide("Write", None, &[Grant::task("Write")], &Rules::default()),
             Decision::Allow(_)
         ));
         assert_eq!(
             decide(
-                "author",
                 QUESTION_TOOL,
                 None,
                 &[Grant::task(QUESTION_TOOL)],
@@ -564,19 +471,18 @@ mod tests {
             project: false,
         };
         let r = Rules::default();
-        let ask = |c: &str| decide("author", "Bash", Some(c), std::slice::from_ref(&g), &r);
+        let ask = |c: &str| decide("Bash", Some(c), std::slice::from_ref(&g), &r);
         assert!(matches!(ask("cargo test -p agent"), Decision::Allow(_)));
         assert_eq!(ask("cargo build"), Decision::Ask);
         assert_eq!(ask("cargo test; rm -rf ."), Decision::Ask);
         assert_eq!(
-            decide("author", "Bash", None, std::slice::from_ref(&g), &r),
+            decide("Bash", None, std::slice::from_ref(&g), &r),
             Decision::Ask,
             "a request with no command is not covered by a prefix"
         );
         // A prefix grant is for its own tool only.
         assert_eq!(
             decide(
-                "author",
                 "acp:execute",
                 Some("cargo test"),
                 std::slice::from_ref(&g),
@@ -587,7 +493,7 @@ mod tests {
         // The rules still win: a grant does not undo a refusal.
         let deny = with(&[("WORKROOM_RULES_COMMANDS", "deny")]).unwrap();
         assert!(matches!(
-            decide("author", "Bash", Some("cargo test"), &[g], &deny),
+            decide("Bash", Some("cargo test"), &[g], &deny),
             Decision::Deny(_)
         ));
     }
@@ -595,14 +501,14 @@ mod tests {
     #[test]
     fn a_command_that_only_reads_goes_ahead_unless_the_rules_say_otherwise() {
         let d = Rules::default();
-        let run = |c: &str, r: &Rules| decide("author", "Bash", Some(c), &[], r);
+        let run = |c: &str, r: &Rules| decide("Bash", Some(c), &[], r);
         assert_eq!(run("cat a.txt | head -5", &d), Decision::Allow(READS));
         assert_eq!(
-            decide("author", "acp:execute", Some("ls -la"), &[], &d),
+            decide("acp:execute", Some("ls -la"), &[], &d),
             Decision::Allow(READS)
         );
         assert_eq!(run("cat a.txt; rm a.txt", &d), Decision::Ask);
-        assert_eq!(decide("author", "Bash", None, &[], &d), Decision::Ask);
+        assert_eq!(decide("Bash", None, &[], &d), Decision::Ask);
         let ask = with(&[(READ_COMMANDS_VAR, "ask")]).unwrap();
         assert!(!ask.read_commands);
         assert_eq!(run("ls", &ask), Decision::Ask);
@@ -610,13 +516,6 @@ mod tests {
         assert!(
             matches!(run("ls", &deny), Decision::Deny(_)),
             "a refusal of commands refuses reading ones too"
-        );
-        assert!(
-            matches!(
-                decide("reviewer", "Bash", Some("ls"), &[], &d),
-                Decision::Deny(_)
-            ),
-            "a reviewer runs nothing"
         );
         assert!(with(&[(READ_COMMANDS_VAR, "deny")])
             .unwrap_err()
@@ -631,39 +530,13 @@ mod tests {
             project: true,
         };
         assert_eq!(
-            decide(
-                "author",
-                "Write",
-                None,
-                std::slice::from_ref(&g),
-                &Rules::default()
-            ),
+            decide("Write", None, std::slice::from_ref(&g), &Rules::default()),
             Decision::Allow("allowed for this project by a person")
         );
         assert_eq!(
-            decide(
-                "author",
-                "Write",
-                None,
-                &[g, Grant::task("Write")],
-                &Rules::default()
-            ),
+            decide("Write", None, &[g, Grant::task("Write")], &Rules::default()),
             Decision::Allow("allowed for the rest of this task by a person")
         );
-        assert!(matches!(
-            decide(
-                "reviewer",
-                "Write",
-                None,
-                &[Grant {
-                    tool: "Write".into(),
-                    prefix: String::new(),
-                    project: true
-                }],
-                &Rules::default()
-            ),
-            Decision::Deny(_)
-        ));
     }
 
     #[test]
@@ -693,29 +566,6 @@ mod tests {
         assert_eq!(
             command_of("acp:execute", &serde_json::json!({"command": 3})),
             None
-        );
-    }
-
-    #[test]
-    fn the_last_verdict_line_decides() {
-        assert_eq!(verdict_of("fine\nVERDICT: APPROVE"), Some("approve"));
-        assert_eq!(
-            verdict_of("VERDICT: APPROVE\nmore\n**VERDICT: REQUEST_CHANGES**\n"),
-            Some("request_changes")
-        );
-        assert_eq!(verdict_of("I approve"), None);
-        assert_eq!(verdict_of("VERDICT: MAYBE"), None);
-        assert_eq!(verdict_of("VERDICT: APPROVE_WITH_CHANGES"), None);
-        assert_eq!(
-            verdict_of("VERDICT: APPROVE\nOn a second look:\nVERDICT: UNSURE"),
-            None,
-            "an earlier approval counted"
-        );
-        assert_eq!(verdict_of("**VERDICT:** APPROVE"), Some("approve"));
-        assert_eq!(verdict_of("VERDICT: APPROVE."), Some("approve"));
-        assert_eq!(
-            verdict_of("VERDICT: request changes"),
-            Some("request_changes")
         );
     }
 }

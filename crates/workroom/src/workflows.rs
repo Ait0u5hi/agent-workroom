@@ -143,8 +143,8 @@ steps:
 ";
 
 /// The step of the built-in workflow a task is in, by the state Workroom keeps for it. A task that was never
-/// started is to do; a merged one is done; a discarded one is stopped; everything between (an agent at work, a
-/// review running, work that waits for the person) is doing.
+/// started is to do; a merged one is done; a discarded one is stopped; everything between (an agent at work, work
+/// that waits for the person) is doing.
 pub fn builtin_step(state: &str) -> &'static str {
     match state {
         "new" => "todo",
@@ -1853,9 +1853,7 @@ steps:
         for (state, step) in [
             ("new", "todo"),
             ("working", "doing"),
-            ("reviewing", "doing"),
             ("idle", "doing"),
-            ("reviewed", "doing"),
             ("merged", "done"),
             ("discarded", "stopped"),
         ] {

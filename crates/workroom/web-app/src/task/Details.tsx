@@ -32,18 +32,17 @@ export function Details({ v, st, files, diffPending, fileCount, onClose, childre
   const mins = Math.round(spent / 60);
   const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
   const pending = v.permissions.length;
-  const stage = stageOf({ ...task, pending, review: v.review?.verdict ?? "", review_current: v.review?.current });
-  const agentWords: [string, string] = ({ asks: ["waiting on you", "warn"], failed: ["turn failed", "bad"], running: [task.state === "reviewing" ? "reviewing" : "working", "ok"], yours: ["your turn", "warn"], reviewed: ["review done", "ok"], finished: ["finished", ""], chat: ["answered", ""], new: ["not started", ""], other: [task.state, ""] } as Record<string, [string, string]>)[stage];
-  const r = v.review;
+  const stage = stageOf({ ...task, pending });
+  const agentWords: [string, string] = ({ asks: ["waiting on you", "warn"], failed: ["turn failed", "bad"], running: ["working", "ok"], yours: ["your turn", "warn"], finished: ["finished", ""], chat: ["answered", ""], new: ["not started", ""], other: [task.state, ""] } as Record<string, [string, string]>)[stage];
   const denied = v.events.filter((e: any) => e.kind === "answer" && e.data?.decision === "deny").length;
   const a = st?.agent ?? {};
   const fence: string[] = [...v.events].reverse().find((e: any) => e.kind === "note" && /^Sandbox ready/.test(e.data?.text ?? ""))?.data?.lines ?? [];
   const sees = fence.find((l) => /sees/.test(l));
   const chat = !!v.chat;
-  const [word, cls] = chat && ["idle", "reviewed"].includes(task.state) ? CHAT_IDLE : ({ new: ["not started", ""], working: ["agent working", "info"], reviewing: ["under review", "info"], idle: ["ready for you", "warn"], reviewed: ["reviewed", "ok"], merged: ["finished", "ok"], discarded: ["discarded", ""] } as Record<string, [string, string]>)[task.state] ?? [task.state, ""];
+  const [word, cls] = chat && task.state === "idle" ? CHAT_IDLE : ({ new: ["not started", ""], working: ["agent working", "info"], idle: ["ready for you", "warn"], merged: ["finished", "ok"], discarded: ["discarded", ""] } as Record<string, [string, string]>)[task.state] ?? [task.state, ""];
   const pill = pending > 0 ? <span className="pill bad">needs your answer</span>
-    : ["idle", "reviewed"].includes(task.state) && task.last_turn?.state === "failed" ? <span className="pill bad" title={task.last_turn.outcome ?? ""}>turn failed</span>
-    : <span className={`pill ${cls} ${["working", "reviewing"].includes(task.state) ? "live" : ""}`}>{word}</span>;
+    : task.state === "idle" && task.last_turn?.state === "failed" ? <span className="pill bad" title={task.last_turn.outcome ?? ""}>turn failed</span>
+    : <span className={`pill ${cls} ${task.state === "working" ? "live" : ""}`}>{word}</span>;
   const c = v.check;
   return (
     <aside id="details" className="details" aria-label="Details of this task">
@@ -62,7 +61,6 @@ export function Details({ v, st, files, diffPending, fileCount, onClose, childre
       <KV id="d-status" className="kv mono small" pairs={[
         ["agent", agentWords[0], agentWords[1]],
         ["diff", diffPending ? "…" : files.length ? `+${add} −${del} · ${fileCount} file${fileCount === 1 ? "" : "s"}` : "no change yet"],
-        !chat && ["review", r ? `${r.verdict === "approve" ? "approve" : r.verdict === "request_changes" ? "changes asked" : "no verdict"}${r.current ? "" : " (out of date)"}` : "not yet", r ? (r.verdict === "approve" && r.current ? "ok" : "warn") : ""],
         !chat && ["check", !project.check_command ? "none set (Tasks, under Projects)" : !c ? "not run yet" : `${(CHECK_WORDS[c.state] ?? [c.state])[0].replace(/^check /, "")}${c.current || c.state === "running" ? "" : " (earlier commit)"}`,
           !c ? "" : c.state === "passed" && c.current ? "ok" : c.state === "running" ? "" : c.state === "passed" ? "warn" : "bad"],
         ["denied", String(denied), denied ? "bad" : ""]]} />

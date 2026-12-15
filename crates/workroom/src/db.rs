@@ -7,6 +7,9 @@ use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Params};
 use serde_json::{json, Map, Value};
 
+/// Earlier versions kept the decisions agents reported in three more tables (`decisions`, `decision_reversals`,
+/// `decision_levels`) and a column `projects.decision_areas`. This version makes none of them and reads none: a
+/// database that has them keeps them, with every row, untouched (`migrate` does not name them).
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
   base_branch TEXT NOT NULL, created_ts INTEGER NOT NULL);
@@ -36,14 +39,6 @@ CREATE TABLE IF NOT EXISTS checks (id INTEGER PRIMARY KEY, task_id INTEGER NOT N
   by TEXT NOT NULL DEFAULT 'workroom', state TEXT NOT NULL, exit_code INTEGER, output TEXT NOT NULL DEFAULT '', why TEXT NOT NULL DEFAULT '',
   started_ts INTEGER NOT NULL, ended_ts INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS checks_task ON checks (task_id, id);
-CREATE TABLE IF NOT EXISTS decisions (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, session_id INTEGER NOT NULL,
-  turn_id INTEGER NOT NULL, area TEXT NOT NULL, options TEXT NOT NULL, choice TEXT NOT NULL, reason TEXT NOT NULL,
-  reversible INTEGER NOT NULL, ts INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS decisions_ts ON decisions (ts);
-CREATE TABLE IF NOT EXISTS decision_reversals (decision_id INTEGER PRIMARY KEY, choice TEXT NOT NULL, reason TEXT NOT NULL,
-  entry INTEGER NOT NULL, ts INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS decision_levels (project_id INTEGER NOT NULL, area TEXT NOT NULL, level TEXT NOT NULL DEFAULT 'report',
-  quiet_until INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (project_id, area));
 CREATE TABLE IF NOT EXISTS queued (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, text TEXT NOT NULL,
   extra TEXT NOT NULL DEFAULT '', now INTEGER NOT NULL DEFAULT 0, created_ts INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS queued_task ON queued (task_id, id);
@@ -71,7 +66,8 @@ pub fn open(path: &Path) -> Result<Connection, String> {
 /// Columns that came after the first build. A database made by an earlier build gets them added.
 pub fn migrate(conn: &Connection) -> Result<(), String> {
     for (table, column) in [
-        // the commit a reviewer was shown: an approval counts for that commit only
+        // the commit a reviewer of an earlier version was shown. Nothing writes it now; kept so that a database
+        // of any age has the same columns
         ("sessions", "reviewed_head"),
         // why the last attempt to bring this session's work out of its sandbox failed, if it did
         ("sessions", "work_pending"),
@@ -87,8 +83,6 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("sessions", "agent_cost"),
         // for a command tool: the words a command must start with for an "always allow" to cover it; empty is all
         ("rules", "prefix"),
-        // the areas the person sorts this project's decisions by, separated by commas; empty is none
-        ("projects", "decision_areas"),
         // the kind of agent chosen for the task, by its word; empty is the one its project runs
         ("tasks", "kind"),
         // how hard the agent thinks (an effort or thinking level the agent offers); empty leaves it to the agent
@@ -132,10 +126,6 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         }
     }
     for (table, column, kind) in [
-        // the number of the decision's entry in the record, which a reversal names; 0 for one kept before there was
-        ("decisions", "entry", "INTEGER NOT NULL DEFAULT 0"),
-        // the record's tier for it: 1 made alone, 2 made and reported, 3 asked before acting
-        ("decisions", "tier", "INTEGER NOT NULL DEFAULT 2"),
         // where a waiting message stands among its task's: they go lowest first; 0 for one kept before there was
         ("queued", "pos", "INTEGER NOT NULL DEFAULT 0"),
         // the project a check ran for
@@ -151,7 +141,21 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
                 .map_err(err)?;
         }
     }
+    retired_states(conn)?;
     workflows(conn)
+}
+
+/// Earlier versions ran a review of their own, and a task could be `reviewing` (the review's turn was running) or
+/// `reviewed` (it had ended with a verdict). This version has neither state: such a task is work that waits for the
+/// person, which is `idle`. Only the state's word changes. The review's session, its turns, its verdict and
+/// summary, the task's events and the record's entries stay as they were written.
+fn retired_states(conn: &Connection) -> Result<(), String> {
+    conn.execute(
+        "UPDATE tasks SET state = 'idle' WHERE state IN ('reviewing', 'reviewed')",
+        [],
+    )
+    .map_err(err)?;
+    Ok(())
 }
 
 /// The built-in workflow is kept as a version like any other, and a task from before workflows is on it, in the
@@ -263,15 +267,7 @@ mod tests {
         use crate::workflows::{builtin, builtin_step, sha_of, BUILTIN_TEXT};
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(SCHEMA).unwrap();
-        let states = [
-            "new",
-            "working",
-            "reviewing",
-            "idle",
-            "reviewed",
-            "merged",
-            "discarded",
-        ];
+        let states = ["new", "working", "idle", "merged", "discarded"];
         for state in states {
             exec(
                 &conn,
@@ -311,5 +307,118 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn a_task_an_earlier_version_left_under_review_waits_for_the_person_with_its_history_kept() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        for (state, note) in [
+            ("reviewing", ""),
+            ("reviewed", "review: approve"),
+            ("idle", "done"),
+            ("merged", "merged"),
+        ] {
+            exec(
+                &conn,
+                "INSERT INTO tasks (project_id, title, prompt, state, note, created_ts) VALUES (1, 't', 'p', ?1, ?2, 1)",
+                params![state, note],
+            )
+            .unwrap();
+        }
+        // What the review of task 2 left: its session with a verdict and a summary, and its events.
+        exec(
+            &conn,
+            "INSERT INTO sessions (task_id, role, agent, state, verdict, summary, created_ts) VALUES (2, 'reviewer', 'a', 'ended', 'approve', 'fine', 1)",
+            [],
+        )
+        .unwrap();
+        exec(
+            &conn,
+            "INSERT INTO events (ts, task_id, session_id, kind, data) VALUES (1, 2, 1, 'review', '{\"verdict\":\"approve\"}')",
+            [],
+        )
+        .unwrap();
+        // The tables an earlier version kept agents' decisions in, as it made them, with a row each.
+        conn.execute_batch(
+            "CREATE TABLE decisions (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, session_id INTEGER NOT NULL,
+               turn_id INTEGER NOT NULL, area TEXT NOT NULL, options TEXT NOT NULL, choice TEXT NOT NULL, reason TEXT NOT NULL,
+               reversible INTEGER NOT NULL, ts INTEGER NOT NULL, entry INTEGER NOT NULL DEFAULT 0, tier INTEGER NOT NULL DEFAULT 2);
+             CREATE TABLE decision_reversals (decision_id INTEGER PRIMARY KEY, choice TEXT NOT NULL, reason TEXT NOT NULL,
+               entry INTEGER NOT NULL, ts INTEGER NOT NULL);
+             CREATE TABLE decision_levels (project_id INTEGER NOT NULL, area TEXT NOT NULL, level TEXT NOT NULL DEFAULT 'report',
+               quiet_until INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (project_id, area));
+             ALTER TABLE projects ADD COLUMN decision_areas TEXT NOT NULL DEFAULT '';
+             INSERT INTO projects (name, path, base_branch, created_ts, decision_areas) VALUES ('p', '/x', 'main', 1, 'ci, docs');
+             INSERT INTO decisions (task_id, session_id, turn_id, area, options, choice, reason, reversible, ts, entry, tier)
+               VALUES (2, 1, 1, 'ci', '[]', 'x', 'y', 1, 1, 7, 2);
+             INSERT INTO decision_reversals (decision_id, choice, reason, entry, ts) VALUES (1, 'z', 'w', 8, 2);
+             INSERT INTO decision_levels (project_id, area, level) VALUES (1, 'ci', 'alone');",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        migrate(&conn).unwrap();
+        let tasks = rows(&conn, "SELECT state, note, step FROM tasks ORDER BY id", []).unwrap();
+        let got: Vec<(&str, &str, &str)> = tasks
+            .iter()
+            .map(|t| {
+                (
+                    t["state"].as_str().unwrap(),
+                    t["note"].as_str().unwrap(),
+                    t["step"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("idle", "", "doing"),
+                ("idle", "review: approve", "doing"),
+                ("idle", "done", "doing"),
+                ("merged", "merged", "done"),
+            ],
+            "the two retired states are work that waits for the person; nothing else of the row changes"
+        );
+        let session = one(
+            &conn,
+            "SELECT role, state, verdict, summary FROM sessions",
+            [],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            session,
+            json!({"role": "reviewer", "state": "ended", "verdict": "approve", "summary": "fine"}),
+            "the review's session is kept as it was written"
+        );
+        let event = one(&conn, "SELECT kind, data FROM events", [])
+            .unwrap()
+            .unwrap();
+        assert_eq!(event["kind"], "review");
+        // The decisions an earlier version kept are not read any more, and not removed: every row is as it was.
+        let kept = one(
+            &conn,
+            "SELECT d.area, d.choice, d.entry, r.choice AS instead, l.level, p.decision_areas FROM decisions d \
+             JOIN decision_reversals r ON r.decision_id = d.id JOIN decision_levels l ON l.area = d.area \
+             JOIN projects p ON p.id = l.project_id",
+            [],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            kept,
+            json!({"area": "ci", "choice": "x", "entry": 7, "instead": "z", "level": "alone", "decision_areas": "ci, docs"})
+        );
+        // A database made by this version has none of them.
+        let fresh = Connection::open_in_memory().unwrap();
+        fresh.execute_batch(SCHEMA).unwrap();
+        migrate(&fresh).unwrap();
+        let tables = rows(
+            &fresh,
+            "SELECT name FROM sqlite_master WHERE name LIKE 'decision%'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(tables, Vec::<Value>::new());
     }
 }

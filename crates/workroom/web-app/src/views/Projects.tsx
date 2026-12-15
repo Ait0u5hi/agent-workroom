@@ -23,7 +23,7 @@ function CheckCommandRow({ p }: { p: any }) {
   };
   return (
     <div className="check-box">
-      <div className="row check-row" title="Workroom runs this command itself on the files of a task's commit after each turn of the agent, in a sandbox with no network. A reviewer is told the result.">
+      <div className="row check-row" title="Workroom runs this command itself on the files of a task's commit after each turn of the agent, in a sandbox with no network.">
         <input type="text" className="check-command mono" value={command} placeholder="check command, e.g. make test (none)" autoComplete="off" spellCheck={false} onChange={(e) => setCommand(e.target.value)} />
         <button className="check-save" type="button" disabled={same} onClick={() => void save()}>Save</button>
       </div>

@@ -5,7 +5,7 @@
 import type { View } from "../chat/Composer";
 import { agentName, capital, kTokens, ordinal, plural, turnFailed } from "../lib/words";
 
-export const WORKROOM_COMMANDS: [string, string][] = [["review", "Ask a second agent to review the change"], ["finish", "Merge into the base branch, after a review"],
+export const WORKROOM_COMMANDS: [string, string][] = [["finish", "Merge into the base branch"],
   ["update", "Bring the task's branch up to date with the base branch"], ["stop", "Stop the agent's turn"], ["start", "Start the agent"]];
 const MODE_WORDS: Record<string, [string, string]> = { ask: ["Asks before edits", "Every change to a file waits for you"], "accept-edits": ["Edits go ahead", "Changes its copy freely; commands still follow your rules"],
   plan: ["Plan first", "Reads and proposes; changes no file until you switch"] };
@@ -48,7 +48,7 @@ export function chatView(st: any, v: any, textBack: View["textBack"]): View {
   const { task } = v;
   const rules = projectAgent(st, task.project_id).rules ?? st?.agent?.rules ?? {};
   const report = reportOf(st, task);
-  const running = ["working", "reviewing"].includes(task.state);
+  const running = task.state === "working";
   const steers = steersIn(st, task);
   // A finished or discarded task still takes a message: it reopens the task. Only one discarded before it ever ran is shut.
   const closed = task.state === "discarded" && !(v.turns ?? []).length;

@@ -14,14 +14,12 @@ What it does is written in the prompt, one command a line; other lines are ignor
   argv                     say the arguments it was started with and what Workroom offered at `initialize`
   env NAME                 say the value of a variable
   signin                   say whether the sign-in link in its home folder leads to a file it can read
-  verdict APPROVE          (or REQUEST_CHANGES) end the answer with a verdict line
   blocks                   say what kinds of parts the prompt had (an image with its type, a resource link with its
                            name) and the model, thinking level and mode its conversation is set to
   silent                   end the turn without a word, as Antigravity CLI did after a refused command
   only TEXT                the whole answer is TEXT and nothing else, as Copilot CLI sends a failed request to its
                            model service ("Error: You have exceeded your monthly quota ...")
-A line `reviewer: COMMAND` is a command only when the prompt is a review request. Its conversations are kept in
-its home folder, so `session/load` continues the count of turns, and an unknown id is an error, as with a real agent.
+Its conversations are kept in its home folder, so `session/load` continues the count of turns, and an unknown id is an error, as with a real agent.
 It offers config options (models fast and smart, thinking low and high, modes default, plan and never-ask) and two
 commands, and takes images; after each prompt it reports how full its conversation is (12000 tokens a turn, of
 128000); started with `--old-lists`, it offers models and modes the older way instead (`models` and
@@ -117,7 +115,6 @@ def run_prompt(msg):
     conversation["turns"] += 1
     conversation["prompts"].append(prompt)
     save()
-    reviewing = "You are the reviewer" in prompt
     if any(l.strip() == "silent" for l in prompt.split("\n")):
         out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
         return
@@ -130,10 +127,6 @@ def run_prompt(msg):
     say(sid, last)
     for raw in prompt.split("\n"):
         line = raw.strip()
-        if reviewing:
-            if not line.startswith("reviewer: "):
-                continue
-            line = line[len("reviewer: "):]
         verb, _, rest = line.partition(" ")
         if verb == "say":
             last = rest; say(sid, rest)
@@ -192,8 +185,6 @@ def run_prompt(msg):
             say(sid, last)
         elif verb == "exists":
             last = f"exists: {rest} {'yes' if os.path.exists(rest) else 'no'}"; say(sid, last)
-        elif verb == "verdict":
-            last = f"Findings: none worth holding the change.\n\nVERDICT: {rest.strip()}"; say(sid, last)
     # How full the conversation is, as an agent that reports it says so (usage_update).
     update(sid, {"sessionUpdate": "usage_update", "used": 12_000 * conversation["turns"], "size": 128_000})
     out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})

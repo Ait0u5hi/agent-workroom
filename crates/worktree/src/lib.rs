@@ -756,7 +756,7 @@ pub fn worktree_readd(
 }
 
 /// Merge a task's commit into the base branch, in the project's own folder, with a merge commit. The base branch must
-/// be the one checked out there. `commit` is the full hash of what the person read or a reviewer approved: work that
+/// be the one checked out there. `commit` is the full hash of what the person read: work that
 /// reached the task's branch after it does not come along. A merge that does not go through is taken back.
 pub fn merge(repo: &Path, base: &str, commit: &str, message: &str) -> Result<String, String> {
     if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {

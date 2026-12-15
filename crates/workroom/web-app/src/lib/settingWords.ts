@@ -34,9 +34,6 @@ export const RULE_WORDS: Record<string, [string, Record<string, string>]> = {
   "rules.read_commands": ["Running a command that only reads files (ls, cat, grep)", { allow: "goes ahead, inside the sandbox", ask: "follows the rule above" }],
   "rules.other_tools": ["Using any other tool", { allow: "goes ahead", ask: "asks you first", deny: "is refused" }],
 };
-// How much agents decide alone in an area of a project.
+// How much agents decided alone in an area of a project, in a version that kept their decisions: the record's entries
+// about it still say these words.
 export const AUTONOMY_WORDS: Record<string, string> = { ask: "Ask first", report: "Decide and report", alone: "Decide alone" };
-export const AUTONOMY_HELP: Record<string, string> = {
-  ask: "Decisions in this area are kept as asked first. Workroom does not tell the agent to ask: your own instructions do.", report: "The agent decides, and each decision shows in the task as it is made.",
-  alone: "The agent decides; its decisions are kept and counted, and show here, but not in the task as they are made, unless one may not be undone easily.",
-};

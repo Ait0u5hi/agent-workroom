@@ -1,0 +1,76 @@
+# A review that you set up yourself: one agent builds, a second agent reads the change, then you decide.
+# Nothing of this is built in. Copy it into an organization's folder and change it:
+#
+#   workflows/build-and-review.yaml   this file
+#   prompts/build.md                  what the builder is told
+#   prompts/review.md                 what the reviewer is told
+#   agents/builder.md                 the named agent that builds
+#   agents/reviewer.md                the named agent that reviews
+#
+# See docs/workflows.md for the format.
+schema: 1
+id: build-and-review
+name: Build and review
+about: An agent builds, a second agent reviews, then I decide
+start: todo
+
+steps:
+  - id: todo
+    name: To do
+    category: backlog
+
+  - id: build
+    name: Building
+    category: active
+    agent: builder
+    prompt: prompts/build.md
+    max_visits: 3                  # at most three builds by the workflow's own moves
+    on_cap: needs-me               # after that the item comes to you
+    on:
+      enter:    [start_agent]
+      turn_end: [use_outcome]
+      comment:  [start_agent]
+    outcomes:
+      done:    review
+      blocked: needs-me
+
+  - id: review
+    name: In review
+    category: active
+    manual: false                  # nobody drags an item in here: only a finished build leads to it
+    agent: reviewer
+    prompt: prompts/review.md
+    max_visits: 3
+    on_cap: needs-me
+    on:
+      enter:    [start_agent]
+      turn_end: [use_outcome]
+    outcomes:
+      approve: approval
+      changes: build               # a loop; the max_visits of build and review bound it
+
+  - id: approval
+    name: Waiting for me
+    category: waiting
+    on:
+      enter: [wait_for_person]
+    outcomes:
+      approve: finished
+      changes: build
+
+  - id: needs-me
+    name: Needs me
+    category: waiting
+    on:
+      enter: [wait_for_person]
+    outcomes:
+      retry: build
+      stop:  dropped
+
+  - id: finished
+    name: Done
+    category: done
+
+  - id: dropped
+    name: Stopped
+    category: stopped

@@ -26,7 +26,7 @@ use store::Store;
 use crate::settings::{self, Settings};
 
 /// Goes up when the text changes in what it says, not for a typo.
-pub const VERSION: u64 = 5;
+pub const VERSION: u64 = 6;
 const SUBJECT: &str = "consent";
 
 /// What the text says about this machine. Each is named, so a change can be shown by name.
@@ -435,11 +435,7 @@ fn rules_rows(rules: &[String]) -> (Vec<Value>, Vec<String>) {
     if word("edits") == "ask" {
         notes.push("When you make a task, you can let it change files without asking.".to_string());
     }
-    notes.push(
-        "You can change these in Settings at any time. Agents can't, and a second agent that reviews a change can \
-         only read it."
-            .to_string(),
-    );
+    notes.push("You can change these in Settings at any time. Agents can't.".to_string());
     (rows, notes)
 }
 
@@ -996,7 +992,7 @@ mod tests {
 
     /// The hash of `facts()`'s text. A change to it asks everyone again, so it changes only with VERSION.
     const TEXT_OF_THIS_VERSION: &str =
-        "3befa6d0349a7cc72502c57020ab59211b47dba0c8741d331a1d95a126919cc7";
+        "8b10a4406d125f4cc738092486fc1196cb8423bfc2f189fb9982f8a976795d77";
 
     fn facts() -> Facts {
         Facts {

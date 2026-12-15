@@ -2,7 +2,6 @@
 //! what it may do without asking, and what is kept from its tools.
 
 pub mod accounts;
-pub mod decisions;
 pub mod entry;
 pub mod guards;
 pub mod kinds;

@@ -4,6 +4,28 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- **Removed, reversing earlier choices on purpose:** the built-in review and the keeping of agents' decisions.
+  Workroom is where you set up agents and write the steps they work in; whether a second agent reviews, and when,
+  is yours to say, so it is a step of a workflow now and not a part of every task.
+  - The review is gone: "Ask for review", `/review`, the reviewer and its read-only tools, its verdict, "Send back
+    to the author", "Finish without a review", the task states `reviewing` and `reviewed`, the Reviewed column of
+    the Cockpit, and `POST /api/tasks/N/review` and `/sendback` (both answer 404). Finish merges the commit you
+    see; `anyway` in its body is read by nothing, and a `task.merge` entry no longer has `verdict`,
+    `reviewed_head` or `merged_anyway`. A review as a step of your own:
+    [docs/examples/workflows/build-and-review.yaml](docs/examples/workflows/build-and-review.yaml), described in
+    [docs/workflows.md](docs/workflows.md#a-review-as-a-step-of-your-own). It is not the same thing: that agent is
+    not held to reading only, reads the files and not a diff, and its `approve` is not tied to a commit.
+  - Decisions are no longer kept: a `DECISION:` line an agent writes is shown as it was said and written nowhere
+    else. The Decisions page, a project's decision areas and levels, reversing a decision, and
+    `/api/decisions` with the routes under it are gone.
+  - What is kept: the diff, Finish, discard, update, and the project's check, which still runs after each turn. A
+    task that an earlier version left under review or reviewed waits for you (`idle`), with its conversation,
+    the review's text and its events as they were; a review's own conversation can be read and not continued. The
+    record is not rewritten: its `task.review` and decision entries stay and read as before, and
+    `workroom record decide` and `workroom record decisions` work as they did. A database from before keeps its
+    `decisions` tables, untouched and unused; a new one has none. No setting belonged to either, so a settings
+    file from before loads as it is.
+  - "Before you start" no longer names a reviewer, so its text is version 6 and it is shown again.
 - Workflows run. A step's `on` lists are carried out ([docs/workflows.md](docs/workflows.md#how-a-workflow-runs)):
   on `enter`, `turn_end`, `comment` and `children_done`, the actions `start_agent` (a turn of the step's named
   agent with the step's prompt file, through the same session and sandbox as any turn), `use_outcome` (the last

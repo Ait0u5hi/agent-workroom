@@ -4,7 +4,7 @@
 //! folder (`HOME/chats`), made on the first chat, with one empty commit on `main`. So a chat runs as every task runs,
 //! in the same sandbox, behind the same proxy and the same rules, on a scratch folder of its own (the chat's worktree)
 //! that starts empty. Its files are committed after each turn as a task's are, so the person can read what it wrote.
-//! A chat has no base branch the person cares about: it is never reviewed, checked, brought up to date or merged.
+//! A chat has no base branch the person cares about: it is never checked, brought up to date or merged.
 //! When a chat turns out to be work for a project, the person carries it into a new task there: the task's prompt
 //! holds what was said in the chat, and the chat keeps a note of where it went.
 
@@ -101,7 +101,7 @@ impl Engine {
         }
     }
 
-    /// Refuse what a quick chat has no use for: a review, a check, an update or a finish.
+    /// Refuse what a quick chat has no use for: a check, an update or a finish.
     pub(super) fn not_for_a_chat(&self, task_id: i64, what: &str) -> R<()> {
         if self.is_chat(task_id) {
             return Err(no(

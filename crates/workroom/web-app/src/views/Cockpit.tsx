@@ -8,7 +8,7 @@ import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { queryClient } from "../lib/query";
 import { go } from "../lib/route";
-import { ago, failWords, local, short, stageOf, when } from "../lib/words";
+import { ago, failWords, local, stageOf, when } from "../lib/words";
 import { actionWords, whoWords } from "../lib/recordWords";
 import { AskNew, AskWrites, COMMAND_TOOLS, useAnswer } from "../task/Asks";
 import { taskAgentName } from "../task/chatView";
@@ -22,8 +22,8 @@ import { ProjectTable } from "./Projects";
 import { openSetup } from "./Setup";
 
 type Task = any;
-const NEED_STAGES = ["asks", "failed", "yours", "reviewed"];
-const ORDER: Record<string, number> = { asks: 0, failed: 1, reviewed: 2, yours: 3 };
+const NEED_STAGES = ["asks", "failed", "yours"];
+const ORDER: Record<string, number> = { asks: 0, failed: 1, yours: 2 };
 const projectNameOf = placeName;
 // A task is called by its title; a discarded one is not in the list any more.
 const taskTitleOf = (st: any, id: number) => st?.tasks?.find((t: any) => t.id === id)?.title ?? "";
@@ -93,21 +93,10 @@ function NeedCard({ t, st, perms }: { t: Task; st: any; perms?: any[] }) {
       </div>
     );
   }
-  if (stage === "reviewed") {
-    const approve = t.review === "approve";
-    return (
-      <div className={`need ${approve ? "ready" : "changes"}`} data-task={t.id}>
-        {head(approve ? "ready to finish" : "changes asked", approve ? "ok" : "bad")}<h3>{t.title}</h3>
-        <div className="what">{approve ? `The reviewer approves commit ${short(t.head_sha).slice(0, 7)}.` : "The reviewer asks for changes."}</div>
-        <div className="row">{approve ? open("Review & finish", "changes") : open("Read the review", "changes")}{approve ? open("Send back", "changes") : null}</div>
-      </div>
-    );
-  }
   return (
-    <div className="need" data-task={t.id}>{head(t.review && !t.review_current ? "changed since review" : "your turn")}<h3>{t.title}</h3>
+    <div className="need" data-task={t.id}>{head("your turn")}<h3>{t.title}</h3>
       <div className="what">{activityWords(t.activity) || "The agent's turn ended."}</div>
       <div className="row">
-        <button className="primary" type="button" onClick={() => void act(() => api("POST", `/api/tasks/${t.id}/review`, {}), "A second agent is reviewing the change.")}>{t.review ? "Ask for review again" : "Ask for review"}</button>
         {open("Open")}
       </div>
     </div>
@@ -164,7 +153,7 @@ function Happened({ st }: { st: any }) {
   );
 }
 
-const BOARD: [string, string, string][] = [["new", "Not started", ""], ["needs", "Needs you", "warn"], ["running", "Running", "info"], ["reviewed", "Reviewed", "ok"], ["finished", "Finished today", "dim"]];
+const BOARD: [string, string, string][] = [["new", "Not started", ""], ["needs", "Needs you", "warn"], ["running", "Running", "info"], ["finished", "Finished today", "dim"]];
 export function Cockpit({ el }: { el: HTMLElement }) {
   const st = useAppState();
   const [mode, setMode] = useState<"overview" | "board">("overview");
@@ -177,8 +166,8 @@ export function Cockpit({ el }: { el: HTMLElement }) {
   const hasProjects = (st?.projects ?? []).length > 0;
   const today = startOfToday();
   const col: Record<string, Task[]> = {
-    new: tasks.filter((t) => stageOf(t) === "new"), needs: needs.filter((t) => stageOf(t) !== "reviewed"), running,
-    reviewed: needs.filter((t) => stageOf(t) === "reviewed"), finished: tasks.filter((t) => t.state === "merged" && (t.state_ts ?? 0) >= today),
+    new: tasks.filter((t) => stageOf(t) === "new"), needs, running,
+    finished: tasks.filter((t) => t.state === "merged" && (t.state_ts ?? 0) >= today),
   };
   const name = (id: number) => projectNameOf(st, id);
   return (
@@ -211,7 +200,7 @@ export function Cockpit({ el }: { el: HTMLElement }) {
             <h4 className="sec info">Running now · <span id="running-n">{String(running.length)}</span></h4>
             <div id="running">{running.length ? running.map((t) => (
               <div key={t.id} className="run" data-task={t.id} onClick={() => go(`task-${t.id}`)}>
-                <div><div className="t">{t.title}</div><div className="sub">{[name(t.project_id), t.kind ? taskAgentName(st, t) : "", t.model, t.state === "reviewing" ? "reviewer" : ""].filter(Boolean).join(" · ")}</div></div>
+                <div><div className="t">{t.title}</div><div className="sub">{[name(t.project_id), t.kind ? taskAgentName(st, t) : "", t.model].filter(Boolean).join(" · ")}</div></div>
                 <div className="act">{activityWords(t.activity) || "starting…"}</div>
                 <div className="el">{ago(t.state_ts)}</div>
               </div>
@@ -272,11 +261,10 @@ export function TasksView() {
       <div id="task-table">{!st ? null : !tasks.length ? (st.projects.length ? <EmptyState text="No tasks yet." label="New task" run={() => newTask()} />
         : <EmptyState text="No tasks yet. A task needs a project first." label="Add a project" run={() => openProjectDialog()} />)
         : <table className="tasks">
-          <thead><tr>{["task", "project", "state", "review", "model", "check", "since"].map((x) => <th key={x}>{x}</th>)}</tr></thead>
+          <thead><tr>{["task", "project", "state", "model", "check", "since"].map((x) => <th key={x}>{x}</th>)}</tr></thead>
           <tbody>{tasks.map((t) => (
             <tr key={t.id} className="click" data-task={t.id} onClick={() => go(`task-${t.id}`)}>
               <td className="t-title">{t.title}</td><td className="t-project">{projectNameOf(st, t.project_id)}</td><td className="t-state"><StatePill task={t} /></td>
-              <td className="t-review" data-label="review">{t.review ? `${t.review === "approve" ? "approve" : "changes asked"}${t.review_current ? "" : " (out of date)"}` : ""}</td>
               <td className="t-model" data-label="model">{[t.kind ? taskAgentName(st, t) : "", t.model || "default"].filter(Boolean).join(" · ")}</td><td className="t-check"><CheckPill c={t.check} title={t.check?.current ? "on the commit the task is at" : "on an earlier commit"} /></td><td className="dim t-since">{ago(t.state_ts)}</td>
             </tr>
           ))}</tbody>

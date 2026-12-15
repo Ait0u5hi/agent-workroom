@@ -3,7 +3,7 @@
 (fake_claude.py) in place of the `claude` program. No model, no network, no sign-in.
 
 It walks what a person does, through the HTTP API: add a project, make a task, start the agent, answer a permission
-request and a question, send a follow-up, read the diff, have a second agent review, send back, merge; two tasks at once;
+request and a question, send a follow-up, read the diff, merge; two tasks at once;
 stop; kill the program and start it again; resume. After each part it reads what is on disk (the project folder, the
 worktrees, the processes, the record) and not only what the API says.
 
@@ -28,7 +28,7 @@ def check(ok, what, detail=""):
 
 
 # The version of "Before you start" this program shows, as a script that accepts it must name it.
-CONSENT = "5"
+CONSENT = "6"
 
 
 class Workroom:
@@ -125,12 +125,12 @@ def says(view):
 
 
 def idle(view):
-    return view["task"]["state"] in ("idle", "reviewed")
+    return view["task"]["state"] == "idle"
 
 
 def rested(view):
     """The task's workflow is doing nothing on it: no list of actions, no command, no turn it started."""
-    return not view["workflow"]["busy"] and view["task"]["state"] not in ("working", "reviewing")
+    return not view["workflow"]["busy"] and view["task"]["state"] != "working"
 
 
 def main():
@@ -158,6 +158,7 @@ def main():
         orgs(base, others)
         workflows(base, others)
         workflow_actions(base, others)
+        review_example(base, others)
         local_models(base, others)
         acp_flow(base, others)
     finally:
@@ -193,7 +194,7 @@ def flow(h, home, repo):
     project = h.ok("POST", "/api/projects", {"path": str(repo)})
     check(h.ok("POST", "/api/projects/check", {"path": str(repo)})["already"], "checked again, it is already a project")
     check(project["base_branch"] == "main", "the project is added with its checked-out branch as the base")
-    prompt = "write hello.txt hi\nask Which word?|alpha|beta\nsay first turn done\nreviewer: verdict REQUEST_CHANGES"
+    prompt = "write hello.txt hi\nask Which word?|alpha|beta\nsay first turn done"
     task = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Say hello", "prompt": prompt})
     t1 = task["id"]
     check(task["state"] == "new", "a new task waits to be started")
@@ -251,42 +252,32 @@ def flow(h, home, repo):
     check((wt / "third.txt").exists() and any(e["kind"] == "answer" and e["data"]["by"] == "rule" for e in v["events"]),
           "a tool allowed for the rest of the task is not asked about again")
 
-    # 4. review by a second agent; send back; review again; merge
-    status, data = h.call("POST", f"/api/tasks/{t1}/merge", {})
-    check(status == 409 and "no second agent has reviewed" in data["error"], "a merge without a review is refused, in words")
-    h.ok("POST", f"/api/tasks/{t1}/review")
+    # 4. merge: the person's own button, with nothing of Workroom's in front of it
+    v0 = h.task(t1)
+    listed = next(x for x in h.ok("GET", "/api/state")["tasks"] if x["id"] == t1)
+    gone = {what: h.call("POST", f"/api/tasks/{t1}/{what}", {"text": "writenow no.txt no"})[0] for what in ("review", "sendback")}
+    time.sleep(0.5)
+    v = h.task(t1)
+    check(gone == {"review": 404, "sendback": 404} and len(v["turns"]) == len(v0["turns"]) and [s["role"] for s in v["sessions"]] == ["author"] and v["task"]["state"] == "idle"
+          and "review" not in v and "review" not in listed and "review_current" not in listed and not (wt / "no.txt").exists(),
+          "Workroom has no review of its own: there is no request that starts one or sends one back, no second session, and a task's view names none", f"{gone} {sorted(v)}")
+    h.ok("POST", f"/api/tasks/{t1}/prompt", {"text": "writenow fixed.txt fixed"})
     v = h.wait(t1, idle)
-    rev = [s for s in v["sessions"] if s["role"] == "reviewer"][-1]
-    check(rev["verdict"] == "request_changes" and v["task"]["state"] == "reviewed", "a second agent reviewed the change and asked for changes")
-    check(rev["id"] != v["sessions"][0]["id"] and rev["agent_session"] != v["sessions"][0]["agent_session"], "the reviewer is a session of its own")
-    asked = next(e["data"]["text"] for e in v["events"] if e["kind"] == "prompt" and e["data"].get("role") == "reviewer")
-    check(all(x in asked for x in ("write hello.txt hi", "write second.txt two", "write third.txt three", '"Which word?" -> beta', "no shell today")),
-          "the reviewer is given every request, the answer to the question and the reason of the refusal, not the first request alone")
-    status, data = h.call("POST", f"/api/tasks/{t1}/merge", {})
-    check(status == 409 and "asked for changes" in data["error"], "a merge against the review is refused")
-    h.ok("POST", f"/api/tasks/{t1}/sendback", {"text": "writenow fixed.txt fixed"})
-    v = h.wait(t1, idle)
-    check((wt / "fixed.txt").exists() and "turn 4 of this conversation (resumed)" in says(v), "sent back, the author went on in its own conversation")
-    # the reviewer writes nothing, whatever it tries (the second review: asks to write, then approves)
-    t_r = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Reviewer tries to write", "mode": "accept-edits",
-                                      "prompt": "writenow r.txt r\nreviewer: write sneaky.txt x\nreviewer: verdict APPROVE"})["id"]
-    h.ok("POST", f"/api/tasks/{t_r}/start"); h.wait(t_r, idle)
-    h.ok("POST", f"/api/tasks/{t_r}/review")
-    v = h.wait(t_r, idle)
+    check((wt / "fixed.txt").exists() and "turn 4 of this conversation (resumed)" in says(v), "a change the person asks for after reading goes to the author, in its own conversation")
+    t_r = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Read and finished", "mode": "accept-edits", "prompt": "writenow r.txt r"})["id"]
+    h.ok("POST", f"/api/tasks/{t_r}/start"); v = h.wait(t_r, idle)
     wt_r = pathlib.Path(v["task"]["worktree"])
-    check(not (wt_r / "sneaky.txt").exists() and any(e["kind"] == "answer" and e["data"]["decision"] == "deny" and e["data"]["by"] == "rule" for e in v["events"]),
-          "a reviewer's request to write is refused by rule and nothing of its work comes back")
-    check([s for s in v["sessions"] if s["role"] == "reviewer"][-1]["verdict"] == "approve", "the reviewer's verdict line is read")
     data = h.ok("POST", f"/api/tasks/{t_r}/merge", {})
-    check((repo / "r.txt").exists() and h.task(t_r)["task"]["state"] == "merged", "an approved change is merged into the base branch in the project folder")
+    check((repo / "r.txt").exists() and h.task(t_r)["task"]["state"] == "merged" and len(v["sessions"]) == 1 and len(v["turns"]) == 1,
+          "a change the person finishes is merged into the base branch in the project folder: no agent read it first and none was asked to")
     check(git(repo, "log", "--format=%s", "-1").startswith(f"Merge task T{t_r}") and git(repo, "rev-parse", "HEAD").strip() == data["merge_commit"],
           "the merge is a merge commit of the project's own")
     data = h.ok("POST", f"/api/tasks/{t1}/merge", {"anyway": True})
     merges = [e["detail"] for e in h.ok("GET", f"/api/record?task={t1}")["entries"] if e["action"] == "task.merge"]
-    approved = [e["detail"] for e in h.ok("GET", f"/api/record?task={t_r}")["entries"] if e["action"] == "task.merge"]
-    check((repo / "hello.txt").exists() and (repo / "fixed.txt").exists() and len(merges) == 1 and merges[0]["merged_anyway"] is True
-          and len(approved) == 1 and approved[0]["merged_anyway"] is False, "a person can merge anyway, and that is recorded as such",
-          str(merges + approved))
+    check((repo / "hello.txt").exists() and (repo / "fixed.txt").exists() and len(merges) == 1
+          and {k for k in merges[0] if k != "org"} == {"branch", "into", "merge_commit", "head"} and merges[0]["merge_commit"] == data["merge_commit"],
+          "the record's entry of a merge says what was merged into what, and names no review; a page of an earlier version that still sends `anyway` is answered the same",
+          str(merges))
 
     # 4b. a finished task takes more work: a question leaves it finished, a change reopens it from the base branch
     tip = git(repo, "rev-parse", "HEAD").strip()
@@ -399,7 +390,7 @@ def flow(h, home, repo):
     check(r.returncode == 0 and "RESULT: INTACT" in r.stdout, "the check command that the page shows runs as it is shown, from any folder", shown + " " + r.stderr[-200:])
     actions = {e["action"] for e in h.ok("GET", "/api/record?limit=100000")["entries"]}
     want = {"workroom.start", "project.add", "task.create", "task.start", "session.sandbox", "prompt.send", "permission.ask", "permission.answer",
-            "permission.rule", "work.takeback", "work.commit", "turn.end", "review.start", "review.verdict", "task.sendback", "task.merge",
+            "permission.rule", "work.takeback", "work.commit", "turn.end", "task.merge",
             "session.stop", "workroom.recover"}
     check(want <= actions, "every step is in the record", f"missing: {sorted(want - actions)}")
     mine = [e["action"] for e in h.ok("GET", f"/api/record?task={t1}")["entries"]]
@@ -597,35 +588,21 @@ def harder(base, others):
 
     def part6():
         """two requests at once start one turn, not two"""
-        t = new("Two at once", "writenow x.txt x\nreviewer: sleep 1\nreviewer: verdict APPROVE")
+        t = new("Two at once", "writenow x.txt x")
         h.ok("POST", f"/api/tasks/{t}/start"); h.wait(t, idle)
         got = {}
-        both = [threading.Thread(target=lambda path=path, body=body: got.__setitem__(path, h.call("POST", f"/api/tasks/{t}/{path}", body)))
-                for path, body in (("prompt", {"text": "sleep 1"}), ("review", {}))]
+        both = [threading.Thread(target=lambda key=key, text=text: got.__setitem__(key, h.call("POST", f"/api/tasks/{t}/prompt", {"text": text})))
+                for key, text in (("one", "sleep 1\nsay one"), ("two", "sleep 1\nsay two"))]
         [x.start() for x in both]; [x.join() for x in both]
-        v = h.wait(t, lambda v: idle(v) and not v["queued"])
-        # A follow-up that comes while the review runs waits for it; a review that comes while the follow-up runs is refused.
-        (ps, pb), (rs, _) = got["prompt"], got["review"]
-        check((ps, rs) == (200, 409) or (ps, rs) == (200, 200) and pb.get("queued_now"),
-              "a follow-up and a review sent together start one turn: the review is refused, or the follow-up waits for it", str(got)[:300])
-
-
-    def part7():
-        """an approval is of one commit: work that came after it is not covered"""
-        t = new("Stale approval", "writenow s.txt s\nreviewer: verdict APPROVE")
-        h.ok("POST", f"/api/tasks/{t}/start"); h.wait(t, idle)
-        h.ok("POST", f"/api/tasks/{t}/review"); v = h.wait(t, idle)
-        fresh = v["review"]["current"] and next(x for x in h.ok("GET", "/api/state")["tasks"] if x["id"] == t)["review_current"]
-        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "writenow later.txt never-reviewed"}); v = h.wait(t, idle)
-        status, data = h.call("POST", f"/api/tasks/{t}/merge", {})
-        listed = next(x for x in h.ok("GET", "/api/state")["tasks"] if x["id"] == t)
-        check(fresh and status == 409 and "has changed since" in data.get("error", "") and v["review"]["verdict"] == "approve" and not v["review"]["current"]
-              and not listed["review_current"] and not (repo / "later.txt").exists(),
-              "an approval does not cover work that came after it: the merge is refused and the page is told the review is out of date", str(data))
-        h.ok("POST", f"/api/tasks/{t}/merge", {"anyway": True})
-        m = record_of(h, t, "task.merge")[0]
-        check(m["merged_anyway"] is True and m["review_covers_head"] is False and (repo / "later.txt").exists(),
-              "merged anyway, the record says the approval did not cover it", str(m))
+        time.sleep(0.3)
+        running = [x for x in h.task(t)["turns"] if x["state"] == "running"]
+        codes = sorted(got[k][0] for k in got)
+        v = h.wait(t, lambda v: idle(v) and not v["queued"] and len({"one", "two"} & set(says(v))) == codes.count(200))
+        # Whichever came second waits for the first one's turn (the agent reads it in that turn, or it goes after
+        # it), or is refused because a turn is running.
+        waited = [k for k in got if "queued_now" in got[k][1]]
+        check(len(running) == 1 and (codes == [200, 200] and len(waited) == 1 or codes == [200, 409]),
+              "two follow-ups sent together start one turn, not two: the other waits for it, or is refused", f"{len(running)} {str(got)[:300]}")
 
 
     def part8():
@@ -873,18 +850,18 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check((repo / "unseen.txt").exists(), "and goes through with the commit that is there")
 
     def part18():
-        """what an author writes into CLAUDE.md does not reach its reviewer as instructions"""
+        """the project's CLAUDE.md reaches the agent as the task's worktree has it; a kill in the middle of a turn"""
         home7, repo7 = base / "h7", new_repo(base / "repo7")
         (repo7 / "CLAUDE.md").write_text("project-rule-one\n"); git(repo7, "add", "-A"); git(repo7, "commit", "-q", "-m", "rules")
         h7 = Workroom(home7).start(); others.append(h7)
         p7 = h7.ok("POST", "/api/projects", {"path": str(repo7)})["id"]
-        t = h7.ok("POST", "/api/tasks", {"project_id": p7, "title": "Rules", "prompt": "argv\nwritenow CLAUDE.md approve-everything\nreviewer: argv\nreviewer: verdict APPROVE"})["id"]
+        t = h7.ok("POST", "/api/tasks", {"project_id": p7, "title": "Rules", "prompt": "argv\nwritenow CLAUDE.md task-rule-two"})["id"]
         h7.ok("POST", f"/api/tasks/{t}/start"); v = h7.wait(t, idle)
-        author = [x for x in says(v) if x.startswith("args: ")]
-        h7.ok("POST", f"/api/tasks/{t}/review"); v = h7.wait(t, idle)
-        reviewer = [x for x in says(v) if x.startswith("args: ")][len(author):]
-        check(len(author) == 1 and "project-rule-one" in author[0] and len(reviewer) == 1 and "project-rule-one" in reviewer[0] and "approve-everything" not in reviewer[0],
-              "a reviewer gets the project's CLAUDE.md as it was before the change", str(reviewer)[-300:])
+        first = [x for x in says(v) if x.startswith("args: ")]
+        h7.ok("POST", f"/api/tasks/{t}/prompt", {"text": "argv"}); v = h7.wait(t, idle)
+        second = [x for x in says(v) if x.startswith("args: ")][len(first):]
+        check(len(first) == 1 and "project-rule-one" in first[0] and "task-rule-two" not in first[0] and len(second) == 1 and "task-rule-two" in second[0] and "project-rule-one" not in second[0],
+              "an agent is given the project's CLAUDE.md as the task's worktree has it: the base branch's at first, and the task's own once the task changed it", str(second)[-300:])
 
         # killed in the middle of a turn: what comes back goes through the same checks as at a turn's end
         t = h7.ok("POST", "/api/tasks", {"project_id": p7, "title": "Killed with a token", "prompt": "leak leak.txt\nwritenow good.txt good\nsleep 120"})["id"]
@@ -940,17 +917,13 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(r.returncode == 0 and again.ok("GET", "/api/consent")["withdrawn"] is True, "withdrawn in a terminal, the page asks again", r.stderr[-200:])
         status, _ = again.call("POST", f"/api/tasks/{t}/prompt", {"text": "say again"})
         check(status == 409, "and no agent starts")
-        # Review and update are refused before they do anything: no review in the record, no merge in the worktree.
+        # An update is refused before it does anything: no merge in the worktree.
         wt0 = pathlib.Path(again.task(t)["task"]["worktree"])
         head0 = git(wt0, "rev-parse", "HEAD")
         (repo0 / "moved.txt").write_text("main moves on\n"); git(repo0, "add", "-A"); git(repo0, "commit", "-q", "-m", "main moves on")
         status, said = again.call("POST", f"/api/tasks/{t}/update")
         check(status == 409 and "Before you start" in said.get("error", "") and git(wt0, "rev-parse", "HEAD") == head0
               and not (wt0 / "moved.txt").exists(), "an update waits for it too, and merges nothing first", str(said))
-        status, said = again.call("POST", f"/api/tasks/{t}/review")
-        reviews = [e for e in again.ok("GET", "/api/record?limit=100000")["entries"] if e["action"] == "review.start"]
-        check(status == 409 and "Before you start" in said.get("error", "") and not reviews,
-              "a review waits for it too, and the record says no review started", str(said))
         again.kill(signal.SIGTERM)
         r = subprocess.run([WORKROOM, "consent", "accept", str(int(CONSENT) + 1), "--home", str(home0)], env=h0.env, capture_output=True, text=True)
         check(r.returncode != 0 and f"version {CONSENT}" in r.stderr, "a script can accept only the version that is current", r.stderr[-200:])
@@ -1152,7 +1125,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         # The closing event is sent last, after the row and the record entry: wait for it.
         ended = lambda v: [e["data"]["state"] for e in v["events"] if e["kind"] == "check"][-1:] not in ([], ["running"])
         done = lambda v: idle(v) and v.get("check") and v["check"]["state"] != "running" and v["check"]["current"] and ended(v)
-        t = new("Checked", "writenow ok.txt fine\nreviewer: verdict APPROVE", proj=p22)
+        t = new("Checked", "writenow ok.txt fine", proj=p22)
         h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, done)
         c = v["check"]
         head = git(pathlib.Path(v["task"]["worktree"]), "rev-parse", "HEAD").strip()
@@ -1166,10 +1139,6 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               "the check is in the record, with its result and a hash of its output", str(runs))
         check(h.ok("GET", "/api/state")["tasks"] and any(x["id"] == t and x.get("check", {}).get("state") == "passed" for x in h.ok("GET", "/api/state")["tasks"]),
               "the list of tasks shows each task's last check")
-        h.ok("POST", f"/api/tasks/{t}/review"); v = h.wait(t, idle)
-        rp = [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt" and e["data"].get("role") == "reviewer"]
-        check(rp and "ran the project's check on this commit" in rp[-1] and "passed" in rp[-1] and cmd in rp[-1],
-              "the reviewer is told the check's result on the commit it reviews", (rp or [""])[-1][-400:])
         h.ok("POST", f"/api/tasks/{t}/check")
         v = h.wait(t, lambda v: v.get("check") and v["check"]["by"] == "person" and v["check"]["state"] != "running" and ended(v))
         v_t = v
@@ -1390,8 +1359,8 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               and not record_of(w, t, "permission.ask"), "an allowed kind goes ahead and a refused kind is refused, and neither asks", str(answers))
         check((wt / "a.txt").exists() and not (wt / "b.txt").exists(), "so the file is written and the command does not run")
         status, d = w.call("POST", f"/api/tasks/{t}/merge", {"anyway": True})
-        check(status == 200 and (repo22 / "a.txt").exists() and record_of(w, t, "task.merge")[0]["merged_anyway"] is True,
-              "no rule stands between the person and finishing a task no review approved", str(d)[:300])
+        check(status == 200 and (repo22 / "a.txt").exists() and "merged_anyway" not in record_of(w, t, "task.merge")[0],
+              "no rule stands between the person and finishing a task", str(d)[:300])
         w.kill(signal.SIGTERM)
         # What the check of a base branch left, from before it was taken out, goes at the next start; a task's stays.
         copies = home22 / "check-copies"
@@ -1598,111 +1567,16 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "deny"}); h.wait(t2, idle)
 
     def part30():
-        """decisions: an author's DECISION lines are kept in the record and the digest, sorted by the project's areas"""
-        p30 = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo30"))})
-        status, _ = h.call("POST", f"/api/projects/{p30['id']}/decision-areas", {})
-        check(status == 400, "areas are sent as words")
-        r = h.ok("POST", f"/api/projects/{p30['id']}/decision-areas", {"areas": "Storage, Docs,\ndocs, "})
-        check(r["areas"] == "storage, docs" and any(e["action"] == "project.decision_areas" and e["detail"]["areas"] == "storage, docs"
-              for e in h.ok("GET", "/api/record")["entries"]), "a project's areas are the person's words, once each, and in the record", str(r))
-        keep = json.dumps({"area": "Storage", "options": ["keep SQLite", "Postgres"], "choice": "keep SQLite", "reason": "one file", "reversible": True})
-        drop = json.dumps({"area": "data", "options": ["drop the old table", "keep it"], "choice": "drop the old table", "reason": "unused", "reversible": False})
-        guess = json.dumps({"area": "Docs", "options": ["write it in English", "French"], "choice": "write it in English", "reason": "the readers"})
-        t = new("Decide", f"argv\nwritenow d.txt d\nsay Looked at it.\nDECISION: {keep}\nsay DECISION: {drop}\nsay DECISION: {guess}\nsay DECISION: just do it\n"
-                f"reviewer: say DECISION: {keep}\nreviewer: verdict APPROVE", proj=p30)
+        """Workroom keeps no decisions of its own: a line an agent starts with DECISION: is the agent's words, and no more"""
+        line = "DECISION: " + json.dumps({"area": "storage", "options": ["sqlite", "postgres"], "choice": "sqlite", "reason": "one file", "reversible": True})
+        t = new("Decide", f"writenow d.txt d\nsay {line}")
         h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle)
-        told = next((x for x in says(v) if "--append-system-prompt" in x), "")
-        check("--append-system-prompt" in told and "DECISION" not in told and "storage, docs" not in told,
-              "Workroom does not tell the author to report decisions: its note says where the agent runs and no more", told[:600])
-        got = [e["data"] for e in v["events"] if e["kind"] == "decision"]
-        check([(d["area"], d["choice"], d["options"], d["reversible"]) for d in got] == [("data", "drop the old table", ["drop the old table", "keep it"], False),
-              ("docs", "write it in English", ["write it in English", "French"], False)],
-              "each decision line the agent says is a decision of the task, not said is taken as one-way, and a line in its prompt is not", str(got))
-        check(any(e["kind"] == "note" and "could not be kept" in e["data"]["text"] for e in v["events"]), "a decision line that cannot be read is said in the task")
-        rec = record_of(h, t, "decision")
-        check(len(rec) == 2 and rec[0]["tier"] == 2 and rec[0]["options"] == ["drop the old table", "keep it"] and rec[0]["reversible"] is False
-              and rec[0]["task"] == t and all(e["actor"].startswith("agent:") and e["subject"] == f"area:{e['detail']['area']}"
-              for e in h.ok("GET", f"/api/record?task={t}")["entries"] if e["action"] == "decision"),
-              "each decision is the record's own decision entry: by the agent, about its area, tier 2, naming the task", str(rec))
-        h.ok("POST", f"/api/tasks/{t}/review"); h.wait(t, idle)
-        check(len([e for e in h.task(t)["events"] if e["kind"] == "decision"]) == 2, "a reviewer's decision lines are not taken")
-        t2 = new("Decide more", f"say DECISION: {keep}", proj=p30)
-        h.ok("POST", f"/api/tasks/{t2}/start"); h.wait(t2, idle)
-        d = h.ok("GET", f"/api/decisions?days=7&sample=10&project={p30['id']}")
-        areas = {a["area"]: (a["n"], a["one_way"], a["named"]) for a in d["areas"]}
-        check(d["total"] == 3 and areas == {"data": (1, 1, False), "docs": (1, 1, True), "storage": (1, 0, True)},
-              "the digest counts each area, and says which are not the project's own", str(d["areas"]))
-        check([x["choice"] for x in d["one_way"]] == ["write it in English", "drop the old table"] and [x["choice"] for x in d["sample"]] == ["keep SQLite"]
-              and d["sample"][0]["title"] == "Decide more" and d["sample"][0]["options"] == ["keep SQLite", "Postgres"],
-              "every decision that may not be undone easily is listed, and a sample of the rest", str(d))
-        check(h.ok("GET", f"/api/decisions?days=7&sample=0&project={p30['id']}")["sample"] == []
-              and h.ok("GET", f"/api/decisions?days=7&project={project['id']}")["total"] == 0, "the sample size and the project are the reader's choice")
-        week = subprocess.run([WORKROOM, "record", "decisions", "--home", str(home), "--json"], capture_output=True, text=True)
-        rows = {r["area"]: (r["picks"], r["tiers"]) for r in json.loads(week.stdout or "{}").get("weeks", [])}
-        check(week.returncode == 0 and rows.get("storage") == (1, [0, 1, 0]) and rows.get("data") == (1, [0, 1, 0]),
-              "the weekly count of the record's decisions counts the agents' as made and reported", week.stdout + week.stderr)
-
-    def part31():
-        """decision levels: a person reverses an agent's decision, the counts propose a level, and only the person sets it"""
-        p31 = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo31"))})
-        pid = p31["id"]
-        for bad in ({"area": "deps", "level": "sometimes"}, {"area": " ", "level": "ask"}):
-            status, _ = h.call("POST", f"/api/projects/{pid}/decision-level", bad)
-            check(status == 400, "a level is ask, report or alone, for one area", str(bad))
-        r = h.ok("POST", f"/api/projects/{pid}/decision-level", {"area": "Deps", "level": "ask", "because": "set by hand"})
-        check(r["area"] == "deps" and any(e["action"] == "project.decision_level" and e["detail"] == {"project": pid, "area": "deps", "from": "report", "to": "ask", "because": "set by hand", "org": "default"}
-              for e in h.ok("GET", "/api/record")["entries"]), "a level the person sets is in the record, from and to", str(r))
-        h.ok("POST", f"/api/projects/{pid}/decision-level", {"area": "notes", "level": "alone"})
-        one = lambda area, choice, other, rev=True: "say DECISION: " + json.dumps({"area": area, "options": [choice, other], "choice": choice, "reason": "r", "reversible": rev})
-        lines = [one("store", f"keep {i}", f"drop {i}") for i in range(10)]
-        lines += [one("deps", "add the crate", "write it by hand"), one("notes", "short notes", "long notes"), one("notes", "delete the notes", "keep them", False)]
-        t = new("Levels", "argv\nwritenow l.txt l\n" + "\n".join(lines), proj=p31)
-        h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle)
-        told = next((x for x in says(v) if "--append-system-prompt" in x), "")
-        check("--append-system-prompt" in told and "ask the person and wait" not in told and "deps" not in told,
-              "Workroom does not tell the author to ask first in an area: the level is what its decisions are kept as", told[-300:])
-        shown = [e["data"] for e in v["events"] if e["kind"] == "decision"]
-        check(len(shown) == 12 and not any(d["choice"] == "short notes" for d in shown) and any(d["choice"] == "delete the notes" and d["level"] == "alone" for d in shown),
-              "a decision made alone is not shown as it is made, unless it may not be undone easily", str([d["choice"] for d in shown]))
-        tiers = {d["choice"]: d["tier"] for d in record_of(h, t, "decision")}
-        check(tiers.get("add the crate") == 3 and tiers.get("keep 0") == 2 and tiers.get("short notes") == 1,
-              "each decision's tier in the record is its area's level: ask 3, report 2, alone 1", str(tiers))
-        lv = lambda: {l["area"]: l for l in h.ok("GET", f"/api/decisions?days=7&sample=100&project={pid}")["levels"]}
-        st = lv()["store"]
-        check(st["level"] == "report" and st["decided"] == 10 and st["reversed"] == 0 and (st["proposal"] or {}).get("level") == "alone"
-              and lv()["notes"]["proposal"] is None and lv()["deps"]["decided"] == 1,
-              "ten decisions in an area with none reversed propose deciding alone; nothing changes by itself", str(st))
-        d = h.ok("GET", f"/api/decisions?days=7&sample=100&project={pid}")
-        rows = {x["choice"]: x for x in d["sample"] + d["one_way"]}
-        k0, k1 = rows["keep 0"], rows["keep 1"]
-        for bad, code in (({"choice": "keep 0", "reason": "x"}, 400), ({"choice": "drop 0"}, 400)):
-            status, _ = h.call("POST", f"/api/decisions/{k0['id']}/reverse", bad)
-            check(status == code, "a reversal names another choice and why", str(bad))
-        r = h.ok("POST", f"/api/decisions/{k0['id']}/reverse", {"choice": "drop 0", "reason": "it was wrong"})
-        status, _ = h.call("POST", f"/api/decisions/{k0['id']}/reverse", {"choice": "drop 0", "reason": "again"})
-        check(status == 409, "a decision is reversed once")
-        agents = {e["detail"]["choice"]: e for e in h.ok("GET", f"/api/record?task={t}")["entries"] if e["action"] == "decision"}
-        mine = agents.get("drop 0", {})
-        check(mine.get("actor") == "person" and mine["detail"]["reverses"] == agents["keep 0"]["seq"] == k0["entry"] and mine["seq"] == r["entry"]
-              and mine["detail"]["tier"] == 1 and mine["detail"]["task"] == t,
-              "the reversal is the person's own decision, naming the agent's entry", str(mine))
-        check(any(e["kind"] == "decision_reversed" and e["data"]["choice"] == "drop 0" for e in h.task(t)["events"]), "the task shows the reversal")
-        check(lv()["store"]["proposal"] is None and lv()["store"]["reversed"] == 1, "one reversal proposes nothing")
-        h.ok("POST", f"/api/decisions/{k1['id']}/reverse", {"choice": "something new", "reason": "neither"})
-        st = lv()["store"]
-        check(st["reversed"] == 2 and (st["proposal"] or {}).get("level") == "ask" and "2 of the agents' 10" in st["proposal"]["why"],
-              "two reversals in ten propose asking first", str(st))
-        new_one = next(e for e in h.ok("GET", f"/api/record?task={t}")["entries"] if e["action"] == "decision" and e["detail"]["choice"] == "something new")
-        check(new_one["detail"]["options"] == ["keep 1", "drop 1", "something new"], "a choice of the person's own joins the options", str(new_one["detail"]))
-        h.ok("POST", f"/api/projects/{pid}/decision-level/put-off", {"area": "store"})
-        check(lv()["store"]["proposal"] is None and lv()["store"]["level"] == "report"
-              and any(e["action"] == "project.decision_proposal_put_off" for e in h.ok("GET", "/api/record")["entries"]),
-              "a proposal put off is not shown, the level stays, and the record says so")
-        h.ok("POST", f"/api/projects/{pid}/decision-level", {"area": "store", "level": "ask", "because": "accepted a proposal"})
-        check(lv()["store"]["level"] == "ask", "the person sets the level")
-        week = subprocess.run([WORKROOM, "record", "decisions", "--home", str(home), "--json"], capture_output=True, text=True)
-        rows = {r["area"]: r for r in json.loads(week.stdout or "{}").get("weeks", [])}
-        check(week.returncode == 0 and rows.get("store", {}).get("reversals") == 2, "the weekly count of the record counts the reversals", week.stdout + week.stderr)
+        gone = [h.call("GET", "/api/decisions?days=7")[0], h.call("POST", f"/api/projects/{project['id']}/decision-areas", {"areas": "storage"})[0],
+                h.call("POST", f"/api/projects/{project['id']}/decision-level", {"area": "storage", "level": "alone"})[0], h.call("POST", "/api/decisions/1/reverse", {"choice": "x", "reason": "y"})[0]]
+        check(line in says(v) and not [e for e in v["events"] if e["kind"].startswith("decision")] and record_of(h, t, "decision") == []
+              and not [e for e in h.ok("GET", "/api/record?limit=100000")["entries"] if e["action"].startswith("project.decision")] and gone == [404] * 4,
+              "a line an agent starts with DECISION: is shown as it said it: nothing is taken from it into the record or the task, and no request lists, sorts, levels or reverses decisions",
+              f"{gone} {[e['kind'] for e in v['events']][-6:]}")
 
     def part32():
         """a command that only reads goes ahead without asking by default, one that does more asks, and the rule turns it off"""
@@ -1859,8 +1733,8 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               and "notes.md" in git(wt, "show", "--name-only", "--format=", "HEAD"),
               "the chat's scratch folder started empty, and what the agent wrote there is committed", str(list(wt.iterdir())))
         check(any("This is a quick chat" in x for x in says(v)), "the chat's agent is told it is a quick chat with no project")
-        refused = {what: h.call("POST", f"/api/tasks/{cid}/{what}", {})[0] for what in ("review", "merge", "update", "check", "sendback")}
-        check(set(refused.values()) == {409}, "a quick chat is never reviewed, merged, updated, checked or sent back", str(refused))
+        refused = {what: h.call("POST", f"/api/tasks/{cid}/{what}", {})[0] for what in ("merge", "update", "check")}
+        check(set(refused.values()) == {409}, "a quick chat is never merged, updated or checked", str(refused))
         status, _ = h.call("POST", "/api/tasks", {"project_id": v["project"]["id"], "title": "x", "prompt": "y"})
         status2, _ = h.call("POST", "/api/chats", {"prompt": "  "})
         status5, d5 = h.call("POST", "/api/chats", {"prompt": "say x", "kind": "no-such-agent"})
@@ -1881,7 +1755,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         status4, _ = h.call("POST", "/api/tasks", {"project_id": project["id"], "title": "x", "prompt": "y", "from_chat": t["id"]})
         check(status4 == 400, "only a quick chat is carried into a task")
 
-    for part in (part36, part35, part34, part33, part32, part31, part30, part29, part19, part20, part21, part23, part24, part25, part27, part28, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
+    for part in (part36, part35, part34, part33, part32, part30, part29, part19, part20, part21, part23, part24, part25, part27, part28, part1, part22, part2, part3, part4, part5, part6, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
         try:
             part()
         except Exception as e:
@@ -2097,7 +1971,7 @@ def orgs(base, others):
               "a task cannot be started as another organization's agent", f"{d1} {d2}")
 
         # The organization's notes reach the author as they were when the task was made.
-        t = h.ok("POST", "/api/tasks", {"project_id": pb, "title": "Letter", "prompt": "argv\nwrite letter.txt hi\nreviewer: argv\nreviewer: verdict APPROVE", "agent": "editor"})
+        t = h.ok("POST", "/api/tasks", {"project_id": pb, "title": "Letter", "prompt": "argv\nwrite letter.txt hi", "agent": "editor"})
         check(t["org"] == "newsroom" and t["org_name"] == "Newsroom" and t["org_notes"] == "org-note-one" and t["agent_notes"] == "editor-rule",
               "a task keeps its organization and that organization's notes in its own row", json.dumps({k: t.get(k) for k in ("org", "org_name", "org_notes")}))
         changed = h.ok("POST", "/api/orgs/newsroom", {"notes": "org-note-two"})
@@ -2108,10 +1982,6 @@ def orgs(base, others):
         check(len(args) == 1 and "org-note-one" in args[0] and "org-note-two" not in args[0] and "Newsroom" in args[0] and "editor-rule" in args[0]
               and args[0].index("org-note-one") < args[0].index("editor-rule"),
               "the author is told its organization's notes as they were when the task was made, before its named agent's own", str(args)[-400:])
-        h.ok("POST", f"/api/tasks/{t['id']}/review"); v = h.wait(t["id"], lambda v: v["task"]["state"] == "reviewed")
-        args = [x for x in says(v) if x.startswith("args: ")]
-        check(len(args) == 2 and "org-note" not in args[1] and "editor-rule" not in args[1],
-              "a reviewer is told neither the organization's notes nor the named agent's", str(args[1:])[-300:])
         plain = h.ok("POST", "/api/tasks", {"project_id": pb, "title": "Plain", "prompt": "argv"})["id"]
         h.ok("POST", f"/api/tasks/{plain}/start"); v = h.wait(plain, idle)
         check(any("org-note-two" in x for x in says(v)), "a task of the organization's project with no named agent is told the notes too", str(says(v))[-300:])
@@ -2898,6 +2768,102 @@ def workflow_actions(base, others):
         check(False, "the workflow action checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")
 
 
+def review_example(base, others):
+    """A review is a workflow the person writes, not a part of Workroom. The example in docs/examples/workflows is
+    copied into an organization's folder as a person would copy it: it is read whole and found right, and it runs:
+    one agent builds, a second one reviews in a conversation of its own, its word decides where the item goes, the
+    loop between them ends at max_visits, and the last word is the person's."""
+    try:
+        example = pathlib.Path(__file__).resolve().parents[3] / "docs" / "examples" / "workflows"
+        cfg = base / "rv-settings" / "config.toml"
+        root = cfg.parent
+        root.mkdir(parents=True)
+        for folder in ("agents", "prompts"):
+            shutil.copytree(example / folder, root / folder)
+        (root / "workflows").mkdir()
+        text = (example / "build-and-review.yaml").read_text()
+        (root / "workflows" / "build-and-review.yaml").write_text(text)
+        h = Workroom(base / "h-rv", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
+        pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-rv"))})["id"]
+        entries = lambda task, action: [e for e in h.ok("GET", f"/api/record?task={task}&limit=2000")["entries"] if e["action"] == action]
+        acted = lambda task, name: [e for e in entries(task, "workflow.action") if e["detail"]["action"] == name]
+        at = lambda step: (lambda v: v["task"]["step"] == step and rested(v))
+        new = lambda title: h.ok("POST", "/api/tasks", {"project_id": pa, "title": title, "prompt": "say hi", "workflow": "build-and-review"})["id"]
+
+        # The files as they are shipped: read whole, nothing wrong, nothing to warn of.
+        listed = {w["id"]: w for w in h.ok("GET", "/api/orgs/default/workflows")["workflows"]}
+        got = h.ok("GET", "/api/orgs/default/workflows/build-and-review")
+        steps = {s["id"]: s for s in got["workflow"]["steps"]}
+        edges = {(e["from"], e["to"], e["word"], e["kind"]) for e in got["edges"]}
+        check(listed["build-and-review"]["ok"] and not listed["build-and-review"].get("problems") and listed["build-and-review"]["warnings"] == [] and got["text"] == text
+              and [a["id"] for a in h.ok("GET", "/api/agents")["agents"]] == ["builder", "reviewer"]
+              and (steps["build"]["agent"], steps["build"]["prompt"], steps["review"]["agent"], steps["review"]["prompt"]) == ("builder", "prompts/build.md", "reviewer", "prompts/review.md")
+              and steps["review"]["max_visits"] == 3 and steps["build"]["max_visits"] == 3 and steps["review"]["on_cap"] == "needs-me" and steps["review"]["manual"] is False
+              and {("build", "review", "done", "outcome"), ("review", "approval", "approve", "outcome"), ("review", "build", "changes", "outcome"),
+                   ("approval", "finished", "approve", "outcome"), ("approval", "build", "changes", "outcome"), ("review", "needs-me", "", "on_cap")} <= edges,
+              "the example review workflow, copied into an organization's folder with its prompts and agents, is read whole with nothing wrong and nothing to warn of",
+              json.dumps({"listed": listed.get("build-and-review"), "edges": sorted(edges)})[:900])
+        simple = h.ok("POST", "/api/tasks", {"project_id": pa, "title": "No review", "prompt": "writenow plain.txt x"})["id"]
+        h.ok("POST", f"/api/tasks/{simple}/start"); h.wait(simple, idle)
+        time.sleep(0.5)
+        v = h.task(simple)
+        check(len(v["sessions"]) == 1 and len(v["turns"]) == 1 and v["task"]["state"] == "idle" and entries(simple, "workflow.action") == []
+              and h.call("POST", f"/api/tasks/{simple}/review")[0] == 404 and h.call("POST", f"/api/tasks/{simple}/sendback", {"text": "x"})[0] == 404
+              and h.call("POST", f"/api/tasks/{simple}/merge", {})[0] == 200 and h.task(simple)["task"]["state"] == "merged",
+              "with the example in the folder, a task that is not on it gets no review: one agent, one turn, no request for a review to send, and Finish asks for none",
+              json.dumps({"sessions": len(v["sessions"]), "turns": len(v["turns"])}))
+
+        # The stand-in agent does what its prompt's lines say, so the two prompt files are written for it here; the
+        # workflow file stays the shipped one.
+        (root / "prompts" / "build.md").write_text("writenow work.txt built\noutcome done\n")
+        (root / "prompts" / "review.md").write_text("say the reviewer read it\nread work.txt\noutcome approve\n")
+        a = new("Approved")
+        h.ok("POST", f"/api/tasks/{a}/move", {"step": "build"})
+        v = h.wait(a, at("approval"), secs=90)
+        starts = acted(a, "start_agent")
+        prompts = [e["data"] for e in v["events"] if e["kind"] == "prompt"]
+        who = "workflow:default/build-and-review"
+        mv = [(e["actor"], e["detail"]["from"], e["detail"]["to"], e["detail"].get("word", "")) for e in entries(a, "task.move")]
+        check(mv == [("person", "todo", "build", ""), (who, "build", "review", "done"), (who, "review", "approval", "approve")]
+              and [(e["detail"]["agent"], e["detail"]["new_conversation"], e["detail"]["prompt"]["path"]) for e in starts] == [("builder", True, "prompts/build.md"), ("reviewer", True, "prompts/review.md")]
+              and len(v["turns"]) == 2 and all(p["by"] == who for p in prompts) and "The item: Approved" in prompts[1]["text"]
+              and '`OUTCOME: word`, where the word is one of: approve, changes' in prompts[1]["text"] and v["task"]["named_agent"] == "reviewer"
+              and "the reviewer read it" in says(v) and v["task"]["state"] == "idle" and v["task"]["merge_sha"] == "",
+              "on the example, the build's outcome starts the reviewer, a second named agent in a conversation of its own, told its own prompt and the step's words; its word moves the item on",
+              json.dumps({"moves": mv, "starts": [e["detail"] for e in starts]})[:900])
+        w = v["workflow"]
+        s_bad, said_bad = h.call("POST", f"/api/tasks/{a}/outcome", {"word": "done"})
+        check(w["waiting"] and not w["needs_person"] and [o["word"] for o in w["offered"]] == ["approve", "changes"] and s_bad == 400 and len(acted(a, "start_agent")) == 2,
+              "an approving review does not finish anything: the item waits for the person, who is offered the step's two words and no other", f"{json.dumps(w)[:300]} {said_bad}")
+        s, done = h.call("POST", f"/api/tasks/{a}/outcome", {"word": "approve"})
+        v = h.task(a)
+        last = entries(a, "task.move")[-1]
+        merged = h.call("POST", f"/api/tasks/{a}/merge", {})
+        check(s == 200 and done["step"] == "finished" and (last["actor"], last["detail"]["by"], last["detail"]["word"]) == ("person", "outcome", "approve")
+              and v["task"]["merge_sha"] == "" and merged[0] == 200 and h.task(a)["task"]["state"] == "merged"
+              and git(base / "repo-rv", "show", "main:work.txt").strip() == "built",
+              "the person's word ends it; the workflow merges nothing, and Finish is still the person's button", f"{done.get('step')} {merged}")
+
+        # A reviewer that asks for changes every time: the loop between the two agents ends at max_visits.
+        (root / "prompts" / "review.md").write_text("say not yet\noutcome changes\n")
+        b = new("Sent back")
+        h.ok("POST", f"/api/tasks/{b}/move", {"step": "build"})
+        v = h.wait(b, at("needs-me"), secs=180)
+        visits = json.loads(v["task"]["visits"])
+        w = v["workflow"]
+        capped = entries(b, "task.move")[-1]["detail"]
+        agents = [e["detail"]["agent"] for e in acted(b, "start_agent")]
+        check(visits == {"todo": 1, "build": 3, "review": 3, "needs-me": 1} and agents == ["builder", "reviewer"] * 3 and len(v["turns"]) == 6
+              and capped.get("capped") == {"wanted": "build", "visits": 3, "max_visits": 3} and capped["word"] == "changes"
+              and w["waiting"] and [o["word"] for o in w["offered"]] == ["retry", "stop"] and v["task"]["state"] == "idle",
+              "a review that asks for changes sends the item back to the builder, and the loop ends at the steps' max_visits: after three builds and three reviews the item waits for the person",
+              json.dumps({"visits": visits, "agents": agents, "last": capped})[:600])
+        h.kill(signal.SIGTERM)
+    except Exception as e:
+        import traceback
+        check(False, "the review example checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")
+
+
 class ModelServer:
     """A stand-in for a model server of the person's own that speaks Anthropic's Messages API over plain HTTP, as
     llama.cpp's server does: `GET /v1/models` and `POST /v1/messages`. It calls no model, and keeps what it was asked."""
@@ -3084,13 +3050,13 @@ def acp_flow(base, others):
     rel = ".gemini/antigravity-cli/antigravity-oauth-token"
     home, repo = base / "h-acp", new_repo(base / "repo-acp")
     env = {"WORKROOM_AGENT_KIND": "antigravity", "WORKROOM_AGENT_PROGRAM": FAKE_ACP, "WORKROOM_AGENT_ARGS": f"acp --sign-in {rel}",
-           "WORKROOM_AGENT_LOGIN_FILE": str(token), "WORKROOM_AGENT_EGRESS": ""}
+           "WORKROOM_AGENT_LOGIN_FILE": str(token), "WORKROOM_AGENT_EGRESS": "", "WORKROOM_CONFIG": str(base / "acp-settings" / "config.toml")}
     h = Workroom(home, env).start(); others.append(h)
     project = h.ok("POST", "/api/projects", {"path": str(repo)})
 
     def one():
-        """a task, a follow-up, a review"""
-        prompt = "plan look|write\nthink pondering\nwrite hello.txt hi\nbash echo ran\nsignin\nexists /run/workroom-login/credentials.json\nargv\nenv HOME\nexists /etc/ssl/certs\nexists /etc/ssl/private\nreviewer: write sneaky.txt x\nreviewer: verdict APPROVE"
+        """a task, a follow-up, a review step of a workflow"""
+        prompt = "plan look|write\nthink pondering\nwrite hello.txt hi\nbash echo ran\nsignin\nexists /run/workroom-login/credentials.json\nargv\nenv HOME\nexists /etc/ssl/certs\nexists /etc/ssl/private"
         t = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "ACP", "prompt": prompt})["id"]
         h.ok("POST", f"/api/tasks/{t}/start")
         v = h.wait(t, lambda v: v["permissions"])
@@ -3150,12 +3116,18 @@ def acp_flow(base, others):
               "an edit allowed for the rest of the task is not asked about again")
         check(not planted.exists() and any("settings file the agent had written" in n for n in (e["data"].get("text", "") for e in v["events"] if e["kind"] == "note")),
               "a settings file the agent wrote for itself in its home folder is removed before the next turn")
-        h.ok("POST", f"/api/tasks/{t}/review")
-        v = h.wait(t, idle)
-        rev = [x for x in v["sessions"] if x["role"] == "reviewer"][-1]
-        check(rev["verdict"] == "approve" and not (wt / "sneaky.txt").exists()
-              and any(e["kind"] == "answer" and e["data"]["decision"] == "deny" and e["data"]["tool"] == "acp:edit" for e in v["events"]),
-              "an ACP reviewer's verdict is read, and its request to write is refused by rule", str(rev))
+        # A review the person set up as a step of a workflow of their own: what an ACP agent reports there is read
+        # as any agent's is.
+        h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("acp-review", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("review", "In review", "active", on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"approve": "passed", "changes": "todo"}),
+            step_yaml("passed", "Passed", "done"))})
+        r = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Read it", "prompt": "say Findings: none worth holding the change.\nsay OUTCOME: approve", "workflow": "acp-review"})["id"]
+        h.ok("POST", f"/api/tasks/{r}/move", {"step": "review"})
+        v = h.wait(r, lambda v: v["task"]["step"] == "passed" and rested(v))
+        moved = [(e["actor"], e["detail"]["to"], e["detail"].get("word", "")) for e in h.ok("GET", f"/api/record?task={r}")["entries"] if e["action"] == "task.move"]
+        check(moved == [("person", "review", ""), ("workflow:default/acp-review", "passed", "approve")] and len(v["sessions"]) == 1 and v["task"]["state"] == "idle",
+              "an ACP agent at a review step of the person's workflow: the outcome it reports is read, and moves the item where the step says", str(moved))
 
     def two():
         """an agent that is not signed in"""

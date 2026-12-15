@@ -21,9 +21,7 @@ export type Item =
   | { t: "you"; key: string; text: string; attachments: any[]; mentions: string[]; steered: boolean }
   | { t: "say"; key: string; text: string; kind: string }
   | { t: "asked"; key: string; question: string }
-  | { t: "event"; key: string; kind: string; text: string }
-  | { t: "decision"; key: string; d: any }
-  | { t: "reversed"; key: string; d: any };
+  | { t: "event"; key: string; kind: string; text: string };
 export type Block =
   | { t: "msg"; key: string; who: "you" | "agent" | "reviewer"; role: string; session?: string | null; ts?: number; items: Item[] }
   | { t: "setup"; key: string; ts?: number; sum: string; bad: boolean; rows: { key: string; text: string; error: boolean; lines: string[] }[] }
@@ -31,8 +29,9 @@ export type Block =
   | { t: "turnEnd"; key: string; text: string; bad: boolean }
   | { t: "check"; key: string; passed: boolean; words: string; command: string; output: string };
 
-export const STREAM_KINDS = new Set(["prompt", "say", "think", "tool", "tool_result", "ask", "answer", "note", "result", "review", "raw", "check", "decision", "decision_reversed"]);
-export const DECISION_LINE = /^[\s>*`-]*DECISION:/;
+// `review` and `decision_reversed` are events of earlier versions, which ran a review of their own and kept agents'
+// decisions: a task that has them still shows them, each as one line. Nothing makes them now.
+export const STREAM_KINDS = new Set(["prompt", "say", "think", "tool", "tool_result", "ask", "answer", "note", "result", "review", "raw", "check", "decision_reversed"]);
 const SCOPE_WORDS: Record<string, string> = { project: "in every task of this project", task: "for the rest of this task" };
 
 // What an agent did, in the words a person uses: "Read AGENTS.md", "Searched for “provider” in crates", "Ran cargo
@@ -157,15 +156,13 @@ export function buildConversation(events: Ev[], roles: Record<string, string>): 
     const d = e.data ?? {};
     const k = e.kind;
     if (k === "prompt") {
-      if (d.role === "reviewer") alone({ t: "event", key: `e${e.id}`, kind: k, text: "Workroom asked a second agent to review this change (the full request is in the record)." });
+      if (d.role === "reviewer") alone({ t: "event", key: `e${e.id}`, kind: k, text: "An earlier version of Workroom asked a second agent to review this change (the full request is in the record)." });
       else if (d.by === "person") into("you", e, { t: "you", key: `e${e.id}`, text: d.text ?? "", attachments: d.attachments ?? [], mentions: d.mentions ?? [], steered: !!d.steered });
       else alone({ t: "event", key: `e${e.id}`, kind: k, text: `Workroom to the agent: ${d.text ?? ""}` });
     } else if (k === "say") {
-      // A decision line shows as its own row, not as words of the reply.
-      const text = String(d.text ?? "").split("\n").filter((l) => !DECISION_LINE.test(l)).join("\n");
+      const text = String(d.text ?? "");
       if (text.trim()) into("agent", e, { t: "say", key: `e${e.id}`, text, kind: k });
-    } else if (k === "decision") into("agent", e, { t: "decision", key: `e${e.id}`, d });
-    else if (k === "decision_reversed") into("you", e, { t: "reversed", key: `e${e.id}`, d });
+    } else if (k === "decision_reversed") alone({ t: "event", key: `e${e.id}`, kind: k, text: `You reversed "${d.was ?? ""}" (${d.area ?? ""}): now ${d.choice ?? ""}${d.reason ? ` · ${d.reason}` : ""}` });
     else if (k === "think") setOut(addStep(stepsOf(msg("agent", e)), e, { think: true }), d.text);
     // A question to the person is a part of the conversation, not a step.
     else if (k === "tool" && d.name === "AskUserQuestion") continue;
@@ -237,7 +234,7 @@ export function nowDoing(events: Ev[]): { words: string | null; ts?: number } | 
     const d = e.data ?? {};
     const words: Record<string, () => string | null | undefined> = {
       tool: () => (d.name === "AskUserQuestion" ? "asking you a question" : stepWords(d.name, d.input, d.kind).doing), think: () => "thinking", say: () => null,
-      tool_result: () => step?.words, check: () => (d.state === "running" ? "check" : null), prompt: () => (d.role === "reviewer" ? "reading the change" : "getting started"), result: () => null };
+      tool_result: () => step?.words, check: () => (d.state === "running" ? "check" : null), prompt: () => "getting started", result: () => null };
     const f = words[e.kind];
     if (!f) continue;
     step = { words: f() ?? null, ts: e.ts };

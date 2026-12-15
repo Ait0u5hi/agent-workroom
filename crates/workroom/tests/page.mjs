@@ -28,7 +28,7 @@ try {
   const url = out.match(/is at (\S+)/)?.[1];
   if (!url) throw new Error(`the program did not start: ${out}`);
   b = await openBrowser(`${base}/chrome`);
-  const ready = () => b.until("['ready for you', 'reviewed'].includes(document.querySelector('#t-state').textContent)", "the turn to end", 40000);
+  const ready = () => b.until("document.querySelector('#t-state').textContent === 'ready for you'", "the turn to end", 40000);
   const shot = (name) => (pictures ? b.shot(path.join(pictures, name)) : null);
   const mode = () => b.evaluate("document.querySelector('#task-mode').value");
 
@@ -187,7 +187,7 @@ try {
   await b.type("#task-mode", "accept-edits"); await b.click("#task-cancel"); await b.click("#task-new");
   ok(await mode() === "ask", "and not after Cancel either");
 
-  await b.type("#task-title", "Two"); await b.type("#task-prompt", "write a.txt <b>hello</b>\nask Which word?|alpha|beta\nsay <img src=x onerror=alert(1)>\nreviewer: verdict APPROVE"); await b.click("#task-create");
+  await b.type("#task-title", "Two"); await b.type("#task-prompt", "write a.txt <b>hello</b>\nask Which word?|alpha|beta\nsay <img src=x onerror=alert(1)>"); await b.click("#task-create");
   await b.until("document.querySelector('#t-key').dataset.id === '2' && !document.querySelector('#task').hidden", "the second task to open");
   // Commands are refused by the rules set above, so nothing goes ahead, not even a command that only reads.
   ok(/Goes ahead\s*nothing: it asks first/.test(await b.text("#d-facts")), "a task's details say what goes ahead without asking", await b.text("#d-facts"));
@@ -228,7 +228,7 @@ try {
   await b.click("#task-cancel");
   await b.evaluate("location.hash = 'task-2'"); await b.until("!document.querySelector('#task').hidden", "the task on a phone");
   await b.until("document.querySelectorAll('#t-actions button').length > 0 || document.querySelector('#act-stop').hidden === false", "the task's buttons");
-  ok(await b.evaluate("(() => { const shown = ['act-start', 'act-retry', 'act-stop', 'act-merge', 'act-anyway', 'act-review'].filter((id) => !document.getElementById(id).hidden); const here = [...document.querySelectorAll('#t-actions button')].map((x) => x.dataset.for); return here.length === shown.length && shown.every((id) => here.includes(id)) && document.querySelector('#t-actions').getBoundingClientRect().bottom < innerHeight; })()"),
+  ok(await b.evaluate("(() => { const shown = ['act-start', 'act-retry', 'act-stop', 'act-merge'].filter((id) => !document.getElementById(id).hidden); const here = [...document.querySelectorAll('#t-actions button')].map((x) => x.dataset.for); return here.length === shown.length && shown.every((id) => here.includes(id)) && document.querySelector('#t-actions').getBoundingClientRect().bottom < innerHeight; })()"),
     "on a phone a task's next steps are under its title, in view", await b.text("#t-actions"));
   ok(await b.evaluate("(() => { const r = document.querySelector('#followup').getBoundingClientRect(), t = document.querySelector('#tabbar').getBoundingClientRect(); return r.top > 0 && r.bottom <= t.top; })()"), "on a phone the reply box is in view above the tab bar");
   // The task's details: a sheet behind Info, not a long scroll below the conversation.
@@ -267,7 +267,7 @@ try {
   await b.click("#stream .step.has-out .step-line");
   ok(/File created/.test(await b.evaluate("document.querySelector('#stream .step.has-out .step-out').textContent")) && await b.evaluate("!document.querySelector('#stream .step.has-out .step-out').hidden"), "a step opens to show what its tool gave back");
   await b.until("/a\\.txt/.test(document.querySelector('#d-files').textContent)", "the details panel to list the changed file");
-  ok(/not yet/.test(await b.text("#d-status")) && /Write/.test(await b.text("#d-facts")), "the details panel says what changed and that there is no review yet", await b.text("#details"));
+  ok(/\+1 −0 · 1 file/.test(await b.text("#d-status")) && !/review/i.test(await b.text("#d-status")) && /Write/.test(await b.text("#d-facts")), "the details panel says what changed, and names no review", await b.text("#details"));
   await shot("task.png");
 
   await b.evaluate("document.querySelector('[data-tab=changes]').click()"); await b.until("/<b>hello/.test(document.querySelector('#diff').textContent)", "the diff");
@@ -278,20 +278,23 @@ try {
   const worktree = `${base}/data/worktrees/t2`;
   fs.writeFileSync(`${worktree}/later.txt`, "later\n");
   execFileSync("git", ["-C", worktree, "add", "-A"]); execFileSync("git", ["-C", worktree, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "later"]);
-  await b.click("#act-anyway"); await b.until("/not the one you were looking at/.test(document.querySelector('#toast').textContent)", "the refusal");
+  ok(await b.evaluate("!document.querySelector('#fin-merge').hidden && !document.querySelector('#act-merge').hidden && ['act-review', 'act-anyway', 'fin-anyway', 'fin-sendback', 'act-sendback', 'sendback-note', 'rv-verdict', 'review-body'].every((id) => !document.getElementById(id))")
+    && !/review|second agent|send back/i.test(await b.text(".rv-review")) && !/Ask for review|Send back/.test(await b.text("#task")),
+    "work that rests can be finished at once: there is one Finish, and no button, field or word of a review by a second agent", await b.text(".rv-review"));
+  await b.click("#act-merge"); await b.until("/not the one you were looking at/.test(document.querySelector('#toast').textContent)", "the refusal");
   ok(!fs.existsSync(`${repo}/a.txt`), "a merge is refused when the change moved on after the person looked at it");
 
+  // The next turn of the agent brings the page up to where the branch is.
   await b.evaluate("document.querySelector('[data-tab=session]').click()");
-  await b.write(ED, "/review"); await b.click("#followup-send"); await b.until("!document.querySelector('#act-merge').hidden", "the approval", 40000);
-  ok(true, "/review in the follow-up box asks for a review");
+  await b.write(ED, "say nothing more to change"); await b.click("#followup-send"); await b.until("/nothing more to change/.test(document.querySelector('#stream').textContent)", "the follow-up's answer", 40000); await ready();
   await b.evaluate("document.querySelector('[data-tab=changes]').click()"); await b.until("/later.txt/.test(document.querySelector('#diff').textContent)", "the new diff");
-  await b.until("document.querySelector('#rv-verdict').textContent === 'approve' && /^Finish [0-9a-f]{7}$/.test(document.querySelector('#fin-merge').textContent)", "the review screen to show the approval");
-  ok(true, "the review screen shows the verdict, and its Finish names the commit that was read");
+  await b.until("/^Finish [0-9a-f]{7}$/.test(document.querySelector('#fin-merge').textContent)", "the Finish of the commit that is read now");
+  ok(true, "read again, Finish names the commit that was read");
   await b.evaluate("document.querySelector('#rv-files [data-file=\"later.txt\"]').click()");
   ok(/later/.test(await b.text("#diff")) && !/hello/.test(await b.text("#diff")), "one file's diff is shown on its own", await b.text("#diff"));
   await shot("review.png");
   await b.click("#fin-merge"); await b.until("document.querySelector('#t-state').textContent === 'finished'", "the finish");
-  ok(fs.existsSync(`${repo}/a.txt`) && fs.existsSync(`${repo}/later.txt`), "looked at again and approved, it is merged");
+  ok(fs.existsSync(`${repo}/a.txt`) && fs.existsSync(`${repo}/later.txt`), "looked at again, it is merged");
   await b.evaluate("document.querySelector('[data-tab=record]').click()"); await b.wait("#verify-banner.ok", 10000);
   await shot("record.png");
   await b.evaluate("location.reload()"); await sleep(500); await b.until("document.readyState === 'complete' && document.querySelector('#t-key').dataset.id === '2' && !document.querySelector('#task').hidden", "the task to open again");
@@ -354,15 +357,15 @@ try {
     "before a task's first turn the model menu lists what the agent said when Workroom started", await b.text("#cm-menu"));
   await b.tap("#cm-model"); await b.gone("#cm-menu", 5000);
 
-  // A turn that fails is not shown as one that finished: no "ready for you", nothing to finish or review, a way to retry.
+  // A turn that fails is not shown as one that finished: no "ready for you", nothing to finish, a way to retry.
   const failing = await b.evaluate(`fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: 1, title: "Fails", prompt: "fail" }) }).then((r) => r.json()).then((t) => t.id)`);
   await b.evaluate(`fetch("/api/tasks/${failing}/start", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then((r) => r.status)`);
   await b.evaluate(`location.hash = 'task-${failing}'`);
   await b.until("document.querySelector('#t-state').textContent === 'turn failed'", "the failed turn", 40000);
-  await b.until("!document.querySelector('#act-retry').hidden && document.querySelector('#act-anyway').hidden && document.querySelector('#act-merge').hidden && document.querySelector('#act-review').hidden", "the buttons of a failed turn");
-  ok(/ended with code 3/.test(await b.text("#t-note")) && !/ready for you/.test(await b.text("#details")), "a failed turn says so, and offers Retry instead of Finish or Ask for review", await b.text("#details"));
+  await b.until("!document.querySelector('#act-retry').hidden && document.querySelector('#act-merge').hidden", "the buttons of a failed turn");
+  ok(/ended with code 3/.test(await b.text("#t-note")) && !/ready for you/.test(await b.text("#details")), "a failed turn says so, and offers Retry instead of Finish", await b.text("#details"));
   await b.evaluate("location.hash = 'cockpit'"); await b.wait(`.need[data-task='${failing}'] .need-retry`, 10000);
-  ok(/turn failed/.test(await b.text(`.need[data-task='${failing}']`)) && !/Ask for review/.test(await b.text(`.need[data-task='${failing}']`)), "the Cockpit card of a failed turn says so and offers Retry", await b.text(`.need[data-task='${failing}']`));
+  ok(/turn failed/.test(await b.text(`.need[data-task='${failing}']`)) && !/Finish/.test(await b.text(`.need[data-task='${failing}']`)), "the Cockpit card of a failed turn says so and offers Retry", await b.text(`.need[data-task='${failing}']`));
   await b.click(`.need[data-task='${failing}'] .need-retry`);
   await b.until(`fetch("/api/tasks/${failing}").then((r) => r.json()).then((v) => v.turns.length === 2 && v.turns[1].prompt === "fail" && v.turns[1].state !== "running")`, "the retried turn", 40000);
   ok(true, "Retry sends the failed turn's prompt again");
@@ -392,6 +395,7 @@ try {
   await b.write(ED, "/"); await b.wait("#cm-menu[data-menu=slash]", 5000);
   ok(/\/stop/.test(await b.text("#cm-menu")) && /\/compact/.test(await b.text("#cm-menu")) && /\/fix-tests/.test(await b.text("#cm-menu")),
     "/ lists Workroom's own commands and the ones the agent reported", await b.text("#cm-menu"));
+  ok(/Workroom/.test(await b.text("#cm-menu")) && !/review|second agent/i.test(await b.text("#cm-menu")), "none of Workroom's own commands asks for a review", await b.text("#cm-menu"));
   await b.write(ED, "@READ"); await b.wait("#cm-menu[data-menu=at] [data-path='README.md']", 5000);
   await b.click("#cm-menu [data-path='README.md']");
   ok(await b.text("#followup .cm-dir") === "README.md" && !(await b.evaluate("!!document.querySelector('#cm-menu')")), "@ finds a file of the work copy and puts it in the message as a chip", await b.text("#followup"));
@@ -505,7 +509,7 @@ try {
   const closeAll = "document.querySelectorAll('.overlay').forEach((o) => (o.hidden = true)); document.querySelector('#task')?.classList.remove('info-open'); document.querySelector('#toast').hidden = true; document.activeElement?.blur()";
   for (const [w, h] of [[320, 568], [390, 844]]) {
     await b.viewport(w, h);
-    const places = [["needs", "location.hash = 'needs'"], ["cockpit", "location.hash = 'cockpit'"], ["tasks", "location.hash = 'tasks'"], ["decisions", "location.hash = 'decisions'"],
+    const places = [["needs", "location.hash = 'needs'"], ["cockpit", "location.hash = 'cockpit'"], ["tasks", "location.hash = 'tasks'"],
       ["record", "location.hash = 'record'"], ["sandbox", "location.hash = 'sandbox'"],
       ["the task's conversation", `location.hash = 'task-${wide}'`], ["the task's review", "document.querySelector('#tabs [data-tab=changes]').click()"],
       ["the task's record", "document.querySelector('#tabs [data-tab=record]').click()"], ["the task's details", "document.querySelector('#tabs [data-tab=session]').click(); document.querySelector('#t-info').click()"],
@@ -680,6 +684,7 @@ try {
   await shot("always-allow.png");
   await b.click("#asks .perm-always-project"); await ready();
   await b.until("/Write \\(this project\\)/.test(document.querySelector('#d-facts').textContent)", "the details to name the project's always-allow");
+  const three = await b.evaluate("document.querySelector('#t-key').dataset.id");
   const own = await b.evaluate("fetch(`/api/tasks/${document.querySelector('#t-key').dataset.id}`).then((r) => r.json()).then((v) => v.task.project_id)");
   await b.evaluate("location.hash = 'tasks'"); await b.wait(`#project-table tr[data-project="${own}"] .project-settings-open`, 5000);
   await b.click(`#project-table tr[data-project="${own}"] .project-settings-open`); await b.wait("#ps-allowed .allowed-row", 5000);
@@ -687,30 +692,17 @@ try {
   await b.click("#ps-allowed .allowed-remove");
   await b.until("!document.querySelector('#ps-allowed .allowed-row') && /Nothing yet/.test(document.querySelector('#ps-allowed').textContent)", "the rule to be taken back");
   ok(/project\.rule_removed/.test(await b.evaluate("fetch('/api/record?limit=50').then((r) => r.text())")), "taking it back is in the record");
-  // Decisions: a project's areas are set in its settings; what agents decided shows in the task and in the digest.
-  await b.type("#ps-areas", "Naming, data"); await b.click("#ps-areas-save");
-  await b.until("document.querySelector('#ps-areas').value === 'naming, data'", "the areas to be saved");
-  ok(/project\.decision_areas/.test(await b.evaluate("fetch('/api/record?limit=50').then((r) => r.text())")), "a project's decision areas are saved, as the person's words, and in the record");
+  // Workroom keeps no decisions of its own: a project's settings ask for no areas, there is no Decisions page, and a
+  // line an agent starts with DECISION: is shown as the agent said it.
+  ok(await b.evaluate("!document.querySelector('#ps-areas') && !document.querySelector('[data-section=decision-areas]')") && !/decision/i.test(await b.text("#project-settings")),
+    "a project's settings ask for no decision areas", await b.text("#project-settings"));
   await b.click("#ps-close");
-  await b.evaluate("location.hash = 'decisions'"); await b.wait("#dec-oneway .dec-row", 10000);
-  ok(/remove the old file\s+over keep it/.test(await b.text("#dec-oneway")) && /one-way/.test(await b.text("#dec-oneway")) && /call it b\.txt/.test(await b.text("#dec-sample-list")) && /naming/.test(await b.text("table.dec-areas")),
-    "Decisions lists every one-way decision, a sample of the rest and the count of each area", await b.text("#decisions-body"));
-  await shot("decisions.png");
-  await b.click("#dec-oneway .dec-task"); await b.until("!document.querySelector('#task').hidden && !!document.querySelector('#stream .event.decision')", "the task of a decision");
-  ok(await b.evaluate("document.querySelectorAll('#stream .event.decision').length") === 2 && !/DECISION:/.test(await b.text("#stream .msg.agent .say")) && /Done\./.test(await b.text("#stream")), "a decision shows in the task as a row of its own, not as a raw line of the reply", await b.text("#stream"));
-  // A person reverses a decision from the digest, and sets how much agents decide alone in an area.
-  // The list from the first visit is still in the page until the new one comes: wait for the new one, or a click can
-  // land on a row that the new list then replaces.
-  await b.evaluate("document.querySelector('#dec-sample-list')?.replaceChildren(); location.hash = 'decisions'"); await b.wait("#dec-sample-list .dec-reverse", 10000);
-  ok(/Decide and report/.test(await b.text("#dec-levels")) && !!(await b.evaluate("!!document.querySelector('#dec-levels tr[data-area=\"naming\"] select.dec-level')")),
-    "Decisions shows each area's level, to be set by the person", await b.text("#decisions-body"));
-  await b.click("#dec-sample-list .dec-reverse"); await b.wait("#dec-sample-list .dec-form", 5000);
-  await b.type("#dec-sample-list .dec-why", "the longer name says what it is"); await b.click("#dec-sample-list .dec-save");
-  await b.until("/reversed\\s*now call it three\\.txt/.test(document.querySelector('#dec-sample-list')?.textContent ?? '')", "the reversal to show");
-  ok(/"reverses"/.test(await b.evaluate("fetch('/api/record?limit=50').then((r) => r.text())")), "the reversal is in the record, naming the agent's decision");
-  await b.evaluate("const s = document.querySelector('#dec-levels tr[data-area=\"naming\"] select.dec-level'); s.value = 'ask'; s.dispatchEvent(new Event('change', { bubbles: true }))");
-  await b.until("fetch('/api/record?limit=50').then((r) => r.text()).then((t) => /project\\.decision_level/.test(t))", "the level change to be in the record");
-  await shot("decision-levels.png");
+  await b.evaluate("location.hash = 'decisions'"); await sleep(400);
+  ok(await b.evaluate("!document.querySelector('#view-decisions') && !document.querySelector('[data-view=decisions]') && !/Decisions/.test(document.querySelector('#side')?.textContent ?? document.body.textContent)"),
+    "there is no Decisions page: no entry in the left column, and no view behind its old address");
+  await b.evaluate(`location.hash = 'task-${three}'`); await b.until("!document.querySelector('#task').hidden && /Done\\./.test(document.querySelector('#stream').textContent)", "the task again");
+  ok(await b.evaluate("document.querySelectorAll('#stream .event.decision, #stream [data-kind=decision]').length") === 0 && /DECISION: \{"area": "data"/.test(await b.text("#stream .msg.agent")) && /Done\./.test(await b.text("#stream")),
+    "a line an agent starts with DECISION: is shown as it said it, in its reply, and is no row of its own", await b.text("#stream"));
   // A quick chat: no project, started at once from the left column, with nothing to finish; it becomes a task later.
   await b.click("#chat-new"); await b.wait("#task-dialog:not([hidden]) #task-prompt", 5000);
   ok(await b.evaluate("document.querySelector('#task-project').value") === "chat" && /New quick chat/.test(await b.text("#task-dialog-title")) && await b.text("#task-create") === "Start chat",
@@ -719,7 +711,7 @@ try {
   await b.until("document.querySelector('#t-key')?.textContent === 'Quick chat' && !document.querySelector('#task').hidden", "the chat to open");
   await b.until("document.querySelector('#t-state').textContent === 'answered'", "the chat to answer", 40000);
   const chatId = await b.evaluate("document.querySelector('#t-key').dataset.id");
-  ok(/Here is the answer/.test(await b.text("#stream")) && await b.evaluate("['act-review', 'act-merge', 'act-anyway', 'act-update', 'act-check'].every((id) => document.getElementById(id).hidden)")
+  ok(/Here is the answer/.test(await b.text("#stream")) && await b.evaluate("['act-merge', 'act-update', 'act-check'].every((id) => document.getElementById(id).hidden)")
     && /Files/.test(await b.text("#tabs")) && !!(await b.evaluate(`!!document.querySelector('#chats [data-task="${chatId}"]')`)),
     "a chat starts at once, answers, offers nothing to finish, and is listed under Quick chats", await b.text("#t-actions"));
   await shot("quick-chat.png");

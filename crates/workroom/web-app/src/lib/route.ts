@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from "react";
 
 // Where the page is: one view at a time beside the left column, said by the address (#cockpit, #needs, #task-7), so a
-// reload or the browser's back button lands where the person was. Seven flat views need no router of their own: the
+// reload or the browser's back button lands where the person was. Six flat views need no router of their own: the
 // address is read as it is, and the links people keep (#task-7) stay what they were.
-export const VIEWS = ["cockpit", "needs", "tasks", "agents", "decisions", "record", "sandbox"] as const;
+export const VIEWS = ["cockpit", "needs", "tasks", "agents", "record", "sandbox"] as const;
 export type View = (typeof VIEWS)[number] | "task";
 export type Route = { view: View; task: number | null; n: number };
 
