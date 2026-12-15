@@ -48,7 +48,9 @@ Each runs with the person's own home folder, as the program would in their termi
 with no input, for at most 15 seconds; no prompt is sent and no model is called. Of Claude Code's answer only whether it
 is signed in, how, and until when are kept; its account is dropped. Workroom does not open a sign-in file: for a program
 with no such question it only looks whether the file is there. Named agents (`agent_files.rs`) are Markdown files in
-`agents/` beside the settings file; they choose among what the settings already allow and widen nothing.
+`agents/` beside the settings file; they choose among what the settings already allow and widen nothing. A task started
+as one keeps a copy of its instructions in its own row, so what its author agent is told cannot change under it; they
+are the person's words and go to the author only, never to a reviewer, like the rest of the author's note.
 
 The page is React. Its program is in `crates/workroom/web-app` (React, TypeScript, Vite and Tailwind), built into
 `web/ui.js` and `web/ui.css`; the page's own styles are `web-app/src/page.css`, built into `ui.css` with the rest.

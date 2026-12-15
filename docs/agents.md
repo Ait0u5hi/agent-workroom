@@ -82,6 +82,14 @@ path, so the folder can be copied to another machine. It cannot widen what an ag
 sandbox decide that, as for any task. Each change made from the page is in the record, with the whole file; a removed
 agent's file is kept there.
 
+A task can be started as a named agent: choose it in the New task form's "As" menu, or press New task on its card. The
+form takes its program, model and mode, which can still be changed (choosing another program drops the named agent);
+a thinking level the form leaves unset comes from the file. The task keeps the named agent's name and instructions as
+they were when it was made, and its agent is told them with Workroom's own note, before the project's `CLAUDE.md`
+(Claude Code in its system prompt, an ACP agent ahead of the conversation's first prompt). A later change to the file
+does not reach a task that is already made. A reviewer is not told them. The record's `task.create` entry holds them in
+full.
+
 ## What each needs
 
 | | Antigravity CLI | Copilot CLI |

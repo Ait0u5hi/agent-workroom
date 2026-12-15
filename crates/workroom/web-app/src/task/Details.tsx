@@ -52,6 +52,7 @@ export function Details({ v, st, files, diffPending, fileCount, onClose, childre
         task.branch ? ["Branch", task.branch, "mono small"] : null,
         ["Base", `${project.base_branch}${task.base_sha ? ` @ ${short(task.base_sha).slice(0, 7)}` : ""}`, "mono small"],
         ["Agent", `${taskAgentName(st, task) ?? "the project's"}${task.kind ? " (chosen for this task)" : ""}`],
+        task.agent_name ? ["Started as", task.agent_name] : null,
         ["Model", task.model || "agent's default"],
         ["Goes ahead", goesAhead(task, rules, v.rules)],
         ["Runtime", `${spent < 60 ? `${Math.round(spent)}s` : `${mins}m`}${cost ? ` · ${money(cost)}` : ""}`]]} />

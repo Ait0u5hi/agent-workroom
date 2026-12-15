@@ -988,6 +988,26 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               "each change made from the page is in the record", str(acts))
         removed = [e for e in w.ok("GET", "/api/record?limit=1000")["entries"] if e["action"] == "named_agent.remove"][0]
         check("kind: copilot" in removed["detail"].get("text", ""), "and a removed one's file is kept there in full", str(removed["detail"]))
+
+        # a task started as a named agent: its program, its choices where the form leaves them, its instructions
+        w.ok("POST", "/api/agents", {"name": "Writer", "kind": "claude", "model": "opus", "effort": "high", "mode": "plan", "instructions": "named-rule-one"})
+        p35 = w.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo35"))})["id"]
+        t = w.ok("POST", "/api/tasks", {"project_id": p35, "title": "As writer", "prompt": "argv", "agent": "writer", "effort": "low"})
+        check(t["named_agent"] == "writer" and t["agent_name"] == "Writer" and t["model"] == "opus" and t["mode"] == "plan" and t["effort"] == "low" and t["agent_notes"] == "named-rule-one",
+              "a task started as a named agent takes its model and mode, and what the form chose itself", json.dumps({k: t.get(k) for k in ("named_agent", "model", "mode", "effort")}))
+        (folder / "writer.md").write_text((folder / "writer.md").read_text().replace("named-rule-one", "named-rule-two"))
+        w.ok("POST", f"/api/tasks/{t['id']}/start"); v = w.wait(t["id"], idle)
+        args = [x for x in says(v) if x.startswith("args: ")]
+        check(len(args) == 1 and "named-rule-one" in args[0] and "named-rule-two" not in args[0] and "Writer" in args[0],
+              "its agent is told the named agent's instructions as they were when the task was made", str(args)[-300:])
+        made = [e for e in w.ok("GET", "/api/record?limit=1000")["entries"] if e["action"] == "task.create"][-1]
+        check(made["detail"].get("named_agent", {}).get("instructions") == "named-rule-one", "and the record has them in full", str(made["detail"])[:300])
+        status, d = w.call("POST", "/api/tasks", {"project_id": p35, "title": "x", "prompt": "x", "agent": "nobody"})
+        check(status == 400 and "no named agent" in d.get("error", ""), "a named agent that is not there is refused", str(d))
+        status, d = w.call("POST", "/api/tasks", {"project_id": p35, "title": "x", "prompt": "x", "agent": "writer", "kind": "copilot"})
+        check(status == 400 and "runs claude" in d.get("error", ""), "and so is another program than the one it runs", str(d))
+        status, d = w.call("POST", "/api/tasks", {"project_id": p35, "title": "x", "prompt": "x", "agent": "by-hand"})
+        check(status == 400 and "cannot be used" in d.get("error", ""), "and one whose file has something wrong", str(d))
         w.kill(signal.SIGTERM)
 
     def part20():

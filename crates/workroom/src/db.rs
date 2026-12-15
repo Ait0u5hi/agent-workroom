@@ -91,6 +91,11 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("tasks", "effort"),
         // what the task's agent last said it offers (models, thinking levels, modes, slash commands), as JSON
         ("tasks", "agent_report"),
+        // the named agent the task was started as, by its file's id; empty is none
+        ("tasks", "named_agent"),
+        // that named agent's name and instructions as they were when the task was made: what its agent is told
+        ("tasks", "agent_name"),
+        ("tasks", "agent_notes"),
     ] {
         let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?
             .iter()

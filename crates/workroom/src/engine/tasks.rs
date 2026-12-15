@@ -117,21 +117,51 @@ impl Engine {
         if title.is_empty() || prompt.is_empty() {
             return Err(no(400, "a task needs a title and what the agent should do"));
         }
-        let model = body["model"].as_str().unwrap_or("").trim().to_string();
-        let effort = body["effort"].as_str().unwrap_or("").trim().to_string();
+        // A named agent gives the task its agent program, its instructions, and the model, thinking level and mode
+        // the form leaves unchosen.
+        let named = match body["agent"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(id) => Some(super::agents_page::named_agent(id)?),
+            None => None,
+        };
+        let pick = |key: &str, from_agent: Option<&str>| {
+            let own = body[key].as_str().unwrap_or("").trim();
+            if own.is_empty() {
+                from_agent.unwrap_or("").to_string()
+            } else {
+                own.to_string()
+            }
+        };
+        let model = pick("model", named.as_ref().map(|a| a.model.as_str()));
+        let effort = pick("effort", named.as_ref().map(|a| a.effort.as_str()));
         if !composer::valid_choice(&model) || !composer::valid_choice(&effort) {
             return Err(no(
                 400,
                 "a model or thinking level is a name the agent offers: letters, digits, dots and dashes",
             ));
         }
-        let mode = body["mode"].as_str().unwrap_or("ask").to_string();
+        let mode = match pick("mode", named.as_ref().map(|a| a.mode.as_str())) {
+            m if m.is_empty() => "ask".to_string(),
+            m => m,
+        };
         if !composer::MODES.contains(&mode.as_str()) {
             return Err(no(400, "mode is ask, accept-edits or plan"));
         }
         let project = self.row("projects", project_id)?;
         let dir = project["path"].as_str().unwrap_or("");
-        let kind = body["kind"].as_str().unwrap_or("").trim().to_string();
+        let mut kind = body["kind"].as_str().unwrap_or("").trim().to_string();
+        if let Some(a) = &named {
+            if !kind.is_empty() && kind != a.kind {
+                return Err(no(
+                    400,
+                    format!("the named agent {:?} runs {}, not {kind:?}", a.name, a.kind),
+                ));
+            }
+            kind = a.kind.clone();
+        }
         let Some(agent) = self.agent_of_kind(dir, &kind) else {
             let offered: Vec<&str> = self
                 .agents_offered(dir)
@@ -141,8 +171,12 @@ impl Engine {
             return Err(no(
                 400,
                 format!(
-                    "this project's tasks can run {} (agent.kinds names more), not {kind:?}",
-                    offered.join(", ")
+                    "this project's tasks can run {} (agent.kinds names more), not {kind:?}{}",
+                    offered.join(", "),
+                    named
+                        .as_ref()
+                        .map(|a| format!(", which the named agent {:?} runs", a.name))
+                        .unwrap_or_default()
                 ),
             ));
         };
@@ -158,20 +192,26 @@ impl Engine {
                 "your rules do not let an agent change files (rules.edits is deny), so a task cannot allow it",
             ));
         }
+        let (named_id, agent_name, agent_notes) = named
+            .as_ref()
+            .map(|a| (a.id.clone(), a.name.clone(), a.instructions.clone()))
+            .unwrap_or_default();
         let id = self.db(|c| {
             db::insert(
                 c,
-                "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, kind, created_ts) VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8)",
-                params![project_id, title, prompt, model, effort, mode, kind, now()],
+                "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, kind, named_agent, agent_name, agent_notes, created_ts) \
+                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![project_id, title, prompt, model, effort, mode, kind, named_id, agent_name, agent_notes, now()],
             )
         })?;
-        self.rec(
-            "person",
-            "task.create",
-            &subject(id),
-            json!({"project": project_id, "title": title, "prompt": clip(&prompt, 4000), "model": model, "effort": effort, "mode": mode, "kind": agent.kind.word()}),
-        )
-        .map_err(|e| no(500, e))?;
+        let mut detail = json!({"project": project_id, "title": title, "prompt": clip(&prompt, 4000), "model": model, "effort": effort, "mode": mode, "kind": agent.kind.word()});
+        if named.is_some() {
+            // The instructions in full: what the agent is told is in the record, as the file said it then.
+            detail["named_agent"] =
+                json!({"id": named_id, "name": agent_name, "instructions": agent_notes});
+        }
+        self.rec("person", "task.create", &subject(id), detail)
+            .map_err(|e| no(500, e))?;
         self.emit(id, 0, "state", json!({"state": "new"}));
         self.row("tasks", id)
     }

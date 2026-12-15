@@ -120,6 +120,9 @@ impl Engine {
             format!("{AUTHOR_NOTE_ACP}\n\n{}", self.decision_note(ctx.task_id))
         };
         let mut preamble = format!("[Workroom] {note}");
+        if let Some(text) = self.named_agent_note(ctx) {
+            preamble.push_str(&text);
+        }
         if let Some(text) = self.project_notes(ctx).filter(|t| !t.trim().is_empty()) {
             preamble.push_str(
                 "\n\nThe project's own instructions (its CLAUDE.md), which you follow:\n\n",

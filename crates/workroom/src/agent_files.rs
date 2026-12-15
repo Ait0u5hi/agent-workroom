@@ -305,6 +305,19 @@ pub fn list(dir: &Path) -> Vec<Listed> {
         .collect()
 }
 
+/// One named agent by its id, as its file says it now; or why it cannot be used.
+pub fn load(dir: &Path, id: &str) -> Result<NamedAgent, String> {
+    if !id_ok(id) {
+        return Err(format!("there is no named agent {id:?}"));
+    }
+    list(dir)
+        .into_iter()
+        .find(|l| l.id == id)
+        .ok_or_else(|| format!("there is no named agent {id:?}"))?
+        .agent
+        .map_err(|why| format!("the named agent {id:?} cannot be used: {why}"))
+}
+
 /// Write a named agent's file, in place of any with its id. Written whole, then moved into place.
 pub fn save(dir: &Path, a: &NamedAgent) -> Result<PathBuf, String> {
     a.check()?;
@@ -426,6 +439,10 @@ mod tests {
         assert_eq!(ids, ["Not Ok", "broken", "careful-reviewer"]);
         assert!(got[0].agent.is_err() && got[1].agent.is_err());
         assert_eq!(got[2].agent.as_ref().unwrap(), &sample());
+        assert_eq!(load(&dir, "careful-reviewer").unwrap(), sample());
+        assert!(load(&dir, "broken").unwrap_err().contains("cannot be used"));
+        assert!(load(&dir, "nobody").unwrap_err().contains("no named agent"));
+        assert!(load(&dir, "../broken").is_err());
         // No half-written file is left behind.
         assert!(std::fs::read_dir(&dir)
             .unwrap()

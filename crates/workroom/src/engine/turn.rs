@@ -351,6 +351,9 @@ impl Engine {
         } else {
             format!("{AUTHOR_NOTE}\n\n{}", self.decision_note(ctx.task_id))
         };
+        if let Some(text) = self.named_agent_note(ctx) {
+            system.push_str(&text);
+        }
         if let Some(text) = self.project_notes(ctx).filter(|t| !t.trim().is_empty()) {
             system.push_str(
                 "\n\nThe project's own instructions (its CLAUDE.md), which you follow:\n\n",
@@ -363,6 +366,21 @@ impl Engine {
         add(&["--setting-sources", "user"]);
         add(&["--strict-mcp-config"]);
         argv
+    }
+
+    /// The instructions of the named agent the task was started as, as they were when the task was made, for its
+    /// author. They are the person's words, so they come before the project's file. A reviewer is not given them: it
+    /// reviews the change, not the role the author was asked to play.
+    pub(super) fn named_agent_note(&self, ctx: &TurnCtx) -> Option<String> {
+        if ctx.role == "reviewer" {
+            return None;
+        }
+        let task = self.row("tasks", ctx.task_id).ok()?;
+        let name = task["agent_name"].as_str().unwrap_or("").trim();
+        let notes = task["agent_notes"].as_str().unwrap_or("").trim();
+        (!name.is_empty() && !notes.is_empty()).then(|| {
+            format!("\n\nThe person set this task up for their agent {name:?}. Their instructions for it, which you follow:\n\n{notes}")
+        })
     }
 
     /// The project's CLAUDE.md. A reviewer gets the file as it was before the change: the author could otherwise write

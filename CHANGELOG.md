@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A task can be started as a named agent: the New task form's "As" menu, or New task on the agent's card on the Agents
+  page, sets its program, model and mode, and the agent is told the named agent's instructions. The task keeps them as
+  they were when it was made, its details say which named agent it was started as, and the record has them in full.
 - A task can run another agent than its project: name more agents in `agent.kinds` (`claude`, `antigravity`,
   `copilot`), and the New task form offers them in an Agent menu. The task's sandbox gets that agent's own program,
   sign-in and network list, with the project's tools and rules. "Before you start" lists each agent offered, so naming
