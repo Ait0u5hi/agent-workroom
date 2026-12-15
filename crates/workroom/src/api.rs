@@ -24,7 +24,6 @@ use crate::doctor;
 use crate::engine::{no, now, Config, Engine, Refusal, R};
 use crate::password;
 use crate::settings::{self, Settings};
-use agent::entry;
 
 pub const DEFAULT_PORT: u16 = 7480;
 const MAX_HEAD: usize = 64 * 1024;
@@ -533,6 +532,11 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "settings"]) => engine.settings_view(),
         ("POST", ["api", "restart"]) => restart(engine),
         ("GET", ["api", "doctor"]) => engine.doctor_view(),
+        ("GET", ["api", "agent-programs"]) => engine.agents_view(),
+        ("GET", ["api", "agents"]) => engine.named_agents(),
+        ("POST", ["api", "agents"]) => engine.add_named_agent(&body),
+        ("POST", ["api", "agents", id]) => engine.change_named_agent(id, &body),
+        ("POST", ["api", "agents", id, "remove"]) => engine.remove_named_agent(id),
         ("POST", ["api", "settings"]) => {
             let key = body["key"].as_str().unwrap_or("");
             match (&body["value"], body["unset"].as_bool().unwrap_or(false)) {
@@ -1276,16 +1280,7 @@ fn start(words: &[String]) -> Result<(), String> {
             doctor::render(&failed)
         ));
     }
-    let agent = entry::agent_from_lookup(user_home.as_deref(), &home, &|name| settings.var(name))?;
-    let projects = settings::project_agents(&settings, user_home.as_deref(), &home)?;
-    let project_settings_at_start = settings
-        .project_dirs()
-        .into_iter()
-        .map(|dir| {
-            let values = settings.project_values(&dir);
-            (dir, values)
-        })
-        .collect();
+    let agents = settings::Agents::of(&settings, user_home.as_deref(), &home)?;
     let listener = TcpListener::bind((host, port)).map_err(|e| {
         format!(
             "cannot listen on {}: {e} (is another Workroom running? try --port)",
@@ -1294,17 +1289,15 @@ fn start(words: &[String]) -> Result<(), String> {
     })?;
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
     let _ = STARTED.set((words.to_vec(), port));
-    let program = agent.program.display().to_string();
+    let program = agents.every.program.display().to_string();
     let engine = Engine::open(
         home.clone(),
         Config {
             fence_bin,
             program_bin: exe,
-            agent,
-            projects,
+            agents,
             flags,
             settings_at_start,
-            project_settings_at_start,
         },
     )?;
     // 0.0.0.0 takes 127.0.0.1 as well, so this machine's own browser keeps its usual address.

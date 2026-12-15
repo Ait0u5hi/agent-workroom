@@ -1,11 +1,14 @@
 // The Record page (every step, each entry chained to the one before, and whether it checks out), the table a task's
-// Record tab shows too, and the Sandbox page (where agents run and what they reach).
+// Record tab shows too, and the Sandbox page (what agents can and can't do, as "Before you start" says it).
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { actionWords, detailWords, whoWords } from "../lib/recordWords";
+import { showConsent, useConsent } from "../lib/consent";
 import { CHOICE_WORDS, RULE_WORDS } from "../lib/settingWords";
+import { ConsentBody } from "./Consent";
+import { openProjectSettings, openSettings } from "./Settings";
 import { local, when } from "../lib/words";
 
 export function VerifyBanner({ ver, id }: { ver: any; id: string }) {
@@ -59,25 +62,73 @@ export function RecordView() {
 }
 
 // Where agents run and what they reach, as the page's state says.
+// The sandbox in a few plain lines, for the header's popover.
 export function SandboxFacts() {
   const a = useAppState()?.agent ?? {};
   const r: Record<string, string> = a.rules ?? {};
+  const net: string[] = a.network ?? [];
   return (
     <dl className="facts">
-      <dt>Agent program</dt><dd className="mono">{a.program ?? ""}</dd>
-      <dt>Sandbox</dt><dd>{a.sandbox ?? ""}</dd>
-      <dt>Network</dt><dd>{(a.network ?? []).length ? `only ${a.network.join(", ")}, through a proxy run for each session` : "none"}</dd>
-      <dt>Sign-in</dt><dd>{a.sign_in ?? ""}</dd>
-      <dt>Files</dt><dd>a copy of the task's worktree with no git metadata; what comes back is checked, then committed on the task's branch</dd>
-      {Object.keys(r).length ? <><dt>Your rules</dt><dd>{Object.entries(r).map(([k, v]) => `${RULE_WORDS[`rules.${k}`]?.[0] ?? k.replaceAll("_", " ")}: ${CHOICE_WORDS[v] ?? v}`).join(" · ")}</dd></> : null}
+      <dt>Where</dt><dd>{`On this machine, in a sandbox (${a.sandbox ?? "bubblewrap"}), on a copy of the task's files`}</dd>
+      <dt>Sees</dt><dd>its copy of the project only: not your home folder, keys or other projects</dd>
+      <dt>Network</dt><dd>{net.length ? `only ${net.map((x) => x.replace(/:443$/, "")).join(", ")}` : "none at all"}</dd>
+      {Object.keys(r).length ? <><dt>Rules</dt><dd>{Object.entries(r).map(([k, v]) => `${RULE_WORDS[`rules.${k}`]?.[0] ?? k.replaceAll("_", " ")}: ${CHOICE_WORDS[v] ?? v}`).join(" · ")}</dd></> : null}
     </dl>
   );
 }
+
+const RULE_KEYS = ["edits", "commands", "read_commands", "other_tools", "finish_unreviewed"];
+// How a project's agents differ from every project's, in words: each rule and the network, only where they differ.
+function differences(p: any, every: any): string[] {
+  const out: string[] = [];
+  const mine = p.agent ?? {};
+  for (const k of RULE_KEYS) {
+    const a = mine.rules?.[k], b = every.rules?.[k];
+    if (a && b && a !== b) out.push(`${RULE_WORDS[`rules.${k}`]?.[0] ?? k}: ${CHOICE_WORDS[a] ?? a} (every project: ${CHOICE_WORDS[b] ?? b})`);
+  }
+  const net = (x: string[] | undefined) => (x ?? []).map((h) => h.replace(/:443$/, "")).join(", ");
+  if (net(mine.network) !== net(every.network)) out.push(`Network: ${net(mine.network) || "none at all"} (every project: ${net(every.network) || "none"})`);
+  if (mine.kind && every.kind && mine.kind !== every.kind) out.push(`Runs ${mine.kind}, not ${every.kind}`);
+  const own: string[] = p.own_settings ?? [];
+  if (own.some((k) => k === "agent.tools" || k === "agent.extra_ro")) out.push("Its own tool folders or read-only folders");
+  return out;
+}
+
+// What agents can and can't do here, as the settings are now: the same words as "Before you start", with where to
+// change each part, and each project that differs.
 export function SandboxView() {
+  const st = useAppState();
+  const c = useConsent();
+  const projects: any[] = st?.projects ?? [];
   return (
     <>
-      <div className="view-head"><div><h1>Sandbox</h1><p className="dim">Where agents run and what they can reach. Changed in Settings.</p></div></div>
-      <div id="sandbox-all"><div className="panel"><SandboxFacts /></div></div>
+      <div className="view-head"><div><h1>Sandbox</h1><p className="dim">What agents can and can't do on this machine, as your settings are now. This is the text of "Before you start".</p></div></div>
+      <div id="sandbox-all" className="sandbox-page">
+        {c ? <div id="sandbox-consent" className={`banner ${c.accepted ? "ok" : "info"}`}>
+          {c.accepted ? `You accepted this${c.accepted_at ? ` on ${new Date(c.accepted_at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : ""}.${c.covered ? " Agents can do less now than then, so it holds." : ""}`
+            : <>{c.changed?.length ? `Changed since you accepted it: ${c.changed.join(", ")}. ` : ""}No agent starts until you read it again.{" "}
+              <button type="button" className="link" onClick={() => showConsent()}>Read and accept</button></>}
+        </div> : null}
+        <div className="row wrap sandbox-change">
+          <span className="dim small">Change:</span>
+          <button type="button" data-change="rules" onClick={() => void openSettings("rules")}>Rules</button>
+          <button type="button" data-change="network" onClick={() => void openSettings("network")}>Network</button>
+          <button type="button" data-change="agent" onClick={() => void openSettings("agent")}>Agent and folders</button>
+        </div>
+        {c?.text ? <div className="consent-body"><ConsentBody t={c.text} /></div> : <div className="panel"><SandboxFacts /></div>}
+        <div className="cs-card" id="sandbox-projects"><div className="cs-head">By project</div>
+          {projects.length ? <ul className="plain">{projects.map((p) => {
+            const diff = differences(p, st?.agent ?? {});
+            return (
+              <li key={p.id} data-project={p.id} className="sandbox-project">
+                <div className="row"><b className="grow">{p.name ?? p.path}</b>
+                  <button type="button" className="link" onClick={() => void openProjectSettings(p.id)}>Settings of this project</button></div>
+                {diff.length ? <ul className="plain small">{diff.map((d) => <li key={d}>{d}</li>)}</ul> : <div className="dim small">As every project.</div>}
+              </li>
+            );
+          })}</ul> : <p className="dim small">No projects yet.</p>}
+        </div>
+      </div>
     </>
   );
 }

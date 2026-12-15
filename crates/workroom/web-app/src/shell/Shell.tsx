@@ -13,6 +13,7 @@ import { useNoticeWaiting } from "./notify";
 import { checkRecord, recordSoon, useVerified } from "./record";
 import { Toast } from "./toast";
 import { Cockpit, NeedsView, TasksView } from "../views/Cockpit";
+import { AgentsView } from "../views/Agents";
 import { DecisionsView } from "../views/Decisions";
 import { RecordView, SandboxFacts, SandboxView } from "../views/Record";
 import { AddProjectDialog, openProjectDialog, ProjectCheckDialog } from "../views/AddProject";
@@ -47,7 +48,7 @@ export function Shell() {
   const [more, setMore] = useState(0);
   const els = useMemo(() => ({ top: byId("top"), side: byId("side"), tabbar: byId("tabbar"), more: byId("more"), toast: byId("toast"), task: byId("task"),
     cockpit: byId("view-cockpit"), needs: byId("view-needs"), tasks: byId("view-tasks"),
-    decisions: byId("view-decisions"), record: byId("view-record"), sandbox: byId("view-sandbox"), main: byId("main"),
+    decisions: byId("view-decisions"), agents: byId("view-agents"), record: byId("view-record"), sandbox: byId("view-sandbox"), main: byId("main"),
     taskDialog: byId("task-dialog"), projectDialog: byId("project-dialog"), projectCheck: byId("project-check"), consent: byId("consent"),
     consentBanner: byId("consent-banner"), settings: byId("settings"), projectSettings: byId("project-settings"), setup: byId("setup") }), []);
   const projectName = (id: number) => placeName(st, id);
@@ -98,6 +99,7 @@ export function Shell() {
       {els.tasks && createPortal(<TasksView />, els.tasks)}
       {/* These read afresh each time they are opened, so each opening draws them anew. */}
       {els.decisions && isReady && route.view === "decisions" && createPortal(<DecisionsView key={route.n} />, els.decisions)}
+      {els.agents && isReady && route.view === "agents" && createPortal(<AgentsView key={route.n} />, els.agents)}
       {els.record && isReady && route.view === "record" && createPortal(<RecordView key={route.n} />, els.record)}
       {els.sandbox && isReady && route.view === "sandbox" && createPortal(<SandboxView />, els.sandbox)}
       {els.task && isReady && route.view === "task" && route.task !== null && createPortal(<TaskView key={route.task} id={route.task} frame={els.task} want={taskWant} />, els.task)}
@@ -213,6 +215,7 @@ function commands(st: any): Cmd[] { // eslint-disable-line @typescript-eslint/no
     ["grid", "Cockpit", "What runs, what waits, what just happened", () => go("cockpit")],
     ["inbox", "Needs you", "Every agent that waits on you", () => go("needs")],
     ["check", "Tasks", "Every task, and the projects' check commands", () => go("tasks")],
+    ["people", "Agents", "Your named agents, and each agent program's sign-in", () => go("agents")],
     ["compass", "Decisions", "What agents decided, one-way ones first", () => go("decisions")],
     ["link", "Record", "Every step, and whether it checks out", () => go("record")],
     ["shield", "Sandbox", "Where agents run and what they reach", () => go("sandbox")],
@@ -308,6 +311,7 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
         <NavItem view="cockpit" now={view} icon="grid" words="Cockpit" />
         <NavItem view="needs" now={view} icon="inbox" words="Needs you"><span id="needs-count" className="count warn" hidden={!needs}>{String(needs)}</span></NavItem>
         <NavItem view="tasks" now={view} icon="check" words="Tasks"><span id="tasks-count" className="count">{st ? String(tasks.length) : ""}</span></NavItem>
+        <NavItem view="agents" now={view} icon="people" words="Agents" />
         <NavItem view="decisions" now={view} icon="compass" words="Decisions" />
         <NavItem view="record" now={view} icon="link" words="Record" />
         <NavItem view="sandbox" now={view} icon="shield" words="Sandbox" />
@@ -350,7 +354,7 @@ function TabBar({ st, view, onMore }: { st: any; view: View; onMore: () => void 
       {tab("cockpit", "grid", "Cockpit")}
       <button id="tab-new" className="tab-new" type="button" onClick={() => newTask()}><Icon name="plus" />New task</button>
       {tab("tasks", "check", "Tasks")}
-      <button id="tab-more" className={["decisions", "record", "sandbox"].includes(view) ? "on" : ""} type="button" aria-haspopup="dialog" onClick={onMore}><Icon name="more" />More</button>
+      <button id="tab-more" className={["agents", "decisions", "record", "sandbox"].includes(view) ? "on" : ""} type="button" aria-haspopup="dialog" onClick={onMore}><Icon name="more" />More</button>
     </>
   );
 }
@@ -383,6 +387,7 @@ function More({ el, st, projectName }: { el: HTMLElement; st: any; projectName: 
         )) : <div className="empty-note">{q ? `No task matches "${find.trim()}".` : "No open tasks."}</div>}
       </div>
       <div className="more-list">
+        <button data-view="agents" type="button" onClick={() => to("agents")}><Icon name="people" /><span className="grow">Agents</span></button>
         <button data-view="decisions" type="button" onClick={() => to("decisions")}><Icon name="compass" /><span className="grow">Decisions</span></button>
         <button data-view="record" type="button" onClick={() => to("record")}><Icon name="link" /><span className="grow">Record</span><span id="more-record" className="dim small">{record}</span></button>
         <button data-view="sandbox" type="button" onClick={() => to("sandbox")}><Icon name="shield" /><span className="grow">Sandbox</span><span id="more-wall" className="dim small">{wallWords(st).words}</span></button>

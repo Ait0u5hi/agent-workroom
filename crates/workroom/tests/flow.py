@@ -938,6 +938,58 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         r = subprocess.run([WORKROOM, "record", "verify", "--home", str(home0)], capture_output=True, text=True)
         check(r.returncode == 0, "the record checks out after all of it", r.stdout[-300:])
 
+    def part35():
+        """the Agents page: named agents as files, and each agent program's version and sign-in, asked of the program"""
+        cfg = base / "settings35" / "config.toml"
+        cfg.parent.mkdir()
+        tools = base / "bin35"; tools.mkdir()
+        # A stand-in Antigravity CLI that says it is signed in, and one of Copilot CLI, which has no way to say.
+        for name, body in (("agy", 'case "$1" in --version) echo "agy 9.9"; exit 0;; login) [ "$2" = --status ] && exit 0;; esac; exit 3'),
+                           ("copilot", 'echo "GitHub Copilot CLI 9.9"')):
+            (tools / name).write_text(f"#!/bin/sh\n{body}\n"); (tools / name).chmod(0o755)
+        (base / "home35" / ".copilot").mkdir(parents=True)
+        (base / "home35" / ".copilot" / "config.json").write_text("not read by Workroom")
+        w = Workroom(base / "h35", {"WORKROOM_CONFIG": str(cfg), "HOME": str(base / "home35")})
+        w.env["PATH"] = f"{tools}:{w.env['PATH']}"
+        w.start(); others.append(w)
+        progs = {p["kind"]: p for p in w.ok("GET", "/api/agent-programs")["agents"]}
+        check(set(progs) >= {"claude", "antigravity", "copilot"} and progs["claude"]["default"] is True, "every agent program Workroom knows is listed, with the default marked", str(list(progs)))
+        a = progs["antigravity"]
+        check(a["found"] and a["version"] == "agy 9.9" and a["sign_in"] == {"known": True, "signed_in": True} and a["sign_in_command"] == "agy login --no-browser",
+              "a program with its own sign-in question is asked, and its version and the command to sign in are shown", json.dumps(a)[:400])
+        c = progs["copilot"]
+        check(c["found"] and c["sign_in"]["known"] is False and c["sign_in_file_there"] is True and c["sign_in_file"] == "~/.copilot/config.json",
+              "a program that cannot say is described by whether its sign-in file is there, written from the home folder", json.dumps(c)[:400])
+        folder = cfg.parent / "agents"
+        check(w.ok("GET", "/api/agents") == {"folder": str(folder), "agents": [], "kinds": w.ok("GET", "/api/agents")["kinds"], "modes": ["ask", "accept-edits", "plan"]},
+              "with no folder there are no named agents")
+        status, d = w.call("POST", "/api/agents", {"name": "Odd", "kind": "gemini"})
+        check(status == 400 and "agent.kind is one of" in d.get("error", "") and not folder.exists(), "a named agent of a program Workroom does not know is refused", str(d))
+        status, d = w.call("POST", "/api/agents", {"name": "Odd", "kind": "claude", "mode": "yolo"})
+        check(status == 400 and "mode is one of" in d.get("error", ""), "and one with a mode that is not one of Workroom's", str(d))
+        got = w.ok("POST", "/api/agents", {"name": "Careful reviewer", "kind": "claude", "model": "opus", "instructions": "Look for what breaks.\r\n"})
+        f = folder / "careful-reviewer.md"
+        check(got["agent"]["id"] == "careful-reviewer" and f.read_text() == "---\nname: Careful reviewer\nkind: claude\nmodel: opus\n---\n\nLook for what breaks.\n",
+              "a named agent is a file named after it, its choices in a header and its instructions after", f.read_text() if f.exists() else "no file")
+        again = w.ok("POST", "/api/agents", {"name": "Careful reviewer", "kind": "copilot"})
+        check(again["agent"]["id"] == "careful-reviewer-2", "a second with the same name gets a file of its own", str(again))
+        w.ok("POST", "/api/agents/careful-reviewer", {"name": "Careful reviewer", "kind": "claude", "model": "fable", "effort": "high", "instructions": "Look for what breaks."})
+        check("model: fable" in f.read_text() and "effort: high" in f.read_text(), "a change writes the file again", f.read_text())
+        (folder / "by-hand.md").write_text("---\nname: By hand\nkind: copilot\ntools: all\n---\n")
+        listed = {x["id"]: x for x in w.ok("GET", "/api/agents")["agents"]}
+        check(listed["by-hand"]["ok"] is False and "tools" in listed["by-hand"]["problem"] and listed["careful-reviewer"]["model"] == "fable",
+              "a file written by hand is read as it is; one with a key Workroom does not know is shown with what is wrong, not quietly used", str(listed.get("by-hand")))
+        w.ok("POST", "/api/agents/careful-reviewer-2/remove")
+        check(not (folder / "careful-reviewer-2.md").exists(), "a named agent can be removed")
+        check(w.call("POST", "/api/agents/..%2Fconfig/remove")[0] == 404 and w.call("POST", "/api/agents/nobody", {"name": "x", "kind": "claude"})[0] == 404 and cfg.parent.exists(),
+              "a name that is not a file of the folder is not found")
+        acts = [(e["action"], e["detail"].get("id")) for e in w.ok("GET", "/api/record?limit=1000")["entries"] if e["action"].startswith("named_agent.")]
+        check(acts == [("named_agent.add", "careful-reviewer"), ("named_agent.add", "careful-reviewer-2"), ("named_agent.change", "careful-reviewer"), ("named_agent.remove", "careful-reviewer-2")],
+              "each change made from the page is in the record", str(acts))
+        removed = [e for e in w.ok("GET", "/api/record?limit=1000")["entries"] if e["action"] == "named_agent.remove"][0]
+        check("kind: copilot" in removed["detail"].get("text", ""), "and a removed one's file is kept there in full", str(removed["detail"]))
+        w.kill(signal.SIGTERM)
+
     def part20():
         """the checks and the settings file"""
         env = Workroom(base / "h20").env
@@ -1007,27 +1059,40 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(status == 400 and "egress" not in cfg.read_text(), "a value of more than one line is refused", str(d))
         check(w.call("POST", "/api/settings", {"key": "prot", "value": "1"})[0] == 400, "a key that does not exist is refused")
         check(w.call("POST", "/api/settings", {"key": "agent.tools"})[0] == 400, "a change that says neither a value nor unset is refused")
-        before = w.ok("GET", "/api/state")["agent"]
+        # A stricter rule is used at once, with no restart, and "Before you start" does not ask again: it said more.
+        check(w.ok("GET", "/api/consent")["accepted"] is True, "Before you start is accepted to begin with")
+        v = w.ok("POST", "/api/settings", {"key": "rules.commands", "value": "deny"})
+        check(not v["restart"] and not v["consent_needed"] and "Agents use it now" in v.get("said", "") and "Before you start" not in v.get("said", ""),
+              "a stricter rule needs no restart and no new acceptance, and the page says agents use it now", v.get("said", ""))
+        c = w.ok("GET", "/api/consent")
+        check(w.ok("GET", "/api/state")["agent"]["rules"]["commands"] == "deny" and c["accepted"] is True and c["covered"] is True,
+              "the running program uses it at once, and the acceptance covers it", str(c.get("changed")))
+        v = w.ok("POST", "/api/settings", {"key": "rules.commands", "unset": True})
+        check(not v["consent_needed"] and w.ok("GET", "/api/state")["agent"]["rules"]["commands"] == "ask",
+              "back to what was accepted: used at once, nothing asks", v.get("said", ""))
+        # A setting that lets agents reach more is used from the next turn, after "Before you start" asks again.
         v = w.ok("POST", "/api/settings", {"key": "agent.tools", "value": str(tools)})
         rows = {r["key"]: r for r in v["settings"]}
         text = cfg.read_text()
         check(f'tools = "{tools}"' in text and "# kept" in text, "a setting is saved to the file, which keeps the rest", text)
-        check(v["restart"] and rows["agent.tools"]["restart"] and "next start" in v.get("said", "") and "Before you start" in v.get("said", ""),
-              "the page says it is used from the next start, and that it will ask again then", v.get("said", ""))
-        check(w.ok("GET", "/api/state")["agent"] == before, "the running program keeps what it started with")
+        check(not v["restart"] and not rows["agent.tools"]["restart"] and v["consent_needed"] and "next turn" in v.get("said", "") and "Before you start" in v.get("said", ""),
+              "the page says agents use it from their next turn, with no restart, and that Before you start asks again first", v.get("said", ""))
+        c = w.ok("GET", "/api/consent")
+        check(c["accepted"] is False and any("tool" in x for x in c.get("changed", [])), "at once, \"Before you start\" asks again and names what changed", str(c.get("changed")))
         entries = w.ok("GET", "/api/record?limit=1000")["entries"]
-        mine = [e for e in entries if e["action"] == "settings.set"]
-        check(len(mine) == 1 and mine[0]["actor"] == "person" and mine[0]["detail"].get("key") == "agent.tools" and mine[0]["detail"].get("via") == "page",
+        mine = [e for e in entries if e["action"] == "settings.set" and e["detail"].get("key") == "agent.tools"]
+        check(len(mine) == 1 and mine[0]["actor"] == "person" and mine[0]["detail"].get("via") == "page",
               "the change is in the record", str(mine))
         w.ok("POST", "/api/settings", {"key": "agent.tools", "value": str(tools)})
-        check(len([e for e in w.ok("GET", "/api/record?limit=1000")["entries"] if e["action"] == "settings.set"]) == 1, "saving the same value again writes nothing")
+        check(len([e for e in w.ok("GET", "/api/record?limit=1000")["entries"] if e["action"] == "settings.set" and e["detail"].get("key") == "agent.tools"]) == 1,
+              "saving the same value again writes nothing")
         v = w.ok("POST", "/api/settings", {"key": "port", "value": "7998"})
         check({r["key"]: r for r in v["settings"]}["port"]["restart"] is False and "--port was given" in v.get("said", ""), "a value a flag wins over is saved, and the page says the flag wins", v.get("said", ""))
         w.kill(signal.SIGTERM)
         w2 = Workroom(home21, {"WORKROOM_CONFIG": str(cfg)}, accept=False).start(); others.append(w2)
         c = w2.ok("GET", "/api/consent")
-        check(c["accepted"] is False and any("tool" in x for x in c.get("changed", [])), "at the next start, \"Before you start\" asks again and names what changed", str(c.get("changed")))
-        check(w2.ok("GET", "/api/settings")["restart"] is False, "and the panel no longer asks for a restart")
+        check(c["accepted"] is False and any("tool" in x for x in c.get("changed", [])), "after a start, \"Before you start\" still asks and names what changed", str(c.get("changed")))
+        check(w2.ok("GET", "/api/settings")["restart"] is False, "and the panel does not ask for a restart")
         v = w2.ok("POST", "/api/settings", {"key": "agent.tools", "unset": True})
         check("tools" not in cfg.read_text() and {r["key"]: r for r in v["settings"]}["agent.tools"]["by"] == "default", "a setting can be taken out of the file", cfg.read_text())
         cfg.write_text("prot = 1\n" + cfg.read_text())
@@ -1376,31 +1441,33 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         v = w.ok("GET", f"/api/projects/{po}/settings")
         rows = {r["key"]: r for r in v["settings"]}
         check(v["path"] == str(other) and len(rows) == 9 and rows["rules.commands"]["value"] is None and rows["rules.commands"]["every_project"] is None
-              and not v["restart"], "the page lists the settings a project can have, none of them its own yet", json.dumps(v)[:400])
+              and "restart" not in v, "the page lists the settings a project can have, none of them its own yet", json.dumps(v)[:400])
         status, d = w.call("POST", f"/api/projects/{po}/settings", {"key": "agent.program", "value": "/bin/sh"})
         check(status == 400 and "/bin/sh" not in cfg.read_text(), "the page refuses a setting a project cannot have", str(d))
         status, d = w.call("POST", f"/api/projects/{po}/settings", {"key": "rules.edits", "value": "deny"}, headers={"origin": "http://evil.example"})
         check(status == 403 and str(other) not in cfg.read_text(), "another site cannot change a project's settings", str(d))
         v = w.ok("POST", f"/api/projects/{po}/settings", {"key": "rules.edits", "value": "deny"})
         rows = {r["key"]: r for r in v["settings"]}
-        check(rows["rules.edits"]["value"] == "deny" and rows["rules.edits"]["restart"] and "next start" in v.get("said", "")
-              and f'[projects."{other}"]' in cfg.read_text(), "the page saves a project's own setting to the file, used from the next start", v.get("said", ""))
+        check(rows["rules.edits"]["value"] == "deny" and "restart" not in v and "Agents use it now" in v.get("said", "") and not v["consent_needed"]
+              and f'[projects."{other}"]' in cfg.read_text(), "the page saves a project's own setting to the file, used at once", v.get("said", ""))
         mine = [e for e in w.ok("GET", "/api/record?limit=1000")["entries"] if e["action"] == "settings.project.set"]
         check(len(mine) == 1 and mine[0]["detail"].get("project") == str(other) and mine[0]["detail"].get("key") == "rules.edits",
               "the change is in the record", str(mine))
-        w.kill(signal.SIGTERM)
-        w2 = Workroom(home25, {"WORKROOM_CONFIG": str(cfg)}, accept=False).start(); others.append(w2)
-        c = w2.ok("GET", "/api/consent")
-        check(c["accepted"] is False and "the settings of a project" in c["changed"],
-              "at the next start, \"Before you start\" asks again and names a project's settings", str(c["changed"]))
-        w2.ok("POST", "/api/consent", {"hash": c["hash"]})
-        status, d = w2.call("POST", "/api/tasks", {"project_id": po, "title": "E", "prompt": "say x", "mode": "accept-edits"})
-        check(status == 400 and "rules.edits" in d.get("error", ""), "a project's own rule refuses what a task asks for in that project", str(d))
-        check(w2.call("POST", "/api/tasks", {"project_id": pg, "title": "E", "prompt": "say x", "mode": "accept-edits"})[0] == 200,
+        c = w.ok("GET", "/api/consent")
+        check(c["accepted"] is True and c["covered"] is True, "a project's rule that refuses more needs no new acceptance", str(c.get("changed")))
+        status, d = w.call("POST", "/api/tasks", {"project_id": po, "title": "E", "prompt": "say x", "mode": "accept-edits"})
+        check(status == 400 and "rules.edits" in d.get("error", ""), "a project's own rule refuses what a task asks for in that project, with no restart", str(d))
+        check(w.call("POST", "/api/tasks", {"project_id": pg, "title": "E", "prompt": "say x", "mode": "accept-edits"})[0] == 200,
               "and not in another project")
-        w2.ok("POST", f"/api/projects/{po}/settings", {"key": "rules.edits", "unset": True})
+        v = w.ok("POST", f"/api/projects/{po}/settings", {"key": "agent.egress", "value": "example.com:443"})
+        c = w.ok("GET", "/api/consent")
+        check(v["consent_needed"] and "Before you start" in v.get("said", "") and c["accepted"] is False and "the settings of a project" in c["changed"],
+              "a place added to a project's network asks again at once, and names a project's settings", str(c["changed"]))
+        w.ok("POST", f"/api/projects/{po}/settings", {"key": "agent.egress", "unset": True})
+        check(w.ok("GET", "/api/consent")["accepted"] is True, "taken off again, what was accepted holds again")
+        w.ok("POST", f"/api/projects/{po}/settings", {"key": "rules.edits", "unset": True})
         check(str(other) not in cfg.read_text() and str(game) in cfg.read_text(), "a project left with no settings of its own is taken out of the file", cfg.read_text())
-        w2.kill(signal.SIGTERM)
+        w.kill(signal.SIGTERM)
 
     def part28():
         """a restart from the page: refused while an agent works, then the same program again with the saved settings"""
@@ -1416,7 +1483,11 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         w.wait(t, idle)
         check(w.ok("GET", "/api/settings")["restart"] is False, "with nothing saved, nothing waits for a restart")
         w.ok("POST", "/api/settings", {"key": "rules.commands", "value": "deny"})
-        check(w.ok("GET", "/api/settings")["restart"] is True, "a saved rule waits for a restart")
+        check(w.ok("GET", "/api/settings")["restart"] is False and w.ok("GET", "/api/state")["agent"]["rules"]["commands"] == "deny",
+              "a saved rule waits for nothing: the running program uses it")
+        # The address the page listens on is used only at a start: changed in the file, it waits for one.
+        cfg.write_text('host = "127.0.0.1"\n' + cfg.read_text())
+        check(w.ok("GET", "/api/settings")["restart"] is True, "a changed address waits for a restart")
         r = w.ok("POST", "/api/restart")
         check(r.get("restarting") is True and str(r.get("port")) == url.rsplit(":", 1)[1], "a restart is taken, on the port it listens on", str(r))
         back = None
@@ -1431,7 +1502,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         st = w.ok("GET", "/api/state")
         check(back is not None and back["restart"] is False and w.proc.poll() is None and w.proc.pid == pid and st["agent"]["rules"]["commands"] == "deny"
               and [x["id"] for x in st["tasks"]] == [t],
-              "the same program starts again in its place, at the same address, with the saved rule and the tasks it had", str(back)[:300])
+              "the same program starts again in its place, at the same address, with the saved settings and the tasks it had", str(back)[:300])
         check(any(e["action"] == "workroom.restart" for e in w.ok("GET", "/api/record")["entries"]), "the restart is in the record")
         w.kill(signal.SIGTERM)
 
@@ -1733,7 +1804,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(ctx == {"used": 50000, "size": 1000000} and v["turns"][-1]["state"] == "done",
               "a program that does not say how full it is: its last answer's tokens of the model's window, and the turn ends", str(ctx))
 
-    def part35():
+    def part36():
         """a quick chat: no project of the person's, a scratch folder of its own, nothing to finish, and carried into a
         task on a project when it turns out to be work"""
         c = h.ok("POST", "/api/chats", {"prompt": "argv\nwritenow notes.md hello\nsay chat answered", "mode": "accept-edits"})
@@ -1767,7 +1838,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         status4, _ = h.call("POST", "/api/tasks", {"project_id": project["id"], "title": "x", "prompt": "y", "from_chat": t["id"]})
         check(status4 == 400, "only a quick chat is carried into a task")
 
-    for part in (part35, part34, part33, part32, part31, part30, part29, part19, part20, part21, part23, part24, part25, part27, part28, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
+    for part in (part36, part35, part34, part33, part32, part31, part30, part29, part19, part20, part21, part23, part24, part25, part27, part28, part1, part22, part2, part3, part4, part5, part6, part7, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
         try:
             part()
         except Exception as e:
