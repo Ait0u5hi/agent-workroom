@@ -41,6 +41,7 @@ mod acp;
 mod actions;
 mod adding;
 mod agents_page;
+mod budgets;
 mod chats;
 mod check;
 mod composer;
@@ -423,6 +424,10 @@ struct TurnCtx {
     resume: String,
     /// What the resumed conversation had cost before this turn, by its own count (0 for a new one).
     cost_before: f64,
+    /// The agent program the turn runs, and whether it runs on a model server of the person's own: what the
+    /// meter needs to say why a turn reported no cost.
+    kind: AgentKind,
+    own_server: bool,
     model: String,
     /// The thinking level chosen for the task; empty leaves it to the agent.
     effort: String,
@@ -448,6 +453,12 @@ struct TurnEnd {
     init_seen: bool,
     /// Claude Code: the tokens of its conversation after its last answer, and the model that gave it.
     context: Option<(i64, String)>,
+    /// What the program reported the turn used, for the meter (`budgets.rs`): the tokens of its answers added
+    /// up, the model that answered last, and an ACP agent's last word on what its conversation has cost so far
+    /// (an amount and its unit). Each is none or empty when the program did not say.
+    tokens: Option<crate::budgets::Tokens>,
+    model: String,
+    acp_cost: Option<(f64, String)>,
     /// Where an ACP agent's turn stands.
     acp: acp::AcpTurn,
 }

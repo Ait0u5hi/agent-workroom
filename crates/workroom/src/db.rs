@@ -7,6 +7,11 @@ use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Params};
 use serde_json::{json, Map, Value};
 
+/// The meter (`meter`: one row a turn, with what its program reported; a number it did not report is NULL, not 0)
+/// and what budgets keep beside it (`budget_marks`: a warning already given in a period; `budget_allowed`: turns a
+/// person let through past a limit) are described in `budgets.rs`. A database from before gets them empty: turns
+/// that ran before the meter are not in it.
+///
 /// Earlier versions kept the decisions agents reported in three more tables (`decisions`, `decision_reversals`,
 /// `decision_levels`) and a column `projects.decision_areas`. This version makes none of them and reads none: a
 /// database that has them keeps them, with every row, untouched (`migrate` does not name them).
@@ -56,6 +61,17 @@ CREATE TABLE IF NOT EXISTS workflow_prompts (sha TEXT PRIMARY KEY, org TEXT NOT 
   created_ts INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS workflow_kept (task_id INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL, ts INTEGER NOT NULL,
   PRIMARY KEY (task_id, kind));
+CREATE TABLE IF NOT EXISTS meter (turn_id INTEGER PRIMARY KEY, started_ts INTEGER NOT NULL, ended_ts INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL DEFAULT 'running', task_id INTEGER NOT NULL, project_id INTEGER NOT NULL DEFAULT 0,
+  org TEXT NOT NULL DEFAULT '', account TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT '',
+  workflow TEXT NOT NULL DEFAULT '', step TEXT NOT NULL DEFAULT '', by TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
+  input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost_usd REAL,
+  no_cost TEXT NOT NULL DEFAULT '', no_tokens TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS meter_started ON meter (started_ts);
+CREATE TABLE IF NOT EXISTS budget_marks (budget TEXT NOT NULL, period_start INTEGER NOT NULL, kind TEXT NOT NULL,
+  key TEXT NOT NULL DEFAULT '', ts INTEGER NOT NULL, PRIMARY KEY (budget, period_start, kind, key));
+CREATE TABLE IF NOT EXISTS budget_allowed (id INTEGER PRIMARY KEY, budget TEXT NOT NULL, period_start INTEGER NOT NULL,
+  item INTEGER NOT NULL DEFAULT 0, turns INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL);
 ";
 
 fn err(e: rusqlite::Error) -> String {

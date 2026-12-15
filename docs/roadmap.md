@@ -32,6 +32,10 @@ There are no dates. The order is what the next piece needs.
   they are about ([workflows.md](workflows.md#a-step-that-only-reads))
 - Local models: an account that runs Claude Code on a model server of your own, which is the only place its tasks
   reach ([agents.md](agents.md#local-models)), and what each account says of its own use
+- Budgets: what every turn used, as its agent program reported it (tokens, and a cost where the program names
+  one; nothing is priced by Workroom), and limits of your own on it for an account, an organization, a workflow or
+  each item, checked before a turn starts ([budgets.md](budgets.md)). In the settings file, over the API and in
+  `workroom usage`; the page does not show them yet
 - API keys: an account with a key for Anthropic's API, or for a gateway of your own that speaks it. The key is
   kept in a file only you can read, outside the sandbox, bound to one place and one header; the proxy adds it,
   over TLS it speaks itself, and the sandbox holds a placeholder ([agents.md](agents.md#api-keys)). Set from a

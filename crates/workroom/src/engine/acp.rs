@@ -368,13 +368,25 @@ impl Engine {
                         }
                     }
                 };
+                // The conversation's cost so far in US dollars, where the agent said one, is kept as Claude
+                // Code's total is: the turn's own share is what was added since the turn before.
+                let mut result = result;
+                let total = end
+                    .acp_cost
+                    .as_ref()
+                    .filter(|(_, unit)| unit.eq_ignore_ascii_case("USD"))
+                    .map(|(amount, _)| *amount);
+                if let Some(total) = total {
+                    result["total_cost_usd"] = json!(total);
+                }
                 self.emit(
                     task_id,
                     sid,
                     "result",
                     json!({"subtype": result["subtype"], "is_error": result["is_error"],
                         "text": clip(result["result"].as_str().unwrap_or(""), 20000),
-                        "cost_usd": null, "num_turns": null, "duration_ms": null}),
+                        "cost_usd": total.map(|t| super::turn::turn_cost(t, ctx.cost_before)),
+                        "num_turns": null, "duration_ms": null}),
                 );
                 end.result = Some(result);
                 self.close_after_result(live);
@@ -546,6 +558,12 @@ impl Engine {
             "usage_update" => {
                 if let (Some(used), Some(size)) = (u["used"].as_i64(), u["size"].as_i64()) {
                     self.report(task_id, json!({"context": {"used": used, "size": size}}));
+                }
+                // An agent may say what its conversation has cost so far (`cost`, optional): an amount and its
+                // unit. The last one of the turn is kept; only one in US dollars is a cost Workroom meters.
+                if let Some(amount) = u["cost"]["amount"].as_f64().filter(|a| a.is_finite() && *a >= 0.0) {
+                    let unit = u["cost"]["currency"].as_str().unwrap_or("").to_string();
+                    end.acp_cost = Some((amount, unit));
                 }
             }
             "tool_call" => {

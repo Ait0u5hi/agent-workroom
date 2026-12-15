@@ -586,6 +586,7 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
         }
         Ok(_) => {}
     }
+    out.extend(budget_checks(settings, user_home.as_deref(), &data));
     match settings::port(port, settings) {
         Err(why) => out.push(check("port", Level::Fail, why, vec![])),
         Ok(p) => out.push(match TcpListener::bind((Ipv4Addr::LOCALHOST, p)) {
@@ -601,6 +602,64 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
         }),
     }
     out
+}
+
+/// The budgets of the settings file, one line each: what it limits, and, for one in `usd` or `tokens` on an
+/// account whose program does not report that, that it cannot be measured and stops nothing.
+fn budget_checks(settings: &Settings, user_home: Option<&Path>, data: &Path) -> Vec<Check> {
+    use crate::budgets::{Measure, Scope};
+    use agent::kinds::{AgentKind, Protocol};
+    let budgets = match settings.budgets() {
+        Ok(b) => b,
+        Err(why) => return vec![check("budgets", Level::Fail, why, vec![])],
+    };
+    let accounts = settings::accounts_of(settings, user_home, data, &[]).unwrap_or_default();
+    budgets
+        .iter()
+        .map(|b| {
+            let name = "budget";
+            let words = format!("{}: {}", b.id, b.in_words());
+            let Scope::Account(id) = &b.scope else {
+                return check(name, Level::Ok, words, vec![]);
+            };
+            let account = accounts.iter().find(|a| a.id == *id);
+            let kind = account
+                .map(|a| a.kind)
+                .or_else(|| AgentKind::ALL.into_iter().find(|k| k.word() == id));
+            let Some(kind) = kind else {
+                return check(
+                    name,
+                    Level::Warn,
+                    format!("{words}: there is no account {id}, so it counts nothing"),
+                    vec![format!("Name an account of the settings file, or a program's own login: {}", AgentKind::ALL.map(|k| k.word()).join(", "))],
+                );
+            };
+            let own_server = account.is_some_and(|a| a.server.is_some());
+            let cannot = match (b.measure, kind.protocol()) {
+                (Measure::Turns, _) => None,
+                (Measure::Usd, Protocol::Acp) => Some(format!(
+                    "{} reports a cost only if it chooses to (over the Agent Client Protocol it is optional)",
+                    kind.name()
+                )),
+                (Measure::Tokens, Protocol::Acp) => Some(format!("{} reports no tokens for a turn", kind.name())),
+                (Measure::Usd, _) if own_server => Some(
+                    "its model runs on a server of your own, for which no program reports a cost".to_string(),
+                ),
+                _ => None,
+            };
+            match cannot {
+                None => check(name, Level::Ok, words, vec![]),
+                Some(why) => check(
+                    name,
+                    Level::Warn,
+                    format!(
+                        "{words}: it may not be measurable, and then it stops nothing: {why}. Workroom works out no price of its own"
+                    ),
+                    vec!["A budget with measure = \"turns\" can always be counted.".into()],
+                ),
+            }
+        })
+        .collect()
 }
 
 /// Key accounts: whether each has its key, and which certificate authorities a key's place is checked against.

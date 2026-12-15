@@ -341,6 +341,14 @@ left of a key without spending from it, and the key is sent only with a task's o
 nothing of it is stored. No sign-in file or token is read for it, and nothing acts on it: Workroom does not move a
 task to another account because one is used up.
 
+What each turn used is kept (`budgets.rs`, the table `meter`): the tokens and the cost in US dollars that the agent
+program itself reported at the turn's end, with the item, organization, workflow, step and account. Workroom has no
+price list; a number a program did not report is stored as unknown with the reason, not as 0. A person's budgets
+(`[budgets.ID]` in the settings file, [budgets.md](budgets.md)) are checked against it in the one place every turn
+starts (`engine/budgets.rs`): a budget at its limit refuses the turn, and a turn that is running is never ended for
+one. A budget is a limit the person set, not a boundary an agent is held behind: it is not part of the sandbox, and
+"Before you start" does not ask again for one, since a budget only ever lets agents do less.
+
 The page is React. Its program is in `crates/workroom/web-app` (React, TypeScript, Vite and Tailwind), built into
 `web/ui.js` and `web/ui.css`; the page's own styles are `web-app/src/page.css`, built into `ui.css` with the rest.
 `web/index.html` only holds the places the program draws into: the frame's parts and the dialogs, each shown by taking

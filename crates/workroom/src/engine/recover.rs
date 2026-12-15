@@ -72,6 +72,8 @@ impl Engine {
             );
             self.set_task(task_id, "idle", "interrupted by a restart of Workroom");
         }
+        // Their rows of the meter: nothing was reported, and they say so.
+        let _ = self.db(|c| crate::budgets::meter_recover(c, now()));
         let _ = self.db(|c| {
             db::exec(
                 c,
