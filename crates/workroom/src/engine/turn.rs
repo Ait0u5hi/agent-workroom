@@ -4,7 +4,7 @@ use super::*;
 
 /// In plan mode the author changes no file, whatever the rules and grants say: the request is refused before them.
 pub(super) fn plan_refuses(ctx: &TurnCtx, tool: &str) -> Option<&'static str> {
-    (ctx.role == "author" && ctx.mode == "plan" && rules::Kind::of(tool) == rules::Kind::Edits).then_some(
+    (ctx.mode == "plan" && rules::Kind::of(tool) == rules::Kind::Edits).then_some(
         "The task is in plan mode: no file is changed until the person switches the mode. Propose the change instead.",
     )
 }
@@ -31,7 +31,7 @@ impl Engine {
         by: &str,
         mut extra: composer::Extra,
     ) -> R<i64> {
-        // Every run of an agent comes through here: a follow-up, a review, an update and a retry as well as a start.
+        // Every run of an agent comes through here: a follow-up, a workflow's step, an update and a retry as well as a start.
         self.require_consent()?;
         let _one_at_a_time = lock(&self.starting);
         let s = self.row("sessions", sid)?;
@@ -54,7 +54,15 @@ impl Engine {
                 "a turn is running in this task; wait for it or stop it first",
             ));
         }
+        // Every session is its task's own. One an earlier version made for its built-in review (role `reviewer`)
+        // is kept as history and takes no turn.
         let role = s["role"].as_str().unwrap_or("author").to_string();
+        if role != "author" {
+            return Err(no(
+                409,
+                "this session is a review that an earlier version of Workroom ran; it is kept to read and is not continued",
+            ));
+        }
         // Before every turn: the settings' folder is bound by its path each time the program starts.
         write_wall(&self.home).map_err(|e| no(500, e))?;
         let agent = self.agent_of_task(task_id)?.clone();
@@ -98,7 +106,6 @@ impl Engine {
             effort: task["effort"].as_str().unwrap_or("").to_string(),
             mode: task["mode"].as_str().unwrap_or("ask").to_string(),
             worktree: PathBuf::from(task["worktree"].as_str().unwrap_or("")),
-            base_sha: task["base_sha"].as_str().unwrap_or("").to_string(),
             extra,
         };
         let attached = ctx.extra.shown();
@@ -115,15 +122,7 @@ impl Engine {
             json!({"session": sid, "turn": turn_id, "role": role, "resumes": ctx.resume, "text": clip(text, 2000),
                 "attachments": attached, "mentions": ctx.extra.mentions, "model": ctx.model, "effort": ctx.effort, "mode": ctx.mode}),
         );
-        self.set_task(
-            task_id,
-            if role == "reviewer" {
-                "reviewing"
-            } else {
-                "working"
-            },
-            "",
-        );
+        self.set_task(task_id, "working", "");
         let me = self.clone();
         let (live2, ctx2) = (live.clone(), ctx.clone());
         let started = std::thread::Builder::new()
@@ -143,7 +142,7 @@ impl Engine {
                             me.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("The turn could not be started again: {}", e.text), "error": true}));
                             me.set_task(ctx.task_id, "idle", &e.text);
                         }
-                    } else if ctx.role == "author" {
+                    } else {
                         // The project's check, on what this turn committed.
                         me.check_after_turn(ctx.task_id);
                         // The task's workflow, when its step says what follows a turn.
@@ -174,7 +173,6 @@ impl Engine {
             }
         }
         lock(&live.fence).stop();
-        let author = ctx.role == "author";
         let _ = self.db(|c| {
             db::exec(
                 c,
@@ -183,8 +181,8 @@ impl Engine {
             )?;
             db::exec(
                 c,
-                "UPDATE sessions SET state = ?1 WHERE id = ?2",
-                params![if author { "idle" } else { "ended" }, ctx.sid],
+                "UPDATE sessions SET state = 'idle' WHERE id = ?1",
+                params![ctx.sid],
             )?;
             db::exec(
                 c,
@@ -331,9 +329,7 @@ impl Engine {
         .map(OsString::from)
         .collect();
         let mut add = |words: &[&str]| argv.extend(words.iter().map(OsString::from));
-        if ctx.role == "reviewer" {
-            add(&["--tools", rules::REVIEWER_TOOLS]);
-        } else if ctx.mode == "accept-edits"
+        if ctx.mode == "accept-edits"
             && self
                 .agent_of_task(ctx.task_id)
                 .is_ok_and(|a| a.rules.edits != rules::Answer::Deny)
@@ -355,11 +351,7 @@ impl Engine {
         }
         // The program is started with its user settings only (below), so it does not load the project's CLAUDE.md
         // itself. Workroom hands the file's text over: the project's instructions are followed, its settings are not.
-        let mut system = if ctx.role == "reviewer" {
-            REVIEWER_NOTE.to_string()
-        } else {
-            format!("{AUTHOR_NOTE}{}", self.chat_note(ctx.task_id))
-        };
+        let mut system = format!("{AUTHOR_NOTE}{}", self.chat_note(ctx.task_id));
         if let Some(text) = self.org_note(ctx) {
             system.push_str(&text);
         }
@@ -382,11 +374,8 @@ impl Engine {
 
     /// The standing notes of the organization the task was made in, as they were when the task was made, for its
     /// author. They are the person's words for all of the organization's work, so they come before the named
-    /// agent's own and the project's file. A reviewer is not given them, as it is not given a named agent's.
+    /// agent's own and the project's file.
     pub(super) fn org_note(&self, ctx: &TurnCtx) -> Option<String> {
-        if ctx.role == "reviewer" {
-            return None;
-        }
         let task = self.row("tasks", ctx.task_id).ok()?;
         let name = task["org_name"].as_str().unwrap_or("").trim();
         let notes = task["org_notes"].as_str().unwrap_or("").trim();
@@ -396,12 +385,8 @@ impl Engine {
     }
 
     /// The instructions of the named agent the task was started as, as they were when the task was made, for its
-    /// author. They are the person's words, so they come before the project's file. A reviewer is not given them: it
-    /// reviews the change, not the role the author was asked to play.
+    /// author. They are the person's words, so they come before the project's file.
     pub(super) fn named_agent_note(&self, ctx: &TurnCtx) -> Option<String> {
-        if ctx.role == "reviewer" {
-            return None;
-        }
         let task = self.row("tasks", ctx.task_id).ok()?;
         let name = task["agent_name"].as_str().unwrap_or("").trim();
         let notes = task["agent_notes"].as_str().unwrap_or("").trim();
@@ -410,19 +395,14 @@ impl Engine {
         })
     }
 
-    /// The project's CLAUDE.md. A reviewer gets the file as it was before the change: the author could otherwise write
-    /// its reviewer's instructions.
+    /// The project's CLAUDE.md, as the task's worktree has it.
     pub(super) fn project_notes(&self, ctx: &TurnCtx) -> Option<String> {
-        if ctx.role == "reviewer" {
-            worktree::file_at(&ctx.worktree, &ctx.base_sha, "CLAUDE.md", MAX_PROJECT_NOTES)
-        } else {
-            let file = ctx.worktree.join("CLAUDE.md");
-            std::fs::symlink_metadata(&file)
-                .is_ok_and(|m| m.is_file())
-                .then(|| std::fs::read(&file).ok())
-                .flatten()
-                .map(|b| String::from_utf8_lossy(&b[..b.len().min(MAX_PROJECT_NOTES)]).into_owned())
-        }
+        let file = ctx.worktree.join("CLAUDE.md");
+        std::fs::symlink_metadata(&file)
+            .is_ok_and(|m| m.is_file())
+            .then(|| std::fs::read(&file).ok())
+            .flatten()
+            .map(|b| String::from_utf8_lossy(&b[..b.len().min(MAX_PROJECT_NOTES)]).into_owned())
     }
 
     /// Start the program behind the fence and read what it sends until it ends.
@@ -571,7 +551,7 @@ impl Engine {
                 break;
             }
         }
-        if !acp && ctx.role == "author" && end.error.is_none() {
+        if !acp && end.error.is_none() {
             *lock(&live.steerable) = Some(ctx.clone());
         }
         if let Some(stdout) = stdout {
@@ -868,7 +848,6 @@ impl Engine {
         }
         let command = rules::command_of(&tool, &input);
         match rules::decide(
-            &ctx.role,
             &tool,
             command.as_deref(),
             &self.grants(task_id),
@@ -1005,23 +984,22 @@ impl Engine {
         // What went wrong with the work itself. It fails the turn: "finished" is never said over work that did
         // not come back or was not committed.
         let mut problem: Option<String> = None;
-        if ctx.role == "author" {
-            let mut brought = Vec::new();
-            let mut fence = lock(&live.fence);
-            let gone = wall::drop_placeholders(fence.work_copy(), &ctx.worktree);
-            let taken = fence.take_back();
-            drop(fence);
-            self.say_placeholders(task_id, sid, gone);
-            match taken {
-                Ok(receipt) => {
-                    let rep = receipt.report();
-                    let left_out: Vec<Value> = rep
-                        .left_out
-                        .iter()
-                        .map(|(p, why)| json!([p, why]))
-                        .collect();
-                    if rep.changed() || !left_out.is_empty() {
-                        self.emit(
+        let mut brought = Vec::new();
+        let mut fence = lock(&live.fence);
+        let gone = wall::drop_placeholders(fence.work_copy(), &ctx.worktree);
+        let taken = fence.take_back();
+        drop(fence);
+        self.say_placeholders(task_id, sid, gone);
+        match taken {
+            Ok(receipt) => {
+                let rep = receipt.report();
+                let left_out: Vec<Value> = rep
+                    .left_out
+                    .iter()
+                    .map(|(p, why)| json!([p, why]))
+                    .collect();
+                if rep.changed() || !left_out.is_empty() {
+                    self.emit(
                             task_id,
                             sid,
                             "note",
@@ -1031,149 +1009,148 @@ impl Engine {
                                     .chain(rep.removed.iter().take(40).map(|p| format!("removed {p}")))
                                     .chain(rep.left_out.iter().take(40).map(|(p, why)| format!("left out {p}: {why}"))).collect::<Vec<_>>()}),
                         );
-                    }
-                    self.note(
+                }
+                self.note(
                         task_id,
                         "workroom",
                         "work.takeback",
                         json!({"session": sid, "turn": ctx.turn_id, "written": rep.written.len(), "removed": rep.removed.len(),
                             "kept_host": rep.kept_host.len(), "left_out": left_out, "bytes": rep.bytes}),
                     );
-                    let _ = self.db(|c| db::exec(c, "UPDATE sessions SET work_pending = '' WHERE id = ?1 AND work_pending != ''", params![sid]));
-                    brought = rep.written.clone();
-                    let kind = self
-                        .agent_of_task(task_id)
-                        .map(|a| a.kind)
-                        .unwrap_or(AgentKind::Claude);
-                    let settings: Vec<&String> = rep
-                        .written
-                        .iter()
-                        .filter(|p| kind.project_settings().iter().any(|s| p.starts_with(s)))
-                        .collect();
-                    if !settings.is_empty() {
-                        let text = if kind == AgentKind::Claude {
-                            format!("The agent wrote Claude settings files into the work ({}). Workroom's sessions do not load them, but your own claude in this repository would. Look at them in the diff.",
+                let _ = self.db(|c| db::exec(c, "UPDATE sessions SET work_pending = '' WHERE id = ?1 AND work_pending != ''", params![sid]));
+                brought = rep.written.clone();
+                let kind = self
+                    .agent_of_task(task_id)
+                    .map(|a| a.kind)
+                    .unwrap_or(AgentKind::Claude);
+                let settings: Vec<&String> = rep
+                    .written
+                    .iter()
+                    .filter(|p| kind.project_settings().iter().any(|s| p.starts_with(s)))
+                    .collect();
+                if !settings.is_empty() {
+                    let text = if kind == AgentKind::Claude {
+                        format!("The agent wrote Claude settings files into the work ({}). Workroom's sessions do not load them, but your own claude in this repository would. Look at them in the diff.",
                                 settings.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(", "))
-                        } else {
-                            format!("The agent wrote settings files of {} into the work ({}). The program reads such files from its working folder, so they can change what it does in this task's next turns, and in your own runs of it in this repository. Look at them in the diff.",
+                    } else {
+                        format!("The agent wrote settings files of {} into the work ({}). The program reads such files from its working folder, so they can change what it does in this task's next turns, and in your own runs of it in this repository. Look at them in the diff.",
                                 kind.name(), settings.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(", "))
-                        };
-                        self.emit(task_id, sid, "note", json!({"text": text, "error": true}));
-                    }
-                }
-                Err(e) => {
-                    let work = self
-                        .home
-                        .join("sessions")
-                        .join(format!("s{sid}"))
-                        .join("work");
-                    let text = format!("the work could not be brought out of the sandbox: {e}. It is still in the sandbox's work copy ({}); ask the agent to make it smaller, or copy it out by hand", work.display());
-                    self.emit(
-                        task_id,
-                        sid,
-                        "note",
-                        json!({"text": format!("Not brought back: {text}."), "error": true}),
-                    );
-                    self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "take-back", "why": clip(&e.to_string(), 1000), "work_copy": work.to_string_lossy()}));
-                    let _ = self.db(|c| {
-                        db::exec(
-                            c,
-                            "UPDATE sessions SET work_pending = ?1 WHERE id = ?2",
-                            params![clip(&e.to_string(), 600), sid],
-                        )
-                    });
-                    problem = Some(text);
+                    };
+                    self.emit(task_id, sid, "note", json!({"text": text, "error": true}));
                 }
             }
-            // A file that holds something shaped like a sign-in token is not kept and not committed.
-            let mut unchecked = None;
-            match self.drop_tokens(task_id, sid, &ctx.worktree, &brought) {
-                Ok(None) => {}
-                Ok(Some(text)) => problem = Some(text),
-                Err(e) => unchecked = Some(e),
-            }
-            // A merge of the base branch that is in progress here (an update with conflicts) is concluded by this
-            // commit, unless a file still has both sides marked.
-            let merging = worktree::merge_head(&ctx.worktree);
-            let marked = still_marked(&ctx.worktree).unwrap_or_else(|e| {
-                unchecked.get_or_insert(e);
-                Vec::new()
-            });
-            if let Some(why) = unchecked {
-                let text = format!("the work is in the worktree and was not committed, because it could not be checked: {why}");
+            Err(e) => {
+                let work = self
+                    .home
+                    .join("sessions")
+                    .join(format!("s{sid}"))
+                    .join("work");
+                let text = format!("the work could not be brought out of the sandbox: {e}. It is still in the sandbox's work copy ({}); ask the agent to make it smaller, or copy it out by hand", work.display());
                 self.emit(
                     task_id,
                     sid,
                     "note",
-                    json!({"text": format!("Not committed: {text}."), "error": true}),
+                    json!({"text": format!("Not brought back: {text}."), "error": true}),
                 );
-                self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "check", "why": clip(&why, 1000)}));
-                problem.get_or_insert(text);
-            } else if !marked.is_empty() {
-                let text = format!("these files still have conflict markers, so the update is not concluded: {}. Send a follow-up asking the agent to resolve them", marked.join(", "));
-                self.emit(
-                    task_id,
-                    sid,
-                    "note",
-                    json!({"text": format!("Not committed: {text}."), "error": true}),
-                );
-                self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "conflict markers", "files": marked}));
-                problem.get_or_insert(text);
-            } else {
-                let message = format!(
-                    "T{task_id} turn {}: {}",
-                    ctx.turn_no,
-                    subject_line(&ctx.prompt, 72)
-                );
-                let done = worktree::commit_work(&ctx.worktree, &message, &self.agent_id(task_id));
-                if let Ok(c) = &done {
-                    self.left_out_build_output(task_id, sid, ctx.turn_id, &c.left_out, &brought);
-                }
-                match done.map(|c| c.commit) {
-                    Ok(Some(sha)) => {
-                        self.emit(task_id, sid, "note", json!({"text": if self.is_chat(task_id) { format!("Kept the chat's files: {}.", &sha[..sha.len().min(10)]) } else { format!("Committed on the task's branch: {}.", &sha[..sha.len().min(10)]) }}));
-                        self.note(
+                self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "take-back", "why": clip(&e.to_string(), 1000), "work_copy": work.to_string_lossy()}));
+                let _ = self.db(|c| {
+                    db::exec(
+                        c,
+                        "UPDATE sessions SET work_pending = ?1 WHERE id = ?2",
+                        params![clip(&e.to_string(), 600), sid],
+                    )
+                });
+                problem = Some(text);
+            }
+        }
+        // A file that holds something shaped like a sign-in token is not kept and not committed.
+        let mut unchecked = None;
+        match self.drop_tokens(task_id, sid, &ctx.worktree, &brought) {
+            Ok(None) => {}
+            Ok(Some(text)) => problem = Some(text),
+            Err(e) => unchecked = Some(e),
+        }
+        // A merge of the base branch that is in progress here (an update with conflicts) is concluded by this
+        // commit, unless a file still has both sides marked.
+        let merging = worktree::merge_head(&ctx.worktree);
+        let marked = still_marked(&ctx.worktree).unwrap_or_else(|e| {
+            unchecked.get_or_insert(e);
+            Vec::new()
+        });
+        if let Some(why) = unchecked {
+            let text = format!("the work is in the worktree and was not committed, because it could not be checked: {why}");
+            self.emit(
+                task_id,
+                sid,
+                "note",
+                json!({"text": format!("Not committed: {text}."), "error": true}),
+            );
+            self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "check", "why": clip(&why, 1000)}));
+            problem.get_or_insert(text);
+        } else if !marked.is_empty() {
+            let text = format!("these files still have conflict markers, so the update is not concluded: {}. Send a follow-up asking the agent to resolve them", marked.join(", "));
+            self.emit(
+                task_id,
+                sid,
+                "note",
+                json!({"text": format!("Not committed: {text}."), "error": true}),
+            );
+            self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "conflict markers", "files": marked}));
+            problem.get_or_insert(text);
+        } else {
+            let message = format!(
+                "T{task_id} turn {}: {}",
+                ctx.turn_no,
+                subject_line(&ctx.prompt, 72)
+            );
+            let done = worktree::commit_work(&ctx.worktree, &message, &self.agent_id(task_id));
+            if let Ok(c) = &done {
+                self.left_out_build_output(task_id, sid, ctx.turn_id, &c.left_out, &brought);
+            }
+            match done.map(|c| c.commit) {
+                Ok(Some(sha)) => {
+                    self.emit(task_id, sid, "note", json!({"text": if self.is_chat(task_id) { format!("Kept the chat's files: {}.", &sha[..sha.len().min(10)]) } else { format!("Committed on the task's branch: {}.", &sha[..sha.len().min(10)]) }}));
+                    self.note(
                             task_id,
                             "workroom",
                             "work.commit",
                             json!({"session": sid, "turn": ctx.turn_id, "commit": sha, "concludes_update": merging.is_some()}),
                         );
-                        if let Some(base_tip) = &merging {
-                            let _ = self.db(|c| {
-                                db::exec(
-                                    c,
-                                    "UPDATE tasks SET base_sha = ?1 WHERE id = ?2",
-                                    params![base_tip, task_id],
-                                )
-                            });
-                            self.emit(task_id, sid, "note", json!({"text": "The update from the base branch is concluded: the conflicts are resolved and committed."}));
-                        }
-                        commit = sha;
+                    if let Some(base_tip) = &merging {
+                        let _ = self.db(|c| {
+                            db::exec(
+                                c,
+                                "UPDATE tasks SET base_sha = ?1 WHERE id = ?2",
+                                params![base_tip, task_id],
+                            )
+                        });
+                        self.emit(task_id, sid, "note", json!({"text": "The update from the base branch is concluded: the conflicts are resolved and committed."}));
                     }
-                    Ok(None) => {}
-                    Err(e) => {
-                        let text =
-                            format!("the work is in the worktree but could not be committed: {e}");
-                        self.emit(
-                            task_id,
-                            sid,
-                            "note",
-                            json!({"text": format!("Not committed: {text}."), "error": true}),
-                        );
-                        self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "commit", "why": clip(&e, 1000)}));
-                        problem.get_or_insert(text);
-                    }
+                    commit = sha;
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    let text =
+                        format!("the work is in the worktree but could not be committed: {e}");
+                    self.emit(
+                        task_id,
+                        sid,
+                        "note",
+                        json!({"text": format!("Not committed: {text}."), "error": true}),
+                    );
+                    self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "commit", "why": clip(&e, 1000)}));
+                    problem.get_or_insert(text);
                 }
             }
-            if let Ok(head) = worktree::head(&ctx.worktree) {
-                let _ = self.db(|c| {
-                    db::exec(
-                        c,
-                        "UPDATE tasks SET head_sha = ?1 WHERE id = ?2",
-                        params![head, task_id],
-                    )
-                });
-            }
+        }
+        if let Ok(head) = worktree::head(&ctx.worktree) {
+            let _ = self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE tasks SET head_sha = ?1 WHERE id = ?2",
+                    params![head, task_id],
+                )
+            });
         }
         if let Ok(agent) = self.agent_of_task(task_id) {
             self.keep_login_link(&self.home.join("login").join(format!("s{sid}")), &agent);
@@ -1185,38 +1162,6 @@ impl Engine {
             } else {
                 outcome = format!("{outcome}; {text}");
             }
-        }
-
-        let mut verdict = "";
-        if ctx.role == "reviewer" && !retry {
-            let text = result
-                .and_then(|r| r["result"].as_str())
-                .unwrap_or(&end.said)
-                .to_string();
-            verdict = if state == "done" {
-                rules::verdict_of(&text).unwrap_or("none")
-            } else {
-                "none"
-            };
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE sessions SET verdict = ?1, summary = ?2 WHERE id = ?3",
-                    params![verdict, clip(&text, 20000), sid],
-                )
-            });
-            self.emit(
-                task_id,
-                sid,
-                "review",
-                json!({"verdict": verdict, "text": clip(&text, 20000)}),
-            );
-            self.note(
-                task_id,
-                &self.agent_actor(task_id),
-                "review.verdict",
-                json!({"session": sid, "verdict": verdict, "text": clip(&text, 4000)}),
-            );
         }
 
         let network: BTreeMap<String, Value> = live
@@ -1232,11 +1177,6 @@ impl Engine {
                 )
             })
             .collect();
-        let session_state = if ctx.role == "reviewer" {
-            "ended"
-        } else {
-            "idle"
-        };
         let lost = state == "failed"
             && (end.stderr.contains("No conversation found")
                 || outcome.contains("No conversation found"));
@@ -1248,8 +1188,8 @@ impl Engine {
             )?;
             db::exec(
                 c,
-                "UPDATE sessions SET state = ?1, cost_usd = cost_usd + ?2 WHERE id = ?3",
-                params![session_state, cost, sid],
+                "UPDATE sessions SET state = 'idle', cost_usd = cost_usd + ?1 WHERE id = ?2",
+                params![cost, sid],
             )?;
             if let Some(total) = total {
                 db::exec(c, "UPDATE sessions SET agent_cost = ?1 WHERE id = ?2", params![total.to_string(), sid])?;
@@ -1282,10 +1222,6 @@ impl Engine {
         );
         if retry {
             self.emit(task_id, sid, "note", json!({"text": "The agent lost its sign-in in this turn: another Claude session renewed it meanwhile, and an agent in a sandbox cannot renew. Workroom starts the turn again, once."}));
-            if ctx.role == "reviewer" {
-                self.drop_live(sid, true);
-                return Some(ctx.prompt.clone());
-            }
             return Some(format!(
                 "Your last turn was cut off when the sign-in was renewed. Nothing is lost: go on from where you were. The request was:\n\n{}",
                 ctx.prompt
@@ -1294,21 +1230,8 @@ impl Engine {
         if sign_in_lost {
             self.emit(task_id, sid, "note", json!({"text": "The agent could not sign in, twice. Run `claude` yourself once in a terminal to renew the sign-in, then send a follow-up.", "error": true}));
         }
-        let (task_state, note) = match (ctx.role.as_str(), verdict) {
-            ("reviewer", "approve") => ("reviewed", "review: approve".to_string()),
-            ("reviewer", "request_changes") => ("reviewed", "review: changes asked".to_string()),
-            ("reviewer", _) => (
-                "idle",
-                format!("the review ended without a verdict ({outcome})"),
-            ),
-            _ => ("idle", clip(&outcome, 300)),
-        };
         // A finished task that was asked something, and changed nothing, is finished still: nothing waits for the person.
-        if task_state == "idle"
-            && ctx.role == "author"
-            && state == "done"
-            && self.nothing_since_merge(task_id)
-        {
+        if state == "done" && self.nothing_since_merge(task_id) {
             self.emit(
                 task_id,
                 sid,
@@ -1320,11 +1243,7 @@ impl Engine {
             self.drop_check_copy(&format!("t{task_id}"));
             return None;
         }
-        self.set_task(task_id, task_state, &note);
-        // A review is one turn: its sandbox and its copy of the worktree are of no more use.
-        if ctx.role == "reviewer" {
-            self.drop_live(sid, true);
-        }
+        self.set_task(task_id, "idle", &clip(&outcome, 300));
         None
     }
 

@@ -28,7 +28,6 @@ What it does is written in the prompt, one command a line; other lines are ignor
   authfail [always]        the first time (or always): end as the real program does when its sign-in was revoked
   signinwait SECONDS TEXT  read the sign-in through the settings folder's link, as the real program does, until it
                            holds TEXT or the time is up, and say the first line it held last
-  verdict APPROVE          (or REQUEST_CHANGES) end the answer with a verdict line
   outcome WORD             end the last message with the line `OUTCOME: WORD`, wherever in the prompt this stands; a
                            later one replaces an earlier one, and `outcome -` takes it away again
   context TOKENS [silent]  report a conversation of so many tokens (by default 3000 and 2000 more each turn) of a
@@ -37,9 +36,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            many text parts, and the model, effort and permission mode it was started with
 Before the message it answers an `initialize` control request, as the real program does, with a short list of models
 (Default, Opus, Sonnet, Haiku) and commands (compact, init, and a project's `fix-tests`), and nothing about an account.
-A line `reviewer: COMMAND` is a command only when the prompt is a review request, and is ignored otherwise; in a
-review request every other line is ignored. It keeps a count of its turns in its settings folder (CLAUDE_CONFIG_DIR),
-so `--resume ID` continues that count, and an unknown ID fails as the real program does.
+It keeps a count of its turns in its settings folder (CLAUDE_CONFIG_DIR), so `--resume ID` continues that count, and
+an unknown ID fails as the real program does.
 
 Asked outside a turn, as the real program is: `--version` prints one line, and `auth status` prints JSON that says
 whether a sign-in file is in its settings folder (CLAUDE_CONFIG_DIR, else ~/.claude), with a made-up account that a
@@ -161,7 +159,6 @@ state["turns"] += 1
 json.dump(state, open(os.path.join(store, sid + ".json"), "w"))
 out({"type": "system", "subtype": "init", "cwd": os.getcwd(), "session_id": sid, "tools": ["Read", "Write", "Bash", "AskUserQuestion"],
      "model": opt("--model") or "stand-in", "permissionMode": opt("--permission-mode") or "default", "claude_code_version": "stand-in"})
-reviewing = prompt.startswith("You are the reviewer")
 last = f"turn {state['turns']} of this conversation" + (" (resumed)" if resume else "")
 if not prompt.startswith("quiet"):
     say(last)
@@ -171,10 +168,6 @@ quiet = False
 ending = None
 for raw in prompt.split("\n"):
     line = raw.strip()
-    if reviewing:
-        if not line.startswith("reviewer: "):
-            continue
-        line = line[len("reviewer: "):]
     verb, _, rest = line.partition(" ")
     steps += 1
     if verb == "say":
@@ -329,8 +322,6 @@ for raw in prompt.split("\n"):
             sys.exit(1)
     elif verb == "fail":
         sys.stderr.write("stand-in: asked to fail\n"); sys.exit(3)
-    elif verb == "verdict":
-        last = f"Findings: none worth holding the change.\n\nVERDICT: {rest.strip()}"; say(last)
     else:
         steps -= 1
 if ending is not None:

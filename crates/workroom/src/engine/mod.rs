@@ -1,11 +1,12 @@
-//! Tasks, sessions, workspaces, reviews, merges.
+//! Tasks, sessions, workspaces, merges.
 //!
 //! A task belongs to a project (a git repository on this machine). Starting it makes a git worktree on a branch of
 //! its own and an author session. A session is one conversation of the agent program; each prompt is a turn, and
 //! each turn is one run of the program behind the session's fence (`workroom-fence`), resumed by the program's own
 //! conversation id. The agent works on a copy of the worktree that has no git metadata in it; when a turn ends
-//! the files come back through the fence's one way out and Workroom commits them on the task's branch. A review is a
-//! second session with its own fence that may only read. Every step is appended to the record.
+//! the files come back through the fence's one way out and Workroom commits them on the task's branch. Every step is
+//! appended to the record. Nothing here reviews a change: a second agent that reads one is a step of a workflow the
+//! person wrote (`actions.rs`).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
@@ -58,9 +59,8 @@ use proxy::Proxy;
 
 /// The longest line taken from the agent. A longer one ends the turn.
 const MAX_LINE: usize = 16 << 20;
-/// How much patch text the page and a reviewer are given.
+/// How much patch text the page is given.
 const MAX_PATCH: usize = 400_000;
-const MAX_REVIEW_PATCH: usize = 60_000;
 /// Words by which the agent program says its sign-in did not work. A fenced agent cannot renew its sign-in
 /// (its network list does not hold the place for that), so when another Claude session of the person renews it while a turn runs, that turn loses its
 /// sign-in. The next start of the program reads the renewed one.
@@ -95,9 +95,6 @@ only inside the working folder. A person answers your permission requests in Wor
 from them, say so in your reply and end your turn. Create and change files with your file editing tool, not with a \
 shell command that writes them (a heredoc script, sed -i, a redirect): the person sees a file edit as a diff and their \
 rule for edits applies to it, while every shell command waits for their answer.";
-const REVIEWER_NOTE: &str = "You are running inside Workroom as the reviewer of another agent's change, in a sandbox of \
-your own. Your working folder is a copy of the task's git worktree with no git metadata in it. You can read files and \
-nothing else: you cannot change files or run commands, and nothing you write comes back.";
 
 /// Why a request was not carried out, with the HTTP status that fits.
 #[derive(Debug)]
@@ -426,7 +423,6 @@ struct TurnCtx {
     effort: String,
     mode: String,
     worktree: PathBuf,
-    base_sha: String,
     /// Files and images that go with the prompt, and files of the work copy it points at.
     extra: composer::Extra,
 }
@@ -885,7 +881,7 @@ impl Engine {
                     "SELECT task_id, COUNT(*) AS n FROM permissions WHERE state = 'pending' GROUP BY task_id",
                     [],
                 )?,
-                db::rows(c, "SELECT task_id, role, verdict, cost_usd, state, reviewed_head FROM sessions ORDER BY id", [])?,
+                db::rows(c, "SELECT task_id, cost_usd FROM sessions ORDER BY id", [])?,
                 db::one(c, "SELECT COALESCE(MAX(id), 0) AS id FROM events", [])?,
                 db::rows(
                     c,
@@ -1007,18 +1003,9 @@ impl Engine {
                 .iter()
                 .map(|s| s["cost_usd"].as_f64().unwrap_or(0.0))
                 .sum();
-            let last = mine
-                .iter()
-                .rev()
-                .find(|s| s["role"] == "reviewer" && s["state"] == "ended");
-            let current = last.is_some_and(|s| {
-                s["reviewed_head"] != "" && s["reviewed_head"] == task["head_sha"]
-            });
             task["pending"] = json!(n);
             task["chat"] = json!(chats_id.as_ref() == Some(&task["project_id"]));
             task["cost_usd"] = json!(cost);
-            task["review"] = last.map_or(json!(""), |s| s["verdict"].clone());
-            task["review_current"] = json!(current);
             // The task's latest check, and whether it ran on the commit the task is at.
             task["check"] = checks
                 .iter()
@@ -1076,7 +1063,7 @@ impl Engine {
 
     /// How the last turn of each task's author ended: `state` (`done`, `failed`, `stopped`) and `outcome`, the words
     /// that say why. A failed turn leaves the task waiting on the person, as a finished one does, but with nothing new to
-    /// finish or review: the page tells the two apart by this. A turn still running is left out.
+    /// finish: the page tells the two apart by this. A turn still running is left out.
     fn last_author_turns(&self) -> R<HashMap<i64, Value>> {
         let rows = self.db(|c| {
             db::rows(
@@ -1138,16 +1125,6 @@ impl Engine {
             p["prefix"] = json!(offered_prefix(p["tool"].as_str().unwrap_or(""), &input));
             p["input"] = input;
         }
-        let review = sessions
-            .iter()
-            .rev()
-            .find(|s| s["role"] == "reviewer" && s["state"] == "ended")
-            .map_or(Value::Null, |s| {
-                json!({
-                    "session": s["id"], "verdict": s["verdict"], "summary": s["summary"], "head": s["reviewed_head"],
-                    "current": s["reviewed_head"] != "" && s["reviewed_head"] == task["head_sha"],
-                })
-            });
         let chat = project["kind"] == chats::CHATS;
         task["chat"] = json!(chat);
         // Where the task stands in its workflow: its step, whether it waits for the person and why, the words
@@ -1156,14 +1133,13 @@ impl Engine {
         Ok(json!({
             "task": task,
             "project": project,
-            // A quick chat: no project of the person's, nothing to review or finish.
+            // A quick chat: no project of the person's, nothing to finish.
             "chat": chat,
             "sessions": sessions,
             "turns": turns,
             "permissions": perms,
             // What a person allowed without asking, in words: in this task, then for its project.
             "rules": self.grants(task_id).iter().map(|g| if !g.project { g.words() } else if chat { format!("{} (every quick chat)", g.words()) } else { format!("{} (this project)", g.words()) }).collect::<Vec<_>>(),
-            "review": review,
             "check": self.last_check(task_id),
             "workflow": workflow,
             "queued": self.queued(task_id)?,

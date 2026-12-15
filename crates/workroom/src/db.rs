@@ -71,7 +71,8 @@ pub fn open(path: &Path) -> Result<Connection, String> {
 /// Columns that came after the first build. A database made by an earlier build gets them added.
 pub fn migrate(conn: &Connection) -> Result<(), String> {
     for (table, column) in [
-        // the commit a reviewer was shown: an approval counts for that commit only
+        // the commit a reviewer of an earlier version was shown. Nothing writes it now; kept so that a database
+        // of any age has the same columns
         ("sessions", "reviewed_head"),
         // why the last attempt to bring this session's work out of its sandbox failed, if it did
         ("sessions", "work_pending"),
@@ -151,7 +152,21 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
                 .map_err(err)?;
         }
     }
+    retired_states(conn)?;
     workflows(conn)
+}
+
+/// Earlier versions ran a review of their own, and a task could be `reviewing` (the review's turn was running) or
+/// `reviewed` (it had ended with a verdict). This version has neither state: such a task is work that waits for the
+/// person, which is `idle`. Only the state's word changes. The review's session, its turns, its verdict and
+/// summary, the task's events and the record's entries stay as they were written.
+fn retired_states(conn: &Connection) -> Result<(), String> {
+    conn.execute(
+        "UPDATE tasks SET state = 'idle' WHERE state IN ('reviewing', 'reviewed')",
+        [],
+    )
+    .map_err(err)?;
+    Ok(())
 }
 
 /// The built-in workflow is kept as a version like any other, and a task from before workflows is on it, in the
@@ -263,15 +278,7 @@ mod tests {
         use crate::workflows::{builtin, builtin_step, sha_of, BUILTIN_TEXT};
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(SCHEMA).unwrap();
-        let states = [
-            "new",
-            "working",
-            "reviewing",
-            "idle",
-            "reviewed",
-            "merged",
-            "discarded",
-        ];
+        let states = ["new", "working", "idle", "merged", "discarded"];
         for state in states {
             exec(
                 &conn,
@@ -311,5 +318,87 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn a_task_an_earlier_version_left_under_review_waits_for_the_person_with_its_history_kept() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        for (state, note) in [
+            ("reviewing", ""),
+            ("reviewed", "review: approve"),
+            ("idle", "done"),
+            ("merged", "merged"),
+        ] {
+            exec(
+                &conn,
+                "INSERT INTO tasks (project_id, title, prompt, state, note, created_ts) VALUES (1, 't', 'p', ?1, ?2, 1)",
+                params![state, note],
+            )
+            .unwrap();
+        }
+        // What the review of task 2 left: its session with a verdict and a summary, and its events.
+        exec(
+            &conn,
+            "INSERT INTO sessions (task_id, role, agent, state, verdict, summary, created_ts) VALUES (2, 'reviewer', 'a', 'ended', 'approve', 'fine', 1)",
+            [],
+        )
+        .unwrap();
+        exec(
+            &conn,
+            "INSERT INTO events (ts, task_id, session_id, kind, data) VALUES (1, 2, 1, 'review', '{\"verdict\":\"approve\"}')",
+            [],
+        )
+        .unwrap();
+        exec(
+            &conn,
+            "INSERT INTO decisions (task_id, session_id, turn_id, area, options, choice, reason, reversible, ts) VALUES (2, 1, 1, 'ci', '[]', 'x', 'y', 1, 1)",
+            [],
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        migrate(&conn).unwrap();
+        let tasks = rows(&conn, "SELECT state, note, step FROM tasks ORDER BY id", []).unwrap();
+        let got: Vec<(&str, &str, &str)> = tasks
+            .iter()
+            .map(|t| {
+                (
+                    t["state"].as_str().unwrap(),
+                    t["note"].as_str().unwrap(),
+                    t["step"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("idle", "", "doing"),
+                ("idle", "review: approve", "doing"),
+                ("idle", "done", "doing"),
+                ("merged", "merged", "done"),
+            ],
+            "the two retired states are work that waits for the person; nothing else of the row changes"
+        );
+        let session = one(
+            &conn,
+            "SELECT role, state, verdict, summary FROM sessions",
+            [],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            session,
+            json!({"role": "reviewer", "state": "ended", "verdict": "approve", "summary": "fine"}),
+            "the review's session is kept as it was written"
+        );
+        let event = one(&conn, "SELECT kind, data FROM events", [])
+            .unwrap()
+            .unwrap();
+        assert_eq!(event["kind"], "review");
+        // The decisions an earlier version kept are not read any more, and not removed.
+        let kept = one(&conn, "SELECT area, choice FROM decisions", [])
+            .unwrap()
+            .unwrap();
+        assert_eq!(kept, json!({"area": "ci", "choice": "x"}));
     }
 }

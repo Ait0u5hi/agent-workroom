@@ -505,15 +505,7 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
             engine.queued_drop(id_of(id)?, id_of(q)?)
         }
         ("POST", ["api", "tasks", id, "stop"]) => engine.stop(id_of(id)?),
-        ("POST", ["api", "tasks", id, "review"]) => engine.review(id_of(id)?),
-        ("POST", ["api", "tasks", id, "sendback"]) => {
-            engine.send_back(id_of(id)?, body["text"].as_str().unwrap_or(""))
-        }
-        ("POST", ["api", "tasks", id, "merge"]) => engine.merge(
-            id_of(id)?,
-            body["anyway"].as_bool().unwrap_or(false),
-            body["head"].as_str(),
-        ),
+        ("POST", ["api", "tasks", id, "merge"]) => engine.merge(id_of(id)?, body["head"].as_str()),
         ("POST", ["api", "tasks", id, "update"]) => engine.update(id_of(id)?),
         ("POST", ["api", "tasks", id, "discard"]) => engine.discard(id_of(id)?),
         ("POST", ["api", "tasks", id, "check"]) => engine.run_check(id_of(id)?),

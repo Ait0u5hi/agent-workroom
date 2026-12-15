@@ -1,4 +1,4 @@
-//! What a person does with a project and a task: add, start, follow up, stop, review, send back, update, merge, discard.
+//! What a person does with a project and a task: add, start, follow up, stop, update, merge, discard.
 
 use super::*;
 
@@ -474,209 +474,18 @@ impl Engine {
         Ok(json!({"ok": true}))
     }
 
-    // ------------------------------------------------------------------ review, send back, merge
-
-    pub fn review(self: &Arc<Self>, task_id: i64) -> R<Value> {
-        self.not_for_a_chat(task_id, "review")?;
-        // Before the record says a review started: no review runs without consent.
-        self.require_consent()?;
-        let task = self.row("tasks", task_id)?;
-        let state = task["state"].as_str().unwrap_or("");
-        if !["idle", "reviewed"].contains(&state) {
-            return Err(no(
-                409,
-                format!("a review needs finished work; this task is {state}"),
-            ));
-        }
-        let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
-        let base = task["base_sha"].as_str().unwrap_or("");
-        let d = worktree::diff(wt, base, MAX_REVIEW_PATCH).map_err(|e| no(500, e))?;
-        if d.files.is_empty() {
-            return Err(no(
-                409,
-                "there is no change on the task's branch to review yet",
-            ));
-        }
-        if worktree::merge_head(wt).is_some() {
-            return Err(no(
-                409,
-                "the update from the base branch is not concluded: send a follow-up so the agent resolves the conflicts",
-            ));
-        }
-        let head = worktree::head(wt).map_err(|e| no(500, e))?;
-        let agent_id = self.agent_id(task_id);
-        let sid = self.db(|c| {
-            db::exec(c, "UPDATE tasks SET head_sha = ?1 WHERE id = ?2", params![head, task_id])?;
-            db::insert(
-                c,
-                "INSERT INTO sessions (task_id, role, agent, state, reviewed_head, created_ts) VALUES (?1, 'reviewer', ?2, 'idle', ?3, ?4)",
-                params![task_id, agent_id, head, now()],
-            )
-        })?;
-        let prompt = format!(
-            "You are the reviewer of a change that another agent made. You did not write it. Review only: change nothing and run nothing.\n\n\
-             Task: {}\n\nWhat the person asked of the author, in order, with the answers the person gave to the author's questions:\n{}\n\
-             Your working folder holds the result. The change against the base commit ({}) is below{}.\n\n```diff\n{}```\n\n\
-             Check that the change does everything the person asked, later requests included, and that nothing is broken, unsafe or missing. Read files where the diff is not enough.{}\n\
-             Reply with a short list of findings (or say there are none), and end with exactly one line, alone:\n\
-             VERDICT: APPROVE\nor\nVERDICT: REQUEST_CHANGES",
-            task["title"].as_str().unwrap_or(""),
-            self.asked_of(task_id)?,
-            &base[..base.len().min(10)],
-            if d.cut { " (cut for length; read the files for the rest)" } else { "" },
-            d.patch,
-            self.check_for_reviewer(task_id, &head),
-        );
-        self.rec(
-            "person",
-            "review.start",
-            &subject(task_id),
-            json!({"session": sid, "head": head, "files": d.files.len()}),
-        )
-        .map_err(|e| no(500, e))?;
-        if let Err(e) = self.begin_turn(sid, &prompt, "workroom") {
-            // No review ran: the session row made for it does not stay as one.
-            let _ = self.db(|c| db::exec(c, "DELETE FROM sessions WHERE id = ?1", params![sid]));
-            return Err(e);
-        }
-        self.task_view(task_id)
-    }
-
-    /// Everything the person told the author of a task, in order: the first request, each follow-up, each answer to
-    /// a question and each refusal with its reason. A reviewer that sees only the first request calls every later
-    /// request an extra.
-    pub(super) fn asked_of(&self, task_id: i64) -> R<String> {
-        let events = self.db(|c| {
-            db::rows(
-                c,
-                "SELECT kind, data FROM events WHERE task_id = ?1 AND kind IN ('prompt', 'answer') ORDER BY id",
-                params![task_id],
-            )
-        })?;
-        let mut out = String::new();
-        let mut n = 0;
-        for e in &events {
-            let d: Value = match &e["data"] {
-                Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
-                other => other.clone(),
-            };
-            let line = match e["kind"].as_str().unwrap_or("") {
-                "prompt" if d["role"] == "author" && d["by"] == "person" => {
-                    let what = if n == 0 {
-                        "the request"
-                    } else {
-                        "a later request"
-                    };
-                    format!("({what}) {}", clip(d["text"].as_str().unwrap_or(""), 4000))
-                }
-                "answer" if d["by"] == "person" && d["tool"] == rules::QUESTION_TOOL => {
-                    let pairs: Vec<String> = d["answers"]
-                        .as_object()
-                        .map(|m| {
-                            m.iter()
-                                .map(|(q, a)| format!("\"{q}\" -> {}", a.as_str().unwrap_or("")))
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    if pairs.is_empty() {
-                        continue;
-                    }
-                    format!(
-                        "(the author asked, the person answered) {}",
-                        pairs.join("; ")
-                    )
-                }
-                "answer" if d["by"] == "person" && d["decision"] == "deny" => {
-                    let why = d["message"].as_str().unwrap_or("").trim();
-                    if why.is_empty() {
-                        continue;
-                    }
-                    format!(
-                        "(the person refused a use of {} and wrote) {}",
-                        d["tool"].as_str().unwrap_or("a tool"),
-                        clip(why, 1000)
-                    )
-                }
-                _ => continue,
-            };
-            n += 1;
-            out.push_str(&format!("{n}. {line}\n"));
-        }
-        if out.is_empty() {
-            out = format!(
-                "1. (the request) {}\n",
-                self.row("tasks", task_id)?["prompt"].as_str().unwrap_or("")
-            );
-        }
-        Ok(clip(&out, 24000))
-    }
-
-    pub(super) fn last_review(&self, task_id: i64) -> R<Option<Value>> {
-        self.db(|c| {
-            db::one(
-                c,
-                "SELECT * FROM sessions WHERE task_id = ?1 AND role = 'reviewer' AND state = 'ended' ORDER BY id DESC LIMIT 1",
-                params![task_id],
-            )
-        })
-    }
-
-    /// Send the last review's findings, and a note from the person, back to the author.
-    pub fn send_back(self: &Arc<Self>, task_id: i64, note: &str) -> R<Value> {
-        self.not_for_a_chat(task_id, "send back")?;
-        self.require_consent()?;
-        let task = self.row("tasks", task_id)?;
-        if task["state"] == "merged" {
-            return Err(no(409, "this task is merged"));
-        }
-        if self.running_session(task_id)?.is_some() {
-            return Err(no(
-                409,
-                "a turn is running in this task; wait for it or stop it first",
-            ));
-        }
-        let review = self.last_review(task_id)?;
-        let findings = review
-            .as_ref()
-            .and_then(|r| r["summary"].as_str())
-            .unwrap_or("");
-        if findings.is_empty() && note.trim().is_empty() {
-            return Err(no(
-                400,
-                "there is no review to send back and no note; write what should change",
-            ));
-        }
-        let mut text = String::from("Your change was sent back.\n");
-        if !findings.is_empty() {
-            text.push_str(&format!(
-                "\nA reviewer (another agent) wrote:\n{findings}\n"
-            ));
-        }
-        if !note.trim().is_empty() {
-            text.push_str(&format!("\nThe person adds:\n{}\n", note.trim()));
-        }
-        text.push_str("\nAddress this in the same working folder.");
-        let s = self.author_session(task_id)?;
-        self.rec(
-            "person",
-            "task.sendback",
-            &subject(task_id),
-            json!({"review_session": review.map(|r| r["id"].clone()), "note": clip(note.trim(), 2000)}),
-        )
-        .map_err(|e| no(500, e))?;
-        self.begin_turn(s["id"].as_i64().unwrap_or(0), &text, "person")?;
-        self.task_view(task_id)
-    }
+    // ------------------------------------------------------------------ merge
 
     /// Merge the task into its base branch. `seen` is the commit the page showed the person, when it says one: a merge of
-    /// anything else is refused.
-    pub fn merge(&self, task_id: i64, anyway: bool, seen: Option<&str>) -> R<Value> {
+    /// anything else is refused. Nothing else stands between the person and the merge: whether a change is read by a
+    /// second agent first is a step of the person's own workflow, not a rule of this program.
+    pub fn merge(&self, task_id: i64, seen: Option<&str>) -> R<Value> {
         self.not_for_a_chat(task_id, "finish")?;
         // The same lock a turn starts under: no turn of this task starts while it is being merged.
         let _one_at_a_time = lock(&self.starting);
         let task = self.row("tasks", task_id)?;
         let state = task["state"].as_str().unwrap_or("");
-        if !["idle", "reviewed"].contains(&state) {
+        if state != "idle" {
             return Err(no(
                 409,
                 format!("only finished work can be merged; this task is {state}"),
@@ -702,33 +511,6 @@ impl Engine {
                 409,
                 "Not merged: the change is not the one you were looking at any more. Look at it again, then merge.",
             ));
-        }
-        let review = self.last_review(task_id)?;
-        let field = |name: &str| {
-            review
-                .as_ref()
-                .and_then(|r| r[name].as_str())
-                .unwrap_or("")
-                .to_string()
-        };
-        let (verdict, reviewed) = (field("verdict"), field("reviewed_head"));
-        // A review is of one commit. Work that came after it was never seen by the reviewer.
-        let current = !reviewed.is_empty() && reviewed == head;
-        let approved = verdict == "approve" && current;
-        if !approved && !anyway {
-            let why = match verdict.as_str() {
-                "" => "no second agent has reviewed this change".to_string(),
-                "approve" => format!(
-                    "the change was approved at {} and has changed since; the approval does not cover what came after",
-                    &reviewed[..reviewed.len().min(10)]
-                ),
-                "request_changes" => "the last review asked for changes".to_string(),
-                _ => "the last review gave no verdict".to_string(),
-            };
-            return Err(Refusal {
-                status: 409,
-                text: format!("Not merged: {why}. Start a review, send it back, or merge anyway."),
-            });
         }
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let (branch, base) = (
@@ -763,8 +545,7 @@ impl Engine {
             "person",
             "task.merge",
             &subject(task_id),
-            json!({"branch": branch, "into": base, "merge_commit": sha, "head": head, "review": verdict, "reviewed_head": reviewed,
-                "review_covers_head": current, "merged_anyway": !approved}),
+            json!({"branch": branch, "into": base, "merge_commit": sha, "head": head}),
         );
         self.emit(
             task_id,
@@ -795,7 +576,7 @@ impl Engine {
             let _one_at_a_time = lock(&self.starting);
             let task = self.row("tasks", task_id)?;
             let state = task["state"].as_str().unwrap_or("");
-            if !["idle", "reviewed"].contains(&state) {
+            if state != "idle" {
                 return Err(no(
                     409,
                     format!("a task is updated when its work is at rest; this task is {state}"),

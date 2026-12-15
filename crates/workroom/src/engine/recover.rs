@@ -34,6 +34,8 @@ impl Engine {
                     .is_ok_and(|s| s.success());
                 forget_unit(unit);
             }
+            // A turn of a review that an earlier version ran in a sandbox of its own: it wrote nothing to bring
+            // back, and its session is closed.
             let author = r["role"] == "author";
             let mut commit = String::new();
             if author {
@@ -59,7 +61,7 @@ impl Engine {
             let text = if author {
                 "Workroom was stopped while this turn ran. The agent's processes are gone; what it had written was brought back. Send a follow-up to resume the conversation."
             } else {
-                "Workroom was stopped while this review ran. Start the review again."
+                "Workroom was stopped while a review of an earlier version ran. This version runs no review of its own: a second agent that reads a change is a step of a workflow you write."
             };
             self.emit(task_id, sid, "note", json!({"text": text}));
             self.note(

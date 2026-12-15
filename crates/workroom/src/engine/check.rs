@@ -2,7 +2,7 @@
 //! anything that ends with 0 when the work is fine). Workroom runs it itself after each turn of the author that
 //! committed work, and when the person asks. It runs in a sandbox of its own, on the files of the task's commit (not
 //! its worktree: see `check_copy`), with no network and no sign-in, and with the agent's tool folders, so its result is
-//! Workroom's evidence and not the agent's word. Each result is tied to the commit it ran on; a reviewer is told it.
+//! Workroom's evidence and not the agent's word. Each result is tied to the commit it ran on.
 //!
 //! What this does not promise: that the check means anything. It is the person's command. Its copy has no git
 //! metadata, as the agent's has none, so a command that runs git finds no repository. It may run for
@@ -14,8 +14,6 @@ use super::*;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// How much of the end of a check's output is kept and shown.
 const MAX_CHECK_OUTPUT: usize = 32 * 1024;
-/// How much of it a reviewer is given.
-const MAX_REVIEW_CHECK_OUTPUT: usize = 4 * 1024;
 /// The longest command taken.
 const MAX_COMMAND: usize = 2000;
 /// The most folders a check carries in, and the longest path of one.
@@ -754,35 +752,6 @@ impl Engine {
             .unwrap_or_default();
         row["current"] = json!(!head.is_empty() && row["head"].as_str() == Some(head.as_str()));
         row
-    }
-
-    /// What a reviewer is told about the project's check on the commit it reviews.
-    pub(super) fn check_for_reviewer(&self, task_id: i64, head: &str) -> String {
-        let c = self.last_check(task_id);
-        if c.is_null() || c["head"].as_str() != Some(head) {
-            return String::new();
-        }
-        if c["state"] == "running" {
-            return format!(
-                "\n\nWorkroom is running the project's check on this commit (`{}`) while you review; the person sees its result.\n",
-                c["command"].as_str().unwrap_or("")
-            );
-        }
-        let result = match c["state"].as_str().unwrap_or("") {
-            "passed" => "passed (it ended with 0)".to_string(),
-            "failed" => format!("failed: {}", c["why"].as_str().unwrap_or("")),
-            _ => format!("could not run: {}", c["why"].as_str().unwrap_or("")),
-        };
-        let mut said = format!(
-            "\n\nWorkroom itself ran the project's check on this commit, in a sandbox of its own: `{}`. It {result}. The end of \
-             its output:\n\n```\n{}\n```\n",
-            c["command"].as_str().unwrap_or(""),
-            tail(c["output"].as_str().unwrap_or(""), MAX_REVIEW_CHECK_OUTPUT)
-        );
-        if c["state"] == "error" {
-            said.push_str("The check could not run, so it says nothing about whether the work is right or wrong; judge the work by reading it.\n");
-        }
-        said
     }
 
     /// Workroom once ran the check on a project's base branch too. What that left is removed at a start: its results

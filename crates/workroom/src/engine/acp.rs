@@ -3,8 +3,8 @@
 //! The program is started in its ACP mode behind the session's fence, as Claude Code is, and spoken to in JSON-RPC 2.0,
 //! one message per line. Each turn is one run of the program: `initialize`, then `session/load` of the session's
 //! conversation (or `session/new`), then one `session/prompt`. What the agent sends back is turned into the same events
-//! a Claude Code turn makes (`say`, `think`, `tool`, `tool_result`, `ask`, `result`), so the page, the record and the
-//! review read both alike.
+//! a Claude Code turn makes (`say`, `think`, `tool`, `tool_result`, `ask`, `result`), so the page and the record read
+//! both alike.
 //!
 //! Workroom offers the agent neither its file system nor a terminal: the agent works with its own tools, inside the
 //! sandbox, on the work copy. Each tool call it asks about comes to the same rules as Claude Code's, by the kind of
@@ -114,11 +114,7 @@ impl Engine {
         end.acp.cwd = lock(&live.fence).work_copy().to_string_lossy().into_owned();
         // The same note and project instructions Claude Code is given as its system prompt; ACP has no such place,
         // so they go ahead of the first prompt of a conversation.
-        let note = if ctx.role == "reviewer" {
-            REVIEWER_NOTE.to_string()
-        } else {
-            format!("{AUTHOR_NOTE_ACP}{}", self.chat_note(ctx.task_id))
-        };
+        let note = format!("{AUTHOR_NOTE_ACP}{}", self.chat_note(ctx.task_id));
         let mut preamble = format!("[Workroom] {note}");
         if let Some(text) = self.org_note(ctx) {
             preamble.push_str(&text);
@@ -652,7 +648,6 @@ impl Engine {
         let edits = rules::Kind::of(&tool) == rules::Kind::Edits;
         let command = rules::command_of(&tool, &input);
         let decision = match rules::decide(
-            &ctx.role,
             &tool,
             command.as_deref(),
             &self.grants(task_id),
@@ -660,7 +655,7 @@ impl Engine {
         ) {
             // A task started to accept edits does so here as Claude Code's `acceptEdits` mode does, unless the rules
             // refuse edits.
-            Decision::Ask if edits && ctx.role == "author" && ctx.mode == "accept-edits" => {
+            Decision::Ask if edits && ctx.mode == "accept-edits" => {
                 Decision::Allow("the task accepts edits without asking")
             }
             other => other,

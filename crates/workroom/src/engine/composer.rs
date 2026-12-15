@@ -844,9 +844,7 @@ impl Engine {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };
-        if !["idle", "reviewed"].contains(&task["state"].as_str().unwrap_or(""))
-            || !matches!(self.running_session(task_id), Ok(None))
-        {
+        if task["state"] != "idle" || !matches!(self.running_session(task_id), Ok(None)) {
             return;
         }
         let Ok(Some(next)) = self.db(|c| {
