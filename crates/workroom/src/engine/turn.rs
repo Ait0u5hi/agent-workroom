@@ -1189,11 +1189,27 @@ impl Engine {
                 self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "conflict markers", "files": marked}));
                 problem.get_or_insert(text);
             } else {
-                let message = format!(
-                    "T{task_id} turn {}: {}",
-                    ctx.turn_no,
-                    subject_line(&ctx.prompt, 72)
-                );
+                // Named after the item, and the step of its workflow the turn ran in: not after the first line
+                // of what the agent was told, which is the same for every item that passes a step.
+                let message = {
+                    let task = self.row("tasks", task_id).unwrap_or(Value::Null);
+                    let step = Some(&task)
+                        .filter(|t| Self::on_own_workflow(t))
+                        .and_then(|t| {
+                            let parsed = self
+                                .version(t["workflow_sha"].as_str().unwrap_or(""))
+                                .ok()?;
+                            let id = t["step"].as_str().unwrap_or("");
+                            let step = super::workflows::step_of(&parsed, id)?;
+                            Some(step["name"].as_str().unwrap_or(id).to_string())
+                        });
+                    commit_message(
+                        task_id,
+                        task["title"].as_str().unwrap_or(""),
+                        step.as_deref(),
+                        ctx.turn_no,
+                    )
+                };
                 let done = worktree::commit_work(&ctx.worktree, &message, &self.agent_id(task_id));
                 if let Ok(c) = &done {
                     self.left_out_build_output(task_id, sid, ctx.turn_id, &c.left_out, &brought);
@@ -1512,6 +1528,27 @@ impl Engine {
     }
 }
 
+/// The message of the commit Workroom makes of a turn's work: the item's title, then the step of its workflow
+/// the turn ran in (an item on the built-in workflow has none to name) and the turn's number in the item's
+/// session. The item's number is in the body, so the first line reads as what the work is.
+pub(super) fn commit_message(
+    task_id: i64,
+    title: &str,
+    step: Option<&str>,
+    turn_no: i64,
+) -> String {
+    let title = match subject_line(title, 60) {
+        t if t.is_empty() => format!("Item T{task_id}"),
+        t => t,
+    };
+    let step = step.map(|s| subject_line(s, 40)).filter(|s| !s.is_empty());
+    let at = match &step {
+        Some(step) => format!("{step}, turn {turn_no}"),
+        None => format!("turn {turn_no}"),
+    };
+    format!("{title} ({at})\n\nWorkroom item T{task_id}, turn {turn_no}.")
+}
+
 /// What one turn cost, from the total its result reports. A resumed Claude Code conversation reports what it has cost
 /// since it began, so what it had cost before the turn is taken off. A total below that is a conversation that started
 /// counting again, and is the turn's own.
@@ -1581,7 +1618,24 @@ fn close_turn_input(live: &Arc<Live>, (stdin, child, unit): TurnInput) {
 
 #[cfg(test)]
 mod tests {
-    use super::turn_cost;
+    use super::{commit_message, turn_cost};
+
+    #[test]
+    fn a_turns_commit_is_named_after_the_item_and_its_step() {
+        assert_eq!(
+            commit_message(7, "Add a dark mode", Some("Building"), 2),
+            "Add a dark mode (Building, turn 2)\n\nWorkroom item T7, turn 2."
+        );
+        // An item on the built-in workflow has no step of the person's to name.
+        assert_eq!(
+            commit_message(7, "Add a dark mode\nand more", None, 1),
+            "Add a dark mode (turn 1)\n\nWorkroom item T7, turn 1."
+        );
+        // A long title is cut, so the first line stays one line of a log; an empty one names the item.
+        let long = commit_message(3, &"x".repeat(200), Some("Review"), 1);
+        assert!(long.lines().next().unwrap().chars().count() < 80, "{long}");
+        assert!(commit_message(3, " ", None, 1).starts_with("Item T3 (turn 1)"));
+    }
 
     #[test]
     fn a_resumed_conversation_is_charged_only_what_the_turn_added() {

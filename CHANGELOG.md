@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The commit Workroom makes of a turn's work is named after the item and the step the turn ran in:
+  `Add a dark mode (Building, turn 2)`, with `Workroom item T7, turn 2.` under it. Before, it was the first line
+  of what the agent was told (`T7 turn 2: ...`), which on a workflow is the step's prompt and so the same for
+  every item.
 - The example review workflow (`docs/examples/workflows`) shows its reviewer the output of the last command a
   step ran on the item (`show: [diff, last_message, command_output]`), and its prompt says that the step cannot
   run commands and that the results given are the ones to judge by. Before, a reviewer that only reads tried
