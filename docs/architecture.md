@@ -17,7 +17,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    project's list for another agent. A task chosen to run as an account, a second login of the same program
    ([agents.md](agents.md#accounts)), is shown that account's sign-in file and no other. A task that runs as a
    local-model account ([agents.md](agents.md#local-models)) reaches the person's own model server and no other
-   place, and is shown no sign-in.
+   place, and is shown no sign-in. A task that runs as an account with an API key
+   ([agents.md](agents.md#api-keys)) reaches the one place the key is for, through the proxy, which adds the key
+   outside the sandbox; the sandbox holds a placeholder.
 5. The page shows what the agent says, and you answer what it asks.
 6. The work copy is read back into the worktree, and the program commits it on the task's branch, leaving out build
    output such as `__pycache__` that the project does not track. If you gave the project a check command (`make test`,
@@ -48,7 +50,7 @@ the chat.
 | `crates/ledger` | The record: one JSON entry per line, each holding the hash of the one before |
 | `crates/store` | A second copy of those hashes in SQLite, so that a shortened or rebuilt record shows |
 | `crates/fence` | The sandbox, files in and out, and the environment an agent starts with. Its program is `workroom-fence` |
-| `crates/proxy` | The one way out to the network: tunnels to listed places, for a local-model account the one model server, and a count of what passed and what was refused |
+| `crates/proxy` | The one way out to the network: tunnels to listed places, for a local-model account the one model server, for an account with an API key the one place its key is for (over TLS the proxy speaks, with the key's header set), and a count of what passed and what was refused |
 | `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge |
 | `crates/agent` | The agent program: which kinds there are and what each needs, how it is shown in the sandbox, what it may do without asking, and the wall around Claude Code's sign-in |
 | `crates/workroom` | The command line, and `workroom start`: tasks, sessions, workflows, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config`, and the page password, `password` |
@@ -163,7 +165,7 @@ What is promised of it:
   bridge) as its server, and the proxy joins a connection that opens with a plain request to the proxy itself (a path
   and no host) to the account's server, whatever the request says. The fenced program never learns or names the
   server's address, so it cannot choose another; a request that names a place is refused as before, and so is every
-  plain request in a session without a model server. The proxy still adds and removes nothing. Each connection is
+  plain request in a session without a model server. For such a server the proxy still adds and removes nothing. Each connection is
   counted under the server's name, as a tunnel is; the requests inside one connection are not counted one by one,
   as the bytes inside a tunnel are not read.
 - **It is never this page.** A server address on this page's own port, on a loopback address, `localhost`, every
@@ -171,16 +173,56 @@ What is promised of it:
   password from this machine and answers the agent's own permission requests, so an agent joined to it could approve
   itself. A test in `tests/flow.py` holds it.
 - **It has no sign-in and no key.** No sign-in file is shown to its sandbox, the default login's neither. The token
-  the program is given is a fixed placeholder that says what it is. Only such an account is given a base address
-  and a token: an account with a sign-in never is, because Claude Code prefers them to its sign-in.
+  the program is given is a fixed placeholder that says what it is. Only such an account, and one with an API key
+  (below), is given a base address and a token: an account with a sign-in never is, because Claude Code prefers
+  them to its sign-in.
 - **What it is not.** A check of what is sent: the agent can send its server anything it can read, as to any listed
   place. And the server is the person's choice: Workroom does not check what answers there. A server on this machine
   that the address names is reachable from the sandbox, which nothing else on this machine is.
 
+An account with an API key (`agent/src/server.rs`, `workroom/src/keys.rs`, the proxy's `Keyed`) names a provider
+from a table (`api = "anthropic"`) or a gateway of the person's own (`base_url`, HTTPS only, with `key_header`).
+The unmodified program runs in the same sandbox, and its requests leave through the proxy, which is where the key
+is added. This is the one place where the proxy reads what passes and adds to it. What is promised:
+
+- **The key is never in the sandbox.** Not in the fenced program's environment, its arguments, or a file it can
+  read: the program is given the bridge's address and a placeholder for a token, and speaks plain HTTP. The key is
+  read outside the fence, by the proxy, when a connection opens, and written into the head of each request there.
+  A test in `tests/flow.py` holds it: the stand-in program looks for the key in its environment, in the
+  environment and command line of every process it can see, and in every file it can read, and finds it nowhere,
+  while the stand-in provider receives it; the same search finds the placeholder, and fails when the key is put
+  into the environment.
+- **The key is in one file, and in nothing Workroom writes besides.** `keys/ID.json` in the data folder, mode 0600
+  in a folder of mode 0700. Not the settings file (a line that looks like a key refuses the file), not the record
+  (which says that a key was set or removed, with its last four characters when it has 20 or more), not the
+  database, not an answer of the API, not a log. A file or folder that is a link, belongs to another user, or
+  lets anyone else in is not used.
+- **The key goes to one place, in one header.** The file holds the host, the port and the header the key was set
+  for, and the key is given out only for those: an account changed to name another place or header has no key
+  until the person sets it again. The proxy has that one place for the session; the session has no tunnel, the
+  place itself included, and a plain request that names a place is refused as before.
+- **Only to a server whose certificate is checked.** The proxy speaks TLS 1.2 or 1.3 itself (rustls) and checks
+  the certificate against the machine's certificate authorities and the place's name before a byte of a request
+  is sent. Nothing switches that off. `WORKROOM_EXTRA_ROOTS` names a file of more authorities to trust; it only
+  adds, and `workroom doctor` says when it is set.
+- **What the program sent as a credential does not pass.** `Authorization`, `X-Api-Key`, `Proxy-Authorization`
+  and any header of the key's own name are taken out, `Host` is set to the place, and `Upgrade` is taken out so
+  that every request on a connection passes the rewriting. A request whose framing could be read two ways (two
+  lengths, a length and `chunked`, a folded header, a line feed alone) is refused, and so are `TRACE` and
+  `CONNECT`.
+- **An answer is not held back.** It goes to the program as its bytes arrive, so a stream of events streams.
+- **What this does not hold.** The agent cannot read the key and can still spend it: every request it sends to
+  that one place carries the key, so it can use whatever the key allows there, on any endpoint and any model, up to
+  the key's own limits. Workroom sets no budget and reads no request body. The proxy does not read answers: a
+  place that sends a request's headers back would show the agent the key. The key file is plain text: whoever can
+  read this user's files, or is this user, can read it. And a key removed here still works elsewhere until it is
+  revoked where it was made.
+
 `GET /api/accounts` also says what each account says of its own use (`engine/usage.rs`): Claude Code's sign-in and
 its expiry from `claude auth status`, Antigravity CLI's plan quota from `agy usage --json` (the quota numbers, reset
 times and quota names only), and for a local-model account whether its server answers `GET /v1/models` within three
-seconds, asked from outside the sandbox. Each is asked when the list is asked for, as the Agents page asks, and
+seconds, asked from outside the sandbox. Of an account with an API key nothing is asked: no request says what is
+left of a key without spending from it, and the key is sent only with a task's own requests. Each is asked when the list is asked for, as the Agents page asks, and
 nothing of it is stored. No sign-in file or token is read for it, and nothing acts on it: Workroom does not move a
 task to another account because one is used up.
 

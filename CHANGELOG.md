@@ -4,6 +4,22 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Accounts with an API key ([docs/agents.md](docs/agents.md#api-keys)). An account can name a provider
+  (`api = "anthropic"`) or a gateway of your own that speaks the same API (`base_url`, HTTPS only, with
+  `key_header`) in place of a login. The key is never in the settings file or the sandbox: give it to
+  `workroom config account ID key` (read from standard input) or `POST /api/accounts/ID/key`; it is kept in
+  `keys/ID.json` of the data folder, readable by you alone, bound to that one place and header.
+  `workroom config account ID key status | remove` and `POST /api/accounts/ID/key/remove` go with it, and
+  `GET /api/accounts` says only whether a key is set, when, and its last four characters. The proxy opens the TLS
+  connection itself, checks the certificate against the machine's certificate authorities, sets the key's header
+  on each request and takes out what the program sent; a streamed answer is passed on as it arrives. The agent
+  cannot read the key, and can still spend it at that one place. `WORKROOM_EXTRA_ROOTS` adds certificate
+  authorities for a gateway of your own, and `workroom doctor` says when it is set. Usage of such an account is
+  shown as unknown, with why.
+  - New dependencies: `rustls` (with `ring`) and `rustls-native-certs`, for the proxy's TLS; `rcgen` for the
+    tests' certificates.
+  - A line named `key`, `api_key`, `token`, `secret` or `password` in an account's table now refuses the settings
+    file with where a key goes instead (before: refused as an unknown key).
 - **Removed, reversing earlier choices on purpose:** the built-in review and the keeping of agents' decisions.
   Workroom is where you set up agents and write the steps they work in; whether a second agent reviews, and when,
   is yours to say, so it is a step of a workflow now and not a part of every task.
