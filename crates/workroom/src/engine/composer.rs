@@ -660,6 +660,12 @@ impl Engine {
             view["queued_now"] = json!(id);
             return Ok(view);
         }
+        // Where the step the task is in says what a person's message sets off (`on: comment`), that is what
+        // happens with it, and only that.
+        if self.flow_comment(task_id, &text, &extra)? {
+            return self.task_view(task_id);
+        }
+        self.not_while_flowing(task_id)?;
         if task["state"] == "new" {
             return Err(no(409, "start the agent first"));
         }

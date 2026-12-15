@@ -102,6 +102,18 @@ impl Engine {
     }
 
     pub fn create_task(&self, body: &Value) -> R<Value> {
+        self.create_task_by(body, "person", None)
+    }
+
+    /// A task made by a person, or by a `create_items` action of another task's workflow (`made`: that task, and
+    /// what set the action off). Either way it is checked as a person's is and enters the first step of its
+    /// workflow, whose `enter` actions then run.
+    pub(super) fn create_task_by(
+        &self,
+        body: &Value,
+        actor: &str,
+        made: Option<(i64, &str)>,
+    ) -> R<Value> {
         let project_id = body["project_id"]
             .as_i64()
             .ok_or_else(|| no(400, "a task belongs to a project"))?;
@@ -252,10 +264,10 @@ impl Engine {
             db::insert(
                 c,
                 "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, kind, named_agent, agent_name, agent_notes, org, org_name, org_notes, created_ts, \
-                 workflow, workflow_sha, step, visits) \
-                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                 workflow, workflow_sha, step, visits, parent_id) \
+                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
                 params![project_id, title, prompt, model, effort, mode, kind, named_id, agent_name, agent_notes, org.id, org.name, org.notes, now(),
-                    placed.id, placed.sha, placed.step, placed.visits],
+                    placed.id, placed.sha, placed.step, placed.visits, made.map_or(0, |(parent, _)| parent)],
             )
         })?;
         let mut detail = json!({"project": project_id, "title": title, "prompt": clip(&prompt, 4000), "model": model, "effort": effort, "mode": mode, "kind": agent.kind.word(), "account": agent.id});
@@ -270,13 +282,27 @@ impl Engine {
             // The organization's standing notes in full, as its file said them then: its author is told them.
             detail["org_notes"] = json!({"name": org.name, "notes": org.notes});
         }
-        self.rec("person", "task.create", &subject(id), detail)
-            .map_err(|e| no(500, e))?;
+        if let Some((parent, principal)) = made {
+            // Made by a workflow: the item that made it, and the person or event that set that off.
+            detail["parent"] = json!(parent);
+            detail["principal"] = json!(principal);
+        }
+        if let Err(e) = self.rec(actor, "task.create", &subject(id), detail) {
+            // A task that is not in the record is not made.
+            let _ = self.db(|c| db::exec(c, "DELETE FROM tasks WHERE id = ?1", params![id]));
+            return Err(no(500, e));
+        }
         self.emit(id, 0, "state", json!({"state": "new"}));
         let task = self.row("tasks", id)?;
         if let Some(c) = from_chat {
             self.carried_from_chat(c, &task);
         }
+        // The task has come into the first step of its workflow: what that step says happens then, happens.
+        let cause = match made {
+            Some((parent, _)) => actions::Cause::event(format!("item:{parent}"), "create_items"),
+            None => actions::Cause::person("create"),
+        };
+        self.flow_after(id, "enter", cause);
         Ok(task)
     }
 
@@ -291,67 +317,8 @@ impl Engine {
                 "this task was started already; send a follow-up instead",
             ));
         }
-        let made = task["worktree"]
-            .as_str()
-            .is_some_and(|w| !w.is_empty() && Path::new(w).is_dir());
-        let sid = if made {
-            self.author_session(task_id)?["id"].as_i64().unwrap_or(0)
-        } else {
-            let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-            let repo = Path::new(project["path"].as_str().unwrap_or(""));
-            let stem = format!(
-                "workroom/t{task_id}-{}",
-                slug(task["title"].as_str().unwrap_or(""))
-            )
-            .trim_end_matches('-')
-            .to_string();
-            // Another Workroom (another home folder) may have used the name in this repository already.
-            let branch = (1..=50)
-                .map(|n| {
-                    if n == 1 {
-                        stem.clone()
-                    } else {
-                        format!("{stem}-{n}")
-                    }
-                })
-                .find(|b| !worktree::branch_exists(repo, b))
-                .ok_or_else(|| no(409, format!("no free branch name like {stem}")))?;
-            let worktree = self.home.join("worktrees").join(format!("t{task_id}"));
-            let base = project["base_branch"].as_str().unwrap_or("");
-            let base_sha =
-                worktree::worktree_add(repo, &worktree, &branch, base).map_err(|e| no(409, e))?;
-            let shown = worktree.to_string_lossy().into_owned();
-            let agent_id = self.agent_id(task_id);
-            let sid = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE tasks SET branch = ?1, worktree = ?2, base_sha = ?3, head_sha = ?3 WHERE id = ?4",
-                    params![branch, shown, base_sha, task_id],
-                )?;
-                db::insert(
-                    c,
-                    "INSERT INTO sessions (task_id, role, agent, state, created_ts) VALUES (?1, 'author', ?2, 'idle', ?3)",
-                    params![task_id, agent_id, now()],
-                )
-            })?;
-            self.rec(
-                "person",
-                "task.start",
-                &subject(task_id),
-                json!({"branch": branch, "worktree": shown, "base": base, "base_sha": base_sha, "session": sid}),
-            )
-            .map_err(|e| no(500, e))?;
-            let made = if project["kind"] == chats::CHATS {
-                "The chat has a scratch folder of its own, empty, in the sandbox.".to_string()
-            } else {
-                format!(
-                    "Worktree made on branch {branch}, from {base} at {}.",
-                    &base_sha[..base_sha.len().min(10)]
-                )
-            };
-            self.emit(task_id, sid, "note", json!({ "text": made }));
-            sid
-        };
+        self.not_while_flowing(task_id)?;
+        let sid = self.worktree_and_session(task_id, "person")?;
         if let Err(e) = self.begin_turn(sid, task["prompt"].as_str().unwrap_or(""), "person") {
             self.note(
                 task_id,
@@ -370,6 +337,72 @@ impl Engine {
             return Err(e);
         }
         self.task_view(task_id)
+    }
+
+    /// The task's worktree, branch and author session: made on the first start, by whoever started it (`actor`: the
+    /// person, or the task's workflow), and found again afterwards. Returns the session.
+    pub(super) fn worktree_and_session(&self, task_id: i64, actor: &str) -> R<i64> {
+        let task = self.row("tasks", task_id)?;
+        let made = task["worktree"]
+            .as_str()
+            .is_some_and(|w| !w.is_empty() && Path::new(w).is_dir());
+        if made {
+            return Ok(self.author_session(task_id)?["id"].as_i64().unwrap_or(0));
+        }
+        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+        let repo = Path::new(project["path"].as_str().unwrap_or(""));
+        let stem = format!(
+            "workroom/t{task_id}-{}",
+            slug(task["title"].as_str().unwrap_or(""))
+        )
+        .trim_end_matches('-')
+        .to_string();
+        // Another Workroom (another home folder) may have used the name in this repository already.
+        let branch = (1..=50)
+            .map(|n| {
+                if n == 1 {
+                    stem.clone()
+                } else {
+                    format!("{stem}-{n}")
+                }
+            })
+            .find(|b| !worktree::branch_exists(repo, b))
+            .ok_or_else(|| no(409, format!("no free branch name like {stem}")))?;
+        let worktree = self.home.join("worktrees").join(format!("t{task_id}"));
+        let base = project["base_branch"].as_str().unwrap_or("");
+        let base_sha =
+            worktree::worktree_add(repo, &worktree, &branch, base).map_err(|e| no(409, e))?;
+        let shown = worktree.to_string_lossy().into_owned();
+        let agent_id = self.agent_id(task_id);
+        let sid = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE tasks SET branch = ?1, worktree = ?2, base_sha = ?3, head_sha = ?3 WHERE id = ?4",
+                params![branch, shown, base_sha, task_id],
+            )?;
+            db::insert(
+                c,
+                "INSERT INTO sessions (task_id, role, agent, state, created_ts) VALUES (?1, 'author', ?2, 'idle', ?3)",
+                params![task_id, agent_id, now()],
+            )
+        })?;
+        self.rec(
+            actor,
+            "task.start",
+            &subject(task_id),
+            json!({"branch": branch, "worktree": shown, "base": base, "base_sha": base_sha, "session": sid}),
+        )
+        .map_err(|e| no(500, e))?;
+        let made = if project["kind"] == chats::CHATS {
+            "The chat has a scratch folder of its own, empty, in the sandbox.".to_string()
+        } else {
+            format!(
+                "Worktree made on branch {branch}, from {base} at {}.",
+                &base_sha[..base_sha.len().min(10)]
+            )
+        };
+        self.emit(task_id, sid, "note", json!({ "text": made }));
+        Ok(sid)
     }
 
     pub(super) fn author_session(&self, task_id: i64) -> R<Value> {
@@ -395,6 +428,10 @@ impl Engine {
 
     pub fn stop(&self, task_id: i64) -> R<Value> {
         let Some(s) = self.running_session(task_id)? else {
+            // A command of the task's workflow is stopped as a turn is.
+            if self.stop_command(task_id)? {
+                return Ok(json!({"ok": true}));
+            }
             return Err(no(409, "nothing is running for this task"));
         };
         let sid = s["id"].as_i64().unwrap_or(0);
@@ -651,6 +688,7 @@ impl Engine {
                 "a turn is running in this task; wait for it or stop it first",
             ));
         }
+        self.not_while_flowing(task_id)?;
         let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
         if worktree::merge_head(wt).is_some() {
             return Err(no(
@@ -974,6 +1012,7 @@ impl Engine {
         if self.running_session(task_id)?.is_some() {
             return Err(no(409, "a turn is running in this task; stop it first"));
         }
+        self.not_while_flowing(task_id)?;
         self.drop_task_lives(task_id);
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let (branch, worktree) = (
@@ -992,6 +1031,7 @@ impl Engine {
             removed = true;
         }
         self.drop_check_copy(&format!("t{task_id}"));
+        self.drop_check_copy(&actions::command_copy(task_id));
         self.rec(
             "person",
             "task.discard",

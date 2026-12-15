@@ -55,7 +55,7 @@ pub(super) fn carry_paths(text: &str) -> Result<Vec<String>, String> {
 }
 
 /// The end of a text, cut on a character, with what was cut said in front.
-fn tail(text: &str, max: usize) -> String {
+pub(super) fn tail(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_string();
     }
@@ -64,6 +64,24 @@ fn tail(text: &str, max: usize) -> String {
         at += 1;
     }
     format!("… ({at} bytes before this not shown)\n{}", &text[at..])
+}
+
+/// How a program run behind a fence ended, and the end of what it wrote.
+pub(super) struct Fenced {
+    pub end: FencedEnd,
+    pub output: String,
+}
+
+pub(super) enum FencedEnd {
+    /// It never ran: the sandbox refused it or could not be started.
+    NotStarted(String),
+    /// Its end could not be read.
+    Unread,
+    /// It ran longer than it may and was ended.
+    TimedOut,
+    /// It was ended because a stop was asked for.
+    Stopped,
+    Ended(Outcome),
 }
 
 struct CheckEnd {
@@ -484,113 +502,39 @@ impl Engine {
             .iter()
             .map(OsString::from)
             .collect();
-        let mut run = match fence.command(&argv, now()) {
-            Ok(run) => run,
-            Err(e) => {
+        let ran = self.run_in_fence(fence, &argv, CHECK_TIMEOUT, MAX_CHECK_OUTPUT, None);
+        let output = ran.output;
+        let outcome = match ran.end {
+            FencedEnd::NotStarted(why) => {
                 return CheckEnd {
                     state: "error",
                     exit_code: None,
-                    output: String::new(),
-                    why: format!("the sandbox refused the check: {e}"),
+                    output,
+                    why,
                 }
             }
-        };
-        run.command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            // Its own process group, so that ending it ends what it started, also while its sandbox is set up.
-            .process_group(0);
-        let mut child = match run.command.spawn() {
-            Ok(c) => c,
-            Err(e) => {
+            FencedEnd::Unread | FencedEnd::Stopped => {
                 return CheckEnd {
                     state: "error",
                     exit_code: None,
-                    output: String::new(),
-                    why: format!("the sandbox program could not be started: {e}"),
+                    output,
+                    why: "the check's end could not be read".into(),
                 }
             }
-        };
-        let output = Arc::new(Mutex::new(String::new()));
-        let readers: Vec<_> = [
-            child
-                .stdout
-                .take()
-                .map(|s| Box::new(s) as Box<dyn Read + Send>),
-            child
-                .stderr
-                .take()
-                .map(|s| Box::new(s) as Box<dyn Read + Send>),
-        ]
-        .into_iter()
-        .flatten()
-        .map(|mut stream| {
-            let output = output.clone();
-            std::thread::spawn(move || {
-                let mut buf = [0u8; 8192];
-                while let Ok(n) = stream.read(&mut buf) {
-                    if n == 0 {
-                        break;
-                    }
-                    let mut out = lock(&output);
-                    out.push_str(&String::from_utf8_lossy(&buf[..n]));
-                    if out.len() > 2 * MAX_CHECK_OUTPUT {
-                        let cut = tail(&out, MAX_CHECK_OUTPUT);
-                        *out = cut;
-                    }
+            FencedEnd::TimedOut => {
+                return CheckEnd {
+                    state: "failed",
+                    exit_code: None,
+                    output,
+                    why: format!(
+                        "it ran longer than {} minutes and was ended",
+                        CHECK_TIMEOUT.as_secs() / 60
+                    ),
                 }
-            })
-        })
-        .collect();
-        let deadline = std::time::Instant::now() + CHECK_TIMEOUT;
-        let mut timed_out = false;
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break Some(status),
-                Ok(None) if std::time::Instant::now() >= deadline => {
-                    timed_out = true;
-                    if let Some(pid) = rustix::process::Pid::from_raw(child.id() as i32) {
-                        let _ =
-                            rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-                    }
-                    let _ = child.kill();
-                    if let Some(unit) = run.unit() {
-                        kill_unit(unit);
-                    }
-                }
-                Ok(None) => std::thread::sleep(Duration::from_millis(100)),
-                Err(_) => break None,
             }
+            FencedEnd::Ended(outcome) => outcome,
         };
-        if let Some(unit) = run.unit() {
-            kill_unit(unit);
-            forget_unit(unit);
-        }
-        for r in readers {
-            let _ = r.join();
-        }
-        let output = std::mem::take(&mut *lock(&output));
-        let Some(status) = status else {
-            return CheckEnd {
-                state: "error",
-                exit_code: None,
-                output,
-                why: "the check's end could not be read".into(),
-            };
-        };
-        if timed_out {
-            return CheckEnd {
-                state: "failed",
-                exit_code: None,
-                output,
-                why: format!(
-                    "it ran longer than {} minutes and was ended",
-                    CHECK_TIMEOUT.as_secs() / 60
-                ),
-            };
-        }
-        match fence.outcome(&run, status) {
+        match outcome {
             Outcome::Program(0) => CheckEnd {
                 state: "passed",
                 exit_code: Some(0),
@@ -642,13 +586,124 @@ impl Engine {
         }
     }
 
+    /// Run one program behind a fence that is there already, and wait for it: its words as they are, both of its
+    /// outputs read together with the end of them kept (`keep` bytes), ended when it runs longer than `timeout` or
+    /// when `stop` is set. The program leads a process group of its own, so ending it ends what it started. A
+    /// project's check and a workflow's command both run through here.
+    pub(super) fn run_in_fence(
+        &self,
+        fence: &mut Session,
+        argv: &[OsString],
+        timeout: Duration,
+        keep: usize,
+        stop: Option<&AtomicBool>,
+    ) -> Fenced {
+        let not_started = |why: String| Fenced {
+            end: FencedEnd::NotStarted(why),
+            output: String::new(),
+        };
+        let mut run = match fence.command(argv, now()) {
+            Ok(run) => run,
+            Err(e) => return not_started(format!("the sandbox refused to run it: {e}")),
+        };
+        run.command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            // Its own process group, so that ending it ends what it started, also while its sandbox is set up.
+            .process_group(0);
+        let mut child = match run.command.spawn() {
+            Ok(c) => c,
+            Err(e) => return not_started(format!("the sandbox program could not be started: {e}")),
+        };
+        let output = Arc::new(Mutex::new(String::new()));
+        let readers: Vec<_> = [
+            child
+                .stdout
+                .take()
+                .map(|s| Box::new(s) as Box<dyn Read + Send>),
+            child
+                .stderr
+                .take()
+                .map(|s| Box::new(s) as Box<dyn Read + Send>),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|mut stream| {
+            let output = output.clone();
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 8192];
+                while let Ok(n) = stream.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    let mut out = lock(&output);
+                    out.push_str(&String::from_utf8_lossy(&buf[..n]));
+                    if out.len() > 2 * keep {
+                        let cut = tail(&out, keep);
+                        *out = cut;
+                    }
+                }
+            })
+        })
+        .collect();
+        let deadline = std::time::Instant::now() + timeout;
+        let (mut timed_out, mut stopped) = (false, false);
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None)
+                    if std::time::Instant::now() >= deadline
+                        || stop.is_some_and(|s| s.load(Ordering::SeqCst)) =>
+                {
+                    if std::time::Instant::now() >= deadline {
+                        timed_out = true;
+                    } else {
+                        stopped = true;
+                    }
+                    if let Some(pid) = rustix::process::Pid::from_raw(child.id() as i32) {
+                        let _ =
+                            rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+                    }
+                    let _ = child.kill();
+                    if let Some(unit) = run.unit() {
+                        kill_unit(unit);
+                    }
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+                Err(_) => break None,
+            }
+        };
+        if let Some(unit) = run.unit() {
+            kill_unit(unit);
+            forget_unit(unit);
+        }
+        for r in readers {
+            let _ = r.join();
+        }
+        let output = std::mem::take(&mut *lock(&output));
+        let end = match status {
+            None => FencedEnd::Unread,
+            // A stop that a person asked for comes before the clock: it was their word that ended it.
+            Some(_) if stopped && !timed_out => FencedEnd::Stopped,
+            Some(_) if timed_out => FencedEnd::TimedOut,
+            Some(status) => FencedEnd::Ended(fence.outcome(&run, status)),
+        };
+        Fenced { end, output }
+    }
+
     /// The task's latest check, with whether it was on the commit the task is at now. Null when there was none.
     /// The task's check copy, made to hold exactly `head`'s files and the build output earlier checks of the task
     /// left (`worktree::check_copy`). So a check's result is about the commit it is recorded with: a file an agent or
     /// a tool left in the worktree and did not commit (an empty folder that breaks a build, say), or build output
     /// the agent made, never reaches it. A copy that cannot be brought to the commit is made again from nothing.
     /// `key` names the copy: `tN` for task N.
-    fn check_copy(&self, key: &str, worktree: &Path, head: &str) -> Result<PathBuf, String> {
+    pub(super) fn check_copy(
+        &self,
+        key: &str,
+        worktree: &Path,
+        head: &str,
+    ) -> Result<PathBuf, String> {
         if head.is_empty() {
             return Err("the worktree has no commit".into());
         }
@@ -827,7 +882,7 @@ fn carry_in(worktree: &Path, copy: &Path, carry: &[String]) -> Vec<String> {
     said
 }
 
-fn ledger_sha(text: &str) -> String {
+pub(super) fn ledger_sha(text: &str) -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(text.as_bytes())
         .iter()

@@ -131,6 +131,13 @@ impl Engine {
             .spawn(move || {
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let end = me.drive(&live, &ctx);
+                    // What the agent said last, for the task's workflow: an outcome is read from it.
+                    let said = end
+                        .result
+                        .as_ref()
+                        .and_then(|r| r["result"].as_str())
+                        .unwrap_or(&end.said)
+                        .to_string();
                     if let Some(again) = me.finish(&live, &ctx, end) {
                         if let Err(e) = me.begin_turn(ctx.sid, &again, "workroom") {
                             me.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("The turn could not be started again: {}", e.text), "error": true}));
@@ -139,6 +146,8 @@ impl Engine {
                     } else if ctx.role == "author" {
                         // The project's check, on what this turn committed.
                         me.check_after_turn(ctx.task_id);
+                        // The task's workflow, when its step says what follows a turn.
+                        me.flow_turn_end(ctx.task_id, ctx.turn_id, &said);
                     }
                     // A message the person wrote while this turn ran goes now.
                     me.send_queued(ctx.task_id);

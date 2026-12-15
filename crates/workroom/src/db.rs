@@ -49,6 +49,8 @@ CREATE TABLE IF NOT EXISTS queued (id INTEGER PRIMARY KEY, task_id INTEGER NOT N
 CREATE INDEX IF NOT EXISTS queued_task ON queued (task_id, id);
 CREATE TABLE IF NOT EXISTS workflow_versions (sha TEXT PRIMARY KEY, workflow TEXT NOT NULL, text TEXT NOT NULL,
   parsed TEXT NOT NULL, created_ts INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS workflow_prompts (sha TEXT PRIMARY KEY, org TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL,
+  created_ts INTEGER NOT NULL);
 ";
 
 fn err(e: rusqlite::Error) -> String {
@@ -112,6 +114,12 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // the step of that workflow the task is in, and how often it has been in each step, as a JSON map
         ("tasks", "step"),
         ("tasks", "visits"),
+        // where the task stands in its workflow besides its step, as JSON: whether it waits for the person and why,
+        // what the workflow is doing on it now, how many moves the workflow made by itself, and its last actions
+        ("tasks", "flow"),
+        // the agent the task was made to run as (kind, named agent, model, effort, mode), as JSON, kept the first
+        // time a step of its workflow names another: a step that names none runs as this one again
+        ("tasks", "own_agent"),
     ] {
         let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?
             .iter()
@@ -132,6 +140,8 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("queued", "pos", "INTEGER NOT NULL DEFAULT 0"),
         // the project a check ran for
         ("checks", "project_id", "INTEGER NOT NULL DEFAULT 0"),
+        // the item that made this one by a create_items action of its workflow; 0 for one a person made
+        ("tasks", "parent_id", "INTEGER NOT NULL DEFAULT 0"),
     ] {
         let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?
             .iter()

@@ -37,6 +37,7 @@ use agent::wall;
 
 mod accounts;
 mod acp;
+mod actions;
 mod adding;
 mod agents_page;
 mod chats;
@@ -465,6 +466,12 @@ pub struct Engine {
     /// The agents as the settings file says now, the file as it was when they were read, and why the file as it is
     /// now could not be used, when it could not (the agents before it stay).
     agents: Mutex<(Seen, Arc<crate::settings::Agents>, Option<String>)>,
+    /// Tasks whose workflow is acting now (`actions.rs`): one chain of actions at a time for each.
+    flowing: Mutex<HashSet<i64>>,
+    /// Tasks whose workflow runs a command now, each with the flag that stops it.
+    commands: Mutex<HashMap<i64, Arc<AtomicBool>>>,
+    /// This engine, for what starts a thread from a place that has only `&self`.
+    me: std::sync::OnceLock<std::sync::Weak<Engine>>,
 }
 
 /// What a set of files looked like: which file each is, its size and its modification and status-change times.
@@ -518,6 +525,7 @@ impl Engine {
             "record",
             "wall",
             "checks",
+            "commands",
             "sign-in",
         ] {
             make_private_dir(&home.join(sub))?;
@@ -551,7 +559,11 @@ impl Engine {
             checking: Mutex::new(HashMap::new()),
             offers: Mutex::new(HashMap::new()),
             agents: Mutex::new(agents),
+            flowing: Mutex::new(HashSet::new()),
+            commands: Mutex::new(HashMap::new()),
+            me: std::sync::OnceLock::new(),
         });
+        let _ = engine.me.set(Arc::downgrade(&engine));
         engine.rec(
             "workroom",
             "workroom.start",
@@ -566,6 +578,7 @@ impl Engine {
         engine.forget_running_checks();
         engine.drop_base_check_leftovers();
         engine.recover();
+        engine.flow_recover();
         engine.probe_agents();
         Ok(engine)
     }
@@ -598,6 +611,10 @@ impl Engine {
             workflows::follow_builtin(c, task_id, state)
         });
         self.emit(task_id, 0, "state", json!({"state": state, "note": note}));
+        // An item that another made has ended: the one that made it may be waiting for that.
+        if ["merged", "discarded"].contains(&state) {
+            self.child_ended(task_id);
+        }
     }
 
     /// Store an event and send it to every open page.
@@ -1133,6 +1150,9 @@ impl Engine {
             });
         let chat = project["kind"] == chats::CHATS;
         task["chat"] = json!(chat);
+        // Where the task stands in its workflow: its step, whether it waits for the person and why, the words
+        // offered, and what the workflow last did.
+        let workflow = self.flow_view(&task);
         Ok(json!({
             "task": task,
             "project": project,
@@ -1145,6 +1165,7 @@ impl Engine {
             "rules": self.grants(task_id).iter().map(|g| if !g.project { g.words() } else if chat { format!("{} (every quick chat)", g.words()) } else { format!("{} (this project)", g.words()) }).collect::<Vec<_>>(),
             "review": review,
             "check": self.last_check(task_id),
+            "workflow": workflow,
             "queued": self.queued(task_id)?,
             "events_cut": events.len() >= MAX_VIEW_EVENTS,
             "events": Self::parse_events(events),

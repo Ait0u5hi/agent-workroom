@@ -27,9 +27,10 @@
 //! - **The layout is not the workflow.** The side file may be deleted, or be wrong, and nothing changes but
 //!   where the boxes are drawn.
 //!
-//! What it does not do: run anything. This file reads, checks and writes workflows; `engine/workflows.rs` puts
-//! tasks on them and moves them by a person's hand. Triggers and actions are checked here and carried out
-//! nowhere yet.
+//! What it does not do: run anything. This file reads, checks and writes workflows, and holds the rules that
+//! need no engine: how an outcome word is read (`outcome_of_message`, `follow`), and the limits on what runs by
+//! itself. `engine/workflows.rs` puts tasks on them and moves them by a person's hand; `engine/actions.rs`
+//! carries out their triggers and actions.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -76,6 +77,21 @@ pub const DEFAULT_TIMEOUT: i64 = 600;
 pub const MAX_TIMEOUT: i64 = 3600;
 /// The longest workflow file.
 pub const MAX_TEXT: usize = 64 << 10;
+/// How many moves a workflow may make on one item by itself, over the item's whole life. Then it stops and the
+/// item waits for the person.
+pub const MAX_AUTO_MOVES: i64 = 100;
+/// How many moves may follow one another with no turn of an agent between them.
+pub const MAX_CHAIN: usize = 20;
+/// How many items one `create_items` action may make, and how many one item may have made in all.
+pub const MAX_ITEMS_PER_ACTION: usize = 20;
+pub const MAX_CHILDREN: i64 = 50;
+/// How deep made items go: an item, the items it made, and the items those made. The last make none.
+pub const MAX_ITEM_DEPTH: i64 = 2;
+/// What a line that reports an outcome starts with.
+pub const OUTCOME_LINE: &str = "OUTCOME: ";
+/// The words a command's end is reported with.
+pub const COMMAND_OK: &str = "ok";
+pub const COMMAND_FAILED: &str = "failed";
 const MAX_STEPS: usize = 50;
 const MAX_NAME: usize = 60;
 const MAX_ABOUT: usize = 300;
@@ -399,6 +415,23 @@ impl Workflow {
                             .into(),
                 });
             }
+            for (trigger, actions) in &s.on {
+                let ends = actions.iter().position(|a| {
+                    matches!(
+                        a,
+                        Action::StartAgent | Action::WaitForPerson | Action::MoveTo(_)
+                    )
+                });
+                if ends.is_some_and(|at| at + 1 < actions.len()) {
+                    out.push(Said {
+                        line: s.line,
+                        step: s.id.clone(),
+                        text: format!(
+                            "on {trigger}: start_agent, wait_for_person and move_to end their list, so what is written after one is never carried out (what follows a turn belongs under turn_end)"
+                        ),
+                    });
+                }
+            }
             let uses =
                 s.on.iter()
                     .any(|(_, acts)| acts.contains(&Action::UseOutcome));
@@ -425,6 +458,68 @@ impl Workflow {
         }
         out
     }
+}
+
+/// An outcome word that was reported for an item, and by what. Whatever reports one (the last line of an
+/// agent's message today, a tool call of the agent's later, a command's end, a person's choice) gives this and
+/// nothing more: a word. It names no step, no command and no workflow; where it leads is the step's own
+/// `outcomes` (`follow`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reported {
+    pub word: String,
+    /// `message` (the agent's last line), `command` or `person`.
+    pub from: &'static str,
+}
+
+/// The outcome an agent's last message reports: its last line that is not empty, when that line is exactly
+/// `OUTCOME: word`. Anything else reports none, and the answer says why. Nothing is guessed: a word in the
+/// middle of the text, in other letters, or with something after it is not an outcome.
+pub fn outcome_of_message(text: &str) -> Result<Reported, String> {
+    let Some(last) = text.lines().map(str::trim).rfind(|l| !l.is_empty()) else {
+        return Err("the agent's last message was empty, so it reported no outcome".into());
+    };
+    match last.strip_prefix(OUTCOME_LINE) {
+        Some(word) if word_ok(word) => Ok(Reported {
+            word: word.to_string(),
+            from: "message",
+        }),
+        _ => Err(format!(
+            "the agent's last message did not end with a line `{OUTCOME_LINE}word`, so it reported no outcome"
+        )),
+    }
+}
+
+/// The words a step offers, as its stored form has them (by the alphabet).
+pub fn words_of(step: &Value) -> Vec<String> {
+    step["outcomes"]
+        .as_object()
+        .map(|o| o.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+/// Where a word leads from a step (in its stored form), or why it leads nowhere. The word must be one of the
+/// step's own, letter for letter.
+pub fn follow(step: &Value, word: &str) -> Result<String, String> {
+    match step["outcomes"][word].as_str() {
+        Some(to) => Ok(to.to_string()),
+        None => {
+            let have = words_of(step);
+            Err(format!(
+                "the outcome {word:?} is not one of the step {:?} ({})",
+                step["id"].as_str().unwrap_or(""),
+                if have.is_empty() {
+                    "it has none".to_string()
+                } else {
+                    format!("it has {}", have.join(", "))
+                }
+            ))
+        }
+    }
+}
+
+/// May an item that has been in a step `visits` times come into it once more by itself?
+pub fn within_cap(step: &Value, visits: i64) -> bool {
+    visits < step["max_visits"].as_i64().unwrap_or(DEFAULT_MAX_VISITS)
 }
 
 pub fn category_rank(category: &str) -> usize {
@@ -1427,6 +1522,100 @@ pub fn write_layout(root: &Path, org: &str, id: &str, p: &Positions) -> Result<P
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_outcome_is_the_last_line_exactly_and_nothing_is_guessed() {
+        let word = |text: &str| outcome_of_message(text).map(|r| r.word);
+        assert_eq!(word("OUTCOME: done"), Ok("done".into()));
+        assert_eq!(
+            word("I built it.\n\nOUTCOME: needs-me\n\n  \n"),
+            Ok("needs-me".into())
+        );
+        assert_eq!(word("all good\r\nOUTCOME: ok\r\n"), Ok("ok".into()));
+        assert_eq!(outcome_of_message("OUTCOME: done").unwrap().from, "message");
+        // Only the last line that is not empty counts.
+        for text in [
+            "",
+            "  \n\n",
+            "done",
+            "OUTCOME: done\nand one more thing",
+            "outcome: done",
+            "Outcome: done",
+            "OUTCOME:done",
+            "OUTCOME:  done",
+            "OUTCOME: Done",
+            "OUTCOME: done.",
+            "OUTCOME: done blocked",
+            "**OUTCOME: done**",
+            "> OUTCOME: done",
+            "The OUTCOME: done",
+            "OUTCOME: ",
+            "OUTCOME: ../x",
+        ] {
+            assert!(word(text).is_err(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_word_leads_only_where_the_step_says() {
+        let step = json!({"id": "build", "max_visits": 2, "outcomes": {"done": "check", "blocked": "needs-me"}});
+        assert_eq!(follow(&step, "done"), Ok("check".into()));
+        assert_eq!(follow(&step, "blocked"), Ok("needs-me".into()));
+        let why = follow(&step, "Done").unwrap_err();
+        assert!(
+            why.contains("\"Done\"") && why.contains("blocked, done"),
+            "{why}"
+        );
+        // A word never names a step by itself.
+        assert!(follow(&step, "check").is_err() && follow(&step, "").is_err());
+        let bare = json!({"id": "x", "outcomes": {}});
+        assert!(follow(&bare, "ok").unwrap_err().contains("it has none"));
+        assert_eq!(words_of(&step), ["blocked", "done"]);
+    }
+
+    #[test]
+    fn the_cap_counts_visits() {
+        let step = json!({"id": "build", "max_visits": 2});
+        assert!(within_cap(&step, 0) && within_cap(&step, 1));
+        assert!(!within_cap(&step, 2) && !within_cap(&step, 9));
+        // A stored step always has its cap; one that does not is held to the default.
+        assert!(within_cap(&json!({}), DEFAULT_MAX_VISITS - 1));
+        assert!(!within_cap(&json!({}), DEFAULT_MAX_VISITS));
+    }
+
+    #[test]
+    fn the_document_says_the_limits_the_program_holds() {
+        let doc = include_str!("../../../docs/workflows.md");
+        for said in [
+            format!("at most {MAX_AUTO_MOVES} moves"),
+            format!("At most {MAX_CHAIN} moves"),
+            format!("at most {MAX_ITEMS_PER_ACTION} items an action and {MAX_CHILDREN} in all"),
+            format!("`{OUTCOME_LINE}word`"),
+        ] {
+            assert!(
+                doc.contains(&said),
+                "docs/workflows.md does not say {said:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_is_written_after_an_action_that_ends_its_list_is_said() {
+        let text = PLAIN.replace(
+            "    category: active\n",
+            "    category: active\n    on:\n      enter: [start_agent, wait_for_person]\n      turn_end: [use_outcome]\n    outcomes:\n      ok: done\n",
+        );
+        let p = parse("plain", &text).unwrap();
+        assert!(
+            p.warnings
+                .iter()
+                .any(|w| w.step == "doing" && w.text.contains("end their list")),
+            "{:?}",
+            p.warnings
+        );
+        let fine = text.replace("[start_agent, wait_for_person]", "[start_agent]");
+        assert!(parse("plain", &fine).unwrap().warnings.is_empty());
+    }
 
     const PLAIN: &str = "\
 schema: 1

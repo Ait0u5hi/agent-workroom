@@ -25,9 +25,9 @@ orgs/
 ```
 
 **What is built so far.** The files, their checking, the API, the layout side file, a task that knows its workflow
-and its step, moving a task by hand, and the board. **What is not built yet:** nothing in a workflow runs. The
-triggers and actions below are read and checked, and carried out by the next piece of work; until then a step's
-`agent`, `prompt`, `on`, `outcomes`, `max_visits` and `on_cap` change nothing a task does.
+and its step, moving a task by hand, the board, and the running of a workflow: its triggers and actions are
+carried out ([How a workflow runs](#how-a-workflow-runs)). **What is not built yet:** the page does not show
+workflows; the API does.
 
 ## The smallest one
 
@@ -191,14 +191,121 @@ mark mistakes as you type. With the YAML language server, the first line of a wo
 # yaml-language-server: $schema=https://raw.githubusercontent.com/Ait0u5hi/agent-workroom/main/docs/workflow.schema.json
 ```
 
+## How a workflow runs
+
+A workflow does what its file says and nothing else. A step with no `on` does nothing by itself: you move items
+through it by hand. The built-in `simple` has no `on` anywhere, so a task on it behaves as it always did.
+
+**What sets a list off.**
+
+| `on:` | When |
+|---|---|
+| `enter` | the item comes into the step: you moved it, an action moved it, you chose an outcome, or it was made into the workflow's first step |
+| `turn_end` | a turn of the item's agent ended in this step, whoever started the turn. A turn that failed or that you stopped sets nothing off: the item waits for you, with the reason |
+| `comment` | you wrote to the item while it is in this step. The step's list is what happens with your message, and only that; a step with no `comment` list passes your message to the agent as a follow-up, as before. A message written while a turn runs waits and goes to the agent when the turn ends, as before |
+| `children_done` | the items this one made have all ended: each is in a final step, or was merged or discarded |
+
+The actions of a list run in the order written, one list at a time for an item. While a list runs, the item is
+not moved, merged or discarded by hand (the answer is 409); stopping the item stops what runs.
+
+**What each action does.**
+
+- `start_agent` begins a turn of the step's `agent` on the item, through the same session, sandbox, rules and
+  "Before you start" as a turn you start yourself: there is no second way to run an agent. The agent is told, in
+  this order: the step's `prompt` file as it is now; the item's title and text, when its conversation is new; how
+  the item came to the step and the end of the last command's output, when a move or a command led here; your
+  message, when one set this off; and, when the step's `turn_end` list has `use_outcome`, one line that names the
+  step's outcome words. The prompt file's text is kept under its SHA-256 the first time it is used (in the
+  database, and in full in the record as `workflow.prompt`), and each start names that hash, so the record shows
+  what an agent was told even after the file changed. A step with no `agent` runs as the agent the item was made
+  to run as: its project's, unless you chose another when you made it. An agent other than the one that ran last
+  starts a conversation of its own; the work is in the item's worktree either way. **If a turn is already running
+  in the item, no second one is started**: the action is refused and the item waits for you. `start_agent` ends
+  its list: what should follow the turn belongs under `turn_end`.
+- `use_outcome` takes the word that was reported and goes where the step's `outcomes` say it leads. See below.
+- `wait_for_person` marks the item as waiting for you and ends its list. The step's outcome words are your
+  choices: `POST /api/tasks/N/outcome {"word": "approve"}`.
+- `move_to: STEP` goes to the step and ends its list.
+- `run_command` runs a program. It reports `ok` when the program ends with 0, and `failed` when it ends with
+  anything else, is ended by a signal, or runs longer than its `timeout`. `failed` is followed at once, where the
+  step's `outcomes` have it (else the item waits for you); `ok` lets the list go on, and is followed by a
+  `use_outcome` after it or, when the list ends with the word unused, where the step's `outcomes` have `ok`. So
+  two commands in one list are "the first, and then the second". A command that could not run at all (the
+  sandbox could not be made or refused it) or that you stopped is neither `ok` nor `failed`: the item waits for
+  you. A program that is not there to start ends with something other than 0, so it is `failed`.
+- `create_items` makes items under this one, in the same project and organization, each on the workflow it names
+  (else the one any new task of the project gets), in that workflow's first step, whose `enter` list then runs.
+  An item with no `prompt` gets its title as its text.
+
+**The outcome an agent reports** is the last line of its last message that is not empty, when that line is
+exactly `OUTCOME: word`, with one of the step's own words, letter for letter:
+
+```text
+The tests pass and the change is small.
+
+OUTCOME: done
+```
+
+A word in the middle of the message, in other letters, with a full stop after it or inside `**` is not an
+outcome. A word the step does not have, or no such line, moves nothing: the item stays in its step and is shown
+as needing you, with the reason, and you choose (an outcome, a move, or a message). Workroom never guesses. A
+word can only choose among the step's `outcomes`; an agent cannot name a step, a command or a workflow. (Inside
+Workroom an outcome is a word and where it came from, so a tool call of the agent's can report it later in place
+of the last line.)
+
+**Where a command runs.** In a sandbox of its own, never on your machine: the same fence an agent runs behind,
+with less in it.
+
+- Its working folder holds the files of the item's last commit, as a project's check has them, and nothing else
+  of your machine but `/usr` and the tool folders your settings show to agents, read-only. What an agent left
+  uncommitted is not there, and what the command writes does not come back to the item's branch (build output is
+  kept for the item's next command).
+- It has **no network at all**: not even the places your agent may reach.
+- It is shown no sign-in.
+- Its environment is the fence's short list (`PATH`, `HOME`, `TMPDIR`, `LANG`) and three names that say what it
+  runs for: `WORKROOM_ITEM_ID`, `WORKROOM_STEP`, `WORKROOM_WORKFLOW`. Nothing of the environment Workroom was
+  started with is passed.
+- Its words are passed as written: no shell reads them and nothing is filled in.
+- The end of what it wrote (32 KB at most) is kept with the item and shown; the record holds its hash, its exit
+  code and how long it ran.
+- A command starts only after "Before you start" is accepted, as an agent does.
+
+**Limits.** What runs by itself ends by itself:
+
+- A step takes one item at most `max_visits` times by a workflow's own move. The next time, the item goes to the
+  step's `on_cap` instead; with no `on_cap`, or when that step is at its own cap, it stays where it is and waits
+  for you. Your own moves and choices are not held by this, and are counted as visits.
+- At most 20 moves follow one another with no turn of an agent between them: steps whose `move_to` lead in a
+  circle stop there.
+- A workflow moves one item at most 100 moves in the item's whole life. After that it goes on by your hand only.
+- `create_items` makes at most 20 items an action and 50 in all for one item, and items are made two deep: an
+  item, the items it made, and the items those made, which make none. Past a limit nothing is made.
+
+At each limit the item stops, waits for you, and says why.
+
+**On a final step nothing runs.** An item in a `done` or `stopped` step sets nothing off; neither does one you
+merged or discarded. A workflow never merges: finishing a task is still your button.
+
+**After a restart nothing runs again.** What a workflow is doing on an item is written to the item before it
+starts. A Workroom that starts and finds an item mid-turn or mid-command leaves it in its step, waiting for you,
+and says so.
+
+**In the record.** Everything a workflow does is there under the actor `workflow:ORG/ID`, with the person or the
+event that set it off as `principal` (`person`, `turn:N`, `item:N`, `children`): each action as
+`workflow.action` (the step, the trigger, the action and its result), each move as `task.move` (with the word
+followed, and `capped` when `on_cap` took it), each stop that needs you as `workflow.flag`, an item it made as
+`task.create` with its `parent`, and `workflow.interrupted` after a restart. Your own choices are yours:
+`task.move` by `person` with `by: outcome`, `task.comment`, `workflow.stop`.
+
 ## A file that is wrong
 
 A workflow is used whole or not at all. A file that cannot be used is listed with everything that is wrong with it,
 each with its line and its step, and no task is made on it; the organization's other workflows still load. The same
 goes for a workflow whose agent's file was removed, or whose prompt is gone.
 
-Two things are said and do not refuse the file: a workflow in which no `done` or `stopped` step can be reached, and a
-step that nothing leads to and nobody may move an item into.
+Three things are said and do not refuse the file: a workflow in which no `done` or `stopped` step can be reached, a
+step that nothing leads to and nobody may move an item into, and an action written after `start_agent`,
+`wait_for_person` or `move_to` in the same list, which is never carried out.
 
 `workroom config workflows` lists every workflow of every organization as the files are now, and ends with 1 when one
 cannot be used.
@@ -288,13 +395,14 @@ Tasks from before workflows are on `simple`, in the step their state gives them.
 
 `POST /api/tasks/N/move {"step": "ID"}` moves a task to a step of its own workflow, as dragging its card on a board
 will. It is the person's move: the record gets `task.move` with the step it left, the step it came to, the workflow
-and its hash, and the organization. The task's count of visits to the new step goes up by one.
+and its hash, and the organization. The task's count of visits to the new step goes up by one, a wait is over, and
+the step's `enter` list runs.
 
 Refused:
 
 - a step the task's workflow (in the task's version) does not have;
 - a step with `manual: false`, which is every step of `simple`;
-- while an agent's turn is running in the task: stop it first;
+- while an agent's turn is running in the task, or its workflow is acting on it: stop it first;
 - out of a final step when the task itself is merged or discarded. Such a task is reopened as before, by a
   follow-up, which brings its worktree back. A task that only stands in a `done` or `stopped` column, and was
   neither merged nor discarded, can be moved back out;
@@ -302,8 +410,25 @@ Refused:
 
 A person's move is not held back by `max_visits`: the cap is for loops that run by themselves.
 
-**No action runs yet.** A move changes the step and nothing else: no agent starts, no command runs, and merging and
-discarding stay the buttons they are. Running `on` and `outcomes` is the next piece of work.
+Merging and discarding stay the buttons they are: no step does either.
+
+## Choosing an outcome
+
+`POST /api/tasks/N/outcome {"word": "WORD"}` follows one of the words of the step the task is in, as its agent or a
+command would have reported it: the task goes where the step's `outcomes` say the word leads, by your hand, and
+that step's `enter` list runs. Only a word of the task's own step, as its version of the workflow has it, is
+taken; any other is refused, and so is every word for a task on `simple`, a task that is merged or discarded, and
+a task in which a turn or the workflow is running. A step's words are offered whenever the task rests in it, not
+only after `wait_for_person`: that is how you go on from an item that needs you.
+
+## A task's place in its workflow
+
+`GET /api/tasks/N` has `workflow`: the workflow's `id` and `sha`, the `step` (id, name, category, final),
+`waiting` (the item waits for you) and `needs_person` (it waits because the workflow could not go on), `why`,
+`offered` (the step's words, each with the step it leads to), `busy` and `running` (what the workflow does on it
+now), `moves` (how many moves the workflow made by itself), `last` (its last actions and their results),
+`visits`, `parent` and `children` (each with its step and whether it has ended). The board has the first eight of
+these on each card as `status`.
 
 ## The board
 
@@ -337,6 +462,8 @@ out by the page. A step it names that the workflow does not have is passed over.
 | `POST /api/orgs/ORG/workflows/ID/remove` | remove the file and its layout. Refused while a project names it |
 | `POST /api/projects/N/workflow` | `{"workflow": "ID"}`, or `""` for the organization's default |
 | `POST /api/tasks/N/move` | `{"step": "ID"}` |
+| `POST /api/tasks/N/outcome` | `{"word": "WORD"}`: one of the words of the step the task is in |
+| `POST /api/tasks/N/stop` | stops the task's running turn, or the command its workflow runs |
 | `GET /api/board?project=N` | the board |
 
 A text is checked before it is written, and written exactly as it was sent, comments and spacing included, whole
@@ -352,9 +479,15 @@ reload.
 - Reach or allow anything your settings do not. It has no key for it, and the agents it names are named agents,
   which choose among what the settings allow.
 - Read a file outside its organization's folder as a prompt.
-- Run anything, yet. When commands run, they will run inside the sandbox, in the task's work copy, with the
-  sandbox's network rules and an environment that is a short allowed list, never on the machine itself.
+- Run anything on the machine itself. A command runs in a sandbox, on the files of the task's last commit, with no
+  network, no sign-in and a short environment.
+- Start an agent in any way but the one a person's start takes: the same sandbox, the same rules, the same
+  "Before you start".
+- Go on for ever by itself: see the limits above.
 - Decide that work is merged without you. Merging is not an action of the format.
 
-Not done yet, and known: a workflow file is not checked for text that looks like a key or a token, and a prompt
-file's text is not kept with the task's version of the workflow (the file is read when it is used).
+Not done yet, and known: a workflow file is not checked for text that looks like a key or a token. A prompt file
+is read when it is used, not when the task was made: its text then is kept under its hash, so a task follows its
+version of the workflow and the prompt files as they are. A changed workflow file takes effect for new tasks as
+soon as it is saved, with no step in which you confirm it; who can write to an organization's folder can change
+what its workflows run.
