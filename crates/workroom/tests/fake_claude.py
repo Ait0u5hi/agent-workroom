@@ -29,6 +29,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
   signinwait SECONDS TEXT  read the sign-in through the settings folder's link, as the real program does, until it
                            holds TEXT or the time is up, and say the first line it held last
   verdict APPROVE          (or REQUEST_CHANGES) end the answer with a verdict line
+  outcome WORD             end the last message with the line `OUTCOME: WORD`, wherever in the prompt this stands; a
+                           later one replaces an earlier one, and `outcome -` takes it away again
   context TOKENS [silent]  report a conversation of so many tokens (by default 3000 and 2000 more each turn) of a
                            1M window that compacts at 400K; silent: do not answer get_context_usage after the result
   blocks                   say what the person's message held besides text (images, with their type and size) and how
@@ -166,6 +168,7 @@ if not prompt.startswith("quiet"):
 steps = 0
 linger = 0.0
 quiet = False
+ending = None
 for raw in prompt.split("\n"):
     line = raw.strip()
     if reviewing:
@@ -214,6 +217,8 @@ for raw in prompt.split("\n"):
         result_of(tid, r.stdout.strip() or "No files found")
     elif verb == "quiet":
         quiet = True
+    elif verb == "outcome":
+        ending = None if rest.strip() == "-" else rest
     elif verb == "ask":
         parts = rest.split("|")
         q = {"question": parts[0], "header": "Choice", "multiSelect": False, "options": [{"label": p, "description": p} for p in parts[1:]]}
@@ -328,6 +333,8 @@ for raw in prompt.split("\n"):
         last = f"Findings: none worth holding the change.\n\nVERDICT: {rest.strip()}"; say(last)
     else:
         steps -= 1
+if ending is not None:
+    last = f"{last}\n\nOUTCOME: {ending}"; say(last)
 # Like the real program, a resumed conversation reports what it has cost since it began: 0.001 a turn here, and
 # each message that came too late for this answer gets one of its own, after it.
 for n in range(len(late) + 1):

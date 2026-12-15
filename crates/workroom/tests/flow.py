@@ -128,6 +128,11 @@ def idle(view):
     return view["task"]["state"] in ("idle", "reviewed")
 
 
+def rested(view):
+    """The task's workflow is doing nothing on it: no list of actions, no command, no turn it started."""
+    return not view["workflow"]["busy"] and view["task"]["state"] not in ("working", "reviewing")
+
+
 def main():
     # Not under the checkout, where a unix socket's path can get too long, and not under /tmp, which the sandbox replaces.
     base = pathlib.Path(tempfile.mkdtemp(prefix="workroom-flow-", dir="/var/tmp")).resolve()
@@ -138,7 +143,12 @@ def main():
     git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "first")
     h = Workroom(home)
     others = []
+    # `--only NAME` runs one of the later parts alone, for whoever is working on it.
+    only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
     try:
+        if only:
+            globals()[only](base, others)
+            return report(base)
         h.start()
         flow(h, home, repo)
         adding(h, base, home, repo)
@@ -147,6 +157,7 @@ def main():
         accounts(base, others)
         orgs(base, others)
         workflows(base, others)
+        workflow_actions(base, others)
         local_models(base, others)
         acp_flow(base, others)
     finally:
@@ -161,6 +172,10 @@ def main():
             print(f"kept: {base}")
         else:
             shutil.rmtree(base, ignore_errors=True)
+    return report(base)
+
+
+def report(base):
     print(f"flow: {checks - len(failed)} of {checks} checks held" + ("" if not failed else f"; FAILED: {failed}"))
     return 1 if failed else 0
 
@@ -2255,8 +2270,8 @@ steps:
 def workflows(base, others):
     """Workflows: one YAML file each in an organization's folder. With no file a task is on the built-in one, whose
     steps follow the task as before; a file is checked before it is written and used whole or not at all; a task keeps
-    the version it was made with; a person moves a task between the steps of a workflow of their own; nothing in a
-    workflow runs yet."""
+    the version it was made with; a person moves a task between the steps of a workflow of their own. What a step's
+    actions then do is in `workflow_actions`; here the step they move into starts its agent, which reports no outcome."""
     try:
         import hashlib
         cfg = base / "wf-settings" / "config.toml"
@@ -2407,13 +2422,16 @@ def workflows(base, others):
               and "workflow default   Ours (2 steps)   (new tasks get this one)" in cli.stdout and got.stdout.strip() == "build",
               "workroom config workflows lists them from the files, and config project reads the project's", cli.stdout + cli.stderr)
 
-        # A person's move: to a step of the task's workflow, written to the record; nothing runs.
+        # A person's move: to a step of the task's workflow, written to the record. The step's own actions then run:
+        # here its agent starts, and reports no outcome, so the task stays where the person put it.
         tid = t2["id"]
-        m1 = h.ok("POST", f"/api/tasks/{tid}/move", {"step": "make"})
+        into = lambda step: (h.ok("POST", f"/api/tasks/{tid}/move", {"step": step}), h.wait(tid, rested))[0]
+        m1 = into("make")
         after = h.task(tid)
         check((m1["step"], m1["from"], m1["visits"]) == ("make", "todo", 1) and after["task"]["step"] == "make" and json.loads(after["task"]["visits"]) == {"todo": 1, "make": 1}
-              and after["task"]["state"] == "new" and after["sessions"] == [] and any("Moved from To do to Making" in e["data"].get("text", "") for e in after["events"]),
-              "a person moves a task to a step of its workflow; the step changes and nothing runs: no agent starts, though the step says start_agent", json.dumps(after["task"])[:300])
+              and after["task"]["state"] == "idle" and len(after["sessions"]) == 1 and any("Moved from To do to Making" in e["data"].get("text", "") for e in after["events"])
+              and after["workflow"]["needs_person"] and "reported no outcome" in after["workflow"]["why"],
+              "a person moves a task to a step of its workflow; the step changes, and what the step says happens on entering happens: its agent starts", json.dumps(after["workflow"])[:400])
         refused = []
         for step, status, why in (("check", 409, "manual: false"), ("nowhere", 400, 'has no step "nowhere"'), ("", 400, "say which step"), ("../x", 400, "has no step")):
             got, said = h.call("POST", f"/api/tasks/{tid}/move", {"step": step})
@@ -2421,10 +2439,7 @@ def workflows(base, others):
         same = h.ok("POST", f"/api/tasks/{tid}/move", {"step": "make"})
         check(all(r is True for r in refused) and same.get("same") is True and row(tid)["step"] == "make" and len(moves(tid)) == 1,
               "a move into a step that takes none by hand, or that is not there, is refused; a move to where it is changes nothing", str([r for r in refused if r is not True]))
-        h.ok("POST", f"/api/tasks/{tid}/move", {"step": "finished"})
-        h.ok("POST", f"/api/tasks/{tid}/move", {"step": "make"})
-        h.ok("POST", f"/api/tasks/{tid}/move", {"step": "todo"})
-        h.ok("POST", f"/api/tasks/{tid}/move", {"step": "make"})
+        into("finished"); into("make"); into("todo"); into("make")
         mine = moves(tid)
         check(json.loads(row(tid)["visits"]) == {"todo": 2, "make": 3, "finished": 1}
               and [(e["actor"], e["detail"]["from"], e["detail"]["to"]) for e in mine] == [("person", "todo", "make"), ("person", "make", "finished"), ("person", "finished", "make"), ("person", "make", "todo"), ("person", "todo", "make")]
@@ -2490,7 +2505,7 @@ def workflows(base, others):
               and h.ok("POST", "/api/tasks", {"project_id": pa, "title": "x", "prompt": "x"})["workflow"] == "default"
               and cli.returncode == 1 and "workflow build   NOT USED" in cli.stdout and "line 6: \"rules\" is not a key" in cli.stdout,
               "a file broken by hand is said, with its line, and not used: no task is made on it, and the organization's other workflows still load", f"{listed['build']} {said} {cli.stdout}")
-        moved = h.ok("POST", f"/api/tasks/{tid}/move", {"step": "make"})
+        moved = into("make")
         board = h.ok("GET", f"/api/board?project={pb}")
         check(moved["step"] == "make" and "cannot be used" in (board["problem"] or "") and board["workflow"]["sha"] == sha2 and tid in [c["id"] for s in board["steps"] for c in s["tasks"]],
               "a task made before the file broke goes on, and the board shows the last version a task follows", str(board["problem"]))
@@ -2515,7 +2530,7 @@ def workflows(base, others):
 
         # The record: every change of a workflow, by the person, with the organization; a removed one's text.
         entries = h.ok("GET", "/api/record?limit=2000")["entries"]
-        acts = [(e["action"], e["actor"], e["subject"], e["detail"].get("org")) for e in entries if e["action"].startswith(("workflow.", "project.workflow"))]
+        acts = [(e["action"], e["actor"], e["subject"], e["detail"].get("org")) for e in entries if e["action"].startswith(("workflow.", "project.workflow")) and e["actor"] == "person"]
         check(acts == [("workflow.add", "person", "workflow/default/build", "default"), ("workflow.layout", "person", "workflow/default/build", "default"),
                        ("workflow.layout", "person", "workflow/default/build", "default"), ("project.workflow", "person", f"project/{pb}", "default"),
                        ("workflow.change", "person", "workflow/default/build", "default"), ("project.workflow", "person", f"project/{pb}", "default"),
@@ -2546,11 +2561,341 @@ def workflows(base, others):
         h.accept = False
         h.start()
         check((row(tid)["workflow"], row(tid)["workflow_sha"], row(tid)["step"]) == ("build", sha1, "finished") and row(t["id"])["step"] == "stopped"
-              and h.ok("POST", f"/api/tasks/{tid}/move", {"step": "make"})["step"] == "make",
+              and into("make")["step"] == "make",
               "after a restart each task is in its step, on the version it was made with")
         h.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the workflow checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")
+
+
+def step_yaml(id, name, category, **more):
+    """One step of a workflow file, for the checks below."""
+    lines = [f"  - id: {id}", f"    name: {name}", f"    category: {category}"]
+    for key, value in more.items():
+        if key == "on":
+            lines.append("    on:")
+            for trigger, actions in value.items():
+                lines += [f"      {trigger}:"] + [f"        - {action}" for action in actions]
+        elif key == "outcomes":
+            lines.append("    outcomes:")
+            lines += [f"      {word}: {to}" for word, to in value.items()]
+        else:
+            lines.append(f"    {key}: {json.dumps(value) if isinstance(value, bool) else value}")
+    return "\n".join(lines) + "\n"
+
+
+def workflow_yaml(id, start, *steps):
+    return f"schema: 1\nid: {id}\nname: {id}\nstart: {start}\n\nsteps:\n" + "\n".join(steps)
+
+
+def workflow_actions(base, others):
+    """Workflows run: a step's triggers and actions are carried out, and only they. An agent starts through the same
+    turn as any other; a command runs behind a fence of its own with no network; an outcome is one of the step's own
+    words or the task waits for the person; loops, made items and chains of moves end at their limits; everything
+    the workflow does is in the record under its own name; and nothing is run again after a restart."""
+    try:
+        import hashlib, socket
+        cfg = base / "wa-settings" / "config.toml"
+        root = cfg.parent
+        (root / "agents").mkdir(parents=True)
+        (root / "agents" / "builder.md").write_text("---\nname: Builder\nkind: claude\n---\nbuild-rule\n")
+        (root / "prompts").mkdir()
+        build_prompt = "Build it.\noutcome done\n"
+        (root / "prompts" / "build.md").write_text(build_prompt)
+        # A file of the machine that no task holds, and a port of the machine that answers: a command must reach neither.
+        secret = base / "wa-secret.txt"
+        secret.write_text("only-on-the-machine\n")
+        listener = socket.socket(); listener.bind(("127.0.0.1", 0)); listener.listen(8)
+        port = listener.getsockname()[1]
+        h = Workroom(base / "h-wa", {"WORKROOM_CONFIG": str(cfg), "FLOW_TEST_SECRET_TOKEN": "must-not-pass"}).start(); others.append(h)
+        pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-wa"))})["id"]
+        entries = lambda task, action: [e for e in h.ok("GET", f"/api/record?task={task}&limit=2000")["entries"] if e["action"] == action]
+        acted = lambda task, name: [e for e in entries(task, "workflow.action") if e["detail"]["action"] == name]
+        row = lambda task: h.task(task)["task"]
+        flow_of = lambda task: h.task(task)["workflow"]
+        new = lambda title, workflow, prompt="say hi": h.ok("POST", "/api/tasks", {"project_id": pa, "title": title, "prompt": prompt, "workflow": workflow})["id"]
+        move = lambda task, step: h.ok("POST", f"/api/tasks/{task}/move", {"step": step})
+        pick = lambda task, word: h.call("POST", f"/api/tasks/{task}/outcome", {"word": word})
+        at = lambda step: (lambda v: v["task"]["step"] == step and rested(v))
+        ran = lambda task: [(e["data"]["action"], e["data"]["result"]) for e in h.task(task)["events"] if e["kind"] == "workflow"]
+        outputs = lambda task: [e["data"].get("output", "") for e in h.task(task)["events"] if e["kind"] == "workflow" and e["data"]["action"] == "run_command" and e["data"]["result"] != "running"]
+        def add(text):
+            made = h.ok("POST", "/api/orgs/default/workflows", {"text": text})
+            return made["id"]
+
+        add(workflow_yaml("loop", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("build", "Building", "active", agent="builder", prompt="prompts/build.md", max_visits=2, on_cap="needs-me",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"], "comment": ["start_agent"]}, outcomes={"done": "check", "blocked": "needs-me"}),
+            step_yaml("check", "Checking", "active", manual=False,
+                      on={"enter": ['run_command: { run: ["test", "-f", "ok.txt"], timeout: 30 }', "use_outcome"]}, outcomes={"ok": "approve", "failed": "build"}),
+            step_yaml("approve", "Waiting for me", "waiting", on={"enter": ["wait_for_person"]}, outcomes={"approve": "finished", "reject": "build"}),
+            step_yaml("needs-me", "Needs me", "waiting", on={"enter": ["wait_for_person"]}, outcomes={"retry": "build", "stop": "dropped"}),
+            step_yaml("finished", "Finished", "done"),
+            step_yaml("dropped", "Dropped", "stopped")))
+        who = "workflow:default/loop"
+
+        # Nothing runs that the file does not say: a task made into a step with no actions rests there.
+        a = new("Loops", "loop")
+        time.sleep(0.3)
+        v = h.task(a)
+        check(v["task"]["state"] == "new" and v["sessions"] == [] and v["workflow"]["busy"] is False and v["workflow"]["waiting"] is False
+              and v["workflow"]["step"]["id"] == "todo" and entries(a, "workflow.action") == [],
+              "a task made into a step that says nothing rests there: no agent, no command, nothing by itself", json.dumps(v["workflow"])[:300])
+
+        # The loop: build (an agent) -> check (a command) -> build, until build has taken it as often as it may.
+        move(a, "build")
+        v = h.wait(a, at("needs-me"), secs=90)
+        w = v["workflow"]
+        visits = json.loads(v["task"]["visits"])
+        check(visits == {"todo": 1, "build": 2, "check": 2, "needs-me": 1} and w["waiting"] and not w["needs_person"] and "waits for you" in w["why"]
+              and [o["word"] for o in w["offered"]] == ["retry", "stop"] and w["moves"] == 4 and w["running"] is None,
+              "the loop of an agent and a command ends at the step's max_visits: the task goes to on_cap, which waits for the person and offers its words", json.dumps(w)[:500])
+        mv = [(e["actor"], e["detail"]["from"], e["detail"]["to"], e["detail"].get("word", ""), e["detail"].get("principal", "")) for e in entries(a, "task.move")]
+        turns = [t["id"] for t in v["turns"]]
+        check(len(turns) == 2 and mv == [("person", "todo", "build", "", ""), (who, "build", "check", "done", f"turn:{turns[0]}"), (who, "check", "build", "failed", f"turn:{turns[0]}"),
+                                          (who, "build", "check", "done", f"turn:{turns[1]}"), (who, "check", "needs-me", "failed", f"turn:{turns[1]}")]
+              and entries(a, "task.move")[-1]["detail"]["capped"] == {"wanted": "build", "visits": 2, "max_visits": 2},
+              "every move the workflow made is in the record under the workflow's name, with the word followed and the turn that set it off; the capped one says where it wanted to go", str(mv))
+        starts, commands = acted(a, "start_agent"), acted(a, "run_command")
+        sha = hashlib.sha256(build_prompt.encode()).hexdigest()
+        kept = [e for e in h.ok("GET", "/api/record?limit=2000")["entries"] if e["action"] == "workflow.prompt"]
+        check([(e["actor"], e["detail"]["principal"], e["detail"]["by"], e["detail"]["result"]) for e in starts] == [(who, "person", "move", "started"), (who, f"turn:{turns[0]}", "turn_end", "started")]
+              and all(e["detail"]["prompt"] == {"path": "prompts/build.md", "sha": sha} and e["detail"]["agent"] == "builder" for e in starts)
+              and [(k["detail"]["text"], k["detail"]["sha"], k["actor"]) for k in kept] == [(build_prompt, sha, who)]
+              and [(e["actor"], e["detail"]["result"], e["detail"]["exit_code"], e["detail"]["network"], e["detail"]["run"]) for e in commands] == [(who, "failed", 1, "none", ["test", "-f", "ok.txt"])] * 2
+              and [e["detail"]["result"] for e in acted(a, "wait_for_person")] == ["waiting"] and entries(a, "task.start")[0]["actor"] == who,
+              "each action is in the record by the workflow, with who or what caused it; the prompt file's text is kept once under its hash, and each start names that hash",
+              str([e["detail"] for e in starts + commands])[:700])
+        prompts = [e["data"] for e in v["events"] if e["kind"] == "prompt"]
+        check(len(prompts) == 2 and prompts[0]["by"] == who and "Build it." in prompts[0]["text"] and "The item: Loops" in prompts[0]["text"] and "say hi" in prompts[0]["text"]
+              and "`OUTCOME: word`, where the word is one of: blocked, done" in prompts[0]["text"] and "The item: Loops" not in prompts[1]["text"]
+              and 'came to the step "Building" from "Checking" (failed)' in prompts[1]["text"] and "The command `test -f ok.txt` ran on the item's last commit: failed" in prompts[1]["text"]
+              and (v["task"]["named_agent"], v["task"]["agent_notes"].strip()) == ("builder", "build-rule") and len(v["sessions"]) == 1,
+              "the agent is the step's named agent, started through the task's own session, and is told the step's prompt, the item, why it came back and what the command wrote",
+              str([p["text"] for p in prompts])[:900])
+        board = h.ok("GET", f"/api/board?project={pa}&workflow=loop")
+        card = [c for s in board["steps"] if s["id"] == "needs-me" for c in s["tasks"]]
+        check(len(card) == 1 and card[0]["status"]["waiting"] and [o["word"] for o in card[0]["status"]["offered"]] == ["retry", "stop"] and "flow" not in card[0],
+              "the board's card says that the task waits for the person, and which words it offers", json.dumps(card)[:300])
+
+        # The person's choice: only a word of the step the task is in.
+        s1, said1 = pick(a, "approve")
+        s2, said2 = pick(a, "")
+        s3, said3 = pick(a, "dropped")
+        check((s1, s2, s3) == (400, 400, 400) and '"approve" is not one of the step "needs-me"' in said1.get("error", "") and row(a)["step"] == "needs-me",
+              "an outcome that is not a word of the task's step is refused: not another step's word, not a step's id", f"{said1} {said2} {said3}")
+        s, done = pick(a, "stop")
+        last = entries(a, "task.move")[-1]
+        s4, said4 = pick(a, "retry")
+        v = h.task(a)
+        check(s == 200 and done["step"] == "dropped" and (last["actor"], last["detail"]["word"], last["detail"]["by"]) == ("person", "stop", "outcome")
+              and not v["workflow"]["waiting"] and v["workflow"]["offered"] == [] and s4 == 400 and "it has none" in said4.get("error", "")
+              and len(acted(a, "start_agent")) == 2,
+              "the person picks one of the offered words and the task goes where it leads, by the person; in a final step nothing is offered and nothing runs", f"{done} {said4}")
+
+        # The same loop when the command ends with 0: wait_for_person, the person sends it back, then lets it through.
+        b = new("Passes", "loop", "writenow ok.txt yes")
+        move(b, "build")
+        v = h.wait(b, at("approve"), secs=90)
+        check(json.loads(v["task"]["visits"]) == {"todo": 1, "build": 1, "check": 1, "approve": 1} and v["workflow"]["waiting"]
+              and [(e["detail"]["result"], e["detail"]["exit_code"]) for e in acted(b, "run_command")] == [("ok", 0)]
+              and [e["detail"]["word"] for e in acted(b, "use_outcome")] == ["done", "ok"] and [e["detail"]["from"] for e in acted(b, "use_outcome")] == ["message", "command"],
+              "a command that ends with 0 reports ok, and the step's outcomes say where that leads", json.dumps(v["workflow"])[:400])
+        s, _ = pick(b, "reject")
+        v = h.wait(b, at("approve"), secs=90)
+        s2, _ = pick(b, "approve")
+        time.sleep(0.5)
+        v2 = h.task(b)
+        check(s == 200 and json.loads(v["task"]["visits"])["build"] == 2 and len(v["turns"]) == 2 and s2 == 200 and v2["task"]["step"] == "finished"
+              and v2["task"]["state"] == "idle" and not v2["workflow"]["busy"] and len(v2["turns"]) == 2 and v2["task"]["merge_sha"] == "",
+              "a person's choice sends it round again, and the next lets it into the final step, where nothing runs and nothing is merged", json.dumps(v2["workflow"])[:300])
+
+        # A person's message: what the step's comment list says. An unknown outcome, or none, moves nothing.
+        add(workflow_yaml("talk", "inbox",
+            step_yaml("inbox", "Inbox", "backlog", on={"comment": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "closed"}),
+            step_yaml("closed", "Closed", "done")))
+        c = new("Talks", "talk")
+        time.sleep(0.3)
+        quiet = h.task(c)
+        h.ok("POST", f"/api/tasks/{c}/prompt", {"text": "say hello there\noutcome maybe"})
+        v = h.wait(c, lambda v: rested(v) and v["workflow"]["needs_person"])
+        flag = entries(c, "workflow.flag")
+        check(quiet["sessions"] == [] and v["task"]["step"] == "inbox" and "hello there\n\nOUTCOME: maybe" in says(v)
+              and 'does not have: the outcome "maybe" is not one of the step "inbox" (it has done)' in v["workflow"]["why"]
+              and [(e["actor"], e["detail"]["step"]) for e in entries(c, "task.comment")] == [("person", "inbox")] and len(flag) == 1 and flag[0]["actor"] == "workflow:default/talk"
+              and acted(c, "start_agent")[0]["detail"]["by"] == "comment" and "The person wrote:\n\nsay hello there" in [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"][0]
+              and entries(c, "task.move") == [],
+              "a message to a task whose step has a comment list starts its agent with the message; an outcome the step does not have moves nothing, and the task is shown as needing the person, with why",
+              json.dumps(v["workflow"])[:500])
+        h.ok("POST", f"/api/tasks/{c}/prompt", {"text": "say I think it is done, OUTCOME: done, more or less"})
+        v = h.wait(c, lambda v: rested(v) and len(v["turns"]) == 2 and len(entries(c, "workflow.flag")) == 2)
+        check(v["task"]["step"] == "inbox" and v["workflow"]["needs_person"] and "did not end with a line `OUTCOME: word`" in v["workflow"]["why"],
+              "a message with no outcome line at its end reports none, whatever it says in the middle: nothing is guessed", v["workflow"]["why"])
+        h.ok("POST", f"/api/tasks/{c}/prompt", {"text": "outcome done"})
+        v = h.wait(c, at("closed"))
+        check(not v["workflow"]["waiting"] and [(e["actor"], e["detail"]["word"], e["detail"]["by"]) for e in entries(c, "task.move")] == [("workflow:default/talk", "done", "turn_end")],
+              "the step's own word, on the last line, moves it", str(entries(c, "task.move"))[:300])
+
+        # A command runs behind a fence: the task's files and nothing else of the machine, no network, a short environment.
+        add(workflow_yaml("fenced", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("inside", "Inside", "active", on={"enter": ['run_command: { run: ["cat", "README.md"], timeout: 30 }']}, outcomes={"ok": "outside", "failed": "bad"}),
+            step_yaml("outside", "Outside", "active", on={"enter": ['run_command: { run: ["cat", "%s"], timeout: 30 }' % secret]}, outcomes={"ok": "bad", "failed": "network"}),
+            step_yaml("network", "Network", "active", on={"enter": ['run_command: { run: ["python3", "-c", \'import socket; socket.create_connection(("127.0.0.1", %d), 3)\'], timeout: 30 }' % port]},
+                      outcomes={"ok": "bad", "failed": "environment"}),
+            step_yaml("environment", "Environment", "active", on={"enter": ['run_command: { run: ["env"], timeout: 30 }']}, outcomes={"ok": "good", "failed": "bad"}),
+            step_yaml("good", "Good", "done"),
+            step_yaml("bad", "Bad", "stopped")))
+        f = new("Fenced", "fenced")
+        on_host = subprocess.run(["cat", str(secret)], capture_output=True, text=True).stdout
+        reached = socket.create_connection(("127.0.0.1", port), 3); reached.close()
+        move(f, "inside")
+        v = h.wait(f, lambda v: rested(v) and v["task"]["step"] != "inside" and (v["workflow"]["step"]["final"] or v["workflow"]["waiting"]), secs=120)
+        out = outputs(f)
+        check(on_host == "only-on-the-machine\n" and v["task"]["step"] == "good" and ran(f)[1::2] == [("run_command", "ok"), ("run_command", "failed"), ("run_command", "failed"), ("run_command", "ok")]
+              and len(out) == 4 and "# throwaway" in out[0] and "only-on-the-machine" not in "".join(out) and "No such file" in out[1],
+              "a workflow's command reads the task's files and cannot read a file of the machine outside them, which the same command reads on the machine itself", str(out)[:600])
+        check(len(out) == 4 and ran(f)[5] == ("run_command", "failed") and ("Connection refused" in out[2] or "unreachable" in out[2]),
+              "a workflow's command has no network: a port of this machine that answers here does not answer there", out[2][-300:] if len(out) > 2 else "")
+        env = dict(line.split("=", 1) for line in (out[3] if len(out) > 3 else "").splitlines() if "=" in line)
+        check(env.get("WORKROOM_ITEM_ID") == str(f) and env.get("WORKROOM_STEP") == "environment" and env.get("WORKROOM_WORKFLOW") == "fenced"
+              and not [k for k in env if "SECRET" in k or "TOKEN" in k or k in ("WORKROOM_CONFIG", "WORKROOM_AGENT_PROGRAM", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")]
+              and [k for k, x in env.items() if str(base) in x] == ["PWD"],
+              "a command's environment is a short list and the item's id, step and workflow: nothing of Workroom's own environment, and of the machine only where its working folder is", str(env))
+        listener.close()
+
+        # Made items: each enters its own workflow; children_done when all have ended; depth and count are limited.
+        add(workflow_yaml("part", "open", step_yaml("open", "Open", "backlog"), step_yaml("closed", "Closed", "done")))
+        add(workflow_yaml("fan", "split",
+            step_yaml("split", "Splitting", "active", on={"enter": ['create_items: [{title: Part one, workflow: part}, {title: Part two, prompt: "say two", workflow: part}]', "move_to: gather"]}),
+            step_yaml("gather", "Gathering", "waiting", on={"children_done": ["move_to: all-done"]}),
+            step_yaml("all-done", "All done", "done")))
+        p = new("Fans out", "fan")
+        v = h.wait(p, at("gather"))
+        kids = v["workflow"]["children"]
+        made = [entries(k["id"], "task.create")[0] for k in kids]
+        check([(k["title"], k["step"], k["workflow"], k["ended"]) for k in kids] == [("Part one", "open", "part", False), ("Part two", "open", "part", False)]
+              and [(e["actor"], e["detail"]["parent"], e["detail"]["principal"], e["detail"]["project"]) for e in made] == [("workflow:default/fan", p, "person", pa)] * 2
+              and [h.task(k["id"])["workflow"]["parent"] for k in kids] == [p, p] and row(kids[1]["id"])["prompt"] == "say two" and row(kids[0]["id"])["prompt"] == "Part one"
+              and acted(p, "create_items")[0]["detail"]["made"] == [k["id"] for k in kids] and acted(p, "create_items")[0]["detail"]["by"] == "create",
+              "a task made into a step that says create_items makes its items, in the same project, each in the first step of its own workflow, and the record says which item made them",
+              json.dumps(kids))
+        move(kids[0]["id"], "closed")
+        time.sleep(0.5)
+        still = row(p)["step"]
+        move(kids[1]["id"], "closed")
+        v = h.wait(p, at("all-done"))
+        last = entries(p, "task.move")[-1]
+        check(still == "gather" and (last["actor"], last["detail"]["principal"], last["detail"]["by"], last["detail"]["trigger"]) == ("workflow:default/fan", "children", "children_done", "children_done")
+              and all(k["ended"] for k in v["workflow"]["children"]),
+              "children_done sets its list off on the task that made the items when the last of them has ended, and not before", str(last["detail"]))
+        add(workflow_yaml("deep", "s",
+            step_yaml("s", "Making one", "active", on={"enter": ["create_items: [{title: Deeper, workflow: deep}]"]}),
+            step_yaml("e", "End", "done")))
+        before = len(h.ok("GET", "/api/state")["tasks"])
+        r = new("Deep", "deep")
+        chain = [r]
+        end = time.time() + 30
+        while time.time() < end and len(chain) < 3:
+            kids = h.task(chain[-1])["workflow"]["children"]
+            chain += [kids[0]["id"]] if kids else []
+            time.sleep(0.1)
+        v = h.wait(chain[-1], lambda v: v["workflow"]["needs_person"]) if len(chain) == 3 else h.task(chain[-1])
+        refused = acted(chain[-1], "create_items")
+        check(len(chain) == 3 and len(h.ok("GET", "/api/state")["tasks"]) == before + 3 and v["workflow"]["children"] == [] and "2 deep at most" in v["workflow"]["why"]
+              and [(e["detail"]["result"], e["detail"]["made"], e["detail"]["depth"]) for e in refused] == [("refused", [], 2)]
+              and [h.task(t)["workflow"]["needs_person"] for t in chain[:2]] == [False, False],
+              "an item that an item's item made makes none: the refusal is in the record and it waits for the person", json.dumps(v["workflow"])[:400])
+        twenty = "create_items: [%s]" % ", ".join("{title: Piece %d, workflow: part}" % n for n in range(20))
+        add(workflow_yaml("many", "one",
+            step_yaml("one", "One", "active", on={"enter": [twenty, "move_to: two"]}),
+            step_yaml("two", "Two", "active", on={"enter": [twenty, "move_to: three"]}),
+            step_yaml("three", "Three", "active", on={"enter": [twenty, "move_to: four"]}),
+            step_yaml("four", "Four", "done")))
+        add(workflow_yaml("toomany", "one",
+            step_yaml("one", "One", "active", on={"enter": [twenty.replace("]", ", {title: One more, workflow: part}]")]}),
+            step_yaml("four", "Four", "done")))
+        m = new("Many", "many")
+        v = h.wait(m, lambda v: rested(v) and v["workflow"]["needs_person"], secs=90)
+        over = new("Too many", "toomany")
+        v2 = h.wait(over, lambda v: rested(v) and v["workflow"]["needs_person"])
+        check(v["task"]["step"] == "three" and len(v["workflow"]["children"]) == 40 and "50 items at most in all" in v["workflow"]["why"]
+              and [(e["detail"]["result"], len(e["detail"]["made"])) for e in acted(m, "create_items")] == [("made", 20), ("made", 20), ("refused", 0)]
+              and v2["workflow"]["children"] == [] and "20 items at most" in v2["workflow"]["why"] and acted(over, "create_items")[0]["detail"]["result"] == "refused",
+              "one action makes 20 items at most and one item 50 in all: past either, nothing is made, the refusal is recorded and the task waits for the person",
+              f"{v['workflow']['why']} | {v2['workflow']['why']}")
+
+        # Moves with no turn between them end after 20; the workflow moves one item 100 times in all, and no more.
+        add(workflow_yaml("circle", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            *[step_yaml(x, x.upper(), "active", max_visits=50, on={"enter": [f"move_to: {y}"]}) for x, y in (("a", "b"), ("b", "c"), ("c", "d"), ("d", "a"))],
+            step_yaml("end", "End", "done")))
+        o = new("Circles", "circle")
+        counts = []
+        for n in range(6):
+            move(o, "todo") if n else None
+            move(o, "a")
+            v = h.wait(o, lambda v: rested(v) and v["workflow"]["needs_person"])
+            counts.append((v["workflow"]["moves"], v["workflow"]["why"][:40]))
+        check([c[0] for c in counts] == [20, 40, 60, 80, 100, 100] and all("20 moves followed one another" in c[1] for c in counts[:4]) and "100 times by itself" in v["workflow"]["why"]
+              and len([e for e in entries(o, "task.move") if e["actor"] == "workflow:default/circle"]) == 100 and v["task"]["step"] == "a" and v["sessions"] == [],
+              "steps that lead in a circle stop after 20 moves with no turn between them, and after 100 moves of one item the workflow moves it no more: it waits for the person", str(counts))
+
+        # Stop ends a running command; a restart mid-command or mid-turn runs nothing again.
+        add(workflow_yaml("slow", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("run", "Running", "active", max_visits=9, on={"enter": ['run_command: { run: ["sleep", "40"], timeout: 60 }']}, outcomes={"ok": "end", "failed": "end"}),
+            step_yaml("end", "End", "done")))
+        sl = new("Slow", "slow")
+        running = lambda v: (v["workflow"]["running"] or {}).get("action") == "run_command"
+        move(sl, "run")
+        v = h.wait(sl, running)
+        s_move, said_move = h.call("POST", f"/api/tasks/{sl}/move", {"step": "end"})
+        s_out, _ = pick(sl, "ok")
+        s_gone, _ = h.call("POST", f"/api/tasks/{sl}/discard")
+        h.ok("POST", f"/api/tasks/{sl}/stop")
+        v = h.wait(sl, lambda v: rested(v) and v["workflow"]["needs_person"])
+        check((s_move, s_out, s_gone) == (409, 409, 409) and "workflow is acting" in said_move.get("error", "") and v["task"]["step"] == "run" and "stopped by a person" in v["workflow"]["why"]
+              and acted(sl, "run_command")[0]["detail"]["result"] == "stopped" and [e["actor"] for e in entries(sl, "workflow.stop")] == ["person"]
+              and not [p for p in processes_of(h.home, h) if "sleep" in p[1]],
+              "while a command runs the task is not moved or discarded; stopping the task ends the command, which is neither ok nor failed: the task waits for the person", json.dumps(v["workflow"])[:400])
+        move(sl, "todo"); move(sl, "run")
+        h.wait(sl, running)
+        mid = new("Mid turn", "loop", "sleep 40")
+        move(mid, "build")
+        h.wait(mid, lambda v: v["task"]["state"] == "working" and (v["workflow"]["running"] or {}).get("action") == "start_agent")
+        h.kill()
+        for pid, _ in processes_of(h.home):
+            try: os.kill(pid, signal.SIGKILL)
+            except OSError: pass
+        h.accept = False
+        h.start()
+        time.sleep(1.5)
+        v, vm = h.task(sl), h.task(mid)
+        check(v["task"]["step"] == "run" and v["workflow"]["needs_person"] and not v["workflow"]["busy"] and "restarted while a command of the workflow ran" in v["workflow"]["why"]
+              and "not run again" in v["workflow"]["why"] and len(acted(sl, "run_command")) == 1 and [e["detail"]["run_again"] for e in entries(sl, "workflow.interrupted")] == [False]
+              and not [p for p in processes_of(h.home, h) if "sleep" in p[1]],
+              "a Workroom that starts again finds the task whose command it was running, runs nothing again and leaves it waiting for the person, with why", json.dumps(v["workflow"])[:400])
+        check(vm["task"]["step"] == "build" and vm["task"]["state"] == "idle" and vm["workflow"]["needs_person"] and "restarted while a turn the workflow had started ran" in vm["workflow"]["why"]
+              and len(vm["turns"]) == 1 and vm["turns"][0]["state"] == "interrupted" and entries(mid, "task.move")[-1]["actor"] == "person",
+              "the same for a turn the workflow had started: it is not started again, and no outcome is made up for it", json.dumps(vm["workflow"])[:400])
+        s, _ = pick(sl, "ok")
+        check(s == 200 and row(sl)["step"] == "end", "the person goes on from there by hand")
+
+        # The built-in workflow is as it was: no action, no word to pick, nothing by itself.
+        plain = h.ok("POST", "/api/tasks", {"project_id": pa, "title": "Plain", "prompt": "say hi\noutcome done"})["id"]
+        h.ok("POST", f"/api/tasks/{plain}/start"); h.wait(plain, idle)
+        time.sleep(0.5)
+        v = h.task(plain)
+        s, said = pick(plain, "merge")
+        check((v["task"]["workflow"], v["task"]["step"], v["task"]["state"]) == ("simple", "doing", "idle") and v["workflow"]["builtin"] and v["workflow"]["offered"] == []
+              and not v["workflow"]["waiting"] and entries(plain, "workflow.action") == [] and entries(plain, "task.move") == [] and s == 409 and "built-in" in said.get("error", ""),
+              "a task on the built-in workflow runs nothing by itself, whatever its agent says, and takes no outcome", f"{v['workflow']} {said}")
+        h.kill(signal.SIGTERM)
+    except Exception as e:
+        import traceback
+        check(False, "the workflow action checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")
 
 
 class ModelServer:

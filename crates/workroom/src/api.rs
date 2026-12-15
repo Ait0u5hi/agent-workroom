@@ -574,6 +574,7 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
             engine.set_project_workflow(id_of(id)?, body["workflow"].as_str().unwrap_or(""))
         }
         ("POST", ["api", "tasks", id, "move"]) => engine.move_task(id_of(id)?, &body),
+        ("POST", ["api", "tasks", id, "outcome"]) => engine.pick_outcome(id_of(id)?, &body),
         ("GET", ["api", "board"]) => {
             let project = req
                 .query

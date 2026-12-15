@@ -18,16 +18,18 @@ There are no dates. The order is what the next piece needs.
   redesign
 - Workflow files: an organization's steps as one YAML file each, checked, listed and changed over the API and on
   the command line; a task knows its workflow, the version it was made with and its step; a person moves it by
-  hand; a board per project ([workflows.md](workflows.md)). Nothing in a workflow runs yet, and the page does not
-  show them yet
+  hand; a board per project ([workflows.md](workflows.md)). The page does not show them yet
+- Workflows that run: a step's triggers and actions carried out (start an agent, follow the outcome it reports,
+  run a command in a sandbox with no network, wait for you, make items under an item), with limits on what runs by
+  itself ([workflows.md](workflows.md#how-a-workflow-runs)). Workroom places none of these steps itself
 - Local models: an account that runs Claude Code on a model server of your own, which is the only place its tasks
   reach ([agents.md](agents.md#local-models)), and what each account says of its own use
 
 ## Next
 
-- **Workflows that run**: a step's triggers and actions carried out (start an agent, follow the outcome it reports,
-  run a command inside the sandbox, wait for you, make items under an item), with the cap on visits. The files and
-  the board are here; Workroom still places none of these steps itself.
+- **Workflows, what is left**: an outcome reported by a tool call in place of the last line; a changed workflow
+  file that takes effect only when you confirm it; secrets by name; a check of workflow files for text that looks
+  like a key.
 - **Workflows on the page**: the board, a graph whose boxes you place, and the text, as three views of one file.
 - **A first real project**: one feature of a real program, driven through Workroom from the task to the person's own
   push.

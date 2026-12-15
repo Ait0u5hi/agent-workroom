@@ -6,10 +6,10 @@
 //! holds that file's text and parsed form under the hash. A task follows that version to its end, so a file that
 //! is changed, broken or deleted afterwards changes nothing for it.
 //!
-//! Nothing here runs a workflow. A task's step changes in two ways: by a person's move (`move_task`), which is
-//! written to the record as `task.move`; and, for a task on the built-in workflow, by following the task's state
-//! (`follow_builtin`), which is what a person did with the task and is in the record as that. Triggers and
-//! actions are kept in the stored version and carried out nowhere yet.
+//! Nothing here runs a workflow: `actions.rs` does. A task's step changes in three ways: by a person's move
+//! (`move_task`), which is written to the record as `task.move`; by an action of its workflow (`actions.rs`),
+//! which is written as `task.move` by the workflow; and, for a task on the built-in workflow, by following the
+//! task's state (`follow_builtin`), which is what a person did with the task and is in the record as that.
 
 use serde_json::{json, Value};
 
@@ -77,18 +77,18 @@ fn listed_json(l: &Listed) -> Value {
 }
 
 /// The steps of a stored version as a board has them: by category in the fixed order, then in the file's order.
-fn board_steps(parsed: &Value) -> Vec<Value> {
+pub(super) fn board_steps(parsed: &Value) -> Vec<Value> {
     let mut steps: Vec<Value> = parsed["steps"].as_array().cloned().unwrap_or_default();
     steps.sort_by_key(|s| workflows::category_rank(s["category"].as_str().unwrap_or("")));
     steps
 }
 
-fn step_of<'a>(parsed: &'a Value, id: &str) -> Option<&'a Value> {
+pub(super) fn step_of<'a>(parsed: &'a Value, id: &str) -> Option<&'a Value> {
     parsed["steps"].as_array()?.iter().find(|s| s["id"] == id)
 }
 
 /// A task's count of visits to each step, from its row.
-fn visits_of(task: &Value) -> Value {
+pub(super) fn visits_of(task: &Value) -> Value {
     task["visits"]
         .as_str()
         .and_then(|t| serde_json::from_str::<Value>(t).ok())
@@ -170,7 +170,7 @@ impl Engine {
     }
 
     /// The parsed form of a kept version.
-    fn version(&self, sha: &str) -> R<Value> {
+    pub(super) fn version(&self, sha: &str) -> R<Value> {
         let row = self
             .db(|c| {
                 db::one(
@@ -622,9 +622,22 @@ impl Engine {
         )
     }
 
-    /// A person moves a task to a step of its workflow, as its version of the workflow has it. The step changes
-    /// and nothing else: no action of the workflow runs.
+    /// A person moves a task to a step of its workflow, as its version of the workflow has it. The step's
+    /// `enter` actions then run (`actions.rs`). Refused while the workflow is acting on the task.
     pub fn move_task(&self, task_id: i64, body: &Value) -> R<Value> {
+        let claim = self.flow_claim(task_id)?;
+        let moved = self.move_task_claimed(task_id, body);
+        match &moved {
+            // The task has come into a step: what that step says happens then, happens.
+            Ok(v) if v["same"] != json!(true) => {
+                self.flow_arrived(claim, actions::Cause::person("move"))
+            }
+            _ => drop(claim),
+        }
+        moved
+    }
+
+    fn move_task_claimed(&self, task_id: i64, body: &Value) -> R<Value> {
         let to = body["step"]
             .as_str()
             .map(str::trim)
@@ -706,11 +719,13 @@ impl Engine {
                 format!("the move could not be written to the record ({e}), so the task was not moved"),
             )
         })?;
+        // A person's move ends a wait: the task is where they put it.
+        let flow = actions::Flow::of(&task).rested().text();
         self.db(|c| {
             db::exec(
                 c,
-                "UPDATE tasks SET step = ?1, visits = ?2 WHERE id = ?3",
-                params![to, visits.to_string(), task_id],
+                "UPDATE tasks SET step = ?1, visits = ?2, flow = ?3 WHERE id = ?4",
+                params![to, visits.to_string(), flow, task_id],
             )
         })?;
         let name = |id: &str| {
@@ -753,8 +768,8 @@ impl Engine {
         let tasks = self.db(|c| {
             db::rows(
                 c,
-                "SELECT id, title, state, note, org, workflow, workflow_sha, step, visits, named_agent, agent_name, created_ts \
-                 FROM tasks WHERE project_id = ?1 ORDER BY id",
+                "SELECT id, title, state, note, org, workflow, workflow_sha, step, visits, named_agent, agent_name, created_ts, \
+                 flow, parent_id FROM tasks WHERE project_id = ?1 ORDER BY id",
                 params![project_id],
             )
         })?;
@@ -799,6 +814,11 @@ impl Engine {
             let mut card = t.clone();
             card["visits"] = visits_of(t);
             card["current"] = json!(t["workflow_sha"] == sha.as_str());
+            // Whether it waits for the person and why, the words offered, and what the workflow does on it now.
+            card["status"] = self.flow_status(t);
+            if let Some(o) = card.as_object_mut() {
+                o.remove("flow");
+            }
             match columns.iter_mut().find(|c| c["id"] == t["step"]) {
                 Some(column) => {
                     if let Some(list) = column["tasks"].as_array_mut() {
