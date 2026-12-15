@@ -83,6 +83,8 @@ impl Engine {
         write_wall(&self.home).map_err(|e| no(500, e))?;
         let agent = self.agent_of_task(task_id)?.clone();
         agent.check_tools(&self.home).map_err(|e| no(409, e))?;
+        // The person's budgets, before anything is made for the turn: one that is used up refuses it here.
+        self.budget_gate(&task, &agent, by)?;
         let live = self.live_for(sid, &task, read_only)?;
         live.stop_asked.store(false, Ordering::SeqCst);
         live.lingered.store(false, Ordering::SeqCst);
@@ -101,6 +103,7 @@ impl Engine {
             let n = db::one(c, "SELECT COUNT(*) AS n FROM turns WHERE session_id = ?1", params![sid])?;
             Ok((id, n.map_or(1, |n| n["n"].as_i64().unwrap_or(1))))
         })?;
+        self.meter_begin(turn_id, &task, &agent, by);
         extra.mentions =
             composer::mentions_in(text, Path::new(task["worktree"].as_str().unwrap_or("")));
         let ctx = TurnCtx {
@@ -120,6 +123,8 @@ impl Engine {
                     .and_then(|c| c.parse().ok())
                     .unwrap_or(0.0)
             },
+            kind: agent.kind,
+            own_server: agent.server.is_some(),
             model: task["model"].as_str().unwrap_or("").to_string(),
             effort: task["effort"].as_str().unwrap_or("").to_string(),
             // A turn that only reads accepts no edit without asking: it accepts none at all.
@@ -215,11 +220,18 @@ impl Engine {
             )
         });
         self.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("The turn failed: {why}. The agent's processes were ended; send a follow-up to go on."), "error": true}));
+        let reported = crate::budgets::Reported {
+            no_cost: crate::budgets::NEVER_ENDED.into(),
+            no_tokens: crate::budgets::NEVER_ENDED.into(),
+            ..Default::default()
+        };
+        self.meter_finish(ctx.turn_id, "failed", &reported);
         self.note(
             ctx.task_id,
             "workroom",
             "turn.end",
-            json!({"session": ctx.sid, "turn": ctx.turn_id, "role": ctx.role, "state": "failed", "outcome": why}),
+            json!({"session": ctx.sid, "turn": ctx.turn_id, "role": ctx.role, "state": "failed", "outcome": why,
+                "usage": reported.json()}),
         );
         self.set_task(ctx.task_id, "idle", why);
     }
@@ -697,6 +709,7 @@ impl Engine {
                 if v["parent_tool_use_id"].is_null() {
                     if let Some(used) = composer::context_used(&v["message"]["usage"]) {
                         let model = v["message"]["model"].as_str().unwrap_or("").to_string();
+                        end.model.clone_from(&model);
                         end.context = Some((used, model));
                     }
                 }
@@ -797,6 +810,8 @@ impl Engine {
                         "num_turns": v["num_turns"], "duration_ms": v["duration_ms"],
                     }),
                 );
+                // What this answer used: a result's `usage` is of the one answer, so a turn with several adds up.
+                super::budgets::add_claude_usage(end, &v);
                 end.result = Some(v);
                 if more {
                     return;
@@ -1009,6 +1024,9 @@ impl Engine {
         // Claude Code counts a resumed conversation's cost from its start, so the turn's own is what was added.
         let total = result.and_then(|r| r["total_cost_usd"].as_f64());
         let cost = total.map_or(0.0, |t| turn_cost(t, ctx.cost_before));
+        // For the meter: what the program reported and nothing else. No cost reported is unknown there, not 0.
+        let reported =
+            super::budgets::reported_of(ctx, &end, total.map(|t| turn_cost(t, ctx.cost_before)));
         // The sign-in was lost in this turn: once, Workroom starts the turn again by itself.
         let sign_in_lost = state == "failed" && SIGN_IN_LOST.iter().any(|w| outcome.contains(w));
         let retry = sign_in_lost && lock(&self.retried).insert(sid);
@@ -1255,6 +1273,7 @@ impl Engine {
             }
             Ok(())
         });
+        self.meter_finish(ctx.turn_id, state, &reported);
         if state == "failed" && problem.is_none() {
             self.emit(
                 task_id,
@@ -1273,6 +1292,8 @@ impl Engine {
             json!({
                 "session": sid, "turn": ctx.turn_id, "role": ctx.role, "state": state, "outcome": clip(&outcome, 1500),
                 "cost_usd": cost, "num_turns": result.map(|r| r["num_turns"].clone()), "commit": commit, "network": network,
+                // What the program itself reported for the turn, as the meter keeps it: null is "it did not say".
+                "usage": reported.json(), "account": self.agent_id(task_id),
                 "head_start": ctx.head, "head_end": head_end,
                 "started_again": retry,
             }),
@@ -1467,7 +1488,7 @@ impl Engine {
 /// What one turn cost, from the total its result reports. A resumed Claude Code conversation reports what it has cost
 /// since it began, so what it had cost before the turn is taken off. A total below that is a conversation that started
 /// counting again, and is the turn's own.
-fn turn_cost(total: f64, before: f64) -> f64 {
+pub(super) fn turn_cost(total: f64, before: f64) -> f64 {
     if before > 0.0 && total >= before {
         total - before
     } else {

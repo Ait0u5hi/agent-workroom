@@ -566,6 +566,16 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "accounts"]) => engine.add_account(&body),
         ("POST", ["api", "accounts", id]) => engine.change_account(id, &body),
         ("POST", ["api", "accounts", id, "remove"]) => engine.remove_account(id),
+        // Budgets: limits of the person's own in the settings file, and what the meter holds.
+        ("GET", ["api", "budgets"]) => engine.budgets_view(),
+        ("POST", ["api", "budgets"]) => engine.add_budget(&body),
+        ("POST", ["api", "budgets", id]) => engine.change_budget(id, &body),
+        ("POST", ["api", "budgets", id, "remove"]) => engine.remove_budget(id),
+        ("POST", ["api", "budgets", id, "allow"]) => engine.allow_budget(id, &body),
+        ("GET", ["api", "usage"]) => engine.usage_view(
+            req.query.get("by").map(String::as_str),
+            req.query.get("since").map(String::as_str),
+        ),
         ("POST", ["api", "settings"]) => {
             let key = body["key"].as_str().unwrap_or("");
             match (&body["value"], body["unset"].as_bool().unwrap_or(false)) {

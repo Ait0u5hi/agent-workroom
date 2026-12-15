@@ -61,6 +61,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use crate::budgets::{Budget, BudgetText, BUDGETS, BUDGET_KEYS};
 use agent::accounts::Account;
 use agent::entry::AgentEntry;
 use agent::kinds::AgentKind;
@@ -301,6 +302,8 @@ fn check_doc(doc: &DocumentMut, path: &Path) -> Result<(), String> {
             check_projects(item, path)?;
         } else if name == ACCOUNTS {
             check_accounts(item, path)?;
+        } else if name == BUDGETS {
+            check_budgets(item, path)?;
         } else if let Some(table) = item.as_table_like() {
             for (inner, item) in table.iter() {
                 let key = format!("{name}.{inner}");
@@ -415,6 +418,59 @@ fn check_accounts(item: &Item, path: &Path) -> Result<(), String> {
                 ));
             }
         }
+    }
+    Ok(())
+}
+
+/// A value of a budget's table as text: a string, or a number (`limit = 50`, `limit = 2.5`, `warn_at = 80`).
+fn budget_value(item: &Item) -> Option<String> {
+    match item.as_value()? {
+        toml_edit::Value::String(s) => Some(s.value().trim().to_string()),
+        toml_edit::Value::Integer(i) => Some(i.value().to_string()),
+        toml_edit::Value::Float(f) => Some(f.value().to_string()),
+        _ => None,
+    }
+}
+
+fn budget_text_of(table: &dyn toml_edit::TableLike) -> BudgetText {
+    let s = |key: &str| table.get(key).and_then(budget_value).unwrap_or_default();
+    BudgetText {
+        scope: s("scope"),
+        measure: s("measure"),
+        limit: s("limit"),
+        period: s("period"),
+        tz: s("tz"),
+        warn_at: s("warn_at"),
+    }
+}
+
+/// `[budgets.ID]` tables: each named by a short id, with only the keys a budget has, and each a budget that can be
+/// read (`budgets::Budget::parse`): a limit that is mistyped must not quietly be no limit.
+fn check_budgets(item: &Item, path: &Path) -> Result<(), String> {
+    let at = path.display();
+    let budgets = item.as_table_like().ok_or(format!(
+        "{at}: {BUDGETS} is a table of budgets, as [{BUDGETS}.month]"
+    ))?;
+    for (id, item) in budgets.iter() {
+        let table = item.as_table_like().ok_or(format!(
+            "{at}: [{BUDGETS}.{id}] must be a table with {}",
+            BUDGET_KEYS.join(", ")
+        ))?;
+        for (key, item) in table.iter() {
+            if !BUDGET_KEYS.contains(&key) {
+                return Err(format!(
+                    "{at}: {key} in [{BUDGETS}.{id}] is not something a budget has ({})",
+                    BUDGET_KEYS.join(", ")
+                ));
+            }
+            if budget_value(item).is_none() {
+                return Err(format!(
+                    "{at}: {key} in [{BUDGETS}.{id}] must be a string in quotes or a number"
+                ));
+            }
+        }
+        Budget::parse(id, &budget_text_of(table))
+            .map_err(|why| format!("{at}: [{BUDGETS}.{id}]: {why}"))?;
     }
     Ok(())
 }
@@ -585,6 +641,82 @@ impl Settings {
         }
         if accounts.is_empty() {
             root.remove(ACCOUNTS);
+        }
+    }
+
+    /// The ids of the budgets in the file, in the file's order.
+    pub fn budget_ids(&self) -> Vec<String> {
+        self.doc
+            .get(BUDGETS)
+            .and_then(Item::as_table_like)
+            .map(|t| t.iter().map(|(k, _)| k.to_string()).collect())
+            .unwrap_or_default()
+    }
+
+    /// A budget's table, as written.
+    pub fn budget_text(&self, id: &str) -> Option<BudgetText> {
+        self.doc
+            .get(BUDGETS)?
+            .as_table_like()?
+            .get(id)?
+            .as_table_like()
+            .map(budget_text_of)
+    }
+
+    /// Every budget of the file, read and checked.
+    pub fn budgets(&self) -> Result<Vec<Budget>, String> {
+        self.budget_ids()
+            .iter()
+            .map(|id| {
+                Budget::parse(id, &self.budget_text(id).unwrap_or_default())
+                    .map_err(|why| format!("[{BUDGETS}.{id}]: {why}"))
+            })
+            .collect()
+    }
+
+    /// Write a budget's table, or take it out. Values that are empty are left out, numbers are written as
+    /// numbers, and the last budget takes the table of budgets with it.
+    pub(crate) fn put_budget(&mut self, id: &str, new: Option<&BudgetText>) {
+        let root = self.doc.as_table_mut();
+        if new.is_some() && !root.contains_key(BUDGETS) {
+            let mut t = Table::new();
+            t.set_implicit(true);
+            root.insert(BUDGETS, Item::Table(t));
+        }
+        let Some(budgets) = root.get_mut(BUDGETS).and_then(Item::as_table_like_mut) else {
+            return;
+        };
+        match new {
+            Some(text) => {
+                if !budgets.contains_key(id) {
+                    budgets.insert(id, Item::Table(Table::new()));
+                }
+                if let Some(table) = budgets.get_mut(id).and_then(Item::as_table_like_mut) {
+                    for (key, v) in text.pairs() {
+                        let number = ["limit", "warn_at"].contains(&key);
+                        match (v.is_empty(), number, v.parse::<i64>(), v.parse::<f64>()) {
+                            (true, ..) => {
+                                table.remove(key);
+                            }
+                            (false, true, Ok(n), _) => {
+                                table.insert(key, value(n));
+                            }
+                            (false, true, _, Ok(n)) => {
+                                table.insert(key, value(n));
+                            }
+                            _ => {
+                                table.insert(key, value(v));
+                            }
+                        }
+                    }
+                }
+            }
+            None => {
+                budgets.remove(id);
+            }
+        }
+        if budgets.is_empty() {
+            root.remove(BUDGETS);
         }
     }
 
@@ -1120,6 +1252,8 @@ pub struct Agents {
     pub orgs: BTreeMap<String, String>,
     /// The workflow each project names for its new tasks, by the project's folder.
     pub workflows: BTreeMap<String, String>,
+    /// The budgets of the settings file (`budgets.rs`).
+    pub budgets: Vec<Budget>,
 }
 
 impl Agents {
@@ -1144,6 +1278,7 @@ impl Agents {
         let (choices, left_out) = task_agents(settings, user_home, data)?;
         let orgs = settings.project_orgs();
         Ok(Agents {
+            budgets: settings.budgets()?,
             workflows: settings.project_workflows(),
             orgs,
             every,
@@ -2365,6 +2500,60 @@ mod tests {
     }
 
     #[test]
+    fn budgets_are_tables_of_the_file_each_checked_and_written_with_numbers_as_numbers() {
+        let s = from(
+            "[budgets.month]\nscope = \"account:claude\"\nmeasure = \"usd\"\nlimit = 12.5\nperiod = \"month\"\n\n\
+             [budgets.each]\nscope = \"item\"\nmeasure = \"turns\"\nlimit = \"30\"\nperiod = \"total\"\nwarn_at = 90\n",
+        )
+        .unwrap();
+        let all = s.budgets().unwrap();
+        assert_eq!(s.budget_ids(), ["month", "each"]);
+        assert_eq!(
+            (all[0].limit, all[0].warn_at, all[1].limit, all[1].warn_at),
+            (12.5, 80, 30.0, 90)
+        );
+        // A budget that cannot be read refuses the whole file: a mistyped limit is not no limit.
+        for (text, why) in [
+            ("budgets = \"month\"\n", "a table of budgets"),
+            ("[budgets]\nmonth = 5\n", "must be a table"),
+            ("[budgets.m]\nscope = \"item\"\nmeasure = \"usd\"\nlimit = 1\nperiod = \"day\"\ncap = 3\n", "not something a budget has"),
+            ("[budgets.m]\nscope = \"item\"\nmeasure = \"usd\"\nlimit = true\nperiod = \"day\"\n", "a string in quotes or a number"),
+            ("[budgets.m]\nscope = \"item\"\nmeasure = \"usd\"\nlimit = \"plenty\"\nperiod = \"day\"\n", "above 0"),
+            ("[budgets.m]\nscope = \"item\"\nmeasure = \"usd\"\nperiod = \"day\"\n", "needs its limit"),
+            ("[budgets.m]\nscope = \"everything\"\nmeasure = \"usd\"\nlimit = 1\nperiod = \"day\"\n", "scope is"),
+            ("[budgets.M]\nscope = \"item\"\nmeasure = \"usd\"\nlimit = 1\nperiod = \"day\"\n", "lower-case"),
+        ] {
+            let got = from(text).unwrap_err();
+            assert!(got.contains(why), "{text}: {got}");
+        }
+        // Written, changed and taken out, with the rest of the file kept.
+        let mut s = from("# mine\nport = 7500\n").unwrap();
+        let text = |limit: &str, warn: &str| BudgetText {
+            scope: "org:default".into(),
+            measure: "usd".into(),
+            limit: limit.into(),
+            period: "week".into(),
+            tz: "UTC".into(),
+            warn_at: warn.into(),
+        };
+        s.put_budget("week", Some(&text("5", "")));
+        assert_eq!(
+            s.doc.to_string(),
+            "# mine\nport = 7500\n\n[budgets.week]\nscope = \"org:default\"\nmeasure = \"usd\"\nlimit = 5\nperiod = \"week\"\ntz = \"UTC\"\n"
+        );
+        s.put_budget("week", Some(&text("7.5", "90")));
+        let written = s.doc.to_string();
+        assert!(
+            written.contains("limit = 7.5\n") && written.contains("warn_at = 90\n"),
+            "{written}"
+        );
+        assert_eq!(s.budget_text("week"), Some(text("7.5", "90")));
+        assert!(check_doc(&s.doc, Path::new("x")).is_ok());
+        s.put_budget("week", None);
+        assert_eq!(s.doc.to_string(), "# mine\nport = 7500\n");
+    }
+
+    #[test]
     fn an_account_is_written_as_its_own_table_and_taken_out_with_the_rest_kept() {
         let mut s = from("# mine\nport = 7500\n\n[agent]\nkinds = \"copilot\"  # more\n").unwrap();
         let work = AccountText {
@@ -2502,6 +2691,7 @@ mod tests {
             left_out: vec![],
             orgs: BTreeMap::new(),
             workflows: BTreeMap::new(),
+            budgets: vec![],
         };
         assert_eq!(agents.of_kind("/srv/x", "work").unwrap().id, "work");
         assert_eq!(

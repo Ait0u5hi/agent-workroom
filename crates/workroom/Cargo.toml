@@ -10,6 +10,7 @@ publish.workspace = true
 agent = { path = "../agent" }
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash"] }
 fence = { path = "../fence" }
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 ledger = { path = "../ledger" }
 miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 proxy = { path = "../proxy" }

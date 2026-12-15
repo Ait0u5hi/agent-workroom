@@ -1,0 +1,762 @@
+//! Budgets at work: the check before a turn starts, the meter's row for each turn, and the API.
+//!
+//! What this file promises:
+//!
+//! - **A budget is checked when a turn starts, and only then.** Every turn of an agent starts in
+//!   `begin_turn_with`, whoever asks for it (the person, a workflow's `start_agent`, Workroom's own retry), and
+//!   every one comes through [`Engine::budget_gate`] there. A turn that is running is never ended for a budget:
+//!   ending one throws away work that is already paid for, and may leave files half written. So a budget can be
+//!   passed by what the turns that were running when it filled up go on to use.
+//! - **At or past its limit a budget refuses the turn**, with 409 and why, and writes `budget.stop`. A workflow
+//!   whose `start_agent` is refused flags the item for the person, as for any agent that could not be started.
+//! - **Past `warn_at` the turn starts**, and the item is told once in the budget's period (`budget.warn`).
+//! - **What cannot be measured is said, not counted as 0.** A budget in `usd` or `tokens` adds up what programs
+//!   reported. A turn whose program reports none of it starts, and the item is told once in the period that this
+//!   budget cannot count it and why (`budget.unmeasured`). The reported part still counts: a budget that is past
+//!   its limit by what was reported refuses.
+//! - **A person lifts a stop, nobody else.** `POST /api/budgets/ID/allow {"turns": n}` lets `n` more turns
+//!   through in the period (`budget.allow`; each turn that uses one writes `budget.pass`), or the person raises
+//!   the limit. Workroom never raises one, and never moves work to another account because one is used up.
+//! - **A command of a workflow is not a turn**: `run_command` calls no model, so no budget counts it, not one in
+//!   `turns` either.
+//!
+//! The budgets are the settings file's as it is now (`Engine::agents`), so a change is used from the next turn.
+
+use std::sync::Arc;
+
+use super::settings_page::{unusable, SAVING};
+use super::*;
+use crate::budgets::{self, Budget, BudgetText, Measure, Reported, Tokens, Turn, BUDGET_KEYS};
+use crate::settings::{self, Settings};
+
+/// Why a turn of Claude Code on a model server of the person's own has no cost.
+const SERVER_NO_COST: &str = "this account runs Claude Code on a model server of your own: the cost Claude Code \
+    reports is its own estimate from Anthropic's price list, which says nothing about your server, so none is kept";
+
+/// Why a turn of an agent has no value of a measure before it has run, when that is known: none when its program
+/// is expected to report one.
+fn expected_missing(agent: &AgentEntry, measure: Measure) -> Option<String> {
+    let name = agent.kind.name();
+    match (measure, agent.kind.protocol()) {
+        (Measure::Turns, _) => None,
+        (Measure::Usd, Protocol::Acp) => Some(format!(
+            "{name} has reported no cost in US dollars: over the Agent Client Protocol a cost is optional, and \
+             Workroom works out no price of its own"
+        )),
+        (Measure::Tokens, Protocol::Acp) => Some(no_acp_tokens(name)),
+        (Measure::Usd, _) => agent.server.as_ref().map(|_| SERVER_NO_COST.to_string()),
+        (Measure::Tokens, _) => None,
+    }
+}
+
+fn no_acp_tokens(name: &str) -> String {
+    format!(
+        "{name} reports no tokens for a turn: the Agent Client Protocol's settled part says how full the \
+         conversation is, not what a turn used"
+    )
+}
+
+/// A currency's name as an agent gave it, when it is short and plain.
+fn currency(text: &str) -> String {
+    let ok =
+        !text.is_empty() && text.len() <= 12 && text.chars().all(|c| c.is_ascii_alphanumeric());
+    if ok {
+        text.to_string()
+    } else {
+        "another unit".into()
+    }
+}
+
+/// What a turn's program reported, from the end of the turn. `cost` is the turn's own share of the total its
+/// result named, when it named one.
+pub(super) fn reported_of(ctx: &TurnCtx, end: &TurnEnd, cost: Option<f64>) -> Reported {
+    reported(ctx.kind, ctx.own_server, &ctx.model, end, cost)
+}
+
+/// The same, from what it needs of the turn: the program, whether it ran on a model server of the person's own,
+/// and the model chosen for the task (kept when the program named none itself).
+fn reported(
+    kind: AgentKind,
+    own_server: bool,
+    chosen: &str,
+    end: &TurnEnd,
+    cost: Option<f64>,
+) -> Reported {
+    let name = kind.name();
+    let acp = kind.protocol() == Protocol::Acp;
+    let model = match end.model.as_str() {
+        "" => chosen.to_string(),
+        said => said.to_string(),
+    };
+    let (cost_usd, no_cost) = match (cost, acp) {
+        (Some(_), false) if own_server => (None, SERVER_NO_COST.to_string()),
+        (Some(c), _) => (Some(c), String::new()),
+        (None, false) if end.result.is_none() => (
+            None,
+            format!("{name} ended without a result message, which is where it reports what a turn cost"),
+        ),
+        (None, false) => (
+            None,
+            format!("{name}'s result message named no cost (total_cost_usd)"),
+        ),
+        (None, true) => (
+            None,
+            match &end.acp_cost {
+                Some((_, unit)) => format!(
+                    "{name} reported a cost in {}, not in US dollars, and Workroom converts nothing",
+                    currency(unit)
+                ),
+                None => format!(
+                    "{name} reported no cost: over the Agent Client Protocol a cost is optional, and Workroom \
+                     works out no price of its own"
+                ),
+            },
+        ),
+    };
+    let no_tokens = match (end.tokens, acp) {
+        (Some(_), _) => String::new(),
+        (None, true) => no_acp_tokens(name),
+        (None, false) if end.result.is_none() => {
+            format!(
+                "{name} ended without a result message, which is where it reports a turn's tokens"
+            )
+        }
+        (None, false) => format!("{name}'s result message had no usage"),
+    };
+    Reported {
+        model,
+        tokens: end.tokens,
+        cost_usd,
+        no_cost,
+        no_tokens,
+    }
+}
+
+impl Engine {
+    /// What a budget asks of a turn on this task as this agent.
+    pub(super) fn budget_turn(task: &Value, agent: &AgentEntry) -> Turn {
+        Turn {
+            task_id: task["id"].as_i64().unwrap_or(0),
+            org: budgets::org_of(task),
+            account: agent.id.clone(),
+            workflow: task["workflow"].as_str().unwrap_or("").to_string(),
+        }
+    }
+
+    /// Once in a budget's period (and, for an `item` budget, once for the item): true the first time.
+    fn budget_mark(&self, b: &Budget, start: i64, kind: &str, key: &str) -> bool {
+        self.db(|c| {
+            db::exec(
+                c,
+                "INSERT OR IGNORE INTO budget_marks (budget, period_start, kind, key, ts) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![b.id, start, kind, key, now()],
+            )
+        })
+        .is_ok_and(|n| n > 0)
+    }
+
+    /// Before a turn starts: every budget that counts it is asked. One at or past its limit, with no turn the
+    /// person allowed left, refuses the turn. Called under the lock that starts turns one at a time, so two turns
+    /// cannot both take the last allowed one.
+    pub(super) fn budget_gate(&self, task: &Value, agent: &AgentEntry, by: &str) -> R<()> {
+        let all = self.agents().budgets.clone();
+        if all.is_empty() {
+            return Ok(());
+        }
+        let turn = Self::budget_turn(task, agent);
+        let task_id = turn.task_id;
+        let now = now();
+        let mut stops: Vec<(Budget, budgets::Status)> = Vec::new();
+        let mut lifted = Vec::new();
+        let mut warned = Vec::new();
+        let mut unmeasured = Vec::new();
+        for b in all.iter().filter(|b| b.scope.matches(&turn)) {
+            let item = (b.scope == budgets::Scope::Item).then_some(task_id);
+            let s = self.db(|c| budgets::status(c, b, item, now)).map_err(|e| {
+                // A budget that cannot be worked out stops the turn: it is not passed over as if there were none.
+                no(
+                    409,
+                    format!(
+                        "the budget {} could not be checked, so no turn it counts starts: {}",
+                        b.id, e.text
+                    ),
+                )
+            })?;
+            if s.over(b) {
+                if s.allowed_left > 0 {
+                    lifted.push((b.clone(), s));
+                } else {
+                    stops.push((b.clone(), s));
+                }
+                continue;
+            }
+            if s.warns(b) {
+                warned.push((b.clone(), s.clone()));
+            }
+            // Only for an agent whose program is one that may not report: what Claude Code reports is known.
+            let missing = match agent.kind.protocol() {
+                Protocol::Acp => {
+                    match self.db(|c| budgets::account_reported(c, &agent.id, b.measure))? {
+                        Ok(true) => None,
+                        Ok(false) => expected_missing(agent, b.measure),
+                        Err(why) => Some(why),
+                    }
+                }
+                _ => expected_missing(agent, b.measure),
+            };
+            if let Some(why) = missing {
+                unmeasured.push((b.clone(), s, why));
+            }
+        }
+        let key = |b: &Budget| match b.scope {
+            budgets::Scope::Item => task_id.to_string(),
+            _ => String::new(),
+        };
+        let detail = |b: &Budget, s: &budgets::Status| {
+            json!({"budget": b.id, "scope": b.scope.text(), "measure": b.measure.word(), "limit": b.limit,
+                "period": b.period.word(), "period_start": s.start, "period_end": s.end, "spent": s.spent,
+                "percent": (s.percent(b) * 10.0).round() / 10.0, "account": turn.account, "by": by})
+        };
+        if !stops.is_empty() {
+            let why: Vec<String> = stops
+                .iter()
+                .map(|(b, s)| {
+                    format!(
+                        "the budget {} ({}) is used up: {} of {} counted{}",
+                        b.id,
+                        b.in_words(),
+                        b.measure.amount(s.spent),
+                        b.measure.amount(b.limit),
+                        match s.end {
+                            Some(end) => format!(
+                                ", until {}",
+                                budgets::zone(b.tz.as_deref())
+                                    .map(|tz| budgets::shown(end, &tz))
+                                    .unwrap_or_default()
+                            ),
+                            None => String::new(),
+                        }
+                    )
+                })
+                .collect();
+            let lift = &stops[0].0.id;
+            let text = format!(
+                "no turn was started: {}. Nothing that was running was stopped. To go on, allow more turns \
+                 (POST /api/budgets/{lift}/allow with {{\"turns\": N}}) or raise the limit in the settings file.",
+                why.join("; ")
+            );
+            for (b, s) in &stops {
+                self.note(task_id, "workroom", "budget.stop", detail(b, s));
+            }
+            self.emit(
+                task_id,
+                0,
+                "note",
+                json!({"text": format!("Budget: {text}"), "error": true,
+                    "budget": {"stop": stops.iter().map(|(b, _)| b.id.clone()).collect::<Vec<_>>()}}),
+            );
+            return Err(no(409, text));
+        }
+        for (b, s) in &lifted {
+            let item = if b.scope == budgets::Scope::Item {
+                task_id
+            } else {
+                0
+            };
+            self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE budget_allowed SET used = used + 1 WHERE id = (SELECT id FROM budget_allowed \
+                     WHERE budget = ?1 AND period_start = ?2 AND item = ?3 AND used < turns ORDER BY id LIMIT 1)",
+                    params![b.id, s.start, item],
+                )
+            })?;
+            let mut d = detail(b, s);
+            d["allowed_turns_left"] = json!(s.allowed_left - 1);
+            self.note(task_id, "workroom", "budget.pass", d);
+            self.emit(
+                task_id,
+                0,
+                "note",
+                json!({"text": format!(
+                    "Budget {} ({}) is used up; this turn is one you allowed past it. {} more may start.",
+                    b.id, b.in_words(), s.allowed_left - 1
+                ), "budget": {"pass": b.id}}),
+            );
+        }
+        for (b, s) in &warned {
+            if self.budget_mark(b, s.start, "warn", &key(b)) {
+                self.note(task_id, "workroom", "budget.warn", detail(b, s));
+                self.emit(
+                    task_id,
+                    0,
+                    "note",
+                    json!({"text": format!(
+                        "Budget {} ({}) is {:.0}% used: {} of {}. The turn starts. At the limit no turn it counts starts.",
+                        b.id, b.in_words(), s.percent(b), b.measure.amount(s.spent), b.measure.amount(b.limit)
+                    ), "budget": {"warn": b.id}}),
+                );
+            }
+        }
+        for (b, s, why) in &unmeasured {
+            if self.budget_mark(
+                b,
+                s.start,
+                "unmeasured",
+                &format!("{}/{}", key(b), turn.account),
+            ) {
+                let mut d = detail(b, s);
+                d["why"] = json!(why);
+                self.note(task_id, "workroom", "budget.unmeasured", d);
+                self.emit(
+                    task_id,
+                    0,
+                    "note",
+                    json!({"text": format!(
+                        "Budget {} ({}) cannot count this turn, so it does not stop it: {why}. A budget in turns can.",
+                        b.id, b.in_words()
+                    ), "budget": {"unmeasured": b.id}}),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// The meter's row of a turn that has started.
+    pub(super) fn meter_begin(&self, turn_id: i64, task: &Value, agent: &AgentEntry, by: &str) {
+        let turn = Self::budget_turn(task, agent);
+        let done = self.db(|c| {
+            budgets::meter_start(
+                c,
+                turn_id,
+                &turn,
+                task["project_id"].as_i64().unwrap_or(0),
+                agent.kind.word(),
+                task["step"].as_str().unwrap_or(""),
+                by,
+                now(),
+            )
+        });
+        if let Err(e) = done {
+            eprintln!("workroom: turn {turn_id} is not in the meter: {}", e.text);
+        }
+    }
+
+    /// The meter's row of a turn that has ended, with what its program reported.
+    pub(super) fn meter_finish(&self, turn_id: i64, state: &str, reported: &Reported) {
+        if let Err(e) = self.db(|c| budgets::meter_end(c, turn_id, state, reported, now())) {
+            eprintln!(
+                "workroom: what turn {turn_id} used is not in the meter: {}",
+                e.text
+            );
+        }
+    }
+
+    // ------------------------------------------------------------------ the API
+
+    /// `GET /api/budgets`: each budget with how much of it is used in its period now.
+    pub fn budgets_view(&self) -> R<Value> {
+        let agents = self.agents();
+        let now = now();
+        let mut out = Vec::new();
+        for b in &agents.budgets {
+            let mut v = self.db(|c| budgets::view(c, b, now))?;
+            // An account's budget whose program is not expected to report its measure says so before any turn.
+            if let budgets::Scope::Account(id) = &b.scope {
+                let agent = std::iter::once(&agents.every)
+                    .chain(agents.projects.values())
+                    .chain(agents.choices.values())
+                    .find(|a| a.id == *id);
+                let known = agent.is_some()
+                    || agents.account(id).is_some()
+                    || AgentKind::ALL.iter().any(|k| k.word() == id);
+                if !known {
+                    v["problem"] = json!(format!(
+                        "there is no account {id}: this budget counts nothing"
+                    ));
+                }
+                let reported = self.db(|c| budgets::account_reported(c, id, b.measure))?;
+                let missing = match (agent, reported) {
+                    (Some(a), Ok(false)) => expected_missing(a, b.measure),
+                    (Some(a), Err(why)) if a.kind.protocol() == Protocol::Acp => Some(why),
+                    _ => None,
+                };
+                if let Some(why) = missing {
+                    v["cannot_measure"] = json!(why);
+                    if v["unmeasured"].as_array().is_none_or(Vec::is_empty) {
+                        v["spent"] = Value::Null;
+                        v["percent"] = Value::Null;
+                    }
+                }
+            }
+            out.push(v);
+        }
+        Ok(json!({
+            "budgets": out,
+            "file": settings::file_path().map(|p| p.display().to_string()),
+            "keys": BUDGET_KEYS,
+            "problem": self.agents_problem(),
+        }))
+    }
+
+    /// `GET /api/usage?by=account|org|item|day&since=`: what the meter holds, added up. Without `since`, this
+    /// month in the machine's time zone.
+    pub fn usage_view(&self, by: Option<&str>, since: Option<&str>) -> R<Value> {
+        let tz = jiff::tz::TimeZone::system();
+        let by = by.unwrap_or("account");
+        let since = match since {
+            Some(text) => budgets::since_of(text, &tz).map_err(|e| no(400, e))?,
+            None => {
+                budgets::bounds(budgets::Period::Month, &tz, now())
+                    .map_err(|e| no(500, e))?
+                    .0
+            }
+        };
+        let rows = {
+            let conn = lock(&self.db);
+            budgets::usage(&conn, by, since, &tz).map_err(|e| no(400, e))?
+        };
+        Ok(json!({"by": by, "since": since, "usage": rows,
+            "note": "Sums are of what the agent programs reported. A turn that reported no cost or no tokens is counted beside them, not as 0."}))
+    }
+
+    fn save_budgets(
+        self: &Arc<Self>,
+        before: &Settings,
+        after: &Settings,
+        action: &str,
+        mut detail: Value,
+    ) -> R<PathBuf> {
+        settings::check_all(after, None).map_err(|why| no(400, format!("not saved: {why}")))?;
+        let file = after
+            .save()
+            .map_err(|why| no(500, format!("not saved: {why}")))?;
+        detail["file"] = json!(file.display().to_string());
+        detail["via"] = json!("page");
+        if let Err(e) = self.rec("person", action, "settings", detail) {
+            let undone = before.save().is_ok();
+            return Err(no(
+                500,
+                format!(
+                    "the change could not be written to the record ({e}), so it {}",
+                    if undone {
+                        "was taken back"
+                    } else {
+                        "is in the file but NOT in the record"
+                    }
+                ),
+            ));
+        }
+        Ok(file)
+    }
+
+    /// A new budget: `{"id", "scope", "measure", "limit", "period", "tz", "warn_at"}`.
+    pub fn add_budget(self: &Arc<Self>, body: &Value) -> R<Value> {
+        let id = body["id"].as_str().unwrap_or("").trim().to_string();
+        budgets::id_ok(&id).map_err(|why| no(400, why))?;
+        let text = text_of(body, None);
+        let budget =
+            Budget::parse(&id, &text).map_err(|why| no(400, format!("not saved: {why}")))?;
+        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let before = Settings::load().map_err(unusable)?;
+        if before.budget_text(&id).is_some() {
+            return Err(no(409, format!("there is a budget {id} already")));
+        }
+        let mut after = before.clone();
+        after.put_budget(&id, Some(&text));
+        let file = self.save_budgets(&before, &after, "settings.budget.add", budget.json())?;
+        Ok(json!({
+            "ok": true, "budget": budget.json(),
+            "said": format!("Budget {id} saved to {}: {}. It is checked before each turn it counts, from the next one.",
+                file.display(), budget.in_words()),
+        }))
+    }
+
+    /// A budget changed in place. A key the body leaves out stays as it is; an empty value takes it out.
+    pub fn change_budget(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
+        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let before = Settings::load().map_err(unusable)?;
+        let was = before
+            .budget_text(id)
+            .ok_or_else(|| no(404, format!("there is no budget {id:?}")))?;
+        let text = text_of(body, Some(&was));
+        let budget =
+            Budget::parse(id, &text).map_err(|why| no(400, format!("not saved: {why}")))?;
+        if Budget::parse(id, &was).is_ok_and(|w| w == budget) {
+            return Ok(json!({"ok": true, "same": true, "budget": budget.json()}));
+        }
+        let mut after = before.clone();
+        after.put_budget(id, Some(&text));
+        let mut detail = budget.json();
+        detail["was"] = Budget::parse(id, &was)
+            .map(|w| w.json())
+            .unwrap_or(Value::Null);
+        let file = self.save_budgets(&before, &after, "settings.budget.change", detail)?;
+        Ok(json!({
+            "ok": true, "budget": budget.json(),
+            "said": format!("Budget {id} saved to {}: {}.", file.display(), budget.in_words()),
+        }))
+    }
+
+    /// A budget taken out of the file. The meter keeps what it counted.
+    pub fn remove_budget(self: &Arc<Self>, id: &str) -> R<Value> {
+        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let before = Settings::load().map_err(unusable)?;
+        let was = before
+            .budget_text(id)
+            .ok_or_else(|| no(404, format!("there is no budget {id:?}")))?;
+        let mut after = before.clone();
+        after.put_budget(id, None);
+        let detail = json!({"id": id, "scope": was.scope, "measure": was.measure, "limit": was.limit,
+            "period": was.period, "tz": was.tz, "warn_at": was.warn_at});
+        let file = self.save_budgets(&before, &after, "settings.budget.remove", detail)?;
+        Ok(json!({
+            "ok": true,
+            "said": format!("Budget {id} taken out of {}. Nothing is checked against it from the next turn on; what was metered stays.", file.display()),
+        }))
+    }
+
+    /// `POST /api/budgets/ID/allow {"turns": n}`: `n` more turns may start past this budget's limit in the
+    /// period it is in now. For an `item` budget, `{"item": N}` says for which item.
+    pub fn allow_budget(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
+        let agents = self.agents();
+        let b = agents
+            .budgets
+            .iter()
+            .find(|b| b.id == id)
+            .ok_or_else(|| no(404, format!("there is no budget {id:?}")))?;
+        let turns = body["turns"]
+            .as_i64()
+            .filter(|n| (1..=1000).contains(n))
+            .ok_or_else(|| {
+                no(
+                    400,
+                    "send {\"turns\": N}: how many more turns may start, from 1 to 1000",
+                )
+            })?;
+        let item = match (&b.scope, body["item"].as_i64()) {
+            (budgets::Scope::Item, Some(n)) => {
+                self.row("tasks", n)?;
+                n
+            }
+            (budgets::Scope::Item, None) => {
+                return Err(no(
+                    400,
+                    "this budget counts each item alone: send {\"turns\": N, \"item\": ID} to say for which item",
+                ))
+            }
+            _ => 0,
+        };
+        let _one = lock(&self.starting);
+        let s = self.db(|c| budgets::status(c, b, (item > 0).then_some(item), now()))?;
+        let detail = json!({"budget": b.id, "scope": b.scope.text(), "measure": b.measure.word(), "limit": b.limit,
+            "period": b.period.word(), "period_start": s.start, "period_end": s.end, "spent": s.spent,
+            "turns": turns, "item": if item > 0 { json!(item) } else { Value::Null }});
+        let subject = if item > 0 {
+            subject(item)
+        } else {
+            "settings".to_string()
+        };
+        // Written to the record first: a turn that goes past a limit goes by an allowance that is in the record.
+        self.rec("person", "budget.allow", &subject, detail)
+            .map_err(|e| {
+                no(
+                    500,
+                    format!("not allowed: it could not be written to the record ({e})"),
+                )
+            })?;
+        self.db(|c| {
+            db::exec(
+                c,
+                "INSERT INTO budget_allowed (budget, period_start, item, turns, ts) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![b.id, s.start, item, turns, now()],
+            )
+        })?;
+        let left = s.allowed_left + turns;
+        Ok(json!({
+            "ok": true, "budget": b.id, "allowed_turns_left": left, "period_end": s.end,
+            "said": format!(
+                "{left} more turn{} may start past the budget {id} {}{}. Send your message again, or choose the item's outcome again, to go on.",
+                if left == 1 { "" } else { "s" },
+                if b.period == budgets::Period::Total { "" } else { "in this period" },
+                if s.over(b) { "" } else { " (it is not used up now, so they are kept until it is)" },
+            ),
+        }))
+    }
+}
+
+/// A budget's values from the page's JSON: strings or numbers. With `was`, a key the body does not hold keeps
+/// its value.
+fn text_of(body: &Value, was: Option<&BudgetText>) -> BudgetText {
+    let pick = |key: &str, old: Option<&String>| match body.get(key) {
+        Some(Value::String(s)) => s.trim().to_string(),
+        Some(Value::Number(n)) => n.to_string(),
+        Some(Value::Null) | None => old.cloned().unwrap_or_default(),
+        Some(_) => "?".into(),
+    };
+    BudgetText {
+        scope: pick("scope", was.map(|w| &w.scope)),
+        measure: pick("measure", was.map(|w| &w.measure)),
+        limit: pick("limit", was.map(|w| &w.limit)),
+        period: pick("period", was.map(|w| &w.period)),
+        tz: pick("tz", was.map(|w| &w.tz)),
+        warn_at: pick("warn_at", was.map(|w| &w.warn_at)),
+    }
+}
+
+/// What a result message of Claude Code adds to the turn's tokens: its `usage` is of that one answer.
+pub(super) fn add_claude_usage(end: &mut TurnEnd, result: &Value) {
+    if let Some(t) = Tokens::of_claude(&result["usage"]) {
+        end.tokens = Some(end.tokens.unwrap_or_default().plus(t));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_change_keeps_what_the_body_leaves_out_and_takes_numbers_as_they_are_written() {
+        let was = BudgetText {
+            scope: "org:acme".into(),
+            measure: "usd".into(),
+            limit: "5".into(),
+            period: "month".into(),
+            tz: "UTC".into(),
+            warn_at: String::new(),
+        };
+        let raised = text_of(&json!({"limit": 7.5, "tz": ""}), Some(&was));
+        assert_eq!(
+            (
+                raised.limit.as_str(),
+                raised.tz.as_str(),
+                raised.scope.as_str()
+            ),
+            ("7.5", "", "org:acme")
+        );
+        let new = text_of(
+            &json!({"scope": " item ", "limit": 3, "warn_at": "90", "measure": true}),
+            None,
+        );
+        assert_eq!(
+            (
+                new.scope.as_str(),
+                new.limit.as_str(),
+                new.warn_at.as_str(),
+                new.measure.as_str()
+            ),
+            ("item", "3", "90", "?")
+        );
+    }
+
+    #[test]
+    fn what_a_program_did_not_report_is_unknown_with_the_reason_and_never_zero() {
+        let tokens = Tokens {
+            input: 1,
+            output: 2,
+            cache_read: 3,
+            cache_write: 4,
+        };
+        let with_result = || TurnEnd {
+            result: Some(json!({"subtype": "success"})),
+            tokens: Some(tokens),
+            model: "model-a".into(),
+            ..TurnEnd::default()
+        };
+        // Claude Code, signed in: its cost and tokens as reported, and the model that answered.
+        let r = reported(
+            AgentKind::Claude,
+            false,
+            "chosen",
+            &with_result(),
+            Some(0.25),
+        );
+        assert_eq!(
+            (
+                r.cost_usd,
+                r.tokens,
+                r.model.as_str(),
+                r.no_cost.as_str(),
+                r.no_tokens.as_str()
+            ),
+            (Some(0.25), Some(tokens), "model-a", "", "")
+        );
+        // A cost of 0 that was reported is 0; no cost reported is unknown.
+        assert_eq!(
+            reported(AgentKind::Claude, false, "", &with_result(), Some(0.0)).cost_usd,
+            Some(0.0)
+        );
+        let r = reported(AgentKind::Claude, false, "", &with_result(), None);
+        assert!(
+            r.cost_usd.is_none() && r.no_cost.contains("named no cost"),
+            "{r:?}"
+        );
+        // On a model server of the person's own, Claude Code's estimate is not kept; its tokens are.
+        let r = reported(AgentKind::Claude, true, "", &with_result(), Some(0.25));
+        assert!(
+            r.cost_usd.is_none()
+                && r.no_cost.contains("model server of your own")
+                && r.tokens == Some(tokens)
+        );
+        // No result at all: nothing is known, and the model is the one chosen for the task.
+        let r = reported(
+            AgentKind::Claude,
+            false,
+            "chosen",
+            &TurnEnd::default(),
+            None,
+        );
+        assert!(r.cost_usd.is_none() && r.tokens.is_none() && r.model == "chosen");
+        assert!(
+            r.no_cost.contains("without a result message")
+                && r.no_tokens.contains("without a result message")
+        );
+        // An ACP agent: no cost, a cost in another unit, a cost in dollars; never tokens.
+        let r = reported(AgentKind::Copilot, false, "", &TurnEnd::default(), None);
+        assert!(
+            r.cost_usd.is_none()
+                && r.no_cost.contains("Copilot CLI reported no cost")
+                && r.no_tokens.contains("reports no tokens")
+        );
+        let credits = TurnEnd {
+            acp_cost: Some((3.0, "credits".into())),
+            ..TurnEnd::default()
+        };
+        let r = reported(AgentKind::Antigravity, false, "", &credits, None);
+        assert!(
+            r.cost_usd.is_none() && r.no_cost.contains("a cost in credits, not in US dollars"),
+            "{r:?}"
+        );
+        let odd = TurnEnd {
+            acp_cost: Some((3.0, "<b>very long unit name</b>".into())),
+            ..TurnEnd::default()
+        };
+        assert!(reported(AgentKind::Acp, false, "", &odd, None)
+            .no_cost
+            .contains("a cost in another unit"));
+        let r = reported(AgentKind::Acp, false, "", &TurnEnd::default(), Some(0.02));
+        assert_eq!((r.cost_usd, r.no_cost.as_str()), (Some(0.02), ""));
+        // Before a turn: what is expected of each program.
+        assert!(no_acp_tokens("X").starts_with("X reports no tokens"));
+    }
+
+    #[test]
+    fn the_result_messages_of_one_turn_add_up_and_a_result_without_usage_adds_nothing() {
+        let mut end = TurnEnd::default();
+        add_claude_usage(&mut end, &json!({"total_cost_usd": 0.1}));
+        assert_eq!(end.tokens, None);
+        let usage = json!({"usage": {"input_tokens": 10, "output_tokens": 20, "cache_read_input_tokens": 300,
+            "cache_creation_input_tokens": 40}});
+        add_claude_usage(&mut end, &usage);
+        add_claude_usage(&mut end, &usage);
+        assert_eq!(
+            end.tokens,
+            Some(Tokens {
+                input: 20,
+                output: 40,
+                cache_read: 600,
+                cache_write: 80
+            })
+        );
+    }
+}
