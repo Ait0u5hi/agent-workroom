@@ -3427,7 +3427,8 @@ def review_example(base, others):
         check(listed["build-and-review"]["ok"] and not listed["build-and-review"].get("problems") and listed["build-and-review"]["warnings"] == [] and got["text"] == text
               and [a["id"] for a in h.ok("GET", "/api/agents")["agents"]] == ["builder", "reviewer"]
               and (steps["build"]["agent"], steps["build"]["prompt"], steps["review"]["agent"], steps["review"]["prompt"]) == ("builder", "prompts/build.md", "reviewer", "prompts/review.md")
-              and (steps["review"]["access"], steps["review"]["show"], steps["build"]["access"], steps["build"]["show"]) == ("read", ["diff", "last_message"], "write", ["last_message"])
+              and (steps["review"]["access"], steps["review"]["show"], steps["build"]["access"], steps["build"]["show"]) == ("read", ["diff", "last_message", "command_output"], "write", ["last_message"])
+              and "cannot run commands" in (root / "prompts" / "review.md").read_text() and "test results" in (root / "prompts" / "review.md").read_text()
               and "REVIEW.md" not in text + (root / "prompts" / "build.md").read_text() + (root / "prompts" / "review.md").read_text()
               and steps["review"]["max_visits"] == 3 and steps["build"]["max_visits"] == 3 and steps["review"]["on_cap"] == "needs-me" and steps["review"]["manual"] is False
               and {("build", "review", "done", "outcome"), ("review", "approval", "approve", "outcome"), ("review", "build", "changes", "outcome"),

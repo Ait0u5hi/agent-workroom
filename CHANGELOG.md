@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The example review workflow (`docs/examples/workflows`) shows its reviewer the output of the last command a
+  step ran on the item (`show: [diff, last_message, command_output]`), and its prompt says that the step cannot
+  run commands and that the results given are the ones to judge by. Before, a reviewer that only reads tried
+  to run the tests and was refused each time.
 - An outcome you choose by hand can carry your reason: `POST /api/tasks/N/outcome {"word": W, "message": "..."}`.
   The message is recorded with the move (`task.move`), shown in the item's conversation, and told once to the
   next agent a step starts on the item, as "The person chose W: ...". Without `message` nothing changes.

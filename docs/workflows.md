@@ -145,10 +145,16 @@ What the example's review step is, and is not:
 - **It only reads.** The step says `access: read`, so the reviewing agent runs with the work read-only, nothing it
   writes is brought back or committed, and its requests to change a file are refused
   ([A step that only reads](#a-step-that-only-reads)). It is still an agent with its own network list and sign-in.
-- **It sees the change, and what the builder said.** The step says `show: [diff, last_message]`: the reviewer is
-  told the change on the item's branch against where the work started and the builder's last message, besides
-  the step's prompt, the item and the outcome words ([What a step shows its agent](#what-a-step-shows-its-agent)).
-  It reads the files too, as they are in the item's last commit and worktree.
+- **It sees the change, and what the builder said.** The step says `show: [diff, last_message, command_output]`:
+  the reviewer is told the change on the item's branch against where the work started and the builder's last
+  message, besides the step's prompt, the item and the outcome words
+  ([What a step shows its agent](#what-a-step-shows-its-agent)). It reads the files too, as they are in the
+  item's last commit and worktree.
+- **It runs nothing, so test results are shown to it.** A step that only reads refuses every command that does
+  more than read, the tests included, and the example's prompt tells the reviewer not to try. `command_output`
+  gives it the end of the output of the last `run_command` on the item, with its result. The example has no
+  such command, because which one it is depends on your project: put a step with a `run_command` between
+  `build` and `review`, as in the workflow above, and its output reaches the reviewer.
 - **Its findings are its reply.** The builder's step says `show: [last_message]`, so when the reviewer ends with
   `changes` the builder is given what the reviewer wrote. No file in the work carries the findings, and none is
   left there.
