@@ -333,6 +333,23 @@ impl Engine {
         }
         let tools = agent.tool_binds();
         start.ro_binds.extend(tools.iter().cloned());
+        // The task's tools (MCP servers): a program's file where the fence does not show it already, and for
+        // Claude Code the list of exactly these servers, in a folder of Workroom's that the sandbox cannot write.
+        start.ro_binds.extend(agent.mcp_binds());
+        if claude && !agent.mcp.is_empty() {
+            let shown = self.home.join("mcp").join(format!("s{sid}"));
+            let list = agent::mcp::claude_config(&agent.mcp).to_string();
+            make_private_dir(&shown)
+                .and_then(|()| {
+                    std::fs::write(shown.join("servers.json"), list)
+                        .map_err(|e| format!("cannot write {}: {e}", shown.display()))
+                })
+                .map_err(|e| fail("the list of the agent's tools could not be written", e))?;
+            start.ro_binds.push((
+                shown.to_string_lossy().into_owned(),
+                entry::FENCED_MCP_DIR.to_string(),
+            ));
+        }
         start.ro_binds.extend(agent.extra_ro.iter().cloned());
         let wall_lines = if claude {
             let mut lines = wall::lines(wall::replaced_by(&agent.extra_ro));
@@ -428,6 +445,25 @@ impl Engine {
             .map(|(src, dst)| format!("tools: {src}, read-only at {dst}"))
             .collect();
         lines.extend(tools.iter().cloned());
+        let mcp: Vec<String> = agent
+            .mcp
+            .iter()
+            .map(|m| match (&m.server.transport, &m.bind) {
+                (agent::mcp::Transport::Http { url, host, port }, _) => format!(
+                    "tool (MCP server) {}: the remote server {url}; {host}:{port} is on this task's network list for it",
+                    m.server.id
+                ),
+                (_, Some((src, dst))) => format!(
+                    "tool (MCP server) {}: the program {src}, read-only at {dst}, run inside this sandbox",
+                    m.server.id
+                ),
+                (_, None) => format!(
+                    "tool (MCP server) {}: the program {}, run inside this sandbox",
+                    m.server.id, m.command
+                ),
+            })
+            .collect();
+        lines.extend(mcp.iter().cloned());
         let network = agent.reaches();
         if let Some(server) = &agent.server {
             lines.push(format!(
@@ -465,6 +501,7 @@ impl Engine {
                 },
                 "handed_in": {"files": handed.files, "dirs": handed.dirs, "bytes": handed.bytes, "left_out": left_out},
                 "fence": lines, "wall": wall_lines, "tools": tools,
+                "mcp": agent.mcp.iter().map(|m| m.server.json()).collect::<Vec<_>>(),
             }),
         );
         let live = Arc::new(Live {

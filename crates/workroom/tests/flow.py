@@ -967,9 +967,9 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(again["agent"]["id"] == "careful-reviewer-2", "a second with the same name gets a file of its own", str(again))
         w.ok("POST", "/api/agents/careful-reviewer", {"name": "Careful reviewer", "kind": "claude", "model": "fable", "effort": "high", "instructions": "Look for what breaks."})
         check("model: fable" in f.read_text() and "effort: high" in f.read_text(), "a change writes the file again", f.read_text())
-        (folder / "by-hand.md").write_text("---\nname: By hand\nkind: copilot\ntools: all\n---\n")
+        (folder / "by-hand.md").write_text("---\nname: By hand\nkind: copilot\nnetwork: all\n---\n")
         listed = {x["id"]: x for x in w.ok("GET", "/api/agents")["agents"]}
-        check(listed["by-hand"]["ok"] is False and "tools" in listed["by-hand"]["problem"] and listed["careful-reviewer"]["model"] == "fable",
+        check(listed["by-hand"]["ok"] is False and "network" in listed["by-hand"]["problem"] and listed["careful-reviewer"]["model"] == "fable",
               "a file written by hand is read as it is; one with a key Workroom does not know is shown with what is wrong, not quietly used", str(listed.get("by-hand")))
         w.ok("POST", "/api/agents/careful-reviewer-2/remove")
         check(not (folder / "careful-reviewer-2.md").exists(), "a named agent can be removed")
