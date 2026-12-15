@@ -22,6 +22,19 @@
 //! runs that kind's program as it is found on PATH, with that kind's sign-in and network list, and its project's
 //! tool folders, folders shown and rules.
 //!
+//! An account is a login a person already has: an agent program with the folder that program keeps one login in
+//! (`agent::accounts`). Each is a table of the same file, named by a short id:
+//!
+//!   [accounts.work]
+//!   kind = "claude"
+//!   label = "Work plan"
+//!   login_dir = "~/.claude-work"
+//!
+//! Each kind's own default login is an account without being written, named by the kind's word. `agent.kinds` names
+//! accounts by their id beside kinds, and a task chosen to run as one runs that kind's program with that account's
+//! sign-in file. The tables are changed from the page (`/api/accounts`) or in a text editor; `workroom config` reads
+//! and checks them but has no command that writes them.
+//!
 //!   workroom config path | list | get KEY | set KEY VALUE | unset KEY
 //!   workroom config project DIR list | get KEY | set KEY VALUE | unset KEY
 
@@ -30,6 +43,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use agent::accounts::Account;
 use agent::entry::AgentEntry;
 use agent::kinds::AgentKind;
 
@@ -60,7 +74,7 @@ pub const KEYS: [(&str, &str, &str); 16] = [
     (
         "agent.kinds",
         "WORKROOM_AGENT_KINDS",
-        "more agent programs a person may choose for a task, in place of agent.kind: claude, antigravity, copilot, split at commas (default none)",
+        "more agent programs a person may choose for a task, in place of agent.kind: claude, antigravity, copilot, or the id of an account ([accounts.ID]), split at commas (default none)",
     ),
     (
         "agent.program",
@@ -173,6 +187,12 @@ const FOLLOW_THE_KIND: [&str; 4] = [
 /// The table of the file that holds the projects' own settings, one table per project folder.
 const PROJECTS: &str = "projects";
 
+/// The table of the file that holds the accounts, one table per account id.
+const ACCOUNTS: &str = "accounts";
+
+/// What an account's table may hold. `login_dir` is for a kind whose folder can be moved (claude, copilot).
+pub const ACCOUNT_KEYS: [&str; 4] = ["kind", "label", "login_dir", "program"];
+
 /// Settings whose empty value means the default, not none.
 const EMPTY_IS_DEFAULT: [&str; 10] = [
     "agent.kind",
@@ -254,6 +274,8 @@ fn check_doc(doc: &DocumentMut, path: &Path) -> Result<(), String> {
     for (name, item) in doc.iter() {
         if name == PROJECTS {
             check_projects(item, path)?;
+        } else if name == ACCOUNTS {
+            check_accounts(item, path)?;
         } else if let Some(table) = item.as_table_like() {
             for (inner, item) in table.iter() {
                 let key = format!("{name}.{inner}");
@@ -317,6 +339,56 @@ fn check_projects(item: &Item, path: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// `[accounts.ID]` tables: each named by a short id, each with only the keys an account has, as strings. What the
+/// values mean (the kind, where the login folder lies) is checked with the rest of the settings ([`accounts_of`]).
+fn check_accounts(item: &Item, path: &Path) -> Result<(), String> {
+    let at = path.display();
+    let accounts = item.as_table_like().ok_or(format!(
+        "{at}: {ACCOUNTS} is a table of accounts, as [{ACCOUNTS}.work]"
+    ))?;
+    for (id, item) in accounts.iter() {
+        agent::accounts::id_ok(id).map_err(|why| format!("{at}: [{ACCOUNTS}.{id}]: {why}"))?;
+        let table = item.as_table_like().ok_or(format!(
+            "{at}: [{ACCOUNTS}.{id}] must be a table with {}",
+            ACCOUNT_KEYS.join(", ")
+        ))?;
+        for (key, item) in table.iter() {
+            if !ACCOUNT_KEYS.contains(&key) {
+                return Err(format!(
+                    "{at}: {key} in [{ACCOUNTS}.{id}] is not something an account has ({})",
+                    ACCOUNT_KEYS.join(", ")
+                ));
+            }
+            if item.as_str().is_none() {
+                return Err(format!(
+                    "{at}: {key} in [{ACCOUNTS}.{id}] must be a string in quotes"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// An account as its table says it, each value a string. Empty is not set.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccountText {
+    pub kind: String,
+    pub label: String,
+    pub login_dir: String,
+    pub program: String,
+}
+
+impl AccountText {
+    fn pairs(&self) -> [(&'static str, &str); 4] {
+        [
+            ("kind", &self.kind),
+            ("label", &self.label),
+            ("login_dir", &self.login_dir),
+            ("program", &self.program),
+        ]
+    }
 }
 
 fn project_table<'a>(doc: &'a DocumentMut, dir: &str) -> Option<&'a dyn toml_edit::TableLike> {
@@ -390,6 +462,75 @@ impl Settings {
         match key_of_env(name) {
             Some(key) => self.get(key).map(|(v, _)| v),
             None => env(name),
+        }
+    }
+
+    /// The ids of the accounts in the file, in the file's order.
+    pub fn account_ids(&self) -> Vec<String> {
+        self.doc
+            .get(ACCOUNTS)
+            .and_then(Item::as_table_like)
+            .map(|t| t.iter().map(|(k, _)| k.to_string()).collect())
+            .unwrap_or_default()
+    }
+
+    /// An account's table, as written.
+    pub fn account_text(&self, id: &str) -> Option<AccountText> {
+        let table = self
+            .doc
+            .get(ACCOUNTS)?
+            .as_table_like()?
+            .get(id)?
+            .as_table_like()?;
+        let s = |key: &str| {
+            table
+                .get(key)
+                .and_then(Item::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        };
+        Some(AccountText {
+            kind: s("kind"),
+            label: s("label"),
+            login_dir: s("login_dir"),
+            program: s("program"),
+        })
+    }
+
+    /// Write an account's table, or take it out. Values that are empty are left out; the last account takes the
+    /// table of accounts with it.
+    pub(crate) fn put_account(&mut self, id: &str, new: Option<&AccountText>) {
+        let root = self.doc.as_table_mut();
+        if new.is_some() && !root.contains_key(ACCOUNTS) {
+            let mut t = Table::new();
+            t.set_implicit(true);
+            root.insert(ACCOUNTS, Item::Table(t));
+        }
+        let Some(accounts) = root.get_mut(ACCOUNTS).and_then(Item::as_table_like_mut) else {
+            return;
+        };
+        match new {
+            Some(text) => {
+                if !accounts.contains_key(id) {
+                    accounts.insert(id, Item::Table(Table::new()));
+                }
+                if let Some(table) = accounts.get_mut(id).and_then(Item::as_table_like_mut) {
+                    for (key, v) in text.pairs() {
+                        if v.is_empty() {
+                            table.remove(key);
+                        } else {
+                            table.insert(key, value(v));
+                        }
+                    }
+                }
+            }
+            None => {
+                accounts.remove(id);
+            }
+        }
+        if accounts.is_empty() {
+            root.remove(ACCOUNTS);
         }
     }
 
@@ -654,17 +795,109 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
         Some(key) => pick(key),
         None => env(name),
     };
-    agent::entry::agent_from_lookup(user_home.as_deref(), &home, &global)?;
+    let accounts = accounts_of(settings, user_home.as_deref(), &home, &[])?;
+    let kept = kept_places(&accounts, &global);
+    agent::entry::agent_from_lookup(user_home.as_deref(), &home, &global, &kept)?;
     for dir in settings.project_dirs() {
-        agent::entry::agent_from_lookup(user_home.as_deref(), &home, &|name| {
-            settings.project_var_with(&dir, name, &global)
-        })
+        agent::entry::agent_from_lookup(
+            user_home.as_deref(),
+            &home,
+            &|name| settings.project_var_with(&dir, name, &global),
+            &kept,
+        )
         .map_err(|why| format!("in the settings of the project {dir}: {why}"))?;
     }
-    agents_to_choose(user_home.as_deref(), &home, &global, settings, &|program| {
-        agent::entry::find_program(program).is_some()
-    })?;
+    agents_to_choose(
+        user_home.as_deref(),
+        &home,
+        &global,
+        settings,
+        &accounts,
+        &|program| agent::entry::find_program(program).is_some(),
+    )?;
     Ok(())
+}
+
+/// The accounts of the file, each checked: its kind is one Workroom knows, its login folder is one an account may
+/// have (`agent::accounts::login_dir`), an open ACP agent names its program, and no two accounts of a kind share a
+/// login. `projects` are more project folders a login folder must not meet, besides those with settings of their own
+/// in the file: a running Workroom gives the projects it knows.
+pub fn accounts_of(
+    settings: &Settings,
+    user_home: Option<&Path>,
+    data: &Path,
+    projects: &[PathBuf],
+) -> Result<Vec<Account>, String> {
+    let mut all: Vec<PathBuf> = settings
+        .project_dirs()
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    all.extend(projects.iter().cloned());
+    let mut out: Vec<Account> = Vec::new();
+    for id in settings.account_ids() {
+        let at = |why: String| format!("[{ACCOUNTS}.{id}]: {why}");
+        agent::accounts::id_ok(&id).map_err(at)?;
+        let text = settings.account_text(&id).unwrap_or_default();
+        if text.kind.is_empty() {
+            return Err(at(
+                "an account needs its kind: claude, copilot, antigravity or acp".into(),
+            ));
+        }
+        let kind = AgentKind::parse(Some(&text.kind))
+            .map_err(|why| at(why.replacen("agent.kind", "kind", 1)))?;
+        for (key, v) in text.pairs() {
+            let max = if key == "label" {
+                agent::accounts::MAX_LABEL
+            } else {
+                1024
+            };
+            if v.chars().count() > max || v.chars().any(char::is_control) {
+                return Err(at(format!(
+                    "{key} is one line of plain text, of at most {max} characters"
+                )));
+            }
+        }
+        let login_dir = match text.login_dir.as_str() {
+            "" => None,
+            dir => Some(agent::accounts::login_dir(kind, dir, user_home, data, &all).map_err(at)?),
+        };
+        let program = Some(text.program.clone()).filter(|p| !p.is_empty());
+        if kind == AgentKind::Acp && program.is_none() {
+            return Err(at(
+                "an account of an open ACP agent needs its program".into()
+            ));
+        }
+        // An account is a program and the place of one login: a second name for the same login is a mistake.
+        if let Some(twin) = out
+            .iter()
+            .find(|a| a.kind == kind && a.login_dir == login_dir && a.program == program)
+        {
+            return Err(at(format!(
+                "is the same login as the account {}: the same program and login folder",
+                twin.id
+            )));
+        }
+        out.push(Account {
+            id,
+            kind,
+            label: text.label,
+            login_dir,
+            program,
+        });
+    }
+    Ok(out)
+}
+
+/// What no agent is shown as a tool folder, whichever login it runs with: every account's login folder and sign-in
+/// file, and the sign-in file set for every project (`agent.login_file`).
+pub fn kept_places(accounts: &[Account], every: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = accounts.iter().flat_map(Account::kept).collect();
+    if let Some(file) = every("WORKROOM_AGENT_LOGIN_FILE").filter(|f| !f.is_empty() && f != "none")
+    {
+        out.push(PathBuf::from(file));
+    }
+    out
 }
 
 /// Every agent as the settings say: the one every project has, each project's own, and what each project sets of its
@@ -675,8 +908,11 @@ pub struct Agents {
     pub every: AgentEntry,
     pub projects: BTreeMap<String, AgentEntry>,
     pub own: BTreeMap<String, Vec<(&'static str, String)>>,
-    /// The agents a person may choose for a task in place of the one its project runs (`agent.kinds`).
+    /// The agents a person may choose for a task in place of the one its project runs (`agent.kinds`): kinds, and
+    /// accounts by their id.
     pub choices: TaskAgents,
+    /// The accounts of the settings file, whether or not `agent.kinds` offers them for a task.
+    pub accounts: Vec<Account>,
     /// What `agent.kinds` names that is left out because its program is not found, in words for the person.
     pub left_out: Vec<String>,
 }
@@ -687,7 +923,10 @@ impl Agents {
         user_home: Option<&Path>,
         data: &Path,
     ) -> Result<Agents, String> {
-        let every = agent::entry::agent_from_lookup(user_home, data, &|name| settings.var(name))?;
+        let accounts = accounts_of(settings, user_home, data, &[])?;
+        let kept = kept_places(&accounts, &|name| settings.var(name));
+        let every =
+            agent::entry::agent_from_lookup(user_home, data, &|name| settings.var(name), &kept)?;
         let projects = project_agents(settings, user_home, data)?;
         let own = settings
             .project_dirs()
@@ -703,6 +942,7 @@ impl Agents {
             projects,
             own,
             choices,
+            accounts,
             left_out,
         })
     }
@@ -725,15 +965,25 @@ impl Agents {
         out
     }
 
-    /// The agent of the kind named by its word, as offered for a task on the project in `dir`. The empty word is the
-    /// project's own.
+    /// The agent named by a kind's word or by an account's id, as offered for a task on the project in `dir`. The
+    /// empty word is the project's own. A name that is not offered gives none: never another login of the same kind.
     pub fn of_kind(&self, dir: &str, kind: &str) -> Option<&AgentEntry> {
         if kind.is_empty() {
             return Some(self.for_dir(dir));
         }
-        self.offered(dir)
-            .into_iter()
-            .find(|a| a.kind.word() == kind)
+        self.offered(dir).into_iter().find(|a| a.id == kind)
+    }
+
+    /// The account an agent runs as, when it is one of the file's.
+    pub fn account(&self, id: &str) -> Option<&Account> {
+        self.accounts.iter().find(|a| a.id == id)
+    }
+
+    /// An offered agent's name for a person: the account's, or the program's.
+    pub fn name_of(&self, agent: &AgentEntry) -> String {
+        self.account(&agent.id)
+            .map(Account::name)
+            .unwrap_or_else(|| agent.kind.name().to_string())
     }
 
     /// The agent for work on the project in `dir`: with the project's own settings, when it has some.
@@ -749,20 +999,36 @@ pub fn project_agents(
     user_home: Option<&Path>,
     data: &Path,
 ) -> Result<BTreeMap<String, AgentEntry>, String> {
+    let accounts = accounts_of(settings, user_home, data, &[])?;
+    let kept = kept_places(&accounts, &|name| settings.var(name));
     let mut out = BTreeMap::new();
     for dir in settings.project_dirs() {
-        let agent = agent::entry::agent_from_lookup(user_home, data, &|name| {
-            settings.project_var(&dir, name)
-        })
+        let agent = agent::entry::agent_from_lookup(
+            user_home,
+            data,
+            &|name| settings.project_var(&dir, name),
+            &kept,
+        )
         .map_err(|why| format!("in the settings of the project {dir}: {why}"))?;
         out.insert(dir, agent);
     }
     Ok(out)
 }
 
-/// The kinds a person may choose for a task besides the one its project runs (`agent.kinds`), each once. `acp` is not
-/// one: it needs a program of its own, which is set for `agent.kind` only.
-pub fn other_kinds(every: &dyn Fn(&str) -> Option<String>) -> Result<Vec<AgentKind>, String> {
+/// One name of `agent.kinds`: a kind, which is that kind's own default login, or an account of the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Chosen {
+    Kind(AgentKind),
+    Account(Account),
+}
+
+/// What a person may choose for a task besides the agent its project runs (`agent.kinds`), each once: kinds by their
+/// word and accounts by their id. `acp` is not one: it needs a program of its own, which is set for `agent.kind` or
+/// in an account. A word that is neither is refused, not skipped: a task must not quietly lose an agent to a typo.
+pub fn chosen(
+    every: &dyn Fn(&str) -> Option<String>,
+    accounts: &[Account],
+) -> Result<Vec<Chosen>, String> {
     let mut out = Vec::new();
     for word in every("WORKROOM_AGENT_KINDS")
         .unwrap_or_default()
@@ -770,17 +1036,48 @@ pub fn other_kinds(every: &dyn Fn(&str) -> Option<String>) -> Result<Vec<AgentKi
         .map(str::trim)
         .filter(|w| !w.is_empty())
     {
-        let kind = AgentKind::parse(Some(word)).map_err(|why| format!("agent.kinds: {why}"))?;
-        if kind == AgentKind::Acp {
-            return Err(
-                "agent.kinds: acp needs a program of its own, so it can only be agent.kind".into(),
-            );
-        }
-        if !out.contains(&kind) {
-            out.push(kind);
+        let one = match accounts.iter().find(|a| a.id == word) {
+            Some(account) => Chosen::Account(account.clone()),
+            None => {
+                let kind = AgentKind::parse(Some(word)).map_err(|why| {
+                    format!(
+                        "agent.kinds: {}, or the id of an account in [{ACCOUNTS}]",
+                        why.trim_start_matches("agent.kind ")
+                    )
+                })?;
+                if kind == AgentKind::Acp {
+                    return Err(
+                        "agent.kinds: acp needs a program of its own, so it can only be agent.kind or an account"
+                            .into(),
+                    );
+                }
+                Chosen::Kind(kind)
+            }
+        };
+        if !out.contains(&one) {
+            out.push(one);
         }
     }
     Ok(out)
+}
+
+/// The value of a setting for an agent that runs as `account`, chosen for a task: the account's own program and
+/// sign-in file where it names them, and for the rest what an agent of its kind gets ([`value_for_kind`]): the
+/// kind's network list and words, and the project's tool folders, folders shown and rules. An account with a login
+/// folder is given that folder's sign-in file and no other, whether or not the file is there.
+pub fn value_for_account(
+    account: &Account,
+    name: &str,
+    base: &dyn Fn(&str) -> Option<String>,
+    every: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+    match name {
+        "WORKROOM_AGENT_PROGRAM" if account.program.is_some() => account.program.clone(),
+        "WORKROOM_AGENT_LOGIN_FILE" if account.login_dir.is_some() => account
+            .login_file()
+            .map(|f| f.to_string_lossy().into_owned()),
+        _ => value_for_kind(account.kind, name, base, every),
+    }
 }
 
 /// The value of a setting for an agent of `kind` chosen for a task, where `base` gives the values of the agent its
@@ -812,8 +1109,9 @@ pub fn value_for_kind(
 }
 
 /// The agents a person may choose for a task in place of the one its project runs: by the project's folder (`""` for
-/// the projects with no settings of their own), then the kind's word. A kind the project runs anyway is not in it.
-pub type TaskAgents = BTreeMap<(String, &'static str), AgentEntry>;
+/// the projects with no settings of their own), then the kind's word or the account's id, which is the entry's `id`.
+/// A kind the project runs anyway is not in it.
+pub type TaskAgents = BTreeMap<(String, String), AgentEntry>;
 
 /// The agents a person may choose for a task, and what `agent.kinds` names that is left out: a kind whose program is not
 /// found (`found` says whether one is), with words for the person. A missing program does not stop the start: its kind
@@ -824,9 +1122,11 @@ fn agents_to_choose(
     data: &Path,
     every: &dyn Fn(&str) -> Option<String>,
     settings: &Settings,
+    accounts: &[Account],
     found: &dyn Fn(&str) -> bool,
 ) -> Result<(TaskAgents, Vec<String>), String> {
-    let kinds = other_kinds(every)?;
+    let kinds = chosen(every, accounts)?;
+    let kept = kept_places(accounts, every);
     let mut out = BTreeMap::new();
     let mut left_out: Vec<String> = Vec::new();
     if kinds.is_empty() {
@@ -843,34 +1143,43 @@ fn agents_to_choose(
             }
         };
         let own = AgentKind::parse(base("WORKROOM_AGENT_KIND").as_deref())?;
-        for kind in kinds.iter().copied().filter(|k| *k != own) {
-            let lookup = |name: &str| value_for_kind(kind, name, &base, every);
+        for one in &kinds {
+            let (kind, id, name) = match one {
+                // The project's own kind is its own agent already.
+                Chosen::Kind(kind) if *kind == own => continue,
+                Chosen::Kind(kind) => (*kind, kind.word().to_string(), kind.name().to_string()),
+                Chosen::Account(a) => (a.kind, a.id.clone(), a.name()),
+            };
+            let lookup = |name: &str| match one {
+                Chosen::Kind(kind) => value_for_kind(*kind, name, &base, every),
+                Chosen::Account(a) => value_for_account(a, name, &base, every),
+            };
             let program = lookup("WORKROOM_AGENT_PROGRAM")
                 .filter(|p| !p.is_empty())
                 .or_else(|| kind.program().map(str::to_string))
                 .unwrap_or_default();
             if !found(&program) {
                 let why = format!(
-                    "agent.kinds names {}, but its program `{program}` was not found: tasks are not offered {} until \
-                     it is installed and Workroom starts again",
-                    kind.word(),
-                    kind.name()
+                    "agent.kinds names {id}, but its program `{program}` was not found: tasks are not offered {name} \
+                     until it is installed and Workroom starts again"
                 );
                 if !left_out.contains(&why) {
                     left_out.push(why);
                 }
                 continue;
             }
-            let agent =
-                agent::entry::agent_from_lookup(user_home, data, &lookup).map_err(|why| {
+            let mut agent = agent::entry::agent_from_lookup(user_home, data, &lookup, &kept)
+                .map_err(|why| {
                     let place = if dir.is_empty() {
                         String::new()
                     } else {
                         format!(" in the settings of the project {dir}")
                     };
-                    format!("agent.kinds names {}{place}: {why}", kind.word())
+                    format!("agent.kinds names {id}{place}: {why}")
                 })?;
-            out.insert((dir.clone(), kind.word()), agent);
+            // An account's agent is named by the account: its sessions, its record entries and its task.
+            agent.id = id.clone();
+            out.insert((dir.clone(), id), agent);
         }
     }
     Ok((out, left_out))
@@ -883,11 +1192,13 @@ pub fn task_agents(
     user_home: Option<&Path>,
     data: &Path,
 ) -> Result<(TaskAgents, Vec<String>), String> {
+    let accounts = accounts_of(settings, user_home, data, &[])?;
     agents_to_choose(
         user_home,
         data,
         &|name| settings.var(name),
         settings,
+        &accounts,
         &|program| agent::entry::find_program(program).is_some(),
     )
 }
@@ -902,6 +1213,10 @@ fn usage() -> ExitCode {
     eprintln!(
         "a project's own settings, used in place of these for its agents: {}",
         PROJECT_KEYS.join(", ")
+    );
+    eprintln!(
+        "accounts are tables of the file, [accounts.ID] with {}: change them from the page or in a text editor",
+        ACCOUNT_KEYS.join(", ")
     );
     ExitCode::from(2)
 }
@@ -1303,8 +1618,11 @@ mod tests {
         .unwrap();
         let every = |n: &str| key_of_env(n).and_then(|k| s.file_value(k));
         assert_eq!(
-            other_kinds(&every).unwrap(),
-            vec![AgentKind::Copilot, AgentKind::Antigravity],
+            chosen(&every, &[]).unwrap(),
+            vec![
+                Chosen::Kind(AgentKind::Copilot),
+                Chosen::Kind(AgentKind::Antigravity)
+            ],
             "each kind once, in the order given"
         );
         let game = |n: &str| s.project_var_with("/srv/game", n, &every);
@@ -1354,7 +1672,7 @@ mod tests {
         );
         for bad in ["acp", "gemini"] {
             let only = |n: &str| (n == "WORKROOM_AGENT_KINDS").then(|| bad.to_string());
-            assert!(other_kinds(&only).is_err(), "{bad} is refused");
+            assert!(chosen(&only, &[]).is_err(), "{bad} is refused");
         }
     }
 
@@ -1366,11 +1684,12 @@ mod tests {
         .unwrap();
         let every = |n: &str| key_of_env(n).and_then(|k| s.file_value(k));
         let asked = std::cell::RefCell::new(Vec::new());
-        let (agents, left_out) = agents_to_choose(None, Path::new("/srv/data"), &every, &s, &|p| {
-            asked.borrow_mut().push(p.to_string());
-            false
-        })
-        .unwrap();
+        let (agents, left_out) =
+            agents_to_choose(None, Path::new("/srv/data"), &every, &s, &[], &|p| {
+                asked.borrow_mut().push(p.to_string());
+                false
+            })
+            .unwrap();
         assert!(agents.is_empty(), "nothing is offered without its program");
         assert_eq!(
             asked.borrow().as_slice(),
@@ -1388,9 +1707,346 @@ mod tests {
         );
         let wrong = |n: &str| (n == "WORKROOM_AGENT_KINDS").then(|| "acp".to_string());
         assert!(
-            agents_to_choose(None, Path::new("/srv/data"), &wrong, &s, &|_| false).is_err(),
+            agents_to_choose(None, Path::new("/srv/data"), &wrong, &s, &[], &|_| false).is_err(),
             "a fault in the settings themselves still stops the start"
         );
+    }
+
+    /// A home folder with a data folder, a project, a stand-in agent program and two login folders with a sign-in
+    /// file each, by its real path.
+    fn accounts_home(name: &str) -> PathBuf {
+        let base = std::env::temp_dir().join(format!(
+            "workroom-settings-accounts-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        for d in [
+            "data",
+            "site",
+            "bin",
+            ".claude",
+            "logins/work",
+            "logins/team",
+        ] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
+        for f in [
+            "bin/agent",
+            ".claude/.credentials.json",
+            "logins/work/.credentials.json",
+            "logins/team/config.json",
+        ] {
+            std::fs::write(base.join(f), "").unwrap();
+        }
+        std::fs::canonicalize(base).unwrap()
+    }
+
+    #[test]
+    fn accounts_are_tables_of_the_file_each_checked() {
+        let me = accounts_home("read");
+        let data = me.join("data");
+        let read = |text: &str| {
+            from(text).and_then(|s| accounts_of(&s, Some(&me), &data, &[me.join("site")]))
+        };
+        let got = read(
+            "[accounts.work]\nkind = \"claude\"\nlabel = \"Work plan\"\nlogin_dir = \"~/logins/work\"\n\n\
+             [accounts.team]\nkind = \"copilot\"\nlogin_dir = \"~/logins/team\"\nprogram = \"/opt/copilot\"\n\n\
+             [accounts.agy-main]\nkind = \"antigravity\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            got.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+            ["work", "team", "agy-main"]
+        );
+        assert_eq!(
+            (got[0].kind, got[0].name(), got[0].login_file()),
+            (
+                AgentKind::Claude,
+                "Work plan".to_string(),
+                Some(me.join("logins/work/.credentials.json"))
+            )
+        );
+        assert_eq!(got[1].program.as_deref(), Some("/opt/copilot"));
+        assert_eq!(
+            got[1].login_file(),
+            Some(me.join("logins/team/config.json"))
+        );
+        assert_eq!(
+            (got[2].login_dir.clone(), got[2].login_file()),
+            (None, None)
+        );
+        assert_eq!(read("port = 7500\n").unwrap(), vec![]);
+        let full = me.join("logins/work");
+        let full = full.to_str().unwrap();
+        for (text, why) in [
+            ("accounts = \"work\"\n".to_string(), "a table of accounts"),
+            ("[accounts]\nwork = \"claude\"\n".into(), "must be a table"),
+            ("[accounts.Work]\nkind = \"claude\"\n".into(), "lower-case"),
+            ("[accounts.claude]\nkind = \"claude\"\n".into(), "default login"),
+            ("[accounts.work]\nkind = \"claude\"\ntoken = \"x\"\n".into(), "not something an account has"),
+            ("[accounts.work]\nkind = \"claude\"\nlogin_dir = 7\n".into(), "string in quotes"),
+            ("[accounts.work]\nlabel = \"x\"\n".into(), "needs its kind"),
+            ("[accounts.work]\nkind = \"gemini\"\n".into(), "kind is one of"),
+            (
+                "[accounts.agy]\nkind = \"antigravity\"\nlogin_dir = \"~/logins/agy\"\n".into(),
+                "one login of this machine",
+            ),
+            ("[accounts.other]\nkind = \"acp\"\n".into(), "needs its program"),
+            (
+                "[accounts.other]\nkind = \"acp\"\nprogram = \"/opt/a\"\nlogin_dir = \"~/logins/a\"\n".into(),
+                "has no login_dir",
+            ),
+            ("[accounts.work]\nkind = \"claude\"\nlogin_dir = \"/etc/claude\"\n".into(), "inside your home"),
+            ("[accounts.work]\nkind = \"claude\"\nlogin_dir = \"logins/work\"\n".into(), "absolute path"),
+            ("[accounts.work]\nkind = \"claude\"\nlogin_dir = \"~/data/logins\"\n".into(), "data folder"),
+            ("[accounts.work]\nkind = \"claude\"\nlogin_dir = \"~/site/.login\"\n".into(), "the project"),
+            ("[accounts.work]\nkind = \"claude\"\nlogin_dir = \"~/.claude\"\n".into(), "default folder"),
+            (
+                format!(
+                    "[accounts.work]\nkind = \"claude\"\nlogin_dir = \"~/logins/work\"\n\n\
+                     [accounts.again]\nkind = \"claude\"\nlogin_dir = \"{full}\"\n"
+                ),
+                "the same login as the account work",
+            ),
+            (
+                format!("[accounts.work]\nkind = \"claude\"\nlabel = \"{}\"\n", "x".repeat(61)),
+                "at most 60",
+            ),
+        ] {
+            let said = read(&text).unwrap_err();
+            assert!(said.contains(why), "{text:?}: {said}");
+        }
+        // A project with settings of its own in the file counts as a project, with none handed in.
+        let s = from(&format!(
+            "[projects.\"{}\"]\nrules.commands = \"allow\"\n\n[accounts.work]\nkind = \"claude\"\nlogin_dir = \"~/site/x\"\n",
+            me.join("site").display()
+        ))
+        .unwrap();
+        assert!(accounts_of(&s, Some(&me), &data, &[])
+            .unwrap_err()
+            .contains("the project"));
+        std::fs::remove_dir_all(me).unwrap();
+    }
+
+    #[test]
+    fn an_account_is_written_as_its_own_table_and_taken_out_with_the_rest_kept() {
+        let mut s = from("# mine\nport = 7500\n\n[agent]\nkinds = \"copilot\"  # more\n").unwrap();
+        let work = AccountText {
+            kind: "claude".into(),
+            label: "Work plan".into(),
+            login_dir: "~/.claude-work".into(),
+            program: String::new(),
+        };
+        s.put_account("work", Some(&work));
+        let text = s.doc.to_string();
+        assert!(
+            text.contains(
+                "[accounts.work]\nkind = \"claude\"\nlabel = \"Work plan\"\nlogin_dir = \"~/.claude-work\"\n"
+            ) && !text.contains("program")
+                && !text.contains("[accounts]\n"),
+            "{text}"
+        );
+        assert!(text.starts_with("# mine\nport = 7500\n") && text.contains("# more"));
+        check_doc(&s.doc, Path::new("x")).unwrap();
+        assert_eq!(s.account_ids(), ["work"]);
+        assert_eq!(s.account_text("work"), Some(work.clone()));
+        // A change in place: an emptied value is taken out, the rest stays.
+        s.put_account(
+            "work",
+            Some(&AccountText {
+                label: String::new(),
+                ..work
+            }),
+        );
+        assert!(!s.doc.to_string().contains("label"));
+        s.put_account("work", None);
+        let text = s.doc.to_string();
+        assert!(
+            !text.contains("accounts") && text.contains("kinds = \"copilot\""),
+            "{text}"
+        );
+        s.put_account("gone", None);
+        assert_eq!(s.account_text("work"), None);
+    }
+
+    #[test]
+    fn a_task_on_an_account_gets_that_accounts_sign_in_and_never_another() {
+        let me = accounts_home("entries");
+        let data = me.join("data");
+        let program = me.join("bin/agent");
+        let default_login = me.join(".claude/.credentials.json");
+        let s = from(&format!(
+            "[agent]\nprogram = \"{}\"\nlogin_file = \"{}\"\negress = \"api.anthropic.com:443\"\n\
+             kinds = \"work, team, work\"\n\n\
+             [projects.\"/srv/game\"]\nrules.commands = \"allow\"\n\n\
+             [accounts.work]\nkind = \"claude\"\nlogin_dir = \"~/logins/work\"\n\n\
+             [accounts.team]\nkind = \"copilot\"\nlabel = \"Team\"\nlogin_dir = \"~/logins/team\"\nprogram = \"{}\"\n\n\
+             [accounts.spare]\nkind = \"claude\"\nlogin_dir = \"~/logins/spare\"\n",
+            program.display(),
+            default_login.display(),
+            program.display(),
+        ))
+        .unwrap();
+        let every = |n: &str| key_of_env(n).and_then(|k| s.file_value(k));
+        let accounts = accounts_of(&s, Some(&me), &data, &[]).unwrap();
+        assert_eq!(
+            chosen(&every, &accounts)
+                .unwrap()
+                .iter()
+                .map(|c| match c {
+                    Chosen::Account(a) => a.id.clone(),
+                    Chosen::Kind(k) => k.word().to_string(),
+                })
+                .collect::<Vec<_>>(),
+            ["work", "team"],
+            "each account once, in the order given"
+        );
+        let (choices, left_out) =
+            agents_to_choose(Some(&me), &data, &every, &s, &accounts, &|_| true).unwrap();
+        assert!(left_out.is_empty(), "{left_out:?}");
+        let work = &choices[&(String::new(), "work".to_string())];
+        assert_eq!((work.id.as_str(), work.kind), ("work", AgentKind::Claude));
+        assert_eq!(
+            work.login_file,
+            Some(me.join("logins/work/.credentials.json")),
+            "the account's own sign-in file, not the one set for every project"
+        );
+        assert_eq!(
+            work.egress,
+            vec![("api.anthropic.com".to_string(), 443)],
+            "its kind's network list"
+        );
+        let team = &choices[&(String::new(), "team".to_string())];
+        assert_eq!((team.id.as_str(), team.kind), ("team", AgentKind::Copilot));
+        assert_eq!(team.login_file, Some(me.join("logins/team/config.json")));
+        assert_eq!(team.login_link(), Some(".copilot/config.json"));
+        assert!(team
+            .egress
+            .contains(&("api.githubcopilot.com".to_string(), 443)));
+        // In a project with rules of its own the account runs with those rules.
+        let in_game = &choices[&("/srv/game".to_string(), "work".to_string())];
+        assert_eq!(in_game.rules.commands, agent::rules::Answer::Allow);
+        assert_eq!(work.rules.commands, agent::rules::Answer::Ask);
+        // Every entry, whichever login it runs with, keeps every account's sign-in out of its tool folders.
+        for place in [
+            me.join("logins/work"),
+            me.join("logins/team/config.json"),
+            me.join("logins/spare/.credentials.json"),
+            default_login.clone(),
+        ] {
+            assert!(
+                work.kept.contains(&place) && team.kept.contains(&place),
+                "{place:?}"
+            );
+        }
+        // An account whose sign-in file is not there yet is still given its own file's place, and so no sign-in:
+        // never the default login in its stead.
+        let spare = accounts.iter().find(|a| a.id == "spare").unwrap();
+        let as_spare = |n: &str| value_for_account(spare, n, &every, &every);
+        assert_eq!(
+            as_spare("WORKROOM_AGENT_LOGIN_FILE"),
+            Some(
+                me.join("logins/spare/.credentials.json")
+                    .to_string_lossy()
+                    .into_owned()
+            )
+        );
+        assert_eq!(
+            as_spare("WORKROOM_AGENT_EGRESS").as_deref(),
+            Some("api.anthropic.com:443")
+        );
+        // Choosing: by the account's id, or by the kind's word for the default login; a name that is not offered
+        // gives no agent, never another login of the same kind.
+        let agents = Agents {
+            every: agent::entry::agent_from_lookup(Some(&me), &data, &every, &[]).unwrap(),
+            projects: BTreeMap::new(),
+            own: BTreeMap::new(),
+            choices,
+            accounts: accounts.clone(),
+            left_out: vec![],
+        };
+        assert_eq!(agents.of_kind("/srv/x", "work").unwrap().id, "work");
+        assert_eq!(
+            agents.of_kind("/srv/x", "claude").unwrap().login_file,
+            Some(default_login.clone())
+        );
+        assert_eq!(agents.of_kind("/srv/x", "").unwrap().id, "claude");
+        assert!(
+            agents.of_kind("/srv/x", "spare").is_none(),
+            "not named in agent.kinds"
+        );
+        assert!(agents.of_kind("/srv/x", "gone").is_none());
+        assert_eq!(
+            agents
+                .offered("/srv/x")
+                .iter()
+                .map(|a| agents.name_of(a))
+                .collect::<Vec<_>>(),
+            ["Claude Code", "Team", "Claude Code (work)"]
+        );
+        // A name in agent.kinds that is neither a kind nor an account stops the start: so does an account taken out
+        // of the file while agent.kinds still names it.
+        let fewer: Vec<Account> = accounts
+            .iter()
+            .filter(|a| a.id != "team")
+            .cloned()
+            .collect();
+        let said = agents_to_choose(Some(&me), &data, &every, &s, &fewer, &|_| true).unwrap_err();
+        assert!(
+            said.contains("\"team\"") && said.contains("the id of an account"),
+            "{said}"
+        );
+        // An account whose program is not found is left out with words, as a kind is.
+        let (none, left_out) =
+            agents_to_choose(Some(&me), &data, &every, &s, &accounts, &|_| false).unwrap();
+        assert!(
+            none.is_empty()
+                && left_out
+                    .iter()
+                    .any(|w| w.contains("agent.kinds names team"))
+        );
+        std::fs::remove_dir_all(me).unwrap();
+    }
+
+    #[test]
+    fn a_tool_folder_that_holds_a_second_accounts_sign_in_stops_the_settings() {
+        let me = accounts_home("tools");
+        let data = me.join("data");
+        std::fs::create_dir_all(me.join("logins/work/tools")).unwrap();
+        std::fs::create_dir_all(me.join("tools")).unwrap();
+        let text = |tools: &Path, account: bool| {
+            format!(
+                "[agent]\nprogram = \"{}\"\nlogin_file = \"none\"\ntools = \"{}\"\n{}",
+                me.join("bin/agent").display(),
+                tools.display(),
+                if account {
+                    "\n[accounts.work]\nkind = \"claude\"\nlogin_dir = \"~/logins/work\"\n"
+                } else {
+                    ""
+                }
+            )
+        };
+        let agents = |tools: &Path, account: bool| {
+            Agents::of(&from(&text(tools, account)).unwrap(), Some(&me), &data)
+        };
+        // The default login's agent is refused a tool folder that holds, or lies in, the second account's login.
+        for tools in [
+            me.join("logins"),
+            me.join("logins/work"),
+            me.join("logins/work/tools"),
+        ] {
+            assert!(
+                agents(&tools, false).is_ok(),
+                "{tools:?} without the account"
+            );
+            let said = agents(&tools, true).unwrap_err();
+            assert!(
+                said.contains("the sign-in of one of your accounts"),
+                "{tools:?}: {said}"
+            );
+        }
+        assert!(agents(&me.join("tools"), true).is_ok());
+        std::fs::remove_dir_all(me).unwrap();
     }
 
     #[test]

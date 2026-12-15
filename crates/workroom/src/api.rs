@@ -540,6 +540,10 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "agents"]) => engine.add_named_agent(&body),
         ("POST", ["api", "agents", id]) => engine.change_named_agent(id, &body),
         ("POST", ["api", "agents", id, "remove"]) => engine.remove_named_agent(id),
+        ("GET", ["api", "accounts"]) => engine.accounts_view(),
+        ("POST", ["api", "accounts"]) => engine.add_account(&body),
+        ("POST", ["api", "accounts", id]) => engine.change_account(id, &body),
+        ("POST", ["api", "accounts", id, "remove"]) => engine.remove_account(id),
         ("POST", ["api", "settings"]) => {
             let key = body["key"].as_str().unwrap_or("");
             match (&body["value"], body["unset"].as_bool().unwrap_or(false)) {

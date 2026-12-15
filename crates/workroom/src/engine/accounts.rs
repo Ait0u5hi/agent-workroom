@@ -1,0 +1,431 @@
+//! Accounts over the API: the logins a person has, each an agent program with the folder it keeps one login in
+//! (`agent::accounts`), listed, added, changed and removed.
+//!
+//! - `GET /api/accounts` lists each kind's own default login and every account of the settings file: whether its
+//!   program is found and which version, its login folder, whether it is signed in, and the exact command that signs
+//!   it in. The program is asked as the Agents page asks it (`agents_page.rs`), with the account's folder set for that
+//!   one run. Nothing here opens a sign-in file: for a program with no "am I signed in?" only whether the file is
+//!   there is told.
+//! - `POST /api/accounts`, `/api/accounts/ID` and `/api/accounts/ID/remove` write the `[accounts.ID]` table of the
+//!   settings file. A change is checked as a start would check it, written to the file and to the record (by
+//!   "person"); one the record could not take is taken back.
+//! - Workroom signs nobody in and moves no sign-in: the command is for the person's own terminal.
+//! - An account is offered for a task once `agent.kinds` names it, and "Before you start" asks again then.
+
+use std::sync::Arc;
+
+use agent::accounts::{self, Account};
+
+use super::agents_page::{from_home, sign_in_status, version};
+use super::settings_page::{unusable, SAVING};
+use super::*;
+use crate::settings::{self, AccountText, Settings, ACCOUNT_KEYS};
+
+/// One login as the list shows it, before its program is asked.
+struct Row {
+    id: String,
+    label: String,
+    kind: AgentKind,
+    /// The kind's own default login, which is in no file.
+    default: bool,
+    program: Option<PathBuf>,
+    login_dir: Option<PathBuf>,
+    login_file: Option<PathBuf>,
+    /// The variable that names the account's folder for one run of the program.
+    env: Vec<(&'static str, String)>,
+    sign_in_command: Option<String>,
+    offered: bool,
+}
+
+fn user_home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+}
+
+/// "yes", "no" or "unknown" from what the program said of its sign-in.
+fn signed_in(status: &Value) -> &'static str {
+    match (status["known"].as_bool(), status["signed_in"].as_bool()) {
+        (Some(true), Some(true)) => "yes",
+        (Some(true), Some(false)) => "no",
+        _ => "unknown",
+    }
+}
+
+fn static_json(a: &Account, text: &AccountText) -> Value {
+    json!({
+        "id": a.id,
+        "kind": a.kind.word(),
+        "label": a.label,
+        "name": a.name(),
+        "login_dir": text.login_dir,
+        "program": text.program,
+        "sign_in_command": a.sign_in_command(),
+    })
+}
+
+impl Engine {
+    /// Every project Workroom knows, by its folder: a login folder is kept outside each of them.
+    fn project_folders(&self) -> Vec<PathBuf> {
+        self.db(|c| db::rows(c, "SELECT path FROM projects", []))
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|r| r["path"].as_str().map(PathBuf::from))
+            .collect()
+    }
+
+    /// Each kind's default login and every account of the settings file. The programs are asked at the same time.
+    pub fn accounts_view(&self) -> R<Value> {
+        let now = self.agents();
+        let home = now.every.user_home.clone().or_else(user_home);
+        let offered = |id: &str| {
+            now.every.id == id
+                || now.projects.values().any(|a| a.id == id)
+                || now.choices.keys().any(|(_, k)| k == id)
+        };
+        // The agent of the settings that runs as this login, when one does: its program is the one a task gets.
+        let used = |id: &str| {
+            std::iter::once(&now.every)
+                .chain(now.projects.values())
+                .chain(now.choices.values())
+                .find(|a| a.id == id)
+        };
+        let mut rows: Vec<Row> = Vec::new();
+        for kind in AgentKind::ALL {
+            let agent = used(kind.word());
+            // A program "any ACP agent" stands for is only known once the settings name one.
+            if kind == AgentKind::Acp && agent.is_none() {
+                continue;
+            }
+            let login_file = agent
+                .and_then(|a| a.login_file.clone())
+                .or_else(|| kind.sign_in().zip(home.as_ref()).map(|(f, h)| h.join(f)));
+            rows.push(Row {
+                id: kind.word().into(),
+                label: kind.name().into(),
+                kind,
+                default: true,
+                program: agent
+                    .map(|a| a.program_named.clone())
+                    .or_else(|| kind.program().and_then(entry::program_as_named)),
+                login_dir: login_file
+                    .as_ref()
+                    .and_then(|f| f.parent().map(Path::to_path_buf)),
+                login_file,
+                env: vec![],
+                sign_in_command: accounts::sign_in_command(kind, None),
+                offered: offered(kind.word()),
+            });
+        }
+        for a in &now.accounts {
+            let agent = used(&a.id);
+            // An account of the kind's default place is the default login under another name.
+            let login_file = a
+                .login_file()
+                .or_else(|| a.kind.sign_in().zip(home.as_ref()).map(|(f, h)| h.join(f)));
+            rows.push(Row {
+                id: a.id.clone(),
+                label: a.name(),
+                kind: a.kind,
+                default: false,
+                // The program a task of the account gets: the account's own, else the one the settings give its kind
+                // (`agent.program`, where the settings are for that kind), else the kind's own as found on PATH.
+                program: agent
+                    .map(|x| x.program_named.clone())
+                    .or_else(|| match &a.program {
+                        Some(named) => entry::program_as_named(named).filter(|p| p.is_file()),
+                        None => used(a.kind.word())
+                            .map(|x| x.program_named.clone())
+                            .or_else(|| a.kind.program().and_then(entry::program_as_named)),
+                    }),
+                login_dir: a.login_dir.clone().or_else(|| {
+                    login_file
+                        .as_ref()
+                        .and_then(|f| f.parent().map(Path::to_path_buf))
+                }),
+                login_file,
+                env: a.env().into_iter().collect(),
+                sign_in_command: a.sign_in_command(),
+                offered: offered(&a.id),
+            });
+        }
+        let mut out = Vec::new();
+        std::thread::scope(|scope| {
+            let asked: Vec<_> = rows
+                .iter()
+                .map(|row| {
+                    let home = home.clone();
+                    scope.spawn(move || {
+                        let (said, status) = match &row.program {
+                            Some(p) => (version(p), sign_in_status(row.kind, p, &row.env)),
+                            None => (
+                                Err("not found on PATH".to_string()),
+                                json!({"known": false}),
+                            ),
+                        };
+                        let at = |p: &Option<PathBuf>| p.as_ref().map(|p| from_home(p, home.as_deref()));
+                        json!({
+                            "id": row.id,
+                            "label": row.label,
+                            "kind": row.kind.word(),
+                            "kind_name": row.kind.name(),
+                            "default": row.default,
+                            "program": row.program.as_ref().map(|p| p.display().to_string()),
+                            "found": row.program.is_some(),
+                            "version": said.as_ref().ok(),
+                            "version_error": said.as_ref().err(),
+                            "login_dir": at(&row.login_dir),
+                            "sign_in_file": at(&row.login_file),
+                            // Whether the file is there: a look at its folder; the file itself is not opened.
+                            "sign_in_file_there": row.login_file.as_ref().map(|f| f.symlink_metadata().is_ok()),
+                            "signed_in": signed_in(&status),
+                            "sign_in_method": status["method"],
+                            "expires": status["until"],
+                            "sign_in_unknown_why": status["why"],
+                            "sign_in_command": row.sign_in_command,
+                            // Whether a task can run as it now: it is the agent of the settings, or agent.kinds names it.
+                            "offered": row.offered,
+                        })
+                    })
+                })
+                .collect();
+            for a in asked {
+                if let Ok(row) = a.join() {
+                    out.push(row);
+                }
+            }
+        });
+        Ok(json!({
+            "accounts": out,
+            "file": settings::file_path().map(|p| p.display().to_string()),
+            "keys": ACCOUNT_KEYS,
+            // Which kinds can have a second login, and the variable that names its folder.
+            "kinds": AgentKind::ALL.iter().map(|k| json!({
+                "kind": k.word(), "name": k.name(), "login_dir_variable": k.login_dir_var(),
+            })).collect::<Vec<_>>(),
+            "problem": self.agents_problem(),
+            "consent_needed": self.require_consent().is_err(),
+        }))
+    }
+
+    /// Write the settings file as `after` says, when every account in it may be had and the program would start with
+    /// it, and write the change to the record. A change the record could not take is taken back.
+    fn save_accounts(
+        self: &Arc<Self>,
+        before: &Settings,
+        after: &Settings,
+        action: &str,
+        mut detail: Value,
+    ) -> R<PathBuf> {
+        let home = user_home();
+        settings::accounts_of(after, home.as_deref(), &self.home, &self.project_folders())
+            .map_err(|why| no(400, format!("not saved: {why}")))?;
+        settings::check_all(after, None).map_err(|why| no(400, format!("not saved: {why}")))?;
+        let file = after
+            .save()
+            .map_err(|why| no(500, format!("not saved: {why}")))?;
+        detail["file"] = json!(file.display().to_string());
+        detail["via"] = json!("page");
+        if let Err(e) = self.rec("person", action, "settings", detail) {
+            let undone = before.save().is_ok();
+            return Err(no(
+                500,
+                format!(
+                    "the change could not be written to the record ({e}), so it {}",
+                    if undone {
+                        "was taken back"
+                    } else {
+                        "is in the file but NOT in the record"
+                    }
+                ),
+            ));
+        }
+        // An account's program is asked what it offers (models, modes), as at a start.
+        self.probe_agents();
+        Ok(file)
+    }
+
+    /// The account `id` as the file `s` has it, read and checked.
+    fn account_in(&self, s: &Settings, id: &str) -> R<(Account, AccountText)> {
+        let all = settings::accounts_of(s, user_home().as_deref(), &self.home, &[])
+            .map_err(|why| no(400, format!("not saved: {why}")))?;
+        let account = all
+            .into_iter()
+            .find(|a| a.id == id)
+            .ok_or_else(|| no(500, format!("the account {id} is not in the file")))?;
+        Ok((account, s.account_text(id).unwrap_or_default()))
+    }
+
+    /// A new account: `{"id", "kind", "label", "login_dir", "program"}`. Without an id it is named after its label.
+    pub fn add_account(self: &Arc<Self>, body: &Value) -> R<Value> {
+        let text = text_of(body, None);
+        let id = match body["id"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(id) => id.to_string(),
+            None => crate::agent_files::id_from(&text.label)
+                .chars()
+                .take(accounts::MAX_ID)
+                .collect::<String>()
+                .trim_end_matches('-')
+                .to_string(),
+        };
+        accounts::id_ok(&id).map_err(|why| no(400, why))?;
+        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let before = Settings::load().map_err(unusable)?;
+        if before.account_text(&id).is_some() {
+            return Err(no(409, format!("there is an account {id} already")));
+        }
+        let mut after = before.clone();
+        after.put_account(&id, Some(&text));
+        let (account, text) = self.account_in(&after, &id)?;
+        let shown = static_json(&account, &text);
+        let file = self.save_accounts(&before, &after, "settings.account.add", shown.clone())?;
+        let mut said = vec![format!("Account {id} saved to {}.", file.display())];
+        if let Some(command) = account.sign_in_command() {
+            said.push(format!(
+                "Sign it in in a terminal on this machine: {command}"
+            ));
+        }
+        said.push(format!(
+            "A task can run as it once agent.kinds names {id}; \"Before you start\" asks you again then."
+        ));
+        Ok(json!({
+            "ok": true, "account": shown, "said": said.join(" "),
+            "consent_needed": self.require_consent().is_err(),
+        }))
+    }
+
+    /// An account changed in place. A key the body leaves out stays as it is; an empty value takes it out.
+    pub fn change_account(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
+        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let before = Settings::load().map_err(unusable)?;
+        let was = self.written(&before, id)?;
+        let text = text_of(body, Some(&was));
+        if text == was {
+            let (account, text) = self.account_in(&before, id)?;
+            return Ok(json!({"ok": true, "same": true, "account": static_json(&account, &text)}));
+        }
+        let mut after = before.clone();
+        after.put_account(id, Some(&text));
+        let (account, text) = self.account_in(&after, id)?;
+        let shown = static_json(&account, &text);
+        let file = self.save_accounts(&before, &after, "settings.account.change", shown.clone())?;
+        let mut said = vec![format!("Account {id} saved to {}.", file.display())];
+        if was.login_dir != text.login_dir || was.kind != text.kind {
+            said.push("Its tasks run with the login it names now, from their next turn.".into());
+            if let Some(command) = account.sign_in_command() {
+                said.push(format!("Sign it in with: {command}"));
+            }
+        }
+        let consent_needed = self.require_consent().is_err();
+        if consent_needed {
+            said.push("\"Before you start\" asks you again before the next agent starts.".into());
+        }
+        Ok(
+            json!({"ok": true, "account": shown, "said": said.join(" "), "consent_needed": consent_needed}),
+        )
+    }
+
+    /// An account taken out of the file, and out of `agent.kinds` there. Its login folder and the sign-in in it are
+    /// not touched. A task made to run as it no longer runs: it is not given another login instead.
+    pub fn remove_account(self: &Arc<Self>, id: &str) -> R<Value> {
+        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let before = Settings::load().map_err(unusable)?;
+        let was = self.written(&before, id)?;
+        let mut after = before.clone();
+        after.put_account(id, None);
+        if let Some(named) = before.file_value("agent.kinds") {
+            let left: Vec<&str> = named
+                .split(',')
+                .map(str::trim)
+                .filter(|w| !w.is_empty() && *w != id)
+                .collect();
+            if left.len() != named.split(',').filter(|w| !w.trim().is_empty()).count() {
+                let rest = left.join(",");
+                after.put("agent.kinds", (!left.is_empty()).then_some(rest.as_str()));
+            }
+        }
+        let detail = json!({
+            "id": id, "kind": was.kind, "label": was.label, "login_dir": was.login_dir, "program": was.program,
+        });
+        let file = self.save_accounts(&before, &after, "settings.account.remove", detail)?;
+        Ok(json!({
+            "ok": true,
+            "said": format!(
+                "Account {id} taken out of {}. Its login folder is left as it is. A task made to run as it does not \
+                 run until the account is back.",
+                file.display()
+            ),
+        }))
+    }
+
+    /// An account's table as written, or why `id` names none that can be changed.
+    fn written(&self, s: &Settings, id: &str) -> R<AccountText> {
+        if let Some(kind) = AgentKind::ALL.into_iter().find(|k| k.word() == id) {
+            return Err(no(
+                400,
+                format!(
+                    "{id} is {}'s own default login, which is in no file: it cannot be changed or removed here",
+                    kind.name()
+                ),
+            ));
+        }
+        s.account_text(id)
+            .ok_or_else(|| no(404, format!("there is no account {id:?}")))
+    }
+}
+
+/// An account's values from the page's JSON. With `was`, a key the body does not hold keeps its value.
+fn text_of(body: &Value, was: Option<&AccountText>) -> AccountText {
+    let pick = |key: &str, old: Option<&String>| match body.get(key).and_then(Value::as_str) {
+        Some(v) => v.trim().to_string(),
+        None => old.cloned().unwrap_or_default(),
+    };
+    AccountText {
+        kind: pick("kind", was.map(|w| &w.kind)),
+        label: pick("label", was.map(|w| &w.label)),
+        login_dir: pick("login_dir", was.map(|w| &w.login_dir)),
+        program: pick("program", was.map(|w| &w.program)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_change_keeps_what_the_body_leaves_out_and_an_empty_value_takes_a_key_out() {
+        let was = AccountText {
+            kind: "claude".into(),
+            label: "Work".into(),
+            login_dir: "~/.claude-work".into(),
+            program: String::new(),
+        };
+        let renamed = text_of(&json!({"label": " Work plan "}), Some(&was));
+        assert_eq!(renamed.label, "Work plan");
+        assert_eq!(
+            (renamed.kind.as_str(), renamed.login_dir.as_str()),
+            ("claude", "~/.claude-work")
+        );
+        let cleared = text_of(&json!({"login_dir": ""}), Some(&was));
+        assert_eq!(cleared.login_dir, "");
+        let new = text_of(&json!({"kind": "copilot", "login_dir": 7}), None);
+        assert_eq!(
+            new,
+            AccountText {
+                kind: "copilot".into(),
+                ..AccountText::default()
+            }
+        );
+    }
+
+    #[test]
+    fn what_a_program_said_of_its_sign_in_is_yes_no_or_unknown() {
+        assert_eq!(signed_in(&json!({"known": true, "signed_in": true})), "yes");
+        assert_eq!(signed_in(&json!({"known": true, "signed_in": false})), "no");
+        assert_eq!(signed_in(&json!({"known": false})), "unknown");
+        assert_eq!(
+            signed_in(&json!({"known": false, "signed_in": true})),
+            "unknown"
+        );
+    }
+}

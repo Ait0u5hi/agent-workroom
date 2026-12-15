@@ -35,6 +35,7 @@ use agent::kinds::{AgentKind, Protocol};
 use agent::rules::{self, Decision};
 use agent::wall;
 
+mod accounts;
 mod acp;
 mod adding;
 mod agents_page;
@@ -755,8 +756,9 @@ impl Engine {
                 no(
                     409,
                     format!(
-                        "this task was made to run {kind}, which the settings no longer offer: add it to agent.kinds \
-                         in Settings"
+                        "this task was made to run {kind}, which the settings no longer offer, and it is not run \
+                         with another agent or login instead: add it to agent.kinds in Settings (an account must \
+                         also be in the settings file, as [accounts.{kind}])"
                     ),
                 )
             })
@@ -911,10 +913,11 @@ impl Engine {
                     .cloned()
                     .collect(),
             );
-            project["kinds"] = json!(self
-                .agents_offered(&dir)
+            // `word` is what a task names: a kind's word, or an account's id.
+            project["kinds"] = json!(agents
+                .offered(&dir)
                 .iter()
-                .map(|o| json!({"word": o.kind.word(), "name": o.kind.name()}))
+                .map(|o| json!({"word": o.id, "name": agents.name_of(o), "kind": o.kind.word()}))
                 .collect::<Vec<_>>());
             project["agent"] = json!({
                 "id": a.id,
@@ -983,10 +986,10 @@ impl Engine {
             // The project that holds the quick chats, once there is one; its tasks are marked `chat`.
             "chats_project": chats_id,
             // The agents a quick chat can run: those every project without settings of its own can.
-            "chat_kinds": self
-                .agents_offered(&self.home.join("chats").to_string_lossy())
+            "chat_kinds": agents
+                .offered(&self.home.join("chats").to_string_lossy())
                 .iter()
-                .map(|o| json!({"word": o.kind.word(), "name": o.kind.name()}))
+                .map(|o| json!({"word": o.id, "name": agents.name_of(o), "kind": o.kind.word()}))
                 .collect::<Vec<_>>(),
             "tasks": tasks,
             // What each agent last said it offers: the reply box's menus, for a task whose agent has not reported yet.

@@ -351,8 +351,14 @@ fn choice_line(dir: &str, agent: &AgentEntry) -> String {
             .collect();
         format!("connects only to {}", places.join(", "))
     };
+    // An account is named with its program: two logins of one program are two lines.
+    let account = if agent.id == agent.kind.word() {
+        String::new()
+    } else {
+        format!(", account {}", agent.id)
+    };
     format!(
-        "{}{place}: {}; {sign_in}; {network}",
+        "{}{account}{place}: {}; {sign_in}; {network}",
         agent.kind.name(),
         agent.program_named.to_string_lossy()
     )
@@ -1121,6 +1127,7 @@ mod tests {
             tools: vec![],
             user_home: None,
             rules: agent::rules::Rules::default(),
+            kept: vec![],
         };
         let before = Facts::of(&agent, &dir);
         assert_eq!(before.program, "/usr/local/bin/claude");
@@ -1218,6 +1225,7 @@ mod tests {
                 commands: agent::rules::Answer::Allow,
                 ..Rules::default()
             },
+            kept: vec![],
         };
         let own = || {
             BTreeMap::from([(
@@ -1284,12 +1292,34 @@ mod tests {
             tools: vec![],
             user_home: None,
             rules: Rules::default(),
+            kept: vec![],
         };
         let choices = BTreeMap::from([
-            (("".to_string(), "copilot"), copilot.clone()),
-            (("/srv/game".to_string(), "copilot"), copilot),
+            (("".to_string(), "copilot".to_string()), copilot.clone()),
+            (
+                ("/srv/game".to_string(), "copilot".to_string()),
+                copilot.clone(),
+            ),
         ]);
         let f = facts().with_choices(&choices);
+        // A second login of the same program is a line of its own, named by its account, so offering it asks again.
+        let mut with_account = choices.clone();
+        with_account.insert(
+            ("".to_string(), "team".to_string()),
+            AgentEntry {
+                id: "team".into(),
+                ..copilot
+            },
+        );
+        let g = facts().with_choices(&with_account);
+        assert!(
+            g.choices
+                .iter()
+                .any(|l| l.starts_with("GitHub Copilot CLI, account team: ")),
+            "{:?}",
+            g.choices
+        );
+        assert!(covers(&f.to_json(), &f) && !covers(&f.to_json(), &g));
         let text = render(&f).split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
             text.contains("Run GitHub Copilot CLI instead, in a task you choose it for")
@@ -1467,6 +1497,7 @@ mod tests {
                 commands,
                 ..Rules::default()
             },
+            kept: vec![],
         };
         let own = |keys: &[&'static str]| {
             BTreeMap::from([(

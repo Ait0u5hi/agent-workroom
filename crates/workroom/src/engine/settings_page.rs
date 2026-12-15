@@ -39,9 +39,9 @@ fn used_from(key: &str) -> &'static str {
 const MAX_VALUE: usize = 4096;
 
 /// One change at a time: two saves at once would each write the file as they read it, and one would be lost.
-static SAVING: Mutex<()> = Mutex::new(());
+pub(super) static SAVING: Mutex<()> = Mutex::new(());
 
-fn unusable(why: String) -> super::Refusal {
+pub(super) fn unusable(why: String) -> super::Refusal {
     no(
         409,
         format!("the settings file cannot be used: {why}. Fix it in a text editor or with `workroom config`."),

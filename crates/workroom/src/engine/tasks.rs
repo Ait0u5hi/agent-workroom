@@ -167,21 +167,34 @@ impl Engine {
             return Err(no(400, "mode is ask, accept-edits or plan"));
         }
         let dir = project["path"].as_str().unwrap_or("");
+        // The agent is named by a kind's word, which is that kind's own default login, or by an account's id.
         let mut kind = body["kind"].as_str().unwrap_or("").trim().to_string();
         if let Some(a) = &named {
-            if !kind.is_empty() && kind != a.kind {
+            // The account a named agent names must still be there, and be of its kind: its task is not made to run
+            // with another login.
+            a.check_account(&self.agents().accounts).map_err(|why| {
+                no(
+                    400,
+                    format!("the named agent {:?} cannot be used: {why}", a.name),
+                )
+            })?;
+            if !kind.is_empty() && kind != a.kind && kind != a.runs_as() {
                 return Err(no(
                     400,
-                    format!("the named agent {:?} runs {}, not {kind:?}", a.name, a.kind),
+                    format!(
+                        "the named agent {:?} runs {}, not {kind:?}",
+                        a.name,
+                        a.runs_as()
+                    ),
                 ));
             }
-            kind = a.kind.clone();
+            kind = a.runs_as().to_string();
         }
         let Some(agent) = self.agent_of_kind(dir, &kind) else {
-            let offered: Vec<&str> = self
+            let offered: Vec<String> = self
                 .agents_offered(dir)
                 .iter()
-                .map(|a| a.kind.word())
+                .map(|a| a.id.clone())
                 .collect();
             return Err(no(
                 400,
@@ -195,8 +208,8 @@ impl Engine {
                 ),
             ));
         };
-        // The project's own kind is kept as empty: the task runs whatever the project runs.
-        let kind = if agent.kind == self.agent_for(dir).kind {
+        // The project's own agent is kept as empty: the task runs whatever the project runs.
+        let kind = if agent.id == self.agent_for(dir).id {
             String::new()
         } else {
             kind
@@ -219,7 +232,7 @@ impl Engine {
                 params![project_id, title, prompt, model, effort, mode, kind, named_id, agent_name, agent_notes, now()],
             )
         })?;
-        let mut detail = json!({"project": project_id, "title": title, "prompt": clip(&prompt, 4000), "model": model, "effort": effort, "mode": mode, "kind": agent.kind.word()});
+        let mut detail = json!({"project": project_id, "title": title, "prompt": clip(&prompt, 4000), "model": model, "effort": effort, "mode": mode, "kind": agent.kind.word(), "account": agent.id});
         if named.is_some() {
             // The instructions in full: what the agent is told is in the record, as the file said it then.
             detail["named_agent"] =
