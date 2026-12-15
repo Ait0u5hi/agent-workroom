@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- CI keeps Rust's downloaded crates and build output between runs (keyed on the toolchain and the lock file), so a
+  run that changes no dependency skips most of the build.
 - The page's colours now come from the shared design system, as a pinned copy in `crates/workroom/web/design`
   (`tokens.css` and `DESIGN-SOURCE`), built into `ui.css` in its lowest layer and loaded first by the sign-in page.
   `page.css` uses the system's role names (ground, panel, hairline, ink, muted, dim and the rest) and keeps only the
