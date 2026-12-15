@@ -33,8 +33,13 @@
 //! Each kind's own default login is an account without being written, named by the kind's word. `agent.kinds` names
 //! accounts by their id beside kinds, and a task chosen to run as one runs that kind's program with that account's
 //! sign-in file. An account with `base_url` and `model` in place of `login_dir` is a local-model account
-//! (`agent::server`): a model server of the person's own, no sign-in, and no key. The tables are changed from the page (`/api/accounts`) or in a text editor; `workroom config` reads
-//! and checks them but has no command that writes them.
+//! (`agent::server`): a model server of the person's own, no sign-in, and no key. An account with `api` (a
+//! provider known by name, such as `anthropic`), or with `base_url` and `key_header` (a gateway of the person's
+//! own), is a key account: the key itself is never in this file (`keys.rs`). The tables are changed from the page
+//! (`/api/accounts`) or in a text editor; `workroom config` reads and checks them, and of an account it writes
+//! only the key, read from standard input so that it is in no command line:
+//!
+//!   workroom config account ID key | key remove | key status
 //!
 //!   workroom config path | list | get KEY | set KEY VALUE | unset KEY
 //!   workroom config project DIR list | get KEY | set KEY VALUE | unset KEY
@@ -263,8 +268,22 @@ pub const HOOK_KEYS: [&str; 4] = ["project", "workflow", "org", "title"];
 const ACCOUNTS: &str = "accounts";
 
 /// What an account's table may hold. `login_dir` is for a kind whose folder can be moved (claude, copilot).
-/// `base_url` and `model` make a local-model account (`agent::server`), of Claude Code only: no key is among them.
-pub const ACCOUNT_KEYS: [&str; 6] = ["kind", "label", "login_dir", "program", "base_url", "model"];
+/// `base_url` and `model` make a local-model account (`agent::server`), of Claude Code only. `api`, or `base_url`
+/// with `key_header`, make a key account: where its key goes and in which header. The key itself is not among
+/// them and is refused here ([`NOT_IN_THE_FILE`]).
+pub const ACCOUNT_KEYS: [&str; 8] = [
+    "kind",
+    "label",
+    "login_dir",
+    "program",
+    "base_url",
+    "model",
+    "api",
+    "key_header",
+];
+
+/// Names a person might give a key in an account's table. Each is refused with where a key is kept instead.
+const NOT_IN_THE_FILE: [&str; 6] = ["key", "api_key", "apikey", "token", "secret", "password"];
 
 /// Settings whose empty value means the default, not none.
 const EMPTY_IS_DEFAULT: [&str; 11] = [
@@ -469,6 +488,13 @@ fn check_accounts(item: &Item, path: &Path) -> Result<(), String> {
             ACCOUNT_KEYS.join(", ")
         ))?;
         for (key, item) in table.iter() {
+            if NOT_IN_THE_FILE.contains(&key.to_ascii_lowercase().as_str()) {
+                return Err(format!(
+                    "{at}: {key} in [{ACCOUNTS}.{id}]: a key is never written in the settings file. Take the \
+                     line out, and give the key to `workroom config account {id} key`, which keeps it outside \
+                     every sandbox"
+                ));
+            }
             if !ACCOUNT_KEYS.contains(&key) {
                 return Err(format!(
                     "{at}: {key} in [{ACCOUNTS}.{id}] is not something an account has ({})",
@@ -570,10 +596,12 @@ pub struct AccountText {
     pub program: String,
     pub base_url: String,
     pub model: String,
+    pub api: String,
+    pub key_header: String,
 }
 
 impl AccountText {
-    fn pairs(&self) -> [(&'static str, &str); 6] {
+    fn pairs(&self) -> [(&'static str, &str); 8] {
         [
             ("kind", &self.kind),
             ("label", &self.label),
@@ -581,6 +609,8 @@ impl AccountText {
             ("program", &self.program),
             ("base_url", &self.base_url),
             ("model", &self.model),
+            ("api", &self.api),
+            ("key_header", &self.key_header),
         ]
     }
 }
@@ -691,6 +721,8 @@ impl Settings {
             program: s("program"),
             base_url: s("base_url"),
             model: s("model"),
+            api: s("api"),
+            key_header: s("key_header"),
         })
     }
 
@@ -1290,8 +1322,10 @@ pub fn accounts_of(
             ));
         }
         let server = account_server(kind, &text).map_err(at)?;
-        // An account is a program and the place of one login: a second name for the same login is a mistake.
-        if let Some(twin) = out.iter().find(|a| {
+        // An account is a program and the place of one login: a second name for the same login is a mistake. Two
+        // key accounts of one place are not: each has a key of its own.
+        let keyed = server.as_ref().is_some_and(|s| s.key.is_some());
+        if let Some(twin) = out.iter().filter(|_| !keyed).find(|a| {
             a.kind == kind && a.login_dir == login_dir && a.program == program && a.server == server
         }) {
             return Err(at(format!(
@@ -1320,6 +1354,9 @@ fn account_server(
     kind: AgentKind,
     text: &AccountText,
 ) -> Result<Option<agent::server::ModelServer>, String> {
+    if !text.api.is_empty() || !text.key_header.is_empty() {
+        return key_account_server(kind, text).map(Some);
+    }
     if text.base_url.is_empty() {
         return if text.model.is_empty() {
             Ok(None)
@@ -1347,6 +1384,45 @@ fn account_server(
         );
     }
     agent::server::ModelServer::parse(&text.base_url, &text.model).map(Some)
+}
+
+/// A key account's place, from `api`, or `base_url` with `key_header`, of its table.
+///
+/// The program that speaks the provider's API runs it: for now every row of the table of providers, and every
+/// gateway, is Claude Code's. It has no sign-in beside the key: a program given both would send one where the
+/// other belongs.
+fn key_account_server(
+    kind: AgentKind,
+    text: &AccountText,
+) -> Result<agent::server::ModelServer, String> {
+    let server = agent::server::ModelServer::keyed(
+        &text.api,
+        &text.base_url,
+        &text.key_header,
+        &text.model,
+    )?;
+    let wanted = agent::server::APIS
+        .iter()
+        .find(|a| Some(a.word) == server.key.as_ref().and_then(|k| k.api))
+        .map_or(AgentKind::Claude, |a| a.kind);
+    if kind != wanted {
+        return Err(format!(
+            "an account with a key for {} is an account of {} (kind = \"{}\"), the program that speaks its \
+             API; {} is not",
+            server.place(),
+            wanted.name(),
+            wanted.word(),
+            kind.name()
+        ));
+    }
+    if !text.login_dir.is_empty() {
+        return Err(
+            "an account has login_dir (a sign-in) or a key (api, or base_url with key_header), not both: a \
+             sign-in is never sent beside a key"
+                .into(),
+        );
+    }
+    Ok(server)
 }
 
 /// What no agent is shown as a tool folder, whichever login it runs with: every account's login folder and sign-in
@@ -1725,6 +1801,7 @@ fn usage() -> ExitCode {
         "a project's own settings, used in place of these for its agents: {}",
         PROJECT_KEYS.join(", ")
     );
+    eprintln!("       workroom config account ID key | key remove | key status   [--home DIR]");
     eprintln!(
         "accounts are tables of the file, [accounts.ID] with {}: change them from the page or in a text editor",
         ACCOUNT_KEYS.join(", ")
@@ -1732,6 +1809,9 @@ fn usage() -> ExitCode {
     eprintln!(
         "webhooks are tables of the file, [hooks.ID] with {}: make them from the page's API (POST /api/hooks), which also makes each one's key",
         HOOK_KEYS.join(", ")
+    );
+    eprintln!(
+        "a key account's key is never in the file: `workroom config account ID key` reads it from standard input"
     );
     eprintln!(
         "organizations are folders of files beside the settings file (orgs/ID/org.md, orgs/ID/agents/): `workroom config orgs` reads and checks them"
@@ -1795,6 +1875,10 @@ pub fn main(args: &[String]) -> ExitCode {
         ["schedules"] => schedules_main(&settings),
         ["hooks"] => hooks_main(&settings),
         ["project", dir, rest @ ..] => project_main(&mut settings, dir, rest),
+        ["account", id, rest @ ..] => match crate::keys_cli::main(&settings, id, rest) {
+            Some(code) => code,
+            None => usage(),
+        },
         ["set", key, v] if known(key) => change(&mut settings, key, Some(v)),
         ["unset", key] if known(key) => change(&mut settings, key, None),
         [_, key, ..] if !known(key) => {
@@ -2902,7 +2986,8 @@ mod tests {
             ("[accounts]\nwork = \"claude\"\n".into(), "must be a table"),
             ("[accounts.Work]\nkind = \"claude\"\n".into(), "lower-case"),
             ("[accounts.claude]\nkind = \"claude\"\n".into(), "default login"),
-            ("[accounts.work]\nkind = \"claude\"\ntoken = \"x\"\n".into(), "not something an account has"),
+            ("[accounts.work]\nkind = \"claude\"\nreach = \"x\"\n".into(), "not something an account has"),
+            ("[accounts.work]\nkind = \"claude\"\ntoken = \"x\"\n".into(), "never written in the settings file"),
             ("[accounts.work]\nkind = \"claude\"\nlogin_dir = 7\n".into(), "string in quotes"),
             ("[accounts.work]\nlabel = \"x\"\n".into(), "needs its kind"),
             ("[accounts.work]\nkind = \"gemini\"\n".into(), "kind is one of"),
@@ -3134,6 +3219,77 @@ mod tests {
     }
 
     #[test]
+    fn a_key_account_names_where_its_key_goes_and_never_the_key() {
+        let me = accounts_home("keyed");
+        let data = me.join("data");
+        let read = |table: &str| {
+            from(&format!("[accounts.api]\n{table}"))
+                .and_then(|s| accounts_of(&s, Some(&me), &data, &[]))
+        };
+        let api = read("kind = \"claude\"\napi = \"anthropic\"\n")
+            .unwrap()
+            .remove(0);
+        let server = api.server.clone().unwrap();
+        assert_eq!(
+            (
+                server.base_url().as_str(),
+                server.key.as_ref().map(|k| k.header.as_str())
+            ),
+            ("https://api.anthropic.com:443", Some("x-api-key"))
+        );
+        assert_eq!((api.login_file(), api.sign_in_command()), (None, None));
+        let gate = read(
+            "kind = \"claude\"\nbase_url = \"https://llm.example.org:8443\"\nkey_header = \"Authorization\"\nmodel = \"m1\"\n",
+        )
+        .unwrap()
+        .remove(0);
+        let server = gate.server.clone().unwrap();
+        assert_eq!(
+            (
+                server.place().as_str(),
+                server.model.as_str(),
+                server.key.unwrap().header.as_str()
+            ),
+            ("llm.example.org:8443", "m1", "authorization")
+        );
+        // Without key_header the same address is a server that wants no key, reached by a tunnel as before.
+        let plain = read(
+            "kind = \"claude\"\nbase_url = \"https://llm.example.org:8443\"\nmodel = \"m1\"\n",
+        )
+        .unwrap()
+        .remove(0);
+        assert_eq!(plain.server.unwrap().key, None);
+        for (table, why) in [
+            // The key itself, under any name a person might try, is refused with where it goes instead.
+            ("kind = \"claude\"\napi = \"anthropic\"\nkey = \"made-up\"\n", "never written in the settings file"),
+            ("kind = \"claude\"\napi = \"anthropic\"\napi_key = \"made-up\"\n", "never written in the settings file"),
+            ("kind = \"claude\"\napi = \"anthropic\"\nToken = \"made-up\"\n", "never written in the settings file"),
+            ("kind = \"claude\"\napi = \"openai\"\n", "known by name"),
+            ("kind = \"copilot\"\napi = \"anthropic\"\n", "an account of Claude Code"),
+            ("kind = \"claude\"\napi = \"anthropic\"\nlogin_dir = \"~/logins/x\"\n", "not both"),
+            ("kind = \"claude\"\napi = \"anthropic\"\nbase_url = \"https://llm.example.org\"\n", "in place of api"),
+            ("kind = \"claude\"\napi = \"anthropic\"\nkey_header = \"x-api-key\"\n", "in place of api"),
+            ("kind = \"claude\"\nkey_header = \"x-api-key\"\n", "also needs base_url"),
+            ("kind = \"claude\"\nbase_url = \"http://llm.example.org\"\nkey_header = \"x-api-key\"\n", "HTTPS only"),
+            ("kind = \"claude\"\nbase_url = \"https://k@llm.example.org\"\nkey_header = \"x-api-key\"\n", "name or password"),
+            ("kind = \"claude\"\nbase_url = \"https://llm.example.org\"\nkey_header = \"host\"\n", "cannot take a key"),
+            ("kind = \"claude\"\nbase_url = \"https://llm.example.org\"\nkey_header = \"x key\"\n", "a header is named"),
+        ] {
+            let said = read(table).unwrap_err();
+            assert!(said.contains(why), "{table}: {said}");
+            assert!(!said.contains("made-up"), "what was written as a key is not said back: {said}");
+        }
+        // Two keys for one provider are two accounts.
+        let two = read("kind = \"claude\"\napi = \"anthropic\"\n\n[accounts.second]\nkind = \"claude\"\napi = \"anthropic\"\n");
+        assert_eq!(two.unwrap().len(), 2);
+        // Its agent: no sign-in, no tunnel at all, and the place behind the bridge.
+        let lookup = |name: &str| value_for_account(&api, name, &|_| None, &|_| None);
+        assert_eq!(lookup("WORKROOM_AGENT_LOGIN_FILE").as_deref(), Some("none"));
+        assert_eq!(lookup("WORKROOM_AGENT_EGRESS").as_deref(), Some(""));
+        std::fs::remove_dir_all(me).unwrap();
+    }
+
+    #[test]
     fn a_local_model_account_names_a_server_and_a_model_and_no_sign_in() {
         let me = accounts_home("server");
         let data = me.join("data");
@@ -3180,7 +3336,7 @@ mod tests {
                 "a model is named",
             ),
             (
-                "kind = \"claude\"\nbase_url = \"http://127.0.0.1:8010\"\nmodel = \"m\"\napi_key = \"x\"\n",
+                "kind = \"claude\"\nbase_url = \"http://127.0.0.1:8010\"\nmodel = \"m\"\nreach = \"x\"\n",
                 "not something an account has",
             ),
         ] {

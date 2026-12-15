@@ -242,6 +242,18 @@ impl Engine {
     }
 
     /// The parsed form of a kept version.
+    /// Does the step the task is in give an agent the work to read only (`access: read`)? A task on the built-in
+    /// workflow, and a step that does not say, lets its agent change the work. When the task's own workflow
+    /// cannot be read the question has no answer, and no turn starts on a guess.
+    pub(super) fn step_reads(&self, task: &Value) -> R<bool> {
+        if matches!(task["workflow"].as_str(), None | Some("") | Some(BUILTIN)) {
+            return Ok(false);
+        }
+        let parsed = self.version(task["workflow_sha"].as_str().unwrap_or(""))?;
+        Ok(step_of(&parsed, task["step"].as_str().unwrap_or(""))
+            .is_some_and(|s| s["access"] == crate::workflows::ACCESS_READ))
+    }
+
     pub(super) fn version(&self, sha: &str) -> R<Value> {
         let row = self
             .db(|c| {
@@ -791,7 +803,7 @@ impl Engine {
             "task.move",
             &subject(task_id),
             json!({"from": from, "to": to, "workflow": workflow, "workflow_sha": sha, "visits": count,
-                "category": step["category"]}),
+                "category": step["category"], "head": super::actions::head_of_task(&task)}),
         )
         .map_err(|e| {
             no(

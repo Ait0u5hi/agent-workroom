@@ -12,6 +12,22 @@
 //! taken from what passes, the `Host` line included, and the connection is counted under the server's name like a
 //! tunnel. Without a model server set, such a request is refused as it always was.
 //!
+//! The third way out is a place with a key ([`Proxy::start_keyed`], [`Keyed`]): the one provider or gateway a key
+//! account's program is pointed at. The fenced program speaks plain HTTP to this proxy, with a placeholder for a
+//! token; this proxy opens the TLS connection to the place itself, checks its certificate against the machine's
+//! certificate authorities ([`tls_config`]), and rewrites the head of each request: `Host` names the place, the
+//! key's header is set, and every header the program sent that could carry a credential is taken out. The key is
+//! read outside the fence at each connection and never passes into it.
+//!
+//! - Here, and only here, this proxy reads what passes: the head of each request, and as much of a body as says
+//!   where it ends. A request whose framing could be read two ways (two lengths, a length and `chunked`, a folded
+//!   header line) is refused, and so are `TRACE`, which asks a server to send the request's headers back, and
+//!   `CONNECT`. `Upgrade` is taken out: every request on the connection must pass the rewriting.
+//! - An answer goes back as its bytes arrive, each read written on at once: a stream of events is not held back.
+//! - What this is not: a limit on what the key is used for. The fenced program can send that one place any request
+//!   the key allows. And a place that sends a request's headers back in its answer would show the key: this proxy
+//!   does not read answers.
+//!
 //! - The list is compared as text, name and port together. A listed name is looked up outside the fence, at each request.
 //! - Every refusal is counted. The fenced program chooses the names it asks for, so the number of names kept is
 //!   limited ([`MAX_PLACES`]), and so are the length of a request and the number of open tunnels.
@@ -21,7 +37,7 @@
 //!   the session too.
 
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpStream, ToSocketAddrs};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -30,6 +46,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const MAX_HEAD: usize = 8192;
+/// The longest line of a chunked body: a chunk's size, or a trailer.
+const MAX_CHUNK_LINE: usize = 4096;
 const MAX_TUNNELS: usize = 64;
 /// How many different places are counted by name; the rest are counted together under [`OTHER_PLACES`].
 pub const MAX_PLACES: usize = 256;
@@ -63,6 +81,89 @@ fn host_is_plain(host: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
         && !host.starts_with(['.', '-'])
+}
+
+/// Gives the value of the key's header, read when a connection opens, or why there is none. What it says on
+/// failure is shown to the fenced program: it must hold nothing of a key.
+pub type KeyValue = Arc<dyn Fn() -> Result<String, String> + Send + Sync>;
+
+/// A place with a key: the one provider or gateway a key account's program reaches, and how its key is added.
+#[derive(Clone)]
+pub struct Keyed {
+    /// A plain host name or an IPv4 address, in lower case.
+    pub host: String,
+    pub port: u16,
+    /// The header that takes the key, in lower case (`x-api-key`, `authorization`).
+    pub header: String,
+    /// The header's value, asked for at each connection, so a key that is changed or removed is used or gone from
+    /// the next connection on.
+    pub value: KeyValue,
+    /// How TLS is spoken to the place ([`tls_config`]). None only in tests of this crate's own, for a stand-in
+    /// that speaks plain HTTP.
+    pub tls: Option<Arc<rustls::ClientConfig>>,
+}
+
+/// The one place a session's plain requests go, when it has one.
+enum Way {
+    /// A model server that speaks plain HTTP and wants no key: joined as it is.
+    Plain(String, u16),
+    Keyed(Keyed),
+}
+
+/// What is known of the certificate authorities a [`tls_config`] trusts, for `workroom doctor`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Roots {
+    /// How many certificates of the machine's own store are trusted.
+    pub system: usize,
+    /// How many more were added from the file given.
+    pub added: usize,
+}
+
+/// How this proxy speaks TLS to a place with a key: TLS 1.2 or 1.3 by rustls, the server's certificate checked
+/// against the machine's certificate authorities and its name. `more` is a PEM file of certificate authorities to
+/// trust besides: it only adds, for a gateway whose authority the machine does not know, and for the tests.
+///
+/// Nothing here can switch the check off.
+pub fn tls_config(more: Option<&Path>) -> Result<(Arc<rustls::ClientConfig>, Roots), String> {
+    use rustls::pki_types::pem::PemObject;
+    let mut roots = rustls::RootCertStore::empty();
+    let found = rustls_native_certs::load_native_certs();
+    let (system, _) = roots.add_parsable_certificates(found.certs);
+    let mut added = 0;
+    if let Some(file) = more {
+        let certs = rustls::pki_types::CertificateDer::pem_file_iter(file)
+            .and_then(|all| all.collect::<Result<Vec<_>, _>>())
+            .map_err(|e| format!("{}: not a file of PEM certificates: {e}", file.display()))?;
+        if certs.is_empty() {
+            return Err(format!("{}: no certificate in it", file.display()));
+        }
+        for cert in certs {
+            roots.add(cert).map_err(|e| {
+                format!(
+                    "{}: a certificate in it cannot be used: {e}",
+                    file.display()
+                )
+            })?;
+            added += 1;
+        }
+    }
+    if roots.is_empty() {
+        return Err(
+            "this machine has no certificate authorities to check a server against (its package is usually \
+             ca-certificates)"
+                .into(),
+        );
+    }
+    // rustls marks this provider as deprecated because it has no post-quantum key exchange. Its other provider
+    // (aws-lc-rs) carries code under a licence this project does not take, so the choice is made here, in the open.
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| format!("TLS cannot be set up: {e}"))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok((Arc::new(config), Roots { system, added }))
 }
 
 /// How often each place was asked for: (passed, refused).
@@ -170,12 +271,7 @@ fn join(conn: UnixStream, far: TcpStream) {
     let _ = up.join();
 }
 
-fn serve_one(
-    conn: UnixStream,
-    allow: &[(String, u16)],
-    server: Option<&(String, u16)>,
-    counts: &Counts,
-) {
+fn serve_one(conn: UnixStream, allow: &[(String, u16)], server: Option<&Way>, counts: &Counts) {
     let _ = conn.set_read_timeout(Some(Duration::from_secs(10)));
     let mut head = Vec::new();
     let mut byte = [0u8; 1];
@@ -199,7 +295,11 @@ fn serve_one(
     let (host, port) = match parse_request_line(line) {
         Ask::Connect(host, port) => (host, port),
         Ask::Other(_) if server.is_some() && asks_this_place(line) => {
-            let Some((host, port)) = server else { return };
+            let (host, port) = match server {
+                Some(Way::Plain(host, port)) => (host, port),
+                Some(Way::Keyed(keyed)) => return serve_keyed(conn, &head, keyed, counts),
+                None => return,
+            };
             let place = format!("{host}:{port}");
             let Some(mut far) = reach(host, *port) else {
                 count(counts, &place, false);
@@ -260,6 +360,409 @@ fn serve_one(
     join(conn, far);
 }
 
+/// Where the body of a request ends.
+#[derive(Debug, PartialEq, Eq)]
+enum Body {
+    None,
+    Length(u64),
+    Chunked,
+}
+
+/// Headers of the fenced program's that never pass to a place with a key, besides the key's own header: each
+/// could carry a credential, or would take the connection out of this proxy's reading.
+const NEVER_PASSED: [&str; 5] = [
+    "host",
+    "authorization",
+    "x-api-key",
+    "proxy-authorization",
+    "upgrade",
+];
+
+/// Can this be written as a header's value? Printable ASCII and spaces only: nothing that ends a line.
+fn header_value_ok(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 4096
+        && value.bytes().all(|b| b == b' ' || b.is_ascii_graphic())
+}
+
+/// The head of a request as it goes to a place with a key, and where the request's body ends.
+///
+/// The request line stays. `Host` names the place; the key's header is set to `value`; the headers of
+/// [`NEVER_PASSED`] and any header of the key's own name that the program sent are left out. Everything else passes
+/// as it was. A head that could be read two ways is refused with why: a line that is not `name: value`, a folded
+/// line, a bare line feed, two lengths, a length with `chunked`, or a transfer coding other than `chunked`.
+fn rewrite_head(head: &[u8], keyed: &Keyed, value: &str) -> Result<(Vec<u8>, Body), String> {
+    let text = head
+        .strip_suffix(b"\r\n\r\n")
+        .ok_or("the head does not end with an empty line")?;
+    // Lines end with CR LF. A line feed or a carriage return alone is a line some servers end and others do not.
+    let mut lines = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.windows(2).position(|w| w == b"\r\n") {
+        lines.push(&rest[..at]);
+        rest = &rest[at + 2..];
+    }
+    lines.push(rest);
+    if lines
+        .iter()
+        .any(|l| l.contains(&b'\n') || l.contains(&b'\r') || l.contains(&0))
+    {
+        return Err("a line holds a carriage return, a line feed or a NUL of its own".into());
+    }
+    let mut lines = lines.into_iter();
+    let first = lines.next().ok_or("no request line")?;
+    let first = std::str::from_utf8(first).map_err(|_| "the request line is not plain text")?;
+    if !asks_this_place(first) {
+        return Err("only a request to a path passes, as `POST /v1/messages HTTP/1.1`".into());
+    }
+    let method = first.split(' ').next().unwrap_or_default();
+    if method == "TRACE" {
+        return Err(
+            "TRACE asks a server to send the request's headers back, and is refused".into(),
+        );
+    }
+    let default_port = if keyed.tls.is_some() { 443 } else { 80 };
+    let host = if keyed.port == default_port {
+        keyed.host.clone()
+    } else {
+        format!("{}:{}", keyed.host, keyed.port)
+    };
+    let mut out = Vec::with_capacity(head.len() + 256);
+    out.extend_from_slice(
+        format!("{first}\r\nHost: {host}\r\n{}: {value}\r\n", keyed.header).as_bytes(),
+    );
+    let (mut length, mut chunked) = (None, false);
+    for line in lines {
+        let colon = line
+            .iter()
+            .position(|b| *b == b':')
+            .ok_or("a header line is not `name: value`")?;
+        let name = &line[..colon];
+        let token = !name.is_empty()
+            && name
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(b));
+        if !token {
+            return Err("a header's name is not one word (a folded line is refused too)".into());
+        }
+        let name = String::from_utf8_lossy(name).to_ascii_lowercase();
+        let said = String::from_utf8_lossy(&line[colon + 1..]);
+        let said = said.trim_matches([' ', '\t']);
+        match name.as_str() {
+            "content-length" => {
+                if length.is_some() || !said.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err("the request's length is said twice, or is not a number".into());
+                }
+                length = Some(
+                    said.parse::<u64>()
+                        .map_err(|_| "the request's length is not a number")?,
+                );
+            }
+            "transfer-encoding" => {
+                if chunked || !said.eq_ignore_ascii_case("chunked") {
+                    return Err(
+                        "the only transfer coding that passes is `chunked`, said once".into(),
+                    );
+                }
+                chunked = true;
+            }
+            _ => {}
+        }
+        if NEVER_PASSED.contains(&name.as_str()) || name == keyed.header {
+            continue;
+        }
+        out.extend_from_slice(line);
+        out.extend_from_slice(b"\r\n");
+    }
+    out.extend_from_slice(b"\r\n");
+    let body = match (length, chunked) {
+        (Some(_), true) => return Err("a request has a length or is chunked, not both".into()),
+        (None, true) => Body::Chunked,
+        (Some(0), false) | (None, false) => Body::None,
+        (Some(n), false) => Body::Length(n),
+    };
+    Ok((out, body))
+}
+
+/// The far side of a connection to a place with a key: TLS, or for this crate's tests a plain connection.
+///
+/// One thread writes requests and another reads answers. The TLS state is shared behind a lock; the socket is read
+/// outside it, so an answer that is slow to come never holds a request back.
+#[derive(Clone)]
+enum Far {
+    Plain(Arc<TcpStream>),
+    Tls(Arc<Mutex<rustls::ClientConnection>>, Arc<TcpStream>),
+}
+
+impl Far {
+    /// Open TLS on a connection that is up, and check the server's certificate for the place's name.
+    fn open(tcp: TcpStream, keyed: &Keyed) -> Result<Far, String> {
+        let Some(config) = &keyed.tls else {
+            return Ok(Far::Plain(Arc::new(tcp)));
+        };
+        let name = rustls::pki_types::ServerName::try_from(keyed.host.clone())
+            .map_err(|e| format!("{e}"))?;
+        let mut tls =
+            rustls::ClientConnection::new(config.clone(), name).map_err(|e| format!("{e}"))?;
+        let wait = Some(Duration::from_secs(15));
+        let _ = (tcp.set_read_timeout(wait), tcp.set_write_timeout(wait));
+        while tls.is_handshaking() {
+            tls.complete_io(&mut &tcp).map_err(|e| format!("{e}"))?;
+        }
+        let _ = tcp.set_read_timeout(None);
+        // A place that stops reading for a minute while it is written to ends the connection.
+        let _ = tcp.set_write_timeout(Some(Duration::from_secs(60)));
+        Ok(Far::Tls(Arc::new(Mutex::new(tls)), Arc::new(tcp)))
+    }
+
+    fn write_all(&self, mut data: &[u8]) -> std::io::Result<()> {
+        match self {
+            Far::Plain(tcp) => (&**tcp).write_all(data),
+            Far::Tls(tls, tcp) => {
+                while !data.is_empty() {
+                    let mut tls = tls.lock().unwrap_or_else(|e| e.into_inner());
+                    let n = tls.writer().write(data)?;
+                    data = &data[n..];
+                    while tls.wants_write() {
+                        tls.write_tls(&mut &**tcp)?;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Nothing more will be written: say so to the far side.
+    fn end_writing(&self) {
+        match self {
+            Far::Plain(tcp) => {
+                let _ = tcp.shutdown(Shutdown::Write);
+            }
+            Far::Tls(tls, tcp) => {
+                let mut tls = tls.lock().unwrap_or_else(|e| e.into_inner());
+                tls.send_close_notify();
+                while tls.wants_write() {
+                    if tls.write_tls(&mut &**tcp).is_err() {
+                        break;
+                    }
+                }
+                let _ = tcp.shutdown(Shutdown::Write);
+            }
+        }
+    }
+
+    /// End the connection both ways, so a thread that waits on it stops waiting.
+    fn close(&self) {
+        let (Far::Plain(tcp) | Far::Tls(_, tcp)) = self;
+        let _ = tcp.shutdown(Shutdown::Both);
+    }
+
+    /// Pass what the far side sends to the fenced side until one of them closes. Each read is written on at once.
+    fn pump_down(&self, mut to: &UnixStream) {
+        let (tls, tcp) = match self {
+            Far::Plain(tcp) => return pump(&**tcp, to),
+            Far::Tls(tls, tcp) => (tls, tcp),
+        };
+        let mut raw = [0u8; 16384];
+        let mut plain = Vec::new();
+        let mut read = 0;
+        loop {
+            let mut open = true;
+            {
+                let mut tls = tls.lock().unwrap_or_else(|e| e.into_inner());
+                let mut taken = &raw[..read];
+                loop {
+                    if !taken.is_empty() {
+                        match tls.read_tls(&mut taken) {
+                            Ok(n) if n > 0 => {}
+                            _ => open = false,
+                        }
+                    }
+                    if tls.process_new_packets().is_err() {
+                        open = false;
+                    }
+                    let mut buf = [0u8; 16384];
+                    loop {
+                        match tls.reader().read(&mut buf) {
+                            Ok(0) => {
+                                // The far side said it is done.
+                                open = false;
+                                break;
+                            }
+                            Ok(n) => plain.extend_from_slice(&buf[..n]),
+                            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                            Err(_) => {
+                                open = false;
+                                break;
+                            }
+                        }
+                    }
+                    if taken.is_empty() || !open {
+                        break;
+                    }
+                }
+                // What TLS itself answers (an alert, a new key) goes out here.
+                while tls.wants_write() {
+                    if tls.write_tls(&mut &**tcp).is_err() {
+                        break;
+                    }
+                }
+            }
+            if !plain.is_empty() {
+                if to.write_all(&plain).is_err() {
+                    return;
+                }
+                plain.clear();
+            }
+            if !open {
+                return;
+            }
+            read = match (&**tcp).read(&mut raw) {
+                Ok(0) | Err(_) => return,
+                Ok(n) => n,
+            };
+        }
+    }
+}
+
+/// Read a request's head from the fenced side: up to the empty line. None when the side closed first, or the head
+/// is too long.
+fn read_head(from: &mut impl BufRead) -> Option<Vec<u8>> {
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        let before = head.len();
+        let n = from
+            .take((MAX_HEAD - before) as u64)
+            .read_until(b'\n', &mut head)
+            .ok()?;
+        if n == 0 || head.len() >= MAX_HEAD {
+            return None;
+        }
+    }
+    Some(head)
+}
+
+/// Pass exactly `n` bytes on.
+fn pass_exact(from: &mut impl BufRead, far: &Far, mut n: u64) -> std::io::Result<()> {
+    let mut buf = [0u8; 16384];
+    while n > 0 {
+        let want = buf.len().min(usize::try_from(n).unwrap_or(usize::MAX));
+        let got = from.read(&mut buf[..want])?;
+        if got == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        far.write_all(&buf[..got])?;
+        n -= got as u64;
+    }
+    Ok(())
+}
+
+/// Read one line of a chunked body, with its CR LF, and pass it on.
+fn pass_line(from: &mut impl BufRead, far: &Far) -> std::io::Result<Vec<u8>> {
+    let bad = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+    let mut line = Vec::new();
+    from.take(MAX_CHUNK_LINE as u64)
+        .read_until(b'\n', &mut line)?;
+    if !line.ends_with(b"\r\n") {
+        return Err(bad());
+    }
+    far.write_all(&line)?;
+    line.truncate(line.len() - 2);
+    Ok(line)
+}
+
+/// Pass a request's body on, to where it ends.
+fn pass_body(from: &mut impl BufRead, far: &Far, body: Body) -> std::io::Result<()> {
+    let bad = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+    match body {
+        Body::None => Ok(()),
+        Body::Length(n) => pass_exact(from, far, n),
+        Body::Chunked => loop {
+            let line = pass_line(from, far)?;
+            let size = line.split(|b| *b == b';').next().unwrap_or_default();
+            let size = std::str::from_utf8(size).map_err(|_| bad())?;
+            if size.is_empty() || size.len() > 15 || !size.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(bad());
+            }
+            let size = u64::from_str_radix(size, 16).map_err(|_| bad())?;
+            if size == 0 {
+                // The trailers, to the empty line.
+                while !pass_line(from, far)?.is_empty() {}
+                return Ok(());
+            }
+            pass_exact(from, far, size)?;
+            if !pass_line(from, far)?.is_empty() {
+                return Err(bad());
+            }
+        },
+    }
+}
+
+/// A connection to the session's place with a key: each request's head is rewritten and its body passed on, and
+/// the answers go back as they come. `head` is the first request's, already read.
+fn serve_keyed(conn: UnixStream, head: &[u8], keyed: &Keyed, counts: &Counts) {
+    let place = format!("{}:{}", keyed.host, keyed.port);
+    let fail = |code: &str, why: &str| {
+        count(counts, &place, false);
+        refuse(&conn, code, why);
+    };
+    let value = match (keyed.value)() {
+        Ok(value) if header_value_ok(&value) => value,
+        Ok(_) => {
+            return fail(
+                "502 Bad Gateway",
+                &format!("the key kept for {place} is not one line of plain text"),
+            )
+        }
+        Err(why) => return fail("502 Bad Gateway", &format!("no key for {place}: {why}")),
+    };
+    let (first, body) = match rewrite_head(head, keyed, &value) {
+        Ok(made) => made,
+        Err(why) => {
+            count(counts, NOT_A_TUNNEL, false);
+            return refuse(&conn, "400 Bad Request", &format!("refused: {why}"));
+        }
+    };
+    let Some(tcp) = reach(&keyed.host, keyed.port) else {
+        return fail("502 Bad Gateway", &format!("{place} could not be reached"));
+    };
+    let far = match Far::open(tcp, keyed) {
+        Ok(far) => far,
+        Err(why) => {
+            return fail(
+                "502 Bad Gateway",
+                &format!("no trusted TLS connection to {place}: {why}"),
+            )
+        }
+    };
+    count(counts, &place, true);
+    let _ = conn.set_read_timeout(None);
+    let (Ok(conn_down), far_down) = (conn.try_clone(), far.clone()) else {
+        return;
+    };
+    let down = std::thread::spawn(move || {
+        far_down.pump_down(&conn_down);
+        let _ = conn_down.shutdown(Shutdown::Write);
+        // The answers are over, so no request can be answered any more: the fenced side is not read further.
+        let _ = conn_down.shutdown(Shutdown::Read);
+    });
+    let mut from = BufReader::new(&conn);
+    let mut next = Some((first, body));
+    while let Some((head, body)) = next.take() {
+        if far.write_all(&head).is_err() || pass_body(&mut from, &far, body).is_err() {
+            // Half a request went out, or none: the connection cannot carry another.
+            far.close();
+            break;
+        }
+        // A later request that may not pass ends the connection: an answer may be on its way, so no refusal can
+        // be written between its bytes.
+        next = read_head(&mut from).and_then(|head| rewrite_head(&head, keyed, &value).ok());
+    }
+    far.end_writing();
+    let _ = down.join();
+    far.close();
+}
+
 fn count(counts: &Counts, place: &str, passed: bool) {
     let mut c = counts.lock().unwrap_or_else(|e| e.into_inner());
     let place = if c.len() >= MAX_PLACES && !c.contains_key(place) {
@@ -287,6 +790,29 @@ impl Proxy {
         sock: &Path,
         allow: Vec<(String, u16)>,
         server: Option<(String, u16)>,
+    ) -> std::io::Result<Proxy> {
+        Proxy::start_way(
+            sock,
+            allow,
+            server.map(|(host, port)| Way::Plain(host, port)),
+        )
+    }
+
+    /// The same, with the session's place with a key: a plain request to the proxy itself goes there over TLS
+    /// that this proxy speaks, with the key's header set and the program's own credentials taken out. It is not
+    /// on the list of tunnels unless the list names it too, and a key account's list does not.
+    pub fn start_keyed(
+        sock: &Path,
+        allow: Vec<(String, u16)>,
+        keyed: Keyed,
+    ) -> std::io::Result<Proxy> {
+        Proxy::start_way(sock, allow, Some(Way::Keyed(keyed)))
+    }
+
+    fn start_way(
+        sock: &Path,
+        allow: Vec<(String, u16)>,
+        server: Option<Way>,
     ) -> std::io::Result<Proxy> {
         let _ = std::fs::remove_file(sock);
         let listener = UnixListener::bind(sock)?;
@@ -353,7 +879,6 @@ impl Drop for Proxy {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufRead, BufReader};
     use std::net::TcpListener;
 
     #[test]
@@ -644,5 +1169,423 @@ mod tests {
         std::thread::sleep(Duration::from_millis(200));
         let (status, _) = ask(&sock, "CONNECT example.com:443 HTTP/1.1\r\n\r\n");
         assert_eq!(status, "HTTP/1.1 403 Forbidden", "the slots are free again");
+    }
+
+    // ---------------------------------------------------------------- a place with a key
+
+    const KEY: &str = "stand-in-key-0123456789abcdef";
+
+    fn keyed(port: u16, tls: Option<Arc<rustls::ClientConfig>>) -> Keyed {
+        Keyed {
+            host: "127.0.0.1".into(),
+            port,
+            header: "x-api-key".into(),
+            value: Arc::new(|| Ok(KEY.to_string())),
+            tls,
+        }
+    }
+
+    /// Read one request from a stand-in's side: its head, and its body by its length or its chunks, as sent.
+    fn read_request(reader: &mut impl BufRead) -> Option<(String, Vec<u8>)> {
+        let mut head = String::new();
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).ok()? == 0 {
+                return None;
+            }
+            if line == "\r\n" {
+                break;
+            }
+            head.push_str(&line);
+        }
+        let of = |name: &str| {
+            head.lines().find_map(|l| {
+                let (n, v) = l.split_once(':')?;
+                n.eq_ignore_ascii_case(name).then(|| v.trim().to_string())
+            })
+        };
+        let mut body = Vec::new();
+        if of("transfer-encoding").is_some() {
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).ok()?;
+                body.extend_from_slice(line.as_bytes());
+                let size = line.trim().split(';').next()?;
+                let size = usize::from_str_radix(size, 16).ok()?;
+                if size == 0 {
+                    // The trailers, to the empty line.
+                    loop {
+                        let mut line = String::new();
+                        reader.read_line(&mut line).ok()?;
+                        body.extend_from_slice(line.as_bytes());
+                        if line == "\r\n" {
+                            break;
+                        }
+                    }
+                    break;
+                }
+                let mut chunk = vec![0u8; size + 2];
+                reader.read_exact(&mut chunk).ok()?;
+                body.extend_from_slice(&chunk);
+            }
+        } else if let Some(n) = of("content-length") {
+            body = vec![0u8; n.parse().ok()?];
+            reader.read_exact(&mut body).ok()?;
+        }
+        Some((head, body))
+    }
+
+    /// A stand-in for a provider that speaks plain HTTP: it answers each request with the head and body it got.
+    fn mirror() -> u16 {
+        let far = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = far.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for conn in far.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let mut reader = BufReader::new(conn.try_clone().unwrap());
+                    let mut conn = conn;
+                    while let Some((head, body)) = read_request(&mut reader) {
+                        let mut all = head.into_bytes();
+                        all.extend_from_slice(b"--body--");
+                        all.extend_from_slice(&body);
+                        let _ = conn.write_all(
+                            format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", all.len())
+                                .as_bytes(),
+                        );
+                        let _ = conn.write_all(&all);
+                    }
+                });
+            }
+        });
+        port
+    }
+
+    /// Send one request and read its answer by its length.
+    fn exchange(reader: &mut BufReader<UnixStream>, request: &[u8]) -> (String, String) {
+        reader.get_mut().write_all(request).unwrap();
+        let mut status = String::new();
+        reader.read_line(&mut status).unwrap();
+        let mut len = 0;
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap() <= 2 {
+                break;
+            }
+            if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                len = n.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0u8; len];
+        reader.read_exact(&mut body).unwrap();
+        (
+            status.trim().to_string(),
+            String::from_utf8_lossy(&body).into_owned(),
+        )
+    }
+
+    #[test]
+    fn the_key_is_set_on_every_request_and_what_the_program_sent_as_a_credential_is_taken_out() {
+        let port = mirror();
+        let place = Place::new("keyed");
+        let sock = place.0.join("relay.sock");
+        let proxy = Proxy::start_keyed(&sock, Vec::new(), keyed(port, None)).unwrap();
+        let mut conn = BufReader::new(UnixStream::connect(&sock).unwrap());
+
+        // As the fenced program sends it: a placeholder as a bearer, and more that could carry a credential.
+        let sent = "POST /v1/messages?beta=true HTTP/1.1\r\nHost: other.example:1\r\nAuthorization: Bearer placeholder-1\r\n\
+                    X-Api-Key: placeholder-2\r\nx-api-key: placeholder-3\r\nProxy-Authorization: Basic placeholder-4\r\n\
+                    Upgrade: websocket\r\nanthropic-version: 2023-06-01\r\nContent-Type: application/json\r\n\
+                    Content-Length: 11\r\n\r\n{\"a\":\"b c\"}";
+        let (status, got) = exchange(&mut conn, sent.as_bytes());
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        let (head, body) = got.split_once("--body--").unwrap();
+        assert_eq!(body, "{\"a\":\"b c\"}");
+        let lines: Vec<&str> = head.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                "POST /v1/messages?beta=true HTTP/1.1",
+                &format!("Host: 127.0.0.1:{port}"),
+                &format!("x-api-key: {KEY}"),
+                "anthropic-version: 2023-06-01",
+                "Content-Type: application/json",
+                "Content-Length: 11",
+            ],
+            "the place's name, the key, and of the program's headers only those that carry no credential"
+        );
+        assert!(!got.contains("placeholder") && !got.contains("other.example"));
+
+        // A second request on the same connection is rewritten too, and a chunked body passes as it was sent.
+        let chunks = "4\r\nwiki\r\n5;x=y\r\npedia\r\n0\r\nTrailer-Of-Mine: 1\r\n\r\n";
+        let (_, got) = exchange(
+            &mut conn,
+            format!("POST /v1/messages HTTP/1.1\r\nTransfer-Encoding: chunked\r\nAuthorization: Bearer placeholder-5\r\n\r\n{chunks}").as_bytes(),
+        );
+        let (head, body) = got.split_once("--body--").unwrap();
+        assert!(head.contains(&format!("x-api-key: {KEY}\r\n")) && !head.contains("placeholder"));
+        assert_eq!(body, chunks);
+        let (_, got) = exchange(&mut conn, b"GET /v1/models HTTP/1.1\r\n\r\n");
+        assert!(got.starts_with("GET /v1/models HTTP/1.1\r\n") && got.contains(KEY));
+        assert_eq!(proxy.summary()[&format!("127.0.0.1:{port}")], (1, 0));
+    }
+
+    #[test]
+    fn a_keyed_place_is_the_only_one_and_a_request_that_could_be_read_two_ways_is_refused() {
+        let port = mirror();
+        let other = mirror();
+        let place = Place::new("keyed-refusals");
+        let sock = place.0.join("relay.sock");
+        let proxy = Proxy::start_keyed(&sock, Vec::new(), keyed(port, None)).unwrap();
+        // A request that names a place, the keyed one included, and a tunnel to it: refused, with no key sent.
+        for named in [
+            format!("GET http://127.0.0.1:{other}/v1/models HTTP/1.1"),
+            format!("GET http://127.0.0.1:{port}/v1/models HTTP/1.1"),
+            "GET //example.com/ HTTP/1.1".to_string(),
+            format!("CONNECT 127.0.0.1:{port} HTTP/1.1"),
+            format!("CONNECT 127.0.0.1:{other} HTTP/1.1"),
+        ] {
+            let mut conn = BufReader::new(UnixStream::connect(&sock).unwrap());
+            let (status, body) = exchange(&mut conn, format!("{named}\r\n\r\n").as_bytes());
+            assert_eq!(status, "HTTP/1.1 403 Forbidden", "{named}");
+            assert!(!body.contains(KEY));
+        }
+        for (bad, why) in [
+            ("TRACE / HTTP/1.1\r\n\r\n", "TRACE"),
+            (
+                "POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\nx",
+                "twice",
+            ),
+            (
+                "POST / HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\nx",
+                "not both",
+            ),
+            (
+                "POST / HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\r\n\r\n",
+                "chunked",
+            ),
+            (
+                "POST / HTTP/1.1\r\nContent-Length: +1\r\n\r\nx",
+                "not a number",
+            ),
+            (
+                "POST / HTTP/1.1\r\nX-A: 1\r\n folded: 2\r\n\r\n",
+                "one word",
+            ),
+            ("POST / HTTP/1.1\r\nX-A : 1\r\n\r\n", "one word"),
+            ("POST / HTTP/1.1\r\nno colon here\r\n\r\n", "name: value"),
+            (
+                "POST / HTTP/1.1\r\nX-A: 1\nX-B: 2\r\n\r\n",
+                "carriage return",
+            ),
+        ] {
+            let mut conn = BufReader::new(UnixStream::connect(&sock).unwrap());
+            let (status, body) = exchange(&mut conn, bad.as_bytes());
+            assert_eq!(status, "HTTP/1.1 400 Bad Request", "{bad:?}");
+            assert!(body.contains(why) && !body.contains(KEY), "{bad:?}: {body}");
+        }
+        let counts = proxy.summary();
+        assert_eq!(
+            counts.get(&format!("127.0.0.1:{port}")),
+            Some(&(0, 1)),
+            "only the tunnel that was refused"
+        );
+        assert_eq!(counts[&format!("127.0.0.1:{other}")], (0, 1));
+        assert_eq!(counts[NOT_A_TUNNEL], (0, 12));
+
+        // A later request that may not pass ends the connection, and is not sent on.
+        let mut conn = BufReader::new(UnixStream::connect(&sock).unwrap());
+        let (status, _) = exchange(&mut conn, b"GET /one HTTP/1.1\r\n\r\n");
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        conn.get_mut()
+            .write_all(b"TRACE /two HTTP/1.1\r\n\r\n")
+            .unwrap();
+        let mut rest = String::new();
+        conn.read_to_string(&mut rest).unwrap();
+        assert_eq!(rest, "");
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_had_is_said_without_it_and_a_changed_key_is_used_by_the_next_connection(
+    ) {
+        let port = mirror();
+        let place = Place::new("keyed-gone");
+        let sock = place.0.join("relay.sock");
+        let held: Arc<Mutex<Result<String, String>>> =
+            Arc::new(Mutex::new(Err("none is set".into())));
+        let source = held.clone();
+        let mut way = keyed(port, None);
+        way.value = Arc::new(move || source.lock().unwrap().clone());
+        let proxy = Proxy::start_keyed(&sock, Vec::new(), way).unwrap();
+        let ask = |sock: &Path| {
+            let mut conn = BufReader::new(UnixStream::connect(sock).unwrap());
+            exchange(&mut conn, b"GET /v1/models HTTP/1.1\r\n\r\n")
+        };
+        let (status, body) = ask(&sock);
+        assert_eq!(status, "HTTP/1.1 502 Bad Gateway");
+        assert!(body.contains("none is set"), "{body}");
+        // A value that would end the header's line is never written.
+        *held.lock().unwrap() = Ok("two\r\nInjected: lines".into());
+        let (status, body) = ask(&sock);
+        assert_eq!(status, "HTTP/1.1 502 Bad Gateway");
+        assert!(!body.contains("Injected"), "{body}");
+        *held.lock().unwrap() = Ok("first-key".into());
+        assert!(ask(&sock).1.contains("x-api-key: first-key\r\n"));
+        *held.lock().unwrap() = Ok("second-key".into());
+        let (_, body) = ask(&sock);
+        assert!(body.contains("x-api-key: second-key\r\n") && !body.contains("first-key"));
+        assert_eq!(proxy.summary()[&format!("127.0.0.1:{port}")], (2, 2));
+    }
+
+    /// A certificate authority made for one test, and a server certificate it signed for `name`.
+    struct Authority {
+        roots_file: PathBuf,
+        server: Arc<rustls::ServerConfig>,
+    }
+
+    fn authority(dir: &Path, name: &str) -> Authority {
+        use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
+        let ca_key = KeyPair::generate().unwrap();
+        let mut ca = CertificateParams::new(Vec::new()).unwrap();
+        ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        let ca_cert = ca.self_signed(&ca_key).unwrap();
+        let roots_file = dir.join(format!("ca-{name}.pem"));
+        std::fs::write(&roots_file, ca_cert.pem()).unwrap();
+        let key = KeyPair::generate().unwrap();
+        let cert = CertificateParams::new(vec![name.to_string()])
+            .unwrap()
+            .signed_by(&key, &Issuer::from_params(&ca, &ca_key))
+            .unwrap();
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let server = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![cert.der().clone()],
+                rustls::pki_types::PrivateKeyDer::try_from(key.serialize_der()).unwrap(),
+            )
+            .unwrap();
+        Authority {
+            roots_file,
+            server: Arc::new(server),
+        }
+    }
+
+    /// What a TLS stand-in tells its test: the head of each request it could read.
+    type Seen = std::sync::mpsc::Receiver<String>;
+
+    /// A stand-in for a provider over TLS. It answers each request with a stream of two events, the second only
+    /// once the test says the first has arrived (`go`).
+    fn tls_stand_in(
+        config: Arc<rustls::ServerConfig>,
+        go: std::sync::mpsc::Receiver<()>,
+    ) -> (u16, Seen) {
+        let far = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = far.local_addr().unwrap().port();
+        let (tell, seen) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for conn in far.incoming().flatten() {
+                let tls = rustls::ServerConnection::new(config.clone()).unwrap();
+                let mut stream = BufReader::new(rustls::StreamOwned::new(tls, conn));
+                while let Some((head, _)) = read_request(&mut stream) {
+                    let _ = tell.send(head);
+                    let out = stream.get_mut();
+                    let _ = out.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n\
+                          10\r\ndata: event one\n\r\n",
+                    );
+                    let _ = out.flush();
+                    if go.recv_timeout(Duration::from_secs(10)).is_err() {
+                        return;
+                    }
+                    let _ = out.write_all(b"10\r\ndata: event two\n\r\n0\r\n\r\n");
+                    let _ = out.flush();
+                }
+            }
+        });
+        (port, seen)
+    }
+
+    #[test]
+    fn over_tls_the_place_gets_the_key_and_a_streamed_answer_arrives_piece_by_piece() {
+        let place = Place::new("keyed-tls");
+        let ours = authority(&place.0, "127.0.0.1");
+        let (go, wait) = std::sync::mpsc::channel();
+        let (port, seen) = tls_stand_in(ours.server.clone(), wait);
+        let (config, roots) = tls_config(Some(&ours.roots_file)).unwrap();
+        assert_eq!(roots.added, 1);
+        let sock = place.0.join("relay.sock");
+        let _proxy = Proxy::start_keyed(&sock, Vec::new(), keyed(port, Some(config))).unwrap();
+
+        let mut conn = UnixStream::connect(&sock).unwrap();
+        conn.set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        conn.write_all(b"POST /v1/messages HTTP/1.1\r\nAuthorization: Bearer placeholder\r\nContent-Length: 2\r\n\r\n{}")
+            .unwrap();
+        let head = seen.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(
+            head.contains(&format!("x-api-key: {KEY}\r\n")) && !head.contains("placeholder"),
+            "inside TLS the place is sent the key: {head}"
+        );
+        assert!(
+            head.contains(&format!("Host: 127.0.0.1:{port}\r\n")),
+            "{head}"
+        );
+        // The first event is here while the answer is still open: the second is not sent before this is read.
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        while !String::from_utf8_lossy(&got).contains("event one") {
+            let n = conn
+                .read(&mut buf)
+                .expect("the first event arrives before the answer ends");
+            assert!(n > 0);
+            got.extend_from_slice(&buf[..n]);
+        }
+        assert!(!String::from_utf8_lossy(&got).contains("event two"));
+        go.send(()).unwrap();
+        while !String::from_utf8_lossy(&got).ends_with("0\r\n\r\n") {
+            let n = conn.read(&mut buf).unwrap();
+            assert!(n > 0);
+            got.extend_from_slice(&buf[..n]);
+        }
+        assert!(String::from_utf8_lossy(&got).contains("event two"));
+    }
+
+    #[test]
+    fn a_place_whose_certificate_is_not_trusted_or_not_its_own_is_never_sent_the_key() {
+        let place = Place::new("keyed-untrusted");
+        let ours = authority(&place.0, "127.0.0.1");
+        let theirs = authority(&place.0, "localhost");
+        // (the certificate the place shows, the authorities trusted): signed by another authority; for another name.
+        for (shown, trusted, why) in [
+            (theirs.server.clone(), &ours.roots_file, "another authority"),
+            (theirs.server.clone(), &theirs.roots_file, "another name"),
+        ] {
+            let (_go, wait) = std::sync::mpsc::channel();
+            let (port, seen) = tls_stand_in(shown, wait);
+            let (config, _) = tls_config(Some(trusted)).unwrap();
+            let sock = place.0.join("relay.sock");
+            let proxy = Proxy::start_keyed(&sock, Vec::new(), keyed(port, Some(config))).unwrap();
+            let mut conn = BufReader::new(UnixStream::connect(&sock).unwrap());
+            let (status, body) = exchange(&mut conn, b"GET /v1/models HTTP/1.1\r\n\r\n");
+            assert_eq!(status, "HTTP/1.1 502 Bad Gateway", "{why}");
+            assert!(
+                body.contains("no trusted TLS connection") && !body.contains(KEY),
+                "{why}: {body}"
+            );
+            assert!(
+                seen.recv_timeout(Duration::from_millis(300)).is_err(),
+                "{why}: nothing was sent"
+            );
+            assert_eq!(proxy.summary()[&format!("127.0.0.1:{port}")], (0, 1));
+        }
+        // A file that holds no certificate is said, not passed over.
+        let empty = place.0.join("empty.pem");
+        std::fs::write(&empty, "not a certificate\n").unwrap();
+        assert!(tls_config(Some(&empty))
+            .unwrap_err()
+            .contains("no certificate"));
+        assert!(tls_config(Some(&place.0.join("gone.pem"))).is_err());
     }
 }

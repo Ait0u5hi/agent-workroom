@@ -27,8 +27,15 @@ There are no dates. The order is what the next piece needs.
   Standard Webhooks signature and no page password, whose items wait for you ([intake.md](intake.md)). A
   workflow file changed by hand is written to the record. Over the API and on the command line; the page does
   not show them yet
+- Step options: a step whose agent only reads the work (`access: read`), what a step shows its agent (`show`: the
+  diff, the last agent's message, the last command's output), an item's note, and outcomes tied to the commit
+  they are about ([workflows.md](workflows.md#a-step-that-only-reads))
 - Local models: an account that runs Claude Code on a model server of your own, which is the only place its tasks
   reach ([agents.md](agents.md#local-models)), and what each account says of its own use
+- API keys: an account with a key for Anthropic's API, or for a gateway of your own that speaks it. The key is
+  kept in a file only you can read, outside the sandbox, bound to one place and one header; the proxy adds it,
+  over TLS it speaks itself, and the sandbox holds a placeholder ([agents.md](agents.md#api-keys)). Set from a
+  terminal or over the API; checked with stand-ins, not yet with a real provider
 
 ## Next
 
@@ -49,8 +56,8 @@ There are no dates. The order is what the next piece needs.
 
 - A first real turn with Antigravity CLI and Copilot CLI (built, through the Agent Client Protocol, and tried so far
   with a stand-in), and a real turn with the sign-in taken out before the prompt
-- An account with an API key: the key kept outside the sandbox, bound to one place and one header, and added by the
-  proxy's side, where a local-model account's server is already joined
+- API keys, what is left: the key in the system's keyring in place of a file; providers whose API is not
+  Anthropic's, each with a program that speaks it; a first real turn with a real key
 - A final name
 
 ## Not in the first version, on purpose

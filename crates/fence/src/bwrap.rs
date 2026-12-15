@@ -6,7 +6,8 @@
 //! - a minimal `/etc`: the loader cache and four files handed over as descriptors (passwd, group, nsswitch, hosts)
 //! - the network reachable only through `relay.sock`, bound at `/run/workroom/relay.sock` by a relative name (the
 //!   launcher's working directory is the socket's folder, which keeps clear of the 108-byte socket path limit)
-//! - the work copy writable at its own path; optionally a login folder writable at its own path
+//! - the work copy writable at its own path, or read-only there when the request says so (`work_read_only`);
+//!   optionally a login folder writable at its own path
 //! - optionally a `socat` bridge inside the fence (127.0.0.1:8080 to the relay socket) and a
 //!   `systemd-run --user --scope` wrapper with memory and task limits
 //!
@@ -528,6 +529,9 @@ impl Default for Scope {
 pub struct Spec {
     /// The agent's copy of the work, writable inside the fence at its own path.
     pub work_copy: PathBuf,
+    /// Show the work copy read-only inside the fence: the fenced program reads it and cannot change, add or
+    /// remove a file in it. Every other rule treats the folder as one the program can write, as before.
+    pub work_read_only: bool,
     /// A login folder kept for the agent, writable inside the fence at its own path.
     pub login_dir: Option<PathBuf>,
     /// The relay socket; `None` leaves the fence with no way out to the network at all.
@@ -599,6 +603,9 @@ impl Spec {
         let mut add =
             |items: &[&std::ffi::OsStr]| out.extend(items.iter().map(|i| i.to_os_string()));
         add(&["--work-copy".as_ref(), self.work_copy.as_os_str()]);
+        if self.work_read_only {
+            add(&["--work-read-only".as_ref()]);
+        }
         if let Some(login) = &self.login_dir {
             add(&["--login-dir".as_ref(), login.as_os_str()]);
         }
@@ -988,6 +995,13 @@ pub fn build_argv(
     }
 
     bind_folder(&mut argv, caps, fds.work, &work, "work_copy")?;
+    if spec.work_read_only {
+        // The same bind, made read-only where it is mounted: the kernel refuses every write under it, whoever
+        // the fenced program runs as. Nothing is mounted inside the work copy (the layout rules refuse it), so
+        // no writable place is left under it.
+        argv.push("--remount-ro".into());
+        argv.push(work.clone().into_os_string());
+    }
     argv.push("--chdir".into());
     argv.push(work.into_os_string());
 
@@ -1174,6 +1188,49 @@ mod tests {
             .position(|a| a == "/etc/passwd")
             .expect("the passwd bind");
         assert_eq!(&argv[at - 2..at], ["--ro-bind-data", "10"]);
+    }
+
+    #[test]
+    fn a_work_copy_asked_read_only_is_remounted_so_right_after_its_bind() {
+        let work = scratch("read-only");
+        let shown = work.to_string_lossy().into_owned();
+        let remounts = |argv: &[String]| -> Vec<String> {
+            argv.windows(2)
+                .filter(|w| w[0] == "--remount-ro")
+                .map(|w| w[1].clone())
+                .collect()
+        };
+        let plain = list(&spec(&work), &["/bin/true"], &fds(), &Caps::default()).expect("a list");
+        assert!(
+            !remounts(&plain).contains(&shown),
+            "a work copy is writable unless the request says otherwise"
+        );
+        let asked = Spec {
+            work_read_only: true,
+            ..spec(&work)
+        };
+        for caps in [
+            Caps::default(),
+            Caps {
+                bind_fd: true,
+                ..Caps::default()
+            },
+        ] {
+            let argv = list(&asked, &["/bin/true"], &fds(), &caps).expect("a list");
+            assert!(remounts(&argv).contains(&shown), "{argv:?}");
+            let bound = argv
+                .iter()
+                .position(|a| a == "--bind" || a == "--bind-fd")
+                .expect("the work copy's bind");
+            assert_eq!(
+                &argv[bound + 3..bound + 5],
+                ["--remount-ro".to_string(), shown.clone()],
+                "the remount follows the work copy's own bind: {argv:?}"
+            );
+        }
+        assert!(asked
+            .to_options()
+            .contains(&std::ffi::OsString::from("--work-read-only")));
     }
 
     #[test]

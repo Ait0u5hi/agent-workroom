@@ -354,7 +354,18 @@ fn choice_line(dir: &str, agent: &AgentEntry) -> String {
         .map_or("no sign-in file".to_string(), |f| {
             format!("sign-in {}", f.to_string_lossy())
         });
-    let network = if let Some(server) = &agent.server {
+    let network = if let Some(key) = agent.server.as_ref().and_then(|s| s.key.as_ref()) {
+        let server = agent
+            .server
+            .as_ref()
+            .map(|s| s.base_url())
+            .unwrap_or_default();
+        format!(
+            "connects only to {server}, where Workroom's proxy adds your API key (header {}) outside the sandbox: \
+             the agent never holds the key, and can spend what the key allows at that one place",
+            key.header
+        )
+    } else if let Some(server) = &agent.server {
         format!(
             "connects only to your own model server {} (model {})",
             server.base_url(),

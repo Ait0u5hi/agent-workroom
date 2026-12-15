@@ -10,14 +10,109 @@
 //!   told the server's real address, and names no place it could change. An HTTPS server is reached as every other
 //!   listed place is, by a tunnel the program's own TLS runs in, and is the only place on the list.
 //! - Such an account has no sign-in: no sign-in file is shown to it, and the token it is given is a placeholder
-//!   ([`PLACEHOLDER_TOKEN`]) that says so, not a secret. No key is held here. A server that wants a real key is not
-//!   supported yet.
+//!   ([`PLACEHOLDER_TOKEN`]) that says so, not a secret. No key is held here.
+//! - An account can instead have a key ([`KeyHeader`]): a provider from the table [`APIS`] (`api = "anthropic"`), or
+//!   a gateway of the person's own that speaks the same API (`base_url`, HTTPS only, with `key_header`). The key is
+//!   not here, not in the settings file and not in the sandbox. Such a place is always reached through the bridge,
+//!   never by a tunnel: the proxy outside opens the TLS connection itself and writes the key's header into each
+//!   request (`proxy`), so the fenced program holds a placeholder ([`PLACEHOLDER_KEYED`]) and speaks plain HTTP to
+//!   the bridge. Its network list is empty.
 
 use std::net::Ipv4Addr;
 
 /// What the program sends as its token: a word that is no secret and says what it is. Claude Code wants one set
 /// before it starts; a local server ignores it.
 pub const PLACEHOLDER_TOKEN: &str = "workroom-local-model-no-key";
+
+/// What the program of a key account sends as its token. The proxy takes it out and writes the key's header.
+pub const PLACEHOLDER_KEYED: &str = "workroom-placeholder-the-key-is-added-outside-the-sandbox";
+
+/// A provider a key account can name with `api`: where its API is, which header takes the key, and the program
+/// that speaks it. A new provider is a new row, with the program that speaks its API.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Api {
+    /// The word in the settings file.
+    pub word: &'static str,
+    pub name: &'static str,
+    pub host: &'static str,
+    pub port: u16,
+    /// The header that takes the key, in lower case.
+    pub header: &'static str,
+    /// The kind of agent program that speaks this API.
+    pub kind: crate::kinds::AgentKind,
+}
+
+/// The providers known by name.
+pub const APIS: [Api; 1] = [Api {
+    word: "anthropic",
+    name: "the Claude API",
+    host: "api.anthropic.com",
+    port: 443,
+    header: "x-api-key",
+    kind: crate::kinds::AgentKind::Claude,
+}];
+
+/// The longest name of a header.
+const MAX_HEADER: usize = 64;
+
+/// Headers that say how a request is framed or where it goes. None of them can be the one that takes a key.
+const NOT_A_KEY_HEADER: [&str; 12] = [
+    "host",
+    "content-length",
+    "transfer-encoding",
+    "connection",
+    "upgrade",
+    "te",
+    "trailer",
+    "expect",
+    "keep-alive",
+    "content-type",
+    "accept",
+    "user-agent",
+];
+
+/// The header of each request that takes a key account's key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyHeader {
+    /// The provider's word when the account names one (`api`), none for a gateway named by its address.
+    pub api: Option<&'static str>,
+    /// The header's name, in lower case.
+    pub header: String,
+}
+
+impl KeyHeader {
+    /// The header's whole value for a key: the key itself, or `Bearer KEY` when the header is `authorization`.
+    pub fn value(&self, key: &str) -> String {
+        if self.header == "authorization" {
+            format!("Bearer {key}")
+        } else {
+            key.to_string()
+        }
+    }
+}
+
+/// A header's name from what the settings say (`key_header`), in lower case, or why it is refused.
+pub fn key_header_ok(text: &str) -> Result<String, String> {
+    let name = text.to_ascii_lowercase();
+    let token = !name.is_empty()
+        && name.len() <= MAX_HEADER
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !name.starts_with('-');
+    if !token {
+        return Err(format!(
+            "key_header {text:?}: a header is named with at most {MAX_HEADER} letters, digits and dashes, such as \
+             x-api-key or authorization"
+        ));
+    }
+    if NOT_A_KEY_HEADER.contains(&name.as_str()) {
+        return Err(format!(
+            "key_header {text:?}: that header says how a request is sent, and cannot take a key"
+        ));
+    }
+    Ok(name)
+}
 
 /// The longest model name.
 pub const MAX_MODEL: usize = 200;
@@ -47,8 +142,10 @@ pub struct ModelServer {
     /// A plain host name or an IPv4 address, in lower case.
     pub host: String,
     pub port: u16,
-    /// The model's name as the server knows it.
+    /// The model's name as the server knows it. Empty only for a key account that leaves the choice to the program.
     pub model: String,
+    /// The header that takes the account's key, for a key account. None: a server that wants no key.
+    pub key: Option<KeyHeader>,
 }
 
 /// An address from what the settings say, or why it is refused: the scheme, the host and the port.
@@ -147,6 +244,70 @@ impl ModelServer {
             host,
             port,
             model: model.to_string(),
+            key: None,
+        })
+    }
+
+    /// A key account's place: the provider named by `api`, or the gateway at `base_url` with `key_header`. One of
+    /// the two, never both. `model` may be empty: the program then asks for its own models.
+    ///
+    /// A gateway is HTTPS only: a key is not sent where anyone on the way can read it.
+    pub fn keyed(
+        api: &str,
+        base_url: &str,
+        key_header: &str,
+        model: &str,
+    ) -> Result<ModelServer, String> {
+        if !model.is_empty() {
+            model_ok(model)?;
+        }
+        let (host, port, key) = if !api.is_empty() {
+            let Some(known) = APIS.iter().find(|a| a.word == api) else {
+                return Err(format!(
+                    "api {api:?}: the providers known by name are: {}. For another place that speaks the same API, \
+                     give base_url and key_header instead",
+                    APIS.map(|a| a.word).join(", ")
+                ));
+            };
+            if !base_url.is_empty() || !key_header.is_empty() {
+                return Err(format!(
+                    "api = {api:?} names the place and the header ({}:{}, {}); base_url and key_header are for a \
+                     gateway of your own, in place of api",
+                    known.host, known.port, known.header
+                ));
+            }
+            let key = KeyHeader {
+                api: Some(known.word),
+                header: known.header.to_string(),
+            };
+            (known.host.to_string(), known.port, key)
+        } else {
+            if base_url.is_empty() {
+                return Err(
+                    "key_header is the header that takes a key account's key, which also needs base_url (the \
+                     gateway's address) or, in place of both, api"
+                        .into(),
+                );
+            }
+            let (scheme, host, port) = parse_base_url(base_url)?;
+            if scheme != Scheme::Https {
+                return Err(format!(
+                    "base_url {base_url:?}: a key is sent over HTTPS only; a plain HTTP server is one that wants no \
+                     key (leave key_header out)"
+                ));
+            }
+            let key = KeyHeader {
+                api: None,
+                header: key_header_ok(key_header)?,
+            };
+            (host, port, key)
+        };
+        Ok(ModelServer {
+            scheme: Scheme::Https,
+            host,
+            port,
+            model: model.to_string(),
+            key: Some(key),
         })
     }
 
@@ -160,53 +321,79 @@ impl ModelServer {
         format!("{}://{}:{}", self.scheme.word(), self.host, self.port)
     }
 
-    /// The server as the proxy joins plain requests to it: only a plain HTTP server is reached that way.
+    /// Is this server reached through the bridge, which the proxy joins to it? A plain HTTP server is, and so is
+    /// every place with a key, whose TLS the proxy speaks itself.
+    pub fn bridged(&self) -> bool {
+        self.scheme == Scheme::Http || self.key.is_some()
+    }
+
+    /// The server as the proxy joins plain requests to it with nothing added: only a plain HTTP server without a
+    /// key is reached that way.
     pub fn joined(&self) -> Option<(String, u16)> {
-        (self.scheme == Scheme::Http).then(|| (self.host.clone(), self.port))
+        (self.scheme == Scheme::Http && self.key.is_none()).then(|| (self.host.clone(), self.port))
     }
 
     /// The whole list of places a program of this account may open a tunnel to: the server itself when it speaks
-    /// HTTPS, and nothing when it speaks plain HTTP. Never the kind's own list: a local-model account reaches its
-    /// server and no other place.
+    /// HTTPS and wants no key, and nothing when it is reached through the bridge. Never the kind's own list: a
+    /// local-model account reaches its server and no other place. A place with a key has no tunnel: inside one the
+    /// proxy could add nothing, and the program has no key to send.
     pub fn tunnels(&self) -> Vec<(String, u16)> {
-        match self.scheme {
-            Scheme::Https => vec![(self.host.clone(), self.port)],
-            Scheme::Http => vec![],
+        if self.bridged() {
+            vec![]
+        } else {
+            vec![(self.host.clone(), self.port)]
         }
     }
 
     /// The variables that point Claude Code at this server inside the sandbox. `bridge` is the fence's own address
     /// there (`http://127.0.0.1:8080`), which stands for a plain HTTP server.
     ///
-    /// - `ANTHROPIC_BASE_URL`: the bridge for a plain HTTP server, the server's own address for an HTTPS one.
-    /// - `ANTHROPIC_AUTH_TOKEN`: the placeholder. Never `ANTHROPIC_API_KEY`: Claude Code in `-p` mode prefers a key
-    ///   whenever one is set, and no account of Workroom's is given one.
+    /// - `ANTHROPIC_BASE_URL`: the bridge for a plain HTTP server and for a place with a key, the server's own
+    ///   address for an HTTPS one that wants no key.
+    /// - `ANTHROPIC_AUTH_TOKEN`: a placeholder, also for a key account, whose key the proxy adds outside. Never
+    ///   `ANTHROPIC_API_KEY`: Claude Code in `-p` mode prefers a key whenever one is set, and no account of
+    ///   Workroom's is given one.
     /// - `ANTHROPIC_MODEL` and the names Claude Code maps its own model words to (its small, fast model included):
-    ///   all the one model, so no request names a model the server does not have.
-    /// - For a plain HTTP server, `NO_PROXY` for the bridge's address, and the proxy variables for `http://` empty:
+    ///   all the one model, so no request names a model the server does not have. None of them when a key account
+    ///   names no model.
+    /// - For a server behind the bridge, `NO_PROXY` for the bridge's address, and the proxy variables for `http://` empty:
     ///   the program then speaks to the bridge itself. Asked to go through a proxy it would send the address to the
     ///   proxy, which refuses a request that names a place.
     pub fn env(&self, bridge: &str) -> Vec<(&'static str, String)> {
         let mut out = vec![
             (
                 "ANTHROPIC_BASE_URL",
-                match self.scheme {
-                    Scheme::Http => bridge.to_string(),
-                    Scheme::Https => self.base_url(),
+                if self.bridged() {
+                    bridge.to_string()
+                } else {
+                    self.base_url()
                 },
             ),
-            ("ANTHROPIC_AUTH_TOKEN", PLACEHOLDER_TOKEN.to_string()),
+            (
+                "ANTHROPIC_AUTH_TOKEN",
+                if self.key.is_some() {
+                    PLACEHOLDER_KEYED
+                } else {
+                    PLACEHOLDER_TOKEN
+                }
+                .to_string(),
+            ),
         ];
-        for name in [
-            "ANTHROPIC_MODEL",
-            "ANTHROPIC_SMALL_FAST_MODEL",
-            "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-            "ANTHROPIC_DEFAULT_SONNET_MODEL",
-            "ANTHROPIC_DEFAULT_OPUS_MODEL",
-        ] {
-            out.push((name, self.model.clone()));
+        let models: &[&'static str] = if self.model.is_empty() {
+            &[]
+        } else {
+            &[
+                "ANTHROPIC_MODEL",
+                "ANTHROPIC_SMALL_FAST_MODEL",
+                "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+                "ANTHROPIC_DEFAULT_SONNET_MODEL",
+                "ANTHROPIC_DEFAULT_OPUS_MODEL",
+            ]
+        };
+        for name in models {
+            out.push((*name, self.model.clone()));
         }
-        if self.scheme == Scheme::Http {
+        if self.bridged() {
             let host = bridge
                 .strip_prefix("http://")
                 .and_then(|rest| rest.split(':').next())
@@ -359,6 +546,122 @@ mod tests {
             ] {
                 assert_eq!(get(&env, name).as_deref(), Some("qwen"), "{name}");
             }
+        }
+    }
+
+    #[test]
+    fn a_key_account_names_a_provider_or_an_https_gateway_with_its_header() {
+        let api = ModelServer::keyed("anthropic", "", "", "").unwrap();
+        assert_eq!(
+            (api.place().as_str(), api.scheme, api.model.as_str()),
+            ("api.anthropic.com:443", Scheme::Https, "")
+        );
+        assert_eq!(
+            api.key,
+            Some(KeyHeader {
+                api: Some("anthropic"),
+                header: "x-api-key".into()
+            })
+        );
+        let gate =
+            ModelServer::keyed("", "https://llm.example.org:8443", "Authorization", "m1").unwrap();
+        assert_eq!(gate.place(), "llm.example.org:8443");
+        let header = gate.key.clone().unwrap();
+        assert_eq!(
+            (header.api, header.header.as_str()),
+            (None, "authorization")
+        );
+        // The header's value: the key itself, or a bearer token for `authorization`.
+        assert_eq!(header.value("k1"), "Bearer k1");
+        assert_eq!(api.key.as_ref().unwrap().value("k1"), "k1");
+        for (api, url, header, model, why) in [
+            ("openai", "", "", "", "known by name"),
+            (
+                "anthropic",
+                "https://llm.example.org",
+                "",
+                "",
+                "in place of api",
+            ),
+            ("anthropic", "", "x-api-key", "", "in place of api"),
+            ("", "", "x-api-key", "", "also needs base_url"),
+            ("", "http://llm.example.org", "x-api-key", "", "HTTPS only"),
+            ("", "https://llm.example.org/v1", "x-api-key", "", "no path"),
+            (
+                "",
+                "https://key@llm.example.org",
+                "x-api-key",
+                "",
+                "name or password",
+            ),
+            ("", "https://llm.example.org", "", "", "a header is named"),
+            (
+                "",
+                "https://llm.example.org",
+                "x api key",
+                "",
+                "a header is named",
+            ),
+            (
+                "",
+                "https://llm.example.org",
+                "x-api-key: v",
+                "",
+                "a header is named",
+            ),
+            (
+                "",
+                "https://llm.example.org",
+                "x-key\r\nhost",
+                "",
+                "a header is named",
+            ),
+            (
+                "",
+                "https://llm.example.org",
+                "Host",
+                "",
+                "cannot take a key",
+            ),
+            (
+                "",
+                "https://llm.example.org",
+                "transfer-encoding",
+                "",
+                "cannot take a key",
+            ),
+            ("anthropic", "", "", "two words", "a model is named"),
+        ] {
+            let said = ModelServer::keyed(api, url, header, model).unwrap_err();
+            assert!(said.contains(why), "{api} {url} {header}: {said}");
+        }
+    }
+
+    #[test]
+    fn a_place_with_a_key_is_behind_the_bridge_with_no_tunnel_and_a_placeholder() {
+        for server in [
+            ModelServer::keyed("anthropic", "", "", "").unwrap(),
+            ModelServer::keyed("", "https://llm.example.org", "x-api-key", "m1").unwrap(),
+        ] {
+            // No tunnel: inside one the proxy could add nothing. And not the plain join, which adds nothing.
+            assert!(server.bridged() && server.tunnels().is_empty() && server.joined().is_none());
+            let env = server.env(BRIDGE);
+            let get = |name: &str| {
+                env.iter()
+                    .find(|(n, _)| *n == name)
+                    .map(|(_, v)| v.as_str())
+            };
+            assert_eq!(get("ANTHROPIC_BASE_URL"), Some(BRIDGE));
+            assert_eq!(get("ANTHROPIC_AUTH_TOKEN"), Some(PLACEHOLDER_KEYED));
+            assert_eq!(get("NO_PROXY"), Some("127.0.0.1,localhost"));
+            assert_eq!(get("HTTP_PROXY"), Some(""));
+            assert!(env.iter().all(|(n, _)| !n.contains("API_KEY")));
+            // The program is not told where its requests go.
+            assert!(env.iter().all(|(_, v)| !v.contains(&server.host)));
+            assert_eq!(
+                get("ANTHROPIC_MODEL"),
+                Some(server.model.as_str()).filter(|m| !m.is_empty())
+            );
         }
     }
 }

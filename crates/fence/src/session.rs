@@ -73,6 +73,9 @@ pub struct Start {
     pub fence_bin: PathBuf,
     /// A login folder kept for the agent, writable inside the fence.
     pub login_dir: Option<PathBuf>,
+    /// Show the work copy read-only inside the fence. Nothing the fenced program does changes it then, so
+    /// there is nothing to take back from such a session.
+    pub work_read_only: bool,
     /// Reserve `sock/` for a relay socket named `relay.sock` and bind it into the fence. Without it the fenced
     /// program has no way out to the network at all.
     pub relay: bool,
@@ -105,6 +108,7 @@ impl Start {
             dir: dir.to_path_buf(),
             fence_bin: fence_bin.to_path_buf(),
             login_dir: None,
+            work_read_only: false,
             relay: false,
             socat_bridge: false,
             ro_binds: Vec::new(),
@@ -323,6 +327,7 @@ impl Session {
         let work = start.dir.join("work");
         let spec = Spec {
             work_copy: work.clone(),
+            work_read_only: start.work_read_only,
             login_dir: start.login_dir,
             relay: start.relay.then(|| Relay {
                 dir: start.dir.join("sock"),
@@ -573,6 +578,12 @@ impl Session {
                     Some(_) => "network: only through the relay socket of this session".to_string(),
                     None => "network: none".to_string(),
                 });
+                if self.spec.work_read_only {
+                    lines.push(
+                        "work copy: read-only in this session; the program cannot change, add or remove a file in it"
+                            .to_string(),
+                    );
+                }
                 if let Some(login) = &self.spec.login_dir {
                     lines.push(format!(
                         "also sees: its login folder {} (writable)",

@@ -54,6 +54,8 @@ CREATE TABLE IF NOT EXISTS hook_seen (hook TEXT NOT NULL, msg_id TEXT NOT NULL, 
   task_id INTEGER NOT NULL, PRIMARY KEY (hook, msg_id));
 CREATE TABLE IF NOT EXISTS workflow_prompts (sha TEXT PRIMARY KEY, org TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL,
   created_ts INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS workflow_kept (task_id INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL, ts INTEGER NOT NULL,
+  PRIMARY KEY (task_id, kind));
 ";
 
 fn err(e: rusqlite::Error) -> String {
@@ -124,6 +126,11 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("tasks", "own_agent"),
         // what made the task when no person and no other item did: `schedule:ORG/WORKFLOW/ID` or `hook:ID`
         ("tasks", "source"),
+        // the commit the task's branch was at when the turn started, and when it had ended (after the turn's own
+        // commit, when it made one): an outcome the turn reports is about the second, and is followed only while
+        // the branch is still there
+        ("turns", "head_start"),
+        ("turns", "head_end"),
     ] {
         let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?
             .iter()

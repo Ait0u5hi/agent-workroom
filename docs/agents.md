@@ -71,6 +71,11 @@ login_dir = "~/.claude-work"
 | `program` | The program, when it is not the kind's own as found on `PATH`. An `acp` account needs it |
 | `base_url` | For a [local-model account](#local-models): the address of your own model server. Claude Code only, and never with `login_dir` |
 | `model` | For a local-model account: the model's name as its server knows it |
+| `api` | For an [account with an API key](#api-keys): the provider, by name (`anthropic`). Never with `login_dir`, `base_url` or `key_header` |
+| `key_header` | For an account with an API key at a gateway of your own: the header that takes the key, beside `base_url` |
+
+The key itself is never one of these: a line named `key`, `api_key`, `token`, `secret` or `password` refuses the
+file, with where a key goes instead.
 
 How each program holds a second login:
 
@@ -134,7 +139,7 @@ model = "qwen3-coder"
   `..._HAIKU_MODEL`, and `ANTHROPIC_SMALL_FAST_MODEL`), so whatever the Model menu says, the server is asked for the
   one model. None of these is set for an account with a sign-in.
 - Your server sees the placeholder as a bearer token and a `Host` line that names the sandbox's address, not its
-  own. A server that wants a real key is not supported yet (below).
+  own. For a server that wants a real key, see [API keys](#api-keys).
 - Name it in `agent.kinds` to offer it for a task; "Before you start" asks again and names the server.
 
 What was tried: Claude Code 2.1.347, outside the sandbox, with these variables and a stand-in server, sent
@@ -142,20 +147,112 @@ What was tried: Claude Code 2.1.347, outside the sandbox, with these variables a
 and as a request that names the address (no `CONNECT`) when told to use a proxy. In the sandbox it is checked with a
 stand-in program and a stand-in server (`make test-flow`); no real model has answered a task yet.
 
-**Not there yet: keys.** An account with an API key in place of a login (Anthropic's, or another provider's) is the
-next step, and it is not built. The plan: the key is kept outside the sandbox, in a file of Workroom's data folder
-that only you can read, bound to one host and port and one header; the proxy's side adds it to requests for that
-place, and the sandbox only ever holds a placeholder. Until then, do not put a key in `base_url` (it is refused) or
-in the program's variables.
+### API keys
+
+An account can have an API key in place of a login: a provider's, or the key of a gateway of your own that speaks
+the same API. The agent program still runs in the sandbox, and the key never goes there.
+
+```
+[accounts.api]
+kind = "claude"
+label = "Claude API"
+api = "anthropic"
+
+[accounts.gateway]
+kind = "claude"
+base_url = "https://llm.example.org:8443"
+key_header = "authorization"
+model = "my-model"
+```
+
+| Provider (`api`) | Where requests go | The key's header | Program |
+|---|---|---|---|
+| `anthropic` | `https://api.anthropic.com:443` | `x-api-key` | Claude Code |
+
+That table is the whole list for now. A provider with another API needs a program that speaks it, and is a new row
+then. A place that speaks Anthropic's API under another address is `base_url` with `key_header`: HTTPS only, a host
+and a port and nothing more, as for a local model. With `key_header = "authorization"` the key is sent as
+`Bearer KEY`; any other header takes the key as it is. `model` is optional for both: without it Claude Code asks for
+its own models.
+
+Refused: `api` with `base_url` or `key_header` (one names the place, or the other two do); either with `login_dir`
+(a sign-in is never sent beside a key); a plain `http://` address with `key_header`; a header that says how a
+request is sent (`host`, `content-length`, and the like); a kind other than the provider's program. Two accounts
+may name the same provider: each has a key of its own.
+
+**Giving it the key.** Never in the settings file, and never as an argument of a command, where the shell's history
+and the list of processes would hold it:
+
+```
+workroom config account api key            # asks, without showing what you type; or pipe the key in
+workroom config account api key status     # whether one is set, when, for which place, its last four characters
+workroom config account api key remove
+```
+
+or `POST /api/accounts/ID/key` with `{"key": "..."}` and `POST /api/accounts/ID/key/remove`. A key is one word of 8
+to 512 printable characters.
+
+**Where the key is.** In one file, `keys/ID.json` in Workroom's data folder, which is outside every sandbox and
+which no tool folder may meet. The folder is yours alone (mode 0700) and so is the file (0600). Before each use both
+are looked at: a link in place of either, another owner, or a mode that lets anyone else in, and the key is not
+used; the list of accounts and `workroom doctor` say why. It is plain text on your disk, as a program's own sign-in
+file is. The system's keyring is not used yet.
+
+It is in no other place. Not in the settings file. Not in the record, which says that a key was set or removed
+(`account.key.set`, `account.key.remove`), by you, for which place and header, with its last four characters. Not in
+an answer of the API, the one that sets it included: `GET /api/accounts` gives `key` as `set`, `usable`, `set_at`,
+`host`, `port`, `header` and `last4`. The last four characters are given only for a key of 20 characters or more.
+Not in Workroom's database, a session's folder, or anything Workroom prints.
+
+**The key is bound to one place and one header.** The file says which host, port and header the key was set for,
+and the key is given out for exactly those. Change the account's `base_url`, `api` or `key_header`, by the page or
+in the file, and the account has no usable key until you set it again: a changed address cannot send your key
+somewhere else. "Before you start" asks again after such a change too.
+
+**How a request gets it.** Claude Code is started as for a local model: `ANTHROPIC_BASE_URL` is the sandbox's own
+address (`http://127.0.0.1:8080`), `ANTHROPIC_AUTH_TOKEN` is a placeholder that says what it is
+(`workroom-placeholder-the-key-is-added-outside-the-sandbox`), and no key variable is set. The program speaks plain
+HTTP to that address. Workroom's proxy, outside the sandbox, opens the TLS connection to the place itself, checks
+its certificate, and rewrites the head of each request: `Host` names the place, the key's header is set, and what
+the program sent as `Authorization`, `X-Api-Key`, `Proxy-Authorization`, `Upgrade` or under the key's own header is
+taken out. The answer goes back as its bytes arrive, so a streamed answer streams.
+
+- A task on it reaches that one place and no other: its network list is empty, there is no tunnel, not even to the
+  place itself, and a request that names a place is refused as always.
+- No sign-in file is shown to it, the default login's neither.
+- The key is read when a connection opens. A key you change or remove is used, or gone, from the next connection
+  of a task that is already running.
+- A task of an account with no usable key does not start, and says how to set one.
+- Certificates are checked against this machine's certificate authorities (the system's store). Nothing switches
+  the check off. For a gateway signed by an authority of your own that the system does not know, start Workroom with
+  `WORKROOM_EXTRA_ROOTS=/path/to/authorities.pem`: the certificates in that file are trusted as well. It only adds;
+  it is a deliberate way in, also used by the tests, and `workroom doctor` says every time that it is set and which
+  file it names. (The system's store is found as OpenSSL finds it, so `SSL_CERT_FILE` and `SSL_CERT_DIR` move it.)
+- Usage is `known: false` with why: no request says what is left of a key's budget without an administrator's key
+  or spending from it, and Workroom sends the key only with a task's own requests. Look on the provider's own page.
+
+**What this does not do.** The agent cannot read the key, and it can still use it: any request it sends to that one
+place goes out with your key, so it can spend what the key allows there, on any model and any endpoint of that
+place the key reaches. Give such an account a key with a spending limit, and one made for this use, which you can
+revoke by itself. A place that sends a request's headers back in its answer (a debugging gateway, an echo service)
+would show the agent the key: `TRACE` is refused, but answers are not read. And removing a key here does not end
+it: revoke it where it was made.
+
+What was tried: with a stand-in program and a stand-in provider over TLS (`make test-flow`), the provider receives
+the key and not the placeholder, a streamed answer arrives event by event, and the stand-in program finds the key
+nowhere in its environment, in any process it can see, or in any file it can read. No real provider has answered a
+task yet, and Claude Code itself has not been run this way against Anthropic's service.
 
 Accounts are listed and changed over the API, and each change is in the record, by the person:
 
 | Request | What it does |
 |---|---|
-| `GET /api/accounts` | Every account, the default logins included: id, label, kind, whether the program is found and its version, the login folder written from the home folder, `signed_in` (`yes`, `no` or `unknown`; `none` for a local-model account), `expires` where Claude Code gives it, the sign-in command, `base_url` and `model` of a local-model account, `usage` (below), whether it is a kind's default, and whether a task can choose it now |
-| `POST /api/accounts` | Add one: `{"id", "kind", "label", "login_dir", "program", "base_url", "model"}` |
+| `GET /api/accounts` | Every account, the default logins included: id, label, kind, whether the program is found and its version, the login folder written from the home folder, `signed_in` (`yes`, `no` or `unknown`; `none` for a local-model account and for one with an API key), `expires` where Claude Code gives it, the sign-in command, `base_url` and `model` of a local-model account, `api`, `key_header` and `key` (what is told of the key, never the key) of an account with an API key, `usage` (below), whether it is a kind's default, and whether a task can choose it now |
+| `POST /api/accounts` | Add one: `{"id", "kind", "label", "login_dir", "program", "base_url", "model", "api", "key_header"}`. A `key` sent here is not taken |
 | `POST /api/accounts/ID` | Change one; a key left out stays as it is |
-| `POST /api/accounts/ID/remove` | Take one out of the file, and out of `agent.kinds` there. The login folder is not touched |
+| `POST /api/accounts/ID/remove` | Take one out of the file, and out of `agent.kinds` there. The login folder is not touched; a key kept for it is removed |
+| `POST /api/accounts/ID/key` | Keep the key of an account with an API key: `{"key": "..."}`. The answer says what is told of it, not the key |
+| `POST /api/accounts/ID/key/remove` | Take the key away |
 
 `usage` is what the account says of its own use, asked when the list is asked for and not stored. It always has
 `known`; when that is false, `why` says so in words, and nothing is guessed.
@@ -164,17 +261,20 @@ Accounts are listed and changed over the API, and each change is in the record, 
 |---|---|---|
 | Claude Code, with a sign-in | `claude auth status`, with the account's folder set | `signed_in`, `method`, `expires`. The program has no command that says how much of a plan is used |
 | Antigravity CLI | `agy usage --json`, from version 1.5.22 on; an older one is not asked | `quotas`: for each, its numbers (`used`, `limit`, `remaining`, or the same as a share), `resets`, and its short `name`. The account and everything else in the answer are dropped. The answer's shape was not seen from a real program yet: the reader goes by the names of its fields |
-| A local-model account | `GET /v1/models` on its server, from this machine, for at most 3 seconds | `server_answers`, and the `status` of the answer. An HTTPS server is not asked (Workroom has no TLS of its own): only `connects`, whether its port takes a connection |
+| A local-model account | `GET /v1/models` on its server, from this machine, for at most 3 seconds | `server_answers`, and the `status` of the answer. An HTTPS server is not asked (this check speaks no TLS): only `connects`, whether its port takes a connection |
+| An account with an API key | Nothing: no request says what is left of a key without spending from it | |
 | Copilot CLI, another ACP agent | Nothing: they have no such command | |
 
 No sign-in file or token is read for this, and Workroom does nothing with it by itself: a task stays on its account
 when a quota is used up.
 
 `workroom config` reads and checks these tables with the rest of the file, but has no command that writes them: edit
-the file (`workroom config path` says where it is), or use the API. A running Workroom reads the file again when it
+the file (`workroom config path` says where it is), or use the API. The one thing it writes of an account is its
+key, which is not in the file (`workroom config account ID key`, above). A running Workroom reads the file again when it
 changes.
 
-Not there yet: the page for accounts, an account with an API key (above), an account as the agent a whole project runs (`agent.kind` names a kind), and
+Not there yet: the page for accounts (an API key is set from a terminal or over the API), a key in the system's
+keyring, a provider whose API is not Anthropic's, an account as the agent a whole project runs (`agent.kind` names a kind), and
 a second login of Copilot CLI on a machine where it keeps its sign-in in the keyring, where there is no file to show.
 None of this has run with two real logins: it is checked with a stand-in program (`make test-flow`).
 
@@ -413,7 +513,8 @@ there as they are, and `workroom record decisions` still counts them; `workroom 
 your own.
 
 No agent is a reviewer to Workroom. An agent that reviews is a named agent on a step of your workflow, under the same
-rules, sandbox and network as any other: it is not held to reading only, unless your rules refuse file changes.
+rules, sandbox and network as any other. It is held to reading only when its step says `access: read`
+([workflows.md](workflows.md#a-step-that-only-reads)), or when your rules refuse file changes.
 
 ## The reply box's menus
 

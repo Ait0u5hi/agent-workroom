@@ -10,6 +10,8 @@ mod engine;
 mod first_project;
 mod folders;
 mod hooks;
+mod keys;
+mod keys_cli;
 mod orgs;
 mod password;
 mod record;
