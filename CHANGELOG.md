@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The named-agent requests of the API (`GET /api/agents` and `?project=N`, `POST /api/agents`,
+  `POST /api/agents/ID` and `POST /api/agents/ID/remove`) are written out in [agents.md](docs/agents.md), with
+  the JSON a POST takes, how a new agent's id is chosen and what an answer holds. The requests themselves do not
+  change.
 - Hermes Agent 1.0.4 is found from the `hermes` its installer puts on `PATH`. That launcher now hands on to a second
   one in Hermes' code folder (`.hermes/bin/hermes`), and Workroom refused it as "not the launcher of Hermes Agent
   1.0 or later"; it now follows that one hand-on. Seen in a real run on a local Qwen model, which is now in

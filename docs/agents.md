@@ -413,11 +413,11 @@ Over the API, each change in the record, by the person:
 
 | Request | What it does |
 |---|---|
-| `GET /api/orgs` | Every organization: `id`, `name`, `about`, `notes`, its `agents` as `GET /api/agents` gives them, the ids of the `projects` in it, its `folder`, whether it is the built-in one, and `problems`: each file that is not used (`file`, from the settings folder, and `problem`) |
+| `GET /api/orgs` | Every organization: `id`, `name`, `about`, `notes`, its `agents` as `GET /api/agents` gives them, each without a `file`, the ids of the `projects` in it, its `folder`, whether it is the built-in one, and `problems`: each file that is not used (`file`, from the settings folder, and `problem`) |
 | `POST /api/orgs` | Make one: `{"id", "name", "about", "notes"}`. Without an id it is named after its name. Writes `orgs/ID/org.md` and makes `agents/` and `workflows/` beside it |
 | `POST /api/orgs/ID` | Change `name`, `about` or `notes`; a key left out stays. For `default` this writes its `org.md` the first time |
 | `POST /api/orgs/ID/remove` | Remove its `org.md` and its named agents' files; the record keeps what each said. Refused while a project is in it, and for `default`. Other files you keep in the folder are left, and the folder with them |
-| `GET /api/orgs/ID/agents`, `POST /api/orgs/ID/agents`, `POST /api/orgs/ID/agents/AGENT`, `POST /api/orgs/ID/agents/AGENT/remove` | The organization's named agents, as the `/api/agents` requests below are for the built-in one |
+| `GET /api/orgs/ID/agents`, `POST /api/orgs/ID/agents`, `POST /api/orgs/ID/agents/AGENT`, `POST /api/orgs/ID/agents/AGENT/remove` | The organization's named agents, as the [`/api/agents` requests below](#named-agents) are for the built-in one |
 | `GET /api/agents?project=N` | The named agents a task on project N can be started as: those of its organization |
 | `POST /api/projects/N/org` | Put project N in an organization: `{"org": "newsroom"}`, or `default` |
 
@@ -465,6 +465,24 @@ a thinking level the form leaves unset comes from the file. The task keeps the n
 they were when it was made, and its agent is told them with Workroom's own note, before the project's `CLAUDE.md`
 (Claude Code in its system prompt, an ACP agent ahead of the conversation's first prompt). A later change to the file
 does not reach a task that is already made. The record's `task.create` entry holds them in full.
+
+Over the API, each change in the record, by the person (`named_agent.add`, `named_agent.change`,
+`named_agent.remove`):
+
+| Request | What it does |
+|---|---|
+| `GET /api/agents` | The named agents of the built-in organization: `agents`, each an agent as `id`, `name`, `about`, `kind`, `account`, `model`, `effort`, `mode`, `tools` and `instructions`, with its `file` and `ok: true`; one that cannot be used is there as only `id`, `file`, `ok: false` and `problem`, saying why; with the `org` whose agents these are, the `folder`, the `kinds` (each kind's word and name) and the `modes` |
+| `GET /api/agents?project=N` | The same of the named agents a task on project N can be started as: those of its [organization](#organizations) |
+| `POST /api/agents` | Make one: `{"name", "about", "kind", "account", "model", "effort", "mode", "tools", "instructions"}`, `tools` a list of ids. `name` and `kind` are needed; the others may be left out and are then empty |
+| `POST /api/agents/ID` | Change one, `ID` being its id; a key left out is emptied, except `account`, which stays while its `kind` stays, and `tools`, which stays whatever the kind. An `id` in the JSON is not read. The answer says `same` when the file would not change |
+| `POST /api/agents/ID/remove` | Take one out: its file is removed and the record keeps its whole text |
+
+A new agent's id is made from its `name`: lower-case letters, digits and dashes, at most 40 characters, and when a
+file of that name is already there, `-2`, `-3` and so on. Every answer that gives an agent holds the whole of it
+under `agent`, as `GET /api/agents` lists it, without `file` and `ok`; the change in the record is made beside that.
+A `.md` file in the folder that cannot be used is listed too, with `ok: false` and the `problem`: one whose name is
+not lower-case letters, digits and dashes, one too long to be a named agent, one that cannot be read, one that does
+not parse, and one whose account or a tool is not in the settings file.
 
 ## Tools (MCP servers)
 
