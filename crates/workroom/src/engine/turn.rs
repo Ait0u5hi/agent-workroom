@@ -22,6 +22,9 @@ pub(super) fn reading_refuses(
 }
 
 /// The id of Workroom's `initialize` control request to Claude Code, which it answers with its models and commands.
+/// How a turn's outcome names the files that were put back for holding something shaped like a sign-in token.
+const TOKENS_NOT_KEPT: &str = "these files hold what looks like a sign-in token and were not kept";
+
 const OFFER_REQUEST: &str = "workroom-offer";
 /// After its answer Claude Code is asked how full the conversation is, measured as it measures it itself: against
 /// the point where it compacts the conversation, which on a model with a 1M window is well before 1M.
@@ -88,6 +91,14 @@ impl Engine {
         } else {
             (s, task)
         };
+        // The agent's last turn had files put back for a token: it is told first, whoever starts this turn.
+        if let Some(note) = self.tokens_note(sid) {
+            extra.preface = if extra.preface.is_empty() {
+                note
+            } else {
+                format!("{note}\n\n{}", extra.preface)
+            };
+        }
         // Decided once, here, for the whole turn: a step whose `access` is `read` gives its agent the work to read
         // and nothing to change. It holds for every turn that starts while the task is in the step, whoever starts
         // it (the workflow, or a person's message).
@@ -146,6 +157,11 @@ impl Engine {
             },
             kind: agent.kind,
             own_server: agent.server.is_some(),
+            server_url: agent
+                .server
+                .as_ref()
+                .map(|s| s.base_url())
+                .unwrap_or_default(),
             model: task["model"].as_str().unwrap_or("").to_string(),
             effort: task["effort"].as_str().unwrap_or("").to_string(),
             // A turn that only reads accepts no edit without asking: it accepts none at all.
@@ -456,6 +472,34 @@ impl Engine {
 
     /// The instructions of the named agent the task was started as, as they were when the task was made, for its
     /// author. They are the person's words, so they come before the project's file.
+    /// What the agent is told before its next prompt when its last turn's files were put back for holding something
+    /// shaped like a sign-in token: which ones, and that they are as they were. Without it the agent goes on as if
+    /// its change were there (it saw the token's text replaced wherever it printed it, so it cannot see the cause).
+    fn tokens_note(&self, sid: i64) -> Option<String> {
+        let last = self
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT state, outcome FROM turns WHERE session_id = ?1 ORDER BY id DESC LIMIT 1",
+                    params![sid],
+                )
+            })
+            .ok()??;
+        if last["state"] != "failed" {
+            return None;
+        }
+        let outcome = last["outcome"].as_str().unwrap_or("");
+        let files = outcome.split(TOKENS_NOT_KEPT).nth(1)?;
+        let files = files.trim_start_matches(':').split(';').next()?.trim();
+        Some(format!(
+            "Your last turn's changes to these files were not kept: {files}. Each held text shaped like a sign-in \
+             token (a key or token the program would sign in with), which Workroom never keeps or shows: where you \
+             printed it you saw it replaced. The files are back as they were before that turn, and the rest of that \
+             turn's work is kept. Make the change to them again without such text; a test that needs a token-shaped \
+             value can build it at run time from pieces that are not one on any line."
+        ))
+    }
+
     pub(super) fn named_agent_note(&self, ctx: &TurnCtx) -> Option<String> {
         let task = self.row("tasks", ctx.task_id).ok()?;
         let name = task["agent_name"].as_str().unwrap_or("").trim();
@@ -1014,6 +1058,12 @@ impl Engine {
         let is_error = result.is_some_and(|r| r["is_error"].as_bool().unwrap_or(false));
         let ok =
             result.is_some() && !is_error && (end.outcome == Some(Outcome::Program(0)) || lingered);
+        // The sandbox refused the program or ended before it started (its socket was gone, say): the agent did
+        // nothing and used nothing, and the meter says so, so that no budget counts it as a turn.
+        let never_started = !stopped
+            && result.is_none()
+            && end.tokens.is_none()
+            && matches!(end.outcome, Some(Outcome::Fence(_)));
         let (mut state, mut outcome) = if stopped {
             ("stopped", "stopped by a person".to_string())
         } else if ok && lingered {
@@ -1043,7 +1093,7 @@ impl Engine {
             if let Some(r) = result.filter(|_| is_error) {
                 why.push_str(&format!(
                     "; it reported: {}",
-                    clip(
+                    clip_ends(
                         r["result"]
                             .as_str()
                             .unwrap_or(r["subtype"].as_str().unwrap_or("an error")),
@@ -1052,7 +1102,13 @@ impl Engine {
                 ));
             }
             if !end.stderr.trim().is_empty() {
-                why.push_str(&format!("; it wrote: {}", clip(end.stderr.trim(), 1200)));
+                why.push_str(&format!(
+                    "; it wrote: {}",
+                    clip_ends(end.stderr.trim(), 1200)
+                ));
+            }
+            if let Some(said) = bridge_named(&why, &ctx.server_url) {
+                why.push_str(&said);
             }
             ("failed", why)
         };
@@ -1087,6 +1143,9 @@ impl Engine {
             self.drop_live(sid, true);
         } else {
             let mut brought = Vec::new();
+            // Files the take-back left out, and whether a file was put back for holding a token (below).
+            let mut left_out_n = 0;
+            let mut tokens_put_back = false;
             let mut fence = lock(&live.fence);
             let gone = wall::drop_placeholders(fence.work_copy(), &ctx.worktree);
             let taken = fence.take_back();
@@ -1107,9 +1166,7 @@ impl Engine {
                             "note",
                             json!({"text": format!("Out of the sandbox: {} files written, {} removed, {} left out.",
                                 rep.written.len(), rep.removed.len(), left_out.len()),
-                                "lines": rep.written.iter().take(40).map(|p| format!("wrote {p}"))
-                                    .chain(rep.removed.iter().take(40).map(|p| format!("removed {p}")))
-                                    .chain(rep.left_out.iter().take(40).map(|(p, why)| format!("left out {p}: {why}"))).collect::<Vec<_>>()}),
+                                "lines": takeback_lines(&ctx.worktree, &rep.written, &rep.removed, &rep.left_out)}),
                         );
                     }
                     self.note(
@@ -1121,6 +1178,7 @@ impl Engine {
                     );
                     let _ = self.db(|c| db::exec(c, "UPDATE sessions SET work_pending = '' WHERE id = ?1 AND work_pending != ''", params![sid]));
                     brought = rep.written.clone();
+                    left_out_n = rep.left_out.len();
                     let kind = self
                         .agent_of_task(task_id)
                         .map(|a| a.kind)
@@ -1169,7 +1227,10 @@ impl Engine {
             let mut unchecked = None;
             match self.drop_tokens(task_id, sid, &ctx.worktree, &brought) {
                 Ok(None) => {}
-                Ok(Some(text)) => problem = Some(text),
+                Ok(Some(text)) => {
+                    problem = Some(text);
+                    tokens_put_back = true;
+                }
                 Err(e) => unchecked = Some(e),
             }
             // A merge of the base branch that is in progress here (an update with conflicts) is concluded by this
@@ -1261,6 +1322,26 @@ impl Engine {
                     }
                 }
             }
+            // A file put back for holding a token is back in the worktree as it was, but the sandbox's copy still
+            // has it as the agent wrote it. The next take-back would then read the agent's fix of it as "changed on
+            // the host" and leave it out, every turn after, while the turns went on as if it were there. So this
+            // sandbox ends now and the next turn's is made from the worktree, where the agent finds the file as it
+            // is; the next prompt says why (`tokens_note`). Anything else the take-back left out is set aside whole.
+            if tokens_put_back {
+                if left_out_n > 0 {
+                    let why = format!("{left_out_n} files were left out of a take-back in which files holding a sign-in token were put back");
+                    let _ = self.db(|c| {
+                        db::exec(
+                            c,
+                            "UPDATE sessions SET work_pending = ?1 WHERE id = ?2",
+                            params![why, sid],
+                        )
+                    });
+                    self.drop_live(sid, false);
+                } else {
+                    self.drop_live(sid, true);
+                }
+            }
         }
         let head_end = worktree::head(&ctx.worktree).unwrap_or_default();
         if !head_end.is_empty() {
@@ -1326,7 +1407,15 @@ impl Engine {
             }
             Ok(())
         });
-        self.meter_finish(ctx.turn_id, state, &reported);
+        self.meter_finish(
+            ctx.turn_id,
+            if never_started {
+                crate::budgets::NOT_STARTED
+            } else {
+                state
+            },
+            &reported,
+        );
         if state == "failed" && problem.is_none() {
             self.emit(
                 task_id,
@@ -1343,7 +1432,7 @@ impl Engine {
             "workroom",
             "turn.end",
             json!({
-                "session": sid, "turn": ctx.turn_id, "role": ctx.role, "state": state, "outcome": clip(&outcome, 1500),
+                "session": sid, "turn": ctx.turn_id, "role": ctx.role, "state": state, "outcome": clip_ends(&outcome, 1500),
                 // null with `no_cost` saying why, where the program reported no cost that Workroom keeps
                 "cost_usd": cost, "no_cost": reported.no_cost, "num_turns": result.map(|r| r["num_turns"].clone()), "commit": commit, "network": network,
                 // What the program itself reported for the turn, as the meter keeps it: null is "it did not say".
@@ -1375,7 +1464,7 @@ impl Engine {
             self.drop_check_copy(&format!("t{task_id}"));
             return None;
         }
-        self.set_task(task_id, "idle", &clip(&outcome, 300));
+        self.set_task(task_id, "idle", &clip_ends(&outcome, 300));
         None
     }
 
@@ -1462,10 +1551,7 @@ impl Engine {
         if found.is_empty() {
             return Ok(None);
         }
-        let text = format!(
-            "these files hold what looks like a sign-in token and were not kept: {}",
-            found.join(", ")
-        );
+        let text = format!("{TOKENS_NOT_KEPT}: {}", found.join(", "));
         self.emit(
             task_id,
             sid,
@@ -1627,9 +1713,94 @@ fn close_turn_input(live: &Arc<Live>, (stdin, child, unit): TurnInput) {
     });
 }
 
+/// The lines of a take-back's note, most needed first: each file left out with why, then each file of the work
+/// written or removed, then one line for each build-output folder (`worktree::BUILD_OUTPUT`), which is not
+/// committed and is said as a count, not file by file. A build writes hundreds of files there in every turn, and
+/// listed one by one they hid the file that was left out. At most 40 lines of each kind.
+fn takeback_lines(
+    wt: &Path,
+    written: &[String],
+    removed: &[String],
+    left_out: &[(String, String)],
+) -> Vec<String> {
+    let mut seen = BTreeMap::new();
+    let mut folders: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let mut own = Vec::new();
+    for (path, wrote) in written
+        .iter()
+        .map(|p| (p, true))
+        .chain(removed.iter().map(|p| (p, false)))
+    {
+        match worktree::build_output_of(wt, path, &mut seen) {
+            Some(folder) => {
+                let n = folders.entry(folder).or_default();
+                if wrote {
+                    n.0 += 1;
+                } else {
+                    n.1 += 1;
+                }
+            }
+            None => own.push(format!(
+                "{} {path}",
+                if wrote { "wrote" } else { "removed" }
+            )),
+        }
+    }
+    let count = |n: usize, what: &str| (n > 0).then(|| format!("{what} {n}"));
+    left_out
+        .iter()
+        .take(40)
+        .map(|(p, why)| format!("left out {p}: {why}"))
+        .chain(own.into_iter().take(40))
+        .chain(folders.into_iter().take(40).map(|(folder, (w, r))| {
+            let did: Vec<String> = [count(w, "wrote"), count(r, "removed")]
+                .into_iter()
+                .flatten()
+                .collect();
+            format!(
+                "{} files in {folder}/ (build output, not committed)",
+                did.join(" and ")
+            )
+        }))
+        .collect()
+}
+
+/// What to add to a failed turn's words that name the sandbox's bridge as where the model server is: on a
+/// model server of the person's own, Claude Code says to check "your inference gateway (127.0.0.1:8080)", which
+/// is the bridge inside the sandbox, not the server. None when the words do not name it or the turn had no
+/// server of its own.
+fn bridge_named(said: &str, server_url: &str) -> Option<String> {
+    let bridge = fence::bwrap::SANDBOX_PROXY_URL.trim_start_matches("http://");
+    (!server_url.is_empty() && said.contains(bridge)).then(|| {
+        format!(
+            ". {bridge} is the sandbox's own way out to your model server: the server is {server_url}, and its log says more"
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{commit_message, turn_cost};
+    use super::{bridge_named, commit_message, takeback_lines, turn_cost};
+
+    #[test]
+    fn a_failed_turn_that_names_the_bridge_is_told_the_real_server() {
+        let said = "the agent program ended with code 1; it reported: API Error: 500 Jinja Exception · check your inference gateway (127.0.0.1:8080)";
+        let told = bridge_named(said, "http://127.0.0.1:8010").unwrap();
+        assert!(
+            told.contains("the server is http://127.0.0.1:8010"),
+            "{told}"
+        );
+        assert!(
+            told.contains("127.0.0.1:8080 is the sandbox's own way out"),
+            "{told}"
+        );
+        // On a sign-in, or when the words do not name the bridge, nothing is added.
+        assert_eq!(bridge_named(said, ""), None);
+        assert_eq!(
+            bridge_named("API Error: 500", "http://127.0.0.1:8010"),
+            None
+        );
+    }
 
     #[test]
     fn a_turns_commit_is_named_after_the_item_and_its_step() {
@@ -1655,5 +1826,60 @@ mod tests {
         assert!((turn_cost(0.33, 0.0) - 0.33).abs() < 1e-9);
         // A total below what came before is a conversation that counts from nothing again.
         assert!((turn_cost(0.05, 0.33) - 0.05).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_take_backs_note_says_what_was_left_out_first_and_build_output_as_a_count() {
+        let wt =
+            std::env::temp_dir().join(format!("workroom-takeback-lines-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&wt);
+        std::fs::create_dir_all(&wt).unwrap();
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&wt)
+                .env_remove("GIT_DIR")
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        std::fs::write(wt.join("Cargo.toml"), "[package]\n").unwrap();
+        git(&["add", "-A"]);
+        git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "first",
+        ]);
+        let written: Vec<String> = [
+            "target/debug/a",
+            "src/lib.rs",
+            "target/debug/b",
+            "node_modules/x/y.js",
+        ]
+        .map(String::from)
+        .to_vec();
+        let removed = vec!["target/debug/c".to_string()];
+        let left_out = vec![(
+            "src/key.rs".to_string(),
+            "changed on the host since it was handed in".to_string(),
+        )];
+        assert_eq!(
+            takeback_lines(&wt, &written, &removed, &left_out),
+            [
+                "left out src/key.rs: changed on the host since it was handed in",
+                "wrote src/lib.rs",
+                "wrote 1 files in node_modules/ (build output, not committed)",
+                "wrote 2 and removed 1 files in target/ (build output, not committed)",
+            ]
+        );
+        std::fs::remove_dir_all(&wt).unwrap();
     }
 }

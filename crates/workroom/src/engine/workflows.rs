@@ -715,7 +715,10 @@ impl Engine {
     }
 
     /// A person moves a task to a step of its workflow, as its version of the workflow has it. The step's
-    /// `enter` actions then run (`actions.rs`). Refused while the workflow is acting on the task.
+    /// `enter` actions then run (`actions.rs`). Refused while the workflow is acting on the task. With
+    /// `"again": true` the step is the one the task is in, and it is entered again: how a person runs a step
+    /// once more whose agent could not start or whose command failed, with the step's own prompt and actions,
+    /// which a message to the item does not set off.
     pub fn move_task(&self, task_id: i64, body: &Value) -> R<Value> {
         let claim = self.flow_claim(task_id)?;
         let moved = self.move_task_claimed(task_id, body);
@@ -761,7 +764,18 @@ impl Engine {
                 ),
             )
         })?;
-        if from == to {
+        let again = match &body["again"] {
+            Value::Null | Value::Bool(false) => false,
+            Value::Bool(true) => true,
+            _ => return Err(no(400, "again is true or false")),
+        };
+        if again && from != to {
+            return Err(no(
+                400,
+                format!("again runs the step the task is in ({from:?}) once more; to go to {to:?}, leave again out"),
+            ));
+        }
+        if from == to && !again {
             return Ok(json!({"ok": true, "same": true, "step": to}));
         }
         if workflow == BUILTIN {
@@ -771,7 +785,8 @@ impl Engine {
                  send a follow-up to reopen it. A workflow of your own has steps you move a task between by hand",
             ));
         }
-        if step["manual"] == json!(false) {
+        // A step that takes no task by hand is still run again where the task already is: it got there by itself.
+        if step["manual"] == json!(false) && !again {
             return Err(no(
                 409,
                 format!(
@@ -802,7 +817,7 @@ impl Engine {
             "person",
             "task.move",
             &subject(task_id),
-            json!({"from": from, "to": to, "workflow": workflow, "workflow_sha": sha, "visits": count,
+            json!({"from": from, "to": to, "again": again, "workflow": workflow, "workflow_sha": sha, "visits": count,
                 "category": step["category"], "head": super::actions::head_of_task(&task)}),
         )
         .map_err(|e| {
@@ -830,7 +845,11 @@ impl Engine {
             task_id,
             0,
             "note",
-            json!({"text": format!("Moved from {} to {} by a person.", name(&from), name(&to)), "moved": {"from": from, "to": to}}),
+            json!({"text": if again {
+                format!("{} started again by a person.", name(&to))
+            } else {
+                format!("Moved from {} to {} by a person.", name(&from), name(&to))
+            }, "moved": {"from": from, "to": to, "again": again}}),
         );
         self.emit(
             task_id,
@@ -839,7 +858,7 @@ impl Engine {
             json!({"state": state, "note": task["note"], "step": to}),
         );
         Ok(
-            json!({"ok": true, "step": to, "from": from, "visits": count, "task": self.row("tasks", task_id)?}),
+            json!({"ok": true, "step": to, "from": from, "again": again, "visits": count, "task": self.row("tasks", task_id)?}),
         )
     }
 

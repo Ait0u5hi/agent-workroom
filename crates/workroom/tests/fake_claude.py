@@ -30,6 +30,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
   leakbin PATH             write a binary file (with NUL bytes, as a build tool makes) that holds the same token
   linger SECONDS           after the result, keep running for so long without reading
   argv                     say the arguments this program was started with
+  heard                    say the first line of the message it was sent (where Workroom puts a note of its own)
   authfail [always]        the first time (or always): end as the real program does when its sign-in was revoked
   signinwait SECONDS TEXT  read the sign-in through the settings folder's link, as the real program does, until it
                            holds TEXT or the time is up, and say the first line it held last
@@ -48,6 +49,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
   wr TOOL JSON             ask to use Workroom's own tool `mcp__workroom__TOOL` with the input JSON, as the real program
                            names and asks about an MCP tool; if allowed, call it on the `workroom` server of the list
                            (streamable HTTP: initialize, the initialized notice, then tools/call) and say what it said
+  answer TEXT              answer the last message of the prompt that asks for an answer with TEXT, as a note
   bounce                   answer the last message of the prompt that asks for an answer, with one that asks again
                            (`bounce` and the number answered), so two stand-ins answer each other until stopped
   blocks                   say what the person's message held besides text (images, with their type and size) and how
@@ -418,6 +420,8 @@ for raw in prompt.split("\n"):
         last = f"looked for {len(needle)} characters: {seen} ({read_files} files read, {unread} not readable)"; say(last)
     elif verb == "env":
         last = f"{rest}={os.environ[rest]}" if rest in os.environ else f"{rest} is not set"; say(last)
+    elif verb == "heard":
+        last = "heard: " + prompt.split("\n", 1)[0]; say(last)
     elif verb == "leak":
         # Put together here, so the made-up token is in no prompt and no file of the test itself.
         token = "sk-ant-" + "oat01-" + "Zz9_" * 10
@@ -470,6 +474,15 @@ for raw in prompt.split("\n"):
         except ValueError as e:
             arguments = {"not json": str(e)}
         last = wr(name, arguments); say(last)
+    elif verb == "answer":
+        import re
+        asked = re.findall(r"use send_message with to=(\d+) and reply_to=(\d+)", prompt)
+        if not asked:
+            last = "nothing to answer"
+        else:
+            to, answered = asked[-1]
+            last = wr("send_message", {"to": int(to), "reply_to": int(answered), "text": rest})
+        say(last)
     elif verb == "bounce":
         import re
         asked = re.findall(r"use send_message with to=(\d+) and reply_to=(\d+)", prompt)
@@ -501,6 +514,14 @@ for raw in prompt.split("\n"):
             out({"type": "result", "subtype": "success", "is_error": True, "result": text, "session_id": sid, "total_cost_usd": 0.0,
                  "num_turns": 1, "duration_ms": 1})
             sys.exit(1)
+    elif verb == "apierror":
+        # As Claude Code reports a model server's error: its words first, the server's own last, and then a hint
+        # that names the address it was given.
+        text = f"API Error: 500 {{\"error\":{{\"message\":\"{'x' * 900} {rest}\"}}}} · check your inference gateway (127.0.0.1:8080)"
+        say(text)
+        out({"type": "result", "subtype": "success", "is_error": True, "result": text, "session_id": sid, "total_cost_usd": 0.0,
+             "num_turns": 1, "duration_ms": 1})
+        sys.exit(1)
     elif verb == "cost":
         turn_cost = float(rest)
     elif verb == "fail":

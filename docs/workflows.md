@@ -313,7 +313,7 @@ conversation of its own when another agent worked before it, and knows only what
 |---|---|
 | `diff` | the change on the item's branch against the commit the branch started from, as a patch, with the two commits; at most 60 KB, and it says when it was cut. What is not committed is not in it |
 | `last_message` | the last message of the agent whose turn ended last on this item, without its `OUTCOME:` line, with that agent's name and step; at most 16 KB. Nothing when no turn has ended yet |
-| `command_output` | the end (4 KB) of what the last `run_command` on this item wrote, with its result and the commit it ran on, also when the command ran in an earlier step. A command that led straight to this step is told once, with or without this |
+| `command_output` | the end (4 KB each) of what the last `run_command` on this item wrote, with its result and the commit it ran on, also when the command ran in an earlier step. When that step ran several commands one after another on the same commit (the tests, then a linter), each one's is told, in order. A command that led straight to this step is told once, with or without this |
 
 A step with no `show` is told none of these, as before. Each is said to be what it is: the work, another agent's
 account, a command's output. None of it is your instruction, and the agent is told so of the message; still,
@@ -609,6 +609,14 @@ Refused:
 
 A person's move is not held back by `max_visits`: the cap is for loops that run by themselves.
 
+A move to the step the task is in changes nothing, unless it says `"again": true`: then the step is entered again,
+as if the task had just come into it. It is the way to run a step once more whose agent could not start (its model
+server failed, say) or whose command failed. A message to the task does not do that: it goes to the step's agent
+as a message, and sets off neither the step's prompt nor its `enter` list. Running it again is a move like any
+other in the record (`task.move` with `"again": true`, the same step as `from` and `to`), adds a visit, and is
+refused while a turn is running and out of a final step of a merged or discarded task. It is allowed in a step
+with `manual: false`, which the task reached by itself. `again` with another step than the task's is refused.
+
 Merging and discarding stay the buttons they are: no step does either.
 
 ## Choosing an outcome
@@ -661,7 +669,7 @@ out by the page. A step it names that the workflow does not have is passed over.
 | `POST /api/orgs/ORG/workflows/ID/layout` | `{"positions": {...}}` |
 | `POST /api/orgs/ORG/workflows/ID/remove` | remove the file and its layout. Refused while a project names it |
 | `POST /api/projects/N/workflow` | `{"workflow": "ID"}`, or `""` for the organization's default |
-| `POST /api/tasks/N/move` | `{"step": "ID"}` |
+| `POST /api/tasks/N/move` | `{"step": "ID"}`; `{"step": "ID", "again": true}` runs the step the task is in once more |
 | `POST /api/tasks/N/outcome` | `{"word": "WORD"}`: one of the words of the step the task is in |
 | `POST /api/tasks/N/stop` | stops the task's running turn, or the command its workflow runs |
 | `GET /api/board?project=N` | the board |
@@ -694,8 +702,14 @@ a Workroom with this reads files it has never seen, each is written once.
 - Start anything at a time, or name a folder to start it in, without the machine's settings saying so: see
   [Schedules](#schedules).
 
-Not done yet, and known: a workflow file is not checked for text that looks like a key or a token. A prompt file
-is read when it is used, not when the task was made: its text then is kept under its hash, so a task follows its
-version of the workflow and the prompt files as they are. A changed workflow file takes effect for new tasks as
-soon as it is saved, with no step in which you confirm it; who can write to an organization's folder can change
-what its workflows run. The record says afterwards what was changed by hand; it does not stop it.
+A workflow file is checked for text that looks like a key, a token or a password, wherever it is in the file: a
+word of a command, a step's name, a comment. Each such line is said with the line it is on, and the value itself is
+never repeated; a text with one is refused, and no task is made on the file. It goes by shape (a vendor's known
+beginning, a long run of letters and digits, a PEM block), so a long hash in a comment is refused too, and a
+password that looks like a word is not found. The words "basic" and "bearer" alone are read as prose.
+
+Not done yet, and known: a prompt file is read when it is used, not when the task was made: its text then is kept
+under its hash, so a task follows its version of the workflow and the prompt files as they are. A changed workflow
+file takes effect for new tasks as soon as it is saved, with no step in which you confirm it; who can write to an
+organization's folder can change what its workflows run. The record says afterwards what was changed by hand; it
+does not stop it.
