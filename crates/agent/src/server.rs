@@ -128,6 +128,10 @@ pub const MAX_CONTEXT_TOKENS: u32 = 10_000_000;
 /// The variable that tells Claude Code how many tokens its model takes.
 pub const CONTEXT_TOKENS_VAR: &str = "CLAUDE_CODE_MAX_CONTEXT_TOKENS";
 
+/// The variable that turns Claude Code's tool search off, and its value: on a model server of the person's own
+/// (`ENABLE_TOOL_SEARCH=false`, every tool's definition sent with each request).
+pub const TOOL_SEARCH_OFF: (&str, &str) = ("ENABLE_TOOL_SEARCH", "false");
+
 /// How many tokens a model takes, from what the settings say (`context_tokens`), or why it is refused: a whole
 /// number written in digits only, from [`MIN_CONTEXT_TOKENS`] to [`MAX_CONTEXT_TOKENS`].
 pub fn context_tokens_ok(text: &str) -> Result<NonZeroU32, String> {
@@ -392,6 +396,11 @@ impl ModelServer {
     ///   Claude Code does not ask a server for that: for a model it does not know it assumes a size of its own,
     ///   which was far more than a local server allowed when this was written, so a long conversation was sent
     ///   whole and refused by the server in place of being shortened by the program first.
+    /// - `ENABLE_TOOL_SEARCH=false` for a server of the person's own (no key). Claude Code searches for tools by
+    ///   default behind any base URL, and answers with `tool_reference` parts, which only Anthropic's API reads: a
+    ///   llama.cpp server's chat template refused them with a 500 ("Unexpected content part type tool_reference"),
+    ///   and every later request of the conversation carried them, so the turn failed after minutes of retries. A
+    ///   key account's service is Anthropic's API or a gateway to it, and keeps the program's default.
     /// - For a server behind the bridge, `NO_PROXY` for the bridge's address, and the proxy variables for `http://` empty:
     ///   the program then speaks to the bridge itself. Asked to go through a proxy it would send the address to the
     ///   proxy, which refuses a request that names a place.
@@ -431,6 +440,9 @@ impl ModelServer {
         }
         if let Some(tokens) = self.context_tokens {
             out.push((CONTEXT_TOKENS_VAR, tokens.to_string()));
+        }
+        if self.key.is_none() {
+            out.push((TOOL_SEARCH_OFF.0, TOOL_SEARCH_OFF.1.to_string()));
         }
         if self.bridged() {
             let host = bridge
@@ -654,6 +666,29 @@ mod tests {
             (keyed.context_tokens, get(&keyed.env(BRIDGE))),
             (None, None)
         );
+    }
+
+    #[test]
+    fn a_server_of_ones_own_is_asked_with_no_tool_search_and_a_key_account_keeps_it() {
+        let search = |env: Vec<(&'static str, String)>| {
+            env.into_iter()
+                .find(|(n, _)| *n == TOOL_SEARCH_OFF.0)
+                .map(|(_, v)| v)
+        };
+        for url in ["http://127.0.0.1:8010", "https://llm.example.org"] {
+            let server = ModelServer::parse(url, "m").unwrap();
+            assert_eq!(
+                search(server.env(BRIDGE)).as_deref(),
+                Some("false"),
+                "{url}"
+            );
+        }
+        assert_eq!(TOOL_SEARCH_OFF, ("ENABLE_TOOL_SEARCH", "false"));
+        let api = ModelServer::keyed("anthropic", "", "", "").unwrap();
+        let gate =
+            ModelServer::keyed("", "https://llm.example.org:8443", "Authorization", "m1").unwrap();
+        assert_eq!(search(api.env(BRIDGE)), None);
+        assert_eq!(search(gate.env(BRIDGE)), None);
     }
 
     #[test]

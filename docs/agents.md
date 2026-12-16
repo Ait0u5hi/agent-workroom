@@ -154,6 +154,11 @@ context_tokens = 131072
   Workroom does not ask the server for it, and does not check the number against it. It is a whole number from
   1024 to 10000000, and only a local-model account has one: beside `login_dir`, `api` or `key_header` it is
   refused, since a program on its maker's service knows its models' sizes. Without it nothing is set, as before.
+- Tool search is turned off (`ENABLE_TOOL_SEARCH=false`). Claude Code has it on by default, also behind
+  `ANTHROPIC_BASE_URL`, and then sends found tools back as `tool_reference` parts, which only Anthropic's service
+  reads: a llama.cpp server running Qwen4-35B-A3B answered such a turn with a 500 from its chat template. With it
+  off, every tool is described in the first request, which costs context but works on any server. An account with
+  a key keeps the program's default.
 - Your server sees the placeholder as a bearer token and a `Host` line that names the sandbox's address, not its
   own. For a server that wants a real key, see [API keys](#api-keys).
 - Name it in `agent.kinds` to offer it for a task; "Before you start" asks again and names the server.
