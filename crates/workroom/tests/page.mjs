@@ -30,7 +30,23 @@ try {
   b = await openBrowser(`${base}/chrome`);
   const ready = () => b.until("document.querySelector('#t-state').textContent === 'ready for you'", "the turn to end", 40000);
   const shot = (name) => (pictures ? b.shot(path.join(pictures, name)) : null);
-  const mode = () => b.evaluate("document.querySelector('#task-mode').value");
+  const mode = () => b.evaluate("document.querySelector('#task-mode').dataset.value");
+  // The page's one menu for a choice (the design kit's Picker), driven as a person does: its button, then the item with
+  // these words. `menuOf` opens it, reads each item as [label, help] and closes it again with Escape.
+  const ITEM = "[data-slot=popover-content] [data-slot=command-item]";
+  const pick = async (css, words) => {
+    const find = `[...document.querySelectorAll(${JSON.stringify(ITEM)})].find((e) => ${JSON.stringify([words, `${words} (default)`])}.includes(e.innerText.split('\\n')[0].trim()))`;
+    await b.click(`${css} button`);
+    await b.until(`!!${find}`, `${words} in the menu`);
+    await b.evaluate(`${find}.click()`);
+    await b.gone("[data-slot=popover-content]", 5000);
+  };
+  const menuOf = async (css) => {
+    await b.click(`${css} button`); await b.wait(ITEM, 5000);
+    const items = await b.evaluate(`[...document.querySelectorAll(${JSON.stringify(ITEM)})].map((e) => e.innerText.split('\\n').map((x) => x.trim()))`);
+    await b.key("Escape"); await b.gone("[data-slot=popover-content]", 5000);
+    return items;
+  };
 
   await b.goto(url);
   // Before you start: shown first, built from the settings, and kept until it is accepted.
@@ -168,23 +184,24 @@ try {
   await shot("sandbox.png");
 
   await b.click("#task-new", 10000);
-  // The task's lists are the browser's own select, drawn in the page's colours, with a line of help under each choice.
-  ok(await b.evaluate("getComputedStyle(document.querySelector('#task-model')).appearance") === "base-select"
-    && await b.evaluate("[...document.querySelectorAll('#task-model option .opt-help')].length") === 4
-    && await b.evaluate("document.querySelector('#task-mode option .opt-label').textContent") === "Ask me each time"
-    && !/\(null\)|null/.test(await b.evaluate("[...document.querySelectorAll('select option')].map((o) => o.textContent).join(' ')")),
-    "the lists to choose from explain each choice and show no raw value", await b.evaluate("[...document.querySelectorAll('#task-dialog option')].map((o) => o.textContent).join(' | ')"));
+  // The task's lists are the page's one menu: a line of help under each choice, a check by the chosen one, and no
+  // browser's own select anywhere in the form.
+  const models = await menuOf("#task-model"), edits = await menuOf("#task-mode");
+  ok(models.length === 4 && models.every(([, help]) => !!help) && edits[0][0] === "Ask me each time" && edits.every(([, help]) => !!help)
+    && /Ask me each time/.test(await b.text("#task-mode button")) && !(await b.evaluate("!!document.querySelector('#task-dialog select')"))
+    && !/\(null\)|null/.test(JSON.stringify([...models, ...edits])),
+    "the lists to choose from explain each choice and show no raw value", JSON.stringify([models, edits]));
   // The agent is named even with no other to choose, and the model menu names the agent's default as the agent said it.
-  ok(await b.evaluate("document.querySelector('#task-kind').disabled && [...document.querySelectorAll('#task-kind option .opt-label')].map((o) => o.textContent).join('|') === 'Claude Code'")
-    && /Settings/.test(await b.evaluate("document.querySelector('#task-kind').closest('label').title"))
-    && await b.evaluate("document.querySelector('#task-model option .opt-label').textContent") === "Default (recommended)",
-    "the New task form names its agent, says where more come from, and names the agent's default model", await b.evaluate("[...document.querySelectorAll('#task-dialog option')].map((o) => o.textContent).join(' | ')"));
-  await b.type("#task-title", "One"); await b.type("#task-prompt", "say hello"); await b.type("#task-mode", "accept-edits"); await b.click("#task-create");
+  ok(await b.evaluate("document.querySelector('#task-kind').dataset.disabled === '' && !document.querySelector('#task-kind button')") && /Claude Code/.test(await b.text("#task-kind"))
+    && /Settings/.test(await b.evaluate("document.querySelector('#task-kind').title"))
+    && models[0][0] === "Default (recommended)",
+    "the New task form names its agent, says where more come from, and names the agent's default model", JSON.stringify(models));
+  await b.type("#task-title", "One"); await b.type("#task-prompt", "say hello"); await pick("#task-mode", "Allow in the sandbox"); await b.click("#task-create");
   await b.until("/Goes ahead\\s*file edits/.test(document.querySelector('#d-facts').textContent)", "the task to open");
   ok(/^One$|One/.test(await b.text("#t-title")) && !/branch|allowed/.test(await b.text("#t-meta")), "a task's header names its project, not its branch or rules", await b.text("#t-meta"));
   await b.click("#task-new");
   ok(await mode() === "ask", "letting an agent edit without asking is not carried over to the next task");
-  await b.type("#task-mode", "accept-edits"); await b.click("#task-cancel"); await b.click("#task-new");
+  await pick("#task-mode", "Allow in the sandbox"); await b.click("#task-cancel"); await b.click("#task-new");
   ok(await mode() === "ask", "and not after Cancel either");
 
   await b.type("#task-title", "Two"); await b.type("#task-prompt", "write a.txt <b>hello</b>\nask Which word?|alpha|beta\nsay <img src=x onerror=alert(1)>"); await b.click("#task-create");
@@ -336,9 +353,9 @@ try {
   await b.click("#su-next"); await b.wait(".su-check[data-check=bubblewrap]", 30000);
   ok(/agent program/.test(await b.text("#su-checks")) && !/\bport\b/.test(await b.text("#su-checks")), "setup shows the machine's checks", await b.text("#su-checks"));
   await shot("setup-checks.png");
-  await b.click("#su-next"); await b.wait("#su-rules [data-key='rules.other_tools'] select", 5000);
+  await b.click("#su-next"); await b.wait("#su-rules [data-key='rules.other_tools'] button", 5000);
   ok(await b.evaluate("document.querySelectorAll('#su-rules .su-rule').length") === 4 && /Running a command/.test(await b.text("#su-rules")), "setup asks for the person's rules, in words", await b.text("#su-rules"));
-  await b.evaluate(`(() => { const s = document.querySelector("#su-rules [data-key='rules.other_tools'] select"); s.value = "deny"; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  await pick("#su-rules [data-key='rules.other_tools']", "Deny");
   await b.until("/other_tools = \"deny\"/.test(document.querySelector('#su-file').textContent)", "the rule to be saved");
   ok(/other_tools = "deny"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "a rule chosen in setup is saved to the settings file");
   await b.click("#su-next"); await b.wait("#su-egress", 5000);
@@ -388,9 +405,29 @@ try {
   ok(true, "while the agent works, the conversation ends with a row that says so and how long, and the title counts it");
   // The reply box: its menus come from what the agent reported, and a message written while it works waits.
   await b.tap("#cm-model"); await b.wait("#cm-menu[data-menu=model] [data-model=opus]", 5000);
-  ok(/Opus/.test(await b.text("#cm-menu")) && /Haiku/.test(await b.text("#cm-menu")) && /Thinking/.test(await b.text("#cm-menu")) && /Max/.test(await b.text("#cm-menu")),
-    "the model menu lists the models and thinking levels the agent reported", await b.text("#cm-menu"));
+  ok(/Opus/.test(await b.text("#cm-menu")) && /Haiku/.test(await b.text("#cm-menu")) && !/Max/.test(await b.text("#cm-menu")),
+    "the model menu lists the models the agent reported", await b.text("#cm-menu"));
+  // A star keeps a model at the top of the list, in this browser, and the menu stays open for the next one.
+  const order = () => b.evaluate("[...document.querySelectorAll('#cm-menu [data-model]')].map((e) => e.dataset.model).filter(Boolean)");
+  const listed = await order();
+  const last = listed[listed.length - 1];
+  await b.click(`#cm-menu [data-model="${last}"] [data-star]`);
+  await b.until(`document.querySelector('#cm-menu [data-model="${last}"] [data-star]')?.dataset.star === 'on'`, "the star");
+  const after = await order();
+  ok(listed.length > 1 && after[0] === last && await b.evaluate("!!document.querySelector('#cm-menu')") && JSON.parse(await b.evaluate("localStorage.getItem('workroom.models.favourite')")).includes(last),
+    "a starred model is listed first, is kept in this browser, and starring it leaves the menu open", JSON.stringify({ listed, after }));
+  await b.click(`#cm-menu [data-model="${last}"] [data-star]`);
+  await b.until(`document.querySelector('#cm-menu [data-model="${last}"] [data-star]')?.dataset.star === 'off'`, "the star to go");
+  ok(JSON.stringify(await order()) === JSON.stringify(listed), "taking the star off puts it back in its place", JSON.stringify(await order()));
+  await shot("model-menu.png");
   await b.click("#cm-menu [data-model=opus]"); await b.until("/Opus/.test(document.querySelector('#cm-model').textContent)", "the model to change");
+  await b.gone("#cm-menu", 5000);
+  // How hard it thinks is a small menu of its own, beside the model.
+  await b.tap("#cm-effort"); await b.wait("#cm-menu[data-menu=effort] [data-effort=max]", 5000);
+  ok(/Thinking/.test(await b.text("#cm-menu")) && /Max/.test(await b.text("#cm-menu")) && /Default/.test(await b.text("#cm-menu")),
+    "the thinking menu lists the levels the agent reported", await b.text("#cm-menu"));
+  await b.click("#cm-menu [data-effort=max]"); await b.until("/Max/.test(document.querySelector('#cm-effort').textContent)", "the thinking level to change");
+  ok(true, "a thinking level picked in its menu is the task's, and its button says it");
   await b.until("/You set the model to Opus/.test(document.querySelector('#stream').textContent)", "the change in the conversation");
   ok(true, "a model picked in the menu is the task's from the next turn, and the conversation says so");
   await b.tap("#cm-mode"); await b.wait("#cm-menu[data-menu=mode] [data-mode=plan]", 5000);
@@ -455,7 +492,7 @@ try {
     ok(!lay.sideways && lay.out.length === 0, `on a ${name} screen (${w}x${h}) nothing in the task's head or reply box runs off the side`, detail);
     ok(lay.boxTop >= 0 && lay.boxBottom <= lay.tab + 1 && lay.tab - lay.boxBottom < 40, `on a ${name} screen the reply box is in view and sits on the tab bar, not floating`, detail);
     ok(!lay.underBox && lay.atEnd && lay.chatHeight >= (name === "keyboard-up" ? 40 : Math.max(56, h * 0.15)), `on a ${name} screen the chat is at its end, above the box, with room to read`, detail);
-    for (const [open, menu] of [["#cm-model", "model"], ["#cm-mode", "mode"], [null, "slash"]]) {
+    for (const [open, menu] of [["#cm-model", "model"], ["#cm-effort", "effort"], ["#cm-mode", "mode"], [null, "slash"]]) {
       if (open) await b.tap(open); else await b.write(ED, "/");
       await b.wait(`#cm-menu[data-menu=${menu}]`, 5000); await sleep(200);
       const m = await b.evaluate("(() => { const x = document.querySelector('#cm-menu').getBoundingClientRect(); return { left: Math.round(x.left), right: Math.round(x.right), top: Math.round(x.top), bottom: Math.round(x.bottom), W: innerWidth, H: innerHeight }; })()");
@@ -668,19 +705,39 @@ try {
   ok(/second in this turn/.test(await b.text(`.need[data-task='${cmds}'] .ask-new`)), "the Needs you card says so too", await b.text(`.need[data-task='${cmds}']`));
   await b.evaluate(`location.hash = 'task-${cmds}'`); await b.wait("#asks .perm-allow", 10000); await b.click("#asks .perm-allow");
   await b.until(`fetch("/api/tasks/${cmds}").then((r) => r.json()).then((v) => v.permissions.length === 0 && v.task.state !== "working")`, "the turn to end", 30000);
+  // Discard asks first in the page's own dialog (the browser's own confirm counts as a page error): Keep it keeps the
+  // task, Discard task discards it, and a toast says so, read out by a screen reader.
+  const DLG = "[data-slot=alert-dialog-content]";
+  const answer = async (words) => {
+    const btn = `[...document.querySelectorAll('${DLG} button')].find((e) => e.innerText.trim() === ${JSON.stringify(words)})`;
+    await b.until(`!!${btn}`, `the ${words} button`); await b.evaluate(`${btn}.click()`); await b.gone(DLG, 5000);
+  };
+  await b.until("!document.querySelector('#act-discard').hidden", "Discard to be offered", 10000);
+  await b.click("#act-discard"); await b.wait(DLG, 5000);
+  ok(/Discard this task\?/.test(await b.text(DLG)) && /branch stays in the project/.test(await b.text(DLG)) && /Keep it/.test(await b.text(DLG)),
+    "Discard asks first in the page's own dialog, says what is removed and what stays, and offers to keep it", await b.text(DLG));
+  await shot("discard-confirm.png");
+  await answer("Keep it");
+  ok(await b.evaluate(`fetch("/api/tasks/${cmds}").then((r) => r.json()).then((v) => v.task.state !== "discarded")`) && !(await b.evaluate("document.querySelector('#task').hidden")), "Keep it keeps the task");
+  await b.click("#act-discard"); await answer("Discard task");
+  await b.until(`fetch("/api/tasks/${cmds}").then((r) => r.json()).then((v) => v.task.state === "discarded")`, "the task to be discarded", 10000);
+  await b.until("/Task discarded/.test(document.querySelector('#toast').textContent) && !document.querySelector('#toast').hidden", "the toast");
+  ok(/Task discarded/.test(await b.text("#toast-say [role=status]")) && await b.evaluate("location.hash") === "#cockpit",
+    "Discard task discards it, opens the Cockpit, and the toast that says so is read out", await b.text("#toast-say"));
+  await shot("toast.png");
   // A named agent from the Agents page starts a task: the form takes its program, model and mode, and the task says so.
   await b.evaluate(`fetch("/api/agents", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Planner", kind: "claude", model: "opus", mode: "plan", instructions: "Plan, then wait." }) }).then((r) => r.status)`);
   await b.evaluate("location.hash = 'agents'"); await b.wait('[data-agent="planner"] .ag-task:not([disabled])', 10000);
   await b.click('[data-agent="planner"] .ag-task'); await b.wait("#task-dialog:not([hidden])", 5000);
-  await b.until("document.querySelector('#task-named')?.value === 'planner' && document.querySelector('#task-model').value === 'opus' && document.querySelector('#task-mode').value === 'plan'", "the form to take the named agent's choices");
+  await b.until("document.querySelector('#task-named')?.dataset.value === 'planner' && document.querySelector('#task-model').dataset.value === 'opus' && document.querySelector('#task-mode').dataset.value === 'plan'", "the form to take the named agent's choices");
   ok(/Planner's instructions/.test(await b.text("#task-named-note")), "New task from a named agent takes its model and mode, and says its instructions go with it", await b.text("#task-form"));
   await shot("new-task-named.png");
   await b.type("#task-title", "Planned"); await b.type("#task-prompt", "say planned"); await b.click("#task-create");
   await b.until("document.querySelector('#t-title').textContent === 'Planned' && /Started as\\s*Planner/.test(document.querySelector('#d-facts').textContent)", "the task started as the named agent");
   ok(true, "the task's details name the named agent it was started as");
   // "Always allow" for every task of a project: offered on the request, listed in the project's settings, taken back there.
-  const first = await b.evaluate("fetch('/api/state').then((r) => r.json()).then((s) => String(s.projects[0].id))");
-  await b.click("#task-new"); await b.type("#task-title", "Three"); await b.type("#task-prompt", 'write b.txt three\nsay Done.\nsay DECISION: {"area": "naming", "options": ["call it b.txt", "call it three.txt"], "choice": "call it b.txt", "reason": "short", "reversible": true}\nsay DECISION: {"area": "data", "options": ["remove the old file", "keep it"], "choice": "remove the old file", "reason": "unused", "reversible": false}'); await b.type("#task-project", first); await b.click("#task-create");
+  const first = await b.evaluate("fetch('/api/state').then((r) => r.json()).then((s) => s.projects[0].name)");
+  await b.click("#task-new"); await b.type("#task-title", "Three"); await b.type("#task-prompt", 'write b.txt three\nsay Done.\nsay DECISION: {"area": "naming", "options": ["call it b.txt", "call it three.txt"], "choice": "call it b.txt", "reason": "short", "reversible": true}\nsay DECISION: {"area": "data", "options": ["remove the old file", "keep it"], "choice": "remove the old file", "reason": "unused", "reversible": false}'); await pick("#task-project", first); await b.click("#task-create");
   await b.until("document.querySelector('#t-title').textContent === 'Three' && !document.querySelector('#task').hidden", "the third task to open");
   await b.click("#act-start");
   await b.wait("#asks .perm-more", 30000);
@@ -711,7 +768,7 @@ try {
     "a line an agent starts with DECISION: is shown as it said it, in its reply, and is no row of its own", await b.text("#stream"));
   // A quick chat: no project, started at once from the left column, with nothing to finish; it becomes a task later.
   await b.click("#chat-new"); await b.wait("#task-dialog:not([hidden]) #task-prompt", 5000);
-  ok(await b.evaluate("document.querySelector('#task-project').value") === "chat" && /New quick chat/.test(await b.text("#task-dialog-title")) && await b.text("#task-create") === "Start chat",
+  ok(await b.evaluate("document.querySelector('#task-project').dataset.value") === "chat" && /New quick chat/.test(await b.text("#task-dialog-title")) && await b.text("#task-create") === "Start chat",
     "New quick chat opens the dialog with no project chosen", await b.text("#task-dialog"));
   await b.type("#task-prompt", "writenow notes.md hi\nsay Here is the answer."); await shot("quick-chat-new.png"); await b.click("#task-create");
   await b.until("document.querySelector('#t-key')?.textContent === 'Quick chat' && !document.querySelector('#task').hidden", "the chat to open");
@@ -723,7 +780,7 @@ try {
   await shot("quick-chat.png");
   await b.click("#act-carry"); await b.wait("#task-dialog:not([hidden]) #task-prompt", 5000);
   ok(/Make a task from this chat/.test(await b.text("#task-dialog-title")) && /Here is the answer/.test(await b.evaluate("document.querySelector('#task-prompt').value"))
-    && await b.evaluate("![...document.querySelectorAll('#task-project option')].some((o) => o.value === 'chat')"),
+    && !(await menuOf("#task-project")).some(([label]) => /quick chat/.test(label)) && !(await b.evaluate("document.querySelector('#task-dialog').hidden")),
     "Make it a task opens New task on the person's projects, with what was said in the chat", await b.evaluate("document.querySelector('#task-prompt').value"));
   await b.click("#task-create");
   await b.until(`document.querySelector('#t-key')?.dataset.id !== '${chatId}' && document.querySelector('#t-key')?.textContent !== 'Quick chat' && !document.querySelector('#task').hidden`, "the carried task to open");

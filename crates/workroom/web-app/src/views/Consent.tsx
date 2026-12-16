@@ -56,7 +56,7 @@ export function ConsentDialog() {
   if (!c) return null;
   return (
     <div className="panel consent" role="dialog" aria-modal="true" aria-labelledby="consent-title">
-      <h2 id="consent-title">Before you start</h2>
+      <h2 className="text-balance" id="consent-title">Before you start</h2>
       <p id="consent-intro" className="dim">{c.text.intro}</p>
       <div id="consent-changed" className="banner info" hidden={!c.changed?.length}>{c.changed?.length ? `You accepted this before. Since then, this changed: ${c.changed.join(", ")}.` : ""}</div>
       <div id="consent-body"><ConsentBody t={c.text} /></div>

@@ -54,7 +54,7 @@ export function RecordView() {
   const [rec, ver] = (q.data as any[]) ?? [null, null];
   return (
     <>
-      <div className="view-head"><div><h1>Record</h1><p className="dim">Every step, each entry chained to the one before.</p></div></div>
+      <div className="view-head"><div><h1 className="text-balance">Record</h1><p className="dim">Every step, each entry chained to the one before.</p></div></div>
       <div id="record-all-verify">{ver ? <VerifyBanner ver={ver} id="verify-all-banner" /> : null}</div>
       <div id="record-all-body">{rec ? <RecordTable entries={[...rec.entries].reverse()} /> : null}</div>
     </>
@@ -102,7 +102,7 @@ export function SandboxView() {
   const projects: any[] = st?.projects ?? [];
   return (
     <>
-      <div className="view-head"><div><h1>Sandbox</h1><p className="dim">What agents can and can't do on this machine, as your settings are now. This is the text of "Before you start".</p></div></div>
+      <div className="view-head"><div><h1 className="text-balance">Sandbox</h1><p className="dim">What agents can and can't do on this machine, as your settings are now. This is the text of "Before you start".</p></div></div>
       <div id="sandbox-all" className="sandbox-page">
         {c ? <div id="sandbox-consent" className={`banner ${c.accepted ? "ok" : "info"}`}>
           {c.accepted ? `You accepted this${c.accepted_at ? ` on ${new Date(c.accepted_at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : ""}.${c.covered ? " Agents can do less now than then, so it holds." : ""}`

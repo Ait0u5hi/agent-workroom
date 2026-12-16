@@ -1,0 +1,113 @@
+// The page's one menu, its confirm, its toasts and its motion: a choice in Settings made in the kit's menu and saved,
+// Escape closing a menu and not the dialog under it, a chat's Discard asked in the page's own dialog, a refusal and a
+// note said in the toast strip (and read out), the motion of views and menus with and without reduced motion, and the
+// New task menus at a phone's width.
+//   node pages-menus.mjs WORKROOM [PICTURE-FOLDER]
+import { startWorkroom, sleep } from "./kitpage.mjs";
+
+const w = await startWorkroom("pages-menus");
+const { b, ok, get, post } = w;
+const ITEM = "[data-slot=popover-content] [data-slot=command-item]";
+const POP = "[data-slot=popover-content]";
+const items = () => b.evaluate(`[...document.querySelectorAll(${JSON.stringify(ITEM)})].map((e) => e.innerText.split('\\n')[0].trim())`);
+async function choose(words) {
+  const find = `[...document.querySelectorAll(${JSON.stringify(ITEM)})].find((e) => e.innerText.split('\\n')[0].trim() === ${JSON.stringify(words)})`;
+  await b.until(`!!${find}`, `${words} in the menu`);
+  await b.evaluate(`${find}.click()`); await b.gone(POP, 5000);
+}
+const fits = () => b.evaluate("document.scrollingElement.scrollWidth <= innerWidth && (document.querySelector('#app')?.scrollWidth ?? 0) <= innerWidth");
+// Shown: there, not hidden, and drawn (a dialog is fixed to the window, so its offsetParent says nothing).
+const shown = (css) => b.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(css)}); return !!e && !e.hidden && e.getClientRects().length > 0; })()`);
+
+try {
+  // Settings: a setting with choices is the kit's menu, with what each choice means; picked, it is in the file.
+  await w.open("cockpit");
+  await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
+  const ROW = '[data-key="intake.schedules"]';
+  const section = await b.evaluate(`document.querySelector('${ROW}').closest('[data-section]').dataset.section`);
+  await b.click(`#settings-nav [data-section="${section}"]`);
+  ok(!(await b.evaluate("!!document.querySelector('#settings select, #setup select, #task-dialog select')")), "no list on the page is the browser's own select");
+  await b.click(`${ROW} button`); await b.wait(ITEM, 5000);
+  const listed = await items();
+  const helps = await b.evaluate(`[...document.querySelectorAll(${JSON.stringify(ITEM)})].filter((e) => e.innerText.split('\\n').length > 1).length`);
+  ok(listed.length >= 3 && helps >= 2, "a setting's choices are the page's menu, each with what it means", JSON.stringify(listed));
+  await w.shot("settings-picker.png");
+  // Escape closes the menu; the Settings dialog under it stays.
+  await b.key("Escape"); await b.gone(POP, 5000);
+  ok(await shown("#settings"), "Escape closes the menu and leaves Settings open");
+  await b.click(`${ROW} button`); await choose("On");
+  await b.until(`fetch('/api/settings').then((r) => r.json()).then((s) => s.settings.find((x) => x.key === 'intake.schedules').file_value !== null)`, "the choice to be saved", 10000);
+  const saved = (await get("/api/settings")).settings.find((x) => x.key === "intake.schedules");
+  ok(saved.file_value === "on" && (await b.text(`${ROW} button`)).includes("On"), "the choice picked is saved to the settings file and shown on its button", JSON.stringify(saved));
+  await b.click("#settings-close");
+  // Letting schedules start work asks "Before you start" again; it is read and accepted here as a person would.
+  await post("/api/consent", { hash: (await get("/api/consent")).hash });
+
+  // A refusal is said in the strip in the destructive tint and stays; it is read out at once.
+  await b.click("#task-new"); await b.wait("#task-dialog:not([hidden])", 5000);
+  await b.click("#task-create");
+  await b.until("!document.querySelector('#toast').hidden && document.querySelector('#toast').classList.contains('bad')", "the refusal");
+  const refusal = await b.text("#toast-text");
+  ok(refusal.length > 0 && (await b.text("#toast-say [role=alert]")) === refusal, "a refusal is in the toast strip, marked as one, and read out at once", refusal);
+  await w.shot("toast-refusal.png");
+  await sleep(5000);
+  ok(await shown("#toast"), "a refusal stays until it is closed");
+  await b.click("#toast-close");
+  ok(!(await shown("#toast")), "its close button puts it away");
+  await b.click("#task-cancel");
+
+  // A chat's Discard asks first in the page's own dialog; Escape keeps the chat.
+  const chat = await post("/api/chats", { title: "Short question", prompt: "say Here it is." });
+  await b.goto(`${w.url}#task-${chat.id}`); await b.wait("#task:not([hidden])", 20000);
+  await b.until(`fetch('/api/tasks/${chat.id}').then((r) => r.json()).then((v) => v.task.state === 'idle')`, "the chat to answer", 40000);
+  await b.until("!document.querySelector('#act-discard').hidden", "Discard to be offered", 10000);
+  await b.click("#act-discard"); await b.wait("[data-slot=alert-dialog-content]", 5000);
+  ok(/Discard this chat\?/.test(await b.text("[data-slot=alert-dialog-content]")) && /scratch folder/.test(await b.text("[data-slot=alert-dialog-content]")),
+    "a chat's Discard asks first, and says its scratch folder is removed", await b.text("[data-slot=alert-dialog-content]"));
+  await b.key("Escape"); await b.gone("[data-slot=alert-dialog-content]", 5000);
+  ok((await get(`/api/tasks/${chat.id}`)).task.state !== "discarded", "Escape answers no: the chat stays");
+  await b.click("#act-discard");
+  await b.until("[...document.querySelectorAll('[data-slot=alert-dialog-content] button')].some((e) => e.innerText.trim() === 'Discard chat')", "the Discard chat button");
+  await b.evaluate("[...document.querySelectorAll('[data-slot=alert-dialog-content] button')].find((e) => e.innerText.trim() === 'Discard chat').click()");
+  await b.until(`fetch('/api/tasks/${chat.id}').then((r) => r.json()).then((v) => v.task.state === 'discarded')`, "the chat to be discarded", 10000);
+  // A note: said politely, then it goes by itself; pointed at, it waits.
+  await b.until("/Chat discarded/.test(document.querySelector('#toast-text')?.textContent ?? '') && !document.querySelector('#toast').hidden", "the note");
+  ok(!(await b.evaluate("document.querySelector('#toast').classList.contains('bad')")) && /Chat discarded/.test(await b.text("#toast-say [role=status]")),
+    "a note is in the toast strip in the plain look, and read out politely", await b.text("#toast"));
+  await b.evaluate("document.querySelector('#toast').dispatchEvent(new PointerEvent('pointerenter'))");
+  await sleep(5000);
+  ok(await shown("#toast"), "a note that is pointed at waits");
+  await b.evaluate("document.querySelector('#toast').dispatchEvent(new PointerEvent('pointerleave'))");
+  await b.until("document.querySelector('#toast').hidden", "the note to go", 7000);
+  ok(true, "a note goes by itself about 4 seconds after");
+
+  // Motion: a view comes in over 240 ms and a menu opens over 180 ms; with reduced motion, neither moves.
+  const motion = (css) => b.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(css)}); const s = e && getComputedStyle(e); return s ? [s.animationName, s.animationDuration] : null; })()`);
+  await w.open("tasks");
+  const view = await motion("#view-tasks");
+  await b.click("#task-new"); await b.click("#task-mode button"); await b.wait(POP, 5000);
+  const menu = await motion(POP);
+  ok(view?.[0] === "wb-enter" && view[1] === "0.24s" && menu?.[0] !== "none" && menu?.[1] === "0.18s", "a view comes in over 240 ms and a menu opens over 180 ms", JSON.stringify({ view, menu }));
+  await b.key("Escape"); await b.gone(POP, 5000); await b.click("#task-cancel");
+  await b.media([{ name: "prefers-reduced-motion", value: "reduce" }]);
+  await w.open("tasks");
+  const still = await motion("#view-tasks");
+  await b.click("#task-new"); await b.click("#task-mode button"); await b.wait(POP, 5000);
+  const stillMenu = await motion(POP);
+  ok(still?.[0] === "none" && stillMenu?.[0] === "none", "with reduced motion, views and menus appear without moving", JSON.stringify({ still, stillMenu }));
+  await b.key("Escape"); await b.gone(POP, 5000); await b.click("#task-cancel");
+  await b.media([]);
+
+  // At a phone's width the New task menus open inside the screen.
+  await b.viewport(390, 844);
+  await w.open("cockpit");
+  await b.evaluate("document.querySelector('#toast').hidden = true");
+  await b.click("#tab-new"); await b.wait("#task-dialog:not([hidden])", 5000);
+  await b.click("#task-project button"); await b.wait(ITEM, 5000);
+  const box = await b.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(POP)}).getBoundingClientRect(); return { left: r.left, right: r.right, W: innerWidth }; })()`);
+  ok(box.left >= 0 && box.right <= box.W && await fits(), "at a phone's width a New task menu opens inside the screen and nothing runs off the side", JSON.stringify(box));
+  await w.shot("phone-new-task-picker.png");
+  await b.key("Escape"); await b.gone(POP, 5000);
+  ok(await shown("#task-dialog"), "and Escape leaves the New task dialog open");
+} catch (e) { await w.done(e); }
+await w.done();

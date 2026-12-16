@@ -82,13 +82,17 @@ export function Shell() {
   useEffect(() => { if (isReady && route.view === "task") reloadSoon(); }, [isReady, route]);
 
   // Escape closes the open dialogs, but not "Before you start" or the setup steps, which are closed by their buttons.
+  // A menu or a confirm open over a dialog takes its own Escape: it closes, and the dialog under it stays.
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      const from = e.target instanceof Element ? e.target : null;
+      if (from?.closest('[data-slot$="-content"]') || document.querySelector('[data-slot$="-content"][data-open]')) return;
       for (const o of document.querySelectorAll<HTMLElement>(".overlay:not([hidden])")) if (o.id !== "consent" && o.id !== "setup") o.hidden = true;
     };
-    document.addEventListener("keydown", esc);
-    return () => document.removeEventListener("keydown", esc);
+    // Heard before the menus hear it (they close on it), so an open one is still seen as open.
+    window.addEventListener("keydown", esc, true);
+    return () => window.removeEventListener("keydown", esc, true);
   }, []);
 
   // Ctrl K (Cmd K) goes to the jump box from anywhere.
@@ -108,17 +112,17 @@ export function Shell() {
         <Top st={st} projectName={projectName} />
         <div id="consent-banner" ref={bannerRef} className="banner bad legacy" hidden></div>
         <main id="main" className={cn(route.view === "task" && isReady && "full")}>
-          <section id="view-cockpit" ref={cockpitRef} className="view legacy" hidden={!shows("cockpit")}>{cockpit && <Cockpit el={cockpit} />}</section>
-          <section id="view-needs" className="view legacy" hidden={!shows("needs")}><NeedsView /></section>
-          <section id="view-tasks" className="view legacy" hidden={!shows("tasks")}><TasksView /></section>
+          <section id="view-cockpit" ref={cockpitRef} className="view legacy wb-enter fill-mode-backwards" hidden={!shows("cockpit")}>{cockpit && <Cockpit el={cockpit} />}</section>
+          <section id="view-needs" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("needs")}><NeedsView /></section>
+          <section id="view-tasks" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("tasks")}><TasksView /></section>
           {/* These read afresh each time they are opened, so each opening draws them anew. */}
-          <section id="view-record" className="view legacy" hidden={!shows("record")}>{isReady && route.view === "record" && <RecordView key={route.n} />}</section>
-          <section id="view-sandbox" className="view legacy" hidden={!shows("sandbox")}>{isReady && route.view === "sandbox" && <SandboxView />}</section>
+          <section id="view-record" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("record")}>{isReady && route.view === "record" && <RecordView key={route.n} />}</section>
+          <section id="view-sandbox" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("sandbox")}>{isReady && route.view === "sandbox" && <SandboxView />}</section>
           {/* The pages built from the kit: styled by its classes, not page.css. */}
           {Object.entries(KIT_PAGES).map(([v, P]) => (
-            <section key={v} id={`view-${v}`} className="view kit" hidden={!shows(v as View)}>{isReady && route.view === v && <P key={route.n} />}</section>
+            <section key={v} id={`view-${v}`} className="view kit wb-enter fill-mode-backwards" hidden={!shows(v as View)}>{isReady && route.view === v && <P key={route.n} />}</section>
           ))}
-          <div id="task" ref={taskRef} className="view legacy" hidden={!shows("task")}>
+          <div id="task" ref={taskRef} className="view legacy wb-enter fill-mode-backwards" hidden={!shows("task")}>
             {task && isReady && route.view === "task" && route.task !== null && <TaskView key={route.task} id={route.task} frame={task} want={taskWant} />}
           </div>
         </main>

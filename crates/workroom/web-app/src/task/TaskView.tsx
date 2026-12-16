@@ -20,6 +20,7 @@ import { Icon } from "../lib/icons";
 import { toast } from "../shell/toast";
 import { go } from "../lib/route";
 import { CHAT_WORDS, carryChat } from "../lib/chats";
+import { useConfirm } from "@/components/workbench/confirm";
 
 export type Tab = "session" | "changes" | "record";
 
@@ -113,6 +114,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     config: (b, w) => latest.current!.config(b, w), files: (q) => latest.current!.files(q), ours: (n) => latest.current!.ours(n),
     usable: (n) => latest.current!.usable(n), toast: (t, b) => latest.current!.toast(t, b),
   }), []);
+  // Discarding asks first, in the page's own dialog: the safe choice first, the one that removes in red.
+  const [confirmDialog, confirm] = useConfirm();
   const taskAct = useCallback((path: string, body?: unknown, ok?: string | null) => act(() => api("POST", `/api/tasks/${id}/${path}`, body ?? {}), ok), [id]);
 
   if (!v) return <div className="task-main"><div className="dim small">{error ? `The task could not be read: ${error.message}` : ""}</div></div>;
@@ -152,7 +155,10 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     check: () => taskAct("check", {}, "The check runs."),
     update: () => taskAct("update", {}, "Updating from the base branch."),
     discard: async () => {
-      if (!window.confirm(chat ? "Discard this chat? Its scratch folder is removed." : "Discard this task? Its worktree is removed. Its branch stays in the project.")) return;
+      const yes = await confirm({ name: chat ? "chat-discard" : "task-discard", danger: true, yes: chat ? "Discard chat" : "Discard task", no: "Keep it",
+        title: chat ? "Discard this chat?" : "Discard this task?",
+        body: chat ? "Its scratch folder is removed." : "Its worktree is removed. Its branch stays in the project, so the work can still be found there." });
+      if (!yes) return;
       if (await taskAct("discard", {}, chat ? "Chat discarded." : "Task discarded.")) go("cockpit");
     },
     carry: () => carryChat(id),
@@ -194,9 +200,13 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
       const w = { now: steersIn(st, task) ? "It goes in as soon as the agent's current step ends." : running ? "Stopping this turn; your message goes next." : "Sent.", drop: "Removed.", edit: "Changed.", move: null }[action];
       return !!(await taskAct(`queued/${qid}/${action}`, body ?? {}, w));
     },
+    // The model, thinking or mode picked shows at once on its button; a refusal puts the one before back and says why.
     config: async (body, w) => {
+      const before: any = queryClient.getQueryData(["task", id]);
+      if (before) queryClient.setQueryData(["task", id], { ...before, task: { ...before.task, ...body } });
       const r: any = await act(() => api("POST", `/api/tasks/${id}/config`, body), w);
       if (r) queryClient.setQueryData(["task", id], (old: any) => (old ? { ...old, ...r } : old));
+      else if (before) queryClient.setQueryData(["task", id], (old: any) => (old ? { ...old, task: { ...old.task, ...Object.fromEntries(Object.keys(body).map((k) => [k, before.task[k]])) } } : old));
     },
     files: (q) => api("GET", `/api/tasks/${id}/files?q=${encodeURIComponent(q)}`).catch(() => null),
     ours: (name) => { ours(name); },
@@ -207,10 +217,11 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
 
   return (
     <>
+      {confirmDialog}
       <div className="task-main">
         <div className="task-head">
           <div className="crumbs"><button className="link" data-view="cockpit" type="button" aria-label="Cockpit" onClick={() => go("cockpit")}><span className="l-wide">Cockpit</span><span className="l-phone" aria-hidden="true">‹</span></button><span className="l-wide"> / </span><span id="t-key" data-id={task.id}>{projectName}</span></div>
-          <h2 id="t-title">{task.title}</h2>
+          <h2 className="text-balance" id="t-title">{task.title}</h2>
           <StatePill id="t-state" task={{ ...task, pending: permissions.length }} />
           <button id="t-info" className="phone-only" type="button" aria-controls="details" aria-expanded={info} onClick={() => setInfo(!info)}><Icon name="info" />Info</button>
         </div>

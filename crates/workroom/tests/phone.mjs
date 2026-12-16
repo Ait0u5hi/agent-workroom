@@ -112,6 +112,12 @@ try {
         await tap("#tab-new");
         ok(await shown("#task-dialog"), `${at}: tapping New task opens its dialog`);
         await sideways("the new task dialog");
+        // Its choices are the page's one menu: it opens on a tap, inside the screen, and Escape closes the menu only.
+        await tap("#task-mode button");
+        const box = await page.locator("[data-slot=popover-content]").boundingBox().catch(() => null);
+        ok(!!box && box.x >= 0 && box.x + box.width <= page.viewportSize().width, `${at}: tapping a choice in New task opens its menu inside the screen`, JSON.stringify(box));
+        await page.keyboard.press("Escape"); await sleep(300);
+        ok(!(await shown("[data-slot=popover-content]")) && await shown("#task-dialog"), `${at}: Escape closes that menu and leaves the dialog open`);
         await tap("#task-cancel");
         ok(await hidden("#task-dialog"), `${at}: the new task dialog closes`);
       }
@@ -130,7 +136,7 @@ try {
         await tap("#details-close");
         ok(await page.evaluate(() => !document.querySelector("#task").classList.contains("info-open")), `${at}: the details close`);
       }
-      for (const menu of ["#cm-mode", "#cm-model", "#cm-plus"]) {
+      for (const menu of ["#cm-mode", "#cm-model", "#cm-effort", "#cm-plus"]) {
         if (!(await shown(menu))) continue;
         await tap(menu);
         const open = await page.locator("#cm-menu").isVisible().catch(() => false);

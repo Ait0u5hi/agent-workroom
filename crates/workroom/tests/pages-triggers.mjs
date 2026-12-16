@@ -59,9 +59,12 @@ try {
   // Turned on in Settings, from the page's own button: the page reads it again when the setting is saved.
   execFileSync(path.resolve(process.argv[2]), ["config", "project", w.repo, "set", "intake", "letters"], { env: { ...process.env, WORKROOM_CONFIG: `${w.base}/settings.toml` } });
   await b.click("#schedules-settings");
-  await b.until("!!document.querySelector('.settings-sec[data-section=general]:not([hidden]) [data-key=\"intake.schedules\"] select')", "Settings open on the schedules setting");
+  await b.until("!!document.querySelector('.settings-sec[data-section=general]:not([hidden]) [data-key=\"intake.schedules\"] button')", "Settings open on the schedules setting");
   ok(/Schedules/.test(await b.text('[data-key="intake.schedules"]')), "Open Settings opens Settings on the schedules setting, in words");
-  await b.type('[data-key="intake.schedules"] select', "on");
+  // The setting's menu: opened, and "On" picked from it as a person picks it.
+  const ITEM = "[data-slot=popover-content] [data-slot=command-item]";
+  await b.click('[data-key="intake.schedules"] button'); await b.wait(ITEM, 5000);
+  await b.evaluate(`[...document.querySelectorAll(${JSON.stringify(ITEM)})].find((e) => e.innerText.split('\\n')[0].trim() === "On").click()`);
   await b.until("document.querySelector('#schedules-state')?.dataset.on === 'true'", "the schedules to show as on");
   ok(true, "once the setting is saved the page says schedules fire, without a reload");
   ok((await get("/api/schedules")).on, "GET /api/schedules says they are on");
