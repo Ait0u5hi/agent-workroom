@@ -4,6 +4,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A step's prompt is written on the Workflows page. A step's panel has a Prompt part: pick one of the organization's
+  prompt files (or none), see its first lines, write a new one named for the step, or edit the one it names. A
+  prompt file is saved at once; which file a step names is saved with the workflow. The API has the same:
+  `GET /api/orgs/ORG/prompts` (with `?path=` for one), `POST /api/orgs/ORG/prompts` and `.../prompts/remove`, only
+  under the organization's `prompts/` folder and never through a link, each change in the record (`prompt.write`,
+  `prompt.remove`), and a prompt a step names is not removed.
 - The page shows messages between agents. Each item has a Messages tab: what its agent sent and was sent (from and
   to whom, with a link to that item, the words, whether it waits, was given, is held or was dropped, and whether it
   asks for an answer), and the items it can message. A held message shows why, in the item's head, on its item in the
