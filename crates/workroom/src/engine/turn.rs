@@ -22,6 +22,9 @@ pub(super) fn reading_refuses(
 }
 
 /// The id of Workroom's `initialize` control request to Claude Code, which it answers with its models and commands.
+/// How a turn's outcome names the files that were put back for holding something shaped like a sign-in token.
+const TOKENS_NOT_KEPT: &str = "these files hold what looks like a sign-in token and were not kept";
+
 const OFFER_REQUEST: &str = "workroom-offer";
 /// After its answer Claude Code is asked how full the conversation is, measured as it measures it itself: against
 /// the point where it compacts the conversation, which on a model with a 1M window is well before 1M.
@@ -88,6 +91,14 @@ impl Engine {
         } else {
             (s, task)
         };
+        // The agent's last turn had files put back for a token: it is told first, whoever starts this turn.
+        if let Some(note) = self.tokens_note(sid) {
+            extra.preface = if extra.preface.is_empty() {
+                note
+            } else {
+                format!("{note}\n\n{}", extra.preface)
+            };
+        }
         // Decided once, here, for the whole turn: a step whose `access` is `read` gives its agent the work to read
         // and nothing to change. It holds for every turn that starts while the task is in the step, whoever starts
         // it (the workflow, or a person's message).
@@ -456,6 +467,34 @@ impl Engine {
 
     /// The instructions of the named agent the task was started as, as they were when the task was made, for its
     /// author. They are the person's words, so they come before the project's file.
+    /// What the agent is told before its next prompt when its last turn's files were put back for holding something
+    /// shaped like a sign-in token: which ones, and that they are as they were. Without it the agent goes on as if
+    /// its change were there (it saw the token's text replaced wherever it printed it, so it cannot see the cause).
+    fn tokens_note(&self, sid: i64) -> Option<String> {
+        let last = self
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT state, outcome FROM turns WHERE session_id = ?1 ORDER BY id DESC LIMIT 1",
+                    params![sid],
+                )
+            })
+            .ok()??;
+        if last["state"] != "failed" {
+            return None;
+        }
+        let outcome = last["outcome"].as_str().unwrap_or("");
+        let files = outcome.split(TOKENS_NOT_KEPT).nth(1)?;
+        let files = files.trim_start_matches(':').split(';').next()?.trim();
+        Some(format!(
+            "Your last turn's changes to these files were not kept: {files}. Each held text shaped like a sign-in \
+             token (a key or token the program would sign in with), which Workroom never keeps or shows: where you \
+             printed it you saw it replaced. The files are back as they were before that turn, and the rest of that \
+             turn's work is kept. Make the change to them again without such text; a test that needs a token-shaped \
+             value can build it at run time from pieces that are not one on any line."
+        ))
+    }
+
     pub(super) fn named_agent_note(&self, ctx: &TurnCtx) -> Option<String> {
         let task = self.row("tasks", ctx.task_id).ok()?;
         let name = task["agent_name"].as_str().unwrap_or("").trim();
@@ -1087,6 +1126,9 @@ impl Engine {
             self.drop_live(sid, true);
         } else {
             let mut brought = Vec::new();
+            // Files the take-back left out, and whether a file was put back for holding a token (below).
+            let mut left_out_n = 0;
+            let mut tokens_put_back = false;
             let mut fence = lock(&live.fence);
             let gone = wall::drop_placeholders(fence.work_copy(), &ctx.worktree);
             let taken = fence.take_back();
@@ -1121,6 +1163,7 @@ impl Engine {
                     );
                     let _ = self.db(|c| db::exec(c, "UPDATE sessions SET work_pending = '' WHERE id = ?1 AND work_pending != ''", params![sid]));
                     brought = rep.written.clone();
+                    left_out_n = rep.left_out.len();
                     let kind = self
                         .agent_of_task(task_id)
                         .map(|a| a.kind)
@@ -1169,7 +1212,10 @@ impl Engine {
             let mut unchecked = None;
             match self.drop_tokens(task_id, sid, &ctx.worktree, &brought) {
                 Ok(None) => {}
-                Ok(Some(text)) => problem = Some(text),
+                Ok(Some(text)) => {
+                    problem = Some(text);
+                    tokens_put_back = true;
+                }
                 Err(e) => unchecked = Some(e),
             }
             // A merge of the base branch that is in progress here (an update with conflicts) is concluded by this
@@ -1259,6 +1305,26 @@ impl Engine {
                         self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "commit", "why": clip(&e, 1000)}));
                         problem.get_or_insert(text);
                     }
+                }
+            }
+            // A file put back for holding a token is back in the worktree as it was, but the sandbox's copy still
+            // has it as the agent wrote it. The next take-back would then read the agent's fix of it as "changed on
+            // the host" and leave it out, every turn after, while the turns went on as if it were there. So this
+            // sandbox ends now and the next turn's is made from the worktree, where the agent finds the file as it
+            // is; the next prompt says why (`tokens_note`). Anything else the take-back left out is set aside whole.
+            if tokens_put_back {
+                if left_out_n > 0 {
+                    let why = format!("{left_out_n} files were left out of a take-back in which files holding a sign-in token were put back");
+                    let _ = self.db(|c| {
+                        db::exec(
+                            c,
+                            "UPDATE sessions SET work_pending = ?1 WHERE id = ?2",
+                            params![why, sid],
+                        )
+                    });
+                    self.drop_live(sid, false);
+                } else {
+                    self.drop_live(sid, true);
                 }
             }
         }
@@ -1462,10 +1528,7 @@ impl Engine {
         if found.is_empty() {
             return Ok(None);
         }
-        let text = format!(
-            "these files hold what looks like a sign-in token and were not kept: {}",
-            found.join(", ")
-        );
+        let text = format!("{TOKENS_NOT_KEPT}: {}", found.join(", "));
         self.emit(
             task_id,
             sid,

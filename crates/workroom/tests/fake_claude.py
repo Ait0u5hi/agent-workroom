@@ -30,6 +30,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
   leakbin PATH             write a binary file (with NUL bytes, as a build tool makes) that holds the same token
   linger SECONDS           after the result, keep running for so long without reading
   argv                     say the arguments this program was started with
+  heard                    say the first line of the message it was sent (where Workroom puts a note of its own)
   authfail [always]        the first time (or always): end as the real program does when its sign-in was revoked
   signinwait SECONDS TEXT  read the sign-in through the settings folder's link, as the real program does, until it
                            holds TEXT or the time is up, and say the first line it held last
@@ -418,6 +419,8 @@ for raw in prompt.split("\n"):
         last = f"looked for {len(needle)} characters: {seen} ({read_files} files read, {unread} not readable)"; say(last)
     elif verb == "env":
         last = f"{rest}={os.environ[rest]}" if rest in os.environ else f"{rest} is not set"; say(last)
+    elif verb == "heard":
+        last = "heard: " + prompt.split("\n", 1)[0]; say(last)
     elif verb == "leak":
         # Put together here, so the made-up token is in no prompt and no file of the test itself.
         token = "sk-ant-" + "oat01-" + "Zz9_" * 10

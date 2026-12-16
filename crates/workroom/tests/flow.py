@@ -572,6 +572,19 @@ def harder(base, others):
               and (wt / "node_modules/x/blob.bin").exists() and "node_modules" not in git(wt, "ls-files"),
               "build output is not committed: its text files with a token are removed and said, its binary files are left alone",
               str(removed))
+        # The agent writes the file again without the token. Its sandbox was made anew from the worktree, so the
+        # new file comes back (before, it was left out as "changed on the host" in every later turn), and the agent
+        # is told first which files were not kept and why.
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "heard\nwritenow leak.txt fixed"}); v = h.wait(t, idle)
+        heard = [x for x in says(v) if x.startswith("heard: ")]
+        check(v["turns"][-1]["state"] == "done" and (wt / "leak.txt").read_text() == "fixed\n"
+              and "leak.txt" in git(wt, "ls-files")
+              and heard and "[Workroom] Your last turn's changes to these files were not kept: leak.txt." in heard[-1],
+              "a file put back for a token is written again in the next turn and kept, and the agent is told why first",
+              str(v["turns"][-1]) + str(heard))
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "heard"}); v = h.wait(t, idle)
+        heard = [x for x in says(v) if x.startswith("heard: ")]
+        check(heard and heard[-1] == "heard: heard", "the note is said once, not again on the turn after", str(heard))
 
 
     def part4():
