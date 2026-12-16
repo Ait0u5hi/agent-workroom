@@ -19,7 +19,19 @@ use serde_json::{json, Map, Value};
 /// `workflow_files` holds the SHA-256 of each workflow file as Workroom last saw it, so that a file changed by hand
 /// is noticed and written to the record once. `hook_seen` holds the `webhook-id` of each request a hook took, for
 /// as long as a request of that time would still be taken, so that the same request makes one item.
+/// `messages` holds what agents sent one another (`engine::messages`): who sent it, from which turn, to which item,
+/// its text, whether it asks for an answer, the chain of wakes it is part of and how far along it, and what became
+/// of it (`waiting`, `delivered`, `held`, `dropped`). `message_turns` holds, for a turn that was given a message,
+/// the chain and the furthest hop it was given, so that a message the turn sends goes one hop further.
 pub const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, from_task INTEGER NOT NULL, from_turn INTEGER NOT NULL,
+  from_actor TEXT NOT NULL, from_name TEXT NOT NULL, to_task INTEGER NOT NULL, text TEXT NOT NULL,
+  needs_reply INTEGER NOT NULL DEFAULT 0, reply_to INTEGER NOT NULL DEFAULT 0, chain INTEGER NOT NULL DEFAULT 0,
+  hop INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, why TEXT NOT NULL DEFAULT '', created_ts INTEGER NOT NULL,
+  delivered_turn INTEGER NOT NULL DEFAULT 0, delivered_ts INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS messages_to ON messages (to_task, id);
+CREATE INDEX IF NOT EXISTS messages_from ON messages (from_task, id);
+CREATE TABLE IF NOT EXISTS message_turns (turn_id INTEGER PRIMARY KEY, chain INTEGER NOT NULL, hop INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
   base_branch TEXT NOT NULL, created_ts INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, title TEXT NOT NULL,

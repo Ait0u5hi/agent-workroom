@@ -9,6 +9,15 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   repeated, so a key pasted into a workflow of an organization's folder no longer travels with it. A text with one is
   refused by `POST /api/orgs/ORG/workflows`, said as NOT USED by `workroom config workflows`, and no task is made on
   the file. The words "basic" and "bearer" in a workflow's own prose are not taken for a key.
+- Agents can message each other. The agent of every item is given three tools Workroom serves itself
+  (`list_peers`, `send_message`, `read_messages`) and can tell or ask the agent of another item of the same
+  project. A question starts an idle agent; a note waits for its next turn; a working Claude Code agent is given it
+  between steps. The sender is stamped from the sandbox the call came out of, every message is in the record, and
+  a chain of agents starting each other is held for you after four messages (also eight from one item to another
+  in 30 minutes), to release or drop over the API. `messages.reach` = `project` (default), `family` or `off`;
+  "Before you start" names it, so it asks again. The sandbox gets a second bridge port, `127.0.0.1:8081`, whose
+  path `/.workroom/` the proxy answers itself and passes nowhere; with messages on, a session has the proxy even
+  with no place listed, and the proxy refuses every place. See [messages.md](docs/messages.md).
 - Hermes Agent 1.0.4 is found from the `hermes` its installer puts on `PATH`. That launcher now hands on to a second
   one in Hermes' code folder (`.hermes/bin/hermes`), and Workroom refused it as "not the launcher of Hermes Agent
   1.0 or later"; it now follows that one hand-on. Seen in a real run on a local Qwen model, which is now in

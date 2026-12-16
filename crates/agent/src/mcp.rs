@@ -28,8 +28,14 @@ pub const MAX_ENV: usize = 16;
 const MAX_TEXT: usize = 1024;
 /// The longest address, as written.
 const MAX_URL: usize = 300;
-/// Names Claude Code keeps for servers of its own: an entry under one is skipped by the program.
-pub const RESERVED: [&str; 3] = ["workspace", "claude-in-chrome", "computer-use"];
+/// Names Claude Code keeps for servers of its own (an entry under one is skipped by the program), and the name of
+/// Workroom's own server, its message tools ([`WORKROOM`]).
+pub const RESERVED: [&str; 4] = ["workspace", "claude-in-chrome", "computer-use", WORKROOM];
+/// The id of Workroom's own server: the tools an agent sends messages to other agents with, answered by Workroom
+/// through the sandbox's proxy (`proxy::LOCAL_PATH`). Its tools are `mcp__workroom__...` to Claude Code.
+pub const WORKROOM: &str = "workroom";
+/// Where Workroom's own server is reached from inside the sandbox: the bridge's second port, on the proxy's own path.
+pub const WORKROOM_URL: &str = "http://127.0.0.1:8081/.workroom/mcp";
 
 /// How a server is reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,7 +79,7 @@ pub fn id_ok(id: &str) -> Result<(), String> {
     }
     if RESERVED.contains(&id) {
         return Err(format!(
-            "{id:?} is a name the agent program keeps for a server of its own; give another id"
+            "{id:?} is a name the agent program or Workroom keeps for a server of its own; give another id"
         ));
     }
     Ok(())
@@ -384,9 +390,16 @@ pub struct McpUse {
     pub bind: Option<(String, String)>,
 }
 
-/// The file Claude Code is given with `--mcp-config`: exactly these servers, in its own format.
-pub fn claude_config(servers: &[McpUse]) -> Value {
+/// The file Claude Code is given with `--mcp-config`: exactly these servers, in its own format, and Workroom's own
+/// message tools when `messages` is set.
+pub fn claude_config(servers: &[McpUse], messages: bool) -> Value {
     let mut out = Map::new();
+    if messages {
+        out.insert(
+            WORKROOM.to_string(),
+            json!({"type": "http", "url": WORKROOM_URL}),
+        );
+    }
     for one in servers {
         let entry = match &one.server.transport {
             Transport::Stdio { args, env, .. } => json!({
@@ -402,9 +415,15 @@ pub fn claude_config(servers: &[McpUse]) -> Value {
 
 /// The `mcpServers` of an ACP `session/new` or `session/load` (protocol version 1), and the ids left out. Every
 /// agent takes a program (stdio); a remote server is given only to an agent that said it takes them
-/// (`agentCapabilities.mcpCapabilities.http`).
-pub fn acp_servers(servers: &[McpUse], http: bool) -> (Vec<Value>, Vec<String>) {
+/// (`agentCapabilities.mcpCapabilities.http`). Workroom's own server (`messages`) is remote too: an agent that takes
+/// none is not given it, and it is not among the ids left out, which are the person's tools.
+pub fn acp_servers(servers: &[McpUse], http: bool, messages: bool) -> (Vec<Value>, Vec<String>) {
     let (mut out, mut left_out) = (Vec::new(), Vec::new());
+    if messages && http {
+        out.push(json!({
+            "type": "http", "name": WORKROOM, "url": WORKROOM_URL, "headers": [],
+        }));
+    }
     for one in servers {
         match &one.server.transport {
             Transport::Stdio { args, env, .. } => out.push(json!({
@@ -605,15 +624,25 @@ mod tests {
             },
         ];
         assert_eq!(
-            claude_config(&used),
+            claude_config(&used, false),
             json!({"mcpServers": {
                 "docs": {"type": "stdio", "command": "/opt/workroom/mcp-programs/docs/docs", "args": ["--root", "/srv/docs"],
                     "env": {"DOCS_LANG": "en"}},
                 "search": {"type": "http", "url": "https://mcp.example.com:8443/mcp"},
             }})
         );
-        assert_eq!(claude_config(&[]), json!({"mcpServers": {}}));
-        let (all, none_left) = acp_servers(&used, true);
+        assert_eq!(claude_config(&[], false), json!({"mcpServers": {}}));
+        // Workroom's own message tools: one more server, on the bridge's second port, never a tool of the file's.
+        assert_eq!(
+            claude_config(&[], true),
+            json!({"mcpServers": {"workroom": {"type": "http", "url": "http://127.0.0.1:8081/.workroom/mcp"}}})
+        );
+        let (with_messages, _) = acp_servers(&used, true, true);
+        assert_eq!(with_messages[0]["name"], "workroom");
+        assert_eq!(with_messages.len(), 3);
+        let (given, left_without_http) = acp_servers(&[], false, true);
+        assert!(given.is_empty() && left_without_http.is_empty());
+        let (all, none_left) = acp_servers(&used, true, false);
         assert_eq!(
             all,
             vec![
@@ -623,7 +652,7 @@ mod tests {
             ]
         );
         assert!(none_left.is_empty());
-        let (programs, left) = acp_servers(&used, false);
+        let (programs, left) = acp_servers(&used, false, false);
         assert_eq!(programs.len(), 1);
         assert_eq!(left, vec!["search".to_string()]);
     }
