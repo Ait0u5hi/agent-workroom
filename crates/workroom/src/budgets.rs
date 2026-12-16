@@ -549,7 +549,7 @@ pub fn account_reported(
     let last = db::one(
         conn,
         &format!(
-            "SELECT {why} AS why FROM meter WHERE account = ?1 AND state NOT IN ('running', 'interrupted') \
+            "SELECT {why} AS why FROM meter WHERE account = ?1 AND state NOT IN ('running', 'interrupted', '{NOT_STARTED}') \
              ORDER BY turn_id DESC LIMIT 1"
         ),
         params![account],
@@ -602,12 +602,16 @@ impl Status {
     }
 }
 
+/// The meter's state of a turn whose program never started: the sandbox refused it or ended before it. It used
+/// nothing, and no budget counts it, not one in turns either: a fault of the machine is not a turn of an agent.
+pub const NOT_STARTED: &str = "not_started";
+
 fn window(b: &Budget, item: Option<i64>, start: i64, end: Option<i64>) -> (String, Vec<Sql>) {
     let (scope, mut values) = b.scope.condition(item);
     values.push(Sql::Integer(start));
     values.push(Sql::Integer(end.unwrap_or(i64::MAX)));
     (
-        format!("{scope} AND started_ts >= ? AND started_ts < ?"),
+        format!("{scope} AND started_ts >= ? AND started_ts < ? AND state != '{NOT_STARTED}'"),
         values,
     )
 }
@@ -1456,6 +1460,21 @@ mod tests {
             workflow: "review".into(),
         };
         meter_start(&conn, 5, &t, 1, "claude", "doing", "person", now - 1).unwrap();
+        assert_eq!(
+            spent(&b("org:acme", "turns", "10", "month"), None).spent,
+            3.0
+        );
+        let s = spent(&b("org:acme", "usd", "10", "month"), None);
+        assert_eq!((s.spent, s.turns, s.unknown.len()), (3.5, 3, 0));
+        // A turn whose program never started (the sandbox ended before it) used nothing and counts nowhere: not
+        // as a turn, and not as one that reported nothing.
+        meter_start(&conn, 6, &t, 1, "claude", "doing", "person", now - 1).unwrap();
+        let nothing = Reported {
+            no_cost: "the program did not start".into(),
+            no_tokens: "the program did not start".into(),
+            ..Reported::default()
+        };
+        meter_end(&conn, 6, NOT_STARTED, &nothing, now).unwrap();
         assert_eq!(
             spent(&b("org:acme", "turns", "10", "month"), None).spent,
             3.0

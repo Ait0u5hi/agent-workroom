@@ -1014,6 +1014,12 @@ impl Engine {
         let is_error = result.is_some_and(|r| r["is_error"].as_bool().unwrap_or(false));
         let ok =
             result.is_some() && !is_error && (end.outcome == Some(Outcome::Program(0)) || lingered);
+        // The sandbox refused the program or ended before it started (its socket was gone, say): the agent did
+        // nothing and used nothing, and the meter says so, so that no budget counts it as a turn.
+        let never_started = !stopped
+            && result.is_none()
+            && end.tokens.is_none()
+            && matches!(end.outcome, Some(Outcome::Fence(_)));
         let (mut state, mut outcome) = if stopped {
             ("stopped", "stopped by a person".to_string())
         } else if ok && lingered {
@@ -1326,7 +1332,15 @@ impl Engine {
             }
             Ok(())
         });
-        self.meter_finish(ctx.turn_id, state, &reported);
+        self.meter_finish(
+            ctx.turn_id,
+            if never_started {
+                crate::budgets::NOT_STARTED
+            } else {
+                state
+            },
+            &reported,
+        );
         if state == "failed" && problem.is_none() {
             self.emit(
                 task_id,

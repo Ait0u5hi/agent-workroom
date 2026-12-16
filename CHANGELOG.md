@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A turn whose program never started (the sandbox refused it, or ended before it) is not counted by any budget,
+  one in turns included: its meter row has the state `not_started`. In a real run, five of 22 turns were such
+  failures, with no tokens, and each used up a turn of a budget in turns.
 - Agents can message each other. The agent of every item is given three tools Workroom serves itself
   (`list_peers`, `send_message`, `read_messages`) and can tell or ask the agent of another item of the same
   project. A question starts an idle agent; a note waits for its next turn; a working Claude Code agent is given it
