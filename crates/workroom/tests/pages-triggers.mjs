@@ -57,7 +57,7 @@ try {
   ok(/Morning look at the inbox/.test(row) && /daily-sort/.test(row) && /in \d/.test(row), "the schedule shows its title, workflow and when it would fire next", row);
   ok(/carries the word/.test(row), "a schedule whose project word is on no project says so", row);
   // Turned on in Settings, from the page's own button: the page reads it again when the setting is saved.
-  execFileSync(path.resolve(process.argv[2]), ["config", "project", w.repo, "set", "intake", "letters"], { env: { ...process.env, WORKROOM_CONFIG: `${w.base}/settings.toml` } });
+  execFileSync(path.resolve(process.argv[2]), ["config", "project", w.repo, "set", "intake", "letters"], { env: { ...process.env, WORKROOM_CONFIG: `${w.base}/settings.toml`, WORKROOM_AGENT_PROGRAM: path.join(import.meta.dirname, "fake_claude.py") } });
   await b.click("#schedules-settings");
   await b.until("!!document.querySelector('.settings-sec[data-section=general]:not([hidden]) [data-key=\"intake.schedules\"] select')", "Settings open on the schedules setting");
   ok(/Schedules/.test(await b.text('[data-key="intake.schedules"]')), "Open Settings opens Settings on the schedules setting, in words");
