@@ -209,11 +209,17 @@ impl Engine {
         // The agent chosen for the task, with the project's own network list, tool folders and folders shown, when it
         // has them.
         let agent = self.agent_of_task(task["id"].as_i64().unwrap_or(0))?;
-        let built_for = if read_only {
+        // Workroom's message tools (`messages.rs`): reached through the sandbox's proxy, so the sandbox has the proxy
+        // when they are on, with no place on its list if the agent has none.
+        let messages = self.messaging_for(task["id"].as_i64().unwrap_or(0));
+        let mut built_for = if read_only {
             format!("{} with the work read-only", fence_of(&agent))
         } else {
             fence_of(&agent)
         };
+        if messages {
+            built_for.push_str(" with messages");
+        }
         let kept = lock(&self.live).get(&sid).cloned();
         if let Some(live) = kept {
             if live.built_for == built_for && !read_only {
@@ -314,7 +320,7 @@ impl Engine {
         start.login_dir = Some(login.clone());
         start.work_read_only = read_only;
         // A way out is needed for a place on the network list, and for a local-model account's own server.
-        let net = !agent.egress.is_empty() || agent.server.is_some();
+        let net = !agent.egress.is_empty() || agent.server.is_some() || messages;
         start.relay = net;
         start.socat_bridge = net;
         start.ro_binds.extend(agent.program_binds());
@@ -371,9 +377,9 @@ impl Engine {
         // The task's tools (MCP servers): a program's file where the fence does not show it already, and for
         // Claude Code the list of exactly these servers, in a folder of Workroom's that the sandbox cannot write.
         start.ro_binds.extend(agent.mcp_binds());
-        if claude && !agent.mcp.is_empty() {
+        if claude && (!agent.mcp.is_empty() || messages) {
             let shown = self.home.join("mcp").join(format!("s{sid}"));
-            let list = agent::mcp::claude_config(&agent.mcp).to_string();
+            let list = agent::mcp::claude_config(&agent.mcp, messages).to_string();
             make_private_dir(&shown)
                 .and_then(|()| {
                     std::fs::write(shown.join("servers.json"), list)
@@ -496,6 +502,21 @@ impl Engine {
                 }
             }
         }
+        // The message tools are reached on the bridge itself, never through a proxy: a program that would send `http://`
+        // to one is told not to for the bridge's address.
+        if messages {
+            for name in ["NO_PROXY", "no_proxy"] {
+                let have = env.get(name).cloned().unwrap_or_default();
+                if !have.split(',').any(|h| h == "127.0.0.1") {
+                    let both = if have.is_empty() {
+                        "127.0.0.1,localhost".to_string()
+                    } else {
+                        format!("{have},127.0.0.1")
+                    };
+                    env.insert(name.to_string(), both);
+                }
+            }
+        }
         start.env = env;
         let scoped = std::env::var_os("XDG_RUNTIME_DIR").is_some()
             && Path::new(fence::bwrap::SYSTEMD_RUN).exists();
@@ -523,15 +544,14 @@ impl Engine {
                 .sock_dir()
                 .ok_or_else(|| no(500, "the sandbox has no socket folder"))?
                 .join("relay.sock");
-            let started = match keyed {
-                // The place with a key is reached by the proxy's own TLS, with the key's header set there.
-                Some(keyed) => Proxy::start_keyed(&sock, agent.egress.clone(), keyed),
-                None => Proxy::start_with_server(
-                    &sock,
-                    agent.egress.clone(),
-                    agent.server.as_ref().and_then(|s| s.joined()),
-                ),
+            // The place with a key is reached by the proxy's own TLS, with the key's header set there. The proxy's own
+            // path is answered by Workroom's message tools, as this session's agent.
+            let server = match keyed {
+                Some(_) => None,
+                None => agent.server.as_ref().and_then(|s| s.joined()),
             };
+            let local = messages.then(|| self.messages_local(sid));
+            let started = Proxy::start_local(&sock, agent.egress.clone(), server, keyed, local);
             Some(started.map_err(|e| fail("the network proxy could not start", e.to_string()))?)
         } else {
             None
@@ -562,6 +582,13 @@ impl Engine {
             })
             .collect();
         lines.extend(mcp.iter().cloned());
+        if messages {
+            lines.push(format!(
+                "messages: Workroom's own tools (list_peers, send_message, read_messages) at {}, answered by Workroom \
+                 through this sandbox's proxy, which reaches no other place for them",
+                agent::mcp::WORKROOM_URL
+            ));
+        }
         let network = agent.reaches();
         match &agent.server {
             Some(server) if server.key.is_some() => lines.push(format!(
@@ -616,6 +643,7 @@ impl Engine {
                 "handed_in": {"files": handed.files, "dirs": handed.dirs, "bytes": handed.bytes, "left_out": left_out},
                 "fence": lines, "wall": wall_lines, "tools": tools,
                 "mcp": agent.mcp.iter().map(|m| m.server.json()).collect::<Vec<_>>(),
+                "messages": messages,
             }),
         );
         let live = Arc::new(Live {
