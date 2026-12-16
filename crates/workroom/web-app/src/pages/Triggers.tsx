@@ -14,7 +14,7 @@ import { isChatProject } from "@/lib/chats";
 import { setOrg, useOrg } from "@/lib/org";
 import { go } from "@/lib/route";
 import { cn } from "@/lib/utils";
-import { useWorkflows, useWorkflowsLive } from "@/lib/workflows";
+import { useWorkflows, useWorkflowsLive, workflowPlace } from "@/lib/workflows";
 import { toast } from "@/shell/toast";
 import { openSettings } from "@/views/Settings";
 import { Page } from "./Page";
@@ -95,7 +95,7 @@ export default function TriggersPage() {
     const { r } = await send<{ said?: string; task?: { id: number } }>(`/api/schedules/${enc(s.org)}/${enc(s.workflow)}/${enc(s.id)}/fire`, {}, [["schedules"]], null);
     if (r?.task) toast(`Made item ${r.task.id}: ${s.title}`);
   };
-  const openWorkflow = (s: Schedule) => { if (s.org !== org) setOrg(s.org); go("workflows"); };
+  const openWorkflow = (s: Schedule) => { if (s.org !== org) setOrg(s.org); go(workflowPlace(s.org, s.workflow)); };
   const makeKey = async (h: Hook) => {
     if (h.has_key) {
       const yes = await confirm({

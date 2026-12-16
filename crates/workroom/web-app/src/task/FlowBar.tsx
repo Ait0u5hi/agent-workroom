@@ -12,7 +12,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Picker } from "@/components/workbench/picker";
 import { cn } from "@/lib/utils";
 import { act, api } from "../lib/api";
-import { CATEGORY_DOT } from "../lib/workflows";
+import { useAppState } from "../lib/appState";
+import { CATEGORY_DOT, workflowPlace } from "../lib/workflows";
 
 type FlowStep = { id: string; name: string; category: string; manual: boolean; final: boolean };
 
@@ -24,7 +25,11 @@ export function FlowBar({ id, task, flow }: { id: number; task: any; flow: any }
   const [choosing, setChoosing] = useState<{ word: string; to: string } | null>(null);
   const [reason, setReason] = useState("");
   const [busyHere, setBusyHere] = useState(false);
+  const st = useAppState();
   if (!flow || flow.builtin) return null;
+  // The workflow, at the step the item is in, on the Workflows page of the project's organization.
+  const org: string = st?.projects?.find((p: any) => p.id === task.project_id)?.org || "default";
+  const there = `#${workflowPlace(org, flow.id, { step: flow.step?.id })}`;
   const steps: FlowStep[] = flow.steps ?? [];
   const name = (sid: string) => steps.find((s) => s.id === sid)?.name || sid;
   const open = !["merged", "discarded"].includes(task.state);
@@ -58,8 +63,10 @@ export function FlowBar({ id, task, flow }: { id: number; task: any; flow: any }
         <WorkflowIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         <span className="text-muted-foreground">Step</span>
         <span className={cn("size-2 shrink-0 rounded-full", CATEGORY_DOT[flow.step?.category] ?? "bg-muted-foreground")} aria-hidden />
-        <span id="t-flow-step" className="min-w-0 truncate font-medium">{flow.step?.name || flow.step?.id || "not in a step"}</span>
-        <span className="font-mono text-xs text-muted-foreground">{flow.id}</span>
+        <a id="t-flow-step" href={there} className="min-w-0 truncate font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          title="Open this step in its workflow">{flow.step?.name || flow.step?.id || "not in a step"}</a>
+        <a href={`#${workflowPlace(org, flow.id)}`} className="font-mono text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          title="Open its workflow">{flow.id}</a>
       </div>
       {status && (
         <p id="t-flow-why" className={cn("m-0 flex items-start gap-1.5 text-sm",

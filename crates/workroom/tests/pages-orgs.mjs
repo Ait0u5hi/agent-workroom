@@ -62,7 +62,7 @@ try {
 
   // Open switches to it and goes to its agents.
   await b.click(`[data-org=${ORG}] .org-open`);
-  await b.until("location.hash === '#agents' && !document.querySelector('#view-agents').hidden", "the Agents page");
+  await b.until(`location.hash === '#agents/${ORG}' && !document.querySelector('#view-agents').hidden`, "the Agents page, of the organization by its address");
   ok(await b.evaluate(`localStorage.getItem('workroom.org') === '${ORG}'`) && /Field notes desk/.test(await b.text("#org-switch")), "Open switches the organization", await b.text("#org-switch"));
   await b.until("/No agents in Field notes desk yet/.test(document.querySelector('#view-agents').innerText)", "the empty state");
   ok(true, "an organization with no agents says how to make one");
@@ -86,6 +86,12 @@ try {
   await b.wait('[data-agent="weekly-writer"]', 5000);
   ok(/Weekly writer/.test(await b.text('[data-agent="weekly-writer"]')) && /sonnet/.test(await b.text('[data-agent="weekly-writer"]')), "its card shows its name and what it runs on", await b.text('[data-agent="weekly-writer"]'));
   await w.shot("orgs-agent.png");
+  // The agent open is in the address, and a reload opens it again.
+  ok((await b.evaluate("location.hash")) === `#agents/${ORG}/weekly-writer`, "the agent open is in the address", await b.evaluate("location.hash"));
+  await b.reload();
+  await b.until("document.querySelector('#ag-form #ag-name')?.value === 'Weekly writer'", "the agent after a reload", 20000).catch(() => {});
+  ok((await b.evaluate("document.querySelector('#ag-form #ag-name')?.value")) === "Weekly writer" && /Field notes desk/.test(await b.text("#org-switch")),
+    "a reload opens the same agent of the same organization", await b.evaluate("location.hash"));
 
   // Change its model in place.
   await b.wait("#ag-form #ag-who", 5000);

@@ -66,6 +66,8 @@ export async function openBrowser(profileParent) {
   return {
     errors, evaluate, until,
     async goto(url) { await send("Page.navigate", { url }); await until("document.readyState === 'complete' && !!document.querySelector('#project-add')", "the page to load", 60000); },
+    // Loads the page again from the server, at the address it is at; the old document is marked so it is not taken for the new.
+    async reload() { await evaluate("window.__beforeReload = true"); await send("Page.reload", {}); await until("!window.__beforeReload && document.readyState === 'complete' && !!document.querySelector('#project-add')", "the page to load again", 60000); },
     wait: (css, ms) => until(`!!document.querySelector(${q(css)})`, css, ms),
     gone: (css, ms) => until(`!document.querySelector(${q(css)})`, `${css} to go away`, ms),
     visible: (css) => evaluate(`(() => { const e = document.querySelector(${q(css)}); return !!e && !e.hidden && e.offsetParent !== null; })()`),
