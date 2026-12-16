@@ -11,7 +11,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
 2. The worktree's files are copied into an empty work copy, without git metadata.
 3. The agent program starts in the sandbox. It sees the work copy and not the worktree or your home folder. It is
    Claude Code, driven through its own command-line stream, or another program that speaks the Agent Client Protocol
-   itself, such as Antigravity CLI or Copilot CLI ([agents.md](agents.md)).
+   itself, such as Antigravity CLI, Copilot CLI or Hermes Agent ([agents.md](agents.md)).
 4. Its network is one socket. A proxy on the other side passes connections to listed places and refuses the rest:
    the list of the agent the task runs. An agent chosen for one task (`agent.kinds`) gets its own list, never the
    project's list for another agent. A task chosen to run as an account, a second login of the same program
@@ -297,6 +297,19 @@ What is promised of it:
 - **What it is not.** A check of what is sent: the agent can send its server anything it can read, as to any listed
   place. And the server is the person's choice: Workroom does not check what answers there. A server on this machine
   that the address names is reachable from the sandbox, which nothing else on this machine is.
+
+Hermes Agent (`agent/src/hermes.rs`) runs only on such an account, and adds to it:
+
+- **Only its install is shown.** The code, the Python environment and the base Python its launcher and package
+  manager name are bound read-only at their own paths; the rest of `~/.hermes`, where Hermes keeps provider keys
+  (`.env`, `auth.json`), settings and memory, is not. An install folder that is the home folder, `~/.hermes` or an
+  ancestor of it, a folder in `~/.hermes` outside its install places, one that meets a login folder or Workroom's data
+  folder, or one that holds `.env` or `auth.json` is refused before the turn. Its own folder (`HERMES_HOME`) is a new
+  one in the session's. A test in `tests/flow.py` holds it with a stand-in install whose `.env` is not seen.
+- **Its settings are Workroom's.** Hermes' managed settings, which win over its user settings leaf by leaf, are
+  written by Workroom and bound read-only at `/etc/hermes`: the server, model, placeholder key, `approvals.mode:
+  manual` and the local terminal. The test checks they cannot be written from the sandbox. What Hermes does without
+  asking (ordinary commands) still stays in the sandbox and on the task's network.
 
 An account with an API key (`agent/src/server.rs`, `workroom/src/keys.rs`, the proxy's `Keyed`) names a provider
 from a table (`api = "anthropic"`) or a gateway of the person's own (`base_url`, HTTPS only, with `key_header`).

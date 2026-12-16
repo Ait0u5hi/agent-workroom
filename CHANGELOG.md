@@ -4,6 +4,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Hermes Agent (Nous Research, MIT) is a fifth agent kind, `hermes`, run over the Agent Client Protocol on a model
+  server of your own: an account with `kind = "hermes"`, `base_url` and `model`, named in `agent.kinds`. Workroom
+  finds the install from its launcher, shows only its code and Python environment in the sandbox (never Hermes'
+  `.env`, `auth.json`, settings or memory), starts it on that Python as a sandbox launcher, and gives it managed
+  settings it cannot write: the server, the model, a placeholder key, and approvals that go to the person. Tried
+  with Hermes 1.0 and a stand-in server; see [agents.md](docs/agents.md#hermes-agent).
 - A local-model account can say how many tokens its model takes: `context_tokens = 131072` in its table, or
   `context_tokens` to `POST /api/accounts`. Claude Code is then started with `CLAUDE_CODE_MAX_CONTEXT_TOKENS` set
   to it. Without it the program assumes a size of its own for a model it does not know (1,000,000 tokens in

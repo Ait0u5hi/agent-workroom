@@ -1,7 +1,7 @@
 # Agent programs
 
-Workroom runs agent programs as their makers publish them, each signed in to the person's own account. It knows four
-kinds, chosen with `agent.kind` for every project or for one:
+Workroom runs agent programs as their makers publish them, each signed in to the person's own account. It knows five
+kinds. Four are chosen with `agent.kind` for every project or for one:
 
 | `agent.kind` | Program | How Workroom speaks to it | Started as |
 |---|---|---|---|
@@ -9,11 +9,15 @@ kinds, chosen with `agent.kind` for every project or for one:
 | `antigravity` | Google Antigravity CLI (`agy`), with Gemini and other models | [Agent Client Protocol][acp] version 1 | `agy acp --disable-telemetry` |
 | `copilot` | GitHub Copilot CLI | Agent Client Protocol version 1 | `copilot --acp --stdio --no-auto-update` |
 | `acp` | Any other program that speaks the Agent Client Protocol itself | Agent Client Protocol version 1 | `agent.program` with `agent.args` |
+| `hermes` | Hermes Agent (Nous Research, open source), on a model server of your own | Agent Client Protocol version 1 | `hermes acp`, on its own Python ([below](#hermes-agent)) |
 
 ```
 workroom config set agent.kind copilot                       # every project
 workroom config project /srv/work/site set agent.kind antigravity   # one project
 ```
+
+Hermes Agent is the fifth: it runs only as an [account](#accounts) on a model server of your own, so it is named by
+that account in `agent.kinds`, not by `agent.kind`.
 
 A project that runs another kind than the rest gets that kind's program as it is found on `PATH`, its sign-in file and
 its network list, unless the project sets its own network list. `agent.program`, `agent.args`, `agent.login_file` and
@@ -65,11 +69,11 @@ login_dir = "~/.claude-work"
 
 | Key | What it is |
 |---|---|
-| `kind` | `claude`, `copilot`, `antigravity` or `acp` |
+| `kind` | `claude`, `copilot`, `antigravity`, `acp` or `hermes` |
 | `label` | What you call it, shown where a task chooses its agent. Without one: the program's name and the id |
 | `login_dir` | The program's own folder for this login. Claude Code and Copilot CLI only |
 | `program` | The program, when it is not the kind's own as found on `PATH`. An `acp` account needs it |
-| `base_url` | For a [local-model account](#local-models): the address of your own model server. Claude Code only, and never with `login_dir` |
+| `base_url` | For a [local-model account](#local-models): the address of your own model server. Claude Code and Hermes Agent (which needs it) only, and never with `login_dir` |
 | `model` | For a local-model account: the model's name as its server knows it |
 | `context_tokens` | For a local-model account: how many tokens the model takes, as a number (`context_tokens = 131072`). Optional; from 1024 to 10000000 |
 | `api` | For an [account with an API key](#api-keys): the provider, by name (`anthropic`). Never with `login_dir`, `base_url` or `key_header` |
@@ -613,6 +617,54 @@ The program must be a program the sandbox can run on its own. Copilot CLI instal
 (`node_modules/@github/copilot-linux-ARCH/copilot`), so the sandbox needs no node. Another script whose interpreter the
 sandbox does not show is refused before the turn, with its interpreter named.
 
+## Hermes Agent
+
+[Hermes Agent][hermes] (Nous Research, MIT licence) is an agent program with a loop of its own that speaks the Agent
+Client Protocol (`hermes acp`). Workroom runs it on a model server of your own, as an account:
+
+```
+[accounts.hermes-qwen]
+kind = "hermes"
+label = "Hermes on Qwen"
+base_url = "http://127.0.0.1:8010"
+model = "qwen4-35b-a3b"
+context_tokens = 131072
+```
+
+and `agent.kinds = "hermes-qwen"` offers it for a task. An account of it without `base_url` and `model` is refused,
+and so is the bare word `hermes` in `agent.kinds`: Hermes keeps keys for other providers in its own folder, and a
+task on it is given none of them. The server speaks the OpenAI chat API under `/v1` (llama.cpp's server does);
+Hermes is told `base_url` with `/v1` added.
+
+**Install it as its maker says** (`curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash`, version 1.0
+or later). Workroom finds it from the launcher the installer puts on `PATH` (`~/.local/bin/hermes`), or from the
+account's `program`, and reads three places from it: the code (`~/.hermes/hermes-agent`), the Python environment its
+package manager records for that code (`~/.hermes/installs/KEY/facts.json`), and the Python that environment was made
+from. Only those folders are shown in the sandbox, read-only, at their own paths; nothing else of `~/.hermes` is,
+so the keys and sign-ins Hermes keeps there (`.env`, `auth.json`), its settings and its memory stay outside. An
+install whose folders are your home folder, `~/.hermes` itself, or hold or meet such a file, a login folder or
+Workroom's data folder is refused, as is a launcher Workroom cannot read. Workroom never runs the launcher: it
+starts the environment's Python with Hermes' own start-up and `acp` (`python -I -c ... acp`).
+
+**Its settings for the task come from Workroom.** Before each turn Workroom writes Hermes' managed settings (a
+`config.yaml` that wins over any setting of the user's) into its data folder and shows them read-only at
+`/etc/hermes`:
+
+| Setting | Value |
+|---|---|
+| `model.provider`, `model.base_url`, `model.default`, `model.api_key` | `custom`, the sandbox's own address for your server (or the HTTPS address itself) with `/v1`, the account's model, the placeholder `workroom-local-model-no-key` |
+| `model.context_length` | `context_tokens`, when the account sets it. Set it: Hermes 1.0 assumed a size too small for a long first prompt without it |
+| `approvals.mode` | `manual`: Hermes' own approval of a dangerous command goes to the person, never to its model |
+| `terminal.backend` | `local`: its commands run in the same sandbox as the program |
+
+Hermes' own folder (`HERMES_HOME`) is a new one in the session's, so the conversation is kept across turns and a
+task starts with none of your Hermes memory or skills. `HERMES_INSTALL_STATE_DIR` is set, which tells Hermes 1.0
+it runs in a sandbox launcher: it then runs on the Python it was given and repairs, updates and builds nothing.
+
+**What it asks.** In ACP, Hermes 1.0 asks before it edits a file (`edit`) and before a command its own rules call
+dangerous (`execute`, such as a recursive delete); an ordinary command runs without asking, in the sandbox, with no
+network but your server. Your rules answer what it asks, as for any ACP agent.
+
 ## How a turn goes
 
 Each turn is one run of the program behind the session's fence, as with Claude Code:
@@ -731,6 +783,8 @@ Each program's maker sets what it may be used for. As read on 2026-12-13:
 - **Copilot CLI:** GitHub's [documentation][copilot-cli] says ACP lets Copilot CLI work "as an agent in any third-party
   tools, IDEs, or automation systems", and that it is in every Copilot plan. Workroom tells it at `initialize` that a
   person is there (`_meta["github.com/copilot"].interactive`), since every turn is started by one.
+- **Hermes Agent** is open source under the MIT licence, and runs on your own model server; no maker's service or
+  account is involved.
 - **Gemini CLI** is not offered. Its [terms][gemini-cli-tos] warn that using it from third-party software may be grounds
   for suspending the account, and Google replaced it with Antigravity CLI for most accounts on 2026-06-18. Gemini models
   are reached through Antigravity.
@@ -764,6 +818,14 @@ Each program's maker sets what it may be used for. As read on 2026-12-13:
   file again in that turn. Its request to list the folder named the sign-in's place and was refused by Workroom's rule
   before it reached the person; afterwards the folder on the host was empty and the sign-in file unchanged. The agent
   then ended its turn without a reply, which showed as finished; such a turn now fails, saying so.
+- Hermes Agent 1.0 (commit 066a7c17, installed by its own package manager), unmodified, in the sandbox, with a
+  stand-in server that speaks the OpenAI chat API and calls a tool when asked: its first turn ran `head -1 README.md`
+  without asking and answered with the line; the server saw the sandbox's address and the placeholder token. A follow-up
+  that wrote a file asked first (`edit`) and the file came back in the commit; one that ran `rm -rf ./build` asked
+  first (`execute`, "recursive delete"). Asked to read `~/.hermes/.env`, it found no such file, and `~/.hermes` in the
+  sandbox held only the install's folders; `/etc/hermes/config.yaml` could be read and not written, and `curl` to
+  another host failed. The conversation was resumed across four turns. No real model has run it in Workroom yet.
+  A stand-in install (`make test-flow`) checks how it is found, started and shown.
 - Not yet: a full turn of a real model with Copilot CLI, and a command of a real agent's own that looks for the
   sign-in inside the sandbox.
 
@@ -771,3 +833,4 @@ Each program's maker sets what it may be used for. As read on 2026-12-13:
 [agy-terms]: https://antigravity.google/terms
 [copilot-cli]: https://docs.github.com/en/copilot/concepts/agents/about-copilot-cli
 [gemini-cli-tos]: https://geminicli.com/docs/resources/tos-privacy/
+[hermes]: https://hermes-agent.nousresearch.com/docs

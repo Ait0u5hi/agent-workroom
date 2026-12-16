@@ -10,3 +10,4 @@ publish.workspace = true
 fence = { path = "../fence" }
 proxy = { path = "../proxy" }
 serde_json = "1.0.154"
+sha2 = "0.11.3"

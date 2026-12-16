@@ -28,15 +28,20 @@ pub enum AgentKind {
     Antigravity,
     /// GitHub's Copilot CLI, in its ACP mode (`copilot --acp --stdio`).
     Copilot,
+    /// Nous Research's Hermes Agent, version 1.0 or later, in its ACP mode (`hermes acp`). Workroom runs it on a model
+    /// server of the person's own (a local-model account), and starts its install's own Python as Hermes' documented
+    /// sandbox launch does (`hermes.rs`).
+    Hermes,
     /// Any other program that speaks ACP itself. Its program and arguments are given in the settings.
     Acp,
 }
 
 impl AgentKind {
-    pub const ALL: [AgentKind; 4] = [
+    pub const ALL: [AgentKind; 5] = [
         AgentKind::Claude,
         AgentKind::Antigravity,
         AgentKind::Copilot,
+        AgentKind::Hermes,
         AgentKind::Acp,
     ];
 
@@ -46,6 +51,7 @@ impl AgentKind {
             AgentKind::Claude => "claude",
             AgentKind::Antigravity => "antigravity",
             AgentKind::Copilot => "copilot",
+            AgentKind::Hermes => "hermes",
             AgentKind::Acp => "acp",
         }
     }
@@ -71,6 +77,7 @@ impl AgentKind {
             AgentKind::Claude => "Claude Code",
             AgentKind::Antigravity => "Antigravity CLI",
             AgentKind::Copilot => "GitHub Copilot CLI",
+            AgentKind::Hermes => "Hermes Agent",
             AgentKind::Acp => "an ACP agent",
         }
     }
@@ -88,8 +95,16 @@ impl AgentKind {
             AgentKind::Claude => Some("claude"),
             AgentKind::Antigravity => Some("agy"),
             AgentKind::Copilot => Some("copilot"),
+            AgentKind::Hermes => Some("hermes"),
             AgentKind::Acp => None,
         }
+    }
+
+    /// Does the program run only as an account with a model server of the person's own (`base_url` and `model`)?
+    /// Hermes Agent does: the sign-ins and keys it keeps for its providers (in `~/.hermes`) are never shown to it in
+    /// the sandbox, so without a server of the person's own it would have no model.
+    pub fn needs_model_server(self) -> bool {
+        self == AgentKind::Hermes
     }
 
     /// The words that start the program in its ACP mode, after the program itself. `agent.args` replaces them.
@@ -100,6 +115,9 @@ impl AgentKind {
             // namespaces the fence does not give it.
             AgentKind::Antigravity => &["acp", "--disable-telemetry"],
             AgentKind::Copilot => &["--acp", "--stdio", "--no-auto-update"],
+            // What the person would type. Workroom does not run the launcher in the sandbox: it starts the install's
+            // Python with Hermes' own start-up and these words after it (`hermes::Install::args`).
+            AgentKind::Hermes => &["acp"],
         }
     }
 
@@ -122,6 +140,8 @@ impl AgentKind {
                 ("api.githubcopilot.com", 443),
                 ("api.individual.githubcopilot.com", 443),
             ],
+            // None: its model is the account's own server, which is the whole of its network.
+            AgentKind::Hermes => &[],
             AgentKind::Acp => &[],
         }
     }
@@ -137,7 +157,8 @@ impl AgentKind {
             // `copilot login` keeps the token in this file when the machine has no keyring. The file also holds state
             // the program writes; the link to the read-only file is put back before every turn.
             AgentKind::Copilot => Some(".copilot/config.json"),
-            AgentKind::Acp => None,
+            // Its provider sign-ins and keys (`~/.hermes/auth.json`, `~/.hermes/.env`) are never shown to it.
+            AgentKind::Hermes | AgentKind::Acp => None,
         }
     }
 
@@ -149,7 +170,7 @@ impl AgentKind {
         match self {
             AgentKind::Claude => Some("CLAUDE_CONFIG_DIR"),
             AgentKind::Copilot => Some("COPILOT_HOME"),
-            AgentKind::Antigravity | AgentKind::Acp => None,
+            AgentKind::Antigravity | AgentKind::Hermes | AgentKind::Acp => None,
         }
     }
 
@@ -160,7 +181,7 @@ impl AgentKind {
             AgentKind::Claude => Some((".claude", ".credentials.json")),
             // The token is in this file only when the machine has no keyring for it.
             AgentKind::Copilot => Some((".copilot", "config.json")),
-            AgentKind::Antigravity | AgentKind::Acp => None,
+            AgentKind::Antigravity | AgentKind::Hermes | AgentKind::Acp => None,
         }
     }
 
@@ -176,6 +197,9 @@ impl AgentKind {
                 ".gemini/config/mcp_config.json",
             ],
             AgentKind::Copilot => &[".copilot/settings.json", ".copilot/mcp-config.json"],
+            // Its own folder there (`HERMES_HOME`). What Workroom sets for it (model, approvals) is in its managed
+            // settings, which the sandbox cannot write and which win over these (`hermes.rs`).
+            AgentKind::Hermes => &[".hermes/config.yaml", ".hermes/.env", ".hermes/auth.json"],
             AgentKind::Acp => &[],
         }
     }
@@ -187,6 +211,8 @@ impl AgentKind {
             AgentKind::Claude => &[".claude/settings"],
             AgentKind::Antigravity => &[".agents/", ".gemini/"],
             AgentKind::Copilot => &[".github/copilot/", ".claude/settings"],
+            // Instructions it reads from the nearest of these up to the repository's root.
+            AgentKind::Hermes => &[".hermes.md", "HERMES.md", ".hermes/"],
             AgentKind::Acp => &[],
         }
     }
@@ -208,6 +234,8 @@ impl AgentKind {
                 // in the sandbox, and nothing of the person's should be read.
                 ("COPILOT_DISABLE_LOGIN_SHELL_ENV", "1"),
             ],
+            // Its install is read-only in the sandbox: no compiled files are written beside its code.
+            AgentKind::Hermes => &[("PYTHONDONTWRITEBYTECODE", "1")],
             AgentKind::Acp => &[],
         }
     }
@@ -239,6 +267,9 @@ impl AgentKind {
                 "your Google account's Antigravity plan, under Google's terms"
             }
             AgentKind::Copilot => "your GitHub Copilot plan, under GitHub's terms",
+            AgentKind::Hermes => {
+                "the model server its account names; Hermes Agent itself is open source (MIT)"
+            }
             AgentKind::Acp => "the account it is signed in to, under its provider's terms",
         }
     }
@@ -255,6 +286,9 @@ impl AgentKind {
                 "npm install -g @github/copilot",
                 "or: curl -fsSL https://gh.io/copilot-install | bash",
             ],
+            AgentKind::Hermes => {
+                &["curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash"]
+            }
             AgentKind::Acp => {
                 &["Install the program, then set agent.program and agent.args in Settings."]
             }
@@ -270,7 +304,8 @@ impl AgentKind {
             AgentKind::Antigravity => Some("agy login --no-browser"),
             // On a machine with no display it uses GitHub's device code: a link and a code to type there.
             AgentKind::Copilot => Some("copilot login"),
-            AgentKind::Acp => None,
+            // Nothing to sign in to: it runs on the account's own model server.
+            AgentKind::Hermes | AgentKind::Acp => None,
         }
     }
 
@@ -283,8 +318,15 @@ impl AgentKind {
             AgentKind::Claude => Some(&["auth", "status"]),
             // "exits 0 if you're signed in, 1 otherwise" (the maker's install page).
             AgentKind::Antigravity => Some(&["login", "--status"]),
-            AgentKind::Copilot | AgentKind::Acp => None,
+            AgentKind::Copilot | AgentKind::Hermes | AgentKind::Acp => None,
         }
+    }
+
+    /// Does Workroom open a conversation with the program when it asks, at its start, what the program offers
+    /// (`probe.rs`)? Not with Hermes Agent: that starts its own background service and looks for models on the
+    /// network, outside any sandbox, so only its `initialize` is asked.
+    pub fn probe_opens_session(self) -> bool {
+        self != AgentKind::Hermes
     }
 
     /// The maker's page about the program, for a person who wants more.
@@ -295,6 +337,7 @@ impl AgentKind {
             AgentKind::Copilot => Some(
                 "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
             ),
+            AgentKind::Hermes => Some("https://hermes-agent.nousresearch.com/docs"),
             AgentKind::Acp => Some("https://agentclientprotocol.com"),
         }
     }
@@ -312,7 +355,10 @@ mod tests {
             assert_eq!(AgentKind::parse(Some(kind.word())), Ok(kind));
         }
         let said = AgentKind::parse(Some("gemini")).unwrap_err();
-        assert!(said.contains("claude, antigravity, copilot, acp"), "{said}");
+        assert!(
+            said.contains("claude, antigravity, copilot, hermes, acp"),
+            "{said}"
+        );
     }
 
     #[test]
@@ -334,7 +380,12 @@ mod tests {
                 "{answer:?}"
             );
         }
-        for kind in [AgentKind::Claude, AgentKind::Antigravity, AgentKind::Acp] {
+        for kind in [
+            AgentKind::Claude,
+            AgentKind::Antigravity,
+            AgentKind::Hermes,
+            AgentKind::Acp,
+        ] {
             assert!(!kind.reply_is_error(quota, false), "{kind:?}");
         }
     }

@@ -1629,7 +1629,7 @@ pub fn accounts_of(
         let text = settings.account_text(&id).unwrap_or_default();
         if text.kind.is_empty() {
             return Err(at(
-                "an account needs its kind: claude, copilot, antigravity or acp".into(),
+                "an account needs its kind: claude, copilot, antigravity, hermes or acp".into(),
             ));
         }
         let kind = AgentKind::parse(Some(&text.kind))
@@ -1657,6 +1657,12 @@ pub fn accounts_of(
             ));
         }
         let server = account_server(kind, &text).map_err(at)?;
+        if kind.needs_model_server() && server.is_none() {
+            return Err(at(format!(
+                "an account of {} needs base_url and model: it runs on a model server of your own",
+                kind.name()
+            )));
+        }
         // An account is a program and the place of one login: a second name for the same login is a mistake. Two
         // key accounts of one place are not: each has a key of its own.
         let keyed = server.as_ref().is_some_and(|s| s.key.is_some());
@@ -1692,9 +1698,9 @@ pub fn accounts_of(
 
 /// A local-model account's server, from `base_url` and `model` of its table: none when neither is written.
 ///
-/// Only an account of Claude Code can have one for now. It has no sign-in, so a `login_dir` beside it is refused: a
-/// program given both a sign-in and a server of the person's own would send one to the other. `model` is needed with
-/// it, and means nothing without it. `context_tokens` is for such an account only: how many tokens its model takes.
+/// Only an account of Claude Code or Hermes Agent can have one for now. It has no sign-in, so a `login_dir` beside it
+/// is refused: a program given both a sign-in and a server of the person's own would send one to the other. `model`
+/// is needed with it, and means nothing without it. `context_tokens` is for such an account only: how many tokens its model takes.
 fn account_server(
     kind: AgentKind,
     text: &AccountText,
@@ -1724,10 +1730,10 @@ fn account_server(
             Ok(None)
         };
     }
-    if kind != AgentKind::Claude {
+    if kind != AgentKind::Claude && kind != AgentKind::Hermes {
         return Err(format!(
-            "base_url is for an account of Claude Code (kind = \"claude\"), the one program Workroom points at a \
-             model server of your own for now; {} is not",
+            "base_url is for an account of Claude Code (kind = \"claude\") or Hermes Agent (kind = \"hermes\"), \
+             the programs Workroom points at a model server of your own for now; {} is not",
             kind.name()
         ));
     }
@@ -2019,6 +2025,14 @@ pub fn chosen(
                             .into(),
                     );
                 }
+                if kind.needs_model_server() {
+                    return Err(format!(
+                        "agent.kinds: {} runs on a model server of your own, so it is named by an account \
+                         (kind = \"{}\", with base_url and model)",
+                        kind.name(),
+                        kind.word()
+                    ));
+                }
                 Chosen::Kind(kind)
             }
         };
@@ -2043,6 +2057,11 @@ pub fn value_for_account(
         // A local-model account has no sign-in and its own network list, whatever is set for its kind
         // (`AgentEntry::with_server` holds the same for the entry that is built).
         "WORKROOM_AGENT_LOGIN_FILE" if account.server.is_some() => Some("none".into()),
+        agent::entry::MODEL_SERVER_VAR
+            if account.server.as_ref().is_some_and(|s| s.key.is_none()) =>
+        {
+            Some("1".into())
+        }
         "WORKROOM_AGENT_EGRESS" if account.server.is_some() => Some(
             account
                 .server
