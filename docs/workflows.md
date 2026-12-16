@@ -634,9 +634,14 @@ only after `wait_for_person`: that is how you go on from an item that needs you.
 `waiting` (the item waits for you) and `needs_person` (it waits because the workflow could not go on), `why`,
 `offered` (the step's words, each with the step it leads to), `busy` and `running` (what the workflow does on it
 now), `moves` (how many moves the workflow made by itself), `last` (its last actions and their results),
-`visits`, `parent` and `children` (each with its step and whether it has ended), and `note` (what the agent of
-the last finished turn said). The board has the first eight of
+`visits`, `parent` and `children` (each with its step and whether it has ended), `note` (what the agent of
+the last finished turn said), `steps` (each step of its version of the workflow, with `manual` and `final`) and
+`can_run_again` (a move with `"again": true` would be taken now). The board has the first eight of
 these on each card as `status`.
+
+The item's page shows the same above its conversation: the step, why it waits, a button for each offered word
+(choosing one asks for an optional reason, which the next agent is told), Run this step again, Move to (the steps
+that take an item by hand), and Let it in for a held item. Each is the request above; none adds a step.
 
 ## The board
 

@@ -4,6 +4,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An item on a workflow of your own shows where it is, on its page: the step it is in, and why the workflow waits
+  for you or stopped (the agent reported no outcome, a command failed, an item from outside is held). From there you
+  choose one of the step's outcomes (with a reason the next agent is told, if you like), run the step again when its
+  agent could not start or ended with no outcome, move the item to another step, or let in a held item. The task's
+  view in the API gives the workflow's `steps` and `can_run_again`. In the conversation, a group of Workroom's notes
+  is marked by its latest note, so a move after an error no longer shows as failed.
 - The page shows messages between agents. Each item has a Messages tab: what its agent sent and was sent (from and
   to whom, with a link to that item, the words, whether it waits, was given, is held or was dropped, and whether it
   asks for an answer), and the items it can message. A held message shows why, in the item's head, on its item in the
