@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A commit Workroom makes of a turn's work, and a quick chat's name, cut a long title between words, not inside one;
+  a commit whose title was cut has the whole title in its body.
 - The page shows messages between agents. Each item has a Messages tab: what its agent sent and was sent (from and
   to whom, with a link to that item, the words, whether it waits, was given, is held or was dropped, and whether it
   asks for an answer), and the items it can message. A held message shows why, in the item's head, on its item in the

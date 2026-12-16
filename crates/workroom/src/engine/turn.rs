@@ -1630,11 +1630,11 @@ impl Engine {
 /// session. The item's number is in the body, so the first line reads as what the work is.
 pub(super) fn commit_message(
     task_id: i64,
-    title: &str,
+    title_in: &str,
     step: Option<&str>,
     turn_no: i64,
 ) -> String {
-    let title = match subject_line(title, 60) {
+    let title = match subject_line(title_in, 60) {
         t if t.is_empty() => format!("Item T{task_id}"),
         t => t,
     };
@@ -1643,7 +1643,19 @@ pub(super) fn commit_message(
         Some(step) => format!("{step}, turn {turn_no}"),
         None => format!("turn {turn_no}"),
     };
-    format!("{title} ({at})\n\nWorkroom item T{task_id}, turn {turn_no}.")
+    // A title cut for the first line is in the body whole, so the log keeps what the item is called.
+    let whole = title_whole(title_in);
+    let full = if whole != title.trim_end_matches('…') && !whole.is_empty() {
+        format!("{whole}\n\n")
+    } else {
+        String::new()
+    };
+    format!("{title} ({at})\n\n{full}Workroom item T{task_id}, turn {turn_no}.")
+}
+
+/// The first line of an item's title, whole.
+fn title_whole(title: &str) -> String {
+    title.lines().next().unwrap_or("").trim().to_string()
 }
 
 /// What one turn cost, from the total its result reports. A resumed Claude Code conversation reports what it has cost
@@ -1816,6 +1828,23 @@ mod tests {
         // A long title is cut, so the first line stays one line of a log; an empty one names the item.
         let long = commit_message(3, &"x".repeat(200), Some("Review"), 1);
         assert!(long.lines().next().unwrap().chars().count() < 80, "{long}");
+        // It is cut between words, never inside one, and the body has it whole.
+        let title = "Write the named-agent docs so a person can make one from the page without reading code";
+        let made = commit_message(4, title, None, 1);
+        let first = made.lines().next().unwrap();
+        assert_eq!(
+            first,
+            "Write the named-agent docs so a person can make one from the… (turn 1)"
+        );
+        assert!(
+            made.contains(&format!("\n\n{title}\n\nWorkroom item T4, turn 1.")),
+            "{made}"
+        );
+        // A title that fits is not said twice.
+        assert_eq!(
+            commit_message(5, "Short", None, 1).matches("Short").count(),
+            1
+        );
         assert!(commit_message(3, " ", None, 1).starts_with("Item T3 (turn 1)"));
     }
 
