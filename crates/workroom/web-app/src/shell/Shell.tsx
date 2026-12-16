@@ -345,7 +345,7 @@ function Jump({ st, projectName }: { st: any; projectName: (id: number) => strin
 // ------------------------------------------------------------------ the side column and a phone's tab bar
 
 function needsOf(st: any): number { // eslint-disable-line @typescript-eslint/no-explicit-any
-  return (st?.tasks ?? []).filter((t: Task) => ["asks", "failed", "yours"].includes(stageOf(t))).length;
+  return (st?.tasks ?? []).filter((t: Task) => ["asks", "failed", "yours"].includes(stageOf(t))).length + (st?.held_messages?.length ?? 0);
 }
 
 // A place in the side column. On a phone, going there also closes the column.
@@ -369,6 +369,7 @@ function TaskLink({ t, openId }: { t: Task; openId: number | null }) {
       <SidebarMenuButton size="sm" isActive={t.id === openId} className={cn("tnav pl-3", t.id === openId && "open")} data-task={t.id}
         onClick={() => { logAction("nav.task", { id: t.id }); setOpenMobile(false); go(`task-${t.id}`); }}>
         <span className={cn("dot size-1.5 flex-none rounded-full", STAGE_DOT[stageOf(t)])}></span><span className="t truncate">{t.title}</span>
+        {t.messages_held ? <span className="held-mark ml-auto flex-none rounded-full bg-wb-s-amber-bg px-1.5 font-mono text-[10px] text-wb-s-amber wb-num" title="Messages between agents held for you">{`${t.messages_held} held`}</span> : null}
       </SidebarMenuButton>
     </SidebarMenuItem>
   );

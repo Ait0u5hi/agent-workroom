@@ -1075,6 +1075,25 @@ impl Engine {
                 w
             })
             .collect();
+        // Messages between agents that are held for the person (`messages.rs`), oldest first: Needs you lists them, and
+        // each task counts its own.
+        let held: Vec<Value> = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT m.id, m.from_task, m.from_name, m.to_task, m.text, m.needs_reply, m.why, m.created_ts, \
+                     t.title AS to_title, f.title AS from_title FROM messages m JOIN tasks t ON t.id = m.to_task \
+                     LEFT JOIN tasks f ON f.id = m.from_task WHERE m.state = 'held' AND t.state != 'discarded' ORDER BY m.id",
+                    [],
+                )
+            })?
+            .into_iter()
+            .map(|mut m| {
+                m["text"] = json!(clip(m["text"].as_str().unwrap_or(""), 600));
+                m["needs_reply"] = json!(m["needs_reply"] == json!(1));
+                m
+            })
+            .collect();
         // The quick chats' project is Workroom's own, not one of the person's: its tasks say they are chats.
         let chats_id = projects
             .iter()
@@ -1131,6 +1150,7 @@ impl Engine {
                 .sum();
             actions::show_own_agent(task);
             task["pending"] = json!(n);
+            task["messages_held"] = json!(held.iter().filter(|m| m["to_task"] == id).count());
             task["chat"] = json!(chats_id.as_ref() == Some(&task["project_id"]));
             // What its turns reported, added up. Where none reported a cost and one said why not, the total is
             // unknown (null) with that reason: a turn on a model server of the person's own has no cost to show.
@@ -1183,6 +1203,7 @@ impl Engine {
             "agent_reports": self.reports_by_agent(),
             "last_event": last.map_or(json!(0), |l| l["id"].clone()),
             "waiting": waiting,
+            "held_messages": held,
         }))
     }
 

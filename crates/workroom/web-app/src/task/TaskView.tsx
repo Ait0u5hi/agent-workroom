@@ -16,13 +16,14 @@ import { buildConversation, nowDoing, STREAM_KINDS, type Ev } from "./conversati
 import { Details } from "./Details";
 import { parsePatch, ReviewPane } from "./Review";
 import { RecordPane } from "./RecordPane";
+import { MessagesPane, useMessages } from "./Messages";
 import { Icon } from "../lib/icons";
 import { toast } from "../shell/toast";
 import { go } from "../lib/route";
 import { CHAT_WORDS, carryChat } from "../lib/chats";
 import { useConfirm } from "@/components/workbench/confirm";
 
-export type Tab = "session" | "changes" | "record";
+export type Tab = "session" | "changes" | "record" | "messages";
 
 export function StatePill({ task, id }: { task: any; id?: string }) {
   if (task.pending > 0) return <span id={id} className="pill bad">needs your answer</span>;
@@ -97,6 +98,9 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const roles = useMemo(() => Object.fromEntries((v?.sessions ?? []).map((s: any) => [s.id, s.role])), [v?.sessions]);
   const blocks = useMemo(() => buildConversation(events, roles), [events, roles]);
   const doing = useMemo(() => nowDoing(events), [events]);
+  // Messages between agents: a quick chat's agent is given none. The count shows on the tab, a held one in the head too.
+  const box = useMessages(id, !!task && !v?.chat).data;
+  const heldN = box?.held ?? 0;
 
   // The frame around the task (#task) says which tab shows and whether the details are open over it (a phone).
   useEffect(() => { frame.classList.toggle("reviewing", tab === "changes"); }, [frame, tab]);
@@ -223,6 +227,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           <div className="crumbs"><button className="link" data-view="cockpit" type="button" aria-label="Cockpit" onClick={() => go("cockpit")}><span className="l-wide">Cockpit</span><span className="l-phone" aria-hidden="true">‹</span></button><span className="l-wide"> / </span><span id="t-key" data-id={task.id}>{projectName}</span></div>
           <h2 className="text-balance" id="t-title">{task.title}</h2>
           <StatePill id="t-state" task={{ ...task, pending: permissions.length }} />
+          {heldN ? <button id="t-held" className="pill warn" type="button" title="A message between agents waits for you: release or drop it" onClick={() => setTab("messages")}>{heldN === 1 ? "message held" : `${heldN} messages held`}</button> : null}
           <button id="t-info" className="phone-only" type="button" aria-controls="details" aria-expanded={info} onClick={() => setInfo(!info)}><Icon name="info" />Info</button>
         </div>
         <div id="t-meta" className="dim small">{[projectName, cost ? `${money(cost)} so far` : ""].filter(Boolean).join("  ·  ")}</div>
@@ -236,12 +241,14 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           <button data-tab="session" className={tab === "session" ? "on" : undefined} type="button" onClick={() => setTab("session")}><span className="l-wide">Conversation</span><span className="l-phone">Chat</span></button>
           <button data-tab="changes" className={tab === "changes" ? "on" : undefined} type="button" onClick={() => setTab("changes")}><span className="l-wide">{chat ? "Files" : <>Review &amp; finish</>}</span><span className="l-phone">{chat ? "Files" : "Review"}</span> <span id="tab-changes-n" className="dim">{diff.data?.files?.length ? String(diff.data.files.length) : ""}</span></button>
           <button data-tab="record" className={tab === "record" ? "on" : undefined} type="button" onClick={() => setTab("record")}>Record</button>
+          {chat ? null : <button data-tab="messages" className={tab === "messages" ? "on" : undefined} type="button" onClick={() => setTab("messages")}><span className="l-wide">Messages</span><span className="l-phone">Msgs</span> <span id="tab-messages-n" className={heldN ? "count warn" : "dim"}>{heldN ? String(heldN) : box?.messages.length ? String(box.messages.length) : ""}</span></button>}
         </div>
         <SessionPane hidden={tab !== "session"} v={v} st={st} events={events} blocks={blocks} doing={doing} projectName={projectName}
           view={chatView(st, v, textBack)} bridge={bridge} onStop={() => void actions.stop()} />
         {tab === "changes" ? <ReviewPane id={id} v={v} diff={diff.data} diffError={diff.error as Error | null} files={files} setLooked={setLooked}
           show={show} words={words} actions={actions} looked={looked} /> : <section id="pane-changes" className="review-screen" hidden />}
         {tab === "record" ? <RecordPane id={id} /> : <section id="pane-record" hidden />}
+        {tab === "messages" && !chat ? <MessagesPane id={id} /> : <section id="pane-messages" hidden />}
       </div>
       <Details v={v} st={st} files={files} diffPending={diff.isPending} fileCount={diff.data?.files?.length ?? 0} onClose={() => setInfo(false)}>
         {button("start", "primary", "Start the agent")}

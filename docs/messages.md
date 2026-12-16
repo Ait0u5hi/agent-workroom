@@ -7,8 +7,9 @@ answers a permission request, and never merges anything. What agents do with eac
 to you.
 
 **What is built so far.** The tools, the setting, each agent's own say, delivery, waiting for an answer, the
-limits, the record, and the API for you to see, release and drop messages. **What is not built yet:** the page does not show messages; the API does. A workflow
-cannot yet start on a message, and there are no messages to a team or a channel.
+limits, the record, the API for you to see, release and drop messages, and the page: each item's Messages tab, and
+held messages in Needs you. **What is not built yet:** a workflow cannot yet start on a message, and there are no
+messages to a team or a channel.
 
 ## What an agent is given
 
@@ -119,9 +120,21 @@ your budgets refuse leaves the message waiting.
 | `GET /api/tasks/N/messages` | The item's messages both ways (`dir`: `in` or `out`), how many wait and are held, the reach, and its peers |
 | `POST /api/messages/N/release` | A held message is let go: given as any message is, and its chain counts from it again |
 | `POST /api/messages/N/drop` | A held or waiting message is dropped: given to nobody |
+| `GET /api/state` | `held_messages`: every message held for you, oldest first, with both items' titles and why; and each task's `messages_held` |
 
 The item's live events have a `message` event for each message sent or received, and `message_state` when one is
 given, released or dropped.
+
+## On the page
+
+Each item has a **Messages** tab: what its agent sent and was sent, newest first, each with the other item (a link),
+its words, whether it waits, was given, is held or was dropped, and whether it asks for an answer; and the items its
+agent can message, with the step each is in, its agent, whether that agent works now, and how it is related. A held
+message shows why, with **Release** and **Drop**; a waiting one can be dropped too. Drop asks first.
+
+A held message shows in the item's head, on its item in the side column and the board, and in **Needs you**, with
+the same two buttons. A turn a message started shows in the conversation as one line, "Started by message N from
+NAME (item F)", with a link to the sender's item.
 
 ## In the record
 

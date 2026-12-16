@@ -760,3 +760,11 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 .consent-bar .rb-text { flex:1; }
 .cs-rule .pill { white-space:normal; max-width:100%; text-align:right; }
 .sandbox-page > * { min-width:0; }
+/* A held message between agents in Needs you (task/Messages.tsx): its words wrap, as written. */
+.need pre.msg-text { white-space:pre-wrap; overflow-wrap:anywhere; font-family:inherit; font-size:13px; }
+@media (max-width: 640px) { .need .row .need-open-msgs { grid-column:1 / -1; order:3; } }
+/* A turn a message from another item's agent started (task/Conversation.tsx): a quiet line, marked at its edge. */
+.event.wake { border-left:2px solid var(--wb-accent); padding:2px 0 2px 8px; overflow-wrap:anywhere; }
+.event.wake a { color:var(--wb-ink); text-decoration:underline; text-underline-offset:2px; }
+.task-head #t-held { cursor:pointer; }
+@media (max-width: 640px) { .task-head #t-held { grid-column:1 / -1; grid-row:2; justify-self:start; } }

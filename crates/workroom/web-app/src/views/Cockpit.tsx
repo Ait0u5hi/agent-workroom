@@ -19,6 +19,8 @@ import { CheckPill, StatePill } from "../task/TaskView";
 import { toast } from "../shell/toast";
 import { openTask } from "../shell/Shell";
 import { openProjectDialog } from "./AddProject";
+import { useConfirm } from "@/components/workbench/confirm";
+import { HeldCard } from "../task/Messages";
 import { CHAT, newTask } from "./NewTask";
 import { ProjectTable } from "./Projects";
 import { openSetup } from "./Setup";
@@ -122,6 +124,11 @@ function AskCard({ t, p, head, open }: { t: Task; p: any; head: (tag: string, cl
   );
 }
 const Empty = ({ text }: { text: string }) => <div className="empty-note">{text}</div>;
+// Messages between agents held for the person (docs/messages.md), oldest first: each waits for Release or Drop.
+const heldOf = (st: any): any[] => st?.held_messages ?? [];
+function HeldCards({ st, confirm }: { st: any; confirm: ReturnType<typeof useConfirm>[1] }) {
+  return <>{heldOf(st).map((m) => <HeldCard key={`m${m.id}`} m={m} confirm={confirm} onOpen={() => openTask(m.to_task, "messages")} />)}</>;
+}
 const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime() / 1000; };
 
 // The last few entries of the record, in words, read again at most once every few seconds while the state changes.
@@ -163,6 +170,8 @@ export function Cockpit({ el }: { el: HTMLElement }) {
   const tasks: Task[] = st?.tasks ?? [];
   const needs = useMemo(() => needsOf(st), [st]);
   const asks = useAsks(st, needs);
+  const [confirmDialog, confirm] = useConfirm();
+  const held = heldOf(st).length;
   const running = tasks.filter((t) => stageOf(t) === "running");
   const projects = new Set(tasks.filter((t) => !t.chat).map((t) => t.project_id)).size;
   const hasProjects = (st?.projects ?? []).length > 0;
@@ -175,7 +184,7 @@ export function Cockpit({ el }: { el: HTMLElement }) {
   return (
     <>
       <div className="view-head">
-        <div><h1 className="text-balance">Cockpit</h1><p id="cockpit-sum" className="dim">{st ? `${tasks.length} task${tasks.length === 1 ? "" : "s"} across ${projects} project${projects === 1 ? "" : "s"} · ${running.length} running · ${needs.length} need${needs.length === 1 ? "s" : ""} you` : ""}</p></div>
+        <div><h1 className="text-balance">Cockpit</h1><p id="cockpit-sum" className="dim">{st ? `${tasks.length} task${tasks.length === 1 ? "" : "s"} across ${projects} project${projects === 1 ? "" : "s"} · ${running.length} running · ${needs.length + held} need${needs.length + held === 1 ? "s" : ""} you` : ""}</p></div>
         <div className="seg" id="cockpit-mode" role="tablist">
           <button data-mode="overview" className={mode === "overview" ? "on" : ""} type="button" onClick={() => setMode("overview")}>Overview</button>
           <button data-mode="board" className={mode === "board" ? "on" : ""} type="button" onClick={() => setMode("board")}>Board</button>
@@ -194,8 +203,9 @@ export function Cockpit({ el }: { el: HTMLElement }) {
       <div id="no-tasks" className="empty-state" hidden={!hasProjects || tasks.length > 0}><span>No tasks yet. A task is a prompt plus a project: the agent works on a copy, you decide.</span><button id="no-tasks-new" className="primary" type="button" onClick={() => newTask()}>New task</button></div>
       <div id="cockpit-overview" hidden={!!st && !hasProjects}>
         <div id="needs-section">
-          <h4 className="sec warn">Needs you · <span id="needs-n">{String(needs.length)}</span></h4>
-          <div id="needs-cards" className="needs-cards">{needs.length ? needs.map((t) => <NeedCard key={t.id} t={t} st={st} perms={asks[t.id]} />) : <Empty text="Nothing waits on you." />}</div>
+          {confirmDialog}
+          <h4 className="sec warn">Needs you · <span id="needs-n">{String(needs.length + held)}</span></h4>
+          <div id="needs-cards" className="needs-cards">{needs.length || held ? <><HeldCards st={st} confirm={confirm} />{needs.map((t) => <NeedCard key={t.id} t={t} st={st} perms={asks[t.id]} />)}</> : <Empty text="Nothing waits on you." />}</div>
         </div>
         <div className="split">
           <div className="box">
@@ -221,7 +231,7 @@ export function Cockpit({ el }: { el: HTMLElement }) {
             <h5 className={`sec ${cls}`}>{`${title} · ${col[key].length}`}</h5>
             {col[key].length ? col[key].map((t) => (
               <div key={t.id} className="bcard" data-task={t.id} data-stage={stageOf(t)} title={stageOf(t) === "failed" ? failWords(t.last_turn) : undefined} {...opens(t.id)}>
-                <span className="k">{`${name(t.project_id)}${stageOf(t) === "failed" ? " · turn failed" : ""}`}</span>{t.title}
+                <span className="k">{`${name(t.project_id)}${stageOf(t) === "failed" ? " · turn failed" : ""}${t.messages_held ? " · message held" : ""}`}</span>{t.title}
               </div>
             )) : <div className="col-empty">Nothing here</div>}
           </div>
@@ -235,11 +245,14 @@ export function NeedsView() {
   const st = useAppState();
   const needs = useMemo(() => needsOf(st), [st]);
   const asks = useAsks(st, needs);
+  const [confirmDialog, confirm] = useConfirm();
+  const held = heldOf(st).length;
   const running: Task[] = (st?.tasks ?? []).filter((t: Task) => stageOf(t) === "running");
   return (
     <>
-      <div className="view-head"><div><h1 className="text-balance">Needs you <span id="needs-h-n" className="count warn" hidden={!needs.length}>{String(needs.length)}</span></h1><p className="dim">Every agent that waits on you, oldest first.</p></div></div>
-      <div id="needs-list" className="needs-cards column">{needs.length ? needs.map((t) => <NeedCard key={t.id} t={t} st={st} perms={asks[t.id]} />) : <Empty text="Nothing waits on you." />}</div>
+      {confirmDialog}
+      <div className="view-head"><div><h1 className="text-balance">Needs you <span id="needs-h-n" className="count warn" hidden={!needs.length && !held}>{String(needs.length + held)}</span></h1><p className="dim">Every agent that waits on you, and every message between agents held for you, oldest first.</p></div></div>
+      <div id="needs-list" className="needs-cards column">{needs.length || held ? <><HeldCards st={st} confirm={confirm} />{needs.map((t) => <NeedCard key={t.id} t={t} st={st} perms={asks[t.id]} />)}</> : <Empty text="Nothing waits on you." />}</div>
       <h4 className="sec info spaced">Running · <span id="needs-running-n">{String(running.length)}</span></h4>
       <div id="needs-running" className="mini-list">{running.length ? running.map((t) => (
         <button key={t.id} className="mini" type="button" data-task={t.id} onClick={() => go(`task-${t.id}`)}>

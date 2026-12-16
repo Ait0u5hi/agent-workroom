@@ -4,6 +4,7 @@ import { setNonce } from "get-nonce";
 import { createRoot } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { live, type LiveEvent } from "./live";
+import { messagesChanged } from "./task/Messages";
 import { getAppState, loadState, reloadSoon, setAppState } from "./lib/appState";
 import { getConsent, loadConsent, showConsent } from "./lib/consent";
 import { queryClient } from "./lib/query";
@@ -30,7 +31,10 @@ function onEvent(e: LiveEvent) {
   // What an agent offers, asked when Workroom starts: the menus of a task that has no report of its own fill now.
   const st = getAppState();
   if (e.kind === "agent_offer" && e.data?.agent && st) setAppState({ ...st, agent_reports: { ...(st.agent_reports ?? {}), [e.data.agent]: e.data.report } });
-  if (["state", "ask", "answer", "check"].includes(e.kind)) reloadSoon();
+  if (["state", "ask", "answer", "check", "message", "message_state"].includes(e.kind)) reloadSoon();
+  // A message between agents sent, given, released or dropped: that item's messages are read again, now where they
+  // show, and when they next show where they do not (task/Messages.tsx).
+  if ((e.kind === "message" || e.kind === "message_state") && e.task_id) messagesChanged(e.task_id);
   else if (["tool", "say"].includes(e.kind) && ["cockpit", "needs"].includes(getRoute().view)) reloadSoon();
 }
 

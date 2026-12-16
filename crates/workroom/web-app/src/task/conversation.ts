@@ -27,6 +27,7 @@ export type Block =
   | { t: "setup"; key: string; ts?: number; sum: string; bad: boolean; rows: { key: string; text: string; error: boolean; lines: string[] }[] }
   | { t: "event"; key: string; kind: string; text: string; cls?: string }
   | { t: "turnEnd"; key: string; text: string; bad: boolean }
+  | { t: "wake"; key: string; ts?: number; ids: number[]; text: string; from: { name: string; item: number }[] }
   | { t: "check"; key: string; passed: boolean; words: string; command: string; output: string };
 
 // `review` and `decision_reversed` are events of earlier versions, which ran a review of their own and kept agents'
@@ -68,6 +69,10 @@ export function stepWords(name: string | undefined, input: any, kind?: string | 
     case "WebSearch": return { done: `Searched the web for ${quoted(i.query)}`, doing: "searching the web", cat: "web" };
     case "TodoWrite": return { done: "Updated its to-do list", doing: "planning", cat: "plan" };
     case "Task": case "Agent": return { done: `Handed part of the work to a helper${i.description ? `: ${i.description}` : ""}`, doing: "working with a helper", cat: "other" };
+    // Workroom's own message tools (docs/messages.md).
+    case "mcp__workroom__send_message": return { done: `Sent a message to item ${i.to ?? "?"}${i.needs_reply ? ", asking for an answer" : ""}`, doing: "sending a message", cat: "other" };
+    case "mcp__workroom__list_peers": return { done: "Looked at the items it can message", doing: "looking at the items it can message", cat: "other" };
+    case "mcp__workroom__read_messages": return { done: "Read its messages", doing: "reading its messages", cat: "other" };
     case "ExitPlanMode": return { done: "Wrote a plan", doing: "planning", cat: "plan" };
     default: return { done: `Used ${name ?? "a tool"}`, doing: `using ${name ?? "a tool"}`, cat: "other" };
   }
@@ -101,6 +106,18 @@ export function sumSteps(steps: Step[]) {
     refused: steps.filter((s) => s.state === "refused").length,
     failed: steps.filter((s) => s.state === "failed").length,
   };
+}
+
+// A turn a message between agents started (docs/messages.md): Workroom's words are "Started by message 8 from QA
+// (item 2)." or "Started by 2 messages from QA (item 2), Docs (item 3).". Read back into the message ids it names (the
+// first only, for several) and who sent them from which item.
+export function wakeOf(text: unknown): { ids: number[]; text: string; from: { name: string; item: number }[] } | null {
+  const m = /^Started by (?:message (\d+)|(\d+) messages) from (.+)\.$/s.exec(String(text ?? ""));
+  if (!m) return null;
+  const from = [...m[3].matchAll(/(.+?) \(item (\d+)\)(?:, |$)/g)].map((x) => ({ name: x[1], item: Number(x[2]) }))
+    .filter((f, i, all) => all.findIndex((g) => g.item === f.item && g.name === f.name) === i);
+  if (!from.length) return null;
+  return { ids: m[1] ? [Number(m[1])] : [], text: m[1] ? `message #${m[1]}` : `${m[2]} messages`, from };
 }
 
 export function buildConversation(events: Ev[], roles: Record<string, string>): Block[] {
@@ -158,6 +175,7 @@ export function buildConversation(events: Ev[], roles: Record<string, string>): 
     if (k === "prompt") {
       if (d.role === "reviewer") alone({ t: "event", key: `e${e.id}`, kind: k, text: "An earlier version of Workroom asked a second agent to review this change (the full request is in the record)." });
       else if (d.by === "person") into("you", e, { t: "you", key: `e${e.id}`, text: d.text ?? "", attachments: d.attachments ?? [], mentions: d.mentions ?? [], steered: !!d.steered });
+      else if (d.by === "workroom" && wakeOf(d.text)) alone({ t: "wake", key: `e${e.id}`, ts: e.ts, ...wakeOf(d.text)! });
       else alone({ t: "event", key: `e${e.id}`, kind: k, text: `Workroom to the agent: ${d.text ?? ""}` });
     } else if (k === "say") {
       const text = String(d.text ?? "");

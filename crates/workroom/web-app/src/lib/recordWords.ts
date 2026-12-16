@@ -49,6 +49,10 @@ const ACTION_WORDS: Record<string, (d: any) => string> = {
   "wall.unsure": () => "the wall may be weaker: the account's own settings outrank it", "task.start_failed": (d) => `the start failed: ${d.why ?? ""}`,
   "session.settings_removed": (d) => `removed a settings file the agent wrote: ${d.file ?? ""}`,
   "agent.sign_in_out": () => "took the agent's sign-in out of the sandbox before the prompt", "agent.sign_in_left": () => "could not take the agent's sign-in out of the sandbox",
+  // Messages between agents (docs/messages.md).
+  "message.send": (d) => `sent message #${d.message ?? ""} to item ${d.to?.item ?? ""}${d.needs_reply ? ", asking for an answer" : ""}${d.state === "held" ? ": held for you" : ""}`,
+  "message.deliver": (d) => `gave message #${d.message ?? ""} to the agent${({ steer: " while it worked", wake: ", starting its turn", turn_start: " at its turn's start", read: " when it read its messages", reply_wait: " as the answer it waited for" } as Record<string, string>)[d.how] ?? ""}`,
+  "message.release": (d) => `released held message #${d.message ?? ""}`, "message.drop": (d) => `dropped message #${d.message ?? ""}`,
   "agent.reply_error": (d) => `the agent's reply was an error: ${d.text ?? ""}`, "agent.no_reply": () => "the agent ended its turn without a reply",
 };
 // An action this page has no words for yet is still read as words, not as a key.
