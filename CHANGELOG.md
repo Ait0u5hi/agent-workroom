@@ -96,7 +96,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   menus and dialogs, 240 ms for a view or a new block of the conversation coming in, none with reduced motion.
   Headings wrap balanced. A highlighted row of the kit's menu is the only one drawn so (every row was), and the
   reply box's context ring lost a square that a utility of the same name drew around it. The page's program is
-  smaller: 613 KB gzipped, from 620.
+  smaller: 620 KB gzipped, from 627.
 - The page has its Accounts, Usage and budgets, and Tools views. Accounts lists every sign-in, API key and model
   server with whether it is signed in, its key or its server's answer, what it reports of its own use and which named
   agents run as it; you add one by choosing what it is (only the fields it needs are asked), see the command that
