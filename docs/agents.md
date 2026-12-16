@@ -307,7 +307,8 @@ None of this has run with two real logins: it is checked with a stand-in program
 
 ## The Agents page
 
-The page's Agents view lists each program above with whether it is installed (found on `PATH`, and what `--version`
+The page's Agents view shows each named agent of the open organization as a card (who it is, how it thinks, what it can
+use, how it works on its own; [below](#named-agents)), and under them each program above with whether it is installed (found on `PATH`, and what `--version`
 says), whether it is signed in, and the command that signs it in, to run in a terminal on the machine Workroom runs on:
 
 | Program | How Workroom knows it is signed in | Sign in with |
@@ -434,9 +435,10 @@ is, whichever way the files were written.
 
 An organization's workflows are files of its `workflows/` folder: [workflows.md](workflows.md).
 
-Not there yet: a page for organizations (the page's Agents
-view and New task form still show the built-in organization's named agents, whichever organization the project is
-in), and moving an agent or a project's past tasks from one organization to another.
+The page's Organizations view (from the organization switcher, "Manage organizations") makes, changes, opens and
+removes organizations and puts each project in one; its Agents view shows the named agents of the organization that is
+open. Not there yet: the New task form still offers the built-in organization's named agents, whichever organization
+the project is in, and moving an agent or a project's past tasks from one organization to another.
 
 ## Named agents
 
@@ -591,9 +593,8 @@ did not load a `.mcp.json` from a folder nobody had trusted even without the fla
 loads one without asking, and the flag is what Workroom rests on.
 
 The page's Tools view lists every tool with the named agents that may use it and what is wrong, and adds, changes and
-removes tools through the same requests; saving one says that "Before you start" asks again. Which tools an agent
-uses is still its file's `tools` (the Agents view does not change them; a change of an agent made on the page keeps
-them).
+removes tools through the same requests; saving one says that "Before you start" asks again. The Agents view gives a
+named agent its tools (a switch for each tool of this machine), written to its file's `tools`.
 
 Not there yet: a tool that needs a key, a project that narrows the tools its tasks may be given, and a tool
 with several files outside a tool folder.

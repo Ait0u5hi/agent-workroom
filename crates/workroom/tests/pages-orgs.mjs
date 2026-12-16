@@ -1,0 +1,133 @@
+// The Organizations and Agents pages: an organization made, opened and removed from the page, a project put in it and
+// back, and an agent of it made, changed and removed there, each checked against what the API then holds; then both
+// pages at a phone's width.
+//   node pages-orgs.mjs WORKROOM [PICTURE-FOLDER]
+import { startWorkroom, sleep } from "./kitpage.mjs";
+
+const w = await startWorkroom("pages-orgs");
+const { b, ok, get, post } = w;
+const ORG = "field-notes-desk";
+const orgOf = async (id) => (await get("/api/orgs")).orgs.find((o) => o.id === id);
+const agentsOf = async () => (await get(`/api/orgs/${ORG}/agents`)).agents;
+// A choice in one of the page's menus: its button, then the item with these words.
+async function pick(css, words) {
+  await b.click(`${css} button`);
+  await b.until(`[...document.querySelectorAll('[data-slot=command-item]')].some((e) => e.innerText.split('\\n')[0].trim() === ${JSON.stringify(words)})`, `${words} in the menu`);
+  await b.evaluate(`[...document.querySelectorAll('[data-slot=command-item]')].find((e) => e.innerText.split('\\n')[0].trim() === ${JSON.stringify(words)}).click()`);
+  await sleep(200);
+}
+// Presses the button of the confirm dialog that says these words.
+async function answer(words) {
+  await b.until(`[...document.querySelectorAll('[data-slot=alert-dialog-content] button')].some((e) => e.innerText.trim() === ${JSON.stringify(words)})`, `the ${words} button`);
+  await b.evaluate(`[...document.querySelectorAll('[data-slot=alert-dialog-content] button')].find((e) => e.innerText.trim() === ${JSON.stringify(words)}).click()`);
+  await sleep(300);
+}
+const fits = () => b.evaluate("document.scrollingElement.scrollWidth <= innerWidth && (document.querySelector('#app')?.scrollWidth ?? 0) <= innerWidth");
+
+try {
+  // A tool of this machine, so an agent can be given one; "Before you start" is accepted again after it.
+  await post("/api/mcp", { id: "notes", command: "/bin/cat" });
+  await post("/api/consent", { hash: (await get("/api/consent")).hash });
+
+  // The built-in organization is there, says why it cannot be removed, and has no Remove.
+  await w.open("orgs");
+  await b.wait("[data-org=default]", 10000);
+  ok(!(await b.evaluate("!!document.querySelector('[data-org=default] .org-remove')")) && /settings folder itself/.test(await b.text("[data-org=default]")),
+    "the built-in organization has no Remove, and says why it stays", await b.text("[data-org=default]"));
+  ok(/what it is for|research desk/.test(await b.text("#view-orgs")), "the page says in plain words what an organization is for");
+
+  // New organization, from its dialog.
+  await b.click("#org-new"); await b.wait("#org-form", 5000);
+  await b.click("#org-save");
+  ok(/Give it a name first/.test(await b.text("#org-form")), "saving with no name says what is missing", await b.text("#org-form"));
+  await b.type("#org-name", "Field notes desk"); await b.type("#org-about", "Keeps the notes of each visit"); await b.type("#org-notes", "Write the date first.");
+  await b.click("#org-save");
+  await b.wait(`[data-org=${ORG}]`, 10000);
+  const made = await orgOf(ORG);
+  ok(made?.name === "Field notes desk" && made.about === "Keeps the notes of each visit" && made.notes === "Write the date first.", "the new organization is in GET /api/orgs, with its line and notes", JSON.stringify(made));
+  ok(/0\s*agents/.test(await b.text(`[data-org=${ORG}]`)), "its card counts its agents", await b.text(`[data-org=${ORG}]`));
+
+  // Edit it.
+  await b.click(`[data-org=${ORG}] .org-edit`); await b.wait("#org-form", 5000);
+  await b.type("#org-about", "Keeps the notes of every visit"); await b.click("#org-save");
+  await b.until(`fetch('/api/orgs').then((r) => r.json()).then((v) => v.orgs.find((o) => o.id === '${ORG}')?.about === 'Keeps the notes of every visit')`, "the edit to be saved");
+  ok(true, "Edit changes its line about it");
+
+  // Put the project in it, from the project's menu.
+  const pid = w.project.id;
+  await b.wait(`[data-project="${pid}"] .project-org button`, 5000);
+  await pick(`[data-project="${pid}"] .project-org`, "Field notes desk");
+  await b.until(`fetch('/api/state').then((r) => r.json()).then((s) => s.projects.find((p) => p.id === ${pid})?.org === '${ORG}')`, "the project to be in it");
+  ok((await orgOf(ORG)).projects.includes(pid), "a project's menu puts it in the organization", JSON.stringify(await orgOf(ORG)));
+
+  // Open switches to it and goes to its agents.
+  await b.click(`[data-org=${ORG}] .org-open`);
+  await b.until("location.hash === '#agents' && !document.querySelector('#view-agents').hidden", "the Agents page");
+  ok(await b.evaluate(`localStorage.getItem('workroom.org') === '${ORG}'`) && /Field notes desk/.test(await b.text("#org-switch")), "Open switches the organization", await b.text("#org-switch"));
+  await b.until("/No agents in Field notes desk yet/.test(document.querySelector('#view-agents').innerText)", "the empty state");
+  ok(true, "an organization with no agents says how to make one");
+
+  // A new agent, with the four parts of its form.
+  await b.click("#ag-new"); await b.wait("#ag-form", 5000);
+  const heads = await b.evaluate("[...document.querySelectorAll('#ag-form section h3')].map((h) => h.innerText.trim())");
+  ok(JSON.stringify(heads) === JSON.stringify(["Who it is", "How it thinks", "What it can use", "How it works on its own"]), "the agent's form has its four parts, in order", JSON.stringify(heads));
+  await b.type("#ag-name", "Weekly writer"); await b.type("#ag-about", "Turns the visit notes into a letter");
+  const listed = await b.evaluate("!!document.querySelector('#ag-model button')");
+  if (listed) await pick("#ag-model", "Sonnet"); else await b.type("#ag-model-text", "sonnet");
+  await pick("#ag-mode", "Plans first");
+  await b.click("#ag-tool-notes");
+  await b.type("#ag-instructions", "Keep it under a page.");
+  await b.click("#ag-save");
+  await b.until(`fetch('/api/orgs/${ORG}/agents').then((r) => r.json()).then((v) => v.agents.some((a) => a.id === 'weekly-writer'))`, "the agent to be made");
+  let a = (await agentsOf()).find((x) => x.id === "weekly-writer");
+  ok(a?.model === "sonnet" && a.mode === "plan" && a.about === "Turns the visit notes into a letter" && a.instructions === "Keep it under a page." && JSON.stringify(a.tools) === '["notes"]',
+    "the agent made on the page is in its organization's agents, with its model, mode, tool and instructions", JSON.stringify(a));
+  ok(!(await get("/api/agents")).agents.some((x) => x.id === "weekly-writer"), "and not in the built-in organization's");
+  await b.wait('[data-agent="weekly-writer"]', 5000);
+  ok(/Weekly writer/.test(await b.text('[data-agent="weekly-writer"]')) && /sonnet/.test(await b.text('[data-agent="weekly-writer"]')), "its card shows its name and what it runs on", await b.text('[data-agent="weekly-writer"]'));
+  await w.shot("orgs-agent.png");
+
+  // Change its model in place.
+  await b.wait("#ag-form #ag-who", 5000);
+  if (listed) await pick("#ag-model", "Opus"); else await b.type("#ag-model-text", "opus");
+  ok(/Not saved yet/.test(await b.text("#ag-form")), "a change says it is not saved yet");
+  await b.click("#ag-save");
+  await b.until(`fetch('/api/orgs/${ORG}/agents').then((r) => r.json()).then((v) => v.agents.find((a) => a.id === 'weekly-writer')?.model === 'opus')`, "the model to change");
+  a = (await agentsOf()).find((x) => x.id === "weekly-writer");
+  ok(a.model === "opus" && a.mode === "plan" && JSON.stringify(a.tools) === '["notes"]', "Save changes its model and keeps the rest", JSON.stringify(a));
+
+  // At a phone's width: the list, the agent in a sheet, and the organizations, none running off the side.
+  await b.viewport(390, 844);
+  await w.open("agents"); await b.wait('[data-agent="weekly-writer"] .ag-open', 10000);
+  ok(await fits(), "the Agents page fits a phone's width", await b.evaluate("`${document.scrollingElement.scrollWidth} > ${innerWidth}`"));
+  await b.click('[data-agent="weekly-writer"] .ag-open'); await b.wait("[data-slot=sheet-content] #ag-form", 5000);
+  ok(await fits() && await b.evaluate("document.querySelector('[data-slot=sheet-content]').scrollWidth <= innerWidth"), "an agent opens in a sheet that fits a phone's width");
+  await b.key("Escape"); await sleep(400);
+  await w.open("orgs"); await b.wait(`[data-org=${ORG}]`, 10000);
+  ok(await fits(), "the Organizations page fits a phone's width", await b.evaluate("`${document.scrollingElement.scrollWidth} > ${innerWidth}`"));
+  await w.shot("orgs-phone.png");
+  await b.viewport();
+
+  // Remove the agent, after the confirm.
+  await w.open("agents"); await b.wait('[data-agent="weekly-writer"] .ag-open', 10000);
+  await b.click('[data-agent="weekly-writer"] .ag-open'); await b.wait("#ag-form .ag-remove", 5000);
+  await b.click("#ag-form .ag-remove"); await answer("Keep it");
+  ok((await agentsOf()).some((x) => x.id === "weekly-writer"), "Keep it keeps the agent");
+  await b.click("#ag-form .ag-remove"); await answer("Remove it");
+  await b.until(`fetch('/api/orgs/${ORG}/agents').then((r) => r.json()).then((v) => v.agents.length === 0)`, "the agent to go");
+  ok(!(await b.evaluate("!!document.querySelector('[data-agent=\"weekly-writer\"]')")), "Remove takes the agent away, on the page and in the API");
+
+  // Removing the organization while the project is in it is refused in words; once the project is back, it goes.
+  await w.open("orgs"); await b.wait(`[data-org=${ORG}] .org-remove`, 10000);
+  await b.click(`[data-org=${ORG}] .org-remove`);
+  ok(/Put each in another organization first/.test(await b.text("[data-slot=alert-dialog-content]")), "the confirm says the project must leave first", await b.text("[data-slot=alert-dialog-content]"));
+  await answer("Remove it");
+  ok(!!(await orgOf(ORG)), "an organization with a project is not removed");
+  await pick(`[data-project="${pid}"] .project-org`, "Default");
+  await b.until(`fetch('/api/state').then((r) => r.json()).then((s) => s.projects.find((p) => p.id === ${pid})?.org === 'default')`, "the project to be back");
+  await b.click(`[data-org=${ORG}] .org-remove`); await answer("Remove it");
+  await b.until(`fetch('/api/orgs').then((r) => r.json()).then((v) => !v.orgs.some((o) => o.id === '${ORG}'))`, "the organization to go");
+  await b.until(`!document.querySelector('[data-org=${ORG}]')`, "its card to go");
+  ok(await b.evaluate("/Default/.test(document.querySelector('#org-switch').innerText)"), "removing the open organization goes back to the built-in one", await b.text("#org-switch"));
+} catch (e) { await w.done(e); }
+await w.done();

@@ -761,27 +761,3 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 .consent-bar .rb-text { flex:1; }
 .cs-rule .pill { white-space:normal; max-width:100%; text-align:right; }
 .sandbox-page > * { min-width:0; }
-/* Agents: named agents and agent programs, as cards. */
-#view-agents section { margin-bottom:26px; max-width:1100px; }
-#view-agents h2 { font-size:16px; margin:0; }
-#view-agents section > p.dim { margin:6px 0 12px; }
-.ag-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:12px; }
-.ag-card { border:1px solid var(--wb-hairline); background:var(--wb-panel); border-radius:10px; padding:12px 14px; display:flex; flex-direction:column; gap:6px; min-width:0; }
-.ag-card.warn { border-left:3px solid var(--warn); }
-.ag-card.bad { border-left:3px solid var(--bad); background:var(--bad-bg); }
-.ag-card p { margin:0; }
-.ag-title { font-size:14px; }
-.ag-about { font-size:13px; }
-.ag-actions { margin-top:4px; gap:6px; }
-.ag-actions .mono { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.ag-instr pre, .ag-edit textarea { white-space:pre-wrap; font-size:12.5px; }
-.ag-instr pre { background:var(--well); border:1px solid var(--wb-hairline); border-radius:7px; padding:8px; max-height:220px; overflow:auto; margin:6px 0 0; }
-.ag-steps { display:flex; flex-direction:column; gap:4px; }
-.ag-cmd { display:flex; align-items:center; gap:8px; background:var(--well); border:1px solid var(--wb-hairline); border-radius:7px; padding:4px 8px; min-width:0; }
-.ag-cmd code { flex:1; overflow-x:auto; white-space:nowrap; font-size:12px; }
-.ag-more ul { margin:6px 0 0; padding-left:18px; display:flex; flex-direction:column; gap:4px; }
-.ag-more .ag-cmd { display:inline-flex; }
-.ag-edit { max-width:none; margin-bottom:14px; display:flex; flex-direction:column; gap:10px; }
-.ag-edit h3 { margin:0; }
-.ag-edit textarea { width:100%; min-height:140px; }
-@media (max-width:640px) { .ag-grid { grid-template-columns:minmax(0, 1fr); } }
