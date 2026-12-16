@@ -117,6 +117,14 @@ impl Engine {
             Ok((id, n.map_or(1, |n| n["n"].as_i64().unwrap_or(1))))
         })?;
         self.meter_begin(turn_id, &task, &agent, by);
+        // Messages from other agents that wait for this item are told before what started the turn.
+        if let Some(told) = self.messages_at_turn_start(task_id, turn_id) {
+            extra.messages = if extra.messages.is_empty() {
+                told
+            } else {
+                format!("{}\n\n{told}", extra.messages)
+            };
+        }
         extra.mentions =
             composer::mentions_in(text, Path::new(task["worktree"].as_str().unwrap_or("")));
         let ctx = TurnCtx {
@@ -192,6 +200,8 @@ impl Engine {
                     }
                     // A message the person wrote while this turn ran goes now.
                     me.send_queued(ctx.task_id);
+                    // Else a message from another agent that waits and asks for an answer starts the next turn.
+                    me.messages_after_turn(ctx.task_id);
                 }));
                 if ran.is_err() {
                     me.abandon_turn(&live, &ctx, "Workroom hit a fault of its own in this turn");
@@ -425,7 +435,7 @@ impl Engine {
         // find itself: a `.mcp.json` in the work copy, its own `.claude.json`, a plugin's. With no tools there is
         // no list, and so no server at all.
         // `--mcp-config` takes every word up to the next flag, so the flag after it must stay where it is.
-        if !agent.mcp.is_empty() {
+        if !agent.mcp.is_empty() || self.messaging_for(ctx.task_id) {
             add(&["--mcp-config", entry::FENCED_MCP_CONFIG]);
         }
         add(&["--strict-mcp-config"]);
@@ -786,6 +796,7 @@ impl Engine {
                 // message typed while it works to the model once its tool calls end, within the same turn.
                 if v["parent_tool_use_id"].is_null() {
                     self.steer(live, None);
+                    self.steer_messages(live);
                 }
             }
             "control_request" => self.on_control(live, ctx, &v),
