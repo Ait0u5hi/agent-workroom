@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A person can run the step an item is in again: `POST /api/tasks/N/move {"step": "ID", "again": true}` enters
+  it once more, with its prompt and its `enter` actions. Before, an item whose step's agent could not start (a
+  model server's error, say) could only be moved away and back; a message to it reached the agent without the
+  step's prompt.
 - A session whose next turn ran a different sandbox (a step that only reads after one that builds, or back) lost
   its network: the last turn's proxy, ending after the new one had started at the same path, removed the new
   one's socket, so every later turn failed with "relay.sock: No such file or directory" until a restart. A proxy

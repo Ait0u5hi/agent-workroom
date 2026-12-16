@@ -2337,6 +2337,17 @@ def workflows(base, others):
               and all(e["detail"]["workflow"] == "build" and e["detail"]["workflow_sha"] == sha1 and e["detail"]["org"] == "default" for e in mine) and mine[-1]["detail"]["visits"] == 3,
               "each move is in the record by the person, with the steps, the workflow, its version and the organization; visits are counted, and a person's move is not held by the cap",
               str([(e["actor"], e["detail"]) for e in mine])[:500])
+        # Again: the step the task is in is entered once more, as a move, and its agent starts again. It is how a
+        # person runs a step whose start failed; a message to the item does not set off the step's actions.
+        turns_before = len(h.task(tid)["turns"])
+        bad = [h.call("POST", f"/api/tasks/{tid}/move", body) for body in ({"step": "todo", "again": True}, {"step": "make", "again": "yes"})]
+        again = (h.ok("POST", f"/api/tasks/{tid}/move", {"step": "make", "again": True}), h.wait(tid, rested))[0]
+        va, last = h.task(tid), moves(tid)[-1]["detail"]
+        check([b[0] for b in bad] == [400, 400] and "once more" in bad[0][1].get("error", "") and row(tid)["step"] == "make"
+              and (again["again"], again["visits"]) == (True, 4) and (last["from"], last["to"], last["again"], last["visits"]) == ("make", "make", True, 4)
+              and len(va["turns"]) == turns_before + 1 and any("Making started again by a person." == e["data"].get("text") for e in va["events"]),
+              "a person runs the step a task is in again: it is a move in the record, counted as a visit, and the step's agent starts again; again names only that step",
+              json.dumps({"bad": bad, "again": {k: again.get(k) for k in ("again", "visits")}, "last": last, "turns": [len(va["turns"]), turns_before]})[:700])
         busy = h.ok("POST", "/api/tasks", {"project_id": pb, "title": "Busy", "prompt": "sleep 3\nsay hi"})["id"]
         h.ok("POST", f"/api/tasks/{busy}/start")
         status, said = h.call("POST", f"/api/tasks/{busy}/move", {"step": "make"})
