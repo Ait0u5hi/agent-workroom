@@ -74,6 +74,12 @@ export function BlockView({ b }: { b: Block }) {
           {r.lines.length ? <div className="sub">{r.lines.map((x, i) => <div key={i}>{x}</div>)}</div> : null}</div>)}</div>
       </details>;
     case "event": return <div className={`event${b.cls ? ` ${b.cls}` : ""}`} data-kind={b.kind}>{b.text}</div>;
+    // A turn that a message from another item's agent started, not the person: one quiet line that links the sender.
+    case "wake": return <div className="event wake" data-kind="wake">
+      <span>{`Started by ${b.text} from `}</span>
+      {b.from.map((f, i) => <span key={`${f.item}-${i}`}>{i ? ", " : ""}{f.name} (<a href={`#task-${f.item}`} title={`Open item ${f.item}`}>{`item ${f.item}`}</a>)</span>)}
+      <span>{b.ts ? ` · ${hm(b.ts)}` : ""}</span>
+    </div>;
     case "turnEnd": return <div className={`turn-end ${b.bad ? "bad" : ""}`} data-kind="result">{b.text}</div>;
     case "check":
       return <details className={`event check ${b.passed ? "ok" : "bad"}`} data-kind="check" open={(!b.passed && !!b.output) || undefined}>

@@ -327,6 +327,8 @@ function CardView({ card, app, now, lanes, dragging, onDown, onOpen, onMove }: {
         {s === "discarded"
           ? <span className="text-xs text-muted-foreground">Discarded</span>
           : s && <StateBadge state={s} className="px-2 py-0.5" />}
+        {app?.messages_held ? <a href={`#task-${card.id}`} data-no-drag data-held-messages={app.messages_held} title="Messages between agents held for you: open the item's Messages"
+          className="wb-num rounded-full bg-wb-s-amber-bg px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-wb-s-amber focus-visible:outline-2 focus-visible:outline-ring">{app.messages_held === 1 ? "message held" : `${app.messages_held} messages held`}</a> : null}
         {s === "running" && since && <span className="wb-num font-mono text-xs text-primary tabular-nums" title="How long it has been running">{elapsed(Math.max(0, Math.floor(now / 1000 - since)))}</span>}
         <span className="ml-auto font-mono text-[11px] text-muted-foreground">#{card.id}</span>
       </div>

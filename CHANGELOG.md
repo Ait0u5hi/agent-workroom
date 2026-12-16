@@ -4,6 +4,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The page shows messages between agents. Each item has a Messages tab: what its agent sent and was sent (from and
+  to whom, with a link to that item, the words, whether it waits, was given, is held or was dropped, and whether it
+  asks for an answer), and the items it can message. A held message shows why, in the item's head, on its item in the
+  side column and the board, and in Needs you, each with Release and Drop (Drop asks first). A turn a message
+  started shows as one line in the conversation, with a link to the sender's item. Settings names `messages.reach`
+  in words, and an agent's page offers what it may do with messages where Workroom's agents have that key.
+  `/api/state` gives `held_messages` and each task's `messages_held`.
 - A local-model account starts Claude Code with `ENABLE_TOOL_SEARCH=false`, so MCP tools are sent to the server
   whole. With tool search on, the program's search answered with a `tool_reference` part that a llama.cpp server
   (Qwen 4's template) refused with a 500, and every turn that used an MCP tool, the message tools included,

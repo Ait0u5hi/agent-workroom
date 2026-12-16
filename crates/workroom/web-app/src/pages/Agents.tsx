@@ -34,17 +34,26 @@ import { Page } from "./Page";
 type Agent = {
   id: string; ok: boolean; file?: string; problem?: string;
   name: string; about: string; kind: string; account: string; model: string; effort: string; mode: string; tools: string[]; instructions: string;
+  // What it may do with messages between agents (docs/messages.md); "" is both. Absent where Workroom has no such key yet.
+  messages?: string;
 };
 type Draft = Omit<Agent, "ok" | "file" | "problem" | "id"> & { id?: string };
-const BLANK: Draft = { name: "", about: "", kind: "claude", account: "", model: "", effort: "", mode: "", tools: [], instructions: "" };
+const BLANK: Draft = { name: "", about: "", kind: "claude", account: "", model: "", effort: "", mode: "", tools: [], instructions: "", messages: "" };
 const draftOf = (a: Agent): Draft => ({ id: a.id, name: a.name, about: a.about ?? "", kind: a.kind, account: a.account ?? "", model: a.model ?? "",
-  effort: a.effort ?? "", mode: a.mode ?? "", tools: a.tools ?? [], instructions: a.instructions ?? "" });
+  effort: a.effort ?? "", mode: a.mode ?? "", tools: a.tools ?? [], instructions: a.instructions ?? "", messages: a.messages === "both" ? "" : a.messages ?? "" });
 const same = (a: Draft, b: Draft) => JSON.stringify({ ...a, tools: [...a.tools].sort() }) === JSON.stringify({ ...b, tools: [...b.tools].sort() });
 
 const MODES: PickOption[] = [
   { value: "", label: "Asks first", description: "Each change and command waits for your answer, as your rules say" },
   { value: "accept-edits", label: "Edits without asking", description: "Changes files in its own copy without asking; commands still ask" },
   { value: "plan", label: "Plans first", description: "Says what it would do before it changes anything" },
+];
+// What an agent may do with messages between agents; it only narrows what Settings allows every agent.
+const MESSAGES: PickOption[] = [
+  { value: "", label: "Sends and is messaged", description: "It may message other items’ agents, and they may message it" },
+  { value: "send", label: "Sends only", description: "It may message others; no agent messages it, and it cannot ask for an answer" },
+  { value: "receive", label: "Is messaged only", description: "Other agents may message it; it sends none" },
+  { value: "off", label: "No messages", description: "It is given no message tools" },
 ];
 const MODE_WORDS: Record<string, string> = { "": "Asks first", ask: "Asks first", "accept-edits": "Edits without asking", plan: "Plans first" };
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
@@ -178,8 +187,8 @@ function money(b: any) {
   return `${amount} ${per}`;
 }
 
-function AgentPanel({ org, orgName, start, kinds, onClose, onSaved }: {
-  org: string; orgName: string; start: Agent | null; kinds: any[]; onClose: () => void; onSaved: (id: string) => void;
+function AgentPanel({ org, orgName, start, kinds, messagesKnown, onClose, onSaved }: {
+  org: string; orgName: string; start: Agent | null; kinds: any[]; messagesKnown: boolean; onClose: () => void; onSaved: (id: string) => void;
 }) {
   const st = useAppState();
   const programs: any[] = usePrograms().data?.agents ?? [];
@@ -246,7 +255,8 @@ function AgentPanel({ org, orgName, start, kinds, onClose, onSaved }: {
     if (start && !dirty) { toast("Nothing has changed."); return; }
     setBusy(true);
     const base = org === "default" ? "/api/agents" : `/api/orgs/${org}/agents`;
-    const body = { name: d.name.trim(), about: d.about.trim(), kind: d.kind, account: d.account, model: d.model.trim(), effort: d.effort, mode: d.mode, tools: d.tools, instructions: d.instructions };
+    const body = { name: d.name.trim(), about: d.about.trim(), kind: d.kind, account: d.account, model: d.model.trim(), effort: d.effort, mode: d.mode, tools: d.tools, instructions: d.instructions,
+      ...(messagesKnown ? { messages: d.messages ?? "" } : {}) };
     const r = await act(() => api<{ agent: Agent }>("POST", start ? `${base}/${start.id}` : base, body), start ? `Saved ${body.name}.` : `Added ${body.name} to ${orgName}.`);
     setBusy(false);
     if (r) { await again(org); onSaved(r.agent.id); }
@@ -337,6 +347,11 @@ function AgentPanel({ org, orgName, start, kinds, onClose, onSaved }: {
         <Row label="Starts by">
           <div id="ag-mode"><Picker name="agent-mode" className="max-w-none" label="Starts by" options={MODES} value={d.mode === "ask" ? "" : d.mode} onChange={(v) => set("mode", v)} /></div>
         </Row>
+        {messagesKnown ? (
+          <Row label="Messages" help={"With the agents of other items, as Settings allows every agent. Every message is in the record."}>
+            <div id="ag-messages"><Picker name="agent-messages" className="max-w-none" label="Messages" options={MESSAGES} value={d.messages ?? ""} onChange={(v) => set("messages", v)} /></div>
+          </Row>
+        ) : null}
         <Row label="Standing instructions" htmlFor="ag-instructions" help="Given to it with every task it starts, after its organization’s notes and before the project’s own.">
           <Textarea id="ag-instructions" rows={6} value={d.instructions} onChange={(e) => set("instructions", e.target.value)}
             placeholder="In your own words, e.g. Look for what a change breaks before what it adds." />
@@ -476,6 +491,8 @@ export default function AgentsPage() {
   const [open, setOpen] = useState<string | null>(null);
   const [n, setN] = useState(0);
   const agents: Agent[] = q.data?.agents ?? [];
+  // The messages choice shows only where Workroom's agents carry the key.
+  const messagesKnown = agents.some((a) => a.ok && "messages" in a);
   const kinds: any[] = q.data?.kinds ?? [];
   const shown = open === null ? null : open === "" ? null : agents.find((a) => a.id === open) ?? null;
   const panelOpen = open !== null && (open === "" || !!shown);
@@ -484,7 +501,7 @@ export default function AgentsPage() {
   const canStart = org !== "default" ? "New task offers the built-in organization’s agents for now" : !hasProjects ? "Add a project first" : null;
 
   const panel = panelOpen ? (
-    <AgentPanel key={`${open}-${n}`} org={org} orgName={orgName} start={shown} kinds={kinds} onClose={() => setOpen(null)} onSaved={(id) => show(id)} />
+    <AgentPanel key={`${open}-${n}`} org={org} orgName={orgName} start={shown} kinds={kinds} messagesKnown={shown ? shown.ok && "messages" in shown : messagesKnown} onClose={() => setOpen(null)} onSaved={(id) => show(id)} />
   ) : null;
 
   return (
