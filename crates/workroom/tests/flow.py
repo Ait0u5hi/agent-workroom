@@ -5221,6 +5221,9 @@ def messages(base, others):
         h.ok("POST", "/api/agents", {"name": name, "kind": "claude", "messages": word})
     agents_files = {a["id"]: a for a in h.ok("GET", "/api/agents")["agents"]}
     check(agents_files["teller"]["messages"] == "send", "an agent file keeps what its agent may do with messages", str(agents_files.get("teller"))[:300])
+    h.ok("POST", "/api/agents/quiet", {"name": "Quiet", "kind": "claude", "about": "changed by a page that does not know the key"})
+    check({a["id"]: a for a in h.ok("GET", "/api/agents")["agents"]}["quiet"]["messages"] == "off",
+          "a change that does not send the key keeps the agent's word: nothing is widened by leaving it out", "")
     status, said = h.call("POST", "/api/agents", {"name": "Odd", "kind": "claude", "messages": "sometimes"})
     check(status == 400 and "messages is one of" in said.get("error", ""), "a word that is not one of the four is refused", str(said))
     made = {}
