@@ -23,6 +23,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   repeated, so a key pasted into a workflow of an organization's folder no longer travels with it. A text with one is
   refused by `POST /api/orgs/ORG/workflows`, said as NOT USED by `workroom config workflows`, and no task is made on
   the file. The words "basic" and "bearer" in a workflow's own prose are not taken for a key.
+- `workroom config account ID list | get KEY | set KEY VALUE | unset KEY` changes the keys of an account that is
+  in the settings file already (`kind`, `label`, `login_dir`, `program`, `base_url`, `model`, `api`, `key_header`,
+  `context_tokens`). A change is saved only when the whole file passes the checks it is read with; a value they
+  refuse leaves the file as it was and ends with 1. `set key` and the other names of a key are refused, pointing at
+  `workroom config account ID key`, which keeps the key out of the file. Before, an account's keys could only be
+  changed over the API or by hand in the file.
 - Agents can message each other. The agent of every item is given three tools Workroom serves itself
   (`list_peers`, `send_message`, `read_messages`) and can tell or ask the agent of another item of the same
   project. A question starts an idle agent; a note waits for its next turn; a working Claude Code agent is given it
