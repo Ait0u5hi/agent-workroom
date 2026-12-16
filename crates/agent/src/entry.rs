@@ -42,7 +42,7 @@ pub const SYSTEM_CERTS: [&str; 4] = [
 /// The programs' places inside the fence when there are no tool folders (the fence sets the same).
 const FENCED_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 /// Folders of a home folder that hold keys or sign-ins of well-known programs. None is shown to an agent as tools.
-const PRIVATE_FOLDERS: [&str; 19] = [
+const PRIVATE_FOLDERS: [&str; 20] = [
     ".aws",
     ".azure",
     ".cargo",
@@ -55,6 +55,7 @@ const PRIVATE_FOLDERS: [&str; 19] = [
     ".gemini",
     ".gnupg",
     ".gradle",
+    ".hermes",
     ".kube",
     ".local/share/keyrings",
     ".m2",
@@ -214,6 +215,9 @@ pub struct AgentEntry {
     /// fence shows it. Empty for every entry of the settings themselves; [`AgentEntry::with_mcp`] fills it for one
     /// task.
     pub mcp: Vec<crate::mcp::McpUse>,
+    /// Hermes Agent's install, for an entry of that kind (`hermes.rs`): the Python that is started in place of the
+    /// launcher found on PATH, and the folders shown for it.
+    pub hermes: Option<crate::hermes::Install>,
 }
 
 impl AgentEntry {
@@ -392,8 +396,32 @@ impl AgentEntry {
         Ok(())
     }
 
+    /// The program this machine starts for the agent: Hermes' Python for Hermes Agent, else the program itself.
+    pub fn run_program(&self) -> &Path {
+        match &self.hermes {
+            Some(h) => &h.python,
+            None => &self.program,
+        }
+    }
+
+    /// The read-only binds that show the program in the fence (source, destination): the program file at
+    /// [`AgentEntry::fenced_program`], or Hermes' install folders at their own paths.
+    pub fn program_binds(&self) -> Vec<(String, String)> {
+        match &self.hermes {
+            Some(h) => h.binds(),
+            None => vec![(
+                self.program.to_string_lossy().into_owned(),
+                self.fenced_program(),
+            )],
+        }
+    }
+
     /// The path of the program inside the fence.
     pub fn fenced_program(&self) -> String {
+        if let Some(h) = &self.hermes {
+            // A Python environment works only from where it was made, so it is shown at its own path.
+            return h.python.to_string_lossy().into_owned();
+        }
         let name = self
             .program
             .file_name()
@@ -426,6 +454,10 @@ impl AgentEntry {
     /// show (an npm install's `#!/usr/bin/env node` launcher, with node in a home folder). The fence shows the program
     /// file alone, the system's /usr and the tool folders.
     pub fn program_problem(&self) -> Option<String> {
+        if self.hermes.is_some() {
+            // Its Python and the folders it needs are shown with it (`hermes.rs`).
+            return None;
+        }
         let mut head = [0u8; 256];
         let n = std::fs::File::open(&self.program)
             .and_then(|mut f| std::io::Read::read(&mut f, &mut head))
@@ -724,6 +756,9 @@ pub fn agent_from_lookup(
                 "agent.args is for an ACP agent; Claude Code is started by Workroom's own words"
                     .into(),
             ),
+            Some(s) if kind == AgentKind::Hermes && !s.trim().is_empty() => return Err(
+                "agent.args is not for Hermes Agent: Workroom starts it in its ACP mode by Hermes' own start-up".into(),
+            ),
             Some(s) => s.split_whitespace().map(str::to_string).collect(),
             None => kind.acp_args().iter().map(|s| s.to_string()).collect(),
         };
@@ -754,6 +789,33 @@ pub fn agent_from_lookup(
         ))?;
         extra_ro.push((src.to_string(), dst.to_string()));
     }
+    let hermes = if kind == AgentKind::Hermes {
+        if var(MODEL_SERVER_VAR).is_none() {
+            return Err(format!(
+                "{} runs in Workroom on a model server of your own: add an account with kind = \"hermes\", \
+                 base_url and model, and name that account in agent.kinds",
+                kind.name()
+            ));
+        }
+        let home =
+            home_dir.ok_or("HOME is not set, so Hermes Agent's install cannot be checked")?;
+        let home = settled(home);
+        let mut private: Vec<PathBuf> = PRIVATE_FOLDERS
+            .iter()
+            .filter(|n| **n != ".hermes")
+            .map(|n| home.join(n))
+            .collect();
+        private.push(data.to_path_buf());
+        private.extend(login_file.iter().cloned());
+        private.extend(kept.iter().cloned());
+        Some(crate::hermes::find(&program, &home, &private)?)
+    } else {
+        None
+    };
+    let args = match &hermes {
+        Some(h) => h.args(),
+        None => args,
+    };
     let mut tools = Vec::new();
     for item in var("WORKROOM_AGENT_TOOLS")
         .unwrap_or_default()
@@ -783,8 +845,13 @@ pub fn agent_from_lookup(
         kept: kept.to_vec(),
         server: None,
         mcp: vec![],
+        hermes,
     })
 }
+
+/// Set, by the settings, for an agent that runs as a local-model account: Hermes Agent runs only as one
+/// ([`AgentKind::needs_model_server`]). Never read from the environment of the program itself.
+pub const MODEL_SERVER_VAR: &str = "WORKROOM_AGENT_MODEL_SERVER";
 
 #[cfg(test)]
 mod tests {
@@ -1052,6 +1119,7 @@ mod tests {
             kept: vec![me.join("signs")],
             server: None,
             mcp: vec![],
+            hermes: None,
         };
         let program =
             |id: &str, command: &str| McpServer::parse(id, command, &[], &[], "").unwrap();
@@ -1159,6 +1227,7 @@ mod tests {
             kept: vec![],
             server: None,
             mcp: vec![],
+            hermes: None,
         };
         let data = me.join(".local/share/workroom");
         assert_eq!(agent.check_tools(&data), Ok(()));
@@ -1331,6 +1400,7 @@ mod tests {
             kept: vec![],
             server: None,
             mcp: vec![],
+            hermes: None,
         };
         assert_eq!(agent.fenced_path(), None);
         agent.tools = vec![base.join("me/node"), base.join("me/plain")];

@@ -7,7 +7,9 @@
 //! empty folder of the system's temporary folder, with an empty home folder, both removed afterwards; it ends when
 //! Workroom does. It gets only the variables a turn gives it besides `PATH` and `HOME`: it sees no project and no
 //! sign-in, so there is nothing it could spend or read. An ACP agent that wants a sign-in before it opens a
-//! conversation (Antigravity and Copilot do) says only what `initialize` says, and its menus fill at its first turn. A task's own report, from its turns, comes before this one.
+//! conversation (Antigravity and Copilot do) says only what `initialize` says, and its menus fill at its first turn.
+//! Hermes Agent is asked only `initialize`: its `session/new` starts a background service of its own and looks for
+//! models on the network, which this ask, outside the sandbox, is not for. A task's own report, from its turns, comes before this one.
 
 use super::*;
 use std::io::{BufRead, BufReader};
@@ -61,7 +63,7 @@ pub(super) fn probe(
         std::fs::create_dir(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
     }
     let acp = agent.protocol() == Protocol::Acp;
-    let mut cmd = Command::new(&agent.program);
+    let mut cmd = Command::new(agent.run_program());
     if acp {
         cmd.args(&agent.args);
     } else {
@@ -94,6 +96,14 @@ pub(super) fn probe(
         .process_group(0);
     if !acp {
         cmd.env("CLAUDE_CONFIG_DIR", home.join(".claude"));
+    }
+    if agent.hermes.is_some() {
+        // As in a turn: its own folder, and a folder for its install's state, so it repairs and builds nothing.
+        let state = room.0.join("state");
+        std::fs::create_dir(&state)
+            .map_err(|e| format!("could not make {}: {e}", state.display()))?;
+        cmd.env("HERMES_HOME", home.join(".hermes"))
+            .env("HERMES_INSTALL_STATE_DIR", state);
     }
     // SAFETY: the closure runs in the child between fork and exec and makes one system call (prctl), which is
     // async-signal-safe; it touches no memory of the parent's. The program ends when Workroom does.
@@ -215,6 +225,9 @@ pub(super) fn probe(
                 report["images"] = json!(r["agentCapabilities"]["promptCapabilities"]["image"]
                     .as_bool()
                     .unwrap_or(false));
+                if !agent.kind.probe_opens_session() {
+                    break Ok(());
+                }
                 let new = json!({"jsonrpc": "2.0", "id": 2, "method": "session/new",
                     "params": {"cwd": work.to_string_lossy(), "mcpServers": []}});
                 if send(&new).is_err() {

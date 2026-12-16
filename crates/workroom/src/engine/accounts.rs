@@ -114,6 +114,11 @@ impl Engine {
             if kind == AgentKind::Acp && agent.is_none() {
                 continue;
             }
+            // Nor has an agent that runs only on a model server of the person's own a login of its own: its accounts
+            // are its rows.
+            if kind.needs_model_server() {
+                continue;
+            }
             let login_file = agent
                 .and_then(|a| a.login_file.clone())
                 .or_else(|| kind.sign_in().zip(home.as_ref()).map(|(f, h)| h.join(f)));

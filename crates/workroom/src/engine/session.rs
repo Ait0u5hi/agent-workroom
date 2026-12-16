@@ -317,10 +317,7 @@ impl Engine {
         let net = !agent.egress.is_empty() || agent.server.is_some();
         start.relay = net;
         start.socat_bridge = net;
-        start.ro_binds.push((
-            agent.program.to_string_lossy().into_owned(),
-            agent.fenced_program(),
-        ));
+        start.ro_binds.extend(agent.program_binds());
         // The sign-in is shown through a folder of Workroom's (`entry::SignInShown`). An agent other than Claude Code
         // has no wall of its own, so for it the file is there only until its conversation is open. Claude Code's stays
         // for the turn, behind its wall, and a renewed sign-in replaces it while the turn runs. Where a folder cannot
@@ -407,6 +404,37 @@ impl Engine {
                 ptrace_scope().as_deref(),
             )
         };
+        // Hermes Agent: its managed settings, which win over any it writes for itself, from a folder of Workroom's that
+        // the sandbox cannot write (`agent::hermes`), and a folder of its own for the state of its install.
+        let hermes_state = login.join(".hermes-install-state");
+        if agent.hermes.is_some() {
+            let managed = self.home.join("hermes").join(format!("s{sid}"));
+            let base_url = match &agent.server {
+                Some(server) if server.bridged() => fence::bwrap::SANDBOX_PROXY_URL.to_string(),
+                Some(server) => server.base_url(),
+                None => String::new(),
+            };
+            let text = match &agent.server {
+                Some(server) => agent::hermes::managed_config(server, &base_url),
+                None => {
+                    return Err(no(
+                        409,
+                        "Hermes Agent runs only as an account with a model server of your own",
+                    ))
+                }
+            };
+            make_private_dir(&managed)
+                .and_then(|()| {
+                    std::fs::write(managed.join("config.yaml"), text)
+                        .map_err(|e| format!("cannot write {}: {e}", managed.display()))
+                })
+                .map_err(|e| fail("Hermes Agent's settings could not be written", e))?;
+            start.ro_binds.push((
+                managed.to_string_lossy().into_owned(),
+                agent::hermes::FENCED_MANAGED_DIR.to_string(),
+            ));
+            make_private_dir(&hermes_state).map_err(|e| no(500, e))?;
+        }
         let mut env = BTreeMap::new();
         // The agent's own folder: Claude Code's settings folder, or another program's home folder. It is kept with
         // the session, so a conversation can be resumed in the next turn.
@@ -414,6 +442,23 @@ impl Engine {
         env.insert(own.to_string(), login.to_string_lossy().into_owned());
         for (name, value) in agent.kind.env() {
             env.insert(name.to_string(), value.to_string());
+        }
+        if agent.hermes.is_some() {
+            // Its own folder in the session's, its managed settings where the sandbox shows them, and the folder a
+            // sandbox launcher names for its install's state: Hermes then runs on the Python it was given and
+            // repairs, updates and builds nothing.
+            env.insert(
+                "HERMES_HOME".into(),
+                login.join(".hermes").to_string_lossy().into_owned(),
+            );
+            env.insert(
+                "HERMES_MANAGED_DIR".into(),
+                agent::hermes::FENCED_MANAGED_DIR.into(),
+            );
+            env.insert(
+                "HERMES_INSTALL_STATE_DIR".into(),
+                hermes_state.to_string_lossy().into_owned(),
+            );
         }
         // Not CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: with it the program (2.1.339) puts empty .env, package.json and lock
         // files into every work folder and commands cannot change them. There is no
@@ -436,6 +481,19 @@ impl Engine {
         if let Some(server) = agent.server.as_ref().filter(|_| claude) {
             for (name, value) in server.env(fence::bwrap::SANDBOX_PROXY_URL) {
                 env.insert(name.to_string(), value);
+            }
+        }
+        // Hermes is told its server in its managed settings; for one behind the bridge it speaks to the bridge itself,
+        // never through a proxy, which refuses a request that names a place.
+        if let Some(server) = agent
+            .server
+            .as_ref()
+            .filter(|s| agent.hermes.is_some() && s.bridged())
+        {
+            for (name, value) in server.env(fence::bwrap::SANDBOX_PROXY_URL) {
+                if name.contains("PROXY") || name.contains("proxy") {
+                    env.insert(name.to_string(), value);
+                }
             }
         }
         start.env = env;
@@ -737,6 +795,7 @@ mod tests {
             kept: vec![],
             server: None,
             mcp: vec![],
+            hermes: None,
         };
         let mut ruled = a.clone();
         ruled.rules.edits = Answer::Allow;

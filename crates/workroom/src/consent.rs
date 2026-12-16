@@ -1306,6 +1306,7 @@ mod tests {
             kept: vec![],
             server: None,
             mcp: vec![],
+            hermes: None,
         };
         let before = Facts::of(&agent, &dir);
         assert_eq!(before.program, "/usr/local/bin/claude");
@@ -1408,6 +1409,7 @@ mod tests {
             kept: vec![],
             server: None,
             mcp: vec![],
+            hermes: None,
         };
         let own = || {
             BTreeMap::from([(
@@ -1477,6 +1479,7 @@ mod tests {
             kept: vec![],
             server: None,
             mcp: vec![],
+            hermes: None,
         };
         let choices = BTreeMap::from([
             (("".to_string(), "copilot".to_string()), copilot.clone()),
@@ -1574,6 +1577,7 @@ mod tests {
             kept: vec![],
             server,
             mcp: vec![],
+            hermes: None,
         };
         let server = |key: Option<&str>| agent::server::ModelServer {
             scheme: if key.is_some() {
@@ -1908,6 +1912,7 @@ mod tests {
             kept: vec![],
             server: None,
             mcp: vec![],
+            hermes: None,
         };
         let own = |keys: &[&'static str]| {
             BTreeMap::from([(

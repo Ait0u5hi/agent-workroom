@@ -15,6 +15,7 @@ dependencies = [
  "fence",
  "proxy",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
