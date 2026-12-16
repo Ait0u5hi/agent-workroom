@@ -235,7 +235,7 @@ export function AddProjectDialog() {
   const pick = (p: string) => { if (path.current) path.current.value = p; void checkProject(p); };
   return (
     <div className="panel add-project" role="dialog" aria-modal="true" aria-labelledby="project-dialog-title">
-      <h2 id="project-dialog-title">Add a project</h2>
+      <h2 className="text-balance" id="project-dialog-title">Add a project</h2>
       <p className="dim small">A project is a folder on this machine that agents work in: a program, a book, research, a design, any work that is files. Workroom checks the folder first and tells you what adding it will do.</p>
       <Picker id="project-picker" className="picker" onPick={pick} open={opened} />
       <label className="field ap-typed" htmlFor="project-path">Or type a folder's path</label>
@@ -265,7 +265,7 @@ export function ProjectCheckDialog() {
   };
   return (
     <div className="panel first-project" role="dialog" aria-modal="true" aria-labelledby="pc-title">
-      <h2 id="pc-title">{v.already ? `${v.name} is already a project` : `Add ${v.name} as a project?`}</h2>
+      <h2 className="text-balance" id="pc-title">{v.already ? `${v.name} is already a project` : `Add ${v.name} as a project?`}</h2>
       <p className="dim">Workroom checked the folder before it becomes a project, and changed nothing in it.</p>
       <div id="pc-path" className="mono pc-path">{v.path}</div>
       <div id="pc-body"><ChecksTable v={v} /></div>

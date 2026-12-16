@@ -8,4 +8,10 @@ kit (`../workbench/`) is the part pinned to the workbench.
 
 Changed here for Workroom: `sonner.tsx` is left out (the page's toasts are its own strip, `src/lib/sonner-shim.ts`), and
 the side column turns into a sheet at Workroom's phone width, 640px and less (`hooks/use-mobile.ts` and the `md:`
-classes of `sidebar.tsx`, now `min-[641px]:`).
+classes of `sidebar.tsx`, now `min-[641px]:`). Motion follows the
+theme (`--wb-dur-micro` for hover and press, `--wb-dur` with `ease-wb` for menus, popovers, selects, dialogs and sheets,
+none under `motion-reduce`, marked `!` so it wins over the open state's animation): the `duration-100`/`150`/`200`
+classes and the menus' and selects' `animate-none!` are replaced, and `transition-all` (button, tabs, switch, sidebar
+rail) names its properties. `DropdownMenuContent` also passes `collisionPadding` to its positioner. `command.tsx` marks
+the highlighted item with `data-[selected=true]:` instead of `data-selected:`: cmdk writes `data-selected="false"` on
+every other item, which the bare attribute variant matched, so every row of a list looked highlighted.

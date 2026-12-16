@@ -6,9 +6,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { act, api } from "../lib/api";
 import { loadState, useAppState } from "../lib/appState";
-import { Icon } from "../lib/icons";
 import { byId, hide, show, useOpen } from "../lib/overlay";
-import { Pick, type Option } from "../lib/Pick";
+import { Bot, Cpu, FolderGit2, MessageSquare, ShieldCheck, Users } from "lucide-react";
+import { Choose, type Option } from "../lib/Choose";
 import { go } from "../lib/route";
 
 // The choices on file edits for a new task, as the person's rules leave them.
@@ -56,13 +56,11 @@ export function AgentModel({ idPrefix, st, projectId, kind, model, onKind, onMod
   const models = modelOptionsFor(st, projectId, kindNow);
   const modelNow = models.some(([v]) => v === model) ? model : "";
   const one = kinds.length < 2;
-  // Keyed by its choices: the browser's drawn list keeps the chosen choice's old words when a list changes under it
-  // (the agent's report arriving), so a new list is a new menu.
   return <>
-    <label className="chip-select" title={one ? "The agent this project runs. Settings, Agent, More agents to choose adds Antigravity or Copilot." : "The agent program that does this task"}>
-      Agent <Pick key={kinds.map((o) => o.join("|")).join()} id={`${idPrefix}-kind`} aria-label="Agent" value={kindNow} disabled={one} onChange={(e) => onKind(e.target.value)} options={kinds} /></label>
-    <label className="chip-select" title="The model the agent uses; it can be changed later in the task's reply box">
-      Model <Pick key={models.map((o) => o.join("|")).join()} id={`${idPrefix}-model`} aria-label="Model" value={modelNow} onChange={(e) => onModel(e.target.value)} options={models} /></label>
+    <Choose id={`${idPrefix}-kind`} name={`${idPrefix}-kind`} label="Agent" icon={Bot} value={kindNow} disabled={one} onChange={onKind} options={kinds}
+      title={one ? "The agent this project runs. Settings, Agent, More agents to choose adds Antigravity or Copilot." : "The agent program that does this task"} />
+    <Choose id={`${idPrefix}-model`} name={`${idPrefix}-model`} label="Model" icon={Cpu} value={modelNow} onChange={onModel} options={models}
+      title="The model the agent uses; it can be changed later in the task's reply box" />
   </>;
 }
 // What a task form sends for its agent and model: the empty kind is the project's own.
@@ -159,7 +157,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
   };
   return (
     <div className="panel narrow" role="dialog" aria-modal="true" aria-labelledby="task-dialog-title">
-      <div className="row"><h2 id="task-dialog-title">{carry ? "Make a task from this chat" : chat ? "New quick chat" : "New task"}</h2></div>
+      <div className="row"><h2 className="text-balance" id="task-dialog-title">{carry ? "Make a task from this chat" : chat ? "New quick chat" : "New task"}</h2></div>
       <p id="task-dialog-help" className="dim small">{carry ? "Pick the project. The prompt holds what was said in the chat: say what to do now at its end."
         : chat ? "Ask an agent anything, with no project. It works in a scratch folder of its own, in the sandbox. A chat that turns into work can become a task on a project later."
         : "A task is a prompt plus a project. You watch it, answer what it asks, then read the change."}</p>
@@ -167,11 +165,11 @@ export function NewTask({ el }: { el: HTMLElement }) {
         <label className="field">{chat ? "What do you want to ask?" : "What should the agent do?"}<textarea id="task-prompt" placeholder={chat ? "Ask or describe anything" : "Describe the work"} value={prompt} onChange={(e) => setPrompt(e.target.value)} /></label>
         <label className="field">{chat ? "Title (optional)" : "Title"}<input id="task-title" type="text" placeholder="A few words for the list" autoComplete="off" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
         <div className="row chips">
-          <label className="chip-select" title="Project"><Icon name={chat ? "chat" : "branch"} /><Pick id="task-project" aria-label="Project" value={chosen} onChange={(e) => setProject(e.target.value)} options={options} /></label>
-          {agents.length && !chat ? <label className="chip-select" title="A named agent from the Agents page: its program, model, mode and instructions">
-            <Icon name="people" />As <Pick id="task-named" aria-label="Named agent" value={namedNow ? named : ""} onChange={(e) => pickNamed(e.target.value)} options={namedOptions(agents)} /></label> : null}
+          <Choose id="task-project" name="task-project" label="Project" icon={chat ? MessageSquare : FolderGit2} value={chosen} onChange={setProject} options={options} />
+          {agents.length && !chat ? <Choose id="task-named" name="task-named" label="As" icon={Users} value={namedNow ? named : ""} onChange={pickNamed} options={namedOptions(agents)}
+            title="A named agent from the Agents page: its program, model, mode and instructions" /> : null}
           <AgentModel idPrefix="task" st={st} projectId={chosen} kind={kind} model={model} onKind={(k) => { setKind(k); if (namedNow && k !== namedNow.kind) setNamed(""); }} onModel={setModel} />
-          <label className="chip-select" title="File edits"><Icon name="shield" />File edits <Pick id="task-mode" aria-label="File edits" value={modeNow} disabled={edits.length < 2} onChange={(e) => setMode(e.target.value)} options={edits} /></label>
+          <Choose id="task-mode" name="task-mode" label="File edits" icon={ShieldCheck} value={modeNow} disabled={edits.length < 2} onChange={setMode} options={edits} />
         </div>
         {namedNow?.instructions && !chat ? <p id="task-named-note" className="dim small">The agent is told {namedNow.name}'s instructions, as they are now. Change them on the Agents page.</p> : null}
         <div className="row spaced">

@@ -112,6 +112,12 @@ try {
         await tap("#tab-new");
         ok(await shown("#task-dialog"), `${at}: tapping New task opens its dialog`);
         await sideways("the new task dialog");
+        // Its choices are the page's one menu: it opens on a tap, inside the screen, and Escape closes the menu only.
+        await tap("#task-mode button");
+        const box = await page.locator("[data-slot=popover-content]").boundingBox().catch(() => null);
+        ok(!!box && box.x >= 0 && box.x + box.width <= page.viewportSize().width, `${at}: tapping a choice in New task opens its menu inside the screen`, JSON.stringify(box));
+        await page.keyboard.press("Escape"); await sleep(300);
+        ok(!(await shown("[data-slot=popover-content]")) && await shown("#task-dialog"), `${at}: Escape closes that menu and leaves the dialog open`);
         await tap("#task-cancel");
         ok(await hidden("#task-dialog"), `${at}: the new task dialog closes`);
       }
@@ -130,13 +136,15 @@ try {
         await tap("#details-close");
         ok(await page.evaluate(() => !document.querySelector("#task").classList.contains("info-open")), `${at}: the details close`);
       }
-      for (const menu of ["#cm-mode", "#cm-model", "#cm-plus"]) {
+      for (const menu of ["#cm-mode", "#cm-model", "#cm-effort", "#cm-plus"]) {
         if (!(await shown(menu))) continue;
         await tap(menu);
         const open = await page.locator("#cm-menu").isVisible().catch(() => false);
         ok(open, `${at}: tapping ${menu.slice(4)} opens its menu`);
-        await page.keyboard.press("Escape"); await sleep(250);
-        ok(!(await page.locator("#cm-menu").isVisible().catch(() => false)), `${at}: the ${menu.slice(4)} menu closes`);
+        // The menu fades out (180 ms) before it goes, and a slow engine on a busy runner takes longer: wait for it.
+        await page.keyboard.press("Escape");
+        const closed = await page.locator("#cm-menu").waitFor({ state: "hidden", timeout: 3000 }).then(() => true, () => false);
+        ok(closed, `${at}: the ${menu.slice(4)} menu closes`);
       }
       ok(problems.length === 0, `${at}: no page errors and nothing refused by the page's rules`, problems.slice(0, 5).join(" | "));
       await ctx.close();

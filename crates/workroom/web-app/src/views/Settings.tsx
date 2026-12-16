@@ -12,7 +12,7 @@ import { loadConsent, showConsent } from "../lib/consent";
 import { getAppState, loadState, useAppState } from "../lib/appState";
 import { byId, hide, show } from "../lib/overlay";
 import { queryClient } from "../lib/query";
-import { Pick, type Option } from "../lib/Pick";
+import { Choose, type Option } from "../lib/Choose";
 import { CHOICE_WORDS, choiceLabel, RULE_WORDS, SECTIONS, sectionOf, SETTING_WORDS } from "../lib/settingWords";
 import { setTheme, themeChoice, type Theme } from "../lib/theme";
 import { ago } from "../lib/words";
@@ -125,7 +125,7 @@ function SettingRow({ r, scope, marks }: { r: any; scope: Scope; marks: Marks })
     const def = scope.inherited;
     const options: Option[] = [["", def ? `${scope.unsetWords.replace(/ \(.*\)$/, "")} (${choiceLabel(r.key, def)[0]})` : scope.unsetWords, def ? choiceLabel(r.key, def)[1] : ""],
       ...r.choices.map((c: string): Option => [c, ...choiceLabel(r.key, c)])];
-    control = <Pick aria-label={label} data-fid={fid("pick")} options={options} value={own ?? ""} onChange={(e) => scope.save(e.target.value || null)} />;
+    control = <Choose name={`setting-${r.key}`} variant="field" className="w-64" label={label} options={options} value={own ?? ""} onChange={(x) => scope.save(x || null)} />;
   } else if (LISTS[r.key]) {
     const [sep, hint] = LISTS[r.key];
     // Nothing set anywhere: the network list in force is the agent kind's own, which the description only names in
@@ -233,7 +233,7 @@ function BrowserRows() {
   );
   return (
     <>
-      <h3 className="settings-sub">This browser</h3>
+      <h3 className="settings-sub text-balance">This browser</h3>
       {seg("browser.theme", "Look", "Light or dark, or as this device is set.", [["system", "As the system"], ["light", "Light"], ["dark", "Dark"]], theme,
         (v) => { setTheme(v as Theme); setThemeNow(v as Theme); })}
       {typeof Notification !== "undefined" ? seg("browser.notify", "Notifications", "A browser notification when an agent waits on you and this page is not in view.", [["off", "Off"], ["on", "On"]], notify ? "on" : "off",
@@ -290,7 +290,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
   const waiting = v.settings.filter((r: any) => r.restart);
   return (
     <div className="panel settings" role="dialog" aria-modal="true" aria-labelledby="settings-title" key={n}>
-      <div className="settings-head"><h2 id="settings-title">Settings</h2><span className="grow"></span>
+      <div className="settings-head"><h2 className="text-balance" id="settings-title">Settings</h2><span className="grow"></span>
         <button id="setup-open" className="link" type="button" onClick={openSetup}>Run setup again</button>
         <button id="settings-close" className="primary" type="button" onClick={() => hide("settings")}>Done</button></div>
       <RestartBar id="settings-restart" waiting={waiting.length} />
@@ -309,7 +309,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
         <div id="settings-body" className="settings-body">
           {SECTIONS.map(([k, words]) => (
             <section key={k} className="settings-sec" data-section={k} hidden={section !== k}>
-              <h3>{words}</h3>{rows(k)}{k === "general" ? <BrowserRows /> : null}
+              <h3 className="text-balance">{words}</h3>{rows(k)}{k === "general" ? <BrowserRows /> : null}
               {k === "advanced" ? <div className="setting-extra">
                 <div className="setting-label">Settings file</div>
                 <div className="setting-help">Every setting on this page, and each project's own settings, each project in a section of its own. One file for all projects, in the usual place for settings on Linux.</div>
@@ -355,13 +355,13 @@ export function ProjectSettingsDialog() {
   const groups = SECTIONS.filter(([k]) => v.settings.some((r: any) => sectionOf(r.key) === k));
   return (
     <div className="panel settings narrow-settings" role="dialog" aria-modal="true" aria-labelledby="ps-title">
-      <div className="settings-head"><h2 id="ps-title">{`Settings of ${name}`}</h2><span className="grow"></span><button id="ps-close" className="primary" type="button" onClick={() => hide("project-settings")}>Done</button></div>
+      <div className="settings-head"><h2 className="text-balance" id="ps-title">{`Settings of ${name}`}</h2><span className="grow"></span><button id="ps-close" className="primary" type="button" onClick={() => hide("project-settings")}>Done</button></div>
       <p className="dim small">An agent that works on this project runs with what is set here. What this project does not set, it takes from every project's settings. A change is used without a restart: a rule at once, the rest from the agent's next turn.</p>
       <ConsentBar id="ps-consent" needed={!!v.consent_needed} />
       {v.problem ? <div className="banner bad" role="alert">{`The settings file changed but cannot be used, so agents keep the settings from before: ${v.problem}`}</div> : null}
       <div id="ps-body" className="settings-body" key={v.project}>
         {groups.map(([k, title]) => (
-          <section key={k} className="settings-sec" data-section={k}><h3>{title}</h3>
+          <section key={k} className="settings-sec" data-section={k}><h3 className="text-balance">{title}</h3>
             {v.settings.filter((r: any) => sectionOf(r.key) === k).map((r: any) => {
               const every = r.every_project ?? defaultOf(r);
               const rule = RULE_WORDS[r.key]?.[1];
@@ -393,7 +393,7 @@ export function ProjectSettingsDialog() {
 // These are answers, not settings: they hold at once, are written to the record, and do not change "Before you start".
 function ProjectAllowed({ id, list, reload }: { id: number; list: any[]; reload: () => Promise<void> }) {
   return (
-    <section className="settings-sec" data-section="allowed" id="ps-allowed"><h3>Always allowed in this project</h3>
+    <section className="settings-sec" data-section="allowed" id="ps-allowed"><h3 className="text-balance">Always allowed in this project</h3>
       <p className="dim small">{list.length ? "Your \"always allow\" answers for every task of this project. The rules above still win: a rule that refuses wins over these." : "Nothing yet. Answer a request with \"Always allow … in this project\" and it shows here."}</p>
       {list.map((r) => (
         <div className="row allowed-row" data-rule={r.id} key={r.id}><span className="mono grow">{r.words}</span><span className="dim small">{ago(r.created_ts)}</span>

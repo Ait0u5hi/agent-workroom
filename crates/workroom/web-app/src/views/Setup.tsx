@@ -8,7 +8,8 @@ import { loadState, useAppState } from "../lib/appState";
 import { acceptConsent, getConsent, loadConsent, showConsent, useConsent } from "../lib/consent";
 import { Icon } from "../lib/icons";
 import { hide, show } from "../lib/overlay";
-import { Pick, type Option } from "../lib/Pick";
+import { FolderGit2, ShieldCheck } from "lucide-react";
+import { Choose, type Option } from "../lib/Choose";
 import { go } from "../lib/route";
 import { CHOICE_WORDS, RULE_WORDS } from "../lib/settingWords";
 import { toast } from "../shell/toast";
@@ -82,7 +83,7 @@ function Rules({ v, setV }: StepProps) {
           <div className="su-rule" data-key={r.key} key={r.key}>
             <div className="grow"><b>{title}</b><div><span className="dim small">{means[value] ?? ""}</span></div>
               {["environment", "flag"].includes(r.by) && r.file_value !== null ? <div className="small warn-text">{`${r.variable ?? "a flag"} wins over the file here.`}</div> : null}</div>
-            <Pick aria-label={title} options={options} value={value} onChange={(e) => void save(r, e.target.value, def)} />
+            <Choose name="su-rule" variant="field" label={title} options={options} value={value} onChange={(x) => void save(r, x, def)} />
           </div>
         );
       })}
@@ -166,9 +167,9 @@ function TaskStep({ form, setForm }: { form: TaskForm; setForm: (f: TaskForm) =>
       <div className="box stack">
         <label className="field">What should the agent do?<textarea id="su-prompt" placeholder="Describe the work" value={form.prompt} onChange={(e) => setForm({ ...form, prompt: e.target.value })} /></label>
         <div className="row chips">
-          <label className="chip-select"><Icon name="branch" /><Pick id="su-task-project" aria-label="Project" value={project} options={projects.map((p): Option => [String(p.id), p.name, p.path])} onChange={(e) => setForm({ ...form, project: e.target.value })} /></label>
+          <Choose id="su-task-project" name="su-task-project" label="Project" icon={FolderGit2} value={project} options={projects.map((p): Option => [String(p.id), p.name, p.path])} onChange={(x) => setForm({ ...form, project: x })} />
           <AgentModel idPrefix="su" st={st} projectId={project} kind={form.kind} model={form.model} onKind={(kind) => setForm({ ...form, kind })} onModel={(model) => setForm({ ...form, model })} />
-          <label className="chip-select"><Icon name="shield" />File edits <Pick id="su-mode" aria-label="File edits" value={mode} disabled={rule !== "ask"} options={edits} onChange={(e) => setForm({ ...form, mode: e.target.value })} /></label>
+          <Choose id="su-mode" name="su-mode" label="File edits" icon={ShieldCheck} value={mode} disabled={rule !== "ask"} options={edits} onChange={(x) => setForm({ ...form, mode: x })} />
         </div>
       </div>
       <h4 className="sec spaced">Or start from an idea</h4>
@@ -232,7 +233,7 @@ export function Setup() {
         </ol>
         <div className="su-main">
           <section data-step="welcome" hidden={key !== "welcome"}>
-            <h1>Your agents work, you decide</h1>
+            <h1 className="text-balance">Your agents work, you decide</h1>
             <p className="dim">Setup takes a few minutes. Everything stays on this machine.</p>
             <div className="tiles">
               <div className="tile"><b>Agents work behind a wall</b><span className="dim">Each task runs in a sandbox on a copy of your project. Its only network is a proxy you control.</span></div>
@@ -242,34 +243,34 @@ export function Setup() {
             <div className="box su-terminal"><div><b>Prefer the terminal?</b><div className="dim small">The same steps, the same settings file.</div></div><code>$ workroom setup</code></div>
           </section>
           <section data-step="checks" hidden={key !== "checks"}>
-            <h1>Check this machine</h1>
+            <h1 className="text-balance">Check this machine</h1>
             <p className="dim">Checked just now, and again each time Workroom starts. Nothing is changed.</p>
             {key === "checks" ? <Checks key={n} /> : null}
           </section>
           <section data-step="consent" hidden={key !== "consent"}>
-            <h1>Before you start</h1>
+            <h1 className="text-balance">Before you start</h1>
             <p id="su-consent-intro" className="dim">{consent?.text?.intro ?? ""}</p>
             <div id="su-consent-later" className="banner info" hidden={!consent?.covered}>You changed settings in these steps, and agents can do less now than when you accepted this: what you accepted still holds.</div>
             <div id="su-consent">{key === "consent" && consent ? <>{consent.accepted ? <div className="banner ok">You have accepted this. It is in the record.</div> : null}<ConsentBody t={consent.text} /></> : null}</div>
             <label className="su-agree" hidden={!!consent?.accepted}><input id="su-agree" type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /> I understand what agents can reach and do on this machine.</label>
           </section>
           <section data-step="rules" hidden={key !== "rules"}>
-            <h1>Your rules</h1>
+            <h1 className="text-balance">Your rules</h1>
             <p className="dim">What an agent may do without asking you. You can change these at any time in Settings; an agent can never change them itself, and every change is written to the record.</p>
             {key === "rules" && props ? <Rules {...props} /> : null}
           </section>
           <section data-step="network" hidden={key !== "network"}>
-            <h1>Network allow-list</h1>
+            <h1 className="text-balance">Network allow-list</h1>
             <p className="dim">The only places an agent may reach, through a proxy run for each session. Anything else is refused.</p>
             {key === "network" && props ? <Network {...props} /> : null}
           </section>
           <section data-step="project" hidden={key !== "project"}>
-            <h1>Your first project</h1>
+            <h1 className="text-balance">Your first project</h1>
             <p className="dim">A project is a folder on this machine that agents work in: a program, a book, research, a design, any work that is files. Pick one Workroom found, browse to one, clone one, or start a new one. Workroom checks it first.</p>
             <ProjectStep key={projectN} n={projectN} />
           </section>
           <section data-step="task" hidden={key !== "task"}>
-            <h1>Start your first task</h1>
+            <h1 className="text-balance">Start your first task</h1>
             <p className="dim">A task is a prompt plus a project. You watch it, answer what it asks, then read the change.</p>
             <TaskStep form={form} setForm={setForm} />
           </section>

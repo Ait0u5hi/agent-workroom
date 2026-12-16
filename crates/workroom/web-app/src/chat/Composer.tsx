@@ -1,5 +1,6 @@
 // The task's reply box, on assistant-ui (the composer, its queue, Stop, / and @) with a Lexical input that turns
-// @ files and / commands into chips, and Radix menus for the model, mode, + and context. The task view stays the
+// @ files and / commands into chips, and the page's one menu (shadcn/ui's DropdownMenu, on Base UI) for the model,
+// its thinking, the mode, + and context. The task view stays the
 // source of truth: it hands this box a view of the task and the actions it may take, and draws the conversation.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
@@ -8,7 +9,9 @@ import {
   type PendingAttachment, type ThreadMessageLike, type TriggerAdapter, type TriggerItem, unstable_useTriggerPopoverScopeContext as usePopover,
 } from "@assistant-ui/react";
 import { LexicalComposerInput } from "@assistant-ui/react-lexical";
-import * as DM from "@radix-ui/react-dropdown-menu";
+import { Brain, Check, Star } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
 
 // ---- what the page hands over
 export type Choice = { value: string; name: string; sub?: string; on?: boolean; inUse?: boolean; disabled?: boolean; ico?: string };
@@ -20,6 +23,7 @@ export type View = {
   mode: { ico: string; words: string; short: string; cls: string; title: string };
   modeMenu: { head: string; items: Choice[] };
   model: { main: string; sub: string; short: string; title: string };
+  effort: null | { main: string; title: string };
   modelMenu: { head: string; items: Choice[]; note: string; efforts: Choice[]; foot: string[] };
   ctx: null | { cls: string; words: string; pct: string; title: string; head: string; big: string; bigPct: string; bar: number | null; level: string; foot: string[]; compact: string | null };
   plus: { attachSub: string };
@@ -110,30 +114,64 @@ const formatter = {
 };
 function Chip({ label }: { label: string }) { return <span className="cm-dir">{label}</span>; }
 
-function Menu({ kind, trigger, children, open, setOpen, right }: { kind: string; trigger: ReactNode; children: ReactNode; open: string | null; setOpen: (k: string | null) => void; right?: boolean }) {
+// The bar's menus: one look with every other menu of the page (shadcn/ui's, on Base UI), opening above the box, on the
+// popover's solid ground like the kit's Picker, so the conversation under it does not show through. Focus
+// stays where it was when one closes, so the words being written keep it.
+function Menu({ kind, trigger, children, open, setOpen, right, narrow }: { kind: string; trigger: ReactNode; children: ReactNode; open: string | null; setOpen: (k: string | null) => void; right?: boolean; narrow?: boolean }) {
   return (
-    <DM.Root modal={false} open={open === kind} onOpenChange={(o) => setOpen(o ? kind : null)}>
+    <DropdownMenu modal={false} open={open === kind} onOpenChange={(o) => setOpen(o ? kind : null)}>
       {trigger}
-      <DM.Portal>
-        <DM.Content id="cm-menu" data-menu={kind} className={`cm-menu bar-menu${right ? " right" : ""}`} side="top" align={right ? "end" : "start"} sideOffset={6} collisionPadding={8}
-          onCloseAutoFocus={(e) => e.preventDefault()}>{children}</DM.Content>
-      </DM.Portal>
-    </DM.Root>
+      <DropdownMenuContent id="cm-menu" data-menu={kind} side="top" align={right ? "end" : "start"} sideOffset={6} collisionPadding={8} finalFocus={false}
+        className={cn("cm-menu bar-menu bg-popover max-h-[min(460px,var(--available-height))] p-1.5", narrow ? "w-[min(280px,calc(100vw-16px))]" : right ? "w-[min(340px,calc(100vw-16px))]" : "w-[min(420px,calc(100vw-16px))]")}>
+        {children}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
-const Opt = ({ c, attr, onSelect }: { c: Choice; attr: Record<string, string>; onSelect: () => void }) => (
-  <DM.Item className="o" disabled={c.disabled} onSelect={onSelect} {...attr}>
-    {c.ico != null ? <span className="ico">{c.ico}</span> : null}
-    <div>{c.name}{c.sub ? <small>{c.sub}</small> : null}</div>
-    {c.on ? <span className="ck">✓</span> : c.inUse ? <span className="r">in use</span> : null}
-  </DM.Item>
+// A heading, a note and a line between groups, as every menu of the page draws them.
+const Head = ({ children }: { children: ReactNode }) => <div className="px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground">{children}</div>;
+const Foot = ({ children }: { children: ReactNode }) => <div className="px-2 pt-1.5 pb-1 text-xs text-muted-foreground">{children}</div>;
+const ITEM = "items-start gap-2.5 px-2 py-2";
+const Opt = ({ c, attr, onClick, star }: { c: Choice; attr: Record<string, string>; onClick: () => void; star?: ReactNode }) => (
+  <DropdownMenuItem className={ITEM} disabled={c.disabled} onClick={onClick} {...attr}>
+    {c.ico != null ? <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted font-mono text-xs text-muted-foreground" aria-hidden="true">{c.ico}</span> : null}
+    <span className="min-w-0 flex-1"><span className="block truncate">{c.name}</span>{c.sub ? <span className="block text-xs text-muted-foreground">{c.sub}</span> : null}</span>
+    {star}
+    {c.on ? <Check className="mt-0.5 size-4 shrink-0 text-primary" aria-label="chosen" /> : c.inUse ? <span className="mt-0.5 shrink-0 text-xs text-muted-foreground">in use</span> : null}
+  </DropdownMenuItem>
 );
+
+// Favourite models, kept in this browser: starred ones are listed first in the model menu.
+const FAV_KEY = "workroom.models.favourite";
+function readFavs(): string[] { try { const v = JSON.parse(localStorage.getItem(FAV_KEY) ?? "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; } catch { return []; } }
+function useFavs(): [string[], (value: string) => void] {
+  const [favs, setFavs] = useState<string[]>(readFavs);
+  const toggle = (value: string) => setFavs((now) => {
+    const next = now.includes(value) ? now.filter((x) => x !== value) : [...now, value];
+    try { localStorage.setItem(FAV_KEY, JSON.stringify(next)); } catch { /* private window: kept for this page only */ }
+    return next;
+  });
+  return [favs, toggle];
+}
+// The star beside a model: pressed, it keeps the menu open and moves the model to the top.
+function FavStar({ name, on, toggle }: { name: string; on: boolean; toggle: () => void }) {
+  const stop = (e: { stopPropagation(): void; preventDefault(): void }) => { e.stopPropagation(); e.preventDefault(); };
+  return (
+    <span role="button" tabIndex={-1} data-star={on ? "on" : "off"} aria-pressed={on} aria-label={on ? `Take ${name} off favourites` : `Add ${name} to favourites`}
+      title={on ? "Favourite: listed first. Press to take it off." : "Add to favourites: listed first"}
+      className={cn("-my-1 grid size-7 shrink-0 place-items-center rounded-md transition-[color,opacity,background-color] duration-(--wb-dur-micro) hover:bg-foreground/10 motion-reduce:transition-none",
+        on ? "text-primary" : "text-muted-foreground opacity-40 group-hover/dropdown-menu-item:opacity-100 group-data-highlighted/dropdown-menu-item:opacity-100")}
+      onPointerDown={stop} onPointerUp={stop} onMouseUp={stop} onClick={(e) => { stop(e); toggle(); }}>
+      <Star className={cn("size-4", on && "fill-current")} />
+    </span>
+  );
+}
 const Label = ({ ico, main, sub, short }: { ico?: string; main: string; sub?: string; short?: string }) => (
   <>{ico ? <span aria-hidden="true">{ico}</span> : null}<span className="lbl">{main}</span>{short ? <span className="lbl-s">{short}</span> : null}{sub ? <span className="sub">{sub}</span> : null}<span aria-hidden="true">▾</span></>
 );
 function Ring({ pct }: { pct: number | null }) {
   return (
-    <svg viewBox="0 0 20 20" className="ring" aria-hidden="true">
+    <svg viewBox="0 0 20 20" className="ctx-ring" aria-hidden="true">
       <circle cx="10" cy="10" r="8" className="track" pathLength={100} />
       <circle cx="10" cy="10" r="8" className="fill" pathLength={100} strokeDasharray={`${Math.max(0, Math.min(100, pct ?? 0))} 100`} />
     </svg>
@@ -241,6 +279,10 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
   };
   const typed = !empty;
   const ctx = v.ctx;
+  // The default first, then the starred models, then the rest, each in the order the agent gave.
+  const [favs, toggleFav] = useFavs();
+  const [dflt, ...rest] = v.modelMenu.items;
+  const models = dflt ? [dflt, ...rest.filter((c) => favs.includes(c.value)), ...rest.filter((c) => !favs.includes(c.value))] : [];
   return (
     <ComposerPrimitive.Root className="cm-root">
       <ComposerPrimitive.AttachmentDropzone className="cm-drop">
@@ -278,47 +320,57 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
         </ComposerPrimitive.TriggerPopoverRoot>
         <div className="cm-bar">
           <Menu kind="plus" open={open} setOpen={setOpen} trigger={
-            <DM.Trigger id="cm-plus" className="cm-tb round" disabled={v.plusDisabled} aria-label="Attach a file or image, or point at a file" title="Attach or point at a file">+</DM.Trigger>}>
-            <div className="g">Add to the message</div>
+            <DropdownMenuTrigger id="cm-plus" className="cm-tb round" disabled={v.plusDisabled} aria-label="Attach a file or image, or point at a file" title="Attach or point at a file">+</DropdownMenuTrigger>}>
+            <Head>Add to the message</Head>
+            {/* The menu stays open while the file chooser is: the composer takes the files only while this item is there. */}
             <ComposerPrimitive.AddAttachment asChild multiple>
-              <DM.Item className="o" onSelect={(e) => e.preventDefault()}><span className="ico">⇪</span><div>Attach files or images<small>{v.plus.attachSub}</small></div></DM.Item>
+              <DropdownMenuItem className={ITEM} closeOnClick={false}>
+                <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted font-mono text-xs text-muted-foreground" aria-hidden="true">⇪</span>
+                <span className="min-w-0 flex-1"><span className="block">Attach files or images</span><span className="block text-xs text-muted-foreground">{v.plus.attachSub}</span></span>
+              </DropdownMenuItem>
             </ComposerPrimitive.AddAttachment>
-            <DM.Item className="o" onSelect={() => { const t = aui.composer().getState().text; aui.composer().setText(`${t}${t && !/\s$/.test(t) ? " " : ""}@`); }}>
-              <span className="ico">@</span><div>Point at a file in the work copy<small>The agent is told where it is; nothing is copied</small></div></DM.Item>
-            <div className="foot">You can also paste or drop a picture into the box.</div>
+            <Opt c={{ value: "at", ico: "@", name: "Point at a file in the work copy", sub: "The agent is told where it is; nothing is copied" }} attr={{ "data-point": "" }}
+              onClick={() => { const t = aui.composer().getState().text; aui.composer().setText(`${t}${t && !/\s$/.test(t) ? " " : ""}@`); }} />
+            <Foot>You can also paste or drop a picture into the box.</Foot>
           </Menu>
           <Menu kind="mode" open={open} setOpen={setOpen} trigger={
-            <DM.Trigger id="cm-mode" className={`cm-tb ${v.mode.cls}${v.mode.short ? " has-short" : ""}`} disabled={v.closed} title={v.mode.title}><Label ico={v.mode.ico} main={v.mode.words} short={v.mode.short} /></DM.Trigger>}>
-            <div className="g">{v.modeMenu.head}</div>
-            {v.modeMenu.items.map((c) => <Opt key={c.value} c={c} attr={{ "data-mode": c.value }} onSelect={() => bridge.config({ mode: c.value }, `${c.name}, from the next turn.`)} />)}
+            <DropdownMenuTrigger id="cm-mode" className={`cm-tb ${v.mode.cls}${v.mode.short ? " has-short" : ""}`} disabled={v.closed} title={v.mode.title}><Label ico={v.mode.ico} main={v.mode.words} short={v.mode.short} /></DropdownMenuTrigger>}>
+            <Head>{v.modeMenu.head}</Head>
+            {v.modeMenu.items.map((c) => <Opt key={c.value} c={c} attr={{ "data-mode": c.value }} onClick={() => bridge.config({ mode: c.value }, `${c.name}, from the next turn.`)} />)}
           </Menu>
           <span className="grow" />
           {ctx ? (
             <Menu kind="ctx" right open={open} setOpen={setOpen} trigger={
-              <DM.Trigger id="cm-ctx" className={`cm-tb ctx ${ctx.cls}`} disabled={v.closed} title={ctx.title} aria-label={ctx.title}><Ring pct={ctx.bar} /><span className="lbl">{ctx.words}</span>{ctx.pct ? <span className="pct">{ctx.pct}</span> : null}</DM.Trigger>}>
-              <div className="g">{ctx.head}</div>
-              <div className={`ctx-big ${ctx.level}`}>{ctx.big}{ctx.bigPct ? <b>{ctx.bigPct}</b> : null}</div>
+              <DropdownMenuTrigger id="cm-ctx" className={`cm-tb ctx ${ctx.cls}`} disabled={v.closed} title={ctx.title} aria-label={ctx.title}><Ring pct={ctx.bar} /><span className="lbl">{ctx.words}</span>{ctx.pct ? <span className="pct">{ctx.pct}</span> : null}</DropdownMenuTrigger>}>
+              <Head>{ctx.head}</Head>
+              <div className={`ctx-big wb-num ${ctx.level}`}>{ctx.big}{ctx.bigPct ? <b>{ctx.bigPct}</b> : null}</div>
               {ctx.bar != null ? <div className={`ctx-bar ${ctx.level}`}><i style={{ width: `${Math.min(100, ctx.bar)}%` }} /></div> : null}
-              {ctx.foot.map((f) => <div key={f} className="foot">{f}</div>)}
-              {ctx.compact != null ? <><DM.Separator asChild><hr /></DM.Separator><Opt c={{ value: "compact", name: "Compact the conversation", sub: ctx.compact, ico: "⇲" }} attr={{ "data-compact": "" }} onSelect={() => bridge.send("/compact", [])} /></> : null}
+              {ctx.foot.map((f) => <Foot key={f}>{f}</Foot>)}
+              {ctx.compact != null ? <><DropdownMenuSeparator /><Opt c={{ value: "compact", name: "Compact the conversation", sub: ctx.compact, ico: "⇲" }} attr={{ "data-compact": "" }} onClick={() => void bridge.send("/compact", [])} /></> : null}
             </Menu>
           ) : null}
           <Menu kind="model" right open={open} setOpen={setOpen} trigger={
-            <DM.Trigger id="cm-model" className={`cm-tb${v.model.short ? " has-short" : ""}`} disabled={v.closed} title={v.model.title}><Label main={v.model.main} sub={v.model.sub} short={v.model.short} /></DM.Trigger>}>
-            <div className="g">{v.modelMenu.head}</div>
-            {v.modelMenu.items.map((c) => <Opt key={c.value || "default"} c={c} attr={{ "data-model": c.value }} onSelect={() => bridge.config({ model: c.value }, c.value ? `Model: ${c.name}, from the next turn.` : "Model: the agent's default, from the next turn.")} />)}
-            {v.modelMenu.note ? <div className="foot">{v.modelMenu.note}</div> : null}
-            {v.modelMenu.efforts.length ? (
-              <>
-                <hr /><div className="g">Thinking</div>
-                <div className="lv">
-                  {v.modelMenu.efforts.map((e) => <DM.Item key={e.value || "default"} className={`lvb${e.on ? " on" : ""}`} data-effort={e.value} onSelect={() => bridge.config({ effort: e.value }, e.value ? `Thinking: ${e.name}, from the next turn.` : "Thinking: the agent's default, from the next turn.")}>{e.name}</DM.Item>)}
-                </div>
-              </>
-            ) : null}
-            <hr />
-            {v.modelMenu.foot.map((f) => <div key={f} className="foot">{f}</div>)}
+            <DropdownMenuTrigger id="cm-model" className={`cm-tb${v.model.short ? " has-short" : ""}`} disabled={v.closed} title={v.model.title}><Label main={v.model.main} sub={v.model.sub} short={v.model.short} /></DropdownMenuTrigger>}>
+            <Head>{v.modelMenu.head}</Head>
+            {models.map((c) => <Opt key={c.value || "default"} c={c} attr={{ "data-model": c.value }}
+              star={c.value ? <FavStar name={c.name} on={favs.includes(c.value)} toggle={() => toggleFav(c.value)} /> : undefined}
+              onClick={() => bridge.config({ model: c.value }, c.value ? `Model: ${c.name}, from the next turn.` : "Model: the agent's default, from the next turn.")} />)}
+            {v.modelMenu.note ? <Foot>{v.modelMenu.note}</Foot> : null}
+            <DropdownMenuSeparator />
+            {v.modelMenu.items.length > 2 ? <Foot>Star a model to keep it at the top of this list.</Foot> : null}
+            {v.modelMenu.foot.map((f) => <Foot key={f}>{f}</Foot>)}
           </Menu>
+          {v.effort ? (
+            <Menu kind="effort" right narrow open={open} setOpen={setOpen} trigger={
+              <DropdownMenuTrigger id="cm-effort" className="cm-tb effort" disabled={v.closed} title={v.effort.title} aria-label={v.effort.main}>
+                <Brain className="size-3.5 shrink-0" aria-hidden="true" /><Label main={v.effort.main} /></DropdownMenuTrigger>}>
+              <Head>Thinking · how hard the model works on each turn</Head>
+              {v.modelMenu.efforts.map((e) => <Opt key={e.value || "default"} c={e} attr={{ "data-effort": e.value }}
+                onClick={() => bridge.config({ effort: e.value }, e.value ? `Thinking: ${e.name}, from the next turn.` : "Thinking: the agent's default, from the next turn.")} />)}
+              <DropdownMenuSeparator />
+              <Foot>More thinking is slower and costs more. A change applies from the next turn.</Foot>
+            </Menu>
+          ) : null}
           {v.running && !typed
             ? <ComposerPrimitive.Cancel id="cm-stop" className="cm-send stop" aria-label="Stop the agent" title="Stop the agent (Esc)"><i /></ComposerPrimitive.Cancel>
             : <ComposerPrimitive.Send id="followup-send" className={`cm-send${v.running ? " queue" : ""}`} aria-label="Send" title={v.sendTitle} disabled={v.disabled || !typed}>↑</ComposerPrimitive.Send>}

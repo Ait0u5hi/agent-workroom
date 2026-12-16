@@ -65,6 +65,10 @@ export function chatView(st: any, v: any, textBack: View["textBack"]): View {
   const c = contextOf(report);
   const compact = report?.commands?.find((x: any) => x.name === "compact");
   const q: any[] = v.queued ?? [];
+  const levels: [string, string][] = effortsOf(report, task.model);
+  const efforts = levels.length ? [{ value: "", name: "Default", sub: "What the agent uses when no level is named", on: !task.effort },
+    ...levels.map(([value, name]) => ({ value, name, on: task.effort === value }))] : [];
+  const effortName = levels.find(([value]) => value === task.effort)?.[1] ?? capital(task.effort ?? "");
   const when = (x: any, i: number) => (x.now ? "goes now" : steers ? (i ? `goes in ${ordinal(i + 1)}` : "goes in after this step") : i ? `goes ${ordinal(i + 1)}` : running ? "goes when this turn ends" : failed ? "held: the last turn failed" : "waits");
   return {
     taskId: task.id,
@@ -80,13 +84,16 @@ export function chatView(st: any, v: any, textBack: View["textBack"]): View {
       return { value: m, ico: MODE_ICON[m], name: MODE_WORDS[m][0], on: task.mode === m, disabled: denied,
         sub: denied ? "Your rules refuse every change to a file" : m === "ask" && rules.edits === "allow" ? "Your rules let edits go ahead anyway" : MODE_WORDS[m][1] };
     }) },
-    model: { main: task.model ? modelName(report, task.model) : "Default model", sub: task.effort ? `· ${task.effort}` : "", short: task.model ? "" : "Default", title: "The model and how hard it thinks, from the next turn" },
+    model: { main: task.model ? modelName(report, task.model) : "Default model", sub: task.effort && !efforts.length ? `· ${task.effort}` : "", short: task.model ? "" : "Default",
+      title: efforts.length ? "The model, from the next turn" : "The model and how hard it thinks, from the next turn" },
+    // How hard the model thinks: a small menu of its own beside the model, when the agent said which levels it has.
+    effort: efforts.length ? { main: task.effort ? `Thinking: ${effortName}` : "Thinking", title: "How hard the model thinks, from the next turn" } : null,
     modelMenu: {
       head: report ? `${agent}'s models · as it reported them` : `${agent} has not said which models it offers yet`,
       items: [{ value: "", name: dflt?.name ?? "Agent's default", sub: dflt?.description || "Whatever the agent program is set to use", on: !task.model },
         ...models.map((m: any) => ({ value: m.value, name: m.name ?? m.value, sub: m.description ?? "", on: task.model === m.value, inUse: report?.model_now === m.value }))],
       note: !models.length && !report ? "Workroom asks the agent when it starts; an agent that wants its sign-in first fills this at its first turn." : "",
-      efforts: (() => { const e = effortsOf(report, task.model); return e.length ? [{ value: "", name: "Default", on: !task.effort }, ...e.map(([value, name]: [string, string]) => ({ value, name, on: task.effort === value }))] : []; })(),
+      efforts,
       foot: ["A change applies from the next turn. A new model reads the whole conversation again without the cache, so that turn costs more.", task.kind ? `Agent: ${agent}, chosen for this task.` : `Agent: ${agent}. It is the project's; a new task can choose another where Settings offer more.`],
     },
     ctx: !c || closed ? null : {

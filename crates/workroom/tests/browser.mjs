@@ -40,7 +40,8 @@ export async function openBrowser(profileParent) {
     if (msg.id && waiting.has(msg.id)) { waiting.get(msg.id)(msg); waiting.delete(msg.id); }
     if (msg.method === "Runtime.exceptionThrown") errors.push(msg.params.exceptionDetails?.exception?.description ?? msg.params.exceptionDetails?.text ?? "page error");
     if (msg.method === "Log.entryAdded" && msg.params.entry.source === "security") errors.push(msg.params.entry.text);
-    if (msg.method === "Page.javascriptDialogOpening") void send("Page.handleJavaScriptDialog", { accept: true });
+    // The page asks with its own dialogs, never the browser's: one that opens anyway is dismissed and counts as an error.
+    if (msg.method === "Page.javascriptDialogOpening") { errors.push(`the page opened the browser's own ${msg.params.type} dialog: ${msg.params.message}`); void send("Page.handleJavaScriptDialog", { accept: false }); }
   });
   function send(method, params = {}) {
     const id = nextId++;
@@ -117,6 +118,9 @@ export async function openBrowser(profileParent) {
     async shot(file) { fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true }); const r = await send("Page.captureScreenshot", { format: "png" }); fs.writeFileSync(file, Buffer.from(r.data, "base64")); return file; },
     // A narrower window, as a phone has; with no size, the window as it was opened.
     async viewport(width, height) { await send(width ? "Emulation.setDeviceMetricsOverride" : "Emulation.clearDeviceMetricsOverride", width ? { width, height, deviceScaleFactor: 1, mobile: true } : {}); await sleep(200); },
+    // The person's settings the page reads from the browser, such as [{ name: "prefers-reduced-motion", value: "reduce" }];
+    // with none, the browser's own again.
+    media: (features = []) => send("Emulation.setEmulatedMedia", { features }),
     async close() { try { await Promise.race([send("Browser.close"), sleep(1000)]); } catch { /* closing */ } ws.close(); cleanup(); },
   };
 }

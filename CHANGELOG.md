@@ -83,6 +83,20 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   its requests taken and refused; New webhook, Edit, Make key or Replace key (the key shown once, in a dialog) and
   Remove. Items a hook made that wait for you are listed with Let go. Settings now names `intake.schedules` and
   `intake.hooks_start` in words, and a page reads what it shows again when a setting is saved.
+- The page has one menu. Every choice in New task, the setup steps and Settings is the design kit's Picker (a line of
+  help under each choice, a check by the chosen one, search once a list is long) instead of the browser's own select;
+  a choice that cannot be changed is a plain chip that says what is chosen. The reply box's menus (+, mode, model,
+  context) are shadcn/ui's DropdownMenu on Base UI, like the rest of the page, instead of Radix's; this reverses the
+  earlier choice of Radix menus for the reply box, and `@radix-ui/react-dropdown-menu` is no longer a dependency. The
+  model menu has favourites (a star per model, kept in this browser, starred ones first), and how hard the model thinks
+  is a small menu of its own beside it. Discard asks in the page's own dialog, not the browser's confirm. Toasts are
+  drawn in the theme's colours (a note, or a refusal in the destructive tint), slide in, go after 4 seconds (a refusal
+  stays until closed), wait while pointed at, and are read out by screen readers; a model, thinking level or mode
+  picked shows at once and goes back if refused. Motion is one set of rules: 120 ms for hover and press, 180 ms for
+  menus and dialogs, 240 ms for a view or a new block of the conversation coming in, none with reduced motion.
+  Headings wrap balanced. A highlighted row of the kit's menu is the only one drawn so (every row was), and the
+  reply box's context ring lost a square that a utility of the same name drew around it. The page's program is
+  smaller: 620 KB gzipped, from 627.
 - The page has its Accounts, Usage and budgets, and Tools views. Accounts lists every sign-in, API key and model
   server with whether it is signed in, its key or its server's answer, what it reports of its own use and which named
   agents run as it; you add one by choosing what it is (only the fields it needs are asked), see the command that

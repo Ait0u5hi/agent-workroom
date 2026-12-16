@@ -84,19 +84,19 @@ function NeedCard({ t, st, perms }: { t: Task; st: any; perms?: any[] }) {
   const open = (label = "Open", tab?: "changes") => <button type="button" onClick={() => openTask(t.id, tab)}>{label}</button>;
   if (stage === "asks") {
     const p = perms?.[0];
-    if (!p) return <div className="need" data-task={t.id}>{head("asks you")}<h3>{t.title}</h3><div className="row">{open("Answer")}</div></div>;
+    if (!p) return <div className="need" data-task={t.id}>{head("asks you")}<h3 className="text-balance">{t.title}</h3><div className="row">{open("Answer")}</div></div>;
     return <AskCard t={t} p={p} head={head} open={open} />;
   }
   if (stage === "failed") {
     return (
-      <div className="need changes" data-task={t.id}>{head("turn failed", "bad")}<h3>{t.title}</h3>
+      <div className="need changes" data-task={t.id}>{head("turn failed", "bad")}<h3 className="text-balance">{t.title}</h3>
         <div className="what">{failWords(t.last_turn)}</div>
         <div className="row"><button className="primary need-retry" type="button" onClick={() => void retryTurn(t.id)}>Retry the turn</button>{open("Open")}</div>
       </div>
     );
   }
   return (
-    <div className="need" data-task={t.id}>{head("your turn")}<h3>{t.title}</h3>
+    <div className="need" data-task={t.id}>{head("your turn")}<h3 className="text-balance">{t.title}</h3>
       <div className="what">{activityWords(t.activity) || "The agent's turn ended."}</div>
       <div className="row">
         {open("Open")}
@@ -108,9 +108,9 @@ function AskCard({ t, p, head, open }: { t: Task; p: any; head: (tag: string, cl
   const [busy, ans] = useAnswer(p.id);
   const [tag, what] = askWhat(p);
   const more = t.pending > 1 ? <div className="dim small">{`and ${t.pending - 1} more`}</div> : null;
-  if (p.tool === "AskUserQuestion") return <div className="need" data-task={t.id} data-perm={p.id}>{head(tag)}<h3>{t.title}</h3>{what}{more}<div className="row">{open("Answer")}</div></div>;
+  if (p.tool === "AskUserQuestion") return <div className="need" data-task={t.id} data-perm={p.id}>{head(tag)}<h3 className="text-balance">{t.title}</h3>{what}{more}<div className="row">{open("Answer")}</div></div>;
   return (
-    <div className="need" data-task={t.id} data-perm={p.id}>{head(tag)}<h3>{t.title}</h3><AskNew p={p} />{what}<AskWrites p={p} busy={busy} ans={ans} />{more}
+    <div className="need" data-task={t.id} data-perm={p.id}>{head(tag)}<h3 className="text-balance">{t.title}</h3><AskNew p={p} />{what}<AskWrites p={p} busy={busy} ans={ans} />{more}
       <div className="row">
         <button className="primary need-allow" type="button" disabled={busy} onClick={() => ans({ decision: "allow" })}>Allow</button>
         {COMMAND_TOOLS.includes(p.tool) && !p.prefix ? null
@@ -175,14 +175,14 @@ export function Cockpit({ el }: { el: HTMLElement }) {
   return (
     <>
       <div className="view-head">
-        <div><h1>Cockpit</h1><p id="cockpit-sum" className="dim">{st ? `${tasks.length} task${tasks.length === 1 ? "" : "s"} across ${projects} project${projects === 1 ? "" : "s"} · ${running.length} running · ${needs.length} need${needs.length === 1 ? "s" : ""} you` : ""}</p></div>
+        <div><h1 className="text-balance">Cockpit</h1><p id="cockpit-sum" className="dim">{st ? `${tasks.length} task${tasks.length === 1 ? "" : "s"} across ${projects} project${projects === 1 ? "" : "s"} · ${running.length} running · ${needs.length} need${needs.length === 1 ? "s" : ""} you` : ""}</p></div>
         <div className="seg" id="cockpit-mode" role="tablist">
           <button data-mode="overview" className={mode === "overview" ? "on" : ""} type="button" onClick={() => setMode("overview")}>Overview</button>
           <button data-mode="board" className={mode === "board" ? "on" : ""} type="button" onClick={() => setMode("board")}>Board</button>
         </div>
       </div>
       <div id="empty" className="panel welcome" hidden={!st || hasProjects}>
-        <h2>Your agents work, you decide</h2>
+        <h2 className="text-balance">Your agents work, you decide</h2>
         <p className="dim">Add a project, make a task in it, and start the agent. Each task gets a git worktree and a branch of its own. The agent runs in a sandbox: it sees a copy of the worktree, and reaches the network only where the Sandbox page says.</p>
         <div className="tiles">
           <div className="tile"><b>Agents work behind a wall</b><span className="dim">Each task runs in a sandbox on a copy of your project. Its only network is a proxy you control.</span></div>
@@ -238,7 +238,7 @@ export function NeedsView() {
   const running: Task[] = (st?.tasks ?? []).filter((t: Task) => stageOf(t) === "running");
   return (
     <>
-      <div className="view-head"><div><h1>Needs you <span id="needs-h-n" className="count warn" hidden={!needs.length}>{String(needs.length)}</span></h1><p className="dim">Every agent that waits on you, oldest first.</p></div></div>
+      <div className="view-head"><div><h1 className="text-balance">Needs you <span id="needs-h-n" className="count warn" hidden={!needs.length}>{String(needs.length)}</span></h1><p className="dim">Every agent that waits on you, oldest first.</p></div></div>
       <div id="needs-list" className="needs-cards column">{needs.length ? needs.map((t) => <NeedCard key={t.id} t={t} st={st} perms={asks[t.id]} />) : <Empty text="Nothing waits on you." />}</div>
       <h4 className="sec info spaced">Running · <span id="needs-running-n">{String(running.length)}</span></h4>
       <div id="needs-running" className="mini-list">{running.length ? running.map((t) => (
@@ -259,7 +259,7 @@ export function TasksView() {
   const tasks: Task[] = st?.tasks ?? [];
   return (
     <>
-      <div className="view-head"><div><h1>Tasks</h1><p className="dim">Every task that is not discarded.</p></div></div>
+      <div className="view-head"><div><h1 className="text-balance">Tasks</h1><p className="dim">Every task that is not discarded.</p></div></div>
       <div id="task-table">{!st ? null : !tasks.length ? (st.projects.length ? <EmptyState text="No tasks yet." label="New task" run={() => newTask()} />
         : <EmptyState text="No tasks yet. A task needs a project first." label="Add a project" run={() => openProjectDialog()} />)
         : <table className="tasks">
@@ -271,7 +271,7 @@ export function TasksView() {
             </tr>
           ))}</tbody>
         </table>}</div>
-      <h3 className="sec">Projects</h3>
+      <h3 className="sec text-balance">Projects</h3>
       <p className="dim small">The check command is what Workroom runs itself on the files of a task's commit after each turn of the agent, and on the base branch, in a sandbox with no network. A prepare step runs first (an install, a build): when it fails, the check could not run, which is not a failure. Any command that ends with 0 when the work is fine: tests, a linter, a build.</p>
       <div id="project-table"><ProjectTable st={st} /></div>
     </>
