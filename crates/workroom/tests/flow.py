@@ -14,6 +14,8 @@ import json, os, pathlib, shutil, signal, sqlite3, subprocess, sys, tempfile, ti
 
 WORKROOM = str(pathlib.Path(sys.argv[1]).resolve())
 FAKE = str(pathlib.Path(__file__).resolve().parent / "fake_claude.py")
+# Workroom's own server, as the stand-ins say it: every agent but a quick chat's is given it (`messages`).
+OWN_SERVER = "workroom (http http://127.0.0.1:8081/.workroom/mcp)"
 FAKE_ACP = str(pathlib.Path(__file__).resolve().parent / "fake_acp.py")
 FAKE_MCP = str(pathlib.Path(__file__).resolve().parent / "fake_mcp.py")
 checks, failed = 0, []
@@ -168,6 +170,7 @@ def main():
         api_keys(base, others)
         acp_flow(base, others)
         hermes_flow(base, others)
+        messages(base, others)
     finally:
         for one in [h] + others:
             if one.proc and one.proc.poll() is None:
@@ -345,7 +348,9 @@ def flow(h, home, repo):
         h.ok("POST", f"/api/permissions/{pid}/answer", {"decision": "allow"})
         h.wait(s, lambda v: not any(p["id"] == pid for p in v["permissions"]))
     v = h.wait(s, idle)
-    check(any(x.startswith("no way out") for x in says(v)), "with no place listed the agent has no network at all", str(says(v)))
+    # The sandbox has its bridge for Workroom's own message tools (messages.reach is "project" by default), so the
+    # proxy is there to refuse: with messages off there is no bridge at all (`messages` below).
+    check("proxy said: HTTP/1.1 403 Forbidden" in says(v), "with no place listed the agent reaches no place: the proxy refuses it", str(says(v)))
     outs = [e["data"]["text"] for e in v["events"] if e["kind"] == "tool_result"]
     cat_out, ls_out = outs[-2], outs[-1]
     mine = set(os.listdir(user_home))
@@ -1063,7 +1068,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               "the page's setup gets the machine's checks, without the port this program listens on", json.dumps(d)[:400])
         v = w.ok("GET", "/api/settings")
         rows = {r["key"]: r for r in v["settings"]}
-        check(v["file"] == str(cfg) and len(rows) == 17 and "rules.finish_unreviewed" not in rows and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
+        check(v["file"] == str(cfg) and len(rows) == 18 and "rules.finish_unreviewed" not in rows and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
         check(rows["port"]["by"] == "flag" and rows["port"]["file_value"] == "7999" and rows["agent.program"]["by"] == "environment"
               and rows["agent.tools"]["by"] == "default", "and says what decided each one: a flag, a variable, the file or the default", json.dumps(rows)[:400])
         check(rows["agent.tools"]["widening"] and not rows["port"]["widening"] and not rows["home"]["page_can_change"]
@@ -4233,8 +4238,8 @@ def mcp_tools(base, others):
         v = answer_all(h, t1["id"])
         said = says(v)
         argv = next((x for x in said if x.startswith("args: ")), "")
-        check(f"mcp servers: echo (stdio /opt/workroom/mcp-programs/echo/fake_mcp.py), far (http {url})" in said,
-              "the agent is given exactly its own servers: not the settings' other tool, not the repository's", str([x for x in said if "mcp servers" in x]))
+        check(f"mcp servers: echo (stdio /opt/workroom/mcp-programs/echo/fake_mcp.py), far (http {url}), {OWN_SERVER}" in said,
+              "the agent is given exactly its own servers, and Workroom's: not the settings' other tool, not the repository's", str([x for x in said if "mcp servers" in x]))
         check("--mcp-config /opt/workroom/mcp/servers.json" in argv and "--strict-mcp-config" in argv,
               "Claude Code is started with the list Workroom wrote, and told to load no other", argv[-300:])
         check("no MCP server other that is a program is loaded" in said and "no MCP server repo-server that is a program is loaded" in said
@@ -4249,8 +4254,8 @@ def mcp_tools(base, others):
               and any("tool (MCP server) echo: the program" in line for line in sandbox["fence"]),
               "the record and the Sandbox tab say the task's tools and its network list", str(sandbox["network"]) + str(sandbox.get("mcp")))
         shown = json.loads((home / "mcp" / f"s{v['sessions'][0]['id']}" / "servers.json").read_text())
-        check(sorted(shown["mcpServers"]) == ["echo", "far"] and "headers" not in shown["mcpServers"]["far"],
-              "the list written for the session holds those two servers, and no header", json.dumps(shown))
+        check(sorted(shown["mcpServers"]) == ["echo", "far", "workroom"] and "headers" not in shown["mcpServers"]["far"],
+              "the list written for the session holds those two servers and Workroom's, and no header", json.dumps(shown))
 
         # An agent with no tools, and a task with no named agent: no server at all, and not the remote tool's place.
         outcomes = {}
@@ -4263,9 +4268,9 @@ def mcp_tools(base, others):
             outcomes[title] = (says(answer_all(h, t)), record_of(h, t, "session.sandbox")[0])
         for title, (said, sandbox) in outcomes.items():
             argv = next((x for x in said if x.startswith("args: ")), "")
-            check("mcp servers: none" in said and "--mcp-config" not in argv and "--strict-mcp-config" in argv and not started.exists()
+            check(f"mcp servers: {OWN_SERVER}" in said and "--strict-mcp-config" in argv and not started.exists()
                   and "no MCP server echo that is a program is loaded" in said and "no MCP server repo-server that is a program is loaded" in said,
-                  f"{title}: an agent without tools is given no MCP server, the repository's included", str(said))
+                  f"{title}: an agent without tools is given no MCP server but Workroom's, the repository's included", str(said))
             check("proxy said: HTTP/1.1 403 Forbidden" in said and not any("200" in x for x in said) and sandbox["network"] == ["example.com:443"]
                   and sandbox["mcp"] == [], f"{title}: the remote tool's place is not on the network list of a task that does not use it", str(said) + str(sandbox["network"]))
 
@@ -4325,9 +4330,10 @@ def mcp_tools(base, others):
                 ha.ok("POST", f"/api/tasks/{t}/start")
                 seen[title] = ha.wait(t, idle)
             said, notes = says(seen["Tools"]), [e["data"].get("text", "") for e in seen["Tools"]["events"] if e["kind"] == "note"]
-            given = "mcp servers: echo (stdio /opt/workroom/mcp-programs/echo/fake_mcp.py)" + (f", far (http {url})" if http else "")
-            check(given in "\n".join(said).splitlines() and any("mcp servers: none" in x for x in says(seen["None"])),
-                  f"an ACP agent that {'takes' if http else 'does not take'} remote tools is given {'both servers' if http else 'the program alone'}, and a task without tools none",
+            given = "mcp servers: " + (f"{OWN_SERVER}, " if http else "") + "echo (stdio /opt/workroom/mcp-programs/echo/fake_mcp.py)" + (f", far (http {url})" if http else "")
+            none = f"mcp servers: {OWN_SERVER}" if http else "mcp servers: none"
+            check(given in "\n".join(said).splitlines() and any(none in x.splitlines() for x in says(seen["None"])),
+                  f"an ACP agent that {'takes' if http else 'does not take'} remote tools is given {'both servers and Workroom' if http else 'the program alone'}, and a task without tools {'Workroom' if http else 'none'}",
                   str(said) + str(says(seen["None"])))
             left_out = [n for n in notes if "does not take remote tools" in n and "far is not offered" in n]
             check((left_out == []) == http and bool(record_of(ha, seen["Tools"]["task"]["id"], "agent.tools_not_offered")) != http,
@@ -4986,6 +4992,151 @@ def hermes_flow(base, others):
               "the managed settings are written in Workroom's data folder, for this user alone")
     finally:
         server.close()
+
+
+def messages(base, others):
+    """Messages between agents: Workroom serves its own tools (list_peers, send_message, read_messages) to the agent
+    of every item, through the sandbox's proxy, so the sender is the session's item and not what an agent says it is.
+    A note waits for the recipient's next turn; a question starts an idle recipient. A chain of agents starting each
+    other is held for the person after four messages; the person lets it go or drops it. Every message is in the
+    record, and none is asked about as a permission."""
+    home, repo, other_repo = base / "h-msg", new_repo(base / "repo-msg"), new_repo(base / "repo-msg-other")
+    h = Workroom(home)
+    h.start(); others.append(h)
+    project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
+    elsewhere = h.ok("POST", "/api/projects", {"path": str(other_repo)})["id"]
+
+    def started(project_id, title, prompt="say ready"):
+        tid = h.ok("POST", "/api/tasks", {"project_id": project_id, "title": title, "prompt": prompt})["id"]
+        h.ok("POST", f"/api/tasks/{tid}/start")
+        h.wait(tid, idle)
+        return tid
+
+    def turn(tid, prompt):
+        before = len(h.task(tid)["turns"]) if "turns" in h.task(tid) else None
+        h.ok("POST", f"/api/tasks/{tid}/prompt", {"text": prompt})
+        return h.wait(tid, lambda v: idle(v) and (before is None or len(v["turns"]) > before))
+
+    def said_json(view, prefix="workroom said: "):
+        line = next((x for x in reversed(says(view)) if x.startswith(prefix)), None)
+        return json.loads(line[len(prefix):]) if line else {"missing": says(view)[-3:]}
+
+    sec = started(project, "Security pass")
+    qa = started(project, "QA pass")
+    away = started(elsewhere, "Another project's item")
+
+    # The tools are on the agent's list, as Workroom's own server, and the sandbox says so.
+    v = turn(sec, "mcp\nargv")
+    check("mcp servers: workroom (http http://127.0.0.1:8081/.workroom/mcp)" in says(v),
+          "the agent is given Workroom's own server, at the sandbox's second port", str([x for x in says(v) if "mcp" in x]))
+    sandbox = record_of(h, sec, "session.sandbox")[0]
+    check(sandbox["messages"] is True and any(line.startswith("messages: ") for line in sandbox["fence"]),
+          "the record says the session has the message tools", str(sandbox.get("fence"))[:500])
+
+    # Peers: the open items of the same project, not this one and not another project's.
+    v = turn(sec, "wr list_peers {}")
+    peers = said_json(v).get("peers", [])
+    check([p["item"] for p in peers] == [qa] and peers[0]["title"] == "QA pass",
+          "list_peers shows the other item of the project, and no item of another project", str(peers))
+    check(not record_of(h, sec, "permission.ask") and v["permissions"] == [],
+          "Workroom's own tools are not asked about: the person is not asked to approve a message", str(record_of(h, sec, "permission.ask"))[:300])
+    v = turn(sec, f'wr send_message {{"to": {away}, "text": "say hello"}}')
+    check(any(x.startswith("workroom refused: ") and "not one you can message" in x for x in says(v)),
+          "a message to another project's item is refused", str(says(v)[-2:]))
+    v = turn(sec, f'wr send_message {{"to": {sec}, "text": "say hello"}}')
+    check(any("your own item" in x for x in says(v)), "a message to the agent's own item is refused", str(says(v)[-2:]))
+
+    # A note waits: the recipient is not started, and is given it at its next turn.
+    v = turn(sec, f'wr send_message {{"to": {qa}, "text": "say the note came"}}')
+    sent = said_json(v)
+    note = sent.get("id")
+    box = h.ok("GET", f"/api/tasks/{qa}/messages")
+    check(sent.get("state") == "waiting" and box["waiting"] == 1 and idle(h.task(qa)) and box["messages"][0]["from_task"] == sec
+          and box["messages"][0]["dir"] == "in", "a note waits for the recipient, which is not started by it", str(sent) + str(box)[:400])
+    v = turn(qa, "say going on")
+    check("the note came" in says(v), "the note is given to the recipient's next turn, as words it reads", str(says(v)[-3:]))
+    given = [m for m in h.ok("GET", f"/api/tasks/{qa}/messages")["messages"] if m["id"] == note]
+    check(given and given[0]["state"] == "delivered", "the note is marked given", str(given))
+    entries = h.ok("GET", "/api/record")["entries"]
+    send = [e for e in entries if e["action"] == "message.send" and e["detail"]["message"] == note]
+    deliver = [e for e in entries if e["action"] == "message.deliver" and e["detail"].get("message") == note]
+    check(send and send[0]["detail"]["from"]["item"] == sec and send[0]["detail"]["to"]["item"] == qa and send[0]["detail"]["text"] == "say the note came"
+          and deliver, "the record has who sent the message, to whom, its words, and when it was given", str(send)[:400] + str(deliver)[:300])
+
+    # A question starts an idle recipient's agent, by Workroom, not by the person.
+    turns_before = len(h.task(qa)["events"])
+    v = turn(sec, f'wr send_message {{"to": {qa}, "text": "say woken by a question", "needs_reply": true}}')
+    check("started on your message" in json.dumps(said_json(v)) or said_json(v).get("state") == "delivered",
+          "the sender is told that the idle recipient started on its question", str(said_json(v)))
+    v = h.wait(qa, lambda v: idle(v) and "woken by a question" in says(v))
+    check("woken by a question" in says(v) and len(v["events"]) > turns_before, "the question started the recipient's agent", str(says(v)[-3:]))
+
+    # A recipient at work is given a message in the turn it is working on, between its steps.
+    h.ok("POST", f"/api/tasks/{qa}/prompt", {"text": "sleep 4"})
+    h.wait(qa, lambda v: v["task"]["state"] == "working")
+    time.sleep(0.5)
+    v = turn(sec, f'wr send_message {{"to": {qa}, "text": "while you work"}}')
+    check("in the turn it is working on now" in said_json(v).get("said", ""), "the sender is told the working recipient was given it now", str(said_json(v)))
+    v = h.wait(qa, lambda v: idle(v) and any("while you work" in x for x in says(v)))
+    check(any(x.startswith("heard: [Message") and "while you work" in x for x in says(v)),
+          "the working recipient reads the message as another agent's words, before its turn ends", str(says(v)[-2:])[:400])
+
+    # Two agents that answer each other: after four in a row, the next is held for the person.
+    turn(sec, f'wr send_message {{"to": {qa}, "text": "bounce", "needs_reply": true}}')
+    def held_one():
+        for tid in (sec, qa):
+            for m in h.ok("GET", f"/api/tasks/{tid}/messages")["messages"]:
+                if m["state"] == "held" and m["to_task"] == tid:
+                    return m
+        return None
+    end = time.time() + 60
+    while time.time() < end and not held_one():
+        time.sleep(0.2)
+    held = held_one()
+    check(held is not None and held["hop"] == 4 and "held" in held["why"] and held["from_task"] == sec and held["to_task"] == qa,
+          "a chain of agents starting each other is held at its fifth message", str(held))
+    chain = [m for m in h.ok("GET", f"/api/tasks/{qa}/messages")["messages"] if held and m["chain"] == held["chain"]]
+    check([m["hop"] for m in chain] == [0, 1, 2, 3, 4] and [m["state"] for m in chain] == ["delivered"] * 4 + ["held"],
+          "the chain's earlier messages were given, one hop each", str([(m["id"], m["hop"], m["state"]) for m in chain]))
+    h.wait(sec, idle); h.wait(qa, idle)
+    box = h.ok("GET", f"/api/tasks/{qa}/messages")
+    check(box["held"] == 1 and idle(h.task(qa)), "a held message starts nobody, and the item shows it waits for the person", str(box["held"]))
+
+    # The person lets it go: it is given, and the chain counts again from it, so it is held again four later.
+    let_go = h.ok("POST", f"/api/messages/{held['id']}/release")
+    end = time.time() + 60
+    again = None
+    while time.time() < end:
+        again = held_one()
+        if again and again["id"] != held["id"]:
+            break
+        time.sleep(0.2)
+    check(again is not None and again["id"] != held["id"] and again["hop"] == 4 and again["chain"] == held["id"],
+          "a message the person lets go is given, and its chain is held again after four more", str(let_go) + str(again))
+    h.wait(sec, idle); h.wait(qa, idle)
+    status, dropped = h.call("POST", f"/api/messages/{again['id']}/drop")
+    status2, _ = h.call("POST", f"/api/messages/{again['id']}/release")
+    time.sleep(1)
+    m = [x for x in h.ok("GET", f"/api/tasks/{again['to_task']}/messages")["messages"] if x["id"] == again["id"]][0]
+    check(status == 200 and m["state"] == "dropped" and status2 != 200 and idle(h.task(sec)) and idle(h.task(qa)),
+          "a message the person drops is given to nobody, and cannot be let go afterwards", f"{status} {dropped} {status2} {m['state']}")
+    entries = h.ok("GET", "/api/record")["entries"]
+    by_person = [(e["action"], e["detail"].get("message")) for e in entries if e["action"] in ("message.release", "message.drop")]
+    check(by_person == [("message.release", held["id"]), ("message.drop", again["id"])]
+          and all(e["actor"] == "person" for e in entries if e["action"] in ("message.release", "message.drop")),
+          "the person's release and drop are in the record, as the person's", str(by_person))
+    woke = [e for e in entries if e["action"] == "prompt.send" and str(e["detail"].get("principal", "")).startswith("message:")]
+    check(len(woke) >= 8 and all(e["actor"] == "workroom" for e in woke),
+          "each turn a message started is in the record as Workroom's, set off by that message", str(woke[:2])[:400])
+    check(not record_of(h, qa, "permission.ask") and not record_of(h, sec, "permission.ask"),
+          "no message was asked about as a permission, in all the chain", "")
+
+    # Off: no server, no tools.
+    h.ok("POST", "/api/settings", {"key": "messages.reach", "value": "off"})
+    v = turn(sec, "mcp\nwr list_peers {}\nnet example.com 443")
+    check("mcp servers: none" in says(v) and "no workroom server is loaded" in says(v),
+          "with messages.reach off, the agent is given no message tools", str(says(v)[-3:]))
+    check(any(x.startswith("no way out") for x in says(v)), "and with no place listed either, the sandbox has no network at all", str(says(v)[-2:]))
 
 
 if __name__ == "__main__":

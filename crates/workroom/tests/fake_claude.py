@@ -45,6 +45,11 @@ What it does is written in the prompt, one command a line; other lines are ignor
   mcpcall SERVER TOOL TEXT ask to use the tool `mcp__SERVER__TOOL` of a loaded server that is a program, as the real
                            program names and asks about an MCP tool; if allowed, start the server, call the tool
                            with {"text": TEXT} and say what it answered
+  wr TOOL JSON             ask to use Workroom's own tool `mcp__workroom__TOOL` with the input JSON, as the real program
+                           names and asks about an MCP tool; if allowed, call it on the `workroom` server of the list
+                           (streamable HTTP: initialize, the initialized notice, then tools/call) and say what it said
+  bounce                   answer the last message of the prompt that asks for an answer, with one that asks again
+                           (`bounce` and the number answered), so two stand-ins answer each other until stopped
   blocks                   say what the person's message held besides text (images, with their type and size) and how
                            many text parts, and the model, effort and permission mode it was started with
 Before the message it answers an `initialize` control request, as the real program does, with a short list of models
@@ -106,6 +111,48 @@ def mcp_call(server, name, text):
         return "".join(part.get("text", "") for part in said.get("content", []))
     finally:
         p.stdin.close(); p.wait(timeout=5)
+
+def workroom_call(url, name, arguments):
+    """One call of Workroom's own tools, as an MCP client over streamable HTTP: initialize, the initialized notice,
+    then tools/call. Returns (is_error, text)."""
+    import http.client, urllib.parse
+    where = urllib.parse.urlsplit(url)
+    conn = http.client.HTTPConnection(where.hostname, where.port, timeout=20)
+    headers = {"content-type": "application/json", "accept": "application/json, text/event-stream"}
+    def post(body):
+        conn.request("POST", where.path, json.dumps(body), headers)
+        r = conn.getresponse()
+        data = r.read()
+        return r.status, (json.loads(data) if data else None)
+    try:
+        status, init = post({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                             "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "stand-in", "version": "0"}}})
+        if status != 200 or "result" not in (init or {}):
+            return True, f"initialize: {status} {init}"
+        headers["mcp-protocol-version"] = init["result"]["protocolVersion"]
+        status, _ = post({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        if status != 202:
+            return True, f"notice: {status}"
+        status, said = post({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": arguments}})
+        result = (said or {}).get("result") or {}
+        return bool(result.get("isError")), "".join(p.get("text", "") for p in result.get("content", [])) or f"{status} {said}"
+    finally:
+        conn.close()
+
+def wr(name, arguments):
+    """Ask about Workroom's tool by its MCP name, then call it; what to say."""
+    server = mcp_servers().get("workroom")
+    if server is None or server.get("type") != "http":
+        return "no workroom server is loaded"
+    tid, ok, got = tool(f"mcp__workroom__{name}", arguments, ask=True)
+    if not ok:
+        result_of(tid, got, True); return f"not allowed to use the tool: {got}"
+    try:
+        error, text = workroom_call(server["url"], name, got)
+    except (OSError, ValueError) as e:
+        error, text = True, f"not reached: {e}"
+    result_of(tid, text, error)
+    return ("workroom refused: " if error else "workroom said: ") + text
 
 store = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "fake-sessions")
 os.makedirs(store, exist_ok=True)
@@ -415,6 +462,22 @@ for raw in prompt.split("\n"):
                     result_of(tid, f"the server failed: {e}", True); last = f"the MCP server {server_name} failed: {e}"
             else:
                 result_of(tid, got, True); last = f"not allowed to use the tool: {got}"
+        say(last)
+    elif verb == "wr":
+        name, _, given = rest.partition(" ")
+        try:
+            arguments = json.loads(given or "{}")
+        except ValueError as e:
+            arguments = {"not json": str(e)}
+        last = wr(name, arguments); say(last)
+    elif verb == "bounce":
+        import re
+        asked = re.findall(r"use send_message with to=(\d+) and reply_to=(\d+)", prompt)
+        if not asked:
+            last = "nothing to answer"
+        else:
+            to, answered = asked[-1]
+            last = wr("send_message", {"to": int(to), "reply_to": int(answered), "needs_reply": True, "text": f"bounce\n(answer to {answered})"})
         say(last)
     elif verb == "signinwait":
         secs, _, want = rest.partition(" ")
