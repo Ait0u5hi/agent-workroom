@@ -1,7 +1,7 @@
 // The Cockpit (what runs, what waits on the person, what just happened, a board of all work), Needs you (every agent
 // that waits, oldest first) and Tasks (every task, and the projects' table under it, views/Projects.tsx).
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { placeName } from "../lib/chats";
+import { isChatProject, placeName } from "../lib/chats";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { act, api } from "../lib/api";
@@ -173,7 +173,8 @@ export function Cockpit({ el }: { el: HTMLElement }) {
   const [confirmDialog, confirm] = useConfirm();
   const held = heldOf(st).length;
   const running = tasks.filter((t) => stageOf(t) === "running");
-  const projects = new Set(tasks.filter((t) => !t.chat).map((t) => t.project_id)).size;
+  // Every project of the person's, with tasks or not: one just added counts.
+  const projects = (st?.projects ?? []).filter((p: { id: number }) => !isChatProject(st, p.id)).length;
   const hasProjects = (st?.projects ?? []).length > 0;
   const today = startOfToday();
   const col: Record<string, Task[]> = {

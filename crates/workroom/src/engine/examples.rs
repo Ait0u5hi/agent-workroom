@@ -1,0 +1,212 @@
+//! Example workflows a person may start from: a workflow file with the prompt files and named agents it names,
+//! the same files `docs/examples/workflows` shows. Nothing of them is built in: choosing one writes ordinary files
+//! into the organization's folder, each as the page's own forms would, and each in the record. A named agent or a
+//! prompt file the organization has already is kept as it is and used, never written over.
+
+use serde_json::{json, Value};
+
+use super::orgs::{root, usable};
+use super::*;
+use crate::agent_files::NamedAgent;
+use crate::workflows;
+
+/// One example: its id, what it is, its workflow's text, and the files that text names.
+struct Example {
+    id: &'static str,
+    name: &'static str,
+    about: &'static str,
+    workflow: &'static str,
+    prompts: &'static [(&'static str, &'static str)],
+    agents: &'static [(&'static str, &'static str)],
+}
+
+const EXAMPLES: &[Example] = &[Example {
+    id: "build-and-review",
+    name: "Build and review",
+    about: "An agent builds, a second agent reviews the change, then you decide",
+    workflow: include_str!("../../../../docs/examples/workflows/build-and-review.yaml"),
+    prompts: &[
+        (
+            "prompts/build.md",
+            include_str!("../../../../docs/examples/workflows/prompts/build.md"),
+        ),
+        (
+            "prompts/review.md",
+            include_str!("../../../../docs/examples/workflows/prompts/review.md"),
+        ),
+    ],
+    agents: &[
+        (
+            "builder",
+            include_str!("../../../../docs/examples/workflows/agents/builder.md"),
+        ),
+        (
+            "reviewer",
+            include_str!("../../../../docs/examples/workflows/agents/reviewer.md"),
+        ),
+    ],
+}];
+
+fn example_of(id: &str) -> R<&'static Example> {
+    EXAMPLES
+        .iter()
+        .find(|e| e.id == id)
+        .ok_or_else(|| no(404, format!("there is no example workflow {id:?}")))
+}
+
+fn agent_of(id: &str, text: &str) -> NamedAgent {
+    // The examples are this program's own files and are read by a test: one that does not read is a build error,
+    // not something a person can cause.
+    NamedAgent::parse(id, text).expect("an example's named agent reads")
+}
+
+/// The example's text with another id and name, for a second copy in one organization.
+fn renamed(text: &str, from: &Example, id: &str, name: &str) -> String {
+    text.lines()
+        .map(|l| {
+            if l == format!("id: {}", from.id) {
+                format!("id: {id}")
+            } else if l == format!("name: {}", from.name) {
+                format!("name: {name}")
+            } else {
+                l.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+impl Engine {
+    /// The examples there are, each with the files it would add.
+    pub fn workflow_examples(&self) -> R<Value> {
+        let list: Vec<Value> = EXAMPLES
+            .iter()
+            .map(|e| {
+                let steps = workflows::parse(e.id, e.workflow)
+                    .map(|p| p.workflow.steps.len())
+                    .unwrap_or(0);
+                json!({
+                    "id": e.id, "name": e.name, "about": e.about, "steps": steps,
+                    "prompts": e.prompts.iter().map(|(p, _)| *p).collect::<Vec<_>>(),
+                    "agents": e.agents.iter().map(|(id, t)| json!({"id": id, "name": agent_of(id, t).name})).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        Ok(json!({"examples": list}))
+    }
+
+    /// An example written into an organization: its named agents and prompt files where the organization has none
+    /// of that name, then the workflow, under the id and name given (the example's own when none is). Each file
+    /// goes through the same door as one made on the page, so each is checked and in the record; the answer says
+    /// which were made and which were there already.
+    pub fn add_workflow_example(&self, org: &str, example: &str, body: &Value) -> R<Value> {
+        let e = example_of(example)?;
+        let root = root()?;
+        usable(org)?;
+        let id = body["id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(e.id);
+        let name = body["name"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(e.name);
+        if !workflows::word_ok(id) || id == workflows::BUILTIN {
+            return Err(no(400, format!("{id:?} cannot be a workflow's id")));
+        }
+        if workflows::file_of(&root, org, id).exists() {
+            return Err(no(
+                409,
+                format!("there is a workflow {id:?} already: give this one another name"),
+            ));
+        }
+        let text = renamed(e.workflow, e, id, name);
+        // Read the workflow before anything is written: an example that would be refused here adds nothing.
+        workflows::parse(id, &text).map_err(|w| no(400, workflows::first(&w)))?;
+
+        let have: Vec<String> = self.named_agents(org)?["agents"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v["id"].as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut agents = Vec::new();
+        for (aid, t) in e.agents {
+            if have.iter().any(|h| h == aid) {
+                agents.push(json!({"id": aid, "made": false}));
+                continue;
+            }
+            let a = agent_of(aid, t);
+            let made = self.add_named_agent(org, &a.json())?;
+            let got = made["agent"]["id"].as_str().unwrap_or("").to_string();
+            if got != *aid {
+                // Another file took the name meanwhile: the workflow would name the wrong agent.
+                return Err(no(
+                    409,
+                    format!("the agent {aid:?} was made as {got:?}: make the workflow again"),
+                ));
+            }
+            agents.push(json!({"id": aid, "made": true}));
+        }
+        let folder = crate::orgs::folder_of(&root, org);
+        let mut prompts = Vec::new();
+        for (path, t) in e.prompts {
+            if folder.join(path).exists() {
+                prompts.push(json!({"path": path, "made": false}));
+                continue;
+            }
+            self.write_prompt(org, &json!({"path": path, "text": t, "new": true}))?;
+            prompts.push(json!({"path": path, "made": true}));
+        }
+        let mut made = self.add_workflow(org, &json!({"text": text, "id": id}))?;
+        made["agents"] = json!(agents);
+        made["prompts"] = json!(prompts);
+        made["example"] = json!(e.id);
+        Ok(made)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent_files;
+
+    #[test]
+    fn every_example_reads_and_names_only_its_own_files() {
+        for e in EXAMPLES {
+            let p = workflows::parse(e.id, e.workflow).expect("the example workflow reads");
+            assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+            for s in &p.workflow.steps {
+                let (a, pr) = (&s.agent, &s.prompt);
+                assert!(
+                    a.is_empty() || e.agents.iter().any(|(id, _)| id == a),
+                    "{} names agent {a}",
+                    e.id
+                );
+                assert!(
+                    pr.is_empty() || e.prompts.iter().any(|(path, _)| path == pr),
+                    "{} names prompt {pr}",
+                    e.id
+                );
+            }
+            for (id, t) in e.agents {
+                let a = agent_of(id, t);
+                assert_eq!(agent_files::id_from(&a.name), *id, "the agent's file name");
+            }
+        }
+    }
+
+    #[test]
+    fn a_second_copy_gets_its_own_id_and_name() {
+        let e = &EXAMPLES[0];
+        let t = renamed(e.workflow, e, "build-and-review-2", "Build and review 2");
+        let p = workflows::parse("build-and-review-2", &t).unwrap();
+        assert_eq!(p.workflow.name, "Build and review 2");
+        assert!(!t.contains(&format!("\nid: {}\n", e.id)));
+    }
+}

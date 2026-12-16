@@ -30,6 +30,12 @@ export const useWorkflows = (org: string) =>
 export const useWorkflow = (org: string, id: string) =>
   useQuery<WorkflowView>({ queryKey: ["workflow", org, id], queryFn: () => api("GET", `/api/orgs/${encodeURIComponent(org)}/workflows/${encodeURIComponent(id)}`) });
 
+// Examples a workflow can start from: a workflow with the named agents and prompt files it names, written into the
+// organization where it has none of them.
+export type Example = { id: string; name: string; about: string; steps: number; prompts: string[]; agents: { id: string; name: string }[] };
+export const useWorkflowExamples = () =>
+  useQuery<{ examples: Example[] }>({ queryKey: ["workflow-examples"], queryFn: () => api("GET", "/api/workflow-examples"), staleTime: Infinity });
+
 export const useOrgAgents = (org: string) =>
   useQuery<{ agents: NamedAgent[] }>({ queryKey: ["org-agents", org], queryFn: () => api("GET", `/api/orgs/${encodeURIComponent(org)}/agents`) });
 

@@ -579,6 +579,11 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         // Workflows: files of an organization, the workflow a project's new tasks get, a person's move of a
         // task, and a project's board.
         ("GET", ["api", "orgs", org, "workflows"]) => engine.workflows_view(org),
+        // Examples to start a workflow from: the workflow with the named agents and prompt files it names.
+        ("GET", ["api", "workflow-examples"]) => engine.workflow_examples(),
+        ("POST", ["api", "orgs", org, "workflow-examples", example]) => {
+            engine.add_workflow_example(org, example, &body)
+        }
         ("POST", ["api", "orgs", org, "workflows"]) => engine.add_workflow(org, &body),
         ("GET", ["api", "orgs", org, "workflows", id]) => engine.workflow_view(org, id),
         ("POST", ["api", "orgs", org, "workflows", id]) => engine.change_workflow(org, id, &body),

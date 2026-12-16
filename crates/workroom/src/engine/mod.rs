@@ -45,6 +45,7 @@ mod budgets;
 mod chats;
 mod check;
 mod composer;
+mod examples;
 mod intake;
 mod mcp;
 mod messages;

@@ -4,6 +4,17 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- New workflow can start from an example. "Example: Build and review" (one agent builds, a second reads the change
+  and approves or sends it back, then you decide) writes the workflow under the name you give it, with the named
+  agents Builder and Reviewer and the prompt files `prompts/build.md` and `prompts/review.md` it names, the same files
+  as `docs/examples/workflows`. An agent or a prompt file the organization already has of that name is kept and used,
+  never written over, and the dialog says which it adds and which of yours it uses. Each file is made the way the
+  page makes one by hand, so each is checked and in the record. API: `GET /api/workflow-examples` and
+  `POST /api/orgs/ORG/workflow-examples/EXAMPLE` with `{"id", "name"}`.
+- A step that waits for your answer says what it asks to do ("Asks to write sub.py"), not that it was done ("Wrote
+  sub.py") before you allowed it.
+- The Cockpit counts every project, so a project just added is no longer "0 projects" until it has a task.
+- "Before you start" opens at its top. Focusing its button had scrolled the text away to the end.
 - The page's address says where you are on the Workflows and Agents pages, so a link opens it there and a reload
   keeps it: `#workflows/ORG/ID` is one workflow of one organization, with `?step=STEP` for a step picked and
   `view=text` for its Text tab, and `#agents/ORG/ID` is one agent. What you pick there is written over the address

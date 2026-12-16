@@ -21,7 +21,7 @@ import { queryClient } from "../lib/query";
 import { getRoute, replace, useRoute } from "../lib/route";
 import { toast } from "../shell/toast";
 import {
-  againWorkflows, saidLine, useOrgAgents, useProjectWorkflows, useWorkflow, useWorkflows, useWorkflowsLive,
+  againWorkflows, useWorkflowExamples, saidLine, useOrgAgents, useProjectWorkflows, useWorkflow, useWorkflows, useWorkflowsLive,
   workflowPlace, type Checked, type Listed, type ProjectWorkflow, type WorkflowTab,
 } from "../lib/workflows";
 import {
@@ -132,7 +132,7 @@ function List({ org, orgName, onOpen, onNew }: { org: string; orgName: string; o
           )}
         {q.data && list.length <= 1 && (
           <p className="border-t px-5 py-4 text-sm text-muted-foreground">
-            Only the built-in workflow so far. Make one of your own with <span className="font-medium text-foreground">New workflow</span>: a blank one-step start, or a copy.
+            Only the built-in workflow so far. Make one of your own with <span className="font-medium text-foreground">New workflow</span>: a blank one-step start, a copy, or an example such as Build and review (one agent builds, a second reviews, then you decide).
           </p>
         )}
       </section>
@@ -182,18 +182,37 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
   const [name, setName] = useState("");
   const [source, setSource] = useState("");
   const [why, setWhy] = useState("");
-  useEffect(() => { if (open) { setName(""); setSource(from ?? ""); setWhy(""); } }, [open, from]);
+  const examples = useWorkflowExamples().data?.examples ?? [];
+  const agentsQ = useOrgAgents(org);
+  // Read the agents afresh each time: what the example would add depends on them, and one may be made elsewhere.
+  useEffect(() => { if (open) { setName(""); setSource(from ?? ""); setWhy(""); void agentsQ.refetch(); } }, [open, from]); // eslint-disable-line react-hooks/exhaustive-deps
   const ids = (q.data?.workflows ?? []).map((w) => w.id);
   const options: PickOption[] = [
     { value: "", label: "Blank", description: "one step, nothing else" },
+    ...examples.map((x) => ({ value: `example:${x.id}`, label: `Example: ${x.name}`, description: `${x.steps} steps · ${x.about}` })),
     ...(q.data?.workflows ?? []).filter((w) => w.ok).map((w) => ({ value: w.id, label: `Copy of ${w.name ?? w.id}`, description: `${w.steps} steps` })),
   ];
+  const example = source.startsWith("example:") ? examples.find((x) => `example:${x.id}` === source) : undefined;
+  // What choosing the example adds besides the workflow: the agents and prompt files the organization has not got.
+  const have = new Set((agentsQ.data?.agents ?? []).map((a) => a.id));
+  const newAgents = example ? example.agents.filter((a) => !have.has(a.id)) : [];
+  const keptAgents = example ? example.agents.filter((a) => have.has(a.id)) : [];
   const make = async () => {
     const n = name.trim().replace(/\s+/g, " ");
     if (!n) { setWhy("Give it a name."); return; }
     const id = workflowId(n, ids);
     let text = blankText(id, n);
     try {
+      if (example) {
+        const r = await api("POST", `/api/orgs/${enc(org)}/workflow-examples/${enc(example.id)}`, { id, name: n });
+        const made = [...(r.agents ?? []).filter((a: { made: boolean }) => a.made).map((a: { id: string }) => `agent ${a.id}`),
+          ...(r.prompts ?? []).filter((p: { made: boolean }) => p.made).map((p: { path: string }) => p.path)];
+        toast(made.length ? `Made ${n}, with ${made.join(", ")}.` : `Made ${n}.`);
+        againWorkflows();
+        void queryClient.invalidateQueries({ queryKey: ["org-agents"] });
+        onMade(id);
+        return;
+      }
       if (source) text = copyText((await api("GET", `/api/orgs/${enc(org)}/workflows/${enc(source)}`)).text, id, n);
       await api("POST", `/api/orgs/${enc(org)}/workflows`, { text });
     } catch (e) { setWhy((e as Error).message); return; }
@@ -217,6 +236,13 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
           <div className="grid gap-1.5">
             <Label>Start from</Label>
             <Picker name="wf-new-from" label="Start from" value={source} onChange={setSource} options={options} />
+            {example && (
+              <p id="wf-new-example" className="text-xs text-muted-foreground">
+                {newAgents.length ? `Adds the agents ${newAgents.map((a) => a.name).join(" and ")}` : "Uses your agents"}
+                {newAgents.length && keptAgents.length ? `, and uses your ${keptAgents.map((a) => a.name).join(" and ")}` : ""}
+                {`. Adds its prompt files where this organization has none of that name (${example.prompts.join(", ")}). All are files you can change afterwards.`}
+              </p>
+            )}
           </div>
           {why && <p role="alert" className="text-sm text-destructive">{why}</p>}
           <DialogFooter className="gap-2">

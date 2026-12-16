@@ -86,6 +86,16 @@ function stepDetail(name: string | undefined, input: any, kind?: string | null) 
   return "";
 }
 
+// A step's line: what it did, or, while it waits for the person's answer, what it asks to do. A file that is not
+// written yet is not "Wrote".
+export function stepText(s: Step) {
+  if (s.state !== "waiting" || s.answered || !s.doing) return s.done;
+  const m = /^(\w+)ing\b(.*)$/.exec(s.doing);
+  return m && VERB[m[1]] ? `Asks to ${VERB[m[1]]}${m[2]}` : `Asks to go on: ${s.doing}`;
+}
+const VERB: Record<string, string> = { writ: "write", edit: "edit", runn: "run", read: "read", search: "search", list: "list", look: "look", us: "use", fetch: "fetch",
+  check: "check", stopp: "stop", plann: "plan", count: "count", send: "send", work: "work" };
+
 // The line over a group of steps: what they did, counted.
 export function sumSteps(steps: Step[]) {
   const of = (cat: string) => steps.filter((s) => s.cat === cat);
@@ -101,7 +111,7 @@ export function sumSteps(steps: Step[]) {
   ].filter(Boolean) as string[];
   const real = steps.filter((s) => s.cat !== "think");
   return {
-    sum: real.length === 1 ? real[0].done : parts.length ? capital(parts.join(", ")) : "Thought it over",
+    sum: real.length === 1 ? stepText(real[0]) : parts.length ? capital(parts.join(", ")) : "Thought it over",
     waiting: steps.filter((s) => s.state === "waiting").length,
     refused: steps.filter((s) => s.state === "refused").length,
     failed: steps.filter((s) => s.state === "failed").length,
