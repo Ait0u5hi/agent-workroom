@@ -3377,7 +3377,7 @@ def step_options(base, others):
             step_yaml("todo", "To do", "backlog"),
             step_yaml("make", "Making", "active", agent="builder", prompt="prompts/make.md", show="[last_message]",
                       on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "try"}),
-            step_yaml("try", "Trying", "active", on={"enter": ['run_command: { run: ["cat", "made.txt"], timeout: 30 }', "use_outcome"]}, outcomes={"ok": "judge", "failed": "judge"}),
+            step_yaml("try", "Trying", "active", on={"enter": ['run_command: { run: ["cat", "made.txt"], timeout: 30 }', 'run_command: { run: ["wc", "-c", "made.txt"], timeout: 30 }', "use_outcome"]}, outcomes={"ok": "judge", "failed": "judge"}),
             step_yaml("judge", "Judging", "active", agent="reader", prompt="prompts/judge.md", access="read", show="[diff, last_message, command_output]",
                       on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"changes": "remake", "approve": "end"}),
             step_yaml("remake", "Making again", "active", agent="builder", prompt="prompts/remake.md", show="[last_message]",
@@ -3406,6 +3406,11 @@ def step_options(base, others):
               "show: [last_message] gives it what the agent before it said at the end, without the outcome line and marked as that agent's words", told[1][:900] if len(told) > 1 else "")
         check(told[1].count("The command `cat made.txt` ran on the item's last commit: ok") == 1 and "first" in told[1].split("The end of what it wrote:")[1][:40],
               "a command that led to the step is told once, with show: [command_output] as without it", told[1][-600:] if len(told) > 1 else "")
+        check(told[1].count("The command `wc -c made.txt` ran on the item's last commit: ok") == 1
+              and told[1].index("The command `cat made.txt`") < told[1].index("The command `wc -c made.txt`")
+              and len(told) > 3 and told[3].count("The command `cat made.txt` ran") == 1 and told[3].count("The command `wc -c made.txt` ran") == 1,
+              "two commands a step ran one after another are both told, in order, to the next agent and to a later one shown command_output: not only the last",
+              told[3][:900] if len(told) > 3 else "")
         check('(Reader in the step "Judging")' in told[2] and "Finding one: made.txt is thin." in told[2] and "```diff" not in told[2] and "The command `" not in told[2]
               and "OUTCOME: changes" not in told[2] and not (wt / "REVIEW.md").exists() and git(wt, "ls-tree", "-r", "--name-only", "HEAD").split() == ["CLAUDE.md", "README.md", "made.txt"],
               "the findings of the agent that only reads reach the next agent as its last message: no file in the work carries them", told[2][:900] if len(told) > 2 else "")

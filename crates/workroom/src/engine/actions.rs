@@ -131,7 +131,7 @@ pub(super) struct Chain {
     comment: Option<(String, composer::Extra)>,
     /// How the task came to the step it is in, for the agent that is started there.
     came: Option<String>,
-    /// The last command's end, for the agent that is started after it.
+    /// The ends of the commands this run of actions ran, in order, for the agent that is started after them.
     command: Option<String>,
 }
 
@@ -1342,7 +1342,10 @@ impl Engine {
                 "command_output" => {
                     // A command that led here in this same run of actions was told above already.
                     let command = self.flow_kept(task_id, "command");
-                    let text = command["told"].as_str().unwrap_or("");
+                    let text = command["told_all"]
+                        .as_str()
+                        .or(command["told"].as_str())
+                        .unwrap_or("");
                     if !told_command && !text.is_empty() {
                         parts.push(text.to_string());
                     }
@@ -1830,13 +1833,29 @@ impl Engine {
             if why.is_empty() { String::new() } else { format!(" ({why})") },
             tail(&output, MAX_COMMAND_OUTPUT_TOLD)
         );
-        // Kept with the item too, for the agent of a later step that says `show: [command_output]`.
+        // Kept with the item too, for the agent of a later step that says `show: [command_output]`. The commands
+        // a step runs one after another on the same commit (the tests, then a linter) are kept together: the
+        // agent shown them is told each one's end, not only the last one's.
+        let before = self.flow_kept(task_id, "command");
+        let all = match before["told_all"].as_str().or(before["told"].as_str()) {
+            Some(earlier)
+                if before["step"] == at.step_id()
+                    && before["head"] == head
+                    && chain.command.is_some() =>
+            {
+                format!("{earlier}\n\n{told}")
+            }
+            _ => told.clone(),
+        };
         self.flow_keep(
             task_id,
             "command",
-            &json!({"step": at.step_id(), "head": head, "result": result, "told": told, "ts": now()}),
+            &json!({"step": at.step_id(), "head": head, "result": result, "told": told, "told_all": all, "ts": now()}),
         );
-        chain.command = Some(told);
+        chain.command = Some(match chain.command.take() {
+            Some(earlier) => format!("{earlier}\n\n{told}"),
+            None => told,
+        });
         if matches!(result, COMMAND_OK | COMMAND_FAILED) {
             // `ok` and `failed` are followed only while the task's branch is still at the commit the command
             // ran on: now, and again when a later `use_outcome` of the list reads the word.
