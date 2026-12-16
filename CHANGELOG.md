@@ -8,6 +8,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   `POST /api/agents/ID` and `POST /api/agents/ID/remove`) are written out in [agents.md](docs/agents.md), with
   the JSON a POST takes, how a new agent's id is chosen and what an answer holds. The requests themselves do not
   change.
+- A session whose next turn ran a different sandbox (a step that only reads after one that builds, or back) lost
+  its network: the last turn's proxy, ending after the new one had started at the same path, removed the new
+  one's socket, so every later turn failed with "relay.sock: No such file or directory" until a restart. A proxy
+  now removes only the socket it made.
 - Agents can message each other. The agent of every item is given three tools Workroom serves itself
   (`list_peers`, `send_message`, `read_messages`) and can tell or ask the agent of another item of the same
   project. A question starts an idle agent; a note waits for its next turn; a working Claude Code agent is given it
