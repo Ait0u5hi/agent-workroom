@@ -33,6 +33,11 @@
 //! `tools: [docs, search]`. Ids only: what a tool is (its program, its address) stays in the settings file of the
 //! machine. Each must be there ([`NamedAgent::check_tools`]): a file that names a tool this machine does not have
 //! is shown with that said and not used. An agent with no `tools` is given no MCP server at all.
+//!
+//! And `messages`, what it may do with messages between agents (`engine/messages.rs`), where the machine's
+//! `messages.reach` lets agents message at all: `both` (the default: it sends and is messaged), `send` (it sends and
+//! no agent messages it), `receive` (it is messaged and sends none) or `off` (neither, and it is given no message
+//! tools). It can only narrow what the machine allows.
 
 use std::path::{Path, PathBuf};
 
@@ -40,9 +45,11 @@ use agent::kinds::AgentKind;
 use serde_json::{json, Value};
 
 /// The keys a header may have, in the order they are written.
-pub const KEYS: [&str; 8] = [
-    "name", "about", "kind", "account", "model", "effort", "mode", "tools",
+pub const KEYS: [&str; 9] = [
+    "name", "about", "kind", "account", "model", "effort", "mode", "tools", "messages",
 ];
+/// What a named agent may do with messages between agents (`messages`). Empty is `both`.
+pub const MESSAGES: [&str; 4] = ["both", "send", "receive", "off"];
 /// The most tools one agent names.
 pub const MAX_TOOLS: usize = 16;
 /// The modes a named agent may start a task in: as the reply box's mode menu.
@@ -73,6 +80,8 @@ pub struct NamedAgent {
     pub mode: String,
     /// The ids of the tools (MCP servers) its tasks are given. Empty: none.
     pub tools: Vec<String>,
+    /// What it may do with messages between agents, one of [`MESSAGES`]. Empty: `both`.
+    pub messages: String,
     pub instructions: String,
 }
 
@@ -236,6 +245,13 @@ impl NamedAgent {
                 return Err(format!("tools names {id} twice"));
             }
         }
+        if !self.messages.is_empty() && !MESSAGES.contains(&self.messages.as_str()) {
+            return Err(format!(
+                "messages is one of {} (got {:?})",
+                MESSAGES.join(", "),
+                self.messages
+            ));
+        }
         if !self.mode.is_empty() && !MODES.contains(&self.mode.as_str()) {
             return Err(format!(
                 "mode is one of {} (got {:?})",
@@ -321,6 +337,7 @@ impl NamedAgent {
                 "model" => a.model = v,
                 "effort" => a.effort = v,
                 "tools" => a.tools = parse_tools(&v)?,
+                "messages" => a.messages = v,
                 _ => a.mode = v,
             }
         }
@@ -347,6 +364,9 @@ impl NamedAgent {
         if !self.tools.is_empty() {
             out.push_str(&format!("tools: [{}]\n", self.tools.join(", ")));
         }
+        if !self.messages.is_empty() {
+            out.push_str(&format!("messages: {}\n", self.messages));
+        }
         out.push_str("---\n");
         if !self.instructions.is_empty() {
             out.push('\n');
@@ -367,6 +387,7 @@ impl NamedAgent {
             "effort": self.effort,
             "mode": self.mode,
             "tools": self.tools,
+            "messages": self.messages,
             "instructions": self.instructions,
         })
     }
@@ -383,6 +404,7 @@ impl NamedAgent {
             model: s("model"),
             effort: s("effort"),
             mode: s("mode"),
+            messages: s("messages"),
             // A list of ids, or the same as one line of text.
             tools: match &v["tools"] {
                 Value::Array(ids) => ids
@@ -488,7 +510,30 @@ mod tests {
             effort: "high".into(),
             mode: "ask".into(),
             tools: vec![],
+            messages: String::new(),
             instructions: "Look for what breaks.\n\n- first\n- second".into(),
+        }
+    }
+
+    #[test]
+    fn what_an_agent_may_do_with_messages_is_one_of_four_words() {
+        for word in MESSAGES {
+            let a = NamedAgent {
+                messages: word.into(),
+                ..sample()
+            };
+            assert!(a.render().contains(&format!("messages: {word}\n")));
+            assert_eq!(NamedAgent::parse(&a.id, &a.render()), Ok(a.clone()));
+            assert_eq!(NamedAgent::from_json(&a.id, &a.json()), a);
+        }
+        assert!(!sample().render().contains("messages"));
+        for bad in ["yes", "Both", "send, receive", "all"] {
+            let a = NamedAgent {
+                messages: bad.into(),
+                ..sample()
+            };
+            let said = NamedAgent::parse(&a.id, &a.render()).unwrap_err();
+            assert!(said.contains("messages is one of"), "{bad}: {said}");
         }
     }
 

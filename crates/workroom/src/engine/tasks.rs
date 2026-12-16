@@ -264,6 +264,11 @@ impl Engine {
             .as_ref()
             .map(|a| a.tools.join(","))
             .unwrap_or_default();
+        // What its agent may do with messages between agents: the named agent's word. None: both.
+        let agent_messages = named
+            .as_ref()
+            .map(|a| a.messages.clone())
+            .unwrap_or_default();
         if let Some(a) = named.as_ref().filter(|a| !a.tools.is_empty()) {
             // Each must be usable by this agent now (its program found, its place allowed): a task is not made
             // to run with fewer tools than its agent names.
@@ -293,11 +298,11 @@ impl Engine {
             db::insert(
                 c,
                 "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, kind, named_agent, agent_name, agent_notes, org, org_name, org_notes, created_ts, \
-                 workflow, workflow_sha, step, visits, parent_id, source, agent_tools) \
-                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+                 workflow, workflow_sha, step, visits, parent_id, source, agent_tools, agent_messages) \
+                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
                 params![project_id, title, prompt, model, effort, mode, kind, named_id, agent_name, agent_notes, org.id, org.name, org.notes, now(),
                     placed.id, placed.sha, placed.step, placed.visits, made.as_ref().map_or(0, |m| m.parent),
-                    made.as_ref().map_or("", |m| m.source), agent_tools],
+                    made.as_ref().map_or("", |m| m.source), agent_tools, agent_messages],
             )
         })?;
         let mut detail = json!({"project": project_id, "title": title, "prompt": clip(&prompt, 4000), "model": model, "effort": effort, "mode": mode, "kind": agent.kind.word(), "account": agent.id});
@@ -307,6 +312,9 @@ impl Engine {
                 json!({"id": named_id, "name": agent_name, "instructions": agent_notes});
             if let Some(a) = named.as_ref().filter(|a| !a.tools.is_empty()) {
                 detail["named_agent"]["tools"] = json!(a.tools);
+            }
+            if let Some(a) = named.as_ref().filter(|a| !a.messages.is_empty()) {
+                detail["named_agent"]["messages"] = json!(a.messages);
             }
         }
         detail["org"] = json!(org.id);

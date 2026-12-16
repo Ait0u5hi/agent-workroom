@@ -131,7 +131,7 @@ pub(super) struct Chain {
     comment: Option<(String, composer::Extra)>,
     /// How the task came to the step it is in, for the agent that is started there.
     came: Option<String>,
-    /// The last command's end, for the agent that is started after it.
+    /// The ends of the commands this run of actions ran, in order, for the agent that is started after them.
     command: Option<String>,
 }
 
@@ -991,12 +991,13 @@ impl Engine {
         let org = self.org_of_task(task_id);
         let text = |k: &str| task[k].as_str().unwrap_or("").to_string();
         let was = (text("kind"), text("named_agent"));
-        const KEPT: [&str; 8] = [
+        const KEPT: [&str; 9] = [
             "kind",
             "named_agent",
             "agent_name",
             "agent_notes",
             "agent_tools",
+            "agent_messages",
             "model",
             "effort",
             "mode",
@@ -1050,6 +1051,7 @@ impl Engine {
                 ("agent_name", a.name.clone()),
                 ("agent_notes", a.instructions.clone()),
                 ("agent_tools", a.tools.join(",")),
+                ("agent_messages", a.messages.clone()),
                 ("model", a.model.clone()),
                 ("effort", a.effort.clone()),
                 (
@@ -1070,8 +1072,8 @@ impl Engine {
         self.db(|c| {
             db::exec(
                 c,
-                "UPDATE tasks SET kind = ?1, named_agent = ?2, agent_name = ?3, agent_notes = ?4, model = ?5, effort = ?6, mode = ?7, agent_tools = ?9 WHERE id = ?8",
-                params![get("kind"), get("named_agent"), get("agent_name"), get("agent_notes"), get("model"), get("effort"), get("mode"), task_id, get("agent_tools")],
+                "UPDATE tasks SET kind = ?1, named_agent = ?2, agent_name = ?3, agent_notes = ?4, model = ?5, effort = ?6, mode = ?7, agent_tools = ?9, agent_messages = ?10 WHERE id = ?8",
+                params![get("kind"), get("named_agent"), get("agent_name"), get("agent_notes"), get("model"), get("effort"), get("mode"), task_id, get("agent_tools"), get("agent_messages")],
             )
         })
         .map_err(|r| r.text)?;
@@ -1342,7 +1344,10 @@ impl Engine {
                 "command_output" => {
                     // A command that led here in this same run of actions was told above already.
                     let command = self.flow_kept(task_id, "command");
-                    let text = command["told"].as_str().unwrap_or("");
+                    let text = command["told_all"]
+                        .as_str()
+                        .or(command["told"].as_str())
+                        .unwrap_or("");
                     if !told_command && !text.is_empty() {
                         parts.push(text.to_string());
                     }
@@ -1472,7 +1477,7 @@ impl Engine {
                 task_id,
                 &format!(
                     "the agent's turn did not finish ({}), so what the step says follows a turn was not carried out",
-                    clip(turn["outcome"].as_str().filter(|o| !o.is_empty()).unwrap_or(state), 300)
+                    clip_ends(turn["outcome"].as_str().filter(|o| !o.is_empty()).unwrap_or(state), 300)
                 ),
             );
         } else if listens {
@@ -1830,13 +1835,29 @@ impl Engine {
             if why.is_empty() { String::new() } else { format!(" ({why})") },
             tail(&output, MAX_COMMAND_OUTPUT_TOLD)
         );
-        // Kept with the item too, for the agent of a later step that says `show: [command_output]`.
+        // Kept with the item too, for the agent of a later step that says `show: [command_output]`. The commands
+        // a step runs one after another on the same commit (the tests, then a linter) are kept together: the
+        // agent shown them is told each one's end, not only the last one's.
+        let before = self.flow_kept(task_id, "command");
+        let all = match before["told_all"].as_str().or(before["told"].as_str()) {
+            Some(earlier)
+                if before["step"] == at.step_id()
+                    && before["head"] == head
+                    && chain.command.is_some() =>
+            {
+                format!("{earlier}\n\n{told}")
+            }
+            _ => told.clone(),
+        };
         self.flow_keep(
             task_id,
             "command",
-            &json!({"step": at.step_id(), "head": head, "result": result, "told": told, "ts": now()}),
+            &json!({"step": at.step_id(), "head": head, "result": result, "told": told, "told_all": all, "ts": now()}),
         );
-        chain.command = Some(told);
+        chain.command = Some(match chain.command.take() {
+            Some(earlier) => format!("{earlier}\n\n{told}"),
+            None => told,
+        });
         if matches!(result, COMMAND_OK | COMMAND_FAILED) {
             // `ok` and `failed` are followed only while the task's branch is still at the commit the command
             // ran on: now, and again when a later `use_outcome` of the list reads the word.

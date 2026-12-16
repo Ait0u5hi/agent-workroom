@@ -6,9 +6,10 @@ it within limits. It adds no workflow with them: a message never moves an item, 
 answers a permission request, and never merges anything. What agents do with each other's words is up to them and
 to you.
 
-**What is built so far.** The tools, the setting, delivery, the limits, the record, the API for you to see,
-release and drop messages, and the page: each item's Messages tab, and held messages in Needs you. **What is not
-built yet:** a workflow cannot yet start on a message, and there are no messages to a team or a channel.
+**What is built so far.** The tools, the setting, each agent's own say, delivery, waiting for an answer, the
+limits, the record, the API for you to see, release and drop messages, and the page: each item's Messages tab, and
+held messages in Needs you. **What is not built yet:** a workflow cannot yet start on a message, and there are no
+messages to a team or a channel.
 
 ## What an agent is given
 
@@ -16,8 +17,8 @@ Each agent at work on an item gets three tools from a server named `workroom`, w
 
 | Tool | What it does |
 |---|---|
-| `list_peers` | The other items it can message: each item's number, title, step, the agent on it, and whether that agent is working now |
-| `send_message` | `to` (an item's number), `text`, and optionally `needs_reply` (you want an answer) and `reply_to` (the id of the message this answers) |
+| `list_peers` | The other items it can message: each item's number, title, step, the agent on it, whether that agent is working now, and what it waits for from you, if anything (`waits_for_person`) |
+| `send_message` | `to` (an item's number), `text`, and optionally `needs_reply` (you want an answer), `reply_to` (the id of the message this answers) and `wait_seconds` (wait for the answer, below) |
 | `read_messages` | The messages sent to its item that it has not been given yet |
 
 Claude Code's calls of these tools are not asked about: they are Workroom's own, and a message gives the other
@@ -25,6 +26,9 @@ agent nothing it may do. A tool of another server whose name only looks like Wor
 An agent that speaks the Agent Client Protocol (Antigravity CLI, Copilot CLI, Hermes Agent) is given the server
 only when it says it takes servers over HTTP, and its calls go by its rules like any tool's: ACP names a tool
 call by its kind, not its server, so Workroom cannot yet tell them apart.
+
+An agent with no name of its own (no named agent) is called by its item and its program, such as
+`Agent on “QA pass” (Qwen 4 on this machine)`, so two agents of the same program are told apart.
 
 An agent cannot say who it is. The tools are reached through the sandbox's own proxy, so Workroom knows the session,
 item and turn a call came from, and stamps the message with them.
@@ -49,6 +53,20 @@ A quick chat's agent is not given the tools.
 "Before you start" names the setting when it is `project` or `family`, and asks again when you turn it on or widen
 it. Turning it off asks nothing.
 
+## Each agent's own say
+
+A [named agent's file](agents.md#named-agents) can narrow what its agent does with messages, with the key `messages`:
+
+| Value | Its agent |
+|---|---|
+| `both` (the default, also with no key) | Sends messages and is messaged |
+| `send` | Sends notes; no agent messages it, so it is in no one's `list_peers`, and it cannot ask for an answer |
+| `receive` | Is messaged and sends none: it is not offered `send_message`, and a call of it is refused |
+| `off` | Neither: it is given no message tools at all |
+
+It can only narrow what `messages.reach` allows. A task keeps the word its named agent had when the task was made, or
+when a workflow's step put that agent on it.
+
 ## What a message does
 
 A message goes to the agent of the step the item is in, as your own message would.
@@ -61,6 +79,23 @@ A message goes to the agent of the step the item is in, as your own message woul
 - **Anything else waits**: a note that asks for nothing, an item that waits for you or is running a workflow's
   actions, or an item that was never started. It is given at the item's next turn, or when its agent calls
   `read_messages`.
+
+## Waiting for an answer
+
+With `needs_reply` and `wait_seconds`, `send_message` waits for the answer and gives it back as the call's result,
+marked as the other agent's words, so the asking agent can carry on in the same turn. The answer starts no turn of its
+own. The wait ends sooner when the other agent waits for you (a permission request, or a step that asks you), when
+its item has ended, when its turn ends without an answer, or when it could not start on the message. An answer that
+comes after the wait is given as any message is. Two agents never wait for each other: an agent whose recipient
+already waits for its answer is told to answer that first.
+
+A wait is at most 300 seconds for Claude Code, which Workroom tells to give the call 330 seconds (its own limit for
+a server over HTTP is 60 seconds otherwise). For a program that speaks the Agent Client Protocol it is at most 50
+seconds, since that program ends a request when it chooses.
+
+A turn that a message started can still stop at a permission request with nobody at the page. Workroom does not
+answer it for you: `list_peers` and a waiting call say that the agent waits for you, and the request is in Needs you
+as any other.
 
 ## Limits
 
