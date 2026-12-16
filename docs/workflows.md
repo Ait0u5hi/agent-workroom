@@ -694,8 +694,14 @@ a Workroom with this reads files it has never seen, each is written once.
 - Start anything at a time, or name a folder to start it in, without the machine's settings saying so: see
   [Schedules](#schedules).
 
-Not done yet, and known: a workflow file is not checked for text that looks like a key or a token. A prompt file
-is read when it is used, not when the task was made: its text then is kept under its hash, so a task follows its
-version of the workflow and the prompt files as they are. A changed workflow file takes effect for new tasks as
-soon as it is saved, with no step in which you confirm it; who can write to an organization's folder can change
-what its workflows run. The record says afterwards what was changed by hand; it does not stop it.
+A workflow file is checked for text that looks like a key, a token or a password, wherever it is in the file: a
+word of a command, a step's name, a comment. Each such line is said with the line it is on, and the value itself is
+never repeated; a text with one is refused, and no task is made on the file. It goes by shape (a vendor's known
+beginning, a long run of letters and digits, a PEM block), so a long hash in a comment is refused too, and a
+password that looks like a word is not found. The words "basic" and "bearer" alone are read as prose.
+
+Not done yet, and known: a prompt file is read when it is used, not when the task was made: its text then is kept
+under its hash, so a task follows its version of the workflow and the prompt files as they are. A changed workflow
+file takes effect for new tasks as soon as it is saved, with no step in which you confirm it; who can write to an
+organization's folder can change what its workflows run. The record says afterwards what was changed by hand; it
+does not stop it.

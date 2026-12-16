@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A workflow file is refused when its text has something that looks like a key, a token or a password, wherever it
+  is in the file: a word of a command, a step's name, a comment. Each such line is named and the value itself is not
+  repeated, so a key pasted into a workflow of an organization's folder no longer travels with it. A text with one is
+  refused by `POST /api/orgs/ORG/workflows`, said as NOT USED by `workroom config workflows`, and no task is made on
+  the file. The words "basic" and "bearer" in a workflow's own prose are not taken for a key.
 - Hermes Agent 1.0.4 is found from the `hermes` its installer puts on `PATH`. That launcher now hands on to a second
   one in Hermes' code folder (`.hermes/bin/hermes`), and Workroom refused it as "not the launcher of Hermes Agent
   1.0 or later"; it now follows that one hand-on. Seen in a real run on a local Qwen model, which is now in

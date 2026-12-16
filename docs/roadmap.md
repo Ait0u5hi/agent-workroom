@@ -50,8 +50,7 @@ There are no dates. The order is what the next piece needs.
 ## Next
 
 - **Workflows, what is left**: an outcome reported by a tool call in place of the last line; a changed workflow
-  file that takes effect only when you confirm it; secrets by name; a check of workflow files for text that looks
-  like a key.
+  file that takes effect only when you confirm it; secrets by name.
 - **Workflows on the page**: the board, a graph whose boxes you place, and the text, as three views of one file;
   schedules and hooks beside them, and a held item's "let it go".
 - **Intake, what is left**: a key for a hook that Workroom did not make (a sender that fixes its own), asymmetric
