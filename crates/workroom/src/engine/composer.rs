@@ -41,6 +41,10 @@ pub(super) struct Extra {
     /// Messages from other agents that are given with this turn (`messages.rs`), as the agent is told them. They
     /// come first, and are not shown as the person's.
     pub messages: String,
+    /// The waiting message this turn sends, by its id in `queued`. It leaves the line in the same step that writes
+    /// the turn and makes the task working, so that no one reading the task sees the message in neither place, or a
+    /// turn running in a task that says it is idle.
+    pub queued: Option<i64>,
 }
 
 impl Extra {
@@ -70,6 +74,7 @@ impl Extra {
             mentions: Vec::new(),
             preface: String::new(),
             messages: String::new(),
+            queued: None,
         }
     }
 
@@ -696,28 +701,7 @@ impl Engine {
 
     /// The messages that wait in a task, oldest first, without their attachments' contents.
     pub(super) fn queued(&self, task_id: i64) -> R<Vec<Value>> {
-        let rows = self.db(|c| {
-            db::rows(
-                c,
-                "SELECT id, text, extra, now, created_ts FROM queued WHERE task_id = ?1 ORDER BY pos, id",
-                params![task_id],
-            )
-        })?;
-        Ok(rows
-            .into_iter()
-            .map(|mut r| {
-                let extra = r["extra"]
-                    .as_str()
-                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
-                    .map(|v| Extra::from_stored(&v))
-                    .unwrap_or_default();
-                r["attachments"] = extra.shown();
-                if let Some(o) = r.as_object_mut() {
-                    o.remove("extra");
-                }
-                r
-            })
-            .collect())
+        self.db(|c| queued_in(c, task_id))
     }
 
     /// Send a waiting message now: the running turn is stopped, and the message goes when it has ended.
@@ -889,23 +873,57 @@ impl Engine {
             return;
         }
         let id = next["id"].as_i64().unwrap_or(0);
-        let _ = self.db(|c| db::exec(c, "DELETE FROM queued WHERE id = ?1", params![id]));
-        let extra = next["extra"]
+        let mut extra = next["extra"]
             .as_str()
             .and_then(|s| serde_json::from_str::<Value>(s).ok())
             .map(|v| Extra::from_stored(&v))
             .unwrap_or_default();
+        // The message leaves the line as its turn begins (`begin_turn_with`), not before.
+        extra.queued = Some(id);
         let text = next["text"].as_str().unwrap_or("").to_string();
         let started = self.author_session(task_id).and_then(|s| {
             self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "person", extra)
         });
         if let Err(e) = started {
-            self.emit(task_id, 0, "note", json!({"text": format!("A waiting message could not be sent: {}. It is back in the box.", e.text), "error": true, "text_back": text}));
+            // Given back to the person, unless another turn took it or the person dropped it meanwhile.
+            let taken = self
+                .db(|c| {
+                    c.execute("DELETE FROM queued WHERE id = ?1", params![id])
+                        .map_err(|e| e.to_string())
+                })
+                .unwrap_or(0);
+            if taken > 0 {
+                self.emit(task_id, 0, "note", json!({"text": format!("A waiting message could not be sent: {}. It is back in the box.", e.text), "error": true, "text_back": text}));
+            }
         }
         if let Ok(q) = self.queued(task_id) {
             self.emit(task_id, 0, "queue", json!({"queued": q}));
         }
     }
+}
+
+/// The messages that wait in a task, oldest first, without their attachments' contents.
+pub(super) fn queued_in(c: &Connection, task_id: i64) -> Result<Vec<Value>, String> {
+    let rows = db::rows(
+        c,
+        "SELECT id, text, extra, now, created_ts FROM queued WHERE task_id = ?1 ORDER BY pos, id",
+        params![task_id],
+    )?;
+    Ok(rows
+        .into_iter()
+        .map(|mut r| {
+            let extra = r["extra"]
+                .as_str()
+                .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                .map(|v| Extra::from_stored(&v))
+                .unwrap_or_default();
+            r["attachments"] = extra.shown();
+            if let Some(o) = r.as_object_mut() {
+                o.remove("extra");
+            }
+            r
+        })
+        .collect())
 }
 
 #[cfg(test)]

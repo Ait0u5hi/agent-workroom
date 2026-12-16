@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRightLeft, Columns3, FolderPlus, Lock, MoreHorizontal, Play, Plus } from "lucide-react";
+import { ArrowRightLeft, Columns3, FolderPlus, Lock, MoreHorizontal, Play, Plus, Workflow as WorkflowIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AgentAvatar } from "@/components/workbench/agent-avatar";
@@ -15,7 +15,7 @@ import { isChatProject } from "../lib/chats";
 import { queryClient } from "../lib/query";
 import { go } from "../lib/route";
 import { turnFailed } from "../lib/words";
-import { CATEGORY_DOT, useOrgAgents, useWorkflows, useWorkflowsLive } from "../lib/workflows";
+import { CATEGORY_DOT, useOrgAgents, useWorkflows, useWorkflowsLive, workflowPlace } from "../lib/workflows";
 import { toast } from "../shell/toast";
 import { openProjectDialog } from "../views/AddProject";
 import { newTask } from "../views/NewTask";
@@ -90,6 +90,10 @@ export default function BoardPage() {
                 options={(wfs.data?.workflows ?? []).filter((w) => w.ok).map((w) => ({
                   value: w.id, label: w.name ?? w.id, description: w.id === b?.default ? "new tasks of this project get this" : w.id,
                 }))} />
+              {b && (
+                <Button id="board-open-workflow" variant="ghost" size="icon" className="size-8 rounded-full" aria-label={`Open the workflow ${b.workflow.name}`}
+                  title="Open this workflow" onClick={() => go(workflowPlace(b.org, b.workflow.id))}><WorkflowIcon /></Button>
+              )}
               {(b?.elsewhere ?? []).filter((e) => e.org === b?.org).map((e) => (
                 <button key={e.workflow} type="button" onClick={() => setWf(e.workflow === b?.default ? "" : e.workflow)}
                   className="wb-press h-8 rounded-full border px-3 text-xs text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -253,7 +257,12 @@ function Lanes({ board, queryKey, tasks, projectId, onShow }: { board: Board; qu
                 <>
                   <header className="flex items-center gap-2 px-1.5 pb-2.5 pt-1">
                     <span aria-hidden className={cn("size-2 shrink-0 rounded-full", CATEGORY_DOT[lane.category])} />
-                    <h2 className="min-w-0 truncate text-balance text-xs font-semibold uppercase tracking-wide">{lane.name}</h2>
+                    <h2 className="min-w-0 truncate text-balance text-xs font-semibold uppercase tracking-wide">
+                      {lane.id === "strays" ? lane.name : (
+                        <a href={`#${workflowPlace(board.org, board.workflow.id, { step: lane.id })}`} data-step-link={lane.id} title="Open this step in its workflow"
+                          className="rounded hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{lane.name}</a>
+                      )}
+                    </h2>
                     <span className="wb-num text-xs text-muted-foreground">{lane.tasks.length}</span>
                     {!lane.manual && lane.id !== "strays" && <Lock className="size-3.5 shrink-0 text-muted-foreground" aria-label="Only the workflow moves items here" />}
                     {lane.agent && <span className="ml-auto" title={`This step's agent: ${agentName(lane.agent)}`}><AgentAvatar name={agentName(lane.agent)} className="size-5 text-[9px]" /></span>}

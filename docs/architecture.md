@@ -313,7 +313,7 @@ MCP server named `workroom`, to the agent of every item while `messages.reach` i
 
 A local-model account (`agent/src/server.rs`) names a model server of the person's own in place of a login: an
 address that is a scheme, a host and a port and nothing more, and a model. Workroom has no agent loop of its own: the
-unmodified program (Claude Code, for now) runs in the same sandbox, told where its model is with its own variables.
+unmodified program (Claude Code, or Hermes Agent below) runs in the same sandbox, told where its model is with its own variables.
 What is promised of it:
 
 - **It reaches that one server.** The account's network list is its own, never its kind's: an HTTPS server is the only
@@ -414,6 +414,8 @@ the Makefile. The program owns the page's one live connection (`/api/events`) an
 event that changes it. The page's shell (`web-app/src/shell`) is the top bar with the jump box and the record and
 sandbox buttons, the left column, a phone's tab bar and More sheet, the toast, the tab's title and notifications, and
 which view shows. The address says which view (`#cockpit`, `#task-7`), read as it is, so links people keep still work.
+A view with places of its own says them after its name: `#workflows/ORG/ID?step=STEP&view=text` and `#agents/ORG/ID`
+(`lib/route.ts`); a pick made inside the view replaces the address rather than adding to the history.
 The Cockpit, Needs you, Tasks, the Record, the Sandbox page, Settings, a project's settings, Add a project,
 New task, "Before you start" and the setup steps are in `web-app/src/views`; a task's whole view (its head,
 conversation, requests, reply box, Review & finish, record and details) is in `web-app/src/task` and reads the task

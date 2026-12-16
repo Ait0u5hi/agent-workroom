@@ -1,11 +1,20 @@
 # agent-workroom
 
-Run coding agents from a page in your browser, on your own machine. Each task gets its own git worktree and sandbox;
-you watch the agent, answer what it asks, read the diff, and merge it or discard it. A review by a second agent is a
-step you put in a workflow of your own, if you want one.
-Every step goes into a record that shows if anyone changed it.
+Run coding agents from a page in your browser, on your own machine. It is for someone with several logins,
+subscriptions and local models: you set them up as accounts, gather named agents into organizations, give each task to
+one of them, and pick its model. Each task gets its own git worktree and sandbox; you watch the agent, answer what it
+asks, read the diff, and merge it or discard it.
 
-**Status: early.** It runs on Linux (x86-64 and ARM64), with Claude Code as the agent. The name is a placeholder.
+The steps work goes through are yours: a workflow is a YAML file you write, or draw on the page as a graph, and
+Workroom adds no step of its own. A review by a second agent is a step you put in a workflow, if you want one. Agents
+can message each other, budgets you set are checked before each turn, and every step goes into a record that shows if
+anyone changed it.
+
+**Status: early.** It runs on Linux (x86-64 and ARM64). Claude Code is the agent tried most; Antigravity CLI, Copilot
+CLI, Hermes Agent and other programs that speak the Agent Client Protocol can be chosen too
+([docs/agents.md](docs/agents.md)). The page has views for tasks and quick chats, accounts, organizations and their
+agents, tools, workflows and their boards, schedules and webhooks, and usage and budgets.
+The name is a placeholder.
 
 ## What it needs
 
@@ -205,7 +214,12 @@ added by hand.
 
 - [docs/architecture.md](docs/architecture.md): how the parts fit, and what they do and do not protect against
 - [docs/first-run.md](docs/first-run.md): what happens the first time you run it, and its commands
-- [docs/roadmap.md](docs/roadmap.md): what is next, and what the first version leaves out
+- [docs/agents.md](docs/agents.md): the agent programs, accounts, local models, organizations, named agents and tools
+- [docs/workflows.md](docs/workflows.md): writing a workflow, how one runs, and schedules
+- [docs/intake.md](docs/intake.md): webhooks, work that starts from outside
+- [docs/messages.md](docs/messages.md): messages between agents
+- [docs/budgets.md](docs/budgets.md): what agents use, and the limits you set on it
+- [docs/roadmap.md](docs/roadmap.md): what is here, what is next, and what the first version leaves out
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to set up a clone and propose a change
 - [docs/publishing.md](docs/publishing.md): how a change becomes public, and how a release is made
 - [AGENTS.md](AGENTS.md): instructions for coding agents that work on this repository

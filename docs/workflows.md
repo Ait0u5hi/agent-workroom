@@ -27,7 +27,12 @@ orgs/
 **What is built so far.** The files, their checking, the API, the layout side file, a task that knows its workflow
 and its step, moving a task by hand, the board, and the running of a workflow: its triggers and actions are
 carried out ([How a workflow runs](#how-a-workflow-runs)), and schedules, which make an item at a time
-([Schedules](#schedules)). **What is not built yet:** the page does not show workflows; the API does.
+([Schedules](#schedules)). On the page, the Workflows view lists an organization's workflows and opens each as a
+graph whose boxes you place and as its text, with a panel per step for its name, kind, agent, outcomes and prompt
+file; the Board view shows a project's items in the columns of its workflow; an item's page shows its step, why it
+waits, and its outcomes; and the Schedules and webhooks view lists both. **What is not built yet:** an outcome
+reported by a tool call in place of the last line, a changed file that takes effect only when you confirm it, and
+secrets by name.
 
 ## The smallest one
 

@@ -166,7 +166,9 @@ context_tokens = 131072
 What was tried: Claude Code 2.1.347, outside the sandbox, with these variables and a stand-in server, sent
 `POST /v1/messages?beta=true` with the placeholder and the model, straight to the server when `NO_PROXY` names it,
 and as a request that names the address (no `CONNECT`) when told to use a proxy. In the sandbox it is checked with a
-stand-in program and a stand-in server (`make test-flow`); no real model has answered a task yet.
+stand-in program and a stand-in server (`make test-flow`). A real model has since answered tasks this way: Qwen 4
+on a llama.cpp server, in a run of messages between agents (December 2026), which found the tool search problem
+above.
 
 ### API keys
 

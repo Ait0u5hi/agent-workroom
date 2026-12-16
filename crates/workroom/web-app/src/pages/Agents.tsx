@@ -24,9 +24,9 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
-import { useOrg } from "../lib/org";
+import { useOrgPlace } from "../lib/org";
 import { queryClient } from "../lib/query";
-import { go } from "../lib/route";
+import { go, place, replace } from "../lib/route";
 import { toast } from "../shell/toast";
 import { newTask } from "../views/NewTask";
 import { Page } from "./Page";
@@ -489,14 +489,19 @@ function Programs() {
 // ------------------------------------------------------------------ the page
 
 export default function AgentsPage() {
-  const { id: org, org: orgRow } = useOrg();
+  // The agent open in the panel is the address's (#agents/ORG/ID), so a link opens it and a reload keeps it. A new
+  // one, not yet a file, has no address of its own.
+  const { org, orgs, rest } = useOrgPlace("agents");
+  const orgRow = orgs.find((o) => o.id === org);
   const orgName = orgRow?.name ?? (org === "default" ? "Default" : org);
   const q = useAgents(org);
   const accounts: any[] | undefined = useAccounts().data?.accounts;
   const st = useAppState();
   const isMobile = useIsMobile();
   // What the panel shows: an agent by its id, a new one ("" ), or nothing (null).
-  const [open, setOpen] = useState<string | null>(null);
+  const [making, setMaking] = useState(false);
+  const open = making ? "" : rest[0] ?? null;
+  const setOpen = (id: string | null) => { setMaking(id === ""); replace(id ? place("agents", [org, id]) : "agents"); };
   const [n, setN] = useState(0);
   const agents: Agent[] = q.data?.agents ?? [];
   // The messages choice shows only where Workroom's agents carry the key.
