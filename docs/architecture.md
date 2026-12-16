@@ -313,7 +313,7 @@ MCP server named `workroom`, to the agent of every item while `messages.reach` i
 
 A local-model account (`agent/src/server.rs`) names a model server of the person's own in place of a login: an
 address that is a scheme, a host and a port and nothing more, and a model. Workroom has no agent loop of its own: the
-unmodified program (Claude Code, for now) runs in the same sandbox, told where its model is with its own variables.
+unmodified program (Claude Code, or Hermes Agent below) runs in the same sandbox, told where its model is with its own variables.
 What is promised of it:
 
 - **It reaches that one server.** The account's network list is its own, never its kind's: an HTTPS server is the only
