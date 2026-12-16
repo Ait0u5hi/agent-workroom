@@ -14,11 +14,13 @@ use proxy::Proxy;
 mod cases;
 use cases::{Place, FENCE, NOW};
 
-/// Run in the fence: ask the bridge for a tunnel to each port, and go straight to the first one without it.
+/// Run in the fence: ask the bridge for a tunnel to each port, on its first port and on its second (the one Workroom's
+/// own tools are reached on, which leads to the same proxy and so to nothing more), and go straight to the first
+/// one without it.
 const CLIENT: &str = r#"
 import socket, sys
-def tunnel(port):
-    s = socket.create_connection(("127.0.0.1", 8080), 10)
+def tunnel(port, bridge=8080):
+    s = socket.create_connection(("127.0.0.1", bridge), 10)
     s.sendall(f"CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\n".encode())
     head = b""
     while b"\r\n\r\n" not in head:
@@ -33,6 +35,8 @@ def tunnel(port):
 listed, other = sys.argv[1:]
 print("listed:", tunnel(listed))
 print("other:", tunnel(other))
+print("second port:", tunnel(listed, 8081))
+print("second port, other:", tunnel(other, 8081))
 try:
     socket.create_connection(("127.0.0.1", int(listed)), 5)
     print("straight: connected")
@@ -92,12 +96,14 @@ fn a_fenced_program_reaches_a_listed_place_and_nothing_else() {
         text,
         "listed: HTTP/1.1 200 Connection established PING\n\
          other: HTTP/1.1 403 Forbidden\n\
+         second port: HTTP/1.1 200 Connection established PING\n\
+         second port, other: HTTP/1.1 403 Forbidden\n\
          straight: ConnectionRefusedError\n",
         "stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     let counts = proxy.summary();
-    assert_eq!(counts[&format!("127.0.0.1:{listed}")], (1, 0));
-    assert_eq!(counts[&format!("127.0.0.1:{other}")], (0, 1));
+    assert_eq!(counts[&format!("127.0.0.1:{listed}")], (2, 0));
+    assert_eq!(counts[&format!("127.0.0.1:{other}")], (0, 2));
     session.discard().expect("discarded");
 }
