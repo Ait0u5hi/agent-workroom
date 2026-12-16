@@ -8,8 +8,8 @@ A webhook is an address of your Workroom that another program posts to: a forge 
 when a check fails, a script of your own. Each request makes one item, in the project and on the workflow you
 chose for the hook, and the item's text is the request's body.
 
-**What is built:** the settings, the API, the endpoint and the command-line list below. The page does not show
-hooks yet.
+**What is built:** the settings, the API, the endpoint and the command-line list below, and the page's Schedules
+and webhooks view, which makes, changes and removes hooks, makes their keys and lets their held items go.
 
 ## What to know first
 

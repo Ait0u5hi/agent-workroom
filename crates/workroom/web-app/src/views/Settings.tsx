@@ -11,6 +11,7 @@ import { act, api } from "../lib/api";
 import { loadConsent, showConsent } from "../lib/consent";
 import { getAppState, loadState, useAppState } from "../lib/appState";
 import { byId, hide, show } from "../lib/overlay";
+import { queryClient } from "../lib/query";
 import { Pick, type Option } from "../lib/Pick";
 import { CHOICE_WORDS, choiceLabel, RULE_WORDS, SECTIONS, sectionOf, SETTING_WORDS } from "../lib/settingWords";
 import { setTheme, themeChoice, type Theme } from "../lib/theme";
@@ -43,6 +44,9 @@ function useSaver() {
     setMarks((m) => ({ ...m, busy: fid, errors: { ...m.errors, [fid]: null } }));
     try {
       await call();
+      // A setting can change what any page shows (schedules on or off, where hook items start): what is open is
+      // asked for again.
+      void queryClient.invalidateQueries();
       setMarks((m) => ({ ...m, saved: { ...m.saved, [fid]: Date.now() } }));
       const t = setTimeout(() => { timers.current.delete(t); setMarks((m) => { const saved = { ...m.saved }; delete saved[fid]; return { ...m, saved }; }); }, 4000);
       timers.current.add(t);

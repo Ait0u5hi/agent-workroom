@@ -19,9 +19,13 @@ export const SETTING_WORDS: Record<string, [string, string, string]> = {
   "agent.kind": ["agent", "Kind of agent", "Which agent program runs, and how Workroom talks to it."],
   "agent.kinds": ["agent", "More agents to choose for a task", "Each one a person may pick in a new task instead, with its own sign-in and network list. Its program must be installed."],
   "agent.args": ["agent", "Words that start its ACP mode", "For an agent that speaks ACP. Split at spaces."],
+  "intake.schedules": ["general", "Schedules", "Whether the schedules written in workflow files make items by themselves on this machine."],
+  "intake.hooks_start": ["general", "Items from webhooks", "Whether an item a webhook made waits for you to let it go, or runs its first step by itself."],
 };
 // The words to show for a setting's choices, with a line of help each, where the file's own word would say little.
 export const CHOICE_LABELS: Record<string, Record<string, [string, string]>> = {
+  "intake.schedules": { off: ["Off", "No schedule makes an item, at its time or by your hand"], on: ["On", "Each schedule makes its item at its time"] },
+  "intake.hooks_start": { wait: ["Wait for me", "Its first step runs when you let it go"], run: ["Run", "Its first step runs at once, agents included"] },
   "agent.kind": { claude: ["Claude Code", "The claude program, in its stream mode"], antigravity: ["Antigravity", "The agy program, through ACP"], copilot: ["GitHub Copilot", "The copilot program, through ACP"], acp: ["Another ACP agent", "Any program that speaks the Agent Client Protocol"] },
 };
 export const choiceLabel = (key: string, c: string): [string, string] => CHOICE_LABELS[key]?.[c] ?? [c, ""];
