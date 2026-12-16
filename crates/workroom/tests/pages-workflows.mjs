@@ -1,0 +1,155 @@
+// The Workflows page and the Board: a workflow made, given two steps and an outcome between them, its boxes dragged
+// and their places kept; a project set on it; a task moved on the board by dragging its card, and a refused move put
+// back; a workflow copied, a step of it removed, and the copy removed; a phone's width.
+//   node pages-workflows.mjs WORKROOM [PICTURE-FOLDER]
+import { startWorkroom, sleep } from "./kitpage.mjs";
+
+const w = await startWorkroom("pages-workflows");
+const { b, ok, get, post } = w;
+const pid = w.project.id;
+const view = (id) => get(`/api/orgs/default/workflows/${id}`);
+// A menu item, a dialog's button or any element by its words, clicked.
+const press = async (css, words) => {
+  await b.until(`[...document.querySelectorAll(${JSON.stringify(css)})].some((e) => e.innerText.trim() === ${JSON.stringify(words)})`, `${words} to be there`);
+  await b.evaluate(`[...document.querySelectorAll(${JSON.stringify(css)})].find((e) => e.innerText.trim() === ${JSON.stringify(words)}).click()`);
+  await sleep(250);
+};
+// A field that is kept when it is left: typed, then Enter.
+const fill = async (css, text) => { await b.type(css, text); await b.key("Enter"); await sleep(150); };
+const node = (id) => `.react-flow__node[data-id="${id}"]`;
+try {
+  // A new workflow from the page: blank, one step, nothing else.
+  await w.open("workflows");
+  await b.wait("#wf-list [data-workflow=simple]");
+  ok((await b.text("#wf-list")).includes("Built in"), "the list shows the built-in workflow");
+  await b.click("#wf-new");
+  await b.wait("#wf-new-name");
+  await b.type("#wf-new-name", "Draft and check");
+  await b.click("#wf-new-make");
+  await b.wait("#wf-graph .react-flow__node", 10000);
+  const made = await view("draft-and-check");
+  ok(made.ok && made.workflow.steps.length === 1 && made.workflow.steps[0].id === "todo", "New workflow writes a file with one step and nothing else", JSON.stringify(made.workflow));
+
+  // Two steps, named in the panel, and an outcome between them by dragging from one box's handle to the other.
+  await b.click("#wf-add-step");
+  await b.wait(node("new-step"));
+  await fill("#wf-step-name", "Drafting");
+  await b.click("#wf-add-step");
+  await b.wait(node("new-step-2"));
+  await fill("#wf-step-name", "Checking");
+  await b.until(`document.querySelector(${JSON.stringify(node("new-step-2"))})?.innerText.includes("Checking")`, "the box to take its name");
+  await b.drag(`${node("new-step")} .react-flow__handle-bottom.source:not(.wf-handle-quiet)`, `${node("new-step-2")} .react-flow__handle-top`);
+  await b.until(`!!document.querySelector('[data-outcome="next"]')`, "the outcome made by the drag", 5000).catch(() => {});
+  ok(await b.evaluate(`!!document.querySelector('[data-outcome="next"]')`), "dragging from one box to another adds an outcome");
+  ok(await b.evaluate(`document.querySelector('#wf-save').innerText.includes('Save') && !document.querySelector('#wf-save').disabled`), "the change waits for Save");
+  await b.click("#wf-save");
+  await b.until(`document.querySelector('#wf-save')?.innerText.includes('Saved')`, "the save");
+  const saved = await view("draft-and-check");
+  const step = (id) => saved.workflow.steps.find((s) => s.id === id);
+  ok(step("new-step")?.name === "Drafting" && step("new-step-2")?.name === "Checking", "Save writes both steps with their names", JSON.stringify(saved.workflow.steps));
+  ok(step("new-step")?.outcomes?.next === "new-step-2", "the outcome leads from Drafting to Checking", JSON.stringify(step("new-step")));
+  ok(saved.text.startsWith(made.text.split("\nsteps:")[0]), "the lines the editor did not change are as they were", saved.text);
+
+  // A box dragged: its place is kept in the layout side file.
+  const before = await b.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(node("todo"))}).getBoundingClientRect(); return [r.left, r.top]; })()`);
+  await b.drag(node("todo"), { dx: 160, dy: 60 });
+  const after = await b.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(node("todo"))}).getBoundingClientRect(); return [r.left, r.top]; })()`);
+  ok(after[0] - before[0] > 100, "the box follows the mouse", JSON.stringify({ before, after }));
+  let layout = {};
+  for (let i = 0; i < 30 && !layout.todo; i++) { await sleep(200); layout = (await view("draft-and-check")).layout.positions; }
+  ok(layout.todo && Number.isFinite(layout.todo.x) && layout["new-step"], "the boxes' places are saved to the layout file after the drag", JSON.stringify(layout));
+  await b.drag(node("todo"), { dx: 80, dy: 0 });
+  let moved = layout;
+  for (let i = 0; i < 30 && moved.todo.x === layout.todo.x; i++) { await sleep(200); moved = (await view("draft-and-check")).layout.positions; }
+  ok(moved.todo.x > layout.todo.x + 40, "a second drag saves the new place", JSON.stringify({ layout, moved }));
+  await w.shot?.("workflows-editor.png");
+
+  // The Text tab shows the file itself.
+  await b.click("#wf-tab-graph");
+  await b.tap("#wf-tab-text");
+  await b.wait("#wf-text");
+  ok((await b.evaluate("document.querySelector('#wf-text').value")) === (await view("draft-and-check")).text, "the Text tab shows the file as it is");
+  await b.tap("#wf-tab-graph");
+
+  // The project gets this workflow, from the list's menu.
+  await press("button", "All workflows");
+  await b.wait("#wf-list [data-workflow=draft-and-check]");
+  await b.tap("#wf-list [data-workflow=draft-and-check] [aria-label^='More for']");
+  await press("[role=menuitem]", "Use for a project…");
+  await b.click("#wf-use-go");
+  let named = null;
+  for (let i = 0; i < 20 && named !== "draft-and-check"; i++) { await sleep(150); named = (await get(`/api/projects/${pid}/settings`)).workflow; }
+  ok(named === "draft-and-check", "Use for a project names the workflow in the project's settings", named);
+  await b.until(`document.querySelector('#wf-list [data-workflow=draft-and-check]')?.innerText.includes('repo')`, "the list to say which project uses it").catch(() => {});
+  ok((await b.text("#wf-list [data-workflow=draft-and-check]")).includes("repo"), "the list says which project uses it");
+
+  // The board: the workflow's steps are its columns; a card dragged to another column is moved there.
+  const task = await post("/api/tasks", { project_id: pid, title: "Write the spring letter", prompt: "say hello" });
+  await w.open("board");
+  await b.wait(`[data-lane=todo] [data-card="${task.id}"]`, 10000);
+  const lanes = await b.evaluate(`[...document.querySelectorAll('#board-lanes [data-lane]')].map((e) => e.dataset.lane).join(',')`);
+  ok(lanes === "todo,new-step,new-step-2", "the board's columns are the workflow's steps", lanes);
+  ok(await b.evaluate(`document.querySelector('[data-lane=new-step-2]').getBoundingClientRect().width < 60`), "an empty column is folded to a thin strip");
+  await b.drag(`[data-card="${task.id}"]`, `[data-lane="new-step"]`);
+  await b.wait(`[data-lane="new-step"] [data-card="${task.id}"]`, 5000);
+  let there = "";
+  for (let i = 0; i < 20 && there !== "new-step"; i++) { there = (await get(`/api/tasks/${task.id}`)).workflow?.step?.id; if (there !== "new-step") await sleep(150); }
+  ok(there === "new-step", "dragging a card to a column moves the task there", there);
+  await w.shot?.("board.png");
+
+  // A move the program refuses is put back, with its words.
+  const chat = await post("/api/tasks", { project_id: pid, title: "Tidy the readme", prompt: "say hello", workflow: "simple" });
+  await w.open("board");
+  await press("#board-bar button", "1 on Simple");
+  await b.wait(`[data-lane=todo] [data-card="${chat.id}"]`, 10000);
+  await b.evaluate("document.querySelector('#toast').hidden = true");
+  await b.drag(`[data-card="${chat.id}"]`, `[data-lane="done"]`);
+  await b.until(`!document.querySelector('#toast').hidden && document.querySelector('#toast').innerText.length > 0`, "the refusal");
+  await sleep(300);
+  ok(await b.evaluate(`!!document.querySelector('[data-lane=todo] [data-card="${chat.id}"]')`), "a refused move puts the card back", await b.text("#toast"));
+  ok((await get(`/api/tasks/${chat.id}`)).workflow?.step?.id === "todo", "the refused task is where it was");
+
+  // A copy, with one step removed, and the copy removed.
+  await w.open("workflows");
+  await b.tap("#wf-list [data-workflow=draft-and-check] [aria-label^='More for']");
+  await press("[role=menuitem]", "Copy");
+  await b.type("#wf-new-name", "Scratch copy");
+  await b.click("#wf-new-make");
+  await b.wait(node("new-step-2"), 10000);
+  const copy = await view("scratch-copy");
+  ok(copy.workflow.steps.length === 3 && copy.name === "Scratch copy", "Copy makes a new file with the same steps", JSON.stringify(copy.workflow.steps.map((s) => s.id)));
+  await b.evaluate(`document.querySelector(${JSON.stringify(node("new-step-2"))}).click()`);
+  await press("#wf-panel button", "Remove step");
+  await press("[role=alertdialog] button", "Remove");
+  await b.gone(node("new-step-2"));
+  await b.click("#wf-save");
+  await b.until(`document.querySelector('#wf-save')?.innerText.includes('Saved')`, "the save");
+  const less = await view("scratch-copy");
+  ok(less.workflow.steps.length === 2 && !less.workflow.steps.find((s) => s.id === "new-step").outcomes?.next, "removing a step takes its arrows with it", less.text);
+  await b.tap("[aria-label='More for this workflow']");
+  await press("[role=menuitem]", "Remove");
+  await press("[role=alertdialog] button", "Remove");
+  await b.wait("#wf-list");
+  let gone = false;
+  for (let i = 0; i < 20 && !gone; i++) { gone = !(await get("/api/orgs/default/workflows")).workflows.some((x) => x.id === "scratch-copy"); if (!gone) await sleep(150); }
+  ok(gone, "Remove takes the workflow's file away");
+
+  // A phone: nothing wider than the screen, and the graph drawn.
+  await b.viewport(390, 844);
+  for (const v of ["workflows", "board"]) {
+    await w.open(v);
+    await sleep(400);
+    ok(await b.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"), `${v} on a phone has no sideways scroll`,
+      await b.evaluate("document.documentElement.scrollWidth + ' > ' + document.documentElement.clientWidth"));
+  }
+  await w.open("workflows");
+  await b.click("#wf-list [data-workflow=draft-and-check] button");
+  await b.wait(node("todo"), 10000);
+  ok(await b.evaluate("document.querySelector('#wf-graph .react-flow').getBoundingClientRect().height > 200"), "the graph is drawn on a phone");
+  await b.evaluate(`document.querySelector(${JSON.stringify(node("new-step"))}).click()`);
+  await b.wait("[data-slot=sheet-content] [data-panel=step]", 5000);
+  ok(true, "on a phone a step opens in a sheet");
+  ok(await b.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"), "the editor on a phone has no sideways scroll");
+  await b.viewport();
+} catch (e) { await w.done(e); }
+await w.done();

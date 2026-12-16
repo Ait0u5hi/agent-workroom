@@ -91,6 +91,16 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   thinks (program, account, model, thinking), what it can use (its tools, now switched on and off there) and how it
   works on its own (starting mode, standing instructions, the budgets that count its turns). The kit's menu (cmdk,
   MIT, already a dependency) is now in the page's program: 514 KB gzipped with ui.css (from 506).
+- The page shows workflows. **Workflows** lists the organization's workflows (steps, which projects use each, what
+  is wrong with a file that cannot be used), makes one (blank with one step, or a copy), sets it as a project's
+  workflow and removes it. A workflow opens as a graph: steps are boxes you drag anywhere (their places are saved to
+  the layout side file), outcomes are arrows, and dragging from one box to another adds an outcome. A step's panel
+  (a sheet on a phone) changes its name, kind, agent and outcomes, and says in words what its actions do; the Text
+  tab is the file itself and can be edited. Save writes the text with your comments and spacing kept on every line
+  it did not change, checked by the program as you go. **Board** shows a project's items in the columns of its
+  workflow: drag a card to move it (put back, with the program's words, when the move is refused), empty columns
+  fold to a thin strip, a running item shows how long it has run, and a held item can be let go. The graph is drawn
+  with React Flow (MIT); the page's program is larger (620 KB gzipped, from 514), so its budget goes from 600 to 700 KB.
 - Hermes Agent (Nous Research, MIT) is a fifth agent kind, `hermes`, run over the Agent Client Protocol on a model
   server of your own: an account with `kind = "hermes"`, `base_url` and `model`, named in `agent.kinds`. Workroom
   finds the install from its launcher, shows only its code and Python environment in the sandbox (never Hermes'

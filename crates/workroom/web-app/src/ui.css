@@ -9,6 +9,8 @@
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
 @import "tw-animate-css";
+/* The workflow graph (React Flow, MIT): its structural styles; its colours are set from the theme below. */
+@import "@xyflow/react/dist/base.css" layer(components);
 @import "../../web/design/theme.css";
 @import "./page.css" layer(legacy);
 @source "./";
@@ -36,4 +38,58 @@
   :where(img, svg, video, canvas):where(.kit, .kit :not(.legacy, .legacy *), [data-slot]) { display: block; vertical-align: middle; }
   :where(table):where(.kit, .kit :not(.legacy, .legacy *), [data-slot]) { border-collapse: collapse; text-indent: 0; }
   :where(input, textarea):where(.kit, .kit :not(.legacy, .legacy *), [data-slot])::placeholder { color: var(--muted-foreground); opacity: .8; }
+}
+
+/* The workflow graph in the theme's roles. React Flow reads its colours from these variables; every one it draws with
+   is set here, so none of its own defaults shows, in light or dark. */
+@layer components {
+  .wf-graph.react-flow {
+    --xy-background-color: transparent;
+    --xy-background-pattern-dots-color: color-mix(in oklab, var(--muted-foreground) 35%, transparent);
+    --xy-edge-stroke: var(--muted-foreground);
+    --xy-edge-stroke-selected: var(--primary);
+    --xy-edge-stroke-width: 1.5;
+    --xy-connectionline-stroke: var(--primary);
+    --xy-connectionline-stroke-width: 2;
+    --xy-edge-label-background-color: var(--card);
+    --xy-edge-label-color: var(--foreground);
+    --xy-attribution-background-color: color-mix(in oklab, var(--card) 70%, transparent);
+    --xy-handle-background-color: var(--card);
+    --xy-handle-border-color: var(--primary);
+    --xy-selection-background-color: color-mix(in oklab, var(--primary) 8%, transparent);
+    --xy-selection-border: 1px dotted var(--primary);
+    --xy-controls-button-background-color: var(--card);
+    --xy-controls-button-background-color-hover: var(--muted);
+    --xy-controls-button-color: var(--foreground);
+    --xy-controls-button-color-hover: var(--foreground);
+    --xy-controls-button-border-color: var(--border);
+    --xy-controls-box-shadow: var(--wb-elev-1);
+    --xy-node-boxshadow-selected: none;
+    --xy-resize-background-color: var(--primary);
+    color: var(--foreground);
+  }
+  .wf-graph .react-flow__attribution a { color: var(--muted-foreground); }
+  .wf-graph .react-flow__resize-control.handle { border-color: var(--card); }
+  .wf-graph .react-flow__controls { border-radius: var(--wb-radius-md); overflow: hidden; border: 1px solid var(--border); }
+  .wf-graph .react-flow__controls { box-shadow: var(--wb-elev-1); }
+  .wf-graph .react-flow__controls-button {
+    display: grid; place-items: center; width: 36px; height: 36px; padding: 0; background: var(--card); color: var(--foreground);
+    border-bottom: 1px solid var(--border); cursor: pointer;
+  }
+  .wf-graph .react-flow__controls-button:last-child { border-bottom: 0; }
+  .wf-graph .react-flow__controls-button:hover { background: var(--muted); }
+  .wf-graph .react-flow__controls-button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+  .wf-graph .react-flow__controls-button svg { width: 12px; height: 12px; fill: currentColor; }
+  /* A handle big enough to grab, with a finger too. */
+  .wf-graph .react-flow__handle { width: 12px; height: 12px; border-width: 2px; border-radius: 999px; }
+  @media (pointer: coarse) { .wf-graph .react-flow__handle { width: 16px; height: 16px; } }
+  .wf-graph .react-flow__node .react-flow__handle { opacity: .55; }
+  .wf-graph .react-flow__node:hover .react-flow__handle, .wf-graph .react-flow__node.selected .react-flow__handle { opacity: 1; }
+  .wf-graph .react-flow__node .react-flow__handle.wf-handle-quiet { opacity: 0; pointer-events: none; width: 2px; height: 2px; }
+  .wf-graph .react-flow__edge-textbg { fill: var(--card); }
+  .wf-graph .react-flow__edge-text { font-family: var(--wb-font-mono); font-size: 11px; fill: var(--foreground); }
+  .wf-graph .wf-edge-auto .react-flow__edge-path { stroke-dasharray: 5 4; }
+  .wf-graph .wf-edge-auto .react-flow__edge-text { fill: var(--muted-foreground); }
+  .wf-graph .react-flow__node:focus-visible { outline: none; }
+  .wf-graph .react-flow__node:focus-visible .wf-step { box-shadow: 0 0 0 2px var(--ring); }
 }
