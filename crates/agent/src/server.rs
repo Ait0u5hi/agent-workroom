@@ -128,6 +128,9 @@ pub const MAX_CONTEXT_TOKENS: u32 = 10_000_000;
 /// The variable that tells Claude Code how many tokens its model takes.
 pub const CONTEXT_TOKENS_VAR: &str = "CLAUDE_CODE_MAX_CONTEXT_TOKENS";
 
+/// The variable that turns Claude Code's tool search on or off. A local model server is told `false`.
+pub const TOOL_SEARCH_VAR: &str = "ENABLE_TOOL_SEARCH";
+
 /// How many tokens a model takes, from what the settings say (`context_tokens`), or why it is refused: a whole
 /// number written in digits only, from [`MIN_CONTEXT_TOKENS`] to [`MAX_CONTEXT_TOKENS`].
 pub fn context_tokens_ok(text: &str) -> Result<NonZeroU32, String> {
@@ -392,6 +395,12 @@ impl ModelServer {
     ///   Claude Code does not ask a server for that: for a model it does not know it assumes a size of its own,
     ///   which was far more than a local server allowed when this was written, so a long conversation was sent
     ///   whole and refused by the server in place of being shortened by the program first.
+    /// - `ENABLE_TOOL_SEARCH=false` for a server with no key (a local model): every MCP tool's definition is sent
+    ///   with each request. Claude Code otherwise holds MCP tools back and finds them with its ToolSearch tool,
+    ///   whose answer is a `tool_reference` content part, an Anthropic API feature. A llama.cpp server (the Qwen 4
+    ///   template, December 2026) refused that part with a 500, so a turn that used an MCP tool, Workroom's own
+    ///   message tools included, failed after its retries. A place with a key is Anthropic's API, or a gateway
+    ///   for it, and keeps the program's own choice.
     /// - For a server behind the bridge, `NO_PROXY` for the bridge's address, and the proxy variables for `http://` empty:
     ///   the program then speaks to the bridge itself. Asked to go through a proxy it would send the address to the
     ///   proxy, which refuses a request that names a place.
@@ -431,6 +440,9 @@ impl ModelServer {
         }
         if let Some(tokens) = self.context_tokens {
             out.push((CONTEXT_TOKENS_VAR, tokens.to_string()));
+        }
+        if self.key.is_none() {
+            out.push((TOOL_SEARCH_VAR, "false".to_string()));
         }
         if self.bridged() {
             let host = bridge
@@ -559,6 +571,9 @@ mod tests {
             Some("127.0.0.1,localhost")
         );
         assert_eq!(get(&env, "HTTP_PROXY").as_deref(), Some(""));
+        // MCP tools are sent whole: a local server does not take the tool search's answers.
+        assert_eq!(get(&env, TOOL_SEARCH_VAR).as_deref(), Some("false"));
+        assert_eq!(TOOL_SEARCH_VAR, "ENABLE_TOOL_SEARCH");
 
         let tls = ModelServer::parse("https://llm.example.org", "qwen").unwrap();
         assert_eq!(tls.joined(), None);
@@ -570,6 +585,7 @@ mod tests {
         );
         assert_eq!(get(&env, "NO_PROXY"), None);
         assert_eq!(get(&env, "HTTP_PROXY"), None);
+        assert_eq!(get(&env, TOOL_SEARCH_VAR).as_deref(), Some("false"));
 
         for env in [plain.env(BRIDGE), tls.env(BRIDGE)] {
             // A placeholder for a token and no key: Claude Code prefers a key whenever one is set.
@@ -763,6 +779,8 @@ mod tests {
             assert_eq!(get("NO_PROXY"), Some("127.0.0.1,localhost"));
             assert_eq!(get("HTTP_PROXY"), Some(""));
             assert!(env.iter().all(|(n, _)| !n.contains("API_KEY")));
+            // Anthropic's API, or a gateway for it, takes the tool search: the program's own choice stands.
+            assert_eq!(get(TOOL_SEARCH_VAR), None);
             // The program is not told where its requests go.
             assert!(env.iter().all(|(_, v)| !v.contains(&server.host)));
             assert_eq!(
