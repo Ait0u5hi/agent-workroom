@@ -1,0 +1,135 @@
+// The Accounts, Usage and budgets, and Tools pages: add an account of each way through the page and find it in the
+// API, see a refusal in the server's own words, keep a key that no page then shows, add a budget, add and remove a
+// tool, and a phone's width with nothing pushed out sideways.
+//   node pages-accounts.mjs WORKROOM [PICTURE-FOLDER]
+import { startWorkroom, sleep } from "./kitpage.mjs";
+
+const w = await startWorkroom("pages-accounts");
+const { b, ok, get } = w;
+// A button by the words on it, inside what `within` names (the open dialog by default).
+const press = async (words, within = "[data-slot=dialog-content], [data-slot=alert-dialog-content]") => {
+  await b.until(`[...document.querySelectorAll(${JSON.stringify(within)})].some((d) => [...d.querySelectorAll('button')].some((x) => x.innerText.trim() === ${JSON.stringify(words)}))`, `a button "${words}"`);
+  await b.evaluate(`[...document.querySelectorAll(${JSON.stringify(within)})].flatMap((d) => [...d.querySelectorAll('button')]).find((x) => x.innerText.trim() === ${JSON.stringify(words)}).click()`);
+  await sleep(300);
+};
+const dialogText = () => b.text("[data-slot=dialog-content]");
+const noDialog = () => b.until("!document.querySelector('[data-slot=dialog-content]')", "the dialog to close");
+try {
+  // ---------------------------------------------------------------------------------------------- accounts
+  await w.open("accounts");
+  await b.wait("#account-list li[data-account=claude]", 20000);
+  ok((await b.text("#view-accounts")).startsWith("Accounts"), "the Accounts page opens with its title");
+  ok(/Sign-in/i.test(await b.text("#account-list")), "each account says what it is in words (Sign-in)");
+
+  // A model server on this machine, with a refusal first.
+  await b.click("#account-add");
+  await b.wait("#account-form");
+  await b.click("[data-way=server]");
+  await b.type("#account-form input[name=label]", "Llama on this machine");
+  await b.click("#account-form-save");
+  ok(/Give the server’s address/.test(await dialogText()), "a missing address is said before anything is sent");
+  await b.type("#account-form input[name=base_url]", "http://127.0.0.1:8011/v1");
+  await b.type("#account-form input[name=model]", "llama-3.3-70b");
+  await b.type("#account-form input[name=context_tokens]", "65536");
+  await b.click("#account-form-save");
+  await b.until("/no path/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the server's refusal in the dialog");
+  ok(/no path/.test(await dialogText()), "the server's refusal of an address with a path is shown in its own words", await dialogText());
+  await b.type("#account-form input[name=base_url]", "http://127.0.0.1:8011");
+  await b.click("#account-form-save");
+  await b.until("/Account added/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the account to be added");
+  await press("Done"); await noDialog();
+  let acc = (await get("/api/accounts")).accounts.find((a) => a.id === "llama-on-this-machine");
+  ok(acc && acc.base_url === "http://127.0.0.1:8011" && acc.model === "llama-3.3-70b" && acc.context_tokens === 65536 && acc.signed_in === "none",
+    "a model server added through the page is in GET /api/accounts with its address, model and context size", JSON.stringify(acc));
+  await b.wait("#account-list li[data-account=llama-on-this-machine]");
+  ok(/Model server on this machine/i.test(await b.text("#account-list")), "it is listed as a model server on this machine");
+
+  // A sign-in: the page shows the command and asks for no password.
+  await b.click("#account-add"); await b.wait("#account-form");
+  ok(await b.evaluate("!document.querySelector('#account-form input[type=password]')"), "a sign-in asks for no password");
+  await b.type("#account-form input[name=label]", "Work plan");
+  await b.type("#account-form input[name=login_dir]", "~/.claude-work");
+  await b.click("#account-form-save");
+  await b.until("/Now sign it in/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the sign-in command");
+  ok(/CLAUDE_CONFIG_DIR=.*claude-work claude auth login/.test(await dialogText()), "after adding a sign-in the page shows the command to run", await dialogText());
+  await press("Done"); await noDialog();
+
+  // An API key: kept, and never shown back.
+  // Made up as the test runs, so no key-shaped text sits in the repository.
+  const secret = ["made", "up", "for", "this", "run", String(Date.now())].join("-");
+  await b.click("#account-add"); await b.wait("#account-form");
+  await b.click("[data-way=key]");
+  await b.type("#account-form input[name=label]", "Claude API");
+  ok(await b.evaluate("document.querySelector('#account-form input[name=key]').type === 'password'"), "the key field hides what is typed");
+  await b.type("#account-form input[name=key]", secret);
+  await b.click("#account-form-save");
+  await b.until("/Account added/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the key account to be added");
+  await press("Done"); await noDialog();
+  acc = (await get("/api/accounts")).accounts.find((a) => a.id === "claude-api");
+  ok(acc?.api === "anthropic" && acc.key?.set && acc.key.usable && acc.key.last4 === secret.slice(-4), "the key account is there with its key set", JSON.stringify(acc));
+  await b.wait("#account-list li[data-account=claude-api]");
+  ok(!(await b.evaluate("document.body.innerHTML")).includes(secret), "the key is nowhere on the page");
+  ok(/Key set/.test(await b.text("#account-list li[data-account=claude-api]")), "the row says a key is set");
+
+  // Remove, with the kit's confirm.
+  await b.tap("#account-list li[data-account=work-plan] button[aria-label^='More for']");
+  await b.click("#account-remove-work-plan");
+  await b.wait("[data-slot=alert-dialog-content]");
+  await press("Remove account", "[data-slot=alert-dialog-content]");
+  await b.until("!document.querySelector('#account-list li[data-account=work-plan]')", "the removed account to go");
+  ok(!(await get("/api/accounts")).accounts.some((a) => a.id === "work-plan"), "an account removed through the page is gone from the API");
+
+  // ---------------------------------------------------------------------------------------------- usage
+  await w.open("usage");
+  ok((await b.text("#view-usage")).startsWith("Usage and budgets"), "the Usage page opens with its title");
+  await b.until("/No usage yet|Nothing yet/.test(document.querySelector('#view-usage').innerText)", "the empty state");
+  ok(/No usage yet/.test(await b.text("#view-usage")), "with nothing metered, the page says plainly there is no usage yet");
+  await b.click("#budget-add"); await b.wait("#budget-form");
+  await b.type("#budget-form input[name=id]", "default-day");
+  await b.click("[data-name=scope][data-value=org]");
+  await b.click("[data-name=measure][data-value=turns]");
+  await b.click("[data-name=period][data-value=day]");
+  await b.type("#budget-form input[name=limit]", "abc");
+  await b.click("#budget-form-save");
+  await b.until("/limit is a number/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the budget refusal");
+  ok(/limit is a number/.test(await dialogText()), "a limit that is no number is refused in the server's words");
+  await b.type("#budget-form input[name=limit]", "25");
+  await b.click("#budget-form-save"); await noDialog();
+  const bud = (await get("/api/budgets")).budgets.find((x) => x.id === "default-day");
+  ok(bud && bud.scope === "org:default" && bud.measure === "turns" && bud.limit === 25 && bud.period === "day", "a budget added through the page is in GET /api/budgets", JSON.stringify(bud));
+  await b.wait("#budget-list li[data-budget=default-day]");
+  ok(/Within limit/.test(await b.text("#budget-list li[data-budget=default-day]")), "the budget is listed with its meter and state");
+
+  // ---------------------------------------------------------------------------------------------- tools
+  await w.open("tools");
+  ok((await b.text("#view-tools")).startsWith("Tools"), "the Tools page opens with its title");
+  await b.click("#tool-add"); await b.wait("#tool-form");
+  await b.type("#tool-form input[name=id]", "docs");
+  await b.type("#tool-form input[name=command]", "/bin/cat");
+  await b.type("#tool-form textarea[name=args]", "--root\n/srv/docs");
+  await b.type("#tool-form textarea[name=env]", "DOCS_LANG=en");
+  await b.click("#tool-form-save");
+  await b.until("/Before you start/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the note that Before you start asks again");
+  ok(/asks you again/.test(await dialogText()), "saving a tool says that “Before you start” asks again", await dialogText());
+  await press("Cancel"); await noDialog();
+  const tool = (await get("/api/mcp")).tools.find((t) => t.id === "docs");
+  ok(tool?.command === "/bin/cat" && tool.args.join(" ") === "--root /srv/docs" && tool.env.DOCS_LANG === "en", "a tool added through the page is in GET /api/mcp", JSON.stringify(tool));
+  await b.wait("#tool-list li[data-tool=docs]");
+  await b.tap("#tool-list li[data-tool=docs] button[aria-label^='More for']");
+  await b.click("#tool-remove-docs");
+  await b.wait("[data-slot=alert-dialog-content]");
+  await press("Remove tool", "[data-slot=alert-dialog-content]");
+  await b.until("!document.querySelector('#tool-list li[data-tool=docs]')", "the removed tool to go");
+  ok(!(await get("/api/mcp")).tools.some((t) => t.id === "docs"), "a tool removed through the page is gone from the API");
+
+  // ---------------------------------------------------------------------------------------------- a phone
+  await b.viewport(390, 844);
+  for (const view of ["accounts", "usage", "tools"]) {
+    await w.open(view); await sleep(800);
+    const over = await b.evaluate(`Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, document.querySelector('#view-${view}').scrollWidth - document.querySelector('#view-${view}').clientWidth)`);
+    ok(over <= 0, `on a phone, the ${view} page is not wider than the screen`, `${over}px too wide`);
+    await w.shot(`${view}-phone.png`);
+  }
+  await b.viewport();
+} catch (e) { await w.done(e); }
+await w.done();

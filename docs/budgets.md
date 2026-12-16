@@ -11,8 +11,9 @@ Two parts:
 - **Budgets**: tables of the settings file, each checked against the meter when a turn is about to start.
 
 **What is built so far.** The meter, budgets in the settings file and over the API, the check before each turn,
-`workroom usage`, and a line for each budget in `workroom doctor`. **What is not built yet:** the page does not
-show budgets or usage; the API does. A per-item limit written in an organization's own files is not there either.
+`workroom usage`, a line for each budget in `workroom doctor`, and the page's Usage and budgets view, which shows
+the meter added up and adds, changes and removes budgets. **What is not built yet:** a per-item limit written in an
+organization's own files.
 
 ## The meter
 
