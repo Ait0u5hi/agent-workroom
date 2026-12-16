@@ -141,8 +141,10 @@ try {
         await tap(menu);
         const open = await page.locator("#cm-menu").isVisible().catch(() => false);
         ok(open, `${at}: tapping ${menu.slice(4)} opens its menu`);
-        await page.keyboard.press("Escape"); await sleep(250);
-        ok(!(await page.locator("#cm-menu").isVisible().catch(() => false)), `${at}: the ${menu.slice(4)} menu closes`);
+        // The menu fades out (180 ms) before it goes, and a slow engine on a busy runner takes longer: wait for it.
+        await page.keyboard.press("Escape");
+        const closed = await page.locator("#cm-menu").waitFor({ state: "hidden", timeout: 3000 }).then(() => true, () => false);
+        ok(closed, `${at}: the ${menu.slice(4)} menu closes`);
       }
       ok(problems.length === 0, `${at}: no page errors and nothing refused by the page's rules`, problems.slice(0, 5).join(" | "));
       await ctx.close();
