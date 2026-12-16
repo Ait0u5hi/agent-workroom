@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A local-model account starts Claude Code with `ENABLE_TOOL_SEARCH=false`, so MCP tools are sent to the server
+  whole. With tool search on, the program's search answered with a `tool_reference` part that a llama.cpp server
+  (Qwen 4's template) refused with a 500, and every turn that used an MCP tool, the message tools included,
+  failed. Found in the first real run of messages between agents on Qwen 4, which then worked end to end.
 - A session whose next turn ran a different sandbox (a step that only reads after one that builds, or back) lost
   its network: the last turn's proxy, ending after the new one had started at the same path, removed the new
   one's socket, so every later turn failed with "relay.sock: No such file or directory" until a restart. A proxy
