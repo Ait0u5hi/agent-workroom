@@ -3712,7 +3712,7 @@ def local_models(base, others):
 
         # A task on it: the stand-in sends a message as the real program does, and tries other ways out.
         envs = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
-                "CLAUDE_CODE_MAX_CONTEXT_TOKENS"]
+                "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "ENABLE_TOOL_SEARCH"]
         ways = [f"net 127.0.0.1 {other.port}", f"net 127.0.0.1 {server.port}", "net api.anthropic.com 443",
                 f"plain http://127.0.0.1:{other.port}/v1/models", f"plain http://127.0.0.1:{server.port}/v1/models"]
         prompt = "\n".join(["model hello"] + [f"env {n}" for n in envs] + ["signinwait 1 sign-in"] + ways)
@@ -3731,6 +3731,9 @@ def local_models(base, others):
         check("ANTHROPIC_BASE_URL=http://127.0.0.1:8080" in said and "ANTHROPIC_MODEL=stand-in-qwen" in said and "ANTHROPIC_DEFAULT_HAIKU_MODEL=stand-in-qwen" in said
               and "ANTHROPIC_API_KEY is not set" in said and "CLAUDE_CODE_OAUTH_TOKEN is not set" in said and not any(str(server.port) in x for x in said if x.startswith("ANTHROPIC")),
               "the program is told the sandbox's own address for the server, the model, and no key", str(said)[:600])
+        check("ENABLE_TOOL_SEARCH=false" in said and "ENABLE_TOOL_SEARCH is not set" in says(vd),
+              "a task on a model server of one's own runs with tool search off (its tool_reference parts are Anthropic's alone); a task on a sign-in keeps the program's default",
+              str([x for x in said + says(vd) if "TOOL_SEARCH" in x]))
         check(any(x.startswith("sign-in read: unreadable") for x in said) and not any("default sign-in" in x for x in said)
               and not any(p.is_file() for p in (home / "sign-in" / f"s{vl['sessions'][0]['id']}").rglob("*")),
               "no sign-in is shown to it, the default login's neither", str(said)[:600])

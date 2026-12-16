@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A task on a local-model account runs Claude Code with tool search off (`ENABLE_TOOL_SEARCH=false`). Its found
+  tools came back as `tool_reference` parts that a llama.cpp server's chat template refused with a 500, which
+  failed the turn. Accounts with a sign-in or a key keep the program's default.
 - Agents can message each other. The agent of every item is given three tools Workroom serves itself
   (`list_peers`, `send_message`, `read_messages`) and can tell or ask the agent of another item of the same
   project. A question starts an idle agent; a note waits for its next turn; a working Claude Code agent is given it
