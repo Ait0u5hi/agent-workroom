@@ -125,6 +125,16 @@ pub fn no(status: u16, text: impl Into<String>) -> Refusal {
     }
 }
 
+/// A task's state and note, written: the step a task on the built-in workflow is in follows its state.
+fn task_state(c: &Connection, task_id: i64, state: &str, note: &str) -> Result<(), String> {
+    db::exec(
+        c,
+        "UPDATE tasks SET state = ?1, note = ?2 WHERE id = ?3",
+        params![state, note, task_id],
+    )?;
+    workflows::follow_builtin(c, task_id, state)
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -674,15 +684,7 @@ impl Engine {
     }
 
     fn set_task(&self, task_id: i64, state: &str, note: &str) {
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE tasks SET state = ?1, note = ?2 WHERE id = ?3",
-                params![state, note, task_id],
-            )?;
-            // A task on the built-in workflow is in the step its state gives it.
-            workflows::follow_builtin(c, task_id, state)
-        });
+        let _ = self.db(|c| task_state(c, task_id, state, note));
         self.emit(task_id, 0, "state", json!({"state": state, "note": note}));
         // An item that another made has ended: the one that made it may be waiting for that.
         if ["merged", "discarded"].contains(&state) {
@@ -1258,14 +1260,12 @@ impl Engine {
     }
 
     pub fn task_view(&self, task_id: i64) -> R<Value> {
-        let mut task = self.row("tasks", task_id)?;
-        task["last_turn"] = self
-            .last_author_turns()?
-            .remove(&task_id)
-            .unwrap_or(Value::Null);
-        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-        let (sessions, turns, mut perms, events) = self.db(|c| {
+        // The task, its turns and the messages that wait in it are read in one go, as they are written (a waiting
+        // message leaves the line as its turn begins and the task works): a view never shows a turn running in a task
+        // read a moment before as idle, with the message it sends gone from the line.
+        let (task, sessions, turns, mut perms, events, queued) = self.db(|c| {
             Ok((
+                db::one(c, "SELECT * FROM tasks WHERE id = ?1", params![task_id])?,
                 db::rows(c, "SELECT * FROM sessions WHERE task_id = ?1 ORDER BY id", params![task_id])?,
                 db::rows(
                     c,
@@ -1285,8 +1285,15 @@ impl Engine {
                     &format!("SELECT * FROM (SELECT * FROM events WHERE task_id = ?1 ORDER BY id DESC LIMIT {MAX_VIEW_EVENTS}) ORDER BY id"),
                     params![task_id],
                 )?,
+                composer::queued_in(c, task_id)?,
             ))
         })?;
+        let mut task = task.ok_or_else(|| no(404, format!("no such entry in tasks: {task_id}")))?;
+        task["last_turn"] = self
+            .last_author_turns()?
+            .remove(&task_id)
+            .unwrap_or(Value::Null);
+        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         for p in perms.iter_mut() {
             let input = p["input"]
                 .as_str()
@@ -1315,7 +1322,7 @@ impl Engine {
             "rules": self.grants(task_id).iter().map(|g| if !g.project { g.words() } else if chat { format!("{} (every quick chat)", g.words()) } else { format!("{} (this project)", g.words()) }).collect::<Vec<_>>(),
             "check": self.last_check(task_id),
             "workflow": workflow,
-            "queued": self.queued(task_id)?,
+            "queued": queued,
             "events_cut": events.len() >= MAX_VIEW_EVENTS,
             "events": Self::parse_events(events),
         }))

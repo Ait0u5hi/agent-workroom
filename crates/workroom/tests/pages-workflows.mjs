@@ -97,6 +97,45 @@ try {
   await b.gone("#wf-prompt-text");
   ok((await get("/api/orgs/default/prompts?path=prompts%2Fnew-step.md")).text.includes("Name a source"), "Edit prompt changes the file");
 
+  // The address says where the person is: the workflow, the step picked and the tab, each pick written over the one
+  // before (Back leaves the page rather than stepping through them), and a reload comes back to the same place.
+  const here = "#workflows/default/draft-and-check";
+  const hash = () => b.evaluate("location.hash");
+  const depth = await b.evaluate("history.length");
+  await b.evaluate(`document.querySelector(${JSON.stringify(node("new-step-2"))}).click()`);
+  await b.until(`location.hash === ${JSON.stringify(`${here}?step=new-step-2`)}`, "the step picked in the address").catch(() => {});
+  ok((await hash()) === `${here}?step=new-step-2`, "picking a step puts it in the address", await hash());
+  await b.tap("#wf-tab-text");
+  await b.wait("#wf-text");
+  ok((await hash()) === `${here}?step=new-step-2&view=text`, "the Text tab is in the address", await hash());
+  ok((await b.evaluate("history.length")) === depth, "picks inside the page add nothing to Back", `${depth} ${await b.evaluate("history.length")}`);
+  await b.reload();
+  await b.wait("#wf-text", 20000);
+  ok((await hash()) === `${here}?step=new-step-2&view=text` && (await b.evaluate("document.querySelector('#wf-text').value")) === (await view("draft-and-check")).text,
+    "a reload comes back to the same workflow, in the Text tab", await hash());
+  await b.tap("#wf-tab-graph");
+  await b.until(`document.querySelector('#wf-step-name')?.value === 'Checking'`, "the step kept through the reload", 10000).catch(() => {});
+  ok((await b.evaluate("document.querySelector('#wf-step-name')?.value")) === "Checking" && (await hash()) === `${here}?step=new-step-2`,
+    "after the reload the step picked is still the one shown", await hash());
+  // A link to a step, opened from elsewhere in the page and freshly loaded.
+  await w.open("cockpit");
+  await b.evaluate(`location.hash = ${JSON.stringify(`${here.slice(1)}?step=new-step`)}`);
+  await b.until(`document.querySelector('#wf-step-name')?.value === 'Drafting'`, "the linked step", 10000).catch(() => {});
+  ok(await b.visible("#view-workflows") && (await b.evaluate("document.querySelector('#wf-step-name')?.value")) === "Drafting",
+    "a link to a workflow's step opens that workflow at that step", await hash());
+  await b.goto(`${w.url}${here}`);
+  await b.wait(node("new-step-2"), 20000);
+  ok(await b.evaluate("!document.querySelector('#wf-step-name') && !!document.querySelector('#wf-panel')"), "a link to the workflow alone opens it with no step picked");
+  await b.goto(`${w.url}#workflows/default/no-such-workflow`);
+  await b.until(`document.querySelector('#view-workflows')?.innerText.includes('didn’t load')`, "the missing workflow's words", 20000).catch(() => {});
+  ok((await b.text("#view-workflows")).includes("didn’t load"), "a link to a workflow that is not there says so");
+  await press("button", "All workflows");
+  await b.wait("#wf-list [data-workflow=draft-and-check]");
+  ok((await hash()) === "#workflows", "All workflows takes the address back to the list", await hash());
+  await b.click("#wf-list [data-workflow=draft-and-check] button");
+  await b.wait(node("todo"), 10000);
+  ok((await hash()) === here, "opening a workflow from the list puts it in the address", await hash());
+
   // The project gets this workflow, from the list's menu.
   await press("button", "All workflows");
   await b.wait("#wf-list [data-workflow=draft-and-check]");
@@ -122,6 +161,8 @@ try {
   for (let i = 0; i < 20 && there !== "new-step"; i++) { there = (await get(`/api/tasks/${task.id}`)).workflow?.step?.id; if (there !== "new-step") await sleep(150); }
   ok(there === "new-step", "dragging a card to a column moves the task there", there);
   await w.shot?.("board.png");
+  ok((await b.evaluate(`document.querySelector('[data-step-link=new-step]')?.getAttribute('href')`)) === "#workflows/default/draft-and-check?step=new-step",
+    "a column's step name links to the step in its workflow");
 
   // A move the program refuses is put back, with its words.
   const chat = await post("/api/tasks", { project_id: pid, title: "Tidy the readme", prompt: "say hello", workflow: "simple" });
@@ -134,6 +175,18 @@ try {
   await sleep(300);
   ok(await b.evaluate(`!!document.querySelector('[data-lane=todo] [data-card="${chat.id}"]')`), "a refused move puts the card back", await b.text("#toast"));
   ok((await get(`/api/tasks/${chat.id}`)).workflow?.step?.id === "todo", "the refused task is where it was");
+
+  // The item's page says the step it is in, a link to it.
+  await b.goto(`${w.url}#task-${task.id}`);
+  await b.wait("#t-flow-step", 20000);
+  ok((await b.evaluate("document.querySelector('#t-flow-step').getAttribute('href')")) === "#workflows/default/draft-and-check?step=new-step",
+    "the item's step links to the step in its workflow");
+  await b.click("#t-flow-step");
+  await b.until(`document.querySelector('#wf-step-name')?.value === 'Drafting'`, "the step from the item's link", 10000).catch(() => {});
+  ok((await b.evaluate("document.querySelector('#wf-step-name')?.value")) === "Drafting", "following it opens the workflow at that step");
+  await b.evaluate("history.back()");
+  await b.until(`location.hash === ${JSON.stringify(`#task-${task.id}`)}`, "Back to the item").catch(() => {});
+  ok((await b.evaluate("location.hash")) === `#task-${task.id}`, "Back from there returns to the item", await b.evaluate("location.hash"));
 
   // A copy, with one step removed, and the copy removed.
   await w.open("workflows");

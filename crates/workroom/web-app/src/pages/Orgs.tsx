@@ -19,7 +19,7 @@ import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { setOrg, useOrg, useOrgs, type Org } from "../lib/org";
 import { queryClient } from "../lib/query";
-import { go } from "../lib/route";
+import { go, place } from "../lib/route";
 import { openProjectDialog } from "../views/AddProject";
 import { Page } from "./Page";
 
@@ -55,7 +55,7 @@ function OrgCard({ o, current, onEdit, onRemove, delay }: { o: OrgRow; current: 
   const wf = useWorkflowCount(o);
   const name = o.name ?? o.id;
   const agents = o.agents.filter((a) => a.ok).length;
-  const open = () => { logAction("org.open", { id: o.id }); setOrg(o.id); go("agents"); };
+  const open = () => { logAction("org.open", { id: o.id }); setOrg(o.id); go(place("agents", [o.id])); };
   return (
     <article data-org={o.id} style={{ animationDelay: `${delay}ms` }}
       className={cn("wb-enter wb-lift flex min-w-0 flex-col gap-3 rounded-2xl border bg-card p-5", current && "border-primary/40")}>

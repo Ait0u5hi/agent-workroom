@@ -16,12 +16,13 @@ import { cn } from "@/lib/utils";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
-import { useOrg } from "../lib/org";
+import { useOrgPlace } from "../lib/org";
 import { queryClient } from "../lib/query";
+import { getRoute, replace, useRoute } from "../lib/route";
 import { toast } from "../shell/toast";
 import {
   againWorkflows, saidLine, useOrgAgents, useProjectWorkflows, useWorkflow, useWorkflows, useWorkflowsLive,
-  type Checked, type Listed, type ProjectWorkflow,
+  workflowPlace, type Checked, type Listed, type ProjectWorkflow, type WorkflowTab,
 } from "../lib/workflows";
 import {
   apply, blankText, copyText, edgesOf, edit, FlowForm, freeWord, newId, workflowId, type Model, type Op, type Step,
@@ -40,20 +41,21 @@ function useOrgProjects(org: string): Project[] {
     .map((p: Project) => ({ id: p.id, name: p.name })), [st, org]);
 }
 
+// Which workflow is open, at which step and in which tab, is said by the address (#workflows/ORG/ID?step=S&view=text),
+// so a link opens it there and a reload keeps it. Each pick here is written over the address before it.
 export default function WorkflowsPage() {
-  const { id: org, org: o } = useOrg();
-  const [open, setOpen] = useState<string | null>(null);
+  const { org, orgs, rest } = useOrgPlace("workflows");
+  const o = orgs.find((x) => x.id === org);
+  const open = rest[0] ?? null;
   const [making, setMaking] = useState<{ from: string } | null>(null);
   useWorkflowsLive(["workflows", "workflow", "project-workflows", "prompts", "prompt"]);
-  // Another organization picked in the left column: its list, not a workflow of the one before.
-  const was = useRef(org);
-  useEffect(() => { if (was.current !== org) { was.current = org; setOpen(null); } }, [org]);
+  const openOne = (id: string | null) => replace(id ? workflowPlace(org, id) : "workflows");
   return (
     <>
       {open
-        ? <Editor key={`${org}/${open}`} org={org} id={open} onBack={() => setOpen(null)} onCopy={(from) => setMaking({ from })} />
-        : <List org={org} orgName={o?.name ?? org} onOpen={setOpen} onNew={(from) => setMaking({ from })} />}
-      <NewWorkflow org={org} from={making?.from ?? null} open={making !== null} onClose={() => setMaking(null)} onMade={(id) => { setMaking(null); setOpen(id); }} />
+        ? <Editor key={`${org}/${open}`} org={org} id={open} onBack={() => openOne(null)} onCopy={(from) => setMaking({ from })} />
+        : <List org={org} orgName={o?.name ?? org} onOpen={openOne} onNew={(from) => setMaking({ from })} />}
+      <NewWorkflow org={org} from={making?.from ?? null} open={making !== null} onClose={() => setMaking(null)} onMade={(id) => { setMaking(null); openOne(id); }} />
     </>
   );
 }
@@ -238,9 +240,17 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
   const [draft, setDraft] = useState<string | null>(null);
   const [checked, setChecked] = useState<Checked | null>(null);
   const [positions, setPositions] = useState<Positions>({});
-  const [sel, setSel] = useState<string | null>(null);
+  // The step picked and the tab are the address's (`?step=`, `?view=text`): each change is written there.
+  const at = useRoute().query;
+  const sel = at.step ?? null;
+  const tab: WorkflowTab = at.view === "text" ? "text" : "graph";
+  const keep = (p: { step?: string | null; tab?: WorkflowTab }) => {
+    const now = getRoute().query;
+    replace(workflowPlace(org, id, { step: "step" in p ? p.step : now.step, tab: p.tab ?? (now.view === "text" ? "text" : "graph") }));
+  };
+  const setSel = (step: string | null) => keep({ step });
+  const setTab = (t: WorkflowTab) => keep({ tab: t });
   const [details, setDetails] = useState(false);
-  const [tab, setTab] = useState<"graph" | "text">("graph");
   const [saving, setSaving] = useState(false);
   const v = q.data;
   const text = draft ?? v?.text ?? "";
@@ -407,7 +417,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
     >
       {dialog}
       <div className="flex flex-wrap items-center gap-2">
-        <Tabs value={tab} onValueChange={(t) => setTab(t as "graph" | "text")}>
+        <Tabs value={tab} onValueChange={(t) => setTab(t as WorkflowTab)}>
           <TabsList>
             <TabsTrigger value="graph" id="wf-tab-graph" className="px-3">Graph</TabsTrigger>
             <TabsTrigger value="text" id="wf-tab-text" className="px-3">Text</TabsTrigger>

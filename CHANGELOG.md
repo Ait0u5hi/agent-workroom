@@ -4,6 +4,17 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The page's address says where you are on the Workflows and Agents pages, so a link opens it there and a reload
+  keeps it: `#workflows/ORG/ID` is one workflow of one organization, with `?step=STEP` for a step picked and
+  `view=text` for its Text tab, and `#agents/ORG/ID` is one agent. What you pick there is written over the address
+  before, so Back leaves the page rather than stepping through each pick. An item's step on its page, a column of
+  the Board, the Board's workflow and a schedule's Open workflow link to the workflow (at the step), and an
+  organization's Open goes to `#agents/ORG`. Another organization picked in the left column goes back to the page's
+  list.
+- A waiting message no longer shows as gone while its turn starts: it leaves the line in the same step that writes
+  its turn and makes the task working, and a task's view reads the task, its turns and its waiting messages at once.
+  Before, a page or a client could read the task as idle, with nothing waiting and the message's turn already
+  running; this was the flow check of waiting messages that failed now and then.
 - The docs say what the page shows today. The roadmap's Here lists the Accounts, Organizations, Agents, Tools,
   Workflows, Board, Schedules and webhooks, and Usage and budgets views, an item's workflow bar and Messages tab,
   and the choice of agent and model per task, and no longer says the page does not show them; Next drops the

@@ -117,16 +117,30 @@ impl Engine {
         self.drop_agent_settings(&login, &agent, task_id, sid);
         // The commit the turn starts on. What the turn says at its end is about the work from here on.
         let head = super::actions::head_of_task(&task);
-        let (turn_id, turn_no) = self.db(|c| {
+        // The turn, its session running, the task working and the waiting message it sends out of the line: one step,
+        // so that nothing reading the task between them sees a turn running in an idle task, or the message nowhere.
+        let begun = self.db(|c| {
+            if let Some(q) = extra.queued {
+                if c.execute("DELETE FROM queued WHERE id = ?1", params![q])
+                    .map_err(|e| e.to_string())?
+                    == 0
+                {
+                    return Ok(None);
+                }
+            }
             let id = db::insert(
                 c,
                 "INSERT INTO turns (session_id, prompt, state, started_ts, head_start) VALUES (?1, ?2, 'running', ?3, ?4)",
                 params![sid, text, now(), head],
             )?;
             db::exec(c, "UPDATE sessions SET state = 'running' WHERE id = ?1", params![sid])?;
+            super::task_state(c, task_id, "working", "")?;
             let n = db::one(c, "SELECT COUNT(*) AS n FROM turns WHERE session_id = ?1", params![sid])?;
-            Ok((id, n.map_or(1, |n| n["n"].as_i64().unwrap_or(1))))
+            Ok(Some((id, n.map_or(1, |n| n["n"].as_i64().unwrap_or(1)))))
         })?;
+        let Some((turn_id, turn_no)) = begun else {
+            return Err(no(404, "that message is not waiting any more"));
+        };
         self.meter_begin(turn_id, &task, &agent, by);
         // Messages from other agents that wait for this item are told before what started the turn.
         if let Some(told) = self.messages_at_turn_start(task_id, turn_id) {
@@ -188,7 +202,8 @@ impl Engine {
             json!({"session": sid, "turn": turn_id, "role": role, "resumes": ctx.resume, "text": clip(text, 2000), "head": head,
                 "attachments": attached, "mentions": ctx.extra.mentions, "model": ctx.model, "effort": ctx.effort, "mode": ctx.mode}),
         );
-        self.set_task(task_id, "working", "");
+        // The task was set working with the turn, above; pages hear it here, after the prompt.
+        self.emit(task_id, 0, "state", json!({"state": "working", "note": ""}));
         let me = self.clone();
         let (live2, ctx2) = (live.clone(), ctx.clone());
         let started = std::thread::Builder::new()

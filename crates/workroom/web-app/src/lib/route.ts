@@ -7,15 +7,25 @@ import { useSyncExternalStore } from "react";
 export const VIEWS = ["cockpit", "needs", "tasks", "agents", "record", "sandbox",
   "board", "workflows", "triggers", "accounts", "usage", "tools", "orgs"] as const;
 export type View = (typeof VIEWS)[number] | "task";
-export type Route = { view: View; task: number | null; n: number };
+// A view's own place in it comes after its name: #workflows/ORG/ID?step=S&view=text is one workflow of one
+// organization, at one step, in its Text tab. `path` is the parts after the name, each decoded; `query` is what follows
+// the `?`. A page that has places reads them here and writes them with `replace` as the person moves about in it.
+export type Route = { view: View; task: number | null; n: number; path: string[]; query: Record<string, string> };
 
 const home = (): View => (matchMedia("(max-width: 640px)").matches ? "needs" : "cockpit");
+const decode = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
 let n = 0;
 function read(): Route {
   const m = /^#task-(\d+)$/.exec(location.hash);
-  if (m) return { view: "task", task: Number(m[1]), n };
-  const name = location.hash.slice(1);
-  return { view: (VIEWS as readonly string[]).includes(name) ? (name as View) : home(), task: null, n };
+  if (m) return { view: "task", task: Number(m[1]), n, path: [], query: {} };
+  const raw = location.hash.slice(1);
+  const cut = raw.indexOf("?");
+  const [name, ...path] = (cut < 0 ? raw : raw.slice(0, cut)).split("/");
+  if (!(VIEWS as readonly string[]).includes(name)) return { view: home(), task: null, n, path: [], query: {} };
+  return {
+    view: name as View, task: null, n, path: path.filter(Boolean).map(decode),
+    query: cut < 0 ? {} : Object.fromEntries(new URLSearchParams(raw.slice(cut + 1))),
+  };
 }
 let route = read();
 const fns = new Set<() => void>();
@@ -26,6 +36,20 @@ window.addEventListener("hashchange", again);
 export function go(where: string) {
   if (location.hash !== `#${where}`) location.hash = where;
   else { n++; again(); }
+}
+// The address of a place in a view: its parts up to the first one missing, and the query's values that are set.
+export function place(view: View, path: (string | null | undefined)[] = [], query: Record<string, string | null | undefined> = {}): string {
+  const parts: string[] = [view];
+  for (const p of path) { if (!p) break; parts.push(encodeURIComponent(p)); }
+  const q = new URLSearchParams(Object.entries(query).filter((e): e is [string, string] => !!e[1])).toString();
+  return parts.join("/") + (q ? `?${q}` : "");
+}
+// Where the person is inside a view, written in the address in place of the one before: a reload comes back to it,
+// and Back leaves the view rather than stepping through every pick made in it.
+export function replace(where: string) {
+  if (location.hash === `#${where}`) return;
+  history.replaceState(history.state, "", `#${where}`);
+  again();
 }
 export const getRoute = () => route;
 export function useRoute(): Route {

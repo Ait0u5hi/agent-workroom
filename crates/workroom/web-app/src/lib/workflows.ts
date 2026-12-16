@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { queryClient } from "./query";
+import { place } from "./route";
 import { live } from "../live";
 import type { Edge, Step } from "./workflowText";
 
@@ -74,3 +75,8 @@ export const CATEGORY_WORDS: Record<string, string> = {
 export const CATEGORY_DOT: Record<string, string> = {
   backlog: "bg-muted-foreground", active: "bg-primary", waiting: "bg-wb-s-amber", done: "bg-wb-s-green", stopped: "bg-wb-dim",
 };
+
+// The address of an organization's workflow, at a step and in its Text tab where given: #workflows/ORG/ID?step=S&view=text.
+export type WorkflowTab = "graph" | "text";
+export const workflowPlace = (org: string, id?: string | null, at: { step?: string | null; tab?: WorkflowTab | null } = {}) =>
+  place("workflows", [org, id], { step: id ? at.step : null, view: id && at.tab === "text" ? "text" : null });
