@@ -40,6 +40,10 @@ pub const DEFAULT_BWRAP: &str = "/usr/bin/bwrap";
 pub const SYSTEMD_RUN: &str = "/usr/bin/systemd-run";
 pub const SANDBOX_EGRESS_SOCK: &str = "/run/workroom/relay.sock";
 pub const SANDBOX_PROXY_URL: &str = "http://127.0.0.1:8080";
+/// The bridge's second port, to the same relay socket. Workroom's own tools are reached on it
+/// (`proxy::LOCAL_PATH`), so that a connection to them is never one a program also uses for its model server on
+/// the first port: a connection joined to a model server is not read again by the proxy.
+pub const SANDBOX_WORKROOM_URL: &str = "http://127.0.0.1:8081";
 pub const SANDBOX_HOME: &str = "/tmp/home";
 pub const DEFAULT_MEMORY_MAX: &str = "512M";
 pub const DEFAULT_TASKS_MAX: u32 = 128;
@@ -66,11 +70,13 @@ pub const NEEDED: [&str; 17] = [
     "--setenv",
 ];
 
-/// The script the fenced command is wrapped in when the bridge is on: it starts `socat` from the fence's loopback
-/// port to the relay socket, waits until the port answers (at most a second), then runs the command.
+/// The script the fenced command is wrapped in when the bridge is on: it starts `socat` from the fence's two loopback
+/// ports (8080, and 8081 for Workroom's own tools) to the one relay socket, waits until both answer (at most a
+/// second), then runs the command. Both lead to the same proxy: the second port reaches nothing the first does not.
 const SOCAT_WRAPPER: &str = "socat TCP-LISTEN:8080,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/workroom/relay.sock </dev/null >/dev/null 2>&1 &\n\
+socat TCP-LISTEN:8081,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/workroom/relay.sock </dev/null >/dev/null 2>&1 &\n\
 i=0\n\
-while [ \"$i\" -lt 50 ]; do\n  if socat -u OPEN:/dev/null TCP:127.0.0.1:8080 2>/dev/null; then break; fi\n  i=$((i + 1))\n  sleep 0.02\ndone\n\
+while [ \"$i\" -lt 50 ]; do\n  if socat -u OPEN:/dev/null TCP:127.0.0.1:8080 2>/dev/null && socat -u OPEN:/dev/null TCP:127.0.0.1:8081 2>/dev/null; then break; fi\n  i=$((i + 1))\n  sleep 0.02\ndone\n\
 exec \"$@\"\n";
 
 /// Why a fence could not be described or started.

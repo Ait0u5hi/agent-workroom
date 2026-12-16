@@ -76,6 +76,15 @@ pub(super) fn acting_for() -> Option<String> {
     ACTING_FOR.with(|p| p.borrow().clone())
 }
 
+/// Run `f` with `principal` as who set off what it writes to the record, as a workflow's run does: a turn that a
+/// message between agents started names that message (`message:N`).
+pub(super) fn with_principal<T>(principal: &str, f: impl FnOnce() -> T) -> T {
+    let outer = ACTING_FOR.with(|p| p.replace(Some(principal.to_string())));
+    let out = f();
+    ACTING_FOR.with(|p| *p.borrow_mut() = outer);
+    out
+}
+
 /// The record's actor for what a workflow does.
 fn actor_of(org: &str, workflow: &str) -> String {
     format!("workflow:{org}/{workflow}")
@@ -170,6 +179,11 @@ impl Flow {
     /// `asked` (a `wait_for_person`), `flagged` (the workflow could not go on) or empty.
     fn waiting(&self) -> &str {
         self.0["waiting"].as_str().unwrap_or("")
+    }
+
+    /// Why the item waits for the person (`asked`, `flagged`, `held`), or empty when it does not.
+    pub(super) fn waiting_for_person(&self) -> &str {
+        self.waiting()
     }
 
     fn moves(&self) -> i64 {

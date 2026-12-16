@@ -46,6 +46,9 @@ There are no dates. The order is what the next piece needs.
 - Tools: MCP servers of this machine in the settings file, named by a named agent's file, given to that agent's
   tasks and to no other; a program runs inside the sandbox, a remote server adds one place to one task's network
   ([agents.md](agents.md#tools-mcp-servers)). In files and over the API; no page yet, and no keys
+- Messages between agents: the agent of one item tells or asks the agent of another, through tools Workroom
+  serves itself; a question starts an idle agent, every message is in the record, and loops are held for you
+  ([messages.md](messages.md)). Over the API; no page yet
 
 ## Next
 
@@ -70,6 +73,8 @@ There are no dates. The order is what the next piece needs.
   ACP agent from loading MCP servers a repository names
 - API keys, what is left: the key in the system's keyring in place of a file; providers whose API is not
   Anthropic's, each with a program that speaks it; a first real turn with a real key
+- Messages, what is left: a workflow that starts on a message, messages to a team or a channel, an agent that
+  asks you through the same tools, and an A2A endpoint so agents elsewhere can reach Workroom's items
 - A final name
 
 ## Not in the first version, on purpose
