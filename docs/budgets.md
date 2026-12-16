@@ -11,8 +11,9 @@ Two parts:
 - **Budgets**: tables of the settings file, each checked against the meter when a turn is about to start.
 
 **What is built so far.** The meter, budgets in the settings file and over the API, the check before each turn,
-`workroom usage`, and a line for each budget in `workroom doctor`. **What is not built yet:** the page does not
-show budgets or usage; the API does. A per-item limit written in an organization's own files is not there either.
+`workroom usage`, a line for each budget in `workroom doctor`, and the page's Usage and budgets view, which shows
+the meter added up and adds, changes and removes budgets. **What is not built yet:** a per-item limit written in an
+organization's own files.
 
 ## The meter
 
@@ -40,8 +41,9 @@ What each program reports (read from their documentation on 2026-12-15):
 
 A turn that ran before this version is not in the meter: the meter starts empty.
 
-`GET /api/usage?by=account|org|item|day&since=DAY` adds the meter up (`since` is a day as `2026-12-01` or seconds
-since 1970; without it, this month). Each row has `turns`, `cost_usd`, the four token sums, and beside them
+`GET /api/usage?by=account|org|item|model|day&since=DAY` adds the meter up (`since` is a day as `2026-12-01` or
+seconds since 1970; without it, this month). By `model` is by the model the program said it used; a turn that said
+none (one still running, or one that failed first) is under an empty name. Each row has `turns`, `cost_usd`, the four token sums, and beside them
 `turns_without_cost` and `turns_without_tokens`: a sum is of what was reported, and a row where nothing was
 reported has `null`, not 0. `workroom usage [--by ...] [--since DAY] [--json] [--home DIR]` prints the same as a
 short table, with your budgets under it; it reads the data folder and needs no running Workroom.

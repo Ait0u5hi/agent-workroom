@@ -437,7 +437,7 @@ impl Engine {
         }))
     }
 
-    /// `GET /api/usage?by=account|org|item|day&since=`: what the meter holds, added up. Without `since`, this
+    /// `GET /api/usage?by=account|org|item|model|day&since=`: what the meter holds, added up. Without `since`, this
     /// month in the machine's time zone.
     pub fn usage_view(&self, by: Option<&str>, since: Option<&str>) -> R<Value> {
         let tz = jiff::tz::TimeZone::system();

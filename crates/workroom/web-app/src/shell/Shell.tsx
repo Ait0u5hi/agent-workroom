@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
-  Bot, Building2, Check, ChevronsUpDown, FolderGit2, FolderPlus, Inbox, LayoutDashboard, ListChecks, Menu, MessageSquare,
+  Bot, Building2, Check, ChevronsUpDown, Columns3, Gauge, KeyRound, Settings2, Timer, Workflow, Wrench, FolderGit2, FolderPlus, Inbox, LayoutDashboard, ListChecks, Menu, MessageSquare,
   Moon, MoreHorizontal, Plus, Search, Settings as SettingsIcon, ShieldCheck, ShieldAlert, ScrollText, Sun, Wand2,
 } from "lucide-react";
 import {
@@ -37,6 +37,7 @@ import { CHAT, newTask, NewTask } from "../views/NewTask";
 import { placeName } from "../lib/chats";
 import { openSettings, ProjectSettingsDialog, SettingsDialog } from "../views/Settings";
 import { openSetup, Setup } from "../views/Setup";
+import { KIT_PAGES } from "../pages/registry";
 
 type Task = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Icon = ComponentType<{ className?: string }>;
@@ -107,15 +108,19 @@ export function Shell() {
       <div data-slot="sidebar-inset" className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         <Top st={st} projectName={projectName} />
         <div id="consent-banner" ref={bannerRef} className="banner bad legacy" hidden></div>
-        <main id="main" className={cn("legacy", route.view === "task" && isReady && "full")}>
-          <section id="view-cockpit" ref={cockpitRef} className="view" hidden={!shows("cockpit")}>{cockpit && <Cockpit el={cockpit} />}</section>
-          <section id="view-needs" className="view" hidden={!shows("needs")}><NeedsView /></section>
-          <section id="view-tasks" className="view" hidden={!shows("tasks")}><TasksView /></section>
+        <main id="main" className={cn(route.view === "task" && isReady && "full")}>
+          <section id="view-cockpit" ref={cockpitRef} className="view legacy" hidden={!shows("cockpit")}>{cockpit && <Cockpit el={cockpit} />}</section>
+          <section id="view-needs" className="view legacy" hidden={!shows("needs")}><NeedsView /></section>
+          <section id="view-tasks" className="view legacy" hidden={!shows("tasks")}><TasksView /></section>
           {/* These read afresh each time they are opened, so each opening draws them anew. */}
-          <section id="view-agents" className="view" hidden={!shows("agents")}>{isReady && route.view === "agents" && <AgentsView key={route.n} />}</section>
-          <section id="view-record" className="view" hidden={!shows("record")}>{isReady && route.view === "record" && <RecordView key={route.n} />}</section>
-          <section id="view-sandbox" className="view" hidden={!shows("sandbox")}>{isReady && route.view === "sandbox" && <SandboxView />}</section>
-          <div id="task" ref={taskRef} className="view" hidden={!shows("task")}>
+          <section id="view-agents" className="view legacy" hidden={!shows("agents")}>{isReady && route.view === "agents" && <AgentsView key={route.n} />}</section>
+          <section id="view-record" className="view legacy" hidden={!shows("record")}>{isReady && route.view === "record" && <RecordView key={route.n} />}</section>
+          <section id="view-sandbox" className="view legacy" hidden={!shows("sandbox")}>{isReady && route.view === "sandbox" && <SandboxView />}</section>
+          {/* The pages built from the kit: styled by its classes, not page.css. */}
+          {Object.entries(KIT_PAGES).map(([v, P]) => (
+            <section key={v} id={`view-${v}`} className="view kit" hidden={!shows(v as View)}>{isReady && route.view === v && <P key={route.n} />}</section>
+          ))}
+          <div id="task" ref={taskRef} className="view legacy" hidden={!shows("task")}>
             {task && isReady && route.view === "task" && route.task !== null && <TaskView key={route.task} id={route.task} frame={task} want={taskWant} />}
           </div>
         </main>
@@ -370,6 +375,7 @@ function TaskLink({ t, openId }: { t: Task; openId: number | null }) {
 // The organization this browser looks at, and the others to switch to.
 function OrgSwitcher() {
   const { org, orgs } = useOrg();
+  const { setOpenMobile } = useSidebar();
   if (!orgs.length) return null;
   return (
     <DropdownMenu>
@@ -390,6 +396,10 @@ function OrgSwitcher() {
             </DropdownMenuItem>
           ))}
         </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem id="orgs-open" onClick={() => { logAction("nav.open", { id: "orgs" }); setOpenMobile(false); go("orgs"); }}>
+          <Settings2 className="size-4" />Manage organizations
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -429,12 +439,23 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
               <NavItem view="cockpit" now={view} icon={LayoutDashboard} words="Cockpit" />
               <NavItem view="needs" now={view} icon={Inbox} words="Needs you" count={needs} countId="needs-count" warn />
               <NavItem view="tasks" now={view} icon={ListChecks} words="Tasks" count={st ? tasks.length : ""} countId="tasks-count" />
+              <NavItem view="board" now={view} icon={Columns3} words="Board" />
             </SidebarMenu>
           </SidebarGroup>
           <SidebarGroup>
             <SidebarGroupLabel className="font-mono text-[11px]">Organization</SidebarGroupLabel>
             <SidebarMenu>
               <NavItem view="agents" now={view} icon={Bot} words="Agents" />
+              <NavItem view="workflows" now={view} icon={Workflow} words="Workflows" />
+              <NavItem view="triggers" now={view} icon={Timer} words="Schedules and webhooks" />
+            </SidebarMenu>
+          </SidebarGroup>
+          <SidebarGroup>
+            <SidebarGroupLabel className="font-mono text-[11px]">Connections</SidebarGroupLabel>
+            <SidebarMenu>
+              <NavItem view="accounts" now={view} icon={KeyRound} words="Accounts" />
+              <NavItem view="usage" now={view} icon={Gauge} words="Usage and budgets" />
+              <NavItem view="tools" now={view} icon={Wrench} words="Tools" />
             </SidebarMenu>
           </SidebarGroup>
           <SidebarGroup id="chats">
@@ -551,7 +572,7 @@ function TabBar({ st, view }: { st: any; view: View }) { // eslint-disable-line 
       {tab("cockpit", LayoutDashboard, "Cockpit")}
       <button id="tab-new" className="tab-new" type="button" onClick={() => newTask()}><Plus className="size-5" />New task</button>
       {tab("tasks", ListChecks, "Tasks")}
-      <button id="tab-more" className={["agents", "record", "sandbox"].includes(view) || openMobile ? "on" : ""} type="button" aria-haspopup="dialog"
+      <button id="tab-more" className={!["needs", "cockpit", "tasks", "task"].includes(view) || openMobile ? "on" : ""} type="button" aria-haspopup="dialog"
         onClick={() => { logAction("tab.more"); setOpenMobile(true); }}><MoreHorizontal className="size-5" />More</button>
     </nav>
   );

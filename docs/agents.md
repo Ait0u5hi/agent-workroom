@@ -302,12 +302,15 @@ is there already, one at a time:
     workroom config account local unset label
 
 A change is saved only when the whole file passes the checks it is read with; a value they refuse (`context_tokens
-= 10`, a `base_url` with a path) leaves the file as it was and ends with 1. A new account is made from the page, over
-the API, or in a text editor (`workroom config path` says where the file is). An account's key is never written in
-the file: `set key` and its other names are refused, pointing at `workroom config account ID key` (above). A
-running Workroom reads the file again when it changes.
+= 10`, a `base_url` with a path) leaves the file as it was and ends with 1. An account's key is never written in
+the file: `set key` and its other names are refused, pointing at `workroom config account ID key` (above). A new
+account is made in a text editor (`workroom config path` says where the file is), over the API, or in the page's
+Accounts view, which lists every account with its sign-in, key or server and what it reports, adds, changes and
+removes them through the same requests, shows a sign-in's command to run in your own terminal (it asks for no
+password), and sets or removes a key in a password field (the key is not shown again). A running Workroom reads
+the file again when it changes.
 
-Not there yet: the page for accounts (an API key is set from a terminal or over the API), a key in the system's
+Not there yet: a key in the system's
 keyring, a provider whose API is not Anthropic's, an account as the agent a whole project runs (`agent.kind` names a kind), and
 a second login of Copilot CLI on a machine where it keeps its sign-in in the keyring, where there is no file to show.
 None of this has run with two real logins: it is checked with a stand-in program (`make test-flow`).
@@ -615,8 +618,12 @@ server and offered its tools as `mcp__echo__...`; no real model has called one t
 did not load a `.mcp.json` from a folder nobody had trusted even without the flag; its documentation says `claude -p`
 loads one without asking, and the flag is what Workroom rests on.
 
-Not there yet: a page for tools (the Agents view does not show or change them; a change of an agent made on the page
-keeps its `tools`), a tool that needs a key, a project that narrows the tools its tasks may be given, and a tool
+The page's Tools view lists every tool with the named agents that may use it and what is wrong, and adds, changes and
+removes tools through the same requests; saving one says that "Before you start" asks again. Which tools an agent
+uses is still its file's `tools` (the Agents view does not change them; a change of an agent made on the page keeps
+them).
+
+Not there yet: a tool that needs a key, a project that narrows the tools its tasks may be given, and a tool
 with several files outside a tool folder.
 
 ## What each needs

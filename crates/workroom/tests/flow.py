@@ -3915,6 +3915,9 @@ def budgets(base, others):
               and len(by["day"]) == 1 and by["day"][0]["day"] == time.strftime("%Y-%m-%d", time.gmtime()) and by["day"][0]["turns"] == 2,
               "and by organization, by item and by day", str(by)[:500])
         status, said = h.call("GET", "/api/usage?by=model")
+        check(status == 200 and [(x["model"], x["turns"]) for x in said.get("usage", [])] == [("stand-in-model", 2)],
+              "and by the model each turn ran on", str(said))
+        status, said = h.call("GET", "/api/usage?by=project")
         check(status == 400 and "by is" in said.get("error", ""), "a grouping the meter does not have is refused", str(said))
         check(h.ok("GET", f"/api/usage?since={int(time.time()) + 3600}")["usage"] == [], "since leaves out what started before it")
 

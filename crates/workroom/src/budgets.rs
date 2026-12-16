@@ -755,12 +755,14 @@ pub fn view(conn: &Connection, b: &Budget, now: i64) -> Result<Value, String> {
 
 // ---------------------------------------------------------------------------------------------- usage
 
-/// What the meter holds since `since`, added up by account, organization, item or day (`by`). Each row says how
+/// What the meter holds since `since`, added up by account, organization, item, model or day (`by`). Each row says how
 /// many of its turns reported no cost and no tokens: a sum is of what was reported, and a row with nothing
 /// reported has no sum.
 pub fn usage(conn: &Connection, by: &str, since: i64, tz: &TimeZone) -> Result<Vec<Value>, String> {
-    if !["account", "org", "item", "day"].contains(&by) {
-        return Err(format!("by is account, org, item or day (got {by:?})"));
+    if !["account", "org", "item", "model", "day"].contains(&by) {
+        return Err(format!(
+            "by is account, org, item, model or day (got {by:?})"
+        ));
     }
     #[derive(Default)]
     struct Sum {
@@ -784,6 +786,8 @@ pub fn usage(conn: &Connection, by: &str, since: i64, tz: &TimeZone) -> Result<V
         let key = match by {
             "account" => text("account"),
             "org" => text("org"),
+            // The model the program said it used; empty when it said none (a turn still running, or one that failed).
+            "model" => text("model"),
             "item" => format!("{:>8}", r["task_id"].as_i64().unwrap_or(0)),
             _ => zoned(r["started_ts"].as_i64().unwrap_or(0), tz)?
                 .strftime("%Y-%m-%d")
@@ -966,7 +970,7 @@ pub fn budget_line(v: &Value) -> String {
 pub fn main(args: &[String]) -> std::process::ExitCode {
     use std::process::ExitCode;
     let usage_line =
-        "usage: workroom usage [--by account|org|item|day] [--since DAY] [--json] [--home DIR]";
+        "usage: workroom usage [--by account|org|item|model|day] [--since DAY] [--json] [--home DIR]";
     let (mut by, mut since, mut json_out, mut home) = ("account".to_string(), None, false, None);
     let mut words = args.iter();
     while let Some(word) = words.next() {
@@ -1638,7 +1642,7 @@ mod tests {
     }
 
     #[test]
-    fn usage_is_added_up_by_account_org_item_and_day_with_what_was_not_reported_beside_it() {
+    fn usage_is_added_up_by_account_org_item_model_and_day_with_what_was_not_reported_beside_it() {
         let conn = meter();
         let utc = tz("UTC");
         let day = at("2026-12-14T23:00:00+00:00[UTC]");
@@ -1707,7 +1711,17 @@ mod tests {
         assert_eq!(by("org", 0).len(), 2);
         assert_eq!(by("item", 0)[0]["item"], 1);
         assert_eq!(by("account", day + 7000)[0]["turns"], 1);
-        assert!(usage(&conn, "model", 0, &utc)
+        // The model each turn's program said it used.
+        let models = by("model", 0);
+        assert_eq!(
+            (
+                models.len(),
+                models[0]["model"].as_str(),
+                models[0]["turns"].as_i64()
+            ),
+            (1, Some("m"), Some(3))
+        );
+        assert!(usage(&conn, "project", 0, &utc)
             .unwrap_err()
             .contains("by is"));
         assert_eq!(
