@@ -1,37 +1,39 @@
-/* Tailwind's theme and utilities (no reset: page.css styles the page's elements), with the page's own colours as
-   Tailwind's. page.css is not in a layer, so where both set a rule, page.css wins. */
-@layer tokens, theme, base, components, utilities;
-/* The design system's colours (web/design/tokens.css, a pinned copy) in the lowest layer: Tailwind's theme keeps its own
-   sizes and faces over the copy's, and page.css, in no layer, wins over both. */
-@import "../../web/design/tokens.css" layer(tokens);
+/* The page's styles, in cascade layers from lowest to highest:
+   theme    the design system's colours, faces, depth and motion (web/design/theme.css, a pinned copy) and Tailwind's
+   base     a reset for the parts built from the design kit and shadcn/ui, and only for them
+   legacy   page.css, the hand-written styles of the parts not moved to the kit yet; its rules for bare elements
+            (button, input, table, …) skip kit parts, so the two never style one element
+   components, utilities  the kit's and Tailwind's classes, which win over both
+   No Tailwind preflight for the whole page: page.css's parts were drawn without it. */
+@layer theme, base, legacy, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
+@import "tw-animate-css";
+@import "../../web/design/theme.css";
+@import "./page.css" layer(legacy);
 @source "./";
 
-@theme inline {
-  --color-bg: var(--ground);
-  --color-side: var(--side);
-  --color-panel: var(--panel);
-  --color-panel2: var(--panel2);
-  --color-line: var(--hairline);
-  --color-line2: var(--panelborder);
-  --color-line3: var(--rule);
-  --color-ink: var(--ink);
-  --color-ink2: var(--secondary);
-  --color-dim: var(--muted);
-  --color-faint: var(--dim);
-  --color-hover: var(--hover);
-  --color-hover2: var(--hover2);
-  --color-well: var(--well);
-  --color-menu: var(--menu);
-  --color-accent: var(--accent);
-  --color-accent-soft: var(--tint);
-  --color-info: var(--bright);
-  --color-ok: var(--ok);
-  --color-ok-soft: var(--ok-soft);
-  --color-bad: var(--bad);
-  --color-bad-soft: var(--bad-soft);
-  --color-warn: var(--warn);
-  --color-warn-soft: var(--warn-soft);
-  --font-mono: var(--mono);
+/* What a kit part takes for granted (Tailwind's preflight, cut to the rules the kit and shadcn/ui lean on): no
+   margins, borders that a `border` class turns on, form parts that inherit the text, plain lists. It reaches only kit
+   parts: what is inside the page's frame (`.kit`, #app) except the islands page.css still draws (`.legacy`: a view,
+   a task, a dialog), and every shadcn/ui element itself (`data-slot`), which is how a menu or dialog drawn at the end
+   of the page, or a kit menu inside an island, gets it too. page.css's rules for bare elements skip the same parts. */
+@layer base {
+  :where(.kit, .kit :not(.legacy, .legacy *), [data-slot]),
+  :where(.kit, .kit :not(.legacy, .legacy *), [data-slot])::before,
+  :where(.kit, .kit :not(.legacy, .legacy *), [data-slot])::after {
+    box-sizing: border-box; margin: 0; padding: 0; border: 0 solid; border-color: var(--border);
+    outline-color: color-mix(in oklab, var(--ring) 50%, transparent);
+  }
+  :where(button, input, select, textarea):where(.kit, .kit :not(.legacy, .legacy *), [data-slot]) {
+    font: inherit; color: inherit; letter-spacing: inherit; background-color: transparent; border-radius: 0; opacity: 1;
+  }
+  :where(button, [role="button"]):where(.kit, .kit :not(.legacy, .legacy *), [data-slot]) { cursor: pointer; }
+  :where(button:disabled):where(.kit, .kit :not(.legacy, .legacy *), [data-slot]) { cursor: default; }
+  :where(h1, h2, h3, h4, h5, h6):where(.kit, .kit :not(.legacy, .legacy *), [data-slot]) { font-size: inherit; font-weight: inherit; }
+  :where(ol, ul, menu):where(.kit, .kit :not(.legacy, .legacy *), [data-slot]) { list-style: none; }
+  :where(a):where(.kit, .kit :not(.legacy, .legacy *), [data-slot]) { color: inherit; text-decoration: inherit; }
+  :where(img, svg, video, canvas):where(.kit, .kit :not(.legacy, .legacy *), [data-slot]) { display: block; vertical-align: middle; }
+  :where(table):where(.kit, .kit :not(.legacy, .legacy *), [data-slot]) { border-collapse: collapse; text-indent: 0; }
+  :where(input, textarea):where(.kit, .kit :not(.legacy, .legacy *), [data-slot])::placeholder { color: var(--muted-foreground); opacity: .8; }
 }

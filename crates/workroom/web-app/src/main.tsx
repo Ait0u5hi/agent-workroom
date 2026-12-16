@@ -1,6 +1,5 @@
-// The page's React program: the whole page. It owns the live connection to Workroom and draws every part of the page
-// into the places index.html keeps for them (the top bar, the left column, the views, a task, the dialogs, the setup
-// steps).
+// The page's React program: the whole page. It owns the live connection to Workroom, draws the frame (#app) and draws
+// the dialogs and the setup steps into the places index.html keeps for them.
 import { setNonce } from "get-nonce";
 import { createRoot } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -14,7 +13,6 @@ import { markReady, Shell } from "./shell/Shell";
 import { toast } from "./shell/toast";
 import { startViewport } from "./shell/viewport";
 import { openSetup, setupDone } from "./views/Setup";
-import "./page.css";
 import "./ui.css";
 
 // Components that add a <style> element (a menu's scroll lock) mark it with this response's nonce, so the page's
@@ -25,11 +23,7 @@ if (nonce && nonce !== "__CSP_NONCE__") setNonce(nonce);
 setTheme(themeChoice());
 startViewport();
 
-const host = document.createElement("div");
-host.id = "ui-root";
-host.hidden = true;
-document.body.append(host);
-createRoot(host).render(<QueryClientProvider client={queryClient}><Shell /></QueryClientProvider>);
+createRoot(document.getElementById("app")!).render(<QueryClientProvider client={queryClient}><Shell /></QueryClientProvider>);
 
 // What the live connection says that changes the page's state. The open task follows the connection itself.
 function onEvent(e: LiveEvent) {

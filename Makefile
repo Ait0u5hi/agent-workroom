@@ -52,8 +52,9 @@ test-checks:
 # Workroom needs no Node. After a change there, `make web` builds it again; commit ui.js, ui.css and ui-licences.txt.
 WEB = crates/workroom/web-app
 WEB_OUT = crates/workroom/web/ui.js crates/workroom/web/ui.css crates/workroom/web/ui-licences.txt
-# The most the page's program may weigh, gzipped as the server sends it. A phone fetches it on a first visit.
-WEB_BUDGET_KB = 450
+# The most the page's program may weigh, gzipped as the server sends it. A phone fetches it on a first visit. Raised from
+# 450 when the page moved to the design source's kit and shadcn/ui (Base UI, Tailwind's classes): 471 KB then.
+WEB_BUDGET_KB = 600
 web:
 	cd $(WEB) && npm ci --no-audit --no-fund && npx tsc -p . && npm run build
 
