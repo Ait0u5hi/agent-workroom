@@ -154,6 +154,11 @@ context_tokens = 131072
   Workroom does not ask the server for it, and does not check the number against it. It is a whole number from
   1024 to 10000000, and only a local-model account has one: beside `login_dir`, `api` or `key_header` it is
   refused, since a program on its maker's service knows its models' sizes. Without it nothing is set, as before.
+- MCP tools, Workroom's own [message tools](messages.md) included, are sent to your server whole with each request:
+  Workroom sets `ENABLE_TOOL_SEARCH=false`. Claude Code otherwise holds MCP tools back and finds them with a tool
+  search, whose answer is an Anthropic API feature (a `tool_reference` part). llama.cpp with the Qwen 4 template
+  refused it (`500 ... Unexpected content part type tool_reference`, December 2026), so every turn that used an MCP
+  tool failed after its retries. An account with an API key keeps the program's own choice.
 - Your server sees the placeholder as a bearer token and a `Host` line that names the sandbox's address, not its
   own. For a server that wants a real key, see [API keys](#api-keys).
 - Name it in `agent.kinds` to offer it for a task; "Before you start" asks again and names the server.
