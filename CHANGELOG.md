@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A step that runs several commands one after another (the tests, then a linter) tells the next agent each one's
+  end, in order, and so does `show: [command_output]` in a later step. Only the last one was told, so a reviewer
+  after a check step that ran `cargo test` then `cargo clippy` saw clippy's output and never the tests'.
 - Agents can message each other. The agent of every item is given three tools Workroom serves itself
   (`list_peers`, `send_message`, `read_messages`) and can tell or ask the agent of another item of the same
   project. A question starts an idle agent; a note waits for its next turn; a working Claude Code agent is given it

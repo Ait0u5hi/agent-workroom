@@ -313,7 +313,7 @@ conversation of its own when another agent worked before it, and knows only what
 |---|---|
 | `diff` | the change on the item's branch against the commit the branch started from, as a patch, with the two commits; at most 60 KB, and it says when it was cut. What is not committed is not in it |
 | `last_message` | the last message of the agent whose turn ended last on this item, without its `OUTCOME:` line, with that agent's name and step; at most 16 KB. Nothing when no turn has ended yet |
-| `command_output` | the end (4 KB) of what the last `run_command` on this item wrote, with its result and the commit it ran on, also when the command ran in an earlier step. A command that led straight to this step is told once, with or without this |
+| `command_output` | the end (4 KB each) of what the last `run_command` on this item wrote, with its result and the commit it ran on, also when the command ran in an earlier step. When that step ran several commands one after another on the same commit (the tests, then a linter), each one's is told, in order. A command that led straight to this step is told once, with or without this |
 
 A step with no `show` is told none of these, as before. Each is said to be what it is: the work, another agent's
 account, a command's output. None of it is your instruction, and the agent is told so of the message; still,
