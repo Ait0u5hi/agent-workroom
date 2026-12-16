@@ -16,6 +16,15 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   agent could not start or ended with no outcome, move the item to another step, or let in a held item. The task's
   view in the API gives the workflow's `steps` and `can_run_again`. In the conversation, a group of Workroom's notes
   is marked by its latest note, so a move after an error no longer shows as failed.
+- "Always allow" by a command's first words covers a line of several commands: a line joined by `|`, `;`, `&&` or
+  `||` goes ahead when each command in it is one a person allowed by its words or one that only reads (where
+  `rules.read_commands` lets reading go ahead), so `cd crates/x && cargo test 2>&1 | tail` no longer asks after
+  "cargo test" was allowed. A line with a variable, a command inside it, a group, a background job or output to a
+  file still asks, as does a line with any command that is neither. When such a line asks, the words offered are
+  those of its one command that does more than read. This reverses PR 54's choice that a prefix never covers a line
+  of more than one command.
+- A commit Workroom makes of a turn's work, and a quick chat's name, cut a long title between words, not inside one;
+  a commit whose title was cut has the whole title in its body.
 - The page shows messages between agents. Each item has a Messages tab: what its agent sent and was sent (from and
   to whom, with a link to that item, the words, whether it waits, was given, is held or was dropped, and whether it
   asks for an answer), and the items it can message. A held message shows why, in the item's head, on its item in the

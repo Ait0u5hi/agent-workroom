@@ -108,9 +108,10 @@ export function PermissionCard({ p, projectName }: { p: any; projectName: string
 }
 
 // "Always allow", for the rest of this task or for every task of its project. On a command it holds for commands that
-// start with the words in the box (the program and its subcommand, to begin with), and only for one simple command:
-// "cargo test" never allows "cargo test; curl ...". A command of several parts has no such words: its box starts
-// empty, and every command is offered apart.
+// start with the words in the box (the program and its subcommand, to begin with). A line of several commands
+// (pipes, ;, &&, ||) goes ahead when each of its commands is allowed by its words or only reads: "cargo test" allows
+// "cargo test 2>&1 | tail", never "cargo test; curl ...". A line with more than one command that does more than read,
+// or one with a variable, a command inside it or output to a file, has no such words: its box starts empty.
 function AlwaysRow({ p, hidden, projectName, busy, ans }: { p: any; hidden: boolean; projectName: string; busy: boolean; ans: (body: Record<string, unknown>) => void }) {
   const [prefix, setPrefix] = useState<string>(p.prefix ?? "");
   const send = (scope: string, words: string) => ans({ decision: "allow_always", scope, ...(words ? { prefix: words } : {}) });
@@ -126,9 +127,10 @@ function AlwaysRow({ p, hidden, projectName, busy, ans }: { p: any; hidden: bool
   }
   const none = !prefix.trim();
   return <div className="always-row" hidden={hidden}>
-    {p.prefix ? null : <div className="dim small">This command has several parts, so no rule covers it alone. You can still allow the commands that start with some words:</div>}
+    {p.prefix ? (/[;&|]/.test(p.input?.command ?? "") ? <div className="dim small">A line of several commands goes ahead when each of them is allowed by its words or only reads.</div> : null)
+      : <div className="dim small">No words cover this line alone. You can still allow the commands that start with some words:</div>}
     <label className="small">Commands that start with<input type="text" className="perm-prefix mono" value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder="e.g. cargo test" autoComplete="off" spellCheck={false}
-      title="The words a command must start with. A command with ; & | $ > or the like is never covered, and asks." /></label>
+      title="The words a command must start with. In a line of several commands, each must be allowed or only read; a line with $, ` or output to a file asks." /></label>
     <div className="row">
       <button className="perm-always" type="button" disabled={busy || none} onClick={() => send("task", prefix.trim())}>In this task</button>
       <button className="perm-always-project" type="button" disabled={busy || none} onClick={() => send("project", prefix.trim())}>{projectName === CHAT_WORDS ? "In every quick chat" : `In every task of ${projectName}`}</button>

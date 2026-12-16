@@ -54,14 +54,17 @@ impl Engine {
                 .and_then(|s| serde_json::from_str::<Value>(s).ok())
                 .unwrap_or(Value::Null);
             let command = rules::command_of(&tool, &input).unwrap_or_default();
-            if !rules::starts_with(&command, &prefix) {
+            // One command starts with the words; on a line of several (pipes, `;`, `&&`, `||`), one of them does.
+            if !rules::starts_with(&command, &prefix) && !rules::names(&command, &prefix) {
                 return Err(no(
                     400,
                     if rules::is_simple(&command) {
                         format!("this command does not start with \"{prefix}\"")
+                    } else if agent::reading::parts(&command).is_some() {
+                        format!("no command in this line starts with \"{prefix}\"")
                     } else {
-                        "this command does more than run one program (it has ; & | $ or the like), so no words \
-                         it starts with can cover it: allow it once, or every command"
+                        "this line has something no words it starts with can cover (a variable, a command inside \
+                         it, output to a file, or the like): allow it once, or every command"
                             .to_string()
                     },
                 ));
