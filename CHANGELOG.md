@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A session whose next turn ran a different sandbox (a step that only reads after one that builds, or back) lost
+  its network: the last turn's proxy, ending after the new one had started at the same path, removed the new
+  one's socket, so every later turn failed with "relay.sock: No such file or directory" until a restart. A proxy
+  now removes only the socket it made.
 - Hermes Agent 1.0.4 is found from the `hermes` its installer puts on `PATH`. That launcher now hands on to a second
   one in Hermes' code folder (`.hermes/bin/hermes`), and Workroom refused it as "not the launcher of Hermes Agent
   1.0 or later"; it now follows that one hand-on. Seen in a real run on a local Qwen model, which is now in

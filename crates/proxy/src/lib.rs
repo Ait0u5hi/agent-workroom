@@ -172,7 +172,19 @@ type Counts = Arc<Mutex<BTreeMap<String, (u64, u64)>>>;
 pub struct Proxy {
     stop: Arc<AtomicBool>,
     path: PathBuf,
+    /// The socket file this proxy made (device, inode). Another proxy may be started at the same path before
+    /// this one ends (a session's next sandbox, while the turn that ran in the last one is still ending); the file
+    /// at the path is then that proxy's, and this one leaves it.
+    made: Option<(u64, u64)>,
     counts: Counts,
+}
+
+/// The device and inode of the file at `path`, without following a link.
+fn file_id(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(path)
+        .ok()
+        .map(|m| (m.dev(), m.ino()))
 }
 
 /// What the first line of a proxy request asks for.
@@ -818,6 +830,7 @@ impl Proxy {
         let listener = UnixListener::bind(sock)?;
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(sock, std::fs::Permissions::from_mode(0o600))?;
+        let made = file_id(sock);
         listener.set_nonblocking(true)?;
         let stop = Arc::new(AtomicBool::new(false));
         let counts: Counts = Arc::new(Mutex::new(BTreeMap::new()));
@@ -856,6 +869,7 @@ impl Proxy {
         Ok(Proxy {
             stop,
             path: sock.to_path_buf(),
+            made,
             counts,
         })
     }
@@ -872,7 +886,10 @@ impl Proxy {
 impl Drop for Proxy {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        let _ = std::fs::remove_file(&self.path);
+        // Only the socket this proxy made: a file put at the path since then belongs to whoever put it there.
+        if self.made.is_some() && file_id(&self.path) == self.made {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -986,6 +1003,28 @@ mod tests {
             !sock.exists(),
             "the socket file is removed when the proxy ends"
         );
+    }
+
+    /// A session's next sandbox starts its proxy at the same path while the last one's turn is still ending. The
+    /// old proxy ending later must leave the new socket: removing it cut the next agent off from the network
+    /// ("relay.sock: No such file or directory") for the rest of the session.
+    #[test]
+    fn an_old_proxy_ending_leaves_a_newer_socket_at_its_path() {
+        let place = Place::new("again");
+        let sock = place.0.join("relay.sock");
+        let old = Proxy::start(&sock, vec![]).unwrap();
+        // What a new sandbox does: the folder is emptied and made again, then the new proxy binds.
+        std::fs::remove_file(&sock).unwrap();
+        let new = Proxy::start(&sock, vec![]).unwrap();
+        drop(old);
+        assert!(sock.exists(), "the newer proxy's socket is still there");
+        let (status, _) = ask(&sock, "CONNECT example.com:443 HTTP/1.1\r\n\r\n");
+        assert_eq!(
+            status, "HTTP/1.1 403 Forbidden",
+            "the newer proxy still answers"
+        );
+        drop(new);
+        assert!(!sock.exists(), "the newer proxy removes its own socket");
     }
 
     /// A stand-in for a model server: it answers each request with the first line it was sent.
