@@ -100,7 +100,8 @@ when its program reports it at the end. So a budget can be passed: by the turn t
 turns of other items that were running at that moment. The next turn is the one that is refused.
 
 A command of a workflow (`run_command`) is not a turn: it calls no model. No budget counts it, not one in `turns`
-either.
+either. Nor does a turn whose program never started, because the sandbox refused it or ended first: its row in
+the meter has the state `not_started`.
 
 ## Going on past a stop
 

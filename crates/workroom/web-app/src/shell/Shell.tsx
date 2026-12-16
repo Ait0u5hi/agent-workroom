@@ -29,7 +29,6 @@ import { useNoticeWaiting } from "./notify";
 import { checkRecord, recordSoon, useVerified } from "./record";
 import { Toast } from "./toast";
 import { Cockpit, NeedsView, TasksView } from "../views/Cockpit";
-import { AgentsView } from "../views/Agents";
 import { RecordView, SandboxFacts, SandboxView } from "../views/Record";
 import { AddProjectDialog, openProjectDialog, ProjectCheckDialog } from "../views/AddProject";
 import { ConsentBanner, ConsentDialog } from "../views/Consent";
@@ -113,7 +112,6 @@ export function Shell() {
           <section id="view-needs" className="view legacy" hidden={!shows("needs")}><NeedsView /></section>
           <section id="view-tasks" className="view legacy" hidden={!shows("tasks")}><TasksView /></section>
           {/* These read afresh each time they are opened, so each opening draws them anew. */}
-          <section id="view-agents" className="view legacy" hidden={!shows("agents")}>{isReady && route.view === "agents" && <AgentsView key={route.n} />}</section>
           <section id="view-record" className="view legacy" hidden={!shows("record")}>{isReady && route.view === "record" && <RecordView key={route.n} />}</section>
           <section id="view-sandbox" className="view legacy" hidden={!shows("sandbox")}>{isReady && route.view === "sandbox" && <SandboxView />}</section>
           {/* The pages built from the kit: styled by its classes, not page.css. */}

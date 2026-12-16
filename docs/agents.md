@@ -293,12 +293,22 @@ What your own turns used is another thing: Workroom keeps what each program repo
 cost where the program names one), and you can set limits on it for an account, an organization, a workflow or
 each item. That is in [budgets.md](budgets.md).
 
-`workroom config` reads and checks these tables with the rest of the file, but has no command that writes them: edit
-the file (`workroom config path` says where it is), use the API, or use the page's Accounts view, which lists every
-account with its sign-in, key or server and what it reports, adds, changes and removes them through the same requests,
-shows a sign-in's command to run in your own terminal (it asks for no password), and sets or removes a key in a
-password field (the key is not shown again). The one thing the command writes of an account is its key, which is not
-in the file (`workroom config account ID key`, above). A running Workroom reads the file again when it changes.
+`workroom config` reads and checks these tables with the rest of the file, and changes the keys of an account that
+is there already, one at a time:
+
+    workroom config account local list
+    workroom config account local get context_tokens
+    workroom config account local set context_tokens 131072
+    workroom config account local unset label
+
+A change is saved only when the whole file passes the checks it is read with; a value they refuse (`context_tokens
+= 10`, a `base_url` with a path) leaves the file as it was and ends with 1. An account's key is never written in
+the file: `set key` and its other names are refused, pointing at `workroom config account ID key` (above). A new
+account is made in a text editor (`workroom config path` says where the file is), over the API, or in the page's
+Accounts view, which lists every account with its sign-in, key or server and what it reports, adds, changes and
+removes them through the same requests, shows a sign-in's command to run in your own terminal (it asks for no
+password), and sets or removes a key in a password field (the key is not shown again). A running Workroom reads
+the file again when it changes.
 
 Not there yet: a key in the system's
 keyring, a provider whose API is not Anthropic's, an account as the agent a whole project runs (`agent.kind` names a kind), and
@@ -307,7 +317,8 @@ None of this has run with two real logins: it is checked with a stand-in program
 
 ## The Agents page
 
-The page's Agents view lists each program above with whether it is installed (found on `PATH`, and what `--version`
+The page's Agents view shows each named agent of the open organization as a card (who it is, how it thinks, what it can
+use, how it works on its own; [below](#named-agents)), and under them each program above with whether it is installed (found on `PATH`, and what `--version`
 says), whether it is signed in, and the command that signs it in, to run in a terminal on the machine Workroom runs on:
 
 | Program | How Workroom knows it is signed in | Sign in with |
@@ -420,11 +431,11 @@ Over the API, each change in the record, by the person:
 
 | Request | What it does |
 |---|---|
-| `GET /api/orgs` | Every organization: `id`, `name`, `about`, `notes`, its `agents` as `GET /api/agents` gives them, the ids of the `projects` in it, its `folder`, whether it is the built-in one, and `problems`: each file that is not used (`file`, from the settings folder, and `problem`) |
+| `GET /api/orgs` | Every organization: `id`, `name`, `about`, `notes`, its `agents` as `GET /api/agents` gives them, each without a `file`, the ids of the `projects` in it, its `folder`, whether it is the built-in one, and `problems`: each file that is not used (`file`, from the settings folder, and `problem`) |
 | `POST /api/orgs` | Make one: `{"id", "name", "about", "notes"}`. Without an id it is named after its name. Writes `orgs/ID/org.md` and makes `agents/` and `workflows/` beside it |
 | `POST /api/orgs/ID` | Change `name`, `about` or `notes`; a key left out stays. For `default` this writes its `org.md` the first time |
 | `POST /api/orgs/ID/remove` | Remove its `org.md` and its named agents' files; the record keeps what each said. Refused while a project is in it, and for `default`. Other files you keep in the folder are left, and the folder with them |
-| `GET /api/orgs/ID/agents`, `POST /api/orgs/ID/agents`, `POST /api/orgs/ID/agents/AGENT`, `POST /api/orgs/ID/agents/AGENT/remove` | The organization's named agents, as the `/api/agents` requests below are for the built-in one |
+| `GET /api/orgs/ID/agents`, `POST /api/orgs/ID/agents`, `POST /api/orgs/ID/agents/AGENT`, `POST /api/orgs/ID/agents/AGENT/remove` | The organization's named agents, as the [`/api/agents` requests below](#named-agents) are for the built-in one |
 | `GET /api/agents?project=N` | The named agents a task on project N can be started as: those of its organization |
 | `POST /api/projects/N/org` | Put project N in an organization: `{"org": "newsroom"}`, or `default` |
 
@@ -434,9 +445,10 @@ is, whichever way the files were written.
 
 An organization's workflows are files of its `workflows/` folder: [workflows.md](workflows.md).
 
-Not there yet: a page for organizations (the page's Agents
-view and New task form still show the built-in organization's named agents, whichever organization the project is
-in), and moving an agent or a project's past tasks from one organization to another.
+The page's Organizations view (from the organization switcher, "Manage organizations") makes, changes, opens and
+removes organizations and puts each project in one; its Agents view shows the named agents of the organization that is
+open. Not there yet: the New task form still offers the built-in organization's named agents, whichever organization
+the project is in, and moving an agent or a project's past tasks from one organization to another.
 
 ## Named agents
 
@@ -473,6 +485,24 @@ a thinking level the form leaves unset comes from the file. The task keeps the n
 they were when it was made, and its agent is told them with Workroom's own note, before the project's `CLAUDE.md`
 (Claude Code in its system prompt, an ACP agent ahead of the conversation's first prompt). A later change to the file
 does not reach a task that is already made. The record's `task.create` entry holds them in full.
+
+Over the API, each change in the record, by the person (`named_agent.add`, `named_agent.change`,
+`named_agent.remove`):
+
+| Request | What it does |
+|---|---|
+| `GET /api/agents` | The named agents of the built-in organization: `agents`, each an agent as `id`, `name`, `about`, `kind`, `account`, `model`, `effort`, `mode`, `tools` and `instructions`, with its `file` and `ok: true`; one that cannot be used is there as only `id`, `file`, `ok: false` and `problem`, saying why; with the `org` whose agents these are, the `folder`, the `kinds` (each kind's word and name) and the `modes` |
+| `GET /api/agents?project=N` | The same of the named agents a task on project N can be started as: those of its [organization](#organizations) |
+| `POST /api/agents` | Make one: `{"name", "about", "kind", "account", "model", "effort", "mode", "tools", "instructions"}`, `tools` a list of ids. `name` and `kind` are needed; the others may be left out and are then empty |
+| `POST /api/agents/ID` | Change one, `ID` being its id; a key left out is emptied, except `account`, which stays while its `kind` stays, and `tools`, which stays whatever the kind. An `id` in the JSON is not read. The answer says `same` when the file would not change |
+| `POST /api/agents/ID/remove` | Take one out: its file is removed and the record keeps its whole text |
+
+A new agent's id is made from its `name`: lower-case letters, digits and dashes, at most 40 characters, and when a
+file of that name is already there, `-2`, `-3` and so on. Every answer that gives an agent holds the whole of it
+under `agent`, as `GET /api/agents` lists it, without `file` and `ok`; the change in the record is made beside that.
+A `.md` file in the folder that cannot be used is listed too, with `ok: false` and the `problem`: one whose name is
+not lower-case letters, digits and dashes, one too long to be a named agent, one that cannot be read, one that does
+not parse, and one whose account or a tool is not in the settings file.
 
 ## Tools (MCP servers)
 
@@ -592,9 +622,8 @@ did not load a `.mcp.json` from a folder nobody had trusted even without the fla
 loads one without asking, and the flag is what Workroom rests on.
 
 The page's Tools view lists every tool with the named agents that may use it and what is wrong, and adds, changes and
-removes tools through the same requests; saving one says that "Before you start" asks again. Which tools an agent
-uses is still its file's `tools` (the Agents view does not change them; a change of an agent made on the page keeps
-them).
+removes tools through the same requests; saving one says that "Before you start" asks again. The Agents view gives a
+named agent its tools (a switch for each tool of this machine), written to its file's `tools`.
 
 Not there yet: a tool that needs a key, a project that narrows the tools its tasks may be given, and a tool
 with several files outside a tool folder.

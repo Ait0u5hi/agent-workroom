@@ -572,6 +572,19 @@ def harder(base, others):
               and (wt / "node_modules/x/blob.bin").exists() and "node_modules" not in git(wt, "ls-files"),
               "build output is not committed: its text files with a token are removed and said, its binary files are left alone",
               str(removed))
+        # The agent writes the file again without the token. Its sandbox was made anew from the worktree, so the
+        # new file comes back (before, it was left out as "changed on the host" in every later turn), and the agent
+        # is told first which files were not kept and why.
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "heard\nwritenow leak.txt fixed"}); v = h.wait(t, idle)
+        heard = [x for x in says(v) if x.startswith("heard: ")]
+        check(v["turns"][-1]["state"] == "done" and (wt / "leak.txt").read_text() == "fixed\n"
+              and "leak.txt" in git(wt, "ls-files")
+              and heard and "[Workroom] Your last turn's changes to these files were not kept: leak.txt." in heard[-1],
+              "a file put back for a token is written again in the next turn and kept, and the agent is told why first",
+              str(v["turns"][-1]) + str(heard))
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "heard"}); v = h.wait(t, idle)
+        heard = [x for x in says(v) if x.startswith("heard: ")]
+        check(heard and heard[-1] == "heard: heard", "the note is said once, not again on the turn after", str(heard))
 
 
     def part4():
@@ -2337,6 +2350,17 @@ def workflows(base, others):
               and all(e["detail"]["workflow"] == "build" and e["detail"]["workflow_sha"] == sha1 and e["detail"]["org"] == "default" for e in mine) and mine[-1]["detail"]["visits"] == 3,
               "each move is in the record by the person, with the steps, the workflow, its version and the organization; visits are counted, and a person's move is not held by the cap",
               str([(e["actor"], e["detail"]) for e in mine])[:500])
+        # Again: the step the task is in is entered once more, as a move, and its agent starts again. It is how a
+        # person runs a step whose start failed; a message to the item does not set off the step's actions.
+        turns_before = len(h.task(tid)["turns"])
+        bad = [h.call("POST", f"/api/tasks/{tid}/move", body) for body in ({"step": "todo", "again": True}, {"step": "make", "again": "yes"})]
+        again = (h.ok("POST", f"/api/tasks/{tid}/move", {"step": "make", "again": True}), h.wait(tid, rested))[0]
+        va, last = h.task(tid), moves(tid)[-1]["detail"]
+        check([b[0] for b in bad] == [400, 400] and "once more" in bad[0][1].get("error", "") and row(tid)["step"] == "make"
+              and (again["again"], again["visits"]) == (True, 4) and (last["from"], last["to"], last["again"], last["visits"]) == ("make", "make", True, 4)
+              and len(va["turns"]) == turns_before + 1 and any("Making started again by a person." == e["data"].get("text") for e in va["events"]),
+              "a person runs the step a task is in again: it is a move in the record, counted as a visit, and the step's agent starts again; again names only that step",
+              json.dumps({"bad": bad, "again": {k: again.get(k) for k in ("again", "visits")}, "last": last, "turns": [len(va["turns"]), turns_before]})[:700])
         busy = h.ok("POST", "/api/tasks", {"project_id": pb, "title": "Busy", "prompt": "sleep 3\nsay hi"})["id"]
         h.ok("POST", f"/api/tasks/{busy}/start")
         status, said = h.call("POST", f"/api/tasks/{busy}/move", {"step": "make"})
@@ -3364,7 +3388,7 @@ def step_options(base, others):
             step_yaml("todo", "To do", "backlog"),
             step_yaml("make", "Making", "active", agent="builder", prompt="prompts/make.md", show="[last_message]",
                       on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "try"}),
-            step_yaml("try", "Trying", "active", on={"enter": ['run_command: { run: ["cat", "made.txt"], timeout: 30 }', "use_outcome"]}, outcomes={"ok": "judge", "failed": "judge"}),
+            step_yaml("try", "Trying", "active", on={"enter": ['run_command: { run: ["cat", "made.txt"], timeout: 30 }', 'run_command: { run: ["wc", "-c", "made.txt"], timeout: 30 }', "use_outcome"]}, outcomes={"ok": "judge", "failed": "judge"}),
             step_yaml("judge", "Judging", "active", agent="reader", prompt="prompts/judge.md", access="read", show="[diff, last_message, command_output]",
                       on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"changes": "remake", "approve": "end"}),
             step_yaml("remake", "Making again", "active", agent="builder", prompt="prompts/remake.md", show="[last_message]",
@@ -3393,6 +3417,11 @@ def step_options(base, others):
               "show: [last_message] gives it what the agent before it said at the end, without the outcome line and marked as that agent's words", told[1][:900] if len(told) > 1 else "")
         check(told[1].count("The command `cat made.txt` ran on the item's last commit: ok") == 1 and "first" in told[1].split("The end of what it wrote:")[1][:40],
               "a command that led to the step is told once, with show: [command_output] as without it", told[1][-600:] if len(told) > 1 else "")
+        check(told[1].count("The command `wc -c made.txt` ran on the item's last commit: ok") == 1
+              and told[1].index("The command `cat made.txt`") < told[1].index("The command `wc -c made.txt`")
+              and len(told) > 3 and told[3].count("The command `cat made.txt` ran") == 1 and told[3].count("The command `wc -c made.txt` ran") == 1,
+              "two commands a step ran one after another are both told, in order, to the next agent and to a later one shown command_output: not only the last",
+              told[3][:900] if len(told) > 3 else "")
         check('(Reader in the step "Judging")' in told[2] and "Finding one: made.txt is thin." in told[2] and "```diff" not in told[2] and "The command `" not in told[2]
               and "OUTCOME: changes" not in told[2] and not (wt / "REVIEW.md").exists() and git(wt, "ls-tree", "-r", "--name-only", "HEAD").split() == ["CLAUDE.md", "README.md", "made.txt"],
               "the findings of the agent that only reads reach the next agent as its last message: no file in the work carries them", told[2][:900] if len(told) > 2 else "")
@@ -3764,6 +3793,17 @@ def local_models(base, others):
         dend = record_of(h, td, "turn.end")[-1]
         check(abs(dv["turns"][-1]["cost_usd"] - 0.001) < 1e-9 and dv["turns"][-1]["no_cost"] == "" and abs(dend["cost_usd"] - 0.001) < 1e-9 and dend["no_cost"] == "",
               "a turn on a signed-in account keeps the cost its program reported", str((dv["turns"][-1], dend.get("cost_usd"))))
+
+        # A model server's error comes last in what the program says, after a long start: the item's note keeps
+        # both ends, and the address the program names is said to be the sandbox's bridge, with the real server.
+        te = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Server error", "prompt": "apierror Jinja Exception: unknown part tool_reference", "kind": "local"})["id"]
+        h.ok("POST", f"/api/tasks/{te}/start")
+        ve = h.wait(te, lambda v: idle(v) and v["turns"] and v["turns"][-1]["state"] == "failed")
+        note, failed = ve["task"]["note"], [e["data"]["text"] for e in ve["events"] if e["kind"] == "note" and e["data"].get("error")]
+        check("API Error: 500" in note and "bytes not shown" in note and note.endswith(f"the server is {url}, and its log says more")
+              and any("unknown part tool_reference" in x and f"the server is {url}" in x for x in failed),
+              "a failed turn's note keeps the start and the end of a long server error, and names the real server where the program named the bridge",
+              json.dumps({"note": note, "failed": [x[-300:] for x in failed]})[:900])
 
         # As in a real run: an item made with no agent of its own, on a workflow whose step names an agent that runs
         # on the local model. The record says at its making which account each step's agent runs as.
