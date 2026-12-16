@@ -157,6 +157,11 @@ impl Engine {
             },
             kind: agent.kind,
             own_server: agent.server.is_some(),
+            server_url: agent
+                .server
+                .as_ref()
+                .map(|s| s.base_url())
+                .unwrap_or_default(),
             model: task["model"].as_str().unwrap_or("").to_string(),
             effort: task["effort"].as_str().unwrap_or("").to_string(),
             // A turn that only reads accepts no edit without asking: it accepts none at all.
@@ -1088,7 +1093,7 @@ impl Engine {
             if let Some(r) = result.filter(|_| is_error) {
                 why.push_str(&format!(
                     "; it reported: {}",
-                    clip(
+                    clip_ends(
                         r["result"]
                             .as_str()
                             .unwrap_or(r["subtype"].as_str().unwrap_or("an error")),
@@ -1097,7 +1102,13 @@ impl Engine {
                 ));
             }
             if !end.stderr.trim().is_empty() {
-                why.push_str(&format!("; it wrote: {}", clip(end.stderr.trim(), 1200)));
+                why.push_str(&format!(
+                    "; it wrote: {}",
+                    clip_ends(end.stderr.trim(), 1200)
+                ));
+            }
+            if let Some(said) = bridge_named(&why, &ctx.server_url) {
+                why.push_str(&said);
             }
             ("failed", why)
         };
@@ -1421,7 +1432,7 @@ impl Engine {
             "workroom",
             "turn.end",
             json!({
-                "session": sid, "turn": ctx.turn_id, "role": ctx.role, "state": state, "outcome": clip(&outcome, 1500),
+                "session": sid, "turn": ctx.turn_id, "role": ctx.role, "state": state, "outcome": clip_ends(&outcome, 1500),
                 // null with `no_cost` saying why, where the program reported no cost that Workroom keeps
                 "cost_usd": cost, "no_cost": reported.no_cost, "num_turns": result.map(|r| r["num_turns"].clone()), "commit": commit, "network": network,
                 // What the program itself reported for the turn, as the meter keeps it: null is "it did not say".
@@ -1453,7 +1464,7 @@ impl Engine {
             self.drop_check_copy(&format!("t{task_id}"));
             return None;
         }
-        self.set_task(task_id, "idle", &clip(&outcome, 300));
+        self.set_task(task_id, "idle", &clip_ends(&outcome, 300));
         None
     }
 
@@ -1754,9 +1765,42 @@ fn takeback_lines(
         .collect()
 }
 
+/// What to add to a failed turn's words that name the sandbox's bridge as where the model server is: on a
+/// model server of the person's own, Claude Code says to check "your inference gateway (127.0.0.1:8080)", which
+/// is the bridge inside the sandbox, not the server. None when the words do not name it or the turn had no
+/// server of its own.
+fn bridge_named(said: &str, server_url: &str) -> Option<String> {
+    let bridge = fence::bwrap::SANDBOX_PROXY_URL.trim_start_matches("http://");
+    (!server_url.is_empty() && said.contains(bridge)).then(|| {
+        format!(
+            ". {bridge} is the sandbox's own way out to your model server: the server is {server_url}, and its log says more"
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{commit_message, takeback_lines, turn_cost};
+    use super::{bridge_named, commit_message, takeback_lines, turn_cost};
+
+    #[test]
+    fn a_failed_turn_that_names_the_bridge_is_told_the_real_server() {
+        let said = "the agent program ended with code 1; it reported: API Error: 500 Jinja Exception · check your inference gateway (127.0.0.1:8080)";
+        let told = bridge_named(said, "http://127.0.0.1:8010").unwrap();
+        assert!(
+            told.contains("the server is http://127.0.0.1:8010"),
+            "{told}"
+        );
+        assert!(
+            told.contains("127.0.0.1:8080 is the sandbox's own way out"),
+            "{told}"
+        );
+        // On a sign-in, or when the words do not name the bridge, nothing is added.
+        assert_eq!(bridge_named(said, ""), None);
+        assert_eq!(
+            bridge_named("API Error: 500", "http://127.0.0.1:8010"),
+            None
+        );
+    }
 
     #[test]
     fn a_turns_commit_is_named_after_the_item_and_its_step() {

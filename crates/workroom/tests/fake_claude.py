@@ -504,6 +504,14 @@ for raw in prompt.split("\n"):
             out({"type": "result", "subtype": "success", "is_error": True, "result": text, "session_id": sid, "total_cost_usd": 0.0,
                  "num_turns": 1, "duration_ms": 1})
             sys.exit(1)
+    elif verb == "apierror":
+        # As Claude Code reports a model server's error: its words first, the server's own last, and then a hint
+        # that names the address it was given.
+        text = f"API Error: 500 {{\"error\":{{\"message\":\"{'x' * 900} {rest}\"}}}} · check your inference gateway (127.0.0.1:8080)"
+        say(text)
+        out({"type": "result", "subtype": "success", "is_error": True, "result": text, "session_id": sid, "total_cost_usd": 0.0,
+             "num_turns": 1, "duration_ms": 1})
+        sys.exit(1)
     elif verb == "cost":
         turn_cost = float(rest)
     elif verb == "fail":
