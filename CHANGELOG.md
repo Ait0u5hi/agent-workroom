@@ -12,6 +12,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   its network: the last turn's proxy, ending after the new one had started at the same path, removed the new
   one's socket, so every later turn failed with "relay.sock: No such file or directory" until a restart. A proxy
   now removes only the socket it made.
+- "Before you start" says why no sign-in file is shown. With `agent.login_file = "none"` the details row reads
+  "none: your settings say none (agent.login_file)" and the text says no sign-in file is shown because the
+  settings say none, instead of "none found" and "none was found, or your settings say none", which read as
+  something being wrong when a person turned the sign-in off on purpose. With nothing set and no file there, the
+  text is as it was. An empty `login_file = ""` counts as none too, as the agent program's settings already read
+  it. The text stays version 7: what an earlier acceptance covers is unchanged, and it is not shown again.
 - Agents can message each other. The agent of every item is given three tools Workroom serves itself
   (`list_peers`, `send_message`, `read_messages`) and can tell or ask the agent of another item of the same
   project. A question starts an idle agent; a note waits for its next turn; a working Claude Code agent is given it

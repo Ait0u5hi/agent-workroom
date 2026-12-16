@@ -1381,6 +1381,7 @@ impl Engine {
     fn facts(&self) -> crate::consent::Facts {
         let agents = self.agents();
         crate::consent::Facts::of(&agents.every, &self.home)
+            .with_sign_in_none(agents.sign_in_none)
             .with_projects(&agents.projects, &agents.own)
             .with_choices(&agents.choices)
             .with_intake(agents.schedules_on, agents.hooks_run)
