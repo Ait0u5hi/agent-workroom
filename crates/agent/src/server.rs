@@ -19,6 +19,7 @@
 //!   the bridge. Its network list is empty.
 
 use std::net::Ipv4Addr;
+use std::num::NonZeroU32;
 
 /// What the program sends as its token: a word that is no secret and says what it is. Claude Code wants one set
 /// before it starts; a local server ignores it.
@@ -119,6 +120,32 @@ pub const MAX_MODEL: usize = 200;
 /// The longest address, as written.
 const MAX_URL: usize = 300;
 
+/// The fewest and the most tokens an account's `context_tokens` may say. Under the first no agent program can work;
+/// over the second no model is known.
+pub const MIN_CONTEXT_TOKENS: u32 = 1024;
+pub const MAX_CONTEXT_TOKENS: u32 = 10_000_000;
+
+/// The variable that tells Claude Code how many tokens its model takes.
+pub const CONTEXT_TOKENS_VAR: &str = "CLAUDE_CODE_MAX_CONTEXT_TOKENS";
+
+/// How many tokens a model takes, from what the settings say (`context_tokens`), or why it is refused: a whole
+/// number written in digits only, from [`MIN_CONTEXT_TOKENS`] to [`MAX_CONTEXT_TOKENS`].
+pub fn context_tokens_ok(text: &str) -> Result<NonZeroU32, String> {
+    let digits = !text.is_empty() && text.len() <= 10 && text.bytes().all(|b| b.is_ascii_digit());
+    let number = text
+        .parse::<u32>()
+        .ok()
+        .filter(|n| digits && (MIN_CONTEXT_TOKENS..=MAX_CONTEXT_TOKENS).contains(n))
+        .and_then(NonZeroU32::new);
+    match number {
+        Some(n) => Ok(n),
+        None => Err(format!(
+            "context_tokens {text:?}: how many tokens the model takes is a whole number from \
+             {MIN_CONTEXT_TOKENS} to {MAX_CONTEXT_TOKENS}, such as 131072"
+        )),
+    }
+}
+
 /// How a model server is spoken to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scheme {
@@ -146,6 +173,9 @@ pub struct ModelServer {
     pub model: String,
     /// The header that takes the account's key, for a key account. None: a server that wants no key.
     pub key: Option<KeyHeader>,
+    /// How many tokens the model takes, when the account says so (`context_tokens`): the program is told, in place
+    /// of the size it assumes for a model it does not know. Only a local-model account has one.
+    pub context_tokens: Option<NonZeroU32>,
 }
 
 /// An address from what the settings say, or why it is refused: the scheme, the host and the port.
@@ -245,6 +275,7 @@ impl ModelServer {
             port,
             model: model.to_string(),
             key: None,
+            context_tokens: None,
         })
     }
 
@@ -308,6 +339,7 @@ impl ModelServer {
             port,
             model: model.to_string(),
             key: Some(key),
+            context_tokens: None,
         })
     }
 
@@ -356,6 +388,10 @@ impl ModelServer {
     /// - `ANTHROPIC_MODEL` and the names Claude Code maps its own model words to (its small, fast model included):
     ///   all the one model, so no request names a model the server does not have. None of them when a key account
     ///   names no model.
+    /// - `CLAUDE_CODE_MAX_CONTEXT_TOKENS` when the account says how many tokens its model takes (`context_tokens`).
+    ///   Claude Code does not ask a server for that: for a model it does not know it assumes a size of its own,
+    ///   which was far more than a local server allowed when this was written, so a long conversation was sent
+    ///   whole and refused by the server in place of being shortened by the program first.
     /// - For a server behind the bridge, `NO_PROXY` for the bridge's address, and the proxy variables for `http://` empty:
     ///   the program then speaks to the bridge itself. Asked to go through a proxy it would send the address to the
     ///   proxy, which refuses a request that names a place.
@@ -392,6 +428,9 @@ impl ModelServer {
         };
         for name in models {
             out.push((*name, self.model.clone()));
+        }
+        if let Some(tokens) = self.context_tokens {
+            out.push((CONTEXT_TOKENS_VAR, tokens.to_string()));
         }
         if self.bridged() {
             let host = bridge
@@ -547,6 +586,74 @@ mod tests {
                 assert_eq!(get(&env, name).as_deref(), Some("qwen"), "{name}");
             }
         }
+    }
+
+    #[test]
+    fn the_context_size_is_a_whole_number_within_its_bounds() {
+        for (text, want) in [
+            ("1024", 1024),
+            ("65536", 65536),
+            ("131072", 131072),
+            ("10000000", 10_000_000),
+        ] {
+            assert_eq!(
+                context_tokens_ok(text).map(NonZeroU32::get),
+                Ok(want),
+                "{text}"
+            );
+        }
+        for bad in [
+            "",
+            "0",
+            "1023",
+            "10000001",
+            "4294967296",
+            "99999999999999999999",
+            "-131072",
+            "+131072",
+            "131072.0",
+            "131_072",
+            "131k",
+            "1e6",
+            " 131072",
+            "0x20000",
+        ] {
+            let said = context_tokens_ok(bad).unwrap_err();
+            assert!(
+                said.contains("a whole number from 1024 to 10000000"),
+                "{bad}: {said}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_program_is_told_the_context_size_only_when_the_account_says_one() {
+        let get = |env: &[(&str, String)]| {
+            env.iter()
+                .find(|(n, _)| *n == CONTEXT_TOKENS_VAR)
+                .map(|(_, v)| v.clone())
+        };
+        for url in ["http://127.0.0.1:8010", "https://llm.example.org"] {
+            let mut server = ModelServer::parse(url, "qwen").unwrap();
+            assert_eq!(server.context_tokens, None);
+            let before = server.env(BRIDGE);
+            assert_eq!(get(&before), None, "{url}");
+            server.context_tokens = NonZeroU32::new(131_072);
+            let after = server.env(BRIDGE);
+            assert_eq!(get(&after).as_deref(), Some("131072"), "{url}");
+            // Nothing else changes.
+            let rest: Vec<_> = after
+                .into_iter()
+                .filter(|(n, _)| *n != CONTEXT_TOKENS_VAR)
+                .collect();
+            assert_eq!(rest, before, "{url}");
+        }
+        assert_eq!(CONTEXT_TOKENS_VAR, "CLAUDE_CODE_MAX_CONTEXT_TOKENS");
+        let keyed = ModelServer::keyed("anthropic", "", "", "").unwrap();
+        assert_eq!(
+            (keyed.context_tokens, get(&keyed.env(BRIDGE))),
+            (None, None)
+        );
     }
 
     #[test]

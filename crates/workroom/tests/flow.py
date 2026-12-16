@@ -3648,6 +3648,10 @@ def local_models(base, others):
                           ({"base_url": f"127.0.0.1:{server.port}", "model": "m"}, "http://HOST:PORT"),
                           ({"base_url": url}, "needs model"),
                           ({"model": "m"}, "needs base_url"),
+                          ({"base_url": url, "model": "m", "context_tokens": 12}, "a whole number from 1024 to 10000000"),
+                          ({"base_url": url, "model": "m", "context_tokens": "many"}, "a whole number from 1024 to 10000000"),
+                          ({"context_tokens": 131072}, "also needs base_url"),
+                          ({"login_dir": "~/logins/x", "context_tokens": 131072}, "also needs base_url"),
                           ({"base_url": url, "model": "m", "kind": "copilot"}, "account of Claude Code")):
             status, said = h.call("POST", "/api/accounts", {"id": "local", "kind": "claude", **body})
             refused.append(status == 400 and why in said.get("error", "") or (body, said))
@@ -3701,7 +3705,8 @@ def local_models(base, others):
               "a task whose account's base_url is this page's own port does not start", f"{status} {said}"[:400])
 
         # A task on it: the stand-in sends a message as the real program does, and tries other ways out.
-        envs = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]
+        envs = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
+                "CLAUDE_CODE_MAX_CONTEXT_TOKENS"]
         ways = [f"net 127.0.0.1 {other.port}", f"net 127.0.0.1 {server.port}", "net api.anthropic.com 443",
                 f"plain http://127.0.0.1:{other.port}/v1/models", f"plain http://127.0.0.1:{server.port}/v1/models"]
         prompt = "\n".join(["model hello"] + [f"env {n}" for n in envs] + ["signinwait 1 sign-in"] + ways)
@@ -3777,6 +3782,30 @@ def local_models(base, others):
         check(all(f"{n} is not set" in said for n in envs) and "no model server: ANTHROPIC_BASE_URL is not set" in said
               and "sign-in read: default sign-in" in said and len(server.asked) == 1 and other.asked == [],
               "a task on the default login is given its sign-in and none of the local model's variables, and reaches no model server", str(said)[:700])
+
+        # How many tokens the model takes: the program is told only once the account says so, and then that number.
+        # It does not ask the server, and assumes a size of its own for a model it does not know.
+        first = says(vl)
+        sized = h.ok("POST", "/api/accounts/local", {"context_tokens": 131072})
+        row = next(a for a in h.ok("GET", "/api/accounts")["accounts"] if a["id"] == "local")
+        check(f'base_url = "{url}"\nmodel = "stand-in-qwen"\ncontext_tokens = 131072\n' in cfg.read_text() and sized["account"]["context_tokens"] == 131072
+              and row["context_tokens"] == 131072 and rows["local"]["context_tokens"] is None and rows["claude"]["context_tokens"] is None
+              and h.ok("GET", "/api/consent")["accepted"] is True,
+              "a local-model account's context size is a number in its table and in the list of accounts, and does not ask \"Before you start\" again",
+              str(sized)[:300] + cfg.read_text()[:400])
+        tc = h.ok("POST", "/api/tasks", {"project_id": project, "title": "With a context size", "prompt": "env CLAUDE_CODE_MAX_CONTEXT_TOKENS", "kind": "local"})["id"]
+        h.ok("POST", f"/api/tasks/{tc}/start")
+        vc = h.wait(tc, idle)
+        boxc = record_of(h, tc, "session.sandbox")[-1]
+        check("CLAUDE_CODE_MAX_CONTEXT_TOKENS is not set" in first and "CLAUDE_CODE_MAX_CONTEXT_TOKENS=131072" in says(vc)
+              and boxc["model_server"] == {"address": url, "model": "stand-in-qwen", "context_tokens": 131072},
+              "the program is told how many tokens the model takes once the account says so, and not before; the record has the number",
+              str(first)[:300] + str(says(vc))[:300] + str(boxc["model_server"]))
+        status, said = h.call("POST", "/api/accounts/local", {"context_tokens": "12"})
+        cleared = h.ok("POST", "/api/accounts/local", {"context_tokens": ""})
+        check(status == 400 and "a whole number from 1024 to 10000000" in said.get("error", "") and cleared["account"]["context_tokens"] is None
+              and "context_tokens" not in cfg.read_text(),
+              "a context size out of its bounds is refused and the file left as it was, and an empty one takes it out", f"{status} {said}"[:300] + str(cleared)[:300])
 
         # A server that is gone: the turn says so, and the request is counted as one that did not pass.
         server.close()

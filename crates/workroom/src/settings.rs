@@ -285,8 +285,9 @@ const ACCOUNTS: &str = "accounts";
 /// What an account's table may hold. `login_dir` is for a kind whose folder can be moved (claude, copilot).
 /// `base_url` and `model` make a local-model account (`agent::server`), of Claude Code only. `api`, or `base_url`
 /// with `key_header`, make a key account: where its key goes and in which header. The key itself is not among
-/// them and is refused here ([`NOT_IN_THE_FILE`]).
-pub const ACCOUNT_KEYS: [&str; 8] = [
+/// them and is refused here ([`NOT_IN_THE_FILE`]). `context_tokens` is how many tokens a local-model account's
+/// model takes: the one key that is written as a number.
+pub const ACCOUNT_KEYS: [&str; 9] = [
     "kind",
     "label",
     "login_dir",
@@ -295,7 +296,11 @@ pub const ACCOUNT_KEYS: [&str; 8] = [
     "model",
     "api",
     "key_header",
+    CONTEXT_TOKENS,
 ];
+
+/// The account key that says how many tokens the model takes. In the file it is a number; one in quotes is read too.
+const CONTEXT_TOKENS: &str = "context_tokens";
 
 /// Names a person might give a key in an account's table. Each is refused with where a key is kept instead.
 const NOT_IN_THE_FILE: [&str; 6] = ["key", "api_key", "apikey", "token", "secret", "password"];
@@ -527,7 +532,13 @@ fn check_accounts(item: &Item, path: &Path) -> Result<(), String> {
                     ACCOUNT_KEYS.join(", ")
                 ));
             }
-            if item.as_str().is_none() {
+            if key == CONTEXT_TOKENS {
+                if item.as_str().is_none() && item.as_integer().is_none() {
+                    return Err(format!(
+                        "{at}: {key} in [{ACCOUNTS}.{id}] must be a whole number, such as 131072"
+                    ));
+                }
+            } else if item.as_str().is_none() {
                 return Err(format!(
                     "{at}: {key} in [{ACCOUNTS}.{id}] must be a string in quotes"
                 ));
@@ -731,10 +742,12 @@ pub struct AccountText {
     pub model: String,
     pub api: String,
     pub key_header: String,
+    /// The digits of the number, whether the file has it as a number or in quotes.
+    pub context_tokens: String,
 }
 
 impl AccountText {
-    fn pairs(&self) -> [(&'static str, &str); 8] {
+    fn pairs(&self) -> [(&'static str, &str); 9] {
         [
             ("kind", &self.kind),
             ("label", &self.label),
@@ -744,6 +757,7 @@ impl AccountText {
             ("model", &self.model),
             ("api", &self.api),
             ("key_header", &self.key_header),
+            (CONTEXT_TOKENS, &self.context_tokens),
         ]
     }
 }
@@ -856,6 +870,10 @@ impl Settings {
             model: s("model"),
             api: s("api"),
             key_header: s("key_header"),
+            context_tokens: match table.get(CONTEXT_TOKENS).and_then(Item::as_integer) {
+                Some(n) => n.to_string(),
+                None => s(CONTEXT_TOKENS),
+            },
         })
     }
 
@@ -878,8 +896,15 @@ impl Settings {
                 }
                 if let Some(table) = accounts.get_mut(id).and_then(Item::as_table_like_mut) {
                     for (key, v) in text.pairs() {
+                        // The context size is written as a number when it is one; what is not is refused when
+                        // the accounts are checked, before the file is saved.
+                        let number = (key == CONTEXT_TOKENS)
+                            .then(|| v.parse::<i64>().ok())
+                            .flatten();
                         if v.is_empty() {
                             table.remove(key);
+                        } else if let Some(n) = number {
+                            table.insert(key, value(n));
                         } else {
                             table.insert(key, value(v));
                         }
@@ -1635,8 +1660,18 @@ pub fn accounts_of(
         // An account is a program and the place of one login: a second name for the same login is a mistake. Two
         // key accounts of one place are not: each has a key of its own.
         let keyed = server.as_ref().is_some_and(|s| s.key.is_some());
+        // The same server and model under two context sizes is the same login too.
+        let place = |s: &Option<agent::server::ModelServer>| {
+            s.clone().map(|s| agent::server::ModelServer {
+                context_tokens: None,
+                ..s
+            })
+        };
         if let Some(twin) = out.iter().filter(|_| !keyed).find(|a| {
-            a.kind == kind && a.login_dir == login_dir && a.program == program && a.server == server
+            a.kind == kind
+                && a.login_dir == login_dir
+                && a.program == program
+                && place(&a.server) == place(&server)
         }) {
             return Err(at(format!(
                 "is the same login as the account {}: the same program and login folder",
@@ -1659,19 +1694,34 @@ pub fn accounts_of(
 ///
 /// Only an account of Claude Code can have one for now. It has no sign-in, so a `login_dir` beside it is refused: a
 /// program given both a sign-in and a server of the person's own would send one to the other. `model` is needed with
-/// it, and means nothing without it.
+/// it, and means nothing without it. `context_tokens` is for such an account only: how many tokens its model takes.
 fn account_server(
     kind: AgentKind,
     text: &AccountText,
 ) -> Result<Option<agent::server::ModelServer>, String> {
     if !text.api.is_empty() || !text.key_header.is_empty() {
-        return key_account_server(kind, text).map(Some);
+        let server = key_account_server(kind, text)?;
+        if !text.context_tokens.is_empty() {
+            return Err(
+                "context_tokens is for a local-model account (base_url and model, with no key): an account with \
+                 an API key is not given one"
+                    .into(),
+            );
+        }
+        return Ok(Some(server));
     }
     if text.base_url.is_empty() {
-        return if text.model.is_empty() {
-            Ok(None)
-        } else {
+        return if !text.model.is_empty() {
             Err("model is the model of a local-model account, which also needs base_url (the server's address)".into())
+        } else if !text.context_tokens.is_empty() {
+            Err(
+                "context_tokens is how many tokens the model of a local-model account takes, which also needs \
+                 base_url (the server's address) and model: an account with a sign-in runs its maker's models, \
+                 whose size the program knows"
+                    .into(),
+            )
+        } else {
+            Ok(None)
         };
     }
     if kind != AgentKind::Claude {
@@ -1693,7 +1743,11 @@ fn account_server(
             "a local-model account needs model: the model's name as its server knows it".into(),
         );
     }
-    agent::server::ModelServer::parse(&text.base_url, &text.model).map(Some)
+    let mut server = agent::server::ModelServer::parse(&text.base_url, &text.model)?;
+    if !text.context_tokens.is_empty() {
+        server.context_tokens = Some(agent::server::context_tokens_ok(&text.context_tokens)?);
+    }
+    Ok(Some(server))
 }
 
 /// The tools (MCP servers) of the file, each checked (`agent::mcp::McpServer::parse`): one of a program and a
@@ -3878,6 +3932,99 @@ mod tests {
         let lookup = |name: &str| value_for_account(&api, name, &|_| None, &|_| None);
         assert_eq!(lookup("WORKROOM_AGENT_LOGIN_FILE").as_deref(), Some("none"));
         assert_eq!(lookup("WORKROOM_AGENT_EGRESS").as_deref(), Some(""));
+        std::fs::remove_dir_all(me).unwrap();
+    }
+
+    #[test]
+    fn a_local_model_account_can_say_how_many_tokens_its_model_takes() {
+        let me = accounts_home("context");
+        let data = me.join("data");
+        let read = |table: &str| {
+            from(&format!("[accounts.local]\n{table}"))
+                .and_then(|s| accounts_of(&s, Some(&me), &data, &[]))
+        };
+        const LOCAL: &str =
+            "kind = \"claude\"\nbase_url = \"http://127.0.0.1:8010\"\nmodel = \"m\"\n";
+        let tokens = |table: &str| {
+            read(table).map(|mut a| a.remove(0).server.unwrap().context_tokens.map(|n| n.get()))
+        };
+        assert_eq!(tokens(LOCAL), Ok(None));
+        // A number, as a person writes it, and the same in quotes.
+        for line in [
+            "context_tokens = 131072",
+            "context_tokens = \"131072\"",
+            "context_tokens = 131_072",
+        ] {
+            assert_eq!(
+                tokens(&format!("{LOCAL}{line}\n")),
+                Ok(Some(131_072)),
+                "{line}"
+            );
+        }
+        assert_eq!(
+            tokens(&format!("{LOCAL}context_tokens = 1024\n")),
+            Ok(Some(1024))
+        );
+        assert_eq!(
+            tokens(&format!("{LOCAL}context_tokens = 10000000\n")),
+            Ok(Some(10_000_000))
+        );
+        for (table, why) in [
+            (format!("{LOCAL}context_tokens = 1023\n"), "a whole number from 1024 to 10000000"),
+            (format!("{LOCAL}context_tokens = 0\n"), "a whole number from 1024 to 10000000"),
+            (format!("{LOCAL}context_tokens = -131072\n"), "a whole number from 1024 to 10000000"),
+            (format!("{LOCAL}context_tokens = 10000001\n"), "a whole number from 1024 to 10000000"),
+            (format!("{LOCAL}context_tokens = \"131k\"\n"), "a whole number from 1024 to 10000000"),
+            (format!("{LOCAL}context_tokens = 131072.0\n"), "must be a whole number"),
+            (format!("{LOCAL}context_tokens = true\n"), "must be a whole number"),
+            (format!("{LOCAL}context_tokens = [131072]\n"), "must be a whole number"),
+            // Only a local-model account has one: not an account with a sign-in, of any program, and not one
+            // with an API key.
+            ("kind = \"claude\"\ncontext_tokens = 131072\n".to_string(), "also needs base_url"),
+            (
+                "kind = \"claude\"\nlogin_dir = \"~/logins/x\"\ncontext_tokens = 131072\n".to_string(),
+                "also needs base_url",
+            ),
+            ("kind = \"copilot\"\ncontext_tokens = 131072\n".to_string(), "also needs base_url"),
+            (
+                "kind = \"copilot\"\nbase_url = \"http://127.0.0.1:8010\"\nmodel = \"m\"\ncontext_tokens = 131072\n"
+                    .to_string(),
+                "account of Claude Code",
+            ),
+            (
+                "kind = \"claude\"\napi = \"anthropic\"\ncontext_tokens = 131072\n".to_string(),
+                "an API key is not given one",
+            ),
+            (
+                "kind = \"claude\"\nbase_url = \"https://llm.example.org\"\nkey_header = \"x-api-key\"\n\
+                 context_tokens = 131072\n"
+                    .to_string(),
+                "an API key is not given one",
+            ),
+        ] {
+            let said = read(&table).unwrap_err();
+            assert!(said.contains(why), "{table}: {said}");
+        }
+        // The same server and model under another size is still the same login twice.
+        let twin = read(&format!(
+            "{LOCAL}\n[accounts.other]\n{LOCAL}context_tokens = 65536\n"
+        ));
+        assert!(twin.unwrap_err().contains("the same login"));
+        // Written by the program it is a number in the file, read back as it was given, and taken out when empty.
+        let mut s = from(&format!("[accounts.local]\n{LOCAL}")).unwrap();
+        let mut text = s.account_text("local").unwrap();
+        assert_eq!(text.context_tokens, "");
+        text.context_tokens = "65536".into();
+        s.put_account("local", Some(&text));
+        assert!(
+            s.doc.to_string().contains("\ncontext_tokens = 65536\n"),
+            "{}",
+            s.doc
+        );
+        assert_eq!(s.account_text("local").unwrap().context_tokens, "65536");
+        text.context_tokens.clear();
+        s.put_account("local", Some(&text));
+        assert!(!s.doc.to_string().contains("context_tokens"));
         std::fs::remove_dir_all(me).unwrap();
     }
 

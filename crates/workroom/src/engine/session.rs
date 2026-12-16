@@ -545,7 +545,10 @@ impl Engine {
                     // That a key is added, and in which header. Nothing of the key.
                     Some(key) => json!({"address": s.base_url(), "model": s.model, "key_header": key.header,
                         "key": "added by the proxy, outside the sandbox"}),
-                    None => json!({"address": s.base_url(), "model": s.model}),
+                    None => match s.context_tokens {
+                        Some(tokens) => json!({"address": s.base_url(), "model": s.model, "context_tokens": tokens.get()}),
+                        None => json!({"address": s.base_url(), "model": s.model}),
+                    },
                 }),
                 "sign_in": match (&agent.login_file, &sign_in) {
                     (None, _) => "none",
