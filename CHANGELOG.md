@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A failed turn's long error is cut in its middle, not its end, wherever it is shown short (the item's note, a
+  workflow's reason, the record): a model server's own words come last in what Claude Code says, and were the part
+  cut off. On a local-model account, where Claude Code says to check "your inference gateway (127.0.0.1:8080)", the
+  note adds that this is the sandbox's bridge and names the account's real server.
 - A session whose next turn ran a different sandbox (a step that only reads after one that builds, or back) lost
   its network: the last turn's proxy, ending after the new one had started at the same path, removed the new
   one's socket, so every later turn failed with "relay.sock: No such file or directory" until a restart. A proxy

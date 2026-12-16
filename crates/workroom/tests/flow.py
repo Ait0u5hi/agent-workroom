@@ -3762,6 +3762,17 @@ def local_models(base, others):
         check(abs(dv["turns"][-1]["cost_usd"] - 0.001) < 1e-9 and dv["turns"][-1]["no_cost"] == "" and abs(dend["cost_usd"] - 0.001) < 1e-9 and dend["no_cost"] == "",
               "a turn on a signed-in account keeps the cost its program reported", str((dv["turns"][-1], dend.get("cost_usd"))))
 
+        # A model server's error comes last in what the program says, after a long start: the item's note keeps
+        # both ends, and the address the program names is said to be the sandbox's bridge, with the real server.
+        te = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Server error", "prompt": "apierror Jinja Exception: unknown part tool_reference", "kind": "local"})["id"]
+        h.ok("POST", f"/api/tasks/{te}/start")
+        ve = h.wait(te, lambda v: idle(v) and v["turns"] and v["turns"][-1]["state"] == "failed")
+        note, failed = ve["task"]["note"], [e["data"]["text"] for e in ve["events"] if e["kind"] == "note" and e["data"].get("error")]
+        check("API Error: 500" in note and "bytes not shown" in note and note.endswith(f"the server is {url}, and its log says more")
+              and any("unknown part tool_reference" in x and f"the server is {url}" in x for x in failed),
+              "a failed turn's note keeps the start and the end of a long server error, and names the real server where the program named the bridge",
+              json.dumps({"note": note, "failed": [x[-300:] for x in failed]})[:900])
+
         # As in a real run: an item made with no agent of its own, on a workflow whose step names an agent that runs
         # on the local model. The record says at its making which account each step's agent runs as.
         root = cfg.parent

@@ -1472,7 +1472,7 @@ impl Engine {
                 task_id,
                 &format!(
                     "the agent's turn did not finish ({}), so what the step says follows a turn was not carried out",
-                    clip(turn["outcome"].as_str().filter(|o| !o.is_empty()).unwrap_or(state), 300)
+                    clip_ends(turn["outcome"].as_str().filter(|o| !o.is_empty()).unwrap_or(state), 300)
                 ),
             );
         } else if listens {
