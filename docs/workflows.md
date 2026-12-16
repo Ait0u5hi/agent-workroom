@@ -609,6 +609,14 @@ Refused:
 
 A person's move is not held back by `max_visits`: the cap is for loops that run by themselves.
 
+A move to the step the task is in changes nothing, unless it says `"again": true`: then the step is entered again,
+as if the task had just come into it. It is the way to run a step once more whose agent could not start (its model
+server failed, say) or whose command failed. A message to the task does not do that: it goes to the step's agent
+as a message, and sets off neither the step's prompt nor its `enter` list. Running it again is a move like any
+other in the record (`task.move` with `"again": true`, the same step as `from` and `to`), adds a visit, and is
+refused while a turn is running and out of a final step of a merged or discarded task. It is allowed in a step
+with `manual: false`, which the task reached by itself. `again` with another step than the task's is refused.
+
 Merging and discarding stay the buttons they are: no step does either.
 
 ## Choosing an outcome
@@ -661,7 +669,7 @@ out by the page. A step it names that the workflow does not have is passed over.
 | `POST /api/orgs/ORG/workflows/ID/layout` | `{"positions": {...}}` |
 | `POST /api/orgs/ORG/workflows/ID/remove` | remove the file and its layout. Refused while a project names it |
 | `POST /api/projects/N/workflow` | `{"workflow": "ID"}`, or `""` for the organization's default |
-| `POST /api/tasks/N/move` | `{"step": "ID"}` |
+| `POST /api/tasks/N/move` | `{"step": "ID"}`; `{"step": "ID", "again": true}` runs the step the task is in once more |
 | `POST /api/tasks/N/outcome` | `{"word": "WORD"}`: one of the words of the step the task is in |
 | `POST /api/tasks/N/stop` | stops the task's running turn, or the command its workflow runs |
 | `GET /api/board?project=N` | the board |

@@ -16,6 +16,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   whole. With tool search on, the program's search answered with a `tool_reference` part that a llama.cpp server
   (Qwen 4's template) refused with a 500, and every turn that used an MCP tool, the message tools included,
   failed. Found in the first real run of messages between agents on Qwen 4, which then worked end to end.
+- A person can run the step an item is in again: `POST /api/tasks/N/move {"step": "ID", "again": true}` enters
+  it once more, with its prompt and its `enter` actions. Before, an item whose step's agent could not start (a
+  model server's error, say) could only be moved away and back; a message to it reached the agent without the
+  step's prompt.
 - A session whose next turn ran a different sandbox (a step that only reads after one that builds, or back) lost
   its network: the last turn's proxy, ending after the new one had started at the same path, removed the new
   one's socket, so every later turn failed with "relay.sock: No such file or directory" until a restart. A proxy
