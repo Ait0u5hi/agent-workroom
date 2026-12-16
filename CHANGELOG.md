@@ -15,6 +15,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   its turn and makes the task working, and a task's view reads the task, its turns and its waiting messages at once.
   Before, a page or a client could read the task as idle, with nothing waiting and the message's turn already
   running; this was the flow check of waiting messages that failed now and then.
+- The docs say what the page shows today. The roadmap's Here lists the Accounts, Organizations, Agents, Tools,
+  Workflows, Board, Schedules and webhooks, and Usage and budgets views, an item's workflow bar and Messages tab,
+  and the choice of agent and model per task, and no longer says the page does not show them; Next drops the
+  workflows page, which is built, and Later names the real-model turn still missing (Copilot CLI). The README says
+  who Workroom is for and links the docs of each part. `docs/workflows.md` no longer says the page does not show
+  workflows, and `docs/agents.md` notes the first real run of a local model.
 - A step's prompt is written on the Workflows page. A step's panel has a Prompt part: pick one of the organization's
   prompt files (or none), see its first lines, write a new one named for the step, or edit the one it names. A
   prompt file is saved at once; which file a step names is saved with the workflow. The API has the same:
