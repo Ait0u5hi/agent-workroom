@@ -18,6 +18,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   something being wrong when a person turned the sign-in off on purpose. With nothing set and no file there, the
   text is as it was. An empty `login_file = ""` counts as none too, as the agent program's settings already read
   it. The text stays version 7: what an earlier acceptance covers is unchanged, and it is not shown again.
+- A workflow file is refused when its text has something that looks like a key, a token or a password, wherever it
+  is in the file: a word of a command, a step's name, a comment. Each such line is named and the value itself is not
+  repeated, so a key pasted into a workflow of an organization's folder no longer travels with it. A text with one is
+  refused by `POST /api/orgs/ORG/workflows`, said as NOT USED by `workroom config workflows`, and no task is made on
+  the file. The words "basic" and "bearer" in a workflow's own prose are not taken for a key.
 - Agents can message each other. The agent of every item is given three tools Workroom serves itself
   (`list_peers`, `send_message`, `read_messages`) and can tell or ask the agent of another item of the same
   project. A question starts an idle agent; a note waits for its next turn; a working Claude Code agent is given it
