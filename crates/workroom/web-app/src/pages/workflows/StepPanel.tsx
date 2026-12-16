@@ -9,9 +9,10 @@ import { Picker, type PickOption } from "@/components/workbench/picker";
 import { cn } from "@/lib/utils";
 import { CATEGORY_DOT, CATEGORY_WORDS, saidLine, type Said } from "../../lib/workflows";
 import { CATEGORIES, type Step } from "../../lib/workflowText";
+import { StepPrompt } from "./PromptDialog";
 
 // What the person edits of one step, and what the step does, said in words. Keys the panel has no field for
-// (prompt, access, show, actions) are shown here and changed in the text.
+// (access, show, actions) are shown here and changed in the text. The prompt is picked here, and its file written.
 
 const TRIGGERS: Record<string, string> = {
   enter: "When an item comes in", turn_end: "When its agent's turn ends", comment: "When you write to the item",
@@ -58,8 +59,8 @@ function Commit({ id, value, onCommit, label, mono, disabled }: { id: string; va
   );
 }
 
-export function StepPanel({ step, steps, start, agents, readOnly, problems, onName, onKey, onStart, onOutcome, onRename, onDrop, onAddOutcome, onRemove, onClose }: {
-  step: Step; steps: Step[]; start: string; agents: PickOption[]; readOnly: boolean; problems: Said[];
+export function StepPanel({ org, workflow, step, steps, start, agents, readOnly, problems, onName, onKey, onStart, onOutcome, onRename, onDrop, onAddOutcome, onRemove, onClose }: {
+  org: string; workflow: string; step: Step; steps: Step[]; start: string; agents: PickOption[]; readOnly: boolean; problems: Said[];
   onName: (v: string) => void; onKey: (key: string, v: unknown) => void; onStart: () => void;
   onOutcome: (word: string, to: string) => void; onRename: (word: string, to: string) => void; onDrop: (word: string) => void;
   onAddOutcome: () => void; onRemove: () => void; onClose?: () => void;
@@ -69,7 +70,6 @@ export function StepPanel({ step, steps, start, agents, readOnly, problems, onNa
   const outcomes = Object.entries(step.outcomes ?? {});
   const on = Object.entries(step.on ?? {});
   const facts: [string, ReactNode][] = [];
-  if (step.prompt) facts.push(["Prompt file", <span className="font-mono text-xs">{step.prompt}</span>]);
   if (step.access) facts.push(["The agent may", step.access === "read" ? "only read the work" : "change the work"]);
   if (step.show?.length) facts.push(["Its agent is also shown", step.show.map((s) => ({ diff: "the change", last_message: "the last agent's message", command_output: "the last command's output" } as Record<string, string>)[s] ?? s).join(", ")]);
   if (step.max_visits !== undefined) facts.push(["At most", <span className="wb-num">{step.max_visits} visits by the workflow</span>]);
@@ -102,6 +102,8 @@ export function StepPanel({ step, steps, start, agents, readOnly, problems, onNa
           options={[{ value: "", label: "None", description: "the item's own agent" }, ...agents]}
           onChange={(v) => !readOnly && onKey("agent", v)} />
       </Field>
+      <StepPrompt org={org} workflow={workflow} step={step.id} path={step.prompt} readOnly={readOnly}
+        onPick={(p) => onKey("prompt", p)} />
       <div className="flex items-center justify-between gap-3">
         <Label htmlFor="wf-manual" className="text-sm">People may move items here by hand</Label>
         <Switch id="wf-manual" checked={step.manual !== false} disabled={readOnly}

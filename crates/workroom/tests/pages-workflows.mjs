@@ -1,5 +1,5 @@
 // The Workflows page and the Board: a workflow made, given two steps and an outcome between them, its boxes dragged
-// and their places kept; a project set on it; a task moved on the board by dragging its card, and a refused move put
+// and their places kept; a step's prompt written; a project set on it; a task moved on the board by dragging its card, and a refused move put
 // back; a workflow copied, a step of it removed, and the copy removed; a phone's width.
 //   node pages-workflows.mjs WORKROOM [PICTURE-FOLDER]
 import { startWorkroom, sleep } from "./kitpage.mjs";
@@ -70,6 +70,32 @@ try {
   await b.wait("#wf-text");
   ok((await b.evaluate("document.querySelector('#wf-text').value")) === (await view("draft-and-check")).text, "the Text tab shows the file as it is");
   await b.tap("#wf-tab-graph");
+
+  // A step's prompt written from its panel: the file is written at once, the step names it when the workflow is saved,
+  // and an edit changes the file.
+  await b.evaluate(`document.querySelector(${JSON.stringify(node("new-step"))}).click()`);
+  await b.wait("#wf-panel [data-part=step-prompt]");
+  await b.click("#wf-prompt-new");
+  await b.wait("#wf-prompt-text");
+  ok((await b.evaluate("document.querySelector('#wf-prompt-path').value")) === "prompts/new-step.md", "New prompt offers a file named for the step");
+  await b.type("#wf-prompt-text", "Draft the letter in plain words.\n");
+  await b.click("#wf-prompt-save");
+  await b.gone("#wf-prompt-text");
+  const written = await get("/api/orgs/default/prompts?path=prompts%2Fnew-step.md");
+  ok(written.text === "Draft the letter in plain words.\n", "Write it writes the file at once", JSON.stringify(written));
+  ok(await b.evaluate(`!document.querySelector('#wf-save').disabled && document.querySelector('#wf-save').innerText.includes('Save')`), "naming it in the step waits for Save");
+  await b.until(`document.querySelector('#wf-prompt-look')?.innerText.includes('Draft the letter')`, "the prompt's first lines in the panel");
+  await w.shot?.("workflows-step-prompt.png");
+  await b.click("#wf-save");
+  await b.until(`document.querySelector('#wf-save')?.innerText.includes('Saved')`, "the save");
+  ok((await view("draft-and-check")).workflow.steps.find((s) => s.id === "new-step")?.prompt === "prompts/new-step.md", "Save names the prompt in the step");
+  await b.click("#wf-prompt-edit");
+  await b.until(`document.querySelector('#wf-prompt-text')?.value.includes('Draft the letter')`, "the file's text in the editor");
+  await w.shot?.("workflows-prompt-editor.png");
+  await b.type("#wf-prompt-text", "Draft the letter in plain words. Name a source for every figure.\n");
+  await b.click("#wf-prompt-save");
+  await b.gone("#wf-prompt-text");
+  ok((await get("/api/orgs/default/prompts?path=prompts%2Fnew-step.md")).text.includes("Name a source"), "Edit prompt changes the file");
 
   // The project gets this workflow, from the list's menu.
   await press("button", "All workflows");

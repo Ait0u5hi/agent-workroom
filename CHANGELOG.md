@@ -4,6 +4,18 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A step's prompt is written on the Workflows page. A step's panel has a Prompt part: pick one of the organization's
+  prompt files (or none), see its first lines, write a new one named for the step, or edit the one it names. A
+  prompt file is saved at once; which file a step names is saved with the workflow. The API has the same:
+  `GET /api/orgs/ORG/prompts` (with `?path=` for one), `POST /api/orgs/ORG/prompts` and `.../prompts/remove`, only
+  under the organization's `prompts/` folder and never through a link, each change in the record (`prompt.write`,
+  `prompt.remove`), and a prompt a step names is not removed.
+- An item on a workflow of your own shows where it is, on its page: the step it is in, and why the workflow waits
+  for you or stopped (the agent reported no outcome, a command failed, an item from outside is held). From there you
+  choose one of the step's outcomes (with a reason the next agent is told, if you like), run the step again when its
+  agent could not start or ended with no outcome, move the item to another step, or let in a held item. The task's
+  view in the API gives the workflow's `steps` and `can_run_again`. In the conversation, a group of Workroom's notes
+  is marked by its latest note, so a move after an error no longer shows as failed.
 - "Always allow" by a command's first words covers a line of several commands: a line joined by `|`, `;`, `&&` or
   `||` goes ahead when each command in it is one a person allowed by its words or one that only reads (where
   `rules.read_commands` lets reading go ahead), so `cd crates/x && cargo test 2>&1 | tail` no longer asks after

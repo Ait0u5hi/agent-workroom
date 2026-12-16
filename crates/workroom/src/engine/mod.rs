@@ -50,6 +50,7 @@ mod mcp;
 mod messages;
 mod orgs;
 mod probe;
+mod prompts;
 mod recover;
 mod restart;
 mod session;
