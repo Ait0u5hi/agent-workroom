@@ -12,6 +12,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   workflow's reason, the record): a model server's own words come last in what Claude Code says, and were the part
   cut off. On a local-model account, where Claude Code says to check "your inference gateway (127.0.0.1:8080)", the
   note adds that this is the sandbox's bridge and names the account's real server.
+- A local-model account starts Claude Code with `ENABLE_TOOL_SEARCH=false`, so MCP tools are sent to the server
+  whole. With tool search on, the program's search answered with a `tool_reference` part that a llama.cpp server
+  (Qwen 4's template) refused with a 500, and every turn that used an MCP tool, the message tools included,
+  failed. Found in the first real run of messages between agents on Qwen 4, which then worked end to end.
 - A session whose next turn ran a different sandbox (a step that only reads after one that builds, or back) lost
   its network: the last turn's proxy, ending after the new one had started at the same path, removed the new
   one's socket, so every later turn failed with "relay.sock: No such file or directory" until a restart. A proxy
@@ -48,9 +52,6 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - A turn whose program never started (the sandbox refused it, or ended before it) is not counted by any budget,
   one in turns included: its meter row has the state `not_started`. In a real run, five of 22 turns were such
   failures, with no tokens, and each used up a turn of a budget in turns.
-- A task on a local-model account runs Claude Code with tool search off (`ENABLE_TOOL_SEARCH=false`). Its found
-  tools came back as `tool_reference` parts that a llama.cpp server's chat template refused with a 500, which
-  failed the turn. Accounts with a sign-in or a key keep the program's default.
 - Agents can message each other. The agent of every item is given three tools Workroom serves itself
   (`list_peers`, `send_message`, `read_messages`) and can tell or ask the agent of another item of the same
   project. A question starts an idle agent; a note waits for its next turn; a working Claude Code agent is given it

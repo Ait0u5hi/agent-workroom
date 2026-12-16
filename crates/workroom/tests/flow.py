@@ -3750,7 +3750,7 @@ def local_models(base, others):
               and "ANTHROPIC_API_KEY is not set" in said and "CLAUDE_CODE_OAUTH_TOKEN is not set" in said and not any(str(server.port) in x for x in said if x.startswith("ANTHROPIC")),
               "the program is told the sandbox's own address for the server, the model, and no key", str(said)[:600])
         check("ENABLE_TOOL_SEARCH=false" in said and "ENABLE_TOOL_SEARCH is not set" in says(vd),
-              "a task on a model server of one's own runs with tool search off (its tool_reference parts are Anthropic's alone); a task on a sign-in keeps the program's default",
+              "a local model is sent every MCP tool whole (no tool search), and the default login keeps the program's choice",
               str([x for x in said + says(vd) if "TOOL_SEARCH" in x]))
         check(any(x.startswith("sign-in read: unreadable") for x in said) and not any("default sign-in" in x for x in said)
               and not any(p.is_file() for p in (home / "sign-in" / f"s{vl['sessions'][0]['id']}").rglob("*")),
