@@ -91,6 +91,17 @@ pub fn id_ok(id: &str) -> Result<(), String> {
 /// and digits. A wrong hit (a long hash) costs writing the value elsewhere; a miss is a secret in the settings
 /// file, which this cannot rule out.
 pub fn looks_like_secret(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("bearer ") || lower.contains("basic ") {
+        return true;
+    }
+    looks_like_key(text)
+}
+
+/// Does this text hold something that looks like a key, a token or a password, by its shape alone? This is
+/// [`looks_like_secret`] without the `Bearer` or `Basic` word: a place that holds prose of its own (a workflow
+/// file's `about`, a comment) may say "a basic board", and a key in it is still found.
+pub fn looks_like_key(text: &str) -> bool {
     const HEADS: [&str; 12] = [
         "sk-",
         "xoxb-",
@@ -106,10 +117,6 @@ pub fn looks_like_secret(text: &str) -> bool {
         "-----BEGIN",
     ];
     if crate::guards::has_token(text) {
-        return true;
-    }
-    let lower = text.to_ascii_lowercase();
-    if lower.contains("bearer ") || lower.contains("basic ") {
         return true;
     }
     let token_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '=' | '-');

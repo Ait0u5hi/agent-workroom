@@ -1227,6 +1227,17 @@ pub struct Parsed {
     pub warnings: Vec<Said>,
 }
 
+/// The lines of a workflow file's text that hold something that looks like a key, a token or a password. The file
+/// is in an organization's folder, which people copy and keep in git, so nothing of the kind stays in it: the
+/// value itself is never said back, only the line it is on.
+fn secret_lines(text: &str) -> Vec<usize> {
+    text.lines()
+        .enumerate()
+        .filter(|(_, line)| agent::mcp::looks_like_key(line))
+        .map(|(n, _)| n + 1)
+        .collect()
+}
+
 /// Read a workflow file. `stem` is the file's name without `.yaml`, which the file's own `id` must equal. This
 /// looks at the text alone: whether its agents and prompts are there is `check_in`.
 pub fn parse(stem: &str, text: &str) -> Result<Parsed, Vec<Said>> {
@@ -1242,6 +1253,20 @@ pub fn parse(stem: &str, text: &str) -> Result<Parsed, Vec<Said>> {
             "the file is longer than {} KB",
             MAX_TEXT >> 10
         )));
+    }
+    // Before the file is read at all: a text with a key in it is refused whatever else it says.
+    let secrets = secret_lines(text);
+    if !secrets.is_empty() {
+        return Err(secrets
+            .into_iter()
+            .map(|line| Said {
+                line,
+                step: String::new(),
+                text: "the text looks like a key, a token or a password; keep it out of the workflow file, which \
+                       travels with the organization's folder"
+                    .into(),
+            })
+            .collect());
     }
     let doc = yaml::load(text).map_err(|why| {
         // The reader says "line N: ..." itself.
@@ -2634,6 +2659,92 @@ steps:
         assert_eq!((wrong[0].line, wrong[1].line), (5, 17));
         assert_eq!(wrong[1].step, "build");
         assert!(first(&wrong).ends_with("(and 1 more)"));
+    }
+
+    /// A made-up value that has the shape of a key (a long run of letters and digits) and of no real vendor's, so
+    /// that no scanner reads this file as holding one.
+    fn made_up_key() -> String {
+        "k3".repeat(21)
+    }
+
+    #[test]
+    fn a_text_that_looks_like_a_key_refuses_the_file_and_names_the_line() {
+        let key = made_up_key();
+        assert!(agent::mcp::looks_like_key(&key));
+        let with = |old: &str, new: String| {
+            assert!(FULL.contains(old), "{old}");
+            FULL.replacen(old, &new, 1)
+        };
+        for text in [
+            // A word of a command.
+            with(
+                "run: [\"make\", \"test\"]",
+                format!("run: [\"make\", \"test\", \"{key}\"]"),
+            ),
+            // A step's name.
+            with("    name: Checking", format!("    name: Check {key}")),
+            // A comment, which the reader never sees at all.
+            with("steps:\n", format!("steps:\n  # {key}\n")),
+        ] {
+            let line = text.lines().position(|l| l.contains(key.as_str())).unwrap() + 1;
+            let said = refusal("build-and-check", &text);
+            assert!(said.contains(&format!("line {line}:")), "{said}");
+            assert!(said.contains("looks like a key"), "{said}");
+            assert!(
+                !said.contains(key.as_str()),
+                "the value is said back: {said}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_workflow_that_says_the_word_basic_is_read_and_a_key_in_it_is_not() {
+        // A `Basic` or `Bearer` word is a secret in a tool's environment, but a workflow file holds prose of its
+        // own: "about: A basic board" and a comment saying so are not a key.
+        for text in [
+            FULL.replace(
+                "about: Builds, runs the tests, then asks me",
+                "about: A basic board, with a bearer of news",
+            ),
+            FULL.replace("steps:\n", "steps:\n  # basic checks\n"),
+        ] {
+            let read = parse("build-and-check", &text);
+            assert!(read.is_ok(), "{:?}", read.unwrap_err());
+        }
+        // A key is still refused, whatever the word beside it.
+        let text = FULL.replace(
+            "about: Builds, runs the tests, then asks me",
+            &format!("about: a basic board, {}", made_up_key()),
+        );
+        assert!(refusal("build-and-check", &text).contains("looks like a key"));
+    }
+
+    #[test]
+    fn the_examples_of_the_documents_hold_nothing_that_looks_like_a_key() {
+        let example = include_str!("../../../docs/examples/workflows/build-and-review.yaml");
+        assert!(
+            secret_lines(example).is_empty(),
+            "{:?}",
+            secret_lines(example)
+        );
+        let read = parse("build-and-review", example);
+        assert!(read.is_ok(), "{:?}", read.unwrap_err());
+
+        let doc = include_str!("../../../docs/workflows.md");
+        let mut found = 0;
+        for block in doc.split("```yaml\n").skip(1) {
+            let text = block.split("```").next().unwrap();
+            if !text.starts_with("schema: 1") {
+                continue;
+            }
+            assert!(
+                secret_lines(text).is_empty(),
+                "a key looks like it is in a printed example"
+            );
+            found += 1;
+        }
+        assert!(found >= 2, "the examples of docs/workflows.md");
+        assert!(secret_lines(BUILTIN_TEXT).is_empty());
     }
 
     #[test]

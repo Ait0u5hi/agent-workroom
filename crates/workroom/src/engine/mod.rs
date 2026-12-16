@@ -148,6 +148,29 @@ pub fn clip(text: &str, max: usize) -> String {
     )
 }
 
+/// Cut a text for showing by its middle, keeping its start and its end, on character boundaries. For what a
+/// program said when it failed: the start says what failed, and the end often says why (a model server's error
+/// comes last, after the words the program puts before it).
+pub fn clip_ends(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let mut head = max / 2;
+    while head > 0 && !text.is_char_boundary(head) {
+        head -= 1;
+    }
+    let mut tail = text.len() - (max - max / 2);
+    while tail < text.len() && !text.is_char_boundary(tail) {
+        tail += 1;
+    }
+    format!(
+        "{} … ({} bytes not shown) … {}",
+        text[..head].trim_end(),
+        tail - head,
+        text[tail..].trim_start()
+    )
+}
+
 /// The same value with every long string cut, for an event that is shown.
 fn clip_value(v: &Value, max: usize) -> Value {
     match v {
@@ -434,6 +457,9 @@ struct TurnCtx {
     /// meter needs to say why a turn reported no cost.
     kind: AgentKind,
     own_server: bool,
+    /// That server's address as the account gives it, empty for none: what a failed turn's words name in place of
+    /// the sandbox's bridge to it.
+    server_url: String,
     model: String,
     /// The thinking level chosen for the task; empty leaves it to the agent.
     effort: String,
@@ -1185,7 +1211,7 @@ impl Engine {
             .into_iter()
             .map(|r| {
                 let id = r["task_id"].as_i64().unwrap_or(0);
-                let outcome = clip(r["outcome"].as_str().unwrap_or(""), 600);
+                let outcome = clip_ends(r["outcome"].as_str().unwrap_or(""), 600);
                 (
                     id,
                     json!({"state": r["state"], "outcome": outcome, "ended_ts": r["ended_ts"]}),
@@ -1381,6 +1407,7 @@ impl Engine {
     fn facts(&self) -> crate::consent::Facts {
         let agents = self.agents();
         crate::consent::Facts::of(&agents.every, &self.home)
+            .with_sign_in_none(agents.sign_in_none)
             .with_projects(&agents.projects, &agents.own)
             .with_choices(&agents.choices)
             .with_intake(agents.schedules_on, agents.hooks_run)
@@ -1467,6 +1494,22 @@ mod tests {
             cut.starts_with('é') && cut.contains("more bytes not shown"),
             "{cut}"
         );
+    }
+
+    #[test]
+    fn a_long_error_keeps_its_start_and_its_end() {
+        assert_eq!(clip_ends("short", 10), "short");
+        let said = format!(
+            "API Error: 500 {} Jinja Exception: tool_reference is not a known part",
+            "x".repeat(700)
+        );
+        let cut = clip_ends(&said, 120);
+        assert!(cut.starts_with("API Error: 500"), "{cut}");
+        assert!(cut.ends_with("tool_reference is not a known part"), "{cut}");
+        assert!(cut.contains("bytes not shown"), "{cut}");
+        assert!(cut.len() < 160, "{cut}");
+        let cut = clip_ends(&"é".repeat(100), 51);
+        assert!(cut.starts_with('é') && cut.ends_with('é'), "{cut}");
     }
 
     #[test]
