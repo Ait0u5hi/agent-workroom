@@ -1747,10 +1747,20 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         line = [x["text"] for x in h.ok("GET", f"/api/tasks/{t}")["queued"]]
         check(line == ["say message 3", "say message 1", "say message two, changed"] and status == 400 and status2 == 404,
               "three messages wait; one moved to the front and one changed, in that order", f"{line} {status} {status2}")
-        v = h.wait(t, lambda v: idle(v) and not v["queued"] and len(v["turns"]) >= 6, secs=60)
+        # A waiting message leaves the line in the same step as its turn begins and the task works: no reading of the
+        # task finds it idle with a turn running, or the message in neither place (before, both could be read
+        # between the two, and the last message's turn was found still running here).
+        between = []
+        def drained(v):
+            if v["task"]["state"] == "idle" and any(x["state"] == "running" for x in v["turns"]):
+                between.append([x["state"] for x in v["turns"]])
+            return idle(v) and not v["queued"] and len(v["turns"]) >= 6
+        v = h.wait(t, drained, secs=60)
         sent = [x["prompt"] for x in v["turns"][-3:]]
-        check(sent == ["say message 3", "say message 1", "say message two, changed"] and all(x["state"] == "done" for x in v["turns"][-3:]),
-              "the waiting messages went one a turn, in their order", str(sent))
+        check(sent == ["say message 3", "say message 1", "say message two, changed"] and all(x["state"] == "done" for x in v["turns"][-3:])
+              and not between,
+              "the waiting messages went one a turn, in their order, and the task works while each one's turn runs",
+              f"{sent} {[x['state'] for x in v['turns']]} {between[:3]}")
         moves = record_of(h, t, "prompt.queue.move")
         edits = record_of(h, t, "prompt.queue.edit")
         check(moves and moves[-1]["to"] == 0 and edits and edits[-1]["text"] == "say message two, changed",

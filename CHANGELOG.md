@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A waiting message no longer shows as gone while its turn starts: it leaves the line in the same step that writes
+  its turn and makes the task working, and a task's view reads the task, its turns and its waiting messages at once.
+  Before, a page or a client could read the task as idle, with nothing waiting and the message's turn already
+  running; this was the flow check of waiting messages that failed now and then.
 - A step's prompt is written on the Workflows page. A step's panel has a Prompt part: pick one of the organization's
   prompt files (or none), see its first lines, write a new one named for the step, or edit the one it names. A
   prompt file is saved at once; which file a step names is saved with the workflow. The API has the same:
