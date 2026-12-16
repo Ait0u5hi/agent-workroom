@@ -26,3 +26,6 @@ This repository is public from the first push, and it is being filled piece by p
 - Reverse an earlier design choice openly: say so in the pull request, not silently in code.
 - Say what was run and what it printed. A check that was not run is reported as not run.
 - Add a line to `CHANGELOG.md` for a change a user or contributor would notice.
+- For any change to the page, follow `crates/workroom/web/design/AI_RULES.md`: build from the kit in
+  `web-app/src/components/workbench` and shadcn/ui, style with semantic classes, no literal colours. The theme and the
+  kit are copies from the design source; change them there and export again (`crates/workroom/web/design/README.md`).

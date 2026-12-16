@@ -23,6 +23,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   `.env`, `auth.json`, settings or memory), starts it on that Python as a sandbox launcher, and gives it managed
   settings it cannot write: the server, the model, a placeholder key, and approvals that go to the person. Tried
   with Hermes 1.0 and a stand-in server; see [agents.md](docs/agents.md#hermes-agent).
+- The page has a new frame, built from the design source's React kit and shadcn/ui with its theme (helm, whose accent
+  is now one step darker, #2c71e6). The left column has a switcher for the organization you work in, New task and
+  Chat side by side, the views grouped (Work, Organization), quick chats and projects, and **Settings in its bottom
+  corner** with a menu beside it for Record, Sandbox, Light/Dark and running setup again; Record and Sandbox are no
+  longer rows of their own. On a phone, More opens the same column as a sheet, with a box that finds a task by its
+  words. The page follows the system's light or dark choice until you pick one. The page's program is larger (471 KB gzipped, from 396).
 - A local-model account can say how many tokens its model takes: `context_tokens = 131072` in its table, or
   `context_tokens` to `POST /api/accounts`. Claude Code is then started with `CLAUDE_CODE_MAX_CONTEXT_TOKENS` set
   to it. Without it the program assumes a size of its own for a model it does not know (1,000,000 tokens in

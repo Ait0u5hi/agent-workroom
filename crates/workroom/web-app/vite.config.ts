@@ -37,6 +37,9 @@ function licences(): Plugin {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), licences()],
+  // `@/` is the app's src, as shadcn/ui and the design kit write their imports. "sonner" is Workroom's own toast strip
+  // (src/lib/sonner-shim.ts), so the kit's toasts and the page's are one.
+  resolve: { alias: { "@": path.resolve(import.meta.dirname, "src"), sonner: path.resolve(import.meta.dirname, "src/lib/sonner-shim.ts") } },
   build: { outDir: "../web", emptyOutDir: false, cssCodeSplit: false, chunkSizeWarningLimit: 1200, sourcemap: false, modulePreload: false,
     rolldownOptions: { input: "src/main.tsx", output: { format: "es", entryFileNames: "ui.js", assetFileNames: (a) => (a.names?.[0]?.endsWith(".css") ? "ui.css" : "[name][extname]"), codeSplitting: false } } },
 });

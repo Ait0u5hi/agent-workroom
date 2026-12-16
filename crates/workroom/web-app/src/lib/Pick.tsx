@@ -1,6 +1,6 @@
 import { createElement, type SelectHTMLAttributes } from "react";
 
-// A list to choose from: the browser's own <select>, drawn in the page's colours where the browser can
+// A list to choose from: the browser's own select list, drawn in the page's colours where the browser can
 // (appearance: base-select), with a line of help under each choice and a check by the chosen one. Elsewhere (Firefox
 // today) it is the browser's plain list of the short names. `options` are [value, label, help].
 export type Option = [value: string, label: string, help?: string];

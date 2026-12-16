@@ -40,7 +40,7 @@ const parts: Components = {
   },
   table: ({ children }) => <div className="md-table"><table>{children}</table></div>,
   pre: ({ children }) => <pre className="md-pre">{children}</pre>,
-  input: ({ checked }) => <input type="checkbox" checked={!!checked} disabled readOnly />,
+  input: ({ checked }) => <input type="checkbox" checked={!!checked} disabled readOnly aria-label={checked ? "Done" : "Not done"} />,
 };
 
 // Keep every address as written: `parts.a` decides what may be a link.

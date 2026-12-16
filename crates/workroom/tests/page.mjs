@@ -237,13 +237,18 @@ try {
   ok(await b.evaluate("(() => { const d = document.querySelector('#details').getBoundingClientRect(); return d.height > 100 && d.bottom > innerHeight - 120 && /Branch/.test(document.querySelector('#details').innerText); })()"), "Info opens the details as a sheet from the bottom");
   await shot("phone-info.png");
   await b.click("#details-close");
-  // More: finding a task, the record, the sandbox and settings, which the tab bar has no room for.
-  await b.click("#tab-more"); await b.wait("#more:not([hidden]) #more-find", 5000);
+  // More: the side column as a sheet, with a box to find a task, Settings at its bottom left, and the record and the
+  // sandbox in the corner's menu, which the tab bar has no room for.
+  const SHEET = "[data-slot=sidebar][data-mobile=true]";
+  await b.click("#tab-more"); await b.wait(`${SHEET} #more-find`, 5000);
   await b.type("#more-find", "two");
-  ok(await b.evaluate("document.querySelectorAll('#more-found [data-task]').length") === 1 && /Settings/.test(await b.text("#more .more-list")) && /Sandbox/.test(await b.text("#more .more-list")), "on a phone More finds a task by its words and offers the record, the sandbox and settings", await b.text("#more"));
+  ok(await b.evaluate("document.querySelectorAll('#more-found [data-task]').length") === 1 && /Settings/.test(await b.text(SHEET)) && /Needs you/.test(await b.text(SHEET)), "on a phone More opens the side column, which finds a task by its words and offers Settings", await b.text(SHEET));
   await shot("phone-more.png");
-  await b.click("#more-found [data-task='2']"); await b.until("document.querySelector('#more').hidden && document.querySelector('#t-key').dataset.id === '2'", "the task found under More");
-  await b.click("#tab-more"); await b.click("#more-settings"); await b.wait("#settings:not([hidden])", 5000);
+  await b.click("#more-found [data-task='2']"); await b.until(`!document.querySelector('${SHEET}') && document.querySelector('#t-key').dataset.id === '2'`, "the task found under More");
+  await b.click("#tab-more"); await b.wait(`${SHEET} #corner-more`, 5000); await b.click("#corner-more"); await b.wait("[data-slot=dropdown-menu-content] [data-view=sandbox]", 5000);
+  ok(/Record/.test(await b.text("[data-slot=dropdown-menu-content]")) && /Sandbox/.test(await b.text("[data-slot=dropdown-menu-content]")), "its corner menu offers the record and the sandbox", await b.text("[data-slot=dropdown-menu-content]"));
+  await b.click("[data-slot=dropdown-menu-content] [data-view=sandbox]"); await b.until(`location.hash === '#sandbox' && !document.querySelector('${SHEET}')`, "the sandbox from the corner menu");
+  await b.click("#tab-more"); await b.wait(`${SHEET} #settings-open`, 5000); await b.click("#settings-open"); await b.wait("#settings:not([hidden])", 5000);
   ok(true, "Settings opens from More on a phone"); await b.click("#settings-close");
   await b.viewport(); await b.evaluate("location.hash = 'cockpit'"); await b.wait(".need[data-task='2'] .need-always", 10000);
   await b.click(".need[data-task='2'] .need-always");
@@ -495,7 +500,8 @@ try {
   ok(JSON.stringify(md.links) === JSON.stringify([["a link", "https://example.com/x", "_blank", "noopener noreferrer nofollow"], ["[a picture]", "https://example.com/p.png", "_blank", "noopener noreferrer nofollow"]])
     && md.imgs === 0 && md.b === 0 && /a script/.test(md.text) && /a file/.test(md.text) && /<b>stays text<\/b>/.test(md.text),
     "in the agent's Markdown only http(s) links are links, a picture is a link and not fetched, and HTML shows as text", JSON.stringify(md));
-  await b.evaluate(`[...document.querySelectorAll("#stream .md")].find((e) => e.querySelector("table"))?.scrollIntoView({ block: "center" })`); await sleep(300); await shot("markdown.png");
+  // Scrolled as a person would (the conversation stays at its end unless a person moves it).
+  await b.evaluate(`document.querySelector("#stream").dispatchEvent(new WheelEvent("wheel")); [...document.querySelectorAll("#stream .md")].find((e) => e.querySelector("table"))?.scrollIntoView({ block: "center" })`); await sleep(300); await shot("markdown.png");
   const sideways = () => b.evaluate(`(() => {
     const W = document.documentElement.clientWidth, name = (e) => e.id ? "#" + e.id : e.tagName.toLowerCase() + [...e.classList].map((c) => "." + c).join("");
     const shown = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden";

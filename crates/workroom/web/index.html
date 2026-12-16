@@ -5,40 +5,23 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="color-scheme" content="light dark">
 <title>Workroom</title>
-<link id="favicon" rel="icon" href='data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%233b7be8" stroke-width="2.2" stroke-linecap="round"%3E%3Cpath d="M12 3v4M12 17v4M3 12h4M17 12h4"/%3E%3Ccircle cx="12" cy="12" r="4"/%3E%3C/svg%3E'>
+<link id="favicon" rel="icon" href='data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%232c71e6" stroke-width="2.2" stroke-linecap="round"%3E%3Cpath d="M12 3v4M12 17v4M3 12h4M17 12h4"/%3E%3Ccircle cx="12" cy="12" r="4"/%3E%3C/svg%3E'>
 <meta name="csp-nonce" content="__CSP_NONCE__">
 <link rel="stylesheet" href="/ui.css">
 </head>
 <body>
-<!-- The page's places. The page's React program (ui.js) draws every part of the page into them: the frame's header,
-     side column, views, toast and phone tab bar, and the dialogs, each shown by taking its `hidden` away. The frame is
-     the one fixed thing on the page, always the part of the window that shows (above a phone's keyboard too). -->
-<div id="app">
-<header id="top"></header>
-<div id="layout">
-  <nav id="side" aria-label="Workroom"></nav>
-  <main id="main">
-    <div id="consent-banner" class="banner bad" hidden></div>
-    <section id="view-cockpit" class="view"></section>
-    <section id="view-needs" class="view" hidden></section>
-    <section id="view-tasks" class="view" hidden></section>
-    <section id="view-record" class="view" hidden></section>
-    <section id="view-agents" class="view" hidden></section>
-    <section id="view-sandbox" class="view" hidden></section>
-    <div id="task" class="view" hidden></div>
-  </main>
-</div>
-<div id="toast" hidden></div>
-<nav id="tabbar" aria-label="Workroom on a phone"></nav>
-</div>
-<div id="more" class="overlay sheet" hidden></div>
-<div id="task-dialog" class="overlay" hidden></div>
-<div id="project-dialog" class="overlay" hidden></div>
-<div id="consent" class="overlay" hidden></div>
-<div id="settings" class="overlay" hidden></div>
-<div id="project-settings" class="overlay" hidden></div>
-<div id="project-check" class="overlay" hidden></div>
-<div id="setup" class="setup-screen" hidden></div>
+<!-- The page's places. The page's React program (ui.js) draws the frame (#app: the side column, the top bar, the views,
+     the toast and a phone's tab bar) and the dialogs, each shown by taking its `hidden` away. The frame is the one fixed
+     thing on the page, always the part of the window that shows (above a phone's keyboard too). The dialogs are still
+     drawn by page.css (`legacy`). -->
+<div id="app"></div>
+<div id="task-dialog" class="overlay legacy" hidden></div>
+<div id="project-dialog" class="overlay legacy" hidden></div>
+<div id="consent" class="overlay legacy" hidden></div>
+<div id="settings" class="overlay legacy" hidden></div>
+<div id="project-settings" class="overlay legacy" hidden></div>
+<div id="project-check" class="overlay legacy" hidden></div>
+<div id="setup" class="setup-screen legacy" hidden></div>
 <script type="module" src="/ui.js"></script>
 </body>
 </html>

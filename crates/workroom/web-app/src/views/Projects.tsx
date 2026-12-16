@@ -24,13 +24,13 @@ function CheckCommandRow({ p }: { p: any }) {
   return (
     <div className="check-box">
       <div className="row check-row" title="Workroom runs this command itself on the files of a task's commit after each turn of the agent, in a sandbox with no network.">
-        <input type="text" className="check-command mono" value={command} placeholder="check command, e.g. make test (none)" autoComplete="off" spellCheck={false} onChange={(e) => setCommand(e.target.value)} />
+        <input type="text" className="check-command mono" aria-label="Check command" value={command} placeholder="check command, e.g. make test (none)" autoComplete="off" spellCheck={false} onChange={(e) => setCommand(e.target.value)} />
         <button className="check-save" type="button" disabled={same} onClick={() => void save()}>Save</button>
       </div>
       <div className="row check-row check-more">
-        <input type="text" className="check-prepare mono" value={prepare} placeholder="prepare first, e.g. npm ci (none)" autoComplete="off" spellCheck={false} onChange={(e) => setPrepare(e.target.value)}
+        <input type="text" className="check-prepare mono" aria-label="Prepare first" value={prepare} placeholder="prepare first, e.g. npm ci (none)" autoComplete="off" spellCheck={false} onChange={(e) => setPrepare(e.target.value)}
           title="A command run before the check, such as an install or a build. When it fails, the check could not run: the work was not checked, which is not the same as failing." />
-        <input type="text" className="check-carry mono" value={carry} placeholder="folders it needs from the work, e.g. node_modules (none)" autoComplete="off" spellCheck={false} onChange={(e) => setCarry(e.target.value)}
+        <input type="text" className="check-carry mono" aria-label="Folders it needs from the work" value={carry} placeholder="folders it needs from the work, e.g. node_modules (none)" autoComplete="off" spellCheck={false} onChange={(e) => setCarry(e.target.value)}
           title="The check gets the files of the task's commit only. Name ignored folders it needs from the task's work, such as installed packages, separated by commas." />
       </div>
     </div>

@@ -174,11 +174,11 @@ export function Picker({ id, className, onPick, open }: { id: string; className:
   } else if (tab === "clone") {
     pane = (
       <div className="stack">
-        <Field label="Repository address"><input ref={url} type="text" className="mono" data-role="url" placeholder="https://example.com/you/repo.git  or  git@example.com:you/repo.git" spellCheck={false} autoComplete="off"
+        <Field label="Repository address"><input ref={url} type="text" className="mono" data-role="url" aria-label="Repository address" placeholder="https://example.com/you/repo.git  or  git@example.com:you/repo.git" spellCheck={false} autoComplete="off"
           onChange={(e) => setNameHint((e.target.value.trim().replace(/\/+$/, "").split(/[/:]/).pop() ?? "").replace(/\.git$/, "") || "from the address")} /></Field>
         <div className="row ap-two">
-          <Field label="Clone into"><input ref={into} key={home ?? ""} type="text" className="mono" data-role="into" defaultValue={home ?? ""} placeholder="your home folder" spellCheck={false} autoComplete="off" /></Field>
-          <Field label="Folder name"><input ref={cloneName} type="text" className="mono" data-role="name" placeholder={nameHint} spellCheck={false} autoComplete="off" /></Field>
+          <Field label="Clone into"><input ref={into} key={home ?? ""} type="text" className="mono" data-role="into" aria-label="Clone into" defaultValue={home ?? ""} placeholder="your home folder" spellCheck={false} autoComplete="off" /></Field>
+          <Field label="Folder name"><input ref={cloneName} type="text" className="mono" data-role="name" aria-label="Folder name" placeholder={nameHint} spellCheck={false} autoComplete="off" /></Field>
         </div>
         <div className="row"><button className="primary" type="button" data-role="clone" disabled={cloning} onClick={() => void clone()}>{cloning ? "Cloning…" : "Clone"}</button>
           <span className="dim small grow">Uses this machine's own git sign-in: SSH keys or a credential helper. Workroom runs nothing from the repository (no hooks, no submodules), and checks the clone before it becomes a project.</span></div>
@@ -188,8 +188,8 @@ export function Picker({ id, className, onPick, open }: { id: string; className:
     pane = (
       <div className="stack">
         <div className="row ap-two">
-          <Field label="Name"><input ref={newName} type="text" data-role="name" placeholder="e.g. field-notes" spellCheck={false} autoComplete="off" onKeyDown={(e) => { if (e.key === "Enter") void fresh(); }} /></Field>
-          <Field label="In"><input ref={parent} key={home ?? ""} type="text" className="mono" data-role="parent" defaultValue={home ?? ""} placeholder="your home folder" spellCheck={false} autoComplete="off" /></Field>
+          <Field label="Name"><input ref={newName} type="text" data-role="name" aria-label="Name" placeholder="e.g. field-notes" spellCheck={false} autoComplete="off" onKeyDown={(e) => { if (e.key === "Enter") void fresh(); }} /></Field>
+          <Field label="In"><input ref={parent} key={home ?? ""} type="text" className="mono" data-role="parent" aria-label="In" defaultValue={home ?? ""} placeholder="your home folder" spellCheck={false} autoComplete="off" /></Field>
         </div>
         <div className="row"><button className="primary" type="button" data-role="create" onClick={() => void fresh()}>Create folder</button>
           <span className="dim small grow">For work that has no folder yet: writing, research, a design, a new program. It starts empty, with git keeping each task's changes apart.</span></div>
