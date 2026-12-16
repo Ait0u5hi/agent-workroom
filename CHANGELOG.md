@@ -16,6 +16,14 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   each budget with a meter, its warning point and "Allow more turns" when it has stopped. Tools lists the MCP
   servers with the agents that may use them, and adds, changes and removes them. `GET /api/usage` and `workroom
   usage` can now add up by `model`.
+- The page has an Organizations view (the organization switcher's "Manage organizations"): each organization as a card
+  with its agents, projects and workflows of its own counted and any file that is not used named in words; New, Edit,
+  Open (switches to it) and Remove, and a menu per project that puts it in an organization. The Agents view is rebuilt
+  from the design kit for the organization that is open: compact cards with the account and model each runs on and
+  whether it is ready, and each agent opened beside the list (a sheet on a phone) in four parts, who it is, how it
+  thinks (program, account, model, thinking), what it can use (its tools, now switched on and off there) and how it
+  works on its own (starting mode, standing instructions, the budgets that count its turns). The kit's menu (cmdk,
+  MIT, already a dependency) is now in the page's program: 514 KB gzipped with ui.css (from 506).
 - Hermes Agent (Nous Research, MIT) is a fifth agent kind, `hermes`, run over the Agent Client Protocol on a model
   server of your own: an account with `kind = "hermes"`, `base_url` and `model`, named in `agent.kinds`. Workroom
   finds the install from its launcher, shows only its code and Python environment in the sandbox (never Hermes'
