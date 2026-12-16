@@ -48,19 +48,23 @@ fn writable(path: &str) -> R<()> {
 
 /// No part of the way from the organization's folder to `path` is a link, so a write lands where its words say.
 fn no_links(folder: &Path, path: &str) -> R<()> {
+    let through = || {
+        no(
+            409,
+            format!("prompt {path:?} goes through a link, and is not written or removed from here"),
+        )
+    };
     let mut at = folder.to_path_buf();
     for part in path.split('/') {
         at.push(part);
         match std::fs::symlink_metadata(&at) {
-            Ok(m) if m.file_type().is_symlink() => return Err(no(
-                409,
-                format!(
-                    "prompt {path:?} goes through a link, and is not written or removed from here"
-                ),
-            )),
+            Ok(m) if m.file_type().is_symlink() => return Err(through()),
             Ok(_) => {}
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(no(500, format!("prompt {path:?} cannot be looked at: {e}"))),
+            Err(e) => {
+                let why = format!("prompt {path:?} cannot be looked at: {e}");
+                return Err(no(500, why));
+            }
         }
     }
     Ok(())
