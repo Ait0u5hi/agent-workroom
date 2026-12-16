@@ -5107,6 +5107,11 @@ def messages(base, others):
     h.wait(sec, idle); h.wait(qa, idle)
     box = h.ok("GET", f"/api/tasks/{qa}/messages")
     check(box["held"] == 1 and idle(h.task(qa)), "a held message starts nobody, and the item shows it waits for the person", str(box["held"]))
+    state = h.ok("GET", "/api/state")
+    on_qa = [t.get("messages_held") for t in state["tasks"] if t["id"] == qa]
+    check([m["id"] for m in state.get("held_messages", [])] == [held["id"]] and on_qa == [1]
+          and state["held_messages"][0]["to_title"] == "QA pass" and state["held_messages"][0]["why"] == held["why"],
+          "the page's state lists the held message, with its item's title and why, and counts it on its item", str(state.get("held_messages"))[:400])
 
     # The person lets it go: it is given, and the chain counts again from it, so it is held again four later.
     let_go = h.ok("POST", f"/api/messages/{held['id']}/release")
