@@ -38,6 +38,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - A step that runs several commands one after another (the tests, then a linter) tells the next agent each one's
   end, in order, and so does `show: [command_output]` in a later step. Only the last one was told, so a reviewer
   after a check step that ran `cargo test` then `cargo clippy` saw clippy's output and never the tests'.
+- The note of what came out of the sandbox says what was left out first, then the files of the work, then one line
+  for each build-output folder with a count ("wrote 312 files in target/ (build output, not committed)"). It
+  listed up to 40 "wrote target/..." lines a turn first, which hid the one file that was left out.
 - Agents can message each other. The agent of every item is given three tools Workroom serves itself
   (`list_peers`, `send_message`, `read_messages`) and can tell or ask the agent of another item of the same
   project. A question starts an idle agent; a note waits for its next turn; a working Claude Code agent is given it

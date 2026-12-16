@@ -1149,9 +1149,7 @@ impl Engine {
                             "note",
                             json!({"text": format!("Out of the sandbox: {} files written, {} removed, {} left out.",
                                 rep.written.len(), rep.removed.len(), left_out.len()),
-                                "lines": rep.written.iter().take(40).map(|p| format!("wrote {p}"))
-                                    .chain(rep.removed.iter().take(40).map(|p| format!("removed {p}")))
-                                    .chain(rep.left_out.iter().take(40).map(|(p, why)| format!("left out {p}: {why}"))).collect::<Vec<_>>()}),
+                                "lines": takeback_lines(&ctx.worktree, &rep.written, &rep.removed, &rep.left_out)}),
                         );
                     }
                     self.note(
@@ -1690,9 +1688,61 @@ fn close_turn_input(live: &Arc<Live>, (stdin, child, unit): TurnInput) {
     });
 }
 
+/// The lines of a take-back's note, most needed first: each file left out with why, then each file of the work
+/// written or removed, then one line for each build-output folder (`worktree::BUILD_OUTPUT`), which is not
+/// committed and is said as a count, not file by file. A build writes hundreds of files there in every turn, and
+/// listed one by one they hid the file that was left out. At most 40 lines of each kind.
+fn takeback_lines(
+    wt: &Path,
+    written: &[String],
+    removed: &[String],
+    left_out: &[(String, String)],
+) -> Vec<String> {
+    let mut seen = BTreeMap::new();
+    let mut folders: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let mut own = Vec::new();
+    for (path, wrote) in written
+        .iter()
+        .map(|p| (p, true))
+        .chain(removed.iter().map(|p| (p, false)))
+    {
+        match worktree::build_output_of(wt, path, &mut seen) {
+            Some(folder) => {
+                let n = folders.entry(folder).or_default();
+                if wrote {
+                    n.0 += 1;
+                } else {
+                    n.1 += 1;
+                }
+            }
+            None => own.push(format!(
+                "{} {path}",
+                if wrote { "wrote" } else { "removed" }
+            )),
+        }
+    }
+    let count = |n: usize, what: &str| (n > 0).then(|| format!("{what} {n}"));
+    left_out
+        .iter()
+        .take(40)
+        .map(|(p, why)| format!("left out {p}: {why}"))
+        .chain(own.into_iter().take(40))
+        .chain(folders.into_iter().take(40).map(|(folder, (w, r))| {
+            let did: Vec<String> = [count(w, "wrote"), count(r, "removed")]
+                .into_iter()
+                .flatten()
+                .collect();
+            format!(
+                "{} files in {folder}/ (build output, not committed)",
+                did.join(" and ")
+            )
+        }))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{commit_message, turn_cost};
+    use super::{commit_message, takeback_lines, turn_cost};
 
     #[test]
     fn a_turns_commit_is_named_after_the_item_and_its_step() {
@@ -1718,5 +1768,60 @@ mod tests {
         assert!((turn_cost(0.33, 0.0) - 0.33).abs() < 1e-9);
         // A total below what came before is a conversation that counts from nothing again.
         assert!((turn_cost(0.05, 0.33) - 0.05).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_take_backs_note_says_what_was_left_out_first_and_build_output_as_a_count() {
+        let wt =
+            std::env::temp_dir().join(format!("workroom-takeback-lines-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&wt);
+        std::fs::create_dir_all(&wt).unwrap();
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&wt)
+                .env_remove("GIT_DIR")
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        std::fs::write(wt.join("Cargo.toml"), "[package]\n").unwrap();
+        git(&["add", "-A"]);
+        git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "first",
+        ]);
+        let written: Vec<String> = [
+            "target/debug/a",
+            "src/lib.rs",
+            "target/debug/b",
+            "node_modules/x/y.js",
+        ]
+        .map(String::from)
+        .to_vec();
+        let removed = vec!["target/debug/c".to_string()];
+        let left_out = vec![(
+            "src/key.rs".to_string(),
+            "changed on the host since it was handed in".to_string(),
+        )];
+        assert_eq!(
+            takeback_lines(&wt, &written, &removed, &left_out),
+            [
+                "left out src/key.rs: changed on the host since it was handed in",
+                "wrote src/lib.rs",
+                "wrote 1 files in node_modules/ (build output, not committed)",
+                "wrote 2 and removed 1 files in target/ (build output, not committed)",
+            ]
+        );
+        std::fs::remove_dir_all(&wt).unwrap();
     }
 }
