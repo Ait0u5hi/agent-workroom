@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Hermes Agent 1.0.4 is found from the `hermes` its installer puts on `PATH`. That launcher now hands on to a second
+  one in Hermes' code folder (`.hermes/bin/hermes`), and Workroom refused it as "not the launcher of Hermes Agent
+  1.0 or later"; it now follows that one hand-on. Seen in a real run on a local Qwen model, which is now in
+  [agents.md](docs/agents.md#checked-so-far).
 - Hermes Agent (Nous Research, MIT) is a fifth agent kind, `hermes`, run over the Agent Client Protocol on a model
   server of your own: an account with `kind = "hermes"`, `base_url` and `model`, named in `agent.kinds`. Workroom
   finds the install from its launcher, shows only its code and Python environment in the sandbox (never Hermes'

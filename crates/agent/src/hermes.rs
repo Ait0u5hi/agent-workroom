@@ -175,6 +175,21 @@ pub fn launcher_root(text: &str) -> Option<String> {
     plain(root).then(|| root.to_string())
 }
 
+/// The launcher a convenience launcher hands on to: since Hermes 1.0.4 the `hermes` its installer puts on `PATH`
+/// (`_launchers._publish_conveniences`) is `exec <code>/.hermes/bin/hermes "$@"`, and that second launcher is the one
+/// that names the code. `None` when the text is not such a forwarder.
+pub fn forwarded_launcher(text: &str) -> Option<String> {
+    let words = shell_words(text)?;
+    let at = words.iter().position(|w| w == "exec")?;
+    let line: Vec<&String> = words[at + 1..].iter().take_while(|w| *w != "\n").collect();
+    match line.as_slice() {
+        [to, all] if all.as_str() == "$@" && plain(to) && to.ends_with("/.hermes/bin/hermes") => {
+            Some(to.to_string())
+        }
+        _ => None,
+    }
+}
+
 /// Hermes' key for the state of the install whose code is at `root` (its real path): the first 16 hexadecimal
 /// characters of the SHA-256 of that path, as Hermes' package manager names `installs/KEY`.
 pub fn install_key(root: &Path) -> String {
@@ -327,7 +342,13 @@ pub fn folder_problem(
 /// [`folder_problem`] keeps out besides Hermes' own folder. Only the launcher, the environment's record and its
 /// `pyvenv.cfg` are read.
 pub fn find(launcher: &Path, home: &Path, private: &[PathBuf]) -> Result<Install, String> {
-    let text = read_small(launcher, MAX_LAUNCHER)?;
+    let mut text = read_small(launcher, MAX_LAUNCHER)?;
+    // One hand-on at most, from the launcher on `PATH` to the one in Hermes' code folder.
+    if launcher_root(&text).is_none() {
+        if let Some(next) = forwarded_launcher(&text) {
+            text = read_small(Path::new(&next), MAX_LAUNCHER)?;
+        }
+    }
     let root = launcher_root(&text).ok_or_else(|| {
         format!(
             "{} is not the launcher of Hermes Agent 1.0 or later (it names no Hermes code to start). Update Hermes \
@@ -448,6 +469,30 @@ mod tests {
     }
 
     #[test]
+    fn a_launcher_that_hands_on_is_followed_once() {
+        // As Hermes 1.0.4 writes ~/.local/bin/hermes.
+        let text = "#!/bin/sh\nexec /srv/person/.hermes/hermes-agent/.hermes/bin/hermes \"$@\"\n";
+        assert_eq!(launcher_root(text), None);
+        assert_eq!(
+            forwarded_launcher(text).as_deref(),
+            Some("/srv/person/.hermes/hermes-agent/.hermes/bin/hermes")
+        );
+        // Only to a launcher in a Hermes code folder, with nothing else on its line.
+        assert_eq!(
+            forwarded_launcher("#!/bin/sh\nexec /usr/bin/env \"$@\"\n"),
+            None
+        );
+        assert_eq!(
+            forwarded_launcher("#!/bin/sh\nexec /x/.hermes/bin/hermes acp \"$@\"\n"),
+            None
+        );
+        assert_eq!(
+            forwarded_launcher("#!/bin/sh\nexec rel/.hermes/bin/hermes \"$@\"\n"),
+            None
+        );
+    }
+
+    #[test]
     fn the_install_key_is_hermes_own() {
         // sha256("/opt/hermes")[:16], as Python's hashlib gives it.
         assert_eq!(install_key(Path::new("/opt/hermes")), "351f81cc06284494");
@@ -546,6 +591,16 @@ mod tests {
         assert_eq!(&args[..2], ["-I", "-c"]);
         assert!(args[2].contains(&format!("sys.path.insert(0, '{}')", got.root.display())));
         assert_eq!(args[3], "acp");
+        // Hermes 1.0.4's layout: the launcher on PATH hands on to the one in the code folder.
+        let inner = got.root.join(".hermes/bin/hermes");
+        std::fs::create_dir_all(inner.parent().unwrap()).unwrap();
+        std::fs::rename(&program, &inner).unwrap();
+        std::fs::write(
+            &program,
+            format!("#!/bin/sh\nexec {} \"$@\"\n", inner.display()),
+        )
+        .unwrap();
+        assert_eq!(find(&program, &home, &[]).unwrap().root, got.root);
         let _ = std::fs::remove_dir_all(base);
     }
 

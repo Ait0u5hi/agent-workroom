@@ -4888,7 +4888,7 @@ def stand_in_hermes(me):
     """A Hermes Agent install laid out as its installer lays one out, in the home folder `me`: its code at
     ~/.hermes/hermes-agent (the stand-in ACP agent, behind a stand-in of Hermes' start-up), the Python environment its
     package manager records in ~/.hermes/installs/KEY/facts.json, a `.env` and an `auth.json` beside them as Hermes
-    keeps keys there, and the launcher at ~/.local/bin/hermes in the shape Hermes writes it. Returns the launcher."""
+    keeps keys there, and the launchers in the shape Hermes 1.0.4 writes them. Returns the launcher."""
     import hashlib, shlex
     data = me / ".hermes"
     root = data / "hermes-agent"
@@ -4915,9 +4915,14 @@ def stand_in_hermes(me):
     (data / ".env").write_text("SOME_PROVIDER_API_KEY=not-a-real-key\n")
     (data / "auth.json").write_text("{}\n")
     script = f"import os, re, sys\nos.environ.pop('PYTHONHOME', None)\nsys.path.insert(0, {str(real)!r})\nimport hermes_bootstrap\n"
+    # As Hermes 1.0.4 lays them out: the launcher on PATH hands on to the one in the code folder, which starts Python.
+    inner = root / ".hermes" / "bin" / "hermes"
+    inner.parent.mkdir(parents=True)
+    inner.write_text(f"#!/bin/sh\nexec {shlex.join(['/usr/bin/python3', '-I', '-c', script])} \"$@\"\n")
+    inner.chmod(0o755)
     launcher = me / ".local" / "bin" / "hermes"
     launcher.parent.mkdir(parents=True)
-    launcher.write_text(f"#!/bin/sh\nexec {shlex.join(['/usr/bin/python3', '-I', '-c', script])} \"$@\"\n")
+    launcher.write_text(f"#!/bin/sh\nexec {shlex.join([str(real / '.hermes' / 'bin' / 'hermes')])} \"$@\"\n")
     launcher.chmod(0o755)
     return launcher
 

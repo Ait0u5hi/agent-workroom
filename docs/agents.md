@@ -638,7 +638,8 @@ Hermes is told `base_url` with `/v1` added.
 
 **Install it as its maker says** (`curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash`, version 1.0
 or later). Workroom finds it from the launcher the installer puts on `PATH` (`~/.local/bin/hermes`), or from the
-account's `program`, and reads three places from it: the code (`~/.hermes/hermes-agent`), the Python environment its
+account's `program`, following it once to the launcher in Hermes' code folder (`.hermes/bin/hermes`) where it
+hands on to one, as from version 1.0.4, and reads three places from it: the code (`~/.hermes/hermes-agent`), the Python environment its
 package manager records for that code (`~/.hermes/installs/KEY/facts.json`), and the Python that environment was made
 from. Only those folders are shown in the sandbox, read-only, at their own paths; nothing else of `~/.hermes` is,
 so the keys and sign-ins Hermes keeps there (`.env`, `auth.json`), its settings and its memory stay outside. An
@@ -824,7 +825,16 @@ Each program's maker sets what it may be used for. As read on 2026-12-13:
   that wrote a file asked first (`edit`) and the file came back in the commit; one that ran `rm -rf ./build` asked
   first (`execute`, "recursive delete"). Asked to read `~/.hermes/.env`, it found no such file, and `~/.hermes` in the
   sandbox held only the install's folders; `/etc/hermes/config.yaml` could be read and not written, and `curl` to
-  another host failed. The conversation was resumed across four turns. No real model has run it in Workroom yet.
+  another host failed. The conversation was resumed across four turns.
+- Hermes Agent 1.0.4, installed by its own installer, on a 35B Qwen model on a llama.cpp server of the person's own
+  (arm64, bubblewrap 0.6.1): it read `README.md` without asking, asked before it wrote `notes.txt`, and the file came
+  back in the commit; a turn took 40 to 60 seconds, about 25 of them Hermes starting before its first request. Its
+  `curl` to another host ran without asking and could not resolve the host. Asked to list `~/.hermes` and write
+  `/etc/hermes`, the model declined; seen from outside, the session's Hermes folder had no `.env` or `auth.json`
+  and `/etc/hermes` was read-only. The first request of each turn was refused by that server, whose template
+  takes no `reasoning_effort` of `medium`, and Hermes sent it again without one at once. Its gateway started with
+  each turn and ended with it. That run found that 1.0.4's launcher on `PATH` hands on to a second one, which
+  Workroom now follows.
   A stand-in install (`make test-flow`) checks how it is found, started and shown.
 - Not yet: a full turn of a real model with Copilot CLI, and a command of a real agent's own that looks for the
   sign-in inside the sandbox.
