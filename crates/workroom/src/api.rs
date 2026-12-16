@@ -588,6 +588,14 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "orgs", org, "workflows", id, "remove"]) => {
             engine.remove_workflow(org, id)
         }
+        // Prompt files: what a workflow's steps tell their agents. A path has slashes, so it goes in the query or
+        // the body, not in the address's parts.
+        ("GET", ["api", "orgs", org, "prompts"]) => match req.query.get("path") {
+            Some(path) => engine.prompt_view(org, path),
+            None => engine.prompts_view(org),
+        },
+        ("POST", ["api", "orgs", org, "prompts"]) => engine.write_prompt(org, &body),
+        ("POST", ["api", "orgs", org, "prompts", "remove"]) => engine.remove_prompt(org, &body),
         ("POST", ["api", "projects", id, "workflow"]) => {
             engine.set_project_workflow(id_of(id)?, body["workflow"].as_str().unwrap_or(""))
         }
