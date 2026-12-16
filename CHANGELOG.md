@@ -29,6 +29,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   refuse leaves the file as it was and ends with 1. `set key` and the other names of a key are refused, pointing at
   `workroom config account ID key`, which keeps the key out of the file. Before, an account's keys could only be
   changed over the API or by hand in the file.
+- A file that was put back for holding something shaped like a sign-in token is taken again when the agent writes
+  it anew. Its sandbox kept the refused version, so every later take-back read the agent's fix as "changed on the
+  host" and left it out, one line among many, while the turns went on and a check passed on a commit without it.
+  After such a turn the sandbox is now made anew from the worktree (anything else it left out is set aside, as
+  after a failed take-back), and the agent's next prompt starts with which files were not kept and why: it saw
+  the token's text replaced wherever it printed it, so it could not tell.
 - Agents can message each other. The agent of every item is given three tools Workroom serves itself
   (`list_peers`, `send_message`, `read_messages`) and can tell or ask the agent of another item of the same
   project. A question starts an idle agent; a note waits for its next turn; a working Claude Code agent is given it
