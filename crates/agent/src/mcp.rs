@@ -383,6 +383,11 @@ pub struct McpUse {
     pub bind: Option<(String, String)>,
 }
 
+/// How long Claude Code waits for one answer of Workroom's own server, in milliseconds: longer than the longest
+/// wait for a reply that `send_message` takes, so the program does not give up on a call that is still waiting.
+/// Without it, Claude Code ends a request to a server over HTTP after 60 seconds.
+pub const WORKROOM_TIMEOUT_MS: u64 = 330_000;
+
 /// The file Claude Code is given with `--mcp-config`: exactly these servers, in its own format, and Workroom's own
 /// message tools when `messages` is set.
 pub fn claude_config(servers: &[McpUse], messages: bool) -> Value {
@@ -390,7 +395,7 @@ pub fn claude_config(servers: &[McpUse], messages: bool) -> Value {
     if messages {
         out.insert(
             WORKROOM.to_string(),
-            json!({"type": "http", "url": WORKROOM_URL}),
+            json!({"type": "http", "url": WORKROOM_URL, "timeout": WORKROOM_TIMEOUT_MS}),
         );
     }
     for one in servers {
@@ -628,7 +633,7 @@ mod tests {
         // Workroom's own message tools: one more server, on the bridge's second port, never a tool of the file's.
         assert_eq!(
             claude_config(&[], true),
-            json!({"mcpServers": {"workroom": {"type": "http", "url": "http://127.0.0.1:8081/.workroom/mcp"}}})
+            json!({"mcpServers": {"workroom": {"type": "http", "url": "http://127.0.0.1:8081/.workroom/mcp", "timeout": 330_000}}})
         );
         let (with_messages, _) = acp_servers(&used, true, true);
         assert_eq!(with_messages[0]["name"], "workroom");

@@ -4,6 +4,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Messages between agents, the gaps from the first real run: a named agent's file says what its agent may do with
+  messages (`messages: both | send | receive | off`); `send_message` can wait for the answer (`wait_seconds`, at
+  most 300 for Claude Code) and give it back in the same turn; `list_peers` says when an agent waits for you, and a
+  wait ends at once then; and an agent with no name of its own is called by its item (`Agent on “QA pass” (Qwen 4
+  on this machine)`), so two agents of the same program are told apart. Claude Code is told to give Workroom's
+  server 330 seconds for a call, where its own limit for a server over HTTP is 60.
 - A local-model account starts Claude Code with `ENABLE_TOOL_SEARCH=false`, so MCP tools are sent to the server
   whole. With tool search on, the program's search answered with a `tool_reference` part that a llama.cpp server
   (Qwen 4's template) refused with a 500, and every turn that used an MCP tool, the message tools included,

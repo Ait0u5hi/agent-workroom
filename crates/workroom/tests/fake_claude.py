@@ -48,6 +48,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
   wr TOOL JSON             ask to use Workroom's own tool `mcp__workroom__TOOL` with the input JSON, as the real program
                            names and asks about an MCP tool; if allowed, call it on the `workroom` server of the list
                            (streamable HTTP: initialize, the initialized notice, then tools/call) and say what it said
+  answer TEXT              answer the last message of the prompt that asks for an answer with TEXT, as a note
   bounce                   answer the last message of the prompt that asks for an answer, with one that asks again
                            (`bounce` and the number answered), so two stand-ins answer each other until stopped
   blocks                   say what the person's message held besides text (images, with their type and size) and how
@@ -470,6 +471,15 @@ for raw in prompt.split("\n"):
         except ValueError as e:
             arguments = {"not json": str(e)}
         last = wr(name, arguments); say(last)
+    elif verb == "answer":
+        import re
+        asked = re.findall(r"use send_message with to=(\d+) and reply_to=(\d+)", prompt)
+        if not asked:
+            last = "nothing to answer"
+        else:
+            to, answered = asked[-1]
+            last = wr("send_message", {"to": int(to), "reply_to": int(answered), "text": rest})
+        say(last)
     elif verb == "bounce":
         import re
         asked = re.findall(r"use send_message with to=(\d+) and reply_to=(\d+)", prompt)

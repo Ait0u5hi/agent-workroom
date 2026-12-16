@@ -458,9 +458,10 @@ mode: ask
 Look for what the change breaks before what it adds.
 ```
 
-Only the keys shown are read, each one line, and two more: `account`, the id of an [account](#accounts) of the same
-`kind`, whose login its tasks run with, and `tools`, the ids of the [tools](#tools-mcp-servers) its tasks are given.
-A file with another key, a `kind` Workroom does not know, an account or a tool that is not in the settings file, or
+Only the keys shown are read, each one line, and three more: `account`, the id of an [account](#accounts) of the same
+`kind`, whose login its tasks run with, `tools`, the ids of the [tools](#tools-mcp-servers) its tasks are given, and
+`messages`, what its agent may do with [messages between agents](messages.md#each-agents-own-say): `both` (the
+default), `send`, `receive` or `off`. A file with another key, a `kind` Workroom does not know, an account or a tool that is not in the settings file, or
 a mode that is not one of the three is listed with what is wrong and not used. A named agent holds no sign-in, key, machine name or
 path, so the folder can be copied to another machine. It cannot widen what an agent may do: the person's rules and the
 sandbox decide that, as for any task. Each change made from the page is in the record, with the whole file; a removed
