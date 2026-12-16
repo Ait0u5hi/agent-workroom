@@ -1,0 +1,104 @@
+// An item's place in a workflow of the person's own, on its page: the step it is in and why it waits; Run this step
+// again after its agent ended with no outcome; Move to another step; and an outcome chosen with a reason, which is
+// given to the next agent.
+//   node pages-flow.mjs WORKROOM [PICTURE-FOLDER]
+import { startWorkroom, sleep } from "./kitpage.mjs";
+
+const w = await startWorkroom("pages-flow");
+const { b, ok, get, post } = w;
+const pid = w.project.id;
+const FLOW = `schema: 1
+id: make-and-look
+name: Make and look
+start: make
+
+steps:
+  - id: make
+    name: Making
+    category: active
+    on:
+      enter: [start_agent]
+      turn_end: [use_outcome]
+    outcomes:
+      done: look
+
+  - id: look
+    name: Looking
+    category: waiting
+    on:
+      enter: [wait_for_person]
+    outcomes:
+      good: finished
+      again: make
+
+  - id: finished
+    name: Finished
+    category: done
+`;
+const flowOf = async (id) => (await get(`/api/tasks/${id}`)).workflow;
+const waitFor = async (fn, what, ms = 30000) => {
+  for (let t = 0; t < ms; t += 200) { if (await fn()) return; await sleep(200); }
+  throw new Error(`waited for ${what}`);
+};
+async function pick(css, words) {
+  await b.click(`${css} button`);
+  await b.until(`[...document.querySelectorAll('[data-slot=command-item]')].some((e) => e.innerText.split('\\n')[0].trim() === ${JSON.stringify(words)})`, `${words} in the menu`);
+  await b.evaluate(`[...document.querySelectorAll('[data-slot=command-item]')].find((e) => e.innerText.split('\\n')[0].trim() === ${JSON.stringify(words)}).click()`);
+  await sleep(200);
+}
+const moves = async (id) => (await get(`/api/record?task=${id}`)).entries.filter((e) => e.action === "task.move");
+
+try {
+  await post("/api/orgs/default/workflows", { text: FLOW });
+  const id = (await post("/api/tasks", { project_id: pid, title: "Write the notice", prompt: "say hi", workflow: "make-and-look" })).id;
+  // The stand-in agent reports no outcome word, so the workflow stops for the person.
+  await waitFor(async () => (await flowOf(id)).needs_person, "the workflow to stop for the person");
+  await b.goto(`${w.url}#task-${id}`);
+  await b.wait("#t-flow", 20000);
+  ok((await b.text("#t-flow-step")) === "Making", "the item's page names the step it is in", await b.text("#t-flow"));
+  ok((await b.text("#t-flow-why")).length > 10, "it says why the workflow stopped", await b.text("#t-flow-why"));
+  ok(await b.evaluate("!!document.querySelector('#t-flow [data-outcome=done]')"), "the step's outcome is offered as a button");
+  await w.shot?.("flow-stopped.png");
+
+  // Run this step again: the step is entered once more, by the person, and its agent runs again.
+  await b.click("#t-flow-again");
+  await waitFor(async () => (await moves(id)).some((m) => m.detail.again === true && m.actor === "person"), "the run again in the record");
+  const turns = async () => (await get(`/api/tasks/${id}`)).turns.length;
+  await waitFor(async () => (await turns()) >= 2 && (await flowOf(id)).needs_person, "the step's agent to run again");
+  ok(true, "Run this step again enters the step once more and starts its agent");
+
+  // Move to another step by hand.
+  await b.wait("#t-flow-move", 10000);
+  await pick("#t-flow-move", "Looking");
+  await waitFor(async () => (await flowOf(id)).step.id === "look", "the move");
+  await b.until("document.querySelector('#t-flow-step')?.innerText === 'Looking'", "the page to show the new step");
+  ok(true, "Move to puts the item in the step picked");
+  await b.until("!!document.querySelector('#t-flow [data-outcome=good]')", "the waiting step's outcomes");
+  await w.shot?.("flow-waiting.png");
+
+  // An outcome chosen with a reason.
+  await b.click("#t-flow [data-outcome=good]");
+  await b.wait("#t-flow-reason");
+  await b.type("#t-flow-reason", "Reads well.");
+  await b.click("#t-flow-choose");
+  await waitFor(async () => (await flowOf(id)).step.id === "finished", "the outcome");
+  const chosen = (await get(`/api/record?task=${id}`)).entries.filter((e) => e.action === "task.outcome" || e.action === "workflow.outcome");
+  ok((await flowOf(id)).step.id === "finished", "choosing an outcome moves the item where it leads", JSON.stringify(chosen).slice(0, 300));
+  await b.until("document.querySelector('#t-flow-step')?.innerText === 'Finished'", "the page to show the last step");
+  ok(!(await b.evaluate("!!document.querySelector('#t-flow-again') || !!document.querySelector('#t-flow [data-outcome]')")), "a final step offers nothing to run or choose");
+
+  // A task on the built-in workflow has no bar.
+  const plain = (await post("/api/tasks", { project_id: pid, title: "Plain one", prompt: "say hi", workflow: "simple" })).id;
+  await b.goto(`${w.url}#task-${plain}`);
+  await b.wait(`#t-key[data-id="${plain}"]`, 20000);
+  await sleep(300);
+  ok(!(await b.evaluate("!!document.querySelector('#t-flow')")), "a task on the built-in workflow shows no workflow bar");
+
+  // A phone: the bar fits.
+  await b.viewport(390, 844);
+  await b.goto(`${w.url}#task-${id}`);
+  await b.wait("#t-flow", 20000);
+  ok(await b.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"), "the item's page with its workflow bar has no sideways scroll on a phone");
+  await b.viewport();
+} catch (e) { await w.done(e); }
+await w.done();

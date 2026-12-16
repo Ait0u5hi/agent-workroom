@@ -663,7 +663,7 @@ const WORD_RULE: &str = "a lower-case letter, then lower-case letters, digits an
 
 /// A prompt's path as it is written: inside the organization's folder by its words alone. Where links lead is
 /// looked at when the organization is known (`check_in`).
-fn prompt_path_ok(path: &str) -> Result<(), String> {
+pub fn prompt_path_ok(path: &str) -> Result<(), String> {
     if path.is_empty() || path.len() > 200 {
         return Err("prompt is a short path to a file in the organization's folder".into());
     }
@@ -1674,7 +1674,7 @@ pub fn default_of(root: &Path, org: &str) -> &'static str {
 }
 
 /// Write `text` to `path` whole: to a file beside it, then moved into place.
-fn write_whole(path: &Path, text: &str) -> Result<(), String> {
+pub fn write_whole(path: &Path, text: &str) -> Result<(), String> {
     let dir = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     let name = path

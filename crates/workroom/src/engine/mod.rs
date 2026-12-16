@@ -50,6 +50,7 @@ mod mcp;
 mod messages;
 mod orgs;
 mod probe;
+mod prompts;
 mod recover;
 mod restart;
 mod session;
@@ -290,7 +291,10 @@ fn write_line(stdin: &Mutex<Option<ChildStdin>>, line: &str) -> Result<(), Strin
         .map_err(|e| format!("could not write to the agent: {e}"))
 }
 
-/// The first line of a prompt as a commit subject: cut on a character, with nothing added but the cut mark.
+/// The first line of a text as a short subject (a commit's, a chat's name), with nothing added but the cut mark.
+///
+/// A line that is too long is cut between words, at the last space that keeps at least half of it, so no word is
+/// cut in two; a line with no such space (one long word, a URL) is cut where it must be.
 fn subject_line(text: &str, max: usize) -> String {
     let first = text.lines().next().unwrap_or("").trim();
     if first.len() <= max {
@@ -300,7 +304,15 @@ fn subject_line(text: &str, max: usize) -> String {
     while at > 0 && !first.is_char_boundary(at) {
         at -= 1;
     }
-    format!("{}…", first[..at].trim_end())
+    let cut = &first[..at];
+    // Cut just before a space, it ends on a whole word already.
+    let cut = match cut.rfind(char::is_whitespace) {
+        _ if first[at..].starts_with(char::is_whitespace) => cut,
+        Some(space) if space >= max / 2 => &cut[..space],
+        _ => cut,
+    };
+    let cut = cut.trim_end_matches(|c: char| c.is_whitespace() || ",;:-–—(".contains(c));
+    format!("{cut}…")
 }
 
 /// Does a file still have both sides of a merge marked in it?
@@ -1502,6 +1514,36 @@ fn deny_response(request_id: &str, message: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_subject_is_cut_between_words() {
+        assert_eq!(subject_line("Fix the board", 60), "Fix the board");
+        assert_eq!(subject_line("  Fix the board  \nmore", 60), "Fix the board");
+        assert_eq!(
+            subject_line("Make the reply box grow with its text", 20),
+            "Make the reply box…"
+        );
+        // Ending on a whole word already: nothing more is taken off.
+        assert_eq!(
+            subject_line("Make the reply box grow", 18),
+            "Make the reply box…"
+        );
+        // A comma or dash left at the end goes with the cut.
+        assert_eq!(
+            subject_line("Mend it, then check the rest of it", 10),
+            "Mend it…"
+        );
+        // One long word is cut where it must be, on a character.
+        assert_eq!(
+            subject_line(&"é".repeat(40), 11),
+            format!("{}…", "é".repeat(5))
+        );
+        // A space too early would lose most of the line: the cut stays on the character.
+        assert_eq!(
+            subject_line("A verylongwordthatgoeson", 12),
+            "A verylongwo…"
+        );
+    }
 
     #[test]
     fn a_command_that_is_shown_can_be_pasted() {
