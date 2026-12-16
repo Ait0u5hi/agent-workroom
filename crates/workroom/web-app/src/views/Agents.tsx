@@ -35,6 +35,8 @@ function Editor({ start, kinds, programs, onDone }: { start: Named; kinds: any[]
   const models: { value: string; name: string }[] = programs.find((p) => p.kind === a.kind)?.models ?? [];
   const efforts: string[] = programs.find((p) => p.kind === a.kind)?.efforts?.length ? programs.find((p) => p.kind === a.kind).efforts : EFFORTS;
   const save = async () => {
+    if (busy) return;
+    if (!a.name.trim()) { document.getElementById("ag-name")?.focus(); return; }
     setBusy(true);
     const r = await act(() => api("POST", start.id ? `/api/agents/${start.id}` : "/api/agents", a), start.id ? `Saved ${a.name}.` : `Added ${a.name}.`);
     setBusy(false);
@@ -63,7 +65,7 @@ function Editor({ start, kinds, programs, onDone }: { start: Named; kinds: any[]
         placeholder="Standing instructions in your own words, given to the agent with every task it starts. Your rules still decide what it may do." /></label>
       <div className="row"><span className="grow"></span>
         <button type="button" onClick={onDone}>Cancel</button>
-        <button id="ag-save" type="submit" className="primary" disabled={busy || !a.name.trim()}>{start.id ? "Save" : "Add agent"}</button>
+        <button id="ag-save" type="submit" className="primary">{busy ? "Saving…" : start.id ? "Save" : "Add agent"}</button>
       </div>
     </form>
   );

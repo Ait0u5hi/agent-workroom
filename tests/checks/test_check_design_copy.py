@@ -11,18 +11,29 @@ cd = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cd)
 
 
-def pinned(folder, files):
+def pinned(folder, files, pin="DESIGN-SOURCE"):
     folder = pathlib.Path(folder)
     lines = ["source 0123456789abcdef0123456789abcdef01234567 2026-12-14", "system helm", "kernel 0.2.0"]
     for name, text in files.items():
         (folder / name).write_text(text)
         lines.append(f"sha256 {hashlib.sha256(text.encode()).hexdigest()}  {name}")
-    (folder / "DESIGN-SOURCE").write_text("\n".join(lines) + "\n")
+    (folder / pin).write_text("\n".join(lines) + "\n")
 
 
 class TestDesignCopy(unittest.TestCase):
     def test_the_committed_copy_matches_its_pin(self):
         self.assertEqual(cd.problems(ROOT / "crates" / "workroom" / "web" / "design"), [])
+
+    def test_the_committed_kit_matches_its_pin(self):
+        self.assertEqual(cd.problems(ROOT / "crates" / "workroom" / "web-app" / "src" / "components" / "workbench", "KIT-SOURCE"), [])
+
+    def test_a_kit_file_changed_here_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            pinned(d, {"picker.tsx": "export {}\n"}, "KIT-SOURCE")
+            self.assertEqual(cd.problems(d, "KIT-SOURCE"), [])
+            pathlib.Path(d, "picker.tsx").write_text("export const x = 1\n")
+            self.assertEqual(cd.problems(d, "KIT-SOURCE"), ["picker.tsx: changed here; change it at the design source and export again"])
+            self.assertEqual(cd.problems(d), ["DESIGN-SOURCE: missing"])
 
     def test_a_copy_as_pinned_passes(self):
         with tempfile.TemporaryDirectory() as d:

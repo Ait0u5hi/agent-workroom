@@ -1,11 +1,27 @@
-// The page's shell: the top bar, the left column, a phone's tab bar and More sheet, the toast, and which view shows.
-// Each part fills an element the page already has (index.html keeps their places in the frame and its dialogs), so the
-// page's styles and checks read them as before. Every view and dialog of the page is drawn from here.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+// The page's shell: the frame (#app), the side column, the top bar, a phone's tab bar, the toast strip, and which view
+// shows. The frame, side column and top bar are built from the design kit and shadcn/ui (`.kit`); the views, a task and
+// the dialogs are still page.css's own parts (`.legacy` islands) and are drawn into the frame here. Every view and
+// dialog of the page is drawn from here.
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import {
+  Bot, Building2, Check, ChevronsUpDown, FolderGit2, FolderPlus, Inbox, LayoutDashboard, ListChecks, Menu, MessageSquare,
+  Moon, MoreHorizontal, Plus, Search, Settings as SettingsIcon, ShieldCheck, ShieldAlert, ScrollText, Sun, Wand2,
+} from "lucide-react";
+import {
+  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupLabel, SidebarHeader,
+  SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarProvider, useSidebar,
+} from "@/components/ui/sidebar";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Button } from "@/components/ui/button";
+import { logAction } from "@/components/workbench/log";
+import { cn } from "@/lib/utils";
 import { reloadSoon, useAppState } from "../lib/appState";
-import { Icon } from "../lib/icons";
-import { go, useRoute, VIEWS, type View } from "../lib/route";
+import { setOrg, useOrg } from "../lib/org";
+import { go, useRoute, type View } from "../lib/route";
+import { isDark, setTheme } from "../lib/theme";
 import { stageOf, when } from "../lib/words";
 import { live, type LiveStatus } from "../live";
 import { StatePill, TaskView, type Tab } from "../task/TaskView";
@@ -23,7 +39,8 @@ import { openSettings, ProjectSettingsDialog, SettingsDialog } from "../views/Se
 import { openSetup, Setup } from "../views/Setup";
 
 type Task = any; // eslint-disable-line @typescript-eslint/no-explicit-any
-const STAGE_DOT: Record<string, string> = { asks: "warn", failed: "bad", yours: "warn", running: "info", finished: "", new: "", other: "", chat: "" };
+type Icon = ComponentType<{ className?: string }>;
+const STAGE_DOT: Record<string, string> = { asks: "bg-wb-s-amber", failed: "bg-wb-s-red", yours: "bg-wb-s-amber", running: "bg-wb-bright wb-live", finished: "bg-wb-dim", new: "bg-wb-dim", other: "bg-wb-dim", chat: "bg-wb-dim" };
 const byId = (id: string) => document.getElementById(id);
 
 // The page says when it has read Workroom's state the first time; until then no view is chosen.
@@ -40,32 +57,29 @@ export function openTask(id: number, tab?: Tab) {
   go(`task-${id}`);
 }
 
+// An element the shell draws, kept once it is there, for the parts that are handed their own frame.
+function usePlace(): [HTMLElement | null, (el: HTMLElement | null) => void] {
+  const [el, setEl] = useState<HTMLElement | null>(null);
+  return [el, setEl];
+}
+
 export function Shell() {
   const st = useAppState();
   const route = useRoute();
   const isReady = useReady();
-  const [more, setMore] = useState(0);
-  const els = useMemo(() => ({ top: byId("top"), side: byId("side"), tabbar: byId("tabbar"), more: byId("more"), toast: byId("toast"), task: byId("task"),
-    cockpit: byId("view-cockpit"), needs: byId("view-needs"), tasks: byId("view-tasks"),
-    agents: byId("view-agents"), record: byId("view-record"), sandbox: byId("view-sandbox"), main: byId("main"),
-    taskDialog: byId("task-dialog"), projectDialog: byId("project-dialog"), projectCheck: byId("project-check"), consent: byId("consent"),
-    consentBanner: byId("consent-banner"), settings: byId("settings"), projectSettings: byId("project-settings"), setup: byId("setup") }), []);
+  const [cockpit, cockpitRef] = usePlace();
+  const [task, taskRef] = usePlace();
+  const [toast, toastRef] = usePlace();
+  const [banner, bannerRef] = usePlace();
+  const els = useMemo(() => ({ taskDialog: byId("task-dialog"), projectDialog: byId("project-dialog"), projectCheck: byId("project-check"), consent: byId("consent"),
+    settings: byId("settings"), projectSettings: byId("project-settings"), setup: byId("setup") }), []);
   const projectName = (id: number) => placeName(st, id);
   const openId = route.view === "task" ? route.task : null;
   useNoticeWaiting(st, openId);
 
   // The record is checked again a few seconds after a step that writes to it.
   useEffect(() => live.listen({ event: (e) => { if (["state", "ask", "answer", "check"].includes(e.kind)) recordSoon(); } }), []);
-
-  // One view at a time beside the left column: the address says which. A task fills the main column.
-  useLayoutEffect(() => {
-    if (!isReady) return;
-    for (const v of VIEWS) byId(`view-${v}`)?.toggleAttribute("hidden", v !== route.view);
-    if (els.task) els.task.hidden = route.view !== "task";
-    els.main?.classList.toggle("full", route.view === "task");
-    if (els.more) els.more.hidden = true;
-    if (route.view === "task") reloadSoon();
-  }, [isReady, route, els]);
+  useEffect(() => { if (isReady && route.view === "task") reloadSoon(); }, [isReady, route]);
 
   // Escape closes the open dialogs, but not "Before you start" or the setup steps, which are closed by their buttons.
   useEffect(() => {
@@ -84,24 +98,31 @@ export function Shell() {
     return () => document.removeEventListener("keydown", keys);
   }, []);
 
-  const openMore = () => { setMore((n) => n + 1); if (els.more) els.more.hidden = false; };
+  // One view at a time: the address says which. Until the state is read the first time, the Cockpit's place shows.
+  const shows = (v: View) => (isReady ? route.view === v : v === "cockpit");
   const taskWant = want && route.view === "task" ? want : undefined;
   return (
-    <>
-      {els.top && createPortal(<Top st={st} projectName={projectName} />, els.top)}
-      {els.side && createPortal(<Side st={st} view={route.view} openId={openId} />, els.side)}
-      {els.tabbar && createPortal(<TabBar st={st} view={route.view} onMore={openMore} />, els.tabbar)}
-      {els.more && createPortal(<More key={more} el={els.more} st={st} projectName={projectName} />, els.more)}
-      {els.toast && createPortal(<Toast el={els.toast} />, els.toast)}
-      {els.cockpit && createPortal(<Cockpit el={els.cockpit} />, els.cockpit)}
-      {els.needs && createPortal(<NeedsView />, els.needs)}
-      {els.tasks && createPortal(<TasksView />, els.tasks)}
-      {/* These read afresh each time they are opened, so each opening draws them anew. */}
-      {els.agents && isReady && route.view === "agents" && createPortal(<AgentsView key={route.n} />, els.agents)}
-      {els.record && isReady && route.view === "record" && createPortal(<RecordView key={route.n} />, els.record)}
-      {els.sandbox && isReady && route.view === "sandbox" && createPortal(<SandboxView />, els.sandbox)}
-      {els.task && isReady && route.view === "task" && route.task !== null && createPortal(<TaskView key={route.task} id={route.task} frame={els.task} want={taskWant} />, els.task)}
-      {els.consentBanner && createPortal(<ConsentBanner el={els.consentBanner} />, els.consentBanner)}
+    <SidebarProvider className="min-h-0 flex-1">
+      <Side st={st} view={route.view} openId={openId} />
+      <div data-slot="sidebar-inset" className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+        <Top st={st} projectName={projectName} />
+        <div id="consent-banner" ref={bannerRef} className="banner bad legacy" hidden></div>
+        <main id="main" className={cn("legacy", route.view === "task" && isReady && "full")}>
+          <section id="view-cockpit" ref={cockpitRef} className="view" hidden={!shows("cockpit")}>{cockpit && <Cockpit el={cockpit} />}</section>
+          <section id="view-needs" className="view" hidden={!shows("needs")}><NeedsView /></section>
+          <section id="view-tasks" className="view" hidden={!shows("tasks")}><TasksView /></section>
+          {/* These read afresh each time they are opened, so each opening draws them anew. */}
+          <section id="view-agents" className="view" hidden={!shows("agents")}>{isReady && route.view === "agents" && <AgentsView key={route.n} />}</section>
+          <section id="view-record" className="view" hidden={!shows("record")}>{isReady && route.view === "record" && <RecordView key={route.n} />}</section>
+          <section id="view-sandbox" className="view" hidden={!shows("sandbox")}>{isReady && route.view === "sandbox" && <SandboxView />}</section>
+          <div id="task" ref={taskRef} className="view" hidden={!shows("task")}>
+            {task && isReady && route.view === "task" && route.task !== null && <TaskView key={route.task} id={route.task} frame={task} want={taskWant} />}
+          </div>
+        </main>
+        <div id="toast" ref={toastRef} className="legacy" hidden>{toast && <Toast el={toast} />}</div>
+        <TabBar st={st} view={route.view} />
+      </div>
+      {banner && createPortal(<ConsentBanner el={banner} />, banner)}
       {els.taskDialog && createPortal(<NewTask el={els.taskDialog} />, els.taskDialog)}
       {els.projectDialog && createPortal(<AddProjectDialog />, els.projectDialog)}
       {els.projectCheck && createPortal(<ProjectCheckDialog />, els.projectCheck)}
@@ -109,7 +130,7 @@ export function Shell() {
       {els.projectSettings && createPortal(<ProjectSettingsDialog />, els.projectSettings)}
       {els.consent && createPortal(<ConsentDialog />, els.consent)}
       {els.setup && createPortal(<Setup />, els.setup)}
-    </>
+    </SidebarProvider>
   );
 }
 
@@ -117,14 +138,24 @@ export function Shell() {
 
 function Top({ st, projectName }: { st: any; projectName: (id: number) => string }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   return (
-    <>
-      <div className="brand"><span className="logo"><Icon name="logo" /></span>Workroom</div>
+    <header id="top" className="kit flex h-13 flex-none items-center gap-2 border-b border-border/70 bg-background/80 px-3 backdrop-blur-md max-[640px]:pt-[env(safe-area-inset-top)] min-[641px]:px-5">
+      <MenuButton />
       <Jump st={st} projectName={projectName} />
-      <span className="grow"></span>
+      <span className="flex-1"></span>
       <WallButton st={st} />
       <RecordButton />
       <LiveChip />
-    </>
+    </header>
+  );
+}
+
+// A phone opens the side column from the top bar too.
+function MenuButton() {
+  const { setOpenMobile } = useSidebar();
+  return (
+    <Button variant="ghost" size="icon" className="min-[641px]:hidden" aria-label="Open the side column" onClick={() => { logAction("nav.toggle"); setOpenMobile(true); }}>
+      <Menu />
+    </Button>
   );
 }
 
@@ -138,13 +169,16 @@ function usePlaced(id: string) {
       if ((e as ToggleEvent).newState !== "open") return;
       const r = document.querySelector(`[popovertarget="${id}"]`)!.getBoundingClientRect();
       pop.style.top = `${Math.round(r.bottom + 6)}px`;
-      pop.style.left = `${Math.round(Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8)))}px`;
+      pop.style.left = `${Math.round(Math.max(8, Math.min(r.right - pop.offsetWidth, innerWidth - pop.offsetWidth - 8)))}px`;
     };
     pop.addEventListener("toggle", place);
     return () => pop.removeEventListener("toggle", place);
   }, [id]);
   return ref;
 }
+
+const CHIP = "wb-press inline-flex h-8 flex-none items-center gap-1.5 rounded-full border px-3 font-mono text-[11.5px] whitespace-nowrap transition-colors duration-(--wb-dur-micro) hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-[640px]:hidden";
+const POP = "wb-float m-0 w-[min(380px,calc(100vw-16px))] rounded-2xl border bg-popover p-4 text-popover-foreground text-sm [inset:auto] fixed";
 
 // Where agents run, in a few words, with the detail in its popover.
 export function wallWords(st: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -155,13 +189,18 @@ export function wallWords(st: any) { // eslint-disable-line @typescript-eslint/n
 function WallButton({ st }: { st: any }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const pop = usePlaced("wall-pop");
   const { fenced, words } = wallWords(st);
+  const Ic = !st || fenced ? ShieldCheck : ShieldAlert;
   return (
     <>
-      <button id="agent-line" className={`chip ${!st || fenced ? "" : "bad"}`} type="button" popoverTarget="wall-pop" aria-haspopup="dialog">{st ? <Icon name="shield" /> : null}{words}</button>
-      <div id="wall-pop" className="pop" popover="auto" aria-label="Where agents run" ref={pop}>
-        <h4>Where agents run</h4>
-        {st ? <SandboxFacts /> : null}
-        <div className="row spaced"><button type="button" onClick={() => { pop.current?.hidePopover(); go("sandbox"); }}>Open the Sandbox page</button></div>
+      <button id="agent-line" className={cn(CHIP, !st || fenced ? "border-border text-muted-foreground" : "border-wb-s-red/40 bg-wb-s-red-bg text-wb-s-red")} type="button" popoverTarget="wall-pop" aria-haspopup="dialog">
+        {st ? <Ic className="size-3.5" /> : null}{words}
+      </button>
+      <div id="wall-pop" className={POP} popover="auto" aria-label="Where agents run" ref={pop}>
+        <h4 className="mb-2 font-display text-base font-bold tracking-tight">Where agents run</h4>
+        {st ? <div className="legacy"><SandboxFacts /></div> : null}
+        <div className="mt-3 flex justify-end">
+          <Button variant="outline" onClick={() => { pop.current?.hidePopover(); go("sandbox"); }}>Open the Sandbox page</Button>
+        </div>
       </div>
     </>
   );
@@ -179,16 +218,17 @@ function RecordButton() {
   const { ok, words } = recordWords(q);
   return (
     <>
-      <button id="record-pill" className={`chip ${ok === null ? "" : ok ? "ok" : "bad"}`} type="button" popoverTarget="record-pop" aria-haspopup="dialog">{ok === null ? null : <Icon name={ok ? "yes" : "no"} />}{words}</button>
-      <div id="record-pop" className="pop" popover="auto" aria-label="The record" ref={pop}>
-        <h4>The record of every step</h4>
-        <p className="small">{q.isError ? `It cannot be read: ${(q.error as Error).message}` : !v ? "Not checked yet."
+      <button id="record-pill" className={cn(CHIP, ok === null ? "border-border text-muted-foreground" : ok ? "border-wb-s-green/30 bg-wb-s-green-bg text-wb-s-green" : "border-wb-s-red/40 bg-wb-s-red-bg text-wb-s-red")}
+        type="button" popoverTarget="record-pop" aria-haspopup="dialog">{ok === null ? <ScrollText className="size-3.5" /> : ok ? <Check className="size-3.5" /> : <ShieldAlert className="size-3.5" />}{words}</button>
+      <div id="record-pop" className={POP} popover="auto" aria-label="The record" ref={pop}>
+        <h4 className="mb-2 font-display text-base font-bold tracking-tight">The record of every step</h4>
+        <p className="text-muted-foreground">{q.isError ? `It cannot be read: ${(q.error as Error).message}` : !v ? "Not checked yet."
           : v.ok ? `${v.entries} entries, each chained to the one before${v.anchored ? `, all ${v.anchored} matched against the second copy` : ""}. It checks out.`
           : `It does NOT check out: ${(v.problems ?? []).map((p) => p.problem).join("; ")}`}</p>
-        {v?.checked_ts ? <p className="dim small">{`Last checked ${when(v.checked_ts)}.`}</p> : null}
-        <div className="row">
-          <button type="button" className="rec-check" onClick={() => void checkRecord(true)}>Check it all again</button>
-          <button type="button" className="primary rec-open" onClick={() => { pop.current?.hidePopover(); go("record"); }}>Open the record</button>
+        {v?.checked_ts ? <p className="mt-1 font-mono text-xs text-muted-foreground">{`Last checked ${when(v.checked_ts)}.`}</p> : null}
+        <div className="mt-3 flex flex-wrap justify-end gap-2">
+          <Button variant="outline" className="rec-check" onClick={() => void checkRecord(true)}>Check it all again</Button>
+          <Button className="rec-open wb-glow" onClick={() => { pop.current?.hidePopover(); go("record"); }}>Open the record</Button>
         </div>
       </div>
     </>
@@ -198,26 +238,30 @@ function RecordButton() {
 function LiveChip() {
   const [s, setS] = useState<LiveStatus>("offline");
   useEffect(() => live.listen({ status: (x) => { if (x !== "connecting") setS(x); } }), []);
-  return <span id="live" className={`chip ${s === "live" ? "on" : "off"}`} title="The live connection to Workroom">{s}</span>;
+  return (
+    <span id="live" className={cn("inline-flex flex-none items-center gap-1.5 font-mono text-[11px]", s === "live" ? "on text-wb-s-green" : "off text-wb-s-red")} title="The live connection to Workroom">
+      <span className={cn("size-2 rounded-full", s === "live" ? "wb-live bg-wb-s-green" : "bg-wb-s-red")}></span>{s}
+    </span>
+  );
 }
 
 // Jump: a command menu under the box. Typing narrows a list of tasks (by number, title or project) and of things to
 // do or go to; the arrow keys move in it, Enter takes the marked one, Escape closes it. With nothing typed it shows
 // the open tasks, newest first, and every command.
-type Cmd = [icon: string, words: string, help: string, run: () => void, when?: () => boolean];
+type Cmd = [icon: Icon, words: string, help: string, run: () => void, when?: () => boolean];
 function commands(st: any): Cmd[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   return [
-    ["plus", "New task", "A prompt and a project", () => newTask(), () => !!st?.projects?.length],
-    ["chat", "New quick chat", "Ask an agent anything, with no project", () => newTask(CHAT)],
-    ["plus", "Add a project", "A folder agents work in", () => openProjectDialog()],
-    ["grid", "Cockpit", "What runs, what waits, what just happened", () => go("cockpit")],
-    ["inbox", "Needs you", "Every agent that waits on you", () => go("needs")],
-    ["check", "Tasks", "Every task, and the projects' check commands", () => go("tasks")],
-    ["people", "Agents", "Your named agents, and each agent program's sign-in", () => go("agents")],
-    ["link", "Record", "Every step, and whether it checks out", () => go("record")],
-    ["shield", "Sandbox", "Where agents run and what they reach", () => go("sandbox")],
-    ["gear", "Settings", "Rules, network, agent, this browser", () => void openSettings()],
-    ["gear", "Run setup again", "The first-run steps", () => openSetup()],
+    [Plus, "New task", "A prompt and a project", () => newTask(), () => !!st?.projects?.length],
+    [MessageSquare, "New quick chat", "Ask an agent anything, with no project", () => newTask(CHAT)],
+    [FolderPlus, "Add a project", "A folder agents work in", () => openProjectDialog()],
+    [LayoutDashboard, "Cockpit", "What runs, what waits, what just happened", () => go("cockpit")],
+    [Inbox, "Needs you", "Every agent that waits on you", () => go("needs")],
+    [ListChecks, "Tasks", "Every task, and the projects' check commands", () => go("tasks")],
+    [Bot, "Agents", "Your named agents, and each agent program's sign-in", () => go("agents")],
+    [ScrollText, "Record", "Every step, and whether it checks out", () => go("record")],
+    [ShieldCheck, "Sandbox", "Where agents run and what they reach", () => go("sandbox")],
+    [SettingsIcon, "Settings", "Rules, network, agent, this browser", () => void openSettings()],
+    [Wand2, "Run setup again", "The first-run steps", () => openSetup()],
   ];
 }
 type Item = { task?: Task; cmd?: Cmd };
@@ -238,11 +282,12 @@ function Jump({ st, projectName }: { st: any; projectName: (id: number) => strin
   const menu = useRef<HTMLDivElement>(null);
   const items = useMemo(() => jumpResults(st, text, projectName), [st, text]); // eslint-disable-line react-hooks/exhaustive-deps
   const on = Math.max(0, Math.min(at, items.length - 1));
-  useLayoutEffect(() => { if (open) menu.current?.querySelector(`#jump-${on}`)?.scrollIntoView({ block: "nearest" }); }, [open, on]);
+  useEffect(() => { if (open) menu.current?.querySelector(`#jump-${on}`)?.scrollIntoView({ block: "nearest" }); }, [open, on]);
   const run = (i: number) => {
     const it = items[i];
     if (!it) return;
     setOpen(false); setText(""); setAt(0); input.current?.blur();
+    logAction("jump.run", it.task ? { task: it.task.id } : { command: it.cmd![1] });
     if (it.task) go(`task-${it.task.id}`); else it.cmd![3]();
   };
   const keys = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -255,140 +300,259 @@ function Jump({ st, projectName }: { st: any; projectName: (id: number) => strin
     else if (e.key === "Escape") { e.stopPropagation(); if (text) { setText(""); setAt(0); } else { setOpen(false); input.current?.blur(); } }
   };
   const row = (it: Item, i: number) => {
-    const attrs = { id: `jump-${i}`, key: `jump-${i}`, role: "option", className: `jump-item ${i === on ? "on" : ""}`, "aria-selected": i === on,
+    const attrs = { id: `jump-${i}`, key: `jump-${i}`, role: "option", "aria-selected": i === on,
+      className: cn("jump-item grid cursor-pointer grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-2 rounded-lg px-2.5 py-2", i === on && "on bg-muted"),
       onMouseDown: (e: React.MouseEvent) => e.preventDefault(), onMouseMove: () => { if (at !== i) setAt(i); }, onClick: () => run(i) };
-    if (it.task) { const t = it.task; return <div {...attrs} data-task={t.id}><span className="k"><Icon name="inbox" /></span><span className="jt"><b>{t.title}</b><span className="dim">{projectName(t.project_id)}</span></span><StatePill task={t} /></div>; }
+    const body = (Ic: Icon, words: string, help: string) => <>
+      <span className="grid size-7 place-items-center rounded-md bg-muted text-muted-foreground"><Ic className="size-4" /></span>
+      <span className="flex min-w-0 flex-col"><b className="truncate font-semibold">{words}</b><span className="truncate text-xs text-muted-foreground">{help}</span></span>
+    </>;
+    if (it.task) { const t = it.task; return <div {...attrs} data-task={t.id}>{body(MessageSquare, t.title, projectName(t.project_id))}<span className="legacy"><StatePill task={t} /></span></div>; }
     const [ic, words, help] = it.cmd!;
-    return <div {...attrs} data-command={words}><span className="k"><Icon name={ic} /></span><span className="jt"><b>{words}</b><span className="dim">{help}</span></span></div>;
+    return <div {...attrs} data-command={words}>{body(ic, words, help)}</div>;
   };
   const tasks = items.filter((x) => x.task), cmds = items.filter((x) => x.cmd);
+  const head = "px-2.5 pb-1 pt-2 font-mono text-[11px] text-muted-foreground";
   return (
-    <div className="jump-wrap">
-      <label className="jump"><Icon name="search" />
+    <div className="relative w-[min(420px,40vw)] max-[640px]:hidden">
+      <label className="flex h-9 items-center gap-2 rounded-full border bg-card px-3.5 text-muted-foreground transition-colors duration-(--wb-dur-micro) focus-within:border-ring">
+        <Search className="size-4 flex-none" />
         <input id="jump" ref={input} type="search" placeholder="Jump to a task or a command" autoComplete="off" spellCheck={false} aria-label="Jump to a task or a command"
+          className="min-w-0 flex-1 text-sm text-foreground focus-visible:outline-none placeholder:text-muted-foreground"
           role="combobox" aria-expanded={open} aria-controls="jump-menu" aria-autocomplete="list" aria-activedescendant={open && items.length ? `jump-${on}` : undefined}
           value={text} onFocus={() => setOpen(true)} onInput={() => { setAt(0); setOpen(true); }} onBlur={() => setOpen(false)} onChange={(e) => { setText(e.target.value); setAt(0); setOpen(true); }} onKeyDown={keys} />
-        <kbd>Ctrl K</kbd></label>
-      <div id="jump-menu" ref={menu} className="jump-menu" role="listbox" aria-label="Tasks and commands" hidden={!open}>
+        <kbd className="rounded border bg-muted px-1.5 font-mono text-[11px]">Ctrl K</kbd>
+      </label>
+      <div id="jump-menu" ref={menu} className="wb-float wb-enter absolute left-0 top-[calc(100%+6px)] z-30 max-h-[min(70vh,540px)] w-[max(100%,460px)] overflow-y-auto rounded-2xl border bg-popover p-1.5 text-sm text-popover-foreground" role="listbox" aria-label="Tasks and commands" hidden={!open}>
         {!open ? null : items.length ? <>
-          {tasks.length ? <div className="jump-sec">{text.trim() ? "Tasks" : "Open tasks"}</div> : null}
+          {tasks.length ? <div className={head}>{text.trim() ? "Tasks" : "Open tasks"}</div> : null}
           {tasks.map((it) => row(it, items.indexOf(it)))}
-          {cmds.length ? <div className="jump-sec">Go to or do</div> : null}
+          {cmds.length ? <div className={head}>Go to or do</div> : null}
           {cmds.map((it) => row(it, items.indexOf(it)))}
-        </> : <div className="jump-none">{`No task or command matches "${text.trim()}".`}</div>}
+        </> : <div className="p-3 text-muted-foreground">{`No task or command matches "${text.trim()}".`}</div>}
       </div>
     </div>
   );
 }
 
-// ------------------------------------------------------------------ the left column and a phone's tab bar
+// ------------------------------------------------------------------ the side column and a phone's tab bar
 
 function needsOf(st: any): number { // eslint-disable-line @typescript-eslint/no-explicit-any
   return (st?.tasks ?? []).filter((t: Task) => ["asks", "failed", "yours"].includes(stageOf(t))).length;
 }
-function NavItem({ view, now, icon, words, children }: { view: View; now: View; icon: string; words: string; children?: React.ReactNode }) {
-  return <button className={`nav-item ${view === now ? "on" : ""}`} data-view={view} type="button" onClick={() => go(view)}><Icon name={icon} />{words}{children}</button>;
+
+// A place in the side column. On a phone, going there also closes the column.
+function NavItem({ view, now, icon: Ic, words, count, countId, warn }: { view: View; now: View; icon: Icon; words: string; count?: number | string; countId?: string; warn?: boolean }) {
+  const { setOpenMobile } = useSidebar();
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton isActive={view === now} data-view={view} className={cn("nav-item h-9", view === now && "on")}
+        onClick={() => { logAction("nav.open", { id: view }); setOpenMobile(false); go(view); }}>
+        <Ic className={cn(view === now && "text-primary")} /><span>{words}</span>
+      </SidebarMenuButton>
+      {count !== undefined && <SidebarMenuBadge id={countId} hidden={warn && !count}
+        className={cn("font-mono text-[11px] wb-num", warn && "rounded-full bg-wb-s-amber-bg px-1.5 text-wb-s-amber")}>{String(count)}</SidebarMenuBadge>}
+    </SidebarMenuItem>
+  );
 }
 function TaskLink({ t, openId }: { t: Task; openId: number | null }) {
+  const { setOpenMobile } = useSidebar();
   return (
-    <button className={`tnav ${t.id === openId ? "open" : ""}`} type="button" data-task={t.id} onClick={() => go(`task-${t.id}`)}>
-      <span className={`dot ${STAGE_DOT[stageOf(t)]}`}></span><span className="t">{t.title}</span>
-    </button>
-  );
-}
-// The left column: where to go, and every task under its project, with a dot for where it stands.
-function Side({ st, view, openId }: { st: any; view: View; openId: number | null }) { // eslint-disable-line @typescript-eslint/no-explicit-any
-  const needs = needsOf(st);
-  const projects: any[] = st?.projects ?? []; // eslint-disable-line @typescript-eslint/no-explicit-any
-  const tasks: Task[] = st?.tasks ?? [];
-  return (
-    <>
-      <button id="task-new" className="primary wide" type="button" onClick={() => newTask()}><Icon name="plus" />New task</button>
-      <div className="nav">
-        <NavItem view="cockpit" now={view} icon="grid" words="Cockpit" />
-        <NavItem view="needs" now={view} icon="inbox" words="Needs you"><span id="needs-count" className="count warn" hidden={!needs}>{String(needs)}</span></NavItem>
-        <NavItem view="tasks" now={view} icon="check" words="Tasks"><span id="tasks-count" className="count">{st ? String(tasks.length) : ""}</span></NavItem>
-        <NavItem view="agents" now={view} icon="people" words="Agents" />
-        <NavItem view="record" now={view} icon="link" words="Record" />
-        <NavItem view="sandbox" now={view} icon="shield" words="Sandbox" />
-        <button id="settings-open" className="nav-item" type="button" title="The settings file: see and change it" onClick={() => void openSettings()}><Icon name="gear" />Settings</button>
-      </div>
-      <QuickChats tasks={tasks} openId={openId} />
-      <h3>Tasks by project</h3>
-      <div id="projects">
-        {!st ? null : projects.length ? projects.map((p) => (
-          <div className="project" data-project={p.id} key={p.id}>
-            <div className="pname" title={p.path}><Icon name="branch" /><span>{p.name}</span>
-              <button className="add" type="button" title={`New task in ${p.name}`} aria-label={`New task in ${p.name}`} onClick={() => newTask(p.id)}>+</button></div>
-            {tasks.filter((t) => t.project_id === p.id && t.state !== "merged").map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
-            {tasks.filter((t) => t.project_id === p.id && t.state === "merged").slice(0, 3).map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
-          </div>
-        )) : <div className="empty-note">No project yet.</div>}
-      </div>
-      <button id="project-new" className="nav-item quiet-item" type="button" onClick={() => openProjectDialog()}><Icon name="plus" />Add project</button>
-    </>
-  );
-}
-// Quick chats: the newest few, under a head whose + starts one.
-function QuickChats({ tasks, openId }: { tasks: Task[]; openId: number | null }) {
-  const chats = tasks.filter((t) => t.chat).slice(0, 8);
-  return (
-    <div id="chats" className="project">
-      <div className="pname"><Icon name="chat" /><span>Quick chats</span>
-        <button id="chat-new" className="add" type="button" title="New quick chat, with no project" aria-label="New quick chat" onClick={() => newTask(CHAT)}>+</button></div>
-      {chats.map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
-    </div>
-  );
-}
-function TabBar({ st, view, onMore }: { st: any; view: View; onMore: () => void }) { // eslint-disable-line @typescript-eslint/no-explicit-any
-  const needs = needsOf(st);
-  const tab = (v: View, icon: string, words: string, extra?: React.ReactNode) =>
-    <button className={v === view ? "on" : ""} data-view={v} type="button" onClick={() => go(v)}><Icon name={icon} />{words}{extra}</button>;
-  return (
-    <>
-      {tab("needs", "inbox", "Needs you", <span id="tab-needs-n" className="count warn" hidden={!needs}>{String(needs)}</span>)}
-      {tab("cockpit", "grid", "Cockpit")}
-      <button id="tab-new" className="tab-new" type="button" onClick={() => newTask()}><Icon name="plus" />New task</button>
-      {tab("tasks", "check", "Tasks")}
-      <button id="tab-more" className={["agents", "record", "sandbox"].includes(view) ? "on" : ""} type="button" aria-haspopup="dialog" onClick={onMore}><Icon name="more" />More</button>
-    </>
+    <SidebarMenuItem>
+      <SidebarMenuButton size="sm" isActive={t.id === openId} className={cn("tnav pl-3", t.id === openId && "open")} data-task={t.id}
+        onClick={() => { logAction("nav.task", { id: t.id }); setOpenMobile(false); go(`task-${t.id}`); }}>
+        <span className={cn("dot size-1.5 flex-none rounded-full", STAGE_DOT[stageOf(t)])}></span><span className="t truncate">{t.title}</span>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
   );
 }
 
-// On a phone, what the tab bar has no room for is under More: finding a task, the record, the sandbox, settings. Each
-// opening draws it afresh (an empty search, the open tasks).
-function More({ el, st, projectName }: { el: HTMLElement; st: any; projectName: (id: number) => string }) { // eslint-disable-line @typescript-eslint/no-explicit-any
+// The organization this browser looks at, and the others to switch to.
+function OrgSwitcher() {
+  const { org, orgs } = useOrg();
+  if (!orgs.length) return null;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger id="org-switch" className="wb-press mt-3 flex w-full items-center gap-2 rounded-xl border bg-background/60 px-2.5 py-2 text-left text-sm transition-colors duration-(--wb-dur-micro) hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <span className="grid size-6 flex-none place-items-center rounded-md bg-primary/10 text-primary"><Building2 className="size-3.5" /></span>
+        <span className="min-w-0 flex-1 leading-tight">
+          <span className="block font-mono text-[10.5px] text-muted-foreground">Organization</span>
+          <span className="block truncate font-semibold">{org?.name ?? "Default"}</span>
+        </span>
+        <ChevronsUpDown className="size-4 text-muted-foreground" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent className="w-60">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Organizations</DropdownMenuLabel>
+          {orgs.map((o) => (
+            <DropdownMenuItem key={o.id} data-org={o.id} onClick={() => { logAction("org.switch", { id: o.id }); setOrg(o.id); }}>
+              <Building2 className="size-4" /><span className="flex-1 truncate">{o.name}</span>{o.id === org?.id ? <Check className="size-4 text-primary" /> : null}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+// The side column: what to do first (a new task, a quick chat), where to go, the quick chats and every task under its
+// project, with a dot for where each stands; Settings and the rest at the bottom left. On a phone it is a sheet.
+function Side({ st, view, openId }: { st: any; view: View; openId: number | null }) { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const { setOpenMobile, isMobile } = useSidebar();
+  const needs = needsOf(st);
+  const projects: any[] = st?.projects ?? []; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const tasks: Task[] = st?.tasks ?? [];
+  const chats = tasks.filter((t) => t.chat).slice(0, 8);
+  const close = () => setOpenMobile(false);
+  return (
+    <Sidebar id="side" aria-label="Workroom" className="border-r-0">
+      <div className="kit flex h-full min-h-0 flex-col">
+        <SidebarHeader className="px-3 pb-1 pt-4">
+          <div className="flex items-center gap-2.5 px-1">
+            <span className="wb-glow grid size-8 place-items-center rounded-lg bg-primary text-primary-foreground"><Logo /></span>
+            <div className="leading-tight">
+              <div className="font-display text-lg font-bold tracking-tight">Workroom</div>
+              <div className="font-mono text-[11px] text-muted-foreground">{st ? `version ${st.version}` : "connecting…"}</div>
+            </div>
+          </div>
+          <OrgSwitcher />
+          {isMobile && <PhoneFind st={st} />}
+          <div className="flex gap-2 pt-3">
+            <Button id="task-new" className="wb-glow wb-press h-9 flex-1 rounded-full" onClick={() => { close(); newTask(); }}><Plus />New task</Button>
+            <Button id="chat-new" variant="outline" className="wb-press h-9 rounded-full" title="New quick chat, with no project" aria-label="New quick chat" onClick={() => { close(); newTask(CHAT); }}><MessageSquare />Chat</Button>
+          </div>
+        </SidebarHeader>
+        <SidebarContent className="px-1">
+          <SidebarGroup>
+            <SidebarGroupLabel className="font-mono text-[11px]">Work</SidebarGroupLabel>
+            <SidebarMenu className="nav">
+              <NavItem view="cockpit" now={view} icon={LayoutDashboard} words="Cockpit" />
+              <NavItem view="needs" now={view} icon={Inbox} words="Needs you" count={needs} countId="needs-count" warn />
+              <NavItem view="tasks" now={view} icon={ListChecks} words="Tasks" count={st ? tasks.length : ""} countId="tasks-count" />
+            </SidebarMenu>
+          </SidebarGroup>
+          <SidebarGroup>
+            <SidebarGroupLabel className="font-mono text-[11px]">Organization</SidebarGroupLabel>
+            <SidebarMenu>
+              <NavItem view="agents" now={view} icon={Bot} words="Agents" />
+            </SidebarMenu>
+          </SidebarGroup>
+          <SidebarGroup id="chats">
+            <SidebarGroupLabel className="font-mono text-[11px]">Quick chats</SidebarGroupLabel>
+            <SidebarMenu>
+              {chats.length ? chats.map((t) => <TaskLink key={t.id} t={t} openId={openId} />)
+                : <li className="px-2 py-1 text-xs text-muted-foreground">None yet. Chat starts one.</li>}
+            </SidebarMenu>
+          </SidebarGroup>
+          <SidebarGroup>
+            <SidebarGroupLabel className="font-mono text-[11px]">Projects</SidebarGroupLabel>
+            <SidebarGroupAction id="project-new" title="Add a project" aria-label="Add a project" onClick={() => { close(); openProjectDialog(); }}><Plus /></SidebarGroupAction>
+            <div id="projects" className="flex flex-col gap-2">
+              {!st ? null : projects.length ? projects.map((p) => (
+                <div className="project" data-project={p.id} key={p.id}>
+                  <div className="pname group/p flex items-center gap-2 px-2 py-1 text-[13px] font-semibold" title={p.path}>
+                    <FolderGit2 className="size-4 text-muted-foreground" /><span className="min-w-0 flex-1 truncate">{p.name}</span>
+                    <button className="add grid size-6 place-items-center rounded-md text-muted-foreground opacity-60 transition-opacity duration-(--wb-dur-micro) hover:bg-muted hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" type="button"
+                      title={`New task in ${p.name}`} aria-label={`New task in ${p.name}`} onClick={() => { close(); newTask(p.id); }}><Plus className="size-3.5" /></button>
+                  </div>
+                  <SidebarMenu>
+                    {tasks.filter((t) => t.project_id === p.id && t.state !== "merged").map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
+                    {tasks.filter((t) => t.project_id === p.id && t.state === "merged").slice(0, 3).map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
+                  </SidebarMenu>
+                </div>
+              )) : <div className="empty-note px-2 text-xs text-muted-foreground">No project yet. The + beside Projects adds one.</div>}
+            </div>
+          </SidebarGroup>
+        </SidebarContent>
+        <SidebarFooter className="border-t border-border/60 p-2">
+          <Corner view={view} />
+        </SidebarFooter>
+      </div>
+    </Sidebar>
+  );
+}
+
+// On a phone, where the top bar has no room for the jump box: find a task by its words.
+function PhoneFind({ st }: { st: any }) { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const { setOpenMobile } = useSidebar();
   const [find, setFind] = useState("");
-  const record = recordWords(useVerified()).words;
-  const close = () => (el.hidden = true);
-  useEffect(() => {
-    const backdrop = (e: MouseEvent) => { if (e.target === el) close(); };
-    el.addEventListener("click", backdrop);
-    return () => el.removeEventListener("click", backdrop);
-  }, [el]); // eslint-disable-line react-hooks/exhaustive-deps
   const q = find.trim().toLowerCase();
   const n = Number(/^t?(\d+)$/.exec(q)?.[1]);
   const tasks: Task[] = st?.tasks ?? [];
-  const hits = q ? tasks.filter((t) => t.id === n || `t${t.id} ${t.title} ${projectName(t.project_id)}`.toLowerCase().includes(q)) : tasks.filter((t) => t.state !== "merged").slice(0, 5);
-  const to = (v: View) => { close(); go(v); };
+  const hits = q ? tasks.filter((t) => t.id === n || `t${t.id} ${t.title} ${placeName(st, t.project_id)}`.toLowerCase().includes(q)).slice(0, 8) : [];
   return (
-    <div className="panel" role="dialog" aria-modal="true" aria-labelledby="more-title">
-      <div className="row"><h2 id="more-title">More</h2><span className="grow"></span><button id="more-close" className="link" type="button" onClick={close}>Close</button></div>
-      <input id="more-find" type="search" placeholder="Find a task by its words" autoComplete="off" spellCheck={false} aria-label="Find a task" value={find} onChange={(e) => setFind(e.target.value)} />
-      <div id="more-found" className="more-found">
-        {hits.length ? hits.slice(0, 8).map((t) => (
-          <button key={t.id} className="mini" type="button" data-task={t.id} onClick={() => { close(); go(`task-${t.id}`); }}>
-            <span className={`dot ${STAGE_DOT[stageOf(t)]}`}></span><span className="t">{t.title}</span><span className="dim small">{projectName(t.project_id)}</span>
+    <div className="pt-3">
+      <label className="flex h-10 items-center gap-2 rounded-full border bg-background px-3.5 text-muted-foreground focus-within:border-ring">
+        <Search className="size-4 flex-none" />
+        <input id="more-find" type="search" placeholder="Find a task by its words" autoComplete="off" spellCheck={false} aria-label="Find a task"
+          className="min-w-0 flex-1 text-foreground focus-visible:outline-none placeholder:text-muted-foreground" value={find} onChange={(e) => setFind(e.target.value)} />
+      </label>
+      {q ? <div id="more-found" className="mt-2 flex flex-col gap-0.5">
+        {hits.length ? hits.map((t) => (
+          <button key={t.id} type="button" data-task={t.id} className="flex items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-muted"
+            onClick={() => { logAction("find.task", { id: t.id }); setFind(""); setOpenMobile(false); go(`task-${t.id}`); }}>
+            <span className={cn("size-1.5 flex-none rounded-full", STAGE_DOT[stageOf(t)])}></span><span className="min-w-0 flex-1 truncate">{t.title}</span>
+            <span className="truncate text-xs text-muted-foreground">{placeName(st, t.project_id)}</span>
           </button>
-        )) : <div className="empty-note">{q ? `No task matches "${find.trim()}".` : "No open tasks."}</div>}
-      </div>
-      <div className="more-list">
-        <button data-view="agents" type="button" onClick={() => to("agents")}><Icon name="people" /><span className="grow">Agents</span></button>
-        <button data-view="record" type="button" onClick={() => to("record")}><Icon name="link" /><span className="grow">Record</span><span id="more-record" className="dim small">{record}</span></button>
-        <button data-view="sandbox" type="button" onClick={() => to("sandbox")}><Icon name="shield" /><span className="grow">Sandbox</span><span id="more-wall" className="dim small">{wallWords(st).words}</span></button>
-        <button id="more-settings" type="button" onClick={() => { close(); void openSettings(); }}><Icon name="gear" /><span className="grow">Settings</span></button>
-        <button id="more-project" type="button" onClick={() => { close(); openProjectDialog(); }}><Icon name="plus" /><span className="grow">Add project</span></button>
-      </div>
+        )) : <div className="px-2 py-2 text-sm text-muted-foreground">{`No task matches "${find.trim()}".`}</div>}
+      </div> : null}
     </div>
+  );
+}
+
+// The bottom-left corner: Settings, where it is easy to find, and a menu of the rest (the record, the sandbox, light
+// or dark, the setup steps).
+function Corner({ view }: { view: View }) {
+  const { setOpenMobile } = useSidebar();
+  const [dark, setDark] = useState(isDark);
+  const to = (v: View) => () => { logAction("nav.open", { id: v }); setOpenMobile(false); go(v); };
+  return (
+    <div className="flex items-center gap-1">
+      <button id="settings-open" type="button" title="The settings file: see and change it"
+        className="wb-press flex h-9 flex-1 items-center gap-2 rounded-lg px-2 text-sm font-medium transition-colors duration-(--wb-dur-micro) hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        onClick={() => { logAction("account.settings"); setOpenMobile(false); void openSettings(); }}>
+        <SettingsIcon className="size-4 text-muted-foreground" />Settings
+      </button>
+      <DropdownMenu>
+        <DropdownMenuTrigger id="corner-more" aria-label="More" className="grid size-9 place-items-center rounded-lg text-muted-foreground hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <MoreHorizontal className="size-4" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side="top" align="end" className="w-56">
+          <DropdownMenuItem data-view="record" onClick={to("record")}><ScrollText className="size-4" />Record{view === "record" ? <Check className="ml-auto size-4 text-primary" /> : null}</DropdownMenuItem>
+          <DropdownMenuItem data-view="sandbox" onClick={to("sandbox")}><ShieldCheck className="size-4" />Sandbox{view === "sandbox" ? <Check className="ml-auto size-4 text-primary" /> : null}</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem id="theme-toggle" onClick={() => { const next = isDark() ? "light" : "dark"; logAction("theme.toggle", { to: next }); setTheme(next); setDark(next === "dark"); }}>
+            {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}{dark ? "Light" : "Dark"}
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => { logAction("account.setup"); setOpenMobile(false); openSetup(); }}><Wand2 className="size-4" />Run setup again</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}
+
+function Logo() {
+  return (
+    <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" aria-hidden="true">
+      <path d="M12 3v4M12 17v4M3 12h4M17 12h4" /><circle cx="12" cy="12" r="4" />
+    </svg>
+  );
+}
+
+// A phone's tab bar: what needs you, the cockpit, a new task, the tasks, and More, which opens the side column.
+function TabBar({ st, view }: { st: any; view: View }) { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const { setOpenMobile, openMobile } = useSidebar();
+  const needs = needsOf(st);
+  const tab = (v: View, Ic: Icon, words: string, extra?: ReactNode) =>
+    <button className={v === view ? "on" : ""} data-view={v} type="button" onClick={() => { logAction("tab.open", { id: v }); go(v); }}><Ic className="size-5" />{words}{extra}</button>;
+  return (
+    <nav id="tabbar" className="legacy" aria-label="Workroom on a phone">
+      {tab("needs", Inbox, "Needs you", <span id="tab-needs-n" className="count warn" hidden={!needs}>{String(needs)}</span>)}
+      {tab("cockpit", LayoutDashboard, "Cockpit")}
+      <button id="tab-new" className="tab-new" type="button" onClick={() => newTask()}><Plus className="size-5" />New task</button>
+      {tab("tasks", ListChecks, "Tasks")}
+      <button id="tab-more" className={["agents", "record", "sandbox"].includes(view) || openMobile ? "on" : ""} type="button" aria-haspopup="dialog"
+        onClick={() => { logAction("tab.more"); setOpenMobile(true); }}><MoreHorizontal className="size-5" />More</button>
+    </nav>
   );
 }

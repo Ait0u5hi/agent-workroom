@@ -264,11 +264,30 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
   useEffect(() => {
     const el = box.current;
     if (!el) return;
-    const onScroll = () => { atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; };
+    // Only a person scrolling (wheel, touch, a key, the scroll bar) moves it away from its end. A scroll the page's own
+    // layout makes (the frame settling as the page starts, a phone's column folding away) keeps it there.
+    let byHand = 0;
+    const hand = () => { byHand = Date.now(); };
+    const onScroll = () => {
+      if (Date.now() - byHand < 1000) atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+      else if (atEnd.current) el.scrollTop = el.scrollHeight;
+    };
+    const hands = ["wheel", "touchstart", "touchmove", "pointerdown"] as const;
+    for (const h of hands) el.addEventListener(h, hand, { passive: true });
+    window.addEventListener("keydown", hand);
     el.addEventListener("scroll", onScroll, { passive: true });
-    const ro = new ResizeObserver(() => { if (atEnd.current) el.scrollTop = el.scrollHeight; });
-    ro.observe(el);
-    return () => { el.removeEventListener("scroll", onScroll); ro.disconnect(); };
+    // The box getting smaller, and what is in it getting taller without a new block (a reply's text laid out late, a
+    // font arriving, the frame around it settling as the page starts) both keep it at its end.
+    const stick = () => { if (atEnd.current) el.scrollTop = el.scrollHeight; };
+    const ro = new ResizeObserver(stick);
+    const watch = () => { ro.observe(el); for (const c of el.children) ro.observe(c); };
+    watch();
+    const mo = new MutationObserver(() => { watch(); stick(); });
+    mo.observe(el, { childList: true });
+    return () => {
+      el.removeEventListener("scroll", onScroll); ro.disconnect(); mo.disconnect();
+      for (const h of hands) el.removeEventListener(h, hand); window.removeEventListener("keydown", hand);
+    };
   }, []);
   useLayoutEffect(() => { const el = box.current; if (el && atEnd.current) el.scrollTop = el.scrollHeight; }, [blocks]);
   useLayoutEffect(() => { if (!hidden && box.current) { box.current.scrollTop = box.current.scrollHeight; atEnd.current = true; } }, [hidden]);

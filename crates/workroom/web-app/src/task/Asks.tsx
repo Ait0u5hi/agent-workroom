@@ -100,7 +100,7 @@ export function PermissionCard({ p, projectName }: { p: any; projectName: string
       </div>
       <AlwaysRow p={p} hidden={open !== "always"} projectName={projectName} busy={busy} ans={ans} />
       <div className="row deny-row" hidden={open !== "deny"}>
-        <input ref={noteRef} type="text" className="perm-why" placeholder="What should it do instead? (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+        <input ref={noteRef} type="text" className="perm-why" aria-label="What it should do instead" placeholder="What should it do instead? (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
         <button className="danger perm-deny-send" type="button" disabled={busy} onClick={() => ans({ decision: "deny", message: note })}>Say no</button>
       </div>
     </div>
@@ -172,7 +172,7 @@ export function QuestionCard({ p }: { p: any }) {
               return <button key={o.label} className={`q-option${on ? " on" : ""}`} type="button" title={o.description ?? ""} data-label={o.label} aria-pressed={on} disabled={busy} onClick={() => pick(q, o.label)}>
                 {o.label}{o.description && o.description !== o.label ? <span className="q-help">{o.description}</span> : null}</button>;
             })}
-            <input type="text" className="q-own" placeholder="Or answer in your own words" value={own[q.question] ?? ""} onChange={(e) => setOwn({ ...own, [q.question]: e.target.value })} />
+            <input type="text" className="q-own" aria-label="Your own answer" placeholder="Or answer in your own words" value={own[q.question] ?? ""} onChange={(e) => setOwn({ ...own, [q.question]: e.target.value })} />
           </div>
         </div>
       ))}

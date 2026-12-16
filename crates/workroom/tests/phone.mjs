@@ -90,15 +90,21 @@ try {
         ok(there, `${at}: tapping ${view} in the tab bar opens it`, await page.evaluate(() => location.hash));
         await sideways(view);
       }
+      // More opens the side column as a sheet; Record and Sandbox are in its corner menu, Settings beside it.
+      const SHEET = "[data-slot=sidebar][data-mobile=true]";
       await tap("#tab-more");
-      ok(await shown("#more .panel"), `${at}: tapping More opens its sheet`);
+      ok(await shown(SHEET), `${at}: tapping More opens the side column as a sheet`);
       for (const view of ["record", "sandbox"]) {
-        if (await hidden("#more .panel")) await tap("#tab-more");
-        await tap(`#more [data-view=${view}]`);
+        // The sheet's backdrop fades out after it closes; wait for it, as a person would.
+        await page.waitForSelector("[data-slot=sheet-overlay]", { state: "detached", timeout: 5000 }).catch(() => {});
+        if (!(await shown(SHEET))) await tap("#tab-more");
+        await tap(`${SHEET} #corner-more`);
+        await tap(`[data-slot=dropdown-menu-content] [data-view=${view}]`);
         ok(await page.evaluate((v) => location.hash === `#${v}` && !document.querySelector(`#view-${v}`)?.hidden, view), `${at}: tapping ${view} in More opens it`, await page.evaluate(() => location.hash));
         await sideways(view);
       }
-      await tap("#tab-more"); await tap("#more-settings");
+      await page.waitForSelector("[data-slot=sheet-overlay]", { state: "detached", timeout: 5000 }).catch(() => {});
+      await tap("#tab-more"); await tap(`${SHEET} #settings-open`);
       ok(await shown("#settings"), `${at}: Settings opens from More`);
       await tap("#settings-close");
       ok(await hidden("#settings"), `${at}: Settings closes`);

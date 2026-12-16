@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
 """Refuse a change to the page's design files made here instead of at the design source.
 
-crates/workroom/web/design holds copies of the design system's tokens.css and the shared app shell (shell.css),
-exported by the design source with DESIGN-SOURCE beside them: the source commit, the system, the kernel version and one
-sha256 per file. Each copy must still hash to its pin. Exit 0: every pinned file is as exported. Exit 1: one was
-changed here or is missing. Whether a newer export exists is checked at the design source, not here."""
+Two folders hold copies from the design source, each with a pin file beside it: the source commit and one sha256 per
+file. crates/workroom/web/design holds the system's exported theme (theme.css, AI_RULES.md, registry-item.json), pinned
+in DESIGN-SOURCE; web-app/src/components/workbench holds the shared React kit, pinned in KIT-SOURCE. Each copy must
+still hash to its pin. Exit 0: every pinned file is as exported. Exit 1: one was changed here or is missing. Whether a
+newer export exists is checked at the design source, not here."""
 import hashlib
 import pathlib
 import sys
 
-DESIGN = pathlib.Path(__file__).resolve().parent.parent / "crates/workroom/web/design"
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+# Each copied folder and the name of its pin file.
+COPIES = [(ROOT / "crates/workroom/web/design", "DESIGN-SOURCE"), (ROOT / "crates/workroom/web-app/src/components/workbench", "KIT-SOURCE")]
 
 
-def problems(folder):
+def problems(folder, pin_name="DESIGN-SOURCE"):
     folder = pathlib.Path(folder)
-    pin = folder / "DESIGN-SOURCE"
+    pin = folder / pin_name
     if not pin.is_file():
-        return ["DESIGN-SOURCE: missing"]
+        return [f"{pin_name}: missing"]
     pinned = {}
     for line in pin.read_text(encoding="utf-8").splitlines():
         key, _, rest = line.partition(" ")
@@ -24,7 +27,7 @@ def problems(folder):
             digest, _, name = rest.partition("  ")
             pinned[name] = digest
     if not pinned:
-        return ["DESIGN-SOURCE: pins no files"]
+        return [f"{pin_name}: pins no files"]
     out = []
     for name, digest in pinned.items():
         copy = folder / name
@@ -36,7 +39,7 @@ def problems(folder):
 
 
 def main():
-    found = problems(DESIGN)
+    found = [f"{folder.relative_to(ROOT)}/{p}" for folder, pin in COPIES for p in problems(folder, pin)]
     for p in found:
         print(f"FAIL {p}")
     print(f"check_design_copy: {len(found)} problem(s)")

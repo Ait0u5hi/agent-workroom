@@ -3,6 +3,18 @@
 // this browser choose it at /api/setup.
 "use strict";
 
+// Light or dark as the system is, or as this browser chose on the page: the design system's colours follow the `dark`
+// class on <html>.
+{
+  let choice = null;
+  try { choice = localStorage.getItem("workroom.theme"); } catch { /* private mode */ }
+  const system = matchMedia("(prefers-color-scheme: dark)");
+  const apply = () => document.documentElement.classList.toggle("dark", choice === "dark" || (choice !== "light" && system.matches));
+  if (choice === "light" || choice === "dark") document.documentElement.dataset.theme = choice;
+  apply();
+  system.addEventListener("change", apply);
+}
+
 const code = (location.hash.match(/^#setup=([0-9a-f]+)$/) || [])[1] || "";
 
 async function post(path, body, error, button) {

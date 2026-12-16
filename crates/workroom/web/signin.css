@@ -1,25 +1,26 @@
 /* The sign-in page in the app's own colours and type, light or dark as the system is, so it reads as the same product. */
 :root {
-  /* The colours are the design system's (design/tokens.css, loaded first); only this one shade is the page's own. */
+  /* The colours are the design system's (design/theme.css, loaded first; dark when signin.js sets the `dark` class, as
+     the page does); only this one shade is the page's own. */
   color-scheme:light dark;
   --panel2:light-dark(#f1f1f1, #202020);
   --mono:ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 * { box-sizing:border-box; }
-body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; font:14px/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--ground); padding:16px; }
-main { width:100%; max-width:380px; background:var(--panel); border:1px solid var(--hairline); border-radius:12px; padding:24px; }
+body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; font:14px/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--wb-ink); background:var(--wb-ground); padding:16px; }
+main { width:100%; max-width:380px; background:var(--wb-panel); border:1px solid var(--wb-hairline); border-radius:12px; padding:24px; }
 .brand { display:flex; align-items:center; gap:9px; font-weight:700; font-size:18px; margin:0 0 12px; }
-.logo { width:22px; height:22px; fill:none; stroke:var(--bright); stroke-width:1.8; stroke-linecap:round; }
-p { margin:0 0 16px; color:var(--muted); }
+.logo { width:22px; height:22px; fill:none; stroke:var(--wb-bright); stroke-width:1.8; stroke-linecap:round; }
+p { margin:0 0 16px; color:var(--wb-muted); }
 form { display:flex; flex-direction:column; gap:8px; }
-label { font-size:12.5px; color:var(--muted); }
-input { font:inherit; color:var(--ink); background:var(--panel2); padding:9px 11px; border:1px solid var(--panelborder); border-radius:7px; }
-input:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
-button { font:inherit; font-weight:600; padding:9px 12px; margin-top:4px; border:1px solid var(--accent); border-radius:7px; background:var(--accent); color:#fff; cursor:pointer; }
-button:hover { background:#4a88f0; }
+label { font-size:12.5px; color:var(--wb-muted); }
+input { font:inherit; color:var(--wb-ink); background:var(--panel2); padding:9px 11px; border:1px solid var(--wb-panelborder); border-radius:7px; }
+input:focus-visible { outline:2px solid var(--wb-accent); outline-offset:1px; }
+button { font:inherit; font-weight:600; padding:9px 12px; margin-top:4px; border:1px solid var(--wb-accent); border-radius:7px; background:var(--wb-accent); color:var(--primary-foreground); cursor:pointer; }
+button:hover { background:color-mix(in oklab, var(--wb-accent) 88%, var(--wb-panel)); }
 button:disabled { opacity:.6; cursor:default; }
-#error, #setup-error { color:var(--s-red); min-height:1.5em; margin:0; }
-.note { font-size:12.5px; margin:16px 0 0; color:var(--dim); }
+#error, #setup-error { color:var(--wb-s-red); min-height:1.5em; margin:0; }
+.note { font-size:12.5px; margin:16px 0 0; color:var(--wb-dim); }
 code { font-family:var(--mono); font-size:12px; }
 [hidden] { display:none !important; }
 /* Safari on an iPhone zooms the whole page in when a field with text under 16px gets the focus, and keeps that zoom

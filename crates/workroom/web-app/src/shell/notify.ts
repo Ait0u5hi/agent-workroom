@@ -10,12 +10,14 @@ export const NOTIFY_KEY = "workroom.notify";
 const READY_STATES = new Set(["idle"]);
 const seen: { asks: Set<number> | null; states: Map<number, string> | null } = { asks: null, states: null };
 
-// The tab's icon: the logo, with an amber dot while something waits on the person, a green one while agents work.
+// The tab's icon: the logo, with an amber dot while something waits on the person, a green one while agents work. The
+// icon is a picture, which cannot read the page's colours, so they are read from the theme's roles when it is drawn.
 let faviconDot: string | null | undefined;
-function favicon(dot: string | null) {
+const role = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+function favicon(dot: "--wb-s-amber" | "--wb-s-green" | null) {
   if (dot === faviconDot) return;
   faviconDot = dot;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#3b7be8" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="4"/>${dot ? `<circle cx="19" cy="5" r="5" fill="${dot}" stroke="none"/>` : ""}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${role("--primary")}" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="4"/>${dot ? `<circle cx="19" cy="5" r="5" fill="${role(dot)}" stroke="none"/>` : ""}</svg>`;
   const link = document.getElementById("favicon") as HTMLLinkElement | null;
   if (link) link.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
@@ -47,7 +49,7 @@ export function useNoticeWaiting(st: any, openId: number | null) { // eslint-dis
     const waiting: any[] = st.waiting ?? []; // eslint-disable-line @typescript-eslint/no-explicit-any
     const running = (st.tasks ?? []).filter((t: any) => t.state === "working").length; // eslint-disable-line @typescript-eslint/no-explicit-any
     document.title = `${waiting.length ? `(${waiting.length}) ` : ""}${running ? `${running} running · ` : ""}${TITLE}`;
-    favicon(waiting.length ? "#e8a93b" : running ? "#4cc38a" : null);
+    favicon(waiting.length ? "--wb-s-amber" : running ? "--wb-s-green" : null);
     const asks = new Set<number>(waiting.map((w) => w.permission_id));
     const states = new Map<number, string>((st.tasks ?? []).map((t: any) => [t.id, t.state])); // eslint-disable-line @typescript-eslint/no-explicit-any
     if (seen.asks && seen.states) {

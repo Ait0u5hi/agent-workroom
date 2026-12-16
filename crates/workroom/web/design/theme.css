@@ -1,0 +1,260 @@
+/* helm for shadcn/ui + Tailwind v4, exported by the workbench's tools/consume.py.
+   Generated: never edit here. Change the system in the workbench and re-export (DESIGN-SOURCE pins it).
+   Replaces the :root/.dark colour blocks and the colour lines of @theme inline in shadcn's globals.css. */
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --wb-ground: #f6f6f6;
+  --wb-panel: #ffffff;
+  --wb-hairline: #e2e2e2;
+  --wb-panelborder: #d0d0d0;
+  --wb-rule: #b5b5b5;
+  --wb-dim: #787878;
+  --wb-muted: #5c5c5c;
+  --wb-secondary: #3a3a3a;
+  --wb-ink: #161616;
+  --wb-accent: #2c71e6;
+  --wb-bright: #2a5fc0;
+  --wb-highlight: #1d3f80;
+  --wb-tint: #e3ecfc;
+  --wb-s-amber: #9a6200;
+  --wb-s-amber-bg: #fbf0dc;
+  --wb-s-blue: #2a5fc0;
+  --wb-s-blue-bg: #e3ecfc;
+  --wb-s-green: #145c3a;
+  --wb-s-green-bg: #e1f4ea;
+  --wb-s-purple: #6b4fc4;
+  --wb-s-purple-bg: #efe9fc;
+  --wb-s-red: #c4362e;
+  --wb-s-red-bg: #fbe7e5;
+  --wb-series-1: #2c71e6;
+  --wb-series-2: #9a6200;
+  --wb-series-3: #1d8a57;
+  --wb-series-4: #6b4fc4;
+  --wb-series-5: #787878;
+  --wb-font-ui: Inter,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --wb-font-display: var(--wb-font-ui);
+  --wb-font-mono: ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  --wb-text-xs: 11px;
+  --wb-text-sm: 12px;
+  --wb-text-base: 14px;
+  --wb-text-lg: 18px;
+  --wb-text-xl: 24px;
+  --wb-space-1: 4px;
+  --wb-space-2: 8px;
+  --wb-space-3: 12px;
+  --wb-space-4: 16px;
+  --wb-space-5: 20px;
+  --wb-space-6: 24px;
+  --wb-radius-sm: 4px;
+  --wb-radius-md: 7px;
+  --wb-radius-lg: 10px;
+  --wb-radius-pill: 999px;
+  /* shadcn names, aliased to the roles */
+  --background: var(--wb-ground);
+  --foreground: var(--wb-ink);
+  --card: var(--wb-panel);
+  --card-foreground: var(--wb-ink);
+  --popover: var(--wb-panel);
+  --popover-foreground: var(--wb-ink);
+  --primary: var(--wb-accent);
+  --primary-foreground: var(--wb-panel);
+  --secondary: var(--wb-hairline);
+  --secondary-foreground: var(--wb-ink);
+  --muted: var(--wb-hairline);
+  --muted-foreground: var(--wb-secondary);
+  --accent: var(--wb-hairline);
+  --accent-foreground: var(--wb-ink);
+  --destructive: var(--wb-s-red);
+  --destructive-foreground: var(--wb-panel);
+  --border: var(--wb-panelborder);
+  --input: var(--wb-rule);
+  --ring: var(--wb-accent);
+  --chart-1: var(--wb-series-1);
+  --chart-2: var(--wb-series-2);
+  --chart-3: var(--wb-series-3);
+  --chart-4: var(--wb-series-4);
+  --chart-5: var(--wb-series-5);
+  --sidebar: var(--wb-panel);
+  --sidebar-foreground: var(--wb-ink);
+  --sidebar-primary: var(--wb-accent);
+  --sidebar-primary-foreground: var(--wb-panel);
+  --sidebar-accent: var(--wb-hairline);
+  --sidebar-accent-foreground: var(--wb-ink);
+  --sidebar-border: var(--wb-panelborder);
+  --sidebar-ring: var(--wb-accent);
+  --radius: var(--wb-radius-lg);
+  /* elevation and motion, derived from the roles */
+  --wb-elev-1: 0 1px 2px rgba(22,22,22,.06), 0 10px 28px -16px rgba(22,22,22,.18);
+  --wb-elev-2: 0 2px 4px rgba(22,22,22,.06), 0 24px 48px -20px rgba(22,22,22,.26);
+  --wb-elev-accent: 0 8px 24px -10px rgba(44,113,230,.55);
+  --wb-ease: cubic-bezier(.2,.8,.2,1);
+  --wb-dur-micro: 120ms;
+  --wb-dur: 180ms;
+  --wb-dur-slow: 240ms;
+  --wb-dur-exit: 140ms;
+}
+
+.dark {
+  --wb-ground: #121212;
+  --wb-panel: #1b1b1b;
+  --wb-hairline: #2b2b2b;
+  --wb-panelborder: #363636;
+  --wb-rule: #4a4a4a;
+  --wb-dim: #707070;
+  --wb-muted: #939393;
+  --wb-secondary: #bbbbbb;
+  --wb-ink: #e8e8e8;
+  --wb-accent: #3b7be8;
+  --wb-bright: #7aa7f0;
+  --wb-highlight: #cfe0ff;
+  --wb-tint: #1c2c47;
+  --wb-s-amber: #e8a93b;
+  --wb-s-amber-bg: #3a2a10;
+  --wb-s-blue: #7aa7f0;
+  --wb-s-blue-bg: #1c2c47;
+  --wb-s-green: #4cc38a;
+  --wb-s-green-bg: #163626;
+  --wb-s-purple: #b69cf2;
+  --wb-s-purple-bg: #241c3a;
+  --wb-s-red: #ef6b63;
+  --wb-s-red-bg: #3b1a18;
+  --wb-series-1: #3b7be8;
+  --wb-series-2: #e8a93b;
+  --wb-series-3: #4cc38a;
+  --wb-series-4: #b69cf2;
+  --wb-series-5: #939393;
+  /* shadcn names, aliased to the roles */
+  --background: var(--wb-ground);
+  --foreground: var(--wb-ink);
+  --card: var(--wb-panel);
+  --card-foreground: var(--wb-ink);
+  --popover: var(--wb-panel);
+  --popover-foreground: var(--wb-ink);
+  --primary: var(--wb-accent);
+  --primary-foreground: var(--wb-ground);
+  --secondary: var(--wb-hairline);
+  --secondary-foreground: var(--wb-ink);
+  --muted: var(--wb-hairline);
+  --muted-foreground: var(--wb-secondary);
+  --accent: var(--wb-hairline);
+  --accent-foreground: var(--wb-ink);
+  --destructive: var(--wb-s-red);
+  --destructive-foreground: var(--wb-ground);
+  --border: var(--wb-panelborder);
+  --input: var(--wb-rule);
+  --ring: var(--wb-accent);
+  --chart-1: var(--wb-series-1);
+  --chart-2: var(--wb-series-2);
+  --chart-3: var(--wb-series-3);
+  --chart-4: var(--wb-series-4);
+  --chart-5: var(--wb-series-5);
+  --sidebar: var(--wb-panel);
+  --sidebar-foreground: var(--wb-ink);
+  --sidebar-primary: var(--wb-accent);
+  --sidebar-primary-foreground: var(--wb-ground);
+  --sidebar-accent: var(--wb-hairline);
+  --sidebar-accent-foreground: var(--wb-ink);
+  --sidebar-border: var(--wb-panelborder);
+  --sidebar-ring: var(--wb-accent);
+  --radius: 0.5rem;
+  /* elevation and motion, derived from the roles */
+  --wb-elev-1: 0 1px 2px rgba(18,18,18,.45), 0 10px 28px -16px rgba(18,18,18,.55);
+  --wb-elev-2: 0 2px 4px rgba(18,18,18,.45), 0 24px 48px -20px rgba(18,18,18,.7);
+  --wb-elev-accent: 0 8px 24px -10px rgba(59,123,232,.55);
+  --wb-ease: cubic-bezier(.2,.8,.2,1);
+  --wb-dur-micro: 120ms;
+  --wb-dur: 180ms;
+  --wb-dur-slow: 240ms;
+  --wb-dur-exit: 140ms;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-wb-ground: var(--wb-ground);
+  --color-wb-panel: var(--wb-panel);
+  --color-wb-hairline: var(--wb-hairline);
+  --color-wb-panelborder: var(--wb-panelborder);
+  --color-wb-rule: var(--wb-rule);
+  --color-wb-dim: var(--wb-dim);
+  --color-wb-muted: var(--wb-muted);
+  --color-wb-secondary: var(--wb-secondary);
+  --color-wb-ink: var(--wb-ink);
+  --color-wb-accent: var(--wb-accent);
+  --color-wb-bright: var(--wb-bright);
+  --color-wb-highlight: var(--wb-highlight);
+  --color-wb-tint: var(--wb-tint);
+  --color-wb-s-amber: var(--wb-s-amber);
+  --color-wb-s-blue: var(--wb-s-blue);
+  --color-wb-s-green: var(--wb-s-green);
+  --color-wb-s-purple: var(--wb-s-purple);
+  --color-wb-s-red: var(--wb-s-red);
+  --font-sans: var(--wb-font-ui), sans-serif;
+  --font-display: var(--wb-font-display), serif;
+  --font-mono: var(--wb-font-mono), monospace;
+  --shadow-lift: var(--wb-elev-1);
+  --shadow-float: var(--wb-elev-2);
+  --shadow-glow: var(--wb-elev-accent);
+  --ease-wb: var(--wb-ease);
+}
+
+/* polish */
+/* A display face that ships one weight (League Gothic, many poster faces) must not be smeared into a fake bold:
+   with synthesis off, font-bold falls back to the weight the face has. */
+.font-display { font-synthesis-weight: none; }
+@layer components {
+  .wb-lift { box-shadow: var(--wb-elev-1); }
+  .wb-float { box-shadow: var(--wb-elev-2); }
+  .wb-glow { box-shadow: var(--wb-elev-accent); }
+  .wb-hover-lift { transition: transform var(--wb-dur) var(--wb-ease), box-shadow var(--wb-dur) var(--wb-ease); }
+  .wb-hover-lift:hover { transform: translateY(-2px); box-shadow: var(--wb-elev-2); }
+  .wb-wash { background-image: radial-gradient(1200px 320px at 0% -10%, color-mix(in oklab, var(--wb-accent) 10%, transparent), transparent 60%); }
+  .wb-live { position: relative; }
+  .wb-live::after { content: ""; position: absolute; inset: -4px; border-radius: 999px;
+    border: 2px solid color-mix(in oklab, var(--wb-accent) 50%, transparent); animation: wb-ping 1.6s var(--wb-ease) infinite; }
+  .wb-shimmer { background-image: linear-gradient(90deg, var(--wb-accent), color-mix(in oklab, var(--wb-accent) 55%, transparent), var(--wb-accent));
+    background-size: 200% 100%; animation: wb-shimmer 2.4s linear infinite; }
+  .wb-enter { animation: wb-enter var(--wb-dur-slow) var(--wb-ease) both; }
+  .wb-press { transition: transform var(--wb-dur-micro) var(--wb-ease); }
+  .wb-press:active { transform: scale(.97); }
+  .wb-num { font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+}
+@keyframes wb-ping { 75%, 100% { transform: scale(1.9); opacity: 0; } }
+@keyframes wb-shimmer { to { background-position: -200% 0; } }
+@keyframes wb-enter { from { opacity: 0; transform: translateY(4px) scale(.99); } }
+@media (prefers-reduced-motion: reduce) {
+  .wb-live::after, .wb-shimmer, .wb-enter { animation: none; }
+  .wb-hover-lift:hover, .wb-press:active { transform: none; }
+}
