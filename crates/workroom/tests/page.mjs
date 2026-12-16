@@ -698,6 +698,8 @@ try {
   await b.evaluate(`location.hash = 'task-${cmds}'`); await b.wait("#asks .ask-card .perm-allow", 30000);
   const firstAsk = await b.evaluate("document.querySelector('#asks .ask-card').dataset.perm");
   ok(!(await b.evaluate("!!document.querySelector('#asks .ask-new')")), "the turn's first request is not called new", await b.text("#asks .ask-card"));
+  await b.until("/Asks to write c1\\.txt/.test(document.querySelector('#stream').textContent)", "the waiting step's words", 10000).catch(() => {});
+  ok(/Asks to write c1\.txt/.test(await b.text("#stream")) && !/Wrote c1\.txt/.test(await b.text("#stream")), "a step that waits for your answer says what it asks to do, not that it was done", await b.text("#stream"));
   await b.click("#asks .perm-allow");
   await b.until(`!!document.querySelector('#asks .ask-card') && document.querySelector('#asks .ask-card').dataset.perm !== ${JSON.stringify(firstAsk)}`, "the turn's next request", 30000);
   ok(/New request, the second in this turn/.test(await b.text("#asks .ask-new")), "the next request in the same turn says it is new, so the Allow does not look ignored", await b.text("#asks .ask-card"));

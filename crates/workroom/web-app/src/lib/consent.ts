@@ -23,7 +23,8 @@ export async function loadConsent(showIt = true) {
 }
 export function showConsent() {
   show("consent");
-  setTimeout(() => byId("consent-accept")?.focus());
+  // The button is at the end of what is to be read: focusing it must not scroll the reading away.
+  setTimeout(() => byId("consent-accept")?.focus({ preventScroll: true }));
 }
 export async function acceptConsent(): Promise<boolean> {
   const r = await act(() => api("POST", "/api/consent", { hash: consent?.hash }), "Accepted. It is in the record.");

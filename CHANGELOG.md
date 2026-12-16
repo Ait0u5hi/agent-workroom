@@ -11,6 +11,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   never written over, and the dialog says which it adds and which of yours it uses. Each file is made the way the
   page makes one by hand, so each is checked and in the record. API: `GET /api/workflow-examples` and
   `POST /api/orgs/ORG/workflow-examples/EXAMPLE` with `{"id", "name"}`.
+- A step that waits for your answer says what it asks to do ("Asks to write sub.py"), not that it was done ("Wrote
+  sub.py") before you allowed it.
+- The Cockpit counts every project, so a project just added is no longer "0 projects" until it has a task.
+- "Before you start" opens at its top. Focusing its button had scrolled the text away to the end.
 - A step's prompt is written on the Workflows page. A step's panel has a Prompt part: pick one of the organization's
   prompt files (or none), see its first lines, write a new one named for the step, or edit the one it names. A
   prompt file is saved at once; which file a step names is saved with the workflow. The API has the same:

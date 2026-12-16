@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useState } from "react";
 import { agentName, hm } from "../lib/words";
-import { sumSteps, type Block, type Item, type Step } from "./conversation";
+import { stepText, sumSteps, type Block, type Item, type Step } from "./conversation";
 import { Markdown } from "../lib/Markdown";
 
 function StepRow({ s }: { s: Step }) {
@@ -11,7 +11,7 @@ function StepRow({ s }: { s: Step }) {
   return (
     <div className={`step${s.out ? " has-out" : ""}`} data-cat={s.cat} data-kind={s.think ? "think" : "tool"} data-state={s.state || undefined}>
       <button type="button" className="step-line" aria-expanded={open && !!s.out} title={s.title || undefined} onClick={() => { if (s.out) setOpen(!open); }}>
-        <span className="step-dot" aria-hidden="true" /><span className="step-text">{s.done}</span><span className={`step-tag ${s.state}`}>{s.tag}</span>
+        <span className="step-dot" aria-hidden="true" /><span className="step-text">{stepText(s)}</span><span className={`step-tag ${s.state}`}>{s.tag}</span>
       </button>
       {s.detail ? <div className="step-cmd mono">{s.detail}</div> : null}
       <pre className="step-out" hidden={!open || !s.out}>{s.out}</pre>
