@@ -5084,6 +5084,8 @@ def messages(base, others):
     peers = said_json(v).get("peers", [])
     check([p["item"] for p in peers] == [qa] and peers[0]["title"] == "QA pass",
           "list_peers shows the other item of the project, and no item of another project", str(peers))
+    check(peers[0]["agent"].startswith("Agent on \u201cQA pass\u201d (") and peers[0]["waits_for_person"] is None,
+          "an agent with no name of its own is told apart by its item", str(peers[0]))
     check(not record_of(h, sec, "permission.ask") and v["permissions"] == [],
           "Workroom's own tools are not asked about: the person is not asked to approve a message", str(record_of(h, sec, "permission.ask"))[:300])
     v = turn(sec, f'wr send_message {{"to": {away}, "text": "say hello"}}')
@@ -5176,6 +5178,74 @@ def messages(base, others):
           "each turn a message started is in the record as Workroom's, set off by that message", str(woke[:2])[:400])
     check(not record_of(h, qa, "permission.ask") and not record_of(h, sec, "permission.ask"),
           "no message was asked about as a permission, in all the chain", "")
+
+    # Waiting for an answer inside the call: the answer comes back as the call's result, not as a turn. Two new
+    # items, so the limits the chain above reached do not hold these messages.
+    asker, answerer = started(project, "Asker"), started(project, "Answerer")
+    before = len(h.task(asker)["turns"])
+    v = turn(asker, f'wr send_message {{"to": {answerer}, "text": "answer here is the answer", "needs_reply": true, "wait_seconds": 60}}')
+    got = said_json(v)
+    check(got.get("reply") and "here is the answer" in got["reply"] and got["reply"].startswith("[Message ") and got["waited"].startswith("answered after"),
+          "with wait_seconds, the answer comes back as the call's result, marked as another agent's words", str(got)[:500])
+    h.wait(answerer, idle); time.sleep(1)
+    v = h.wait(asker, idle)
+    entries = h.ok("GET", "/api/record")["entries"]
+    check(len(v["turns"]) == before + 1 and any(e["action"] == "message.deliver" and e["detail"].get("how") == "reply_wait" for e in entries),
+          "the answer started no turn of its own, and the record says it was given to the waiting call", str(len(v["turns"]) - before))
+    v = turn(asker, f'wr send_message {{"to": {answerer}, "text": "say not answering", "needs_reply": true, "wait_seconds": 60}}')
+    got = said_json(v)
+    check(got.get("reply") is None and "ended its turn without answering" in got.get("waited", ""),
+          "a wait ends when the other agent ends its turn without answering", str(got)[:400])
+    v = turn(asker, f'wr send_message {{"to": {answerer}, "text": "say a note", "wait_seconds": 5}}')
+    check(any("wait_seconds goes with needs_reply" in x for x in says(v)), "a note has nothing to wait for", str(says(v)[-1:]))
+    v = turn(asker, f'wr send_message {{"to": {answerer}, "text": "say long", "needs_reply": true, "wait_seconds": 301}}')
+    check(any("wait_seconds is a whole number from 0 to 300" in x for x in says(v)), "a wait is at most five minutes", str(says(v)[-1:]))
+    h.wait(answerer, idle)
+
+    # A recipient that waits for the person: list_peers says so, and a wait comes back at once.
+    h.ok("POST", f"/api/tasks/{answerer}/prompt", {"text": "bash echo needs a yes"})
+    h.wait(answerer, lambda v: v["permissions"])
+    v = turn(asker, "wr list_peers {}")
+    peer = [p for p in said_json(v).get("peers", []) if p["item"] == answerer]
+    check(peer and "permission request" in (peer[0]["waits_for_person"] or ""), "list_peers says the other agent waits for the person", str(peer))
+    t0 = time.time()
+    v = turn(asker, f'wr send_message {{"to": {answerer}, "text": "say later", "needs_reply": true, "wait_seconds": 60}}')
+    got = said_json(v)
+    check("permission request" in got.get("waited", "") and time.time() - t0 < 30,
+          "a wait comes back at once when the other agent waits for the person", str(got)[:400])
+    answer_all(h, answerer)
+    h.wait(answerer, idle)
+
+    # The agent file says what each agent may do: send, be messaged, both (the default) or neither.
+    for name, word in (("Teller", "send"), ("Listener", "receive"), ("Quiet", "off")):
+        h.ok("POST", "/api/agents", {"name": name, "kind": "claude", "messages": word})
+    agents_files = {a["id"]: a for a in h.ok("GET", "/api/agents")["agents"]}
+    check(agents_files["teller"]["messages"] == "send", "an agent file keeps what its agent may do with messages", str(agents_files.get("teller"))[:300])
+    h.ok("POST", "/api/agents/quiet", {"name": "Quiet", "kind": "claude", "about": "changed by a page that does not know the key"})
+    check({a["id"]: a for a in h.ok("GET", "/api/agents")["agents"]}["quiet"]["messages"] == "off",
+          "a change that does not send the key keeps the agent's word: nothing is widened by leaving it out", "")
+    status, said = h.call("POST", "/api/agents", {"name": "Odd", "kind": "claude", "messages": "sometimes"})
+    check(status == 400 and "messages is one of" in said.get("error", ""), "a word that is not one of the four is refused", str(said))
+    made = {}
+    for name, agent_id in (("Teller", "teller"), ("Listener", "listener"), ("Quiet", "quiet")):
+        tid = h.ok("POST", "/api/tasks", {"project_id": project, "title": f"{name} item", "prompt": "mcp", "agent": agent_id})["id"]
+        h.ok("POST", f"/api/tasks/{tid}/start")
+        made[name] = h.wait(tid, idle)
+    check(f"mcp servers: none" in says(made["Quiet"]) and f"mcp servers: {OWN_SERVER}" in says(made["Teller"]),
+          "an agent that neither sends nor is messaged is given no message tools", str(says(made["Quiet"])[-1:]))
+    teller, listener, quiet = (made[n]["task"]["id"] for n in ("Teller", "Listener", "Quiet"))
+    v = turn(sec, "wr list_peers {}")
+    items = [p["item"] for p in said_json(v).get("peers", [])]
+    check(listener in items and teller not in items and quiet not in items and qa in items,
+          "an agent that is not messaged is in no one's list of peers", str(items))
+    v = turn(sec, f'wr send_message {{"to": {teller}, "text": "say hi"}}')
+    check(any("not one you can message" in x for x in says(v)), "a message to an agent that is not messaged is refused", str(says(v)[-1:]))
+    v = turn(teller, f'wr send_message {{"to": {qa}, "text": "say from the teller"}}\nwr send_message {{"to": {qa}, "text": "say asks", "needs_reply": true}}')
+    check(said_json(v).get("missing") is None and any(x.startswith("workroom said: ") for x in says(v))
+          and any("cannot ask for an answer" in x for x in says(v)),
+          "an agent that sends but is not messaged sends notes, and cannot ask for an answer", str(says(v)[-2:]))
+    v = turn(listener, f'wr send_message {{"to": {qa}, "text": "say from the listener"}}')
+    check(any("does not send messages" in x for x in says(v)), "an agent that is messaged but does not send is refused, though it calls the tool", str(says(v)[-1:]))
 
     # Off: no server, no tools.
     h.ok("POST", "/api/settings", {"key": "messages.reach", "value": "off"})

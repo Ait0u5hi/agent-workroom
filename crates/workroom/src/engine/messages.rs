@@ -57,6 +57,14 @@ pub const PAIR_WINDOW: i64 = 30 * 60;
 pub const MAX_CHARS: usize = 16_000;
 /// How many messages may wait or be held for one item.
 pub const MAX_UNREAD: i64 = 50;
+/// The longest an agent may wait in `send_message` for the answer to its question, in seconds: Claude Code, which
+/// Workroom tells to wait longer than this for the call ([`agent::mcp::WORKROOM_TIMEOUT_MS`]).
+pub const MAX_WAIT: i64 = 300;
+/// The same for another program, which ends a request to a server over HTTP when it chooses (Claude Code's own
+/// default is 60 seconds): a wait it gives up on would give the answer to nobody.
+pub const MAX_WAIT_OTHER: i64 = 50;
+/// How often a waiting call looks for its answer, in milliseconds.
+const WAIT_STEP_MS: u64 = 250;
 /// The MCP versions this server speaks, newest first.
 const PROTOCOLS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
@@ -95,35 +103,46 @@ fn answer_json(status: u16, v: &Value) -> LocalAnswer {
     }
 }
 
-/// The tools, as `tools/list` gives them.
-fn tools() -> Value {
-    json!([
-        {
-            "name": "list_peers",
-            "description": "List the other items whose agents you can message: each item's number, title, step, the agent on it, and whether that agent is working now.",
-            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
-        },
-        {
+/// The tools, as `tools/list` gives them: `send_message` only to an agent that may send (`send`), and with a wait of
+/// at most `wait` seconds for an answer, none when `wait` is 0.
+fn tools(send: bool, wait: i64) -> Value {
+    let mut out = vec![json!({
+        "name": "list_peers",
+        "description": "List the other items whose agents you can message: each item's number, title, step, the agent on it, whether that agent is working now, and whether it waits for the person.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+    })];
+    if send {
+        let mut properties = json!({
+            "to": {"type": "integer", "description": "the item's number"},
+            "text": {"type": "string", "description": format!("what you say, at most {MAX_CHARS} characters")},
+            "needs_reply": {"type": "boolean", "description": "you want an answer; an idle agent starts on it"},
+            "reply_to": {"type": "integer", "description": "the id of the message this answers"},
+        });
+        let mut description = String::from(
+            "Send a message to the agent of another item (by its number from list_peers). Set needs_reply when you want an answer: an idle agent then starts on your message. Without it the message waits for that agent's next turn. To answer a message, give its id as reply_to.",
+        );
+        if wait > 0 {
+            properties["wait_seconds"] = json!({"type": "integer", "minimum": 0, "maximum": wait,
+                "description": format!("with needs_reply: wait up to this many seconds (at most {wait}) for the answer, which then comes back as this call's result")});
+            description.push_str(" With needs_reply and wait_seconds, the call waits for the answer and gives it to you; it comes back sooner when that agent waits for the person or ends its turn without answering.");
+        }
+        out.push(json!({
             "name": "send_message",
-            "description": "Send a message to the agent of another item (by its number from list_peers). Set needs_reply when you want an answer: an idle agent then starts on your message. Without it the message waits for that agent's next turn. To answer a message, give its id as reply_to.",
+            "description": description,
             "inputSchema": {
                 "type": "object",
-                "properties": {
-                    "to": {"type": "integer", "description": "the item's number"},
-                    "text": {"type": "string", "description": format!("what you say, at most {MAX_CHARS} characters")},
-                    "needs_reply": {"type": "boolean", "description": "you want an answer; an idle agent starts on it"},
-                    "reply_to": {"type": "integer", "description": "the id of the message this answers"},
-                },
+                "properties": properties,
                 "required": ["to", "text"],
                 "additionalProperties": false,
             },
-        },
-        {
-            "name": "read_messages",
-            "description": "Read the messages other agents sent to your item that you have not been given yet.",
-            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
-        },
-    ])
+        }));
+    }
+    out.push(json!({
+        "name": "read_messages",
+        "description": "Read the messages other agents sent to your item that you have not been given yet.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+    }));
+    Value::Array(out)
 }
 
 /// A message as an agent is given it.
@@ -156,7 +175,56 @@ impl Engine {
     /// Does an agent at work on this task get the message tools? Only when `messages.reach` is not `off`, and never
     /// in a quick chat.
     pub(super) fn messaging_for(&self, task_id: i64) -> bool {
-        self.agents().messages_reach != "off" && !self.is_chat(task_id)
+        self.agents().messages_reach != "off"
+            && !self.is_chat(task_id)
+            && self.may(task_id) != (false, false)
+    }
+
+    /// What the agent at work on a task may do with messages, as its named agent's file says (`messages`): send, and
+    /// be messaged. An agent with no word, and a task with no named agent, may both.
+    pub(super) fn may(&self, task_id: i64) -> (bool, bool) {
+        let word = self
+            .row("tasks", task_id)
+            .map(|t| t["agent_messages"].as_str().unwrap_or("").to_string())
+            .unwrap_or_default();
+        match word.as_str() {
+            "send" => (true, false),
+            "receive" => (false, true),
+            "off" => (false, false),
+            _ => (true, true),
+        }
+    }
+
+    /// The longest wait for an answer the agent at work on a task may ask for: Claude Code is told to wait longer
+    /// for the call; another program ends a request when it chooses.
+    fn wait_most(&self, task_id: i64) -> i64 {
+        match self.agent_of_task(task_id) {
+            Ok(agent) if agent.kind == agent::kinds::AgentKind::Claude => MAX_WAIT,
+            _ => MAX_WAIT_OTHER,
+        }
+    }
+
+    /// What a task's agent waits for from the person, in words, when it waits: a permission request of its turn, or
+    /// a step of its workflow that waits for the person.
+    pub(super) fn waits_for_person(&self, task_id: i64) -> Option<String> {
+        let pending = self
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT COUNT(*) AS n FROM permissions WHERE task_id = ?1 AND state = 'pending'",
+                    params![task_id],
+                )
+            })
+            .ok()
+            .flatten()
+            .and_then(|r| r["n"].as_i64())
+            .unwrap_or(0);
+        if pending > 0 {
+            return Some("waits for the person to answer its permission request".into());
+        }
+        let task = self.row("tasks", task_id).ok()?;
+        (!actions::Flow::of(&task).waiting_for_person().is_empty())
+            .then(|| "waits for the person (its workflow asks them)".into())
     }
 
     /// What answers the proxy's own path for one session: Workroom's message tools, as that session's agent.
@@ -211,7 +279,13 @@ impl Engine {
                 })
             }
             "ping" => json!({}),
-            "tools/list" => json!({"tools": tools()}),
+            "tools/list" => {
+                let task_id = self
+                    .row("sessions", sid)
+                    .map(|s| s["task_id"].as_i64().unwrap_or(0))
+                    .unwrap_or(0);
+                json!({"tools": tools(self.may(task_id).0, self.wait_most(task_id))})
+            }
             "tools/call" => {
                 let args = &msg["params"]["arguments"];
                 match self.caller(sid) {
@@ -274,10 +348,15 @@ impl Engine {
         if !named.is_empty() {
             return named.to_string();
         }
-        match self.agent_of_task(task_id) {
+        // No name of its own: what tells it apart from another agent of the same program is its item.
+        let base = match self.agent_of_task(task_id) {
             Ok(agent) => self.agents().name_of(&agent),
-            Err(_) => "the item's agent".into(),
-        }
+            Err(_) => "an agent".into(),
+        };
+        format!(
+            "Agent on \u{201c}{}\u{201d} ({base})",
+            clip(task["title"].as_str().unwrap_or(""), 80)
+        )
     }
 
     /// Has the task ended: merged, discarded, or in a final step of its workflow?
@@ -330,7 +409,8 @@ impl Engine {
         let mut out = Vec::new();
         for t in rows {
             let id = t["id"].as_i64().unwrap_or(0);
-            if self.ended(&t) || self.is_chat(id) {
+            // An item whose agent is not messaged (its named agent says `send` or `off`) is no one's peer.
+            if self.ended(&t) || self.is_chat(id) || !self.may(id).1 {
                 continue;
             }
             if reach == "family" && self.root_of(id) != root {
@@ -352,6 +432,7 @@ impl Engine {
                 "step": t["step"],
                 "agent": self.name_on(id),
                 "working": matches!(self.running_session(id), Ok(Some(_))),
+                "waits_for_person": self.waits_for_person(id),
                 "started": t["state"] != "new",
                 "relation": relation,
             }));
@@ -376,6 +457,40 @@ impl Engine {
         }
         let needs_reply = args["needs_reply"].as_bool().unwrap_or(false);
         let reply_to = args["reply_to"].as_i64().unwrap_or(0);
+        let (may_send, may_receive) = self.may(caller.task_id);
+        if !may_send {
+            return Err(no(
+                403,
+                "your agent does not send messages to other agents (its file says messages: receive)",
+            ));
+        }
+        if needs_reply && !may_receive {
+            return Err(no(
+                400,
+                "no agent messages yours (its file says messages: send), so it cannot ask for an answer; say it as a note",
+            ));
+        }
+        let wait = match &args["wait_seconds"] {
+            Value::Null => 0,
+            v => v
+                .as_i64()
+                .filter(|w| (0..=self.wait_most(caller.task_id)).contains(w))
+                .ok_or_else(|| {
+                    no(
+                        400,
+                        format!(
+                            "wait_seconds is a whole number from 0 to {}",
+                            self.wait_most(caller.task_id)
+                        ),
+                    )
+                })?,
+        };
+        if wait > 0 && !needs_reply {
+            return Err(no(
+                400,
+                "wait_seconds goes with needs_reply: a note has no answer to wait for",
+            ));
+        }
         if to == caller.task_id {
             return Err(no(400, "that is your own item"));
         }
@@ -520,7 +635,123 @@ impl Engine {
             .row("messages", id)
             .map(|m| m["state"].clone())
             .unwrap_or(json!(state));
+        if wait > 0 {
+            let (answer, why) = self.wait_for_reply(caller, id, to, wait);
+            return Ok(
+                json!({"id": id, "state": state, "said": said, "waited": why, "reply": answer})
+                    .to_string(),
+            );
+        }
         Ok(json!({"id": id, "state": state, "said": said}).to_string())
+    }
+
+    /// `send_message` with `wait_seconds`: wait for the recipient's answer to message `id`, and give it to the caller
+    /// as the call's result. Comes back sooner when the recipient waits for the person, has ended, or ended its turn
+    /// with the message given and no answer, or when the recipient itself waits for an answer from the caller (each
+    /// would otherwise wait for the other). Gives the answer, as the agent is told a message, and what ended the
+    /// wait, in words.
+    fn wait_for_reply(
+        &self,
+        caller: &Caller,
+        id: i64,
+        to: i64,
+        wait: i64,
+    ) -> (Option<String>, String) {
+        // The recipient waits for the caller: neither may wait for the other.
+        let theirs = lock(&self.awaiting).get(&to).copied();
+        if let Some(asked) = theirs {
+            if self
+                .row("messages", asked)
+                .is_ok_and(|m| m["to_task"] == caller.task_id)
+            {
+                return (None, format!(
+                    "not waited: item {to}'s agent itself waits for your answer to its message {asked}; answer it with reply_to={asked}"
+                ));
+            }
+        }
+        lock(&self.awaiting).insert(caller.task_id, id);
+        let out = self.wait_loop(caller, id, to, wait);
+        lock(&self.awaiting).remove(&caller.task_id);
+        // An answer that came as the wait ended is not lost: it waits for the caller's next step or turn.
+        if out.0.is_none() {
+            if let Some(live) = self
+                .running_session(caller.task_id)
+                .ok()
+                .flatten()
+                .and_then(|s| {
+                    lock(&self.live)
+                        .get(&s["id"].as_i64().unwrap_or(0))
+                        .cloned()
+                })
+            {
+                self.steer_messages(&live);
+            }
+        }
+        out
+    }
+
+    fn wait_loop(&self, caller: &Caller, id: i64, to: i64, wait: i64) -> (Option<String>, String) {
+        let until = std::time::Instant::now() + Duration::from_secs(wait as u64);
+        let started = std::time::Instant::now();
+        loop {
+            let answer = self
+                .db(|c| {
+                    db::one(
+                        c,
+                        "SELECT * FROM messages WHERE to_task = ?1 AND from_task = ?2 AND reply_to = ?3 AND state = 'waiting' ORDER BY id LIMIT 1",
+                        params![caller.task_id, to, id],
+                    )
+                })
+                .ok()
+                .flatten();
+            if let Some(m) = answer {
+                let taken = self
+                    .db(|c| {
+                        db::exec(
+                            c,
+                            "UPDATE messages SET state = 'delivered', delivered_ts = ?1 WHERE id = ?2 AND state = 'waiting'",
+                            params![now(), m["id"].as_i64().unwrap_or(0)],
+                        )
+                    })
+                    .unwrap_or(0);
+                if taken == 1 {
+                    self.given(caller.task_id, caller.turn_id, &[&m], "reply_wait");
+                    let secs = started.elapsed().as_secs();
+                    return (
+                        Some(self.told_all(&[&m])),
+                        format!("answered after {secs} s"),
+                    );
+                }
+                continue;
+            }
+            if let Some(why) = self.waits_for_person(to) {
+                return (None, format!("stopped waiting: item {to}'s agent {why}; the answer comes to you later, as a message"));
+            }
+            let task = self.row("tasks", to).unwrap_or_default();
+            if self.ended(&task) {
+                return (None, format!("stopped waiting: item {to} has ended"));
+            }
+            let running = matches!(self.running_session(to), Ok(Some(_)));
+            let given = self
+                .row("messages", id)
+                .is_ok_and(|m| m["state"] == "delivered");
+            if !running && given {
+                return (
+                    None,
+                    format!("stopped waiting: item {to}'s agent ended its turn without answering"),
+                );
+            }
+            if !running && started.elapsed() > Duration::from_secs(3) {
+                return (None, format!("stopped waiting: item {to}'s agent did not start on your message; it is given it at its next turn"));
+            }
+            if std::time::Instant::now() >= until {
+                return (
+                    None,
+                    format!("no answer within {wait} s; it comes to you later, as a message"),
+                );
+            }
+            std::thread::sleep(Duration::from_millis(WAIT_STEP_MS));
+        }
     }
 
     /// Does this message start an idle recipient? One that asks for an answer, or answers one the recipient sent
@@ -553,6 +784,10 @@ impl Engine {
             return "the item is gone".into();
         }
         if let Ok(Some(s)) = self.running_session(to) {
+            let reply_to = m["reply_to"].as_i64().unwrap_or(0);
+            if reply_to != 0 && lock(&self.awaiting).get(&to) == Some(&reply_to) {
+                return format!("item {to}'s agent waits for this answer: it is given it now");
+            }
             let live = lock(&self.live)
                 .get(&s["id"].as_i64().unwrap_or(0))
                 .cloned();
@@ -749,7 +984,12 @@ impl Engine {
         let Some(ctx) = lock(&live.steerable).clone() else {
             return 0;
         };
-        let waiting = self.waiting_for(ctx.task_id);
+        let awaited = lock(&self.awaiting).get(&ctx.task_id).copied();
+        let waiting: Vec<Value> = self
+            .waiting_for(ctx.task_id)
+            .into_iter()
+            .filter(|m| awaited.is_none() || m["reply_to"].as_i64() != awaited)
+            .collect();
         let mut given = Vec::new();
         for m in &waiting {
             let id = m["id"].as_i64().unwrap_or(0);
@@ -1001,18 +1241,31 @@ mod tests {
 
     #[test]
     fn the_three_tools_take_only_what_they_say() {
-        let list = tools();
-        let names: Vec<&str> = list
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|t| t["name"].as_str().unwrap())
-            .collect();
-        assert_eq!(names, ["list_peers", "send_message", "read_messages"]);
+        let names = |list: &Value| -> Vec<String> {
+            list.as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let list = tools(true, MAX_WAIT);
+        assert_eq!(
+            names(&list),
+            ["list_peers", "send_message", "read_messages"]
+        );
         for t in list.as_array().unwrap() {
             assert_eq!(t["inputSchema"]["additionalProperties"], json!(false));
         }
         // No tool names a sender: who sends is the session the call came out of.
         assert!(!list.to_string().contains("\"from\""));
+        // The wait is offered up to the most this program may wait, and not at all when it may not.
+        let send = &list[1]["inputSchema"]["properties"];
+        assert_eq!(send["wait_seconds"]["maximum"], json!(MAX_WAIT));
+        assert!(tools(true, 0)[1]["inputSchema"]["properties"]["wait_seconds"].is_null());
+        // An agent that may not send is not offered the tool.
+        assert_eq!(
+            names(&tools(false, MAX_WAIT)),
+            ["list_peers", "read_messages"]
+        );
     }
 }

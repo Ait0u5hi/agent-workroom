@@ -470,9 +470,10 @@ mode: ask
 Look for what the change breaks before what it adds.
 ```
 
-Only the keys shown are read, each one line, and two more: `account`, the id of an [account](#accounts) of the same
-`kind`, whose login its tasks run with, and `tools`, the ids of the [tools](#tools-mcp-servers) its tasks are given.
-A file with another key, a `kind` Workroom does not know, an account or a tool that is not in the settings file, or
+Only the keys shown are read, each one line, and three more: `account`, the id of an [account](#accounts) of the same
+`kind`, whose login its tasks run with, `tools`, the ids of the [tools](#tools-mcp-servers) its tasks are given, and
+`messages`, what its agent may do with [messages between agents](messages.md#each-agents-own-say): `both` (the
+default), `send`, `receive` or `off`. A file with another key, a `kind` Workroom does not know, an account or a tool that is not in the settings file, or
 a mode that is not one of the three is listed with what is wrong and not used. A named agent holds no sign-in, key, machine name or
 path, so the folder can be copied to another machine. It cannot widen what an agent may do: the person's rules and the
 sandbox decide that, as for any task. Each change made from the page is in the record, with the whole file; a removed
@@ -492,8 +493,8 @@ Over the API, each change in the record, by the person (`named_agent.add`, `name
 |---|---|
 | `GET /api/agents` | The named agents of the built-in organization: `agents`, each an agent as `id`, `name`, `about`, `kind`, `account`, `model`, `effort`, `mode`, `tools` and `instructions`, with its `file` and `ok: true`; one that cannot be used is there as only `id`, `file`, `ok: false` and `problem`, saying why; with the `org` whose agents these are, the `folder`, the `kinds` (each kind's word and name) and the `modes` |
 | `GET /api/agents?project=N` | The same of the named agents a task on project N can be started as: those of its [organization](#organizations) |
-| `POST /api/agents` | Make one: `{"name", "about", "kind", "account", "model", "effort", "mode", "tools", "instructions"}`, `tools` a list of ids. `name` and `kind` are needed; the others may be left out and are then empty |
-| `POST /api/agents/ID` | Change one, `ID` being its id; a key left out is emptied, except `account`, which stays while its `kind` stays, and `tools`, which stays whatever the kind. An `id` in the JSON is not read. The answer says `same` when the file would not change |
+| `POST /api/agents` | Make one: `{"name", "about", "kind", "account", "model", "effort", "mode", "tools", "messages", "instructions"}`, `tools` a list of ids, `messages` one of `both`, `send`, `receive`, `off` (empty is `both`). `name` and `kind` are needed; the others may be left out and are then empty |
+| `POST /api/agents/ID` | Change one, `ID` being its id; a key left out is emptied, except `account`, which stays while its `kind` stays, `tools`, which stays whatever the kind, and `messages`, which stays too, so a page that does not know it widens nothing. An `id` in the JSON is not read. The answer says `same` when the file would not change |
 | `POST /api/agents/ID/remove` | Take one out: its file is removed and the record keeps its whole text |
 
 A new agent's id is made from its `name`: lower-case letters, digits and dashes, at most 40 characters, and when a

@@ -147,6 +147,9 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // the ids of the tools (MCP servers) that named agent had when the task was made (or when a workflow's step
         // put it on the task), split at commas; empty is none. What each is comes from the settings as they are
         ("tasks", "agent_tools"),
+        // what that named agent may do with messages between agents (`messages`: both, send, receive or off) when
+        // the task was made or a step put it on the task; empty is both
+        ("tasks", "agent_messages"),
         // the organization the task was made in, by its id; empty is the built-in one (a task from before there were)
         ("tasks", "org"),
         // that organization's name and standing notes as they were when the task was made: what its author is told
