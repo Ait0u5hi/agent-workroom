@@ -1539,7 +1539,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
     def part29():
         """"always allow" on a command holds for the words it starts with, and for a project when asked; it can be taken back"""
         p29 = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo29"))})
-        t = new("Prefix", "bash echo one\nbash echo two\nbash echo three; echo sneaky\nbash ls", mode="ask", proj=p29)
+        t = new("Prefix", "bash echo one\nbash echo two\nbash echo three; echo four\nbash echo five; touch sneaky\nbash echo $(id)\nbash ls", mode="ask", proj=p29)
         h.ok("POST", f"/api/tasks/{t}/start")
         v = h.wait(t, lambda v: v["permissions"])
         p = v["permissions"][0]
@@ -1552,10 +1552,20 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         h.ok("POST", f"/api/permissions/{p['id']}/answer", {"decision": "allow_always", "prefix": "echo"})
         v = h.wait(t, lambda v: v["permissions"])
         q = v["permissions"][0]
-        check(q["input"]["command"] == "echo three; echo sneaky" and q["prefix"] is None,
-              "a command allowed by its first words ran without asking, and one that does more than one thing asks", str(q))
+        check(q["input"]["command"] == "echo five; touch sneaky" and q["prefix"] == "touch sneaky",
+              "a command allowed by its first words ran without asking, so did a line of two such commands, and a line with "
+              "another command in it asks, offering that command's words", str(q))
+        check(any(e["kind"] == "answer" and e["data"].get("by") == "rule" and "echo three; echo four" in json.dumps(e["data"])
+                  and "each command in the line" in json.dumps(e["data"]) for e in v["events"]),
+              "the line of two allowed commands says why it went ahead", str([e["data"] for e in v["events"] if e["kind"] == "answer"])[:600])
+        status, d = h.call("POST", f"/api/permissions/{q['id']}/answer", {"decision": "allow_always", "prefix": "ls"})
+        check(status == 400 and "no command in this line starts with" in d["error"], "words no command of the line starts with are refused", str(d))
+        h.ok("POST", f"/api/permissions/{q['id']}/answer", {"decision": "deny"})
+        v = h.wait(t, lambda v: v["permissions"])
+        q = v["permissions"][0]
+        check(q["input"]["command"] == "echo $(id)" and q["prefix"] is None, "a line with a command inside it asks, and is offered no words", str(q))
         status, d = h.call("POST", f"/api/permissions/{q['id']}/answer", {"decision": "allow_always", "prefix": "echo"})
-        check(status == 400 and "more than run one program" in d["error"], "and no words can be allowed for it", str(d))
+        check(status == 400 and "no words it starts with can cover" in d["error"], "and no words can be allowed for it", str(d))
         h.ok("POST", f"/api/permissions/{q['id']}/answer", {"decision": "deny"})
         v = h.wait(t, lambda v: v["permissions"])
         r = v["permissions"][0]

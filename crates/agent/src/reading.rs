@@ -40,6 +40,48 @@ pub fn only_reads(line: &str) -> bool {
     }
 }
 
+/// One command of a shell line, as the shell would run it: its words with the quotes taken off. `parts` gives them
+/// for a line this check reads through, so an "always allow" for some words can be asked of each command of a line
+/// joined by pipes, `;`, `&&` or `||` (`rules::decide`).
+#[derive(Debug)]
+pub struct Part {
+    words: Vec<Word>,
+}
+
+impl Part {
+    /// Does this command start with the words of `prefix`, whole words, none of them a pattern the shell expands?
+    pub fn starts_with(&self, prefix: &str) -> bool {
+        let want: Vec<&str> = prefix.split_whitespace().collect();
+        !want.is_empty()
+            && self.words.len() >= want.len()
+            && self
+                .words
+                .iter()
+                .zip(&want)
+                .all(|(w, p)| !w.expands && w.text == *p)
+    }
+
+    /// Does this command only read (`only_reads`, for one command)?
+    pub fn reads(&self) -> bool {
+        reads(&self.words)
+    }
+
+    /// Its words, the first of them the program, each as the shell would give it; None when one of the first two
+    /// is a pattern the shell expands, so no prefix could be offered for it.
+    pub fn plain_words(&self) -> Option<Vec<&str>> {
+        if self.words.iter().take(2).any(|w| w.expands) {
+            return None;
+        }
+        Some(self.words.iter().map(|w| w.text.as_str()).collect())
+    }
+}
+
+/// The commands of `line`, or None when it has anything this check does not read through: a variable, a command
+/// inside the line, a group, a background job, an escape, a comment, or output to a file other than `/dev/null`.
+pub fn parts(line: &str) -> Option<Vec<Part>> {
+    split(line).map(|commands| commands.into_iter().map(|words| Part { words }).collect())
+}
+
 fn reads(words: &[Word]) -> bool {
     let Some((program, args)) = words.split_first() else {
         return false;

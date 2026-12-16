@@ -271,12 +271,54 @@ pub fn starts_with(command: &str, prefix: &str) -> bool {
     !want.is_empty() && words.len() >= want.len() && words[..want.len()] == want[..]
 }
 
+/// Is `line` several commands (joined by pipes, `;`, `&&` or `||`) of which one starts with the words of `prefix`?
+/// The line must be one that `reading::parts` reads through: no variable, command inside the line, group, background
+/// job or output to a file.
+pub fn names(line: &str, prefix: &str) -> bool {
+    is_simple(prefix)
+        && crate::reading::parts(line)
+            .is_some_and(|parts| parts.iter().any(|p| p.starts_with(prefix)))
+}
+
+/// Is each command of `line` either one a grant's words cover (`granted`) or, where `reads_ok`, one that only reads?
+/// At least one must be granted: a line that only reads is the rules' to let through (`reading::only_reads`).
+/// False when the line is one command or cannot be read through: then the whole line is what a grant must cover.
+fn each_part_covered(
+    line: &str,
+    granted: &dyn Fn(&crate::reading::Part) -> bool,
+    reads_ok: bool,
+) -> bool {
+    let Some(parts) = crate::reading::parts(line) else {
+        return false;
+    };
+    if parts.len() < 2 {
+        return false;
+    }
+    let mut any = false;
+    for part in &parts {
+        if granted(part) {
+            any = true;
+        } else if !(reads_ok && part.reads()) {
+            return false;
+        }
+    }
+    any
+}
+
 /// The prefix to offer for "always allow" on a command: its program and, when the next word is a plain word (a
-/// subcommand such as `test` in `cargo test`), that word too. None when the command is not one simple command, since
-/// no prefix could cover it.
+/// subcommand such as `test` in `cargo test`), that word too. On a line of several commands joined by pipes, `;`,
+/// `&&` or `||`, it is the one command in it that does more than read (`cd x && cargo test 2>&1 | tail` offers
+/// `cargo test`). None when no prefix could cover the line: a line this check cannot read through, or with more than
+/// one command that does more than read.
 pub fn suggest_prefix(command: &str) -> Option<String> {
     if !is_simple(command) {
-        return None;
+        let parts = crate::reading::parts(command)?;
+        let mut doing = parts.iter().filter(|p| !p.reads());
+        let one = doing.next()?;
+        if doing.next().is_some() {
+            return None;
+        }
+        return suggest_prefix(&one.plain_words()?.join(" ")).filter(|p| is_simple(p));
     }
     let mut words = command.split_whitespace();
     let program = words.next()?;
@@ -329,6 +371,20 @@ pub fn decide(tool: &str, command: Option<&str>, grants: &[Grant], rules: &Rules
         _ if granted(false) => Decision::Allow("allowed for the rest of this task by a person"),
         _ if granted(true) => Decision::Allow("allowed for this project by a person"),
         Answer::Allow => Decision::Allow("allowed by the person's rules"),
+        // A line of several commands: each one granted by its words, or only reading where the rules let that go.
+        Answer::Ask
+            if kind == Kind::Commands
+                && command.is_some_and(|c| {
+                    let by_grant = |part: &crate::reading::Part| {
+                        grants.iter().any(|g| {
+                            g.tool == tool && is_simple(&g.prefix) && part.starts_with(&g.prefix)
+                        })
+                    };
+                    each_part_covered(c, &by_grant, rules.read_commands)
+                }) =>
+        {
+            Decision::Allow(EACH_PART)
+        }
         Answer::Ask
             if kind == Kind::Commands
                 && rules.read_commands
@@ -356,6 +412,10 @@ pub fn read_only_refuses(tool: &str, command: Option<&str>) -> Option<&'static s
         _ => None,
     }
 }
+
+/// Why a line of several commands went ahead.
+pub const EACH_PART: &str =
+    "each command in the line is one a person allowed by its words, or one that only reads";
 
 /// Why a command that only reads went ahead.
 pub const READS: &str = "it only reads files, and the person's rules let such commands go ahead";
@@ -655,9 +715,119 @@ mod tests {
             suggest_prefix("python3 scripts/x.py").as_deref(),
             Some("python3")
         );
-        assert_eq!(suggest_prefix("cd a && make"), None);
+        // On a line of several commands, the one that does more than read.
+        assert_eq!(suggest_prefix("cd a && make").as_deref(), Some("make"));
         assert_eq!(suggest_prefix("A=1 make"), None);
         assert_eq!(suggest_prefix("  "), None);
+    }
+
+    #[test]
+    fn a_line_of_commands_is_allowed_when_each_is_granted_or_only_reads() {
+        let g = Grant {
+            tool: "Bash".into(),
+            prefix: "cargo test".into(),
+            project: true,
+        };
+        let r = Rules::default();
+        let ask = |c: &str| decide("Bash", Some(c), std::slice::from_ref(&g), &r);
+        for fine in [
+            "cargo test 2>&1 | tail -20",
+            "cd crates/agent && cargo test -p agent",
+            "cd crates/agent && cargo test 2>&1 | grep -E 'FAILED|passed' | head",
+            "cargo test >/dev/null 2>&1 || echo failed",
+            "cargo test; cargo test -p x",
+        ] {
+            assert_eq!(ask(fine), Decision::Allow(EACH_PART), "{fine:?}");
+        }
+        for sneaky in [
+            // A command that is neither granted nor only reads.
+            "cargo test && rm -rf work",
+            "cargo test | sh",
+            "cargo test | xargs rm",
+            "cd x && cargo build",
+            "cargo test; curl example.com",
+            // What the line cannot be read through.
+            "cargo test $(id)",
+            "cargo test `id`",
+            "cargo test $HOME | tail",
+            "cargo test > out | tail",
+            "cargo test 2>&1 | tee log",
+            "cargo test & tail x",
+            "(cargo test) | tail",
+            "cargo test | tail \\\nrm x",
+            "cargo test # | tail",
+            // Words that only look like the prefix.
+            "'cargo test' | tail",
+            "car* test | tail",
+            "A=1 cargo test | tail",
+            "cargo testx | tail",
+            // Only reading is the rules' to let through, not a grant's.
+            "ls | head",
+        ] {
+            assert_ne!(
+                ask(sneaky),
+                Decision::Allow(EACH_PART),
+                "{sneaky:?} was covered"
+            );
+        }
+        assert_eq!(ask("ls | head"), Decision::Allow(READS));
+        // With reading not let through by the rules, the reading commands of the line ask too.
+        let strict = Rules {
+            read_commands: false,
+            ..Rules::default()
+        };
+        assert_eq!(
+            decide(
+                "Bash",
+                Some("cargo test | tail"),
+                std::slice::from_ref(&g),
+                &strict
+            ),
+            Decision::Ask
+        );
+        // Two grants cover a line of their two commands; the rules still win over both.
+        let both = [
+            g.clone(),
+            Grant {
+                prefix: "npm run".into(),
+                ..g.clone()
+            },
+        ];
+        assert_eq!(
+            decide("Bash", Some("npm run build && cargo test"), &both, &r),
+            Decision::Allow(EACH_PART)
+        );
+        let deny = with(&[("WORKROOM_RULES_COMMANDS", "deny")]).unwrap();
+        assert!(matches!(
+            decide("Bash", Some("cargo test | tail"), &both, &deny),
+            Decision::Deny(_)
+        ));
+        // A grant is for its own tool.
+        assert_eq!(
+            decide("acp:execute", Some("cargo test | tail"), &both, &r),
+            Decision::Ask
+        );
+    }
+
+    #[test]
+    fn a_prefix_names_one_command_of_a_line() {
+        assert!(names("cd x && cargo test 2>&1 | tail", "cargo test"));
+        assert!(!names("cd x && cargo build", "cargo test"));
+        assert!(!names("cargo test $(id) | tail", "cargo test"));
+        assert!(!names("cargo test | tail", "cargo;"));
+        assert_eq!(
+            suggest_prefix("cd crates/x && cargo test -p x 2>&1 | tail -30").as_deref(),
+            Some("cargo test")
+        );
+        assert_eq!(
+            suggest_prefix("npm run lint | head").as_deref(),
+            Some("npm run")
+        );
+        // More than one command that does more than read, or a line not read through: nothing to offer.
+        assert_eq!(suggest_prefix("cargo build && cargo test"), None);
+        assert_eq!(suggest_prefix("cargo test > log"), None);
+        assert_eq!(suggest_prefix("ls | head"), None);
+        assert_eq!(suggest_prefix("A=1 make | tail"), None);
     }
 
     #[test]
