@@ -527,6 +527,10 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
             engine.queued_drop(id_of(id)?, id_of(q)?)
         }
         ("POST", ["api", "tasks", id, "stop"]) => engine.stop(id_of(id)?),
+        // Messages between agents (`engine::messages`): an item's, and the person's two acts on a held one.
+        ("GET", ["api", "tasks", id, "messages"]) => engine.task_messages(id_of(id)?),
+        ("POST", ["api", "messages", id, "release"]) => engine.release_message(id_of(id)?),
+        ("POST", ["api", "messages", id, "drop"]) => engine.drop_message(id_of(id)?),
         ("POST", ["api", "tasks", id, "merge"]) => engine.merge(id_of(id)?, body["head"].as_str()),
         ("POST", ["api", "tasks", id, "update"]) => engine.update(id_of(id)?),
         ("POST", ["api", "tasks", id, "discard"]) => engine.discard(id_of(id)?),

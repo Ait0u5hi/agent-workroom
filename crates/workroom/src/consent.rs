@@ -63,6 +63,24 @@ pub struct Facts {
 
 /// What the text says when the schedules of workflow files are on.
 pub const SCHEDULES_ON: &str = "Schedules are on (intake.schedules): a schedule written in a workflow file makes an     item at its times and runs that item's first step, agents included, with nobody at the page";
+/// What the text says when agents may message each other (`messages.reach`), by its word.
+pub fn messages_line(reach: &str) -> Option<&'static str> {
+    match reach {
+        "project" => Some(
+            "Agents message each other (messages.reach = project): an agent at work may send a message to the agent \
+             of any other item of its project, and a message that asks for an answer starts that agent's turn, with \
+             nobody at the page; every message is in the record, and limits hold the rest for you",
+        ),
+        "family" => Some(
+            "Agents message each other (messages.reach = family): an agent at work may send a message to the agent \
+             of an item its own item made, was made by, or was made beside, and a message that asks for an answer \
+             starts that agent's turn, with nobody at the page; every message is in the record, and limits hold the \
+             rest for you",
+        ),
+        _ => None,
+    }
+}
+
 /// What the text says when an item a webhook made runs by itself.
 pub const HOOKS_RUN: &str = "Items made by webhooks run by themselves (intake.hooks_start): a request signed with a     hook's key makes an item and runs its first step, agents included, and the item holds text that was written     outside this machine";
 
@@ -119,6 +137,12 @@ impl Facts {
     /// went missing (`settings::Agents::sign_in_none`).
     pub fn with_sign_in_none(mut self, none: bool) -> Facts {
         self.sign_in_none = none;
+        self
+    }
+
+    /// With agents that message each other, as `messages.reach` says: one more line of what starts by itself.
+    pub fn with_messages(mut self, reach: &str) -> Facts {
+        self.intake.extend(messages_line(reach).map(str::to_string));
         self
     }
 
@@ -1124,6 +1148,7 @@ pub fn facts_here(home: Option<String>) -> Result<(PathBuf, Facts), String> {
         .with_projects(&agents.projects, &agents.own)
         .with_choices(&agents.choices)
         .with_intake(agents.schedules_on, agents.hooks_run)
+        .with_messages(agents.messages_reach)
         .with_mcp(&agents.mcp);
     Ok((home, facts))
 }

@@ -47,6 +47,7 @@ mod check;
 mod composer;
 mod intake;
 mod mcp;
+mod messages;
 mod orgs;
 mod probe;
 mod recover;
@@ -1384,6 +1385,7 @@ impl Engine {
             .with_projects(&agents.projects, &agents.own)
             .with_choices(&agents.choices)
             .with_intake(agents.schedules_on, agents.hooks_run)
+            .with_messages(agents.messages_reach)
             .with_mcp(&agents.mcp)
     }
 
