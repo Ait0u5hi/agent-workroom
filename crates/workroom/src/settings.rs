@@ -1872,6 +1872,10 @@ pub struct Agents {
     pub hooks_run: bool,
     /// The tools (MCP servers) of the settings file, which a named agent names by their ids.
     pub mcp: Vec<McpServer>,
+    /// The settings say the agent's sign-in file is none (`agent.login_file`, or WORKROOM_AGENT_LOGIN_FILE): a
+    /// person who set it meant it (an agent on a model server of their own, or with an API key, needs none). This
+    /// is not the same as no sign-in file being found, which "Before you start" says apart.
+    pub sign_in_none: bool,
 }
 
 impl Agents {
@@ -1896,7 +1900,12 @@ impl Agents {
         let (choices, left_out) = task_agents(settings, user_home, data)?;
         let orgs = settings.project_orgs();
         let mcp = mcp_of(settings, user_home, data, &kept)?;
+        // As `agent::entry` reads it: the word `none`, and an empty word, both leave the agent with no sign-in file.
+        let sign_in_none = settings
+            .var("WORKROOM_AGENT_LOGIN_FILE")
+            .is_some_and(|s| s == "none" || s.is_empty());
         Ok(Agents {
+            sign_in_none,
             budgets: settings.budgets()?,
             mcp,
             workflows: settings.project_workflows(),
@@ -3839,6 +3848,7 @@ mod tests {
             schedules_on: false,
             hooks_run: false,
             mcp: vec![],
+            sign_in_none: false,
         };
         assert_eq!(agents.of_kind("/srv/x", "work").unwrap().id, "work");
         assert_eq!(
@@ -4193,6 +4203,41 @@ mod tests {
             );
         }
         assert!(agents(&me.join("tools"), true).is_ok());
+        std::fs::remove_dir_all(me).unwrap();
+    }
+
+    /// The settings that say `login_file = "none"` are a person's word, not a sign-in file that went missing;
+    /// "Before you start" says the two apart (`consent.rs`).
+    #[test]
+    fn a_sign_in_the_settings_say_none_is_not_read_as_one_that_is_missing() {
+        let me = accounts_home("sign-in-none");
+        let data = me.join("data");
+        let said = |setting: &str| {
+            let text = format!(
+                "[agent]\nprogram = \"{}\"\n{setting}\n",
+                me.join("bin/agent").display()
+            );
+            Agents::of(&from(&text).unwrap(), Some(&me), &data)
+                .unwrap()
+                .sign_in_none
+        };
+        assert!(said("login_file = \"none\""), "the settings say none");
+        // An empty word is none too, as `agent::entry` reads it.
+        assert!(
+            said("login_file = \"\""),
+            "an empty login_file leaves the agent with no sign-in"
+        );
+        assert!(
+            !said(""),
+            "no login_file is set (the account's own file is there)"
+        );
+        assert!(
+            !said(&format!(
+                "login_file = \"{}\"",
+                me.join(".claude/.credentials.json").display()
+            )),
+            "a file is named"
+        );
         std::fs::remove_dir_all(me).unwrap();
     }
 

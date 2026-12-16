@@ -41,6 +41,9 @@ pub struct Facts {
     pub extra_ro: Vec<String>,
     /// The sign-in file that is shown to the agent, when there is one.
     pub sign_in: Option<String>,
+    /// The settings say `agent.login_file = none`: no sign-in file is meant to be shown. Not the same as
+    /// [`Facts::sign_in`] being none because no file was found, and the text says the two apart.
+    pub sign_in_none: bool,
     /// The person's rules, each `name=word`, in a fixed order.
     pub rules: Vec<String>,
     /// Each project that has settings of its own, with them, in words.
@@ -92,6 +95,7 @@ impl Facts {
                 .as_ref()
                 .filter(|f| f.exists())
                 .map(|f| f.to_string_lossy().into_owned()),
+            sign_in_none: false,
             rules: rules_facts(&agent.rules),
             projects: vec![],
             choices: vec![],
@@ -108,6 +112,13 @@ impl Facts {
             .filter(|(on, _)| *on)
             .map(|(_, line)| line.to_string())
             .collect();
+        self
+    }
+
+    /// With what the settings say of the sign-in: `agent.login_file = none` is a person's word, not a file that
+    /// went missing (`settings::Agents::sign_in_none`).
+    pub fn with_sign_in_none(mut self, none: bool) -> Facts {
+        self.sign_in_none = none;
         self
     }
 
@@ -173,7 +184,8 @@ impl Facts {
     pub fn to_json(&self) -> Value {
         json!({
             "kind": self.kind.word(), "program": self.program, "network": self.network, "data": self.data,
-            "tools": self.tools, "extra_ro": self.extra_ro, "sign_in": self.sign_in, "rules": self.rules,
+            "tools": self.tools, "extra_ro": self.extra_ro, "sign_in": self.sign_in,
+            "sign_in_none": self.sign_in_none, "rules": self.rules,
             "projects": self.projects, "choices": self.choices, "each_project": self.each_project,
             "intake": self.intake,
             "mcp": self.mcp,
@@ -715,6 +727,14 @@ pub fn text(f: &Facts) -> Value {
              different disks, the file stays for the whole turn, and the Sandbox tab says so.",
             f.kind.name()
         ),
+        // The settings say none: that is what the person asked for, not a sign-in that is missing.
+        None if f.sign_in_none => {
+            let name = if claude { "Claude" } else { f.kind.name() };
+            format!(
+                "No {name} sign-in file is shown to agents, because your settings say none \
+                 (agent.login_file): none is meant to be shown, and nothing is missing."
+            )
+        }
         None if !claude => "No sign-in file of the agent program was found, so none is shown to agents.".to_string(),
         Some(_) => "Agents can read your Claude sign-in file, which the agent program needs. Their tools are kept \
                     away from it, but nobody has yet tested that by trying to get past it."
@@ -776,6 +796,11 @@ pub fn text(f: &Facts) -> Value {
                 "Sign-in file shown to agents, read-only",
                 vec![file.clone()],
                 true,
+            ),
+            None if f.sign_in_none => row(
+                "Sign-in file shown to agents",
+                vec!["none: your settings say none (agent.login_file)".into()],
+                false,
             ),
             None => row(
                 "Sign-in file shown to agents",
@@ -1095,6 +1120,7 @@ pub fn facts_here(home: Option<String>) -> Result<(PathBuf, Facts), String> {
     let user_home = std::env::var_os("HOME").map(PathBuf::from);
     let agents = settings::Agents::of(&settings, user_home.as_deref(), &home)?;
     let facts = Facts::of(&agents.every, &home)
+        .with_sign_in_none(agents.sign_in_none)
         .with_projects(&agents.projects, &agents.own)
         .with_choices(&agents.choices)
         .with_intake(agents.schedules_on, agents.hooks_run)
@@ -1191,6 +1217,7 @@ mod tests {
             tools: vec![],
             extra_ro: vec![],
             sign_in: Some("/srv/me/.claude/.credentials.json".into()),
+            sign_in_none: false,
             rules: rules_facts(&Rules::default()),
             projects: vec![],
             choices: vec![],
@@ -1257,6 +1284,47 @@ mod tests {
             !summary.contains("/srv/"),
             "paths stay in the details: {summary}"
         );
+    }
+
+    /// No sign-in file is shown: either the settings say none, which is what a person asked for, or none was found,
+    /// which reads as something being wrong. The text says the two apart.
+    #[test]
+    fn no_sign_in_says_which_of_the_two_it_is() {
+        let said = |sign_in_none: bool| {
+            let mut f = facts();
+            f.sign_in = None;
+            f.sign_in_none = sign_in_none;
+            let t = text(&f);
+            let row = t["details"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["label"] == "Sign-in file shown to agents")
+                .unwrap_or_else(|| panic!("no sign-in row in {}", t["details"]));
+            (
+                row["items"][0].as_str().unwrap().to_string(),
+                t["good_to_know"].to_string(),
+            )
+        };
+        let (row, good) = said(true);
+        assert_eq!(row, "none: your settings say none (agent.login_file)");
+        assert!(
+            good.contains("because your settings say none (agent.login_file)"),
+            "{good}"
+        );
+        let (row, good) = said(false);
+        assert_eq!(row, "none found");
+        assert!(
+            good.contains("none was found, or your settings say none"),
+            "{good}"
+        );
+        // A file that is there names it, whichever the settings say.
+        let mut f = facts();
+        f.sign_in_none = true;
+        let t = text(&f);
+        assert!(t["details"]
+            .to_string()
+            .contains("/srv/me/.claude/.credentials.json"));
     }
 
     #[test]

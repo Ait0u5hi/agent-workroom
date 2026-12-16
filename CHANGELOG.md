@@ -4,6 +4,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- "Before you start" says why no sign-in file is shown. With `agent.login_file = "none"` the details row reads
+  "none: your settings say none (agent.login_file)" and the text says no sign-in file is shown because the
+  settings say none, instead of "none found" and "none was found, or your settings say none", which read as
+  something being wrong when a person turned the sign-in off on purpose. With nothing set and no file there, the
+  text is as it was. An empty `login_file = ""` counts as none too, as the agent program's settings already read
+  it. The text stays version 7: what an earlier acceptance covers is unchanged, and it is not shown again.
 - Hermes Agent 1.0.4 is found from the `hermes` its installer puts on `PATH`. That launcher now hands on to a second
   one in Hermes' code folder (`.hermes/bin/hermes`), and Workroom refused it as "not the launcher of Hermes Agent
   1.0 or later"; it now follows that one hand-on. Seen in a real run on a local Qwen model, which is now in
