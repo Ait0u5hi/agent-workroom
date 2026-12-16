@@ -8,6 +8,14 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   one in Hermes' code folder (`.hermes/bin/hermes`), and Workroom refused it as "not the launcher of Hermes Agent
   1.0 or later"; it now follows that one hand-on. Seen in a real run on a local Qwen model, which is now in
   [agents.md](docs/agents.md#checked-so-far).
+- The page has a Schedules and webhooks view. Schedules shows whether they fire on this machine (and, when they do
+  not, the setting that turns them on, with Settings one click away), then each schedule of the workflow files with
+  when it fires next in your own time and how far off that is, what it makes, what is wrong with it, a time it let
+  pass, the item it made last, Run now and Open workflow. Webhooks shows whether their items wait for you, the limits
+  in words, and each hook with its full address to copy, project, workflow, title pointer, whether it has a key and
+  its requests taken and refused; New webhook, Edit, Make key or Replace key (the key shown once, in a dialog) and
+  Remove. Items a hook made that wait for you are listed with Let go. Settings now names `intake.schedules` and
+  `intake.hooks_start` in words, and a page reads what it shows again when a setting is saved.
 - The page has its Accounts, Usage and budgets, and Tools views. Accounts lists every sign-in, API key and model
   server with whether it is signed in, its key or its server's answer, what it reports of its own use and which named
   agents run as it; you add one by choosing what it is (only the fields it needs are asked), see the command that
