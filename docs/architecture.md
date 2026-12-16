@@ -50,7 +50,7 @@ the chat.
 | `crates/ledger` | The record: one JSON entry per line, each holding the hash of the one before |
 | `crates/store` | A second copy of those hashes in SQLite, so that a shortened or rebuilt record shows |
 | `crates/fence` | The sandbox, files in and out, and the environment an agent starts with. Its program is `workroom-fence` |
-| `crates/proxy` | The one way out to the network: tunnels to listed places, for a local-model account the one model server, for an account with an API key the one place its key is for (over TLS the proxy speaks, with the key's header set), and a count of what passed and what was refused |
+| `crates/proxy` | The one way out to the network: tunnels to listed places, for a local-model account the one model server, for an account with an API key the one place its key is for (over TLS the proxy speaks, with the key's header set), and a count of what passed and what was refused. One path, `/.workroom/`, goes to no place: the proxy answers it with Workroom's own function (messages between agents) |
 | `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge |
 | `crates/agent` | The agent program: which kinds there are and what each needs, how it is shown in the sandbox, what it may do without asking, and the wall around Claude Code's sign-in |
 | `crates/workroom` | The command line, and `workroom start`: tasks, sessions, workflows, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config`, and the page password, `password` |
@@ -261,7 +261,8 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
 - **No key is held.** A table has no key for a header or a secret, and a value shaped like one is refused before it
   is written or recorded. The proxy still adds nothing.
 - **A call is asked about like any other tool's.** It comes to the person's rules as one of the other tools, by its
-  name; nothing about MCP is allowed by default.
+  name; nothing about MCP is allowed by default. The one exception is Workroom's own server, `workroom`, below: its
+  tools (`mcp__workroom__` and a name) are Workroom's, and a server of the settings cannot take that id.
 - **What this does not hold.** A program a person adds runs with what the agent program can read, its sign-in file
   included while that is shown, and answers the agent: the wall keeps Claude Code's own tools from the sign-in, and
   its hook looks at an MCP tool's input as at any other, but a server is not held by rules on paths. The check for
@@ -270,6 +271,42 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   list. A test in `tests/flow.py` holds the rest: only the agent's servers are passed, a repository's `.mcp.json`
   is not loaded, the remote place is reached by the task that uses it and refused to one that does not, and the
   program does not see a file of the host.
+
+Messages between agents (`engine/messages.rs`, [messages.md](messages.md)) are tools Workroom serves itself, as an
+MCP server named `workroom`, to the agent of every item while `messages.reach` is not `off`. What is promised:
+
+- **The sender is the session, not what an agent says.** The server is reached at `http://127.0.0.1:8081/.workroom/mcp`:
+  a second port of the fence's bridge (`SANDBOX_WORKROOM_URL`), on the same relay socket as `8080`, so a program
+  that keeps connections open by address never sends a model request down this one. The proxy is the session's
+  own, and it answers a request on the path `/.workroom/` with the session's function (`Proxy::start_local`), on
+  that connection only, and never passes it on: it goes to no place, is counted under `(workroom)`, and a request
+  for another path on the same connection is refused. The function knows the session, so a message is stamped with
+  its item, turn and agent; a call with no turn running is refused. A session with messages off has no function,
+  and the path is refused (404). A test in `crates/proxy` holds that the path reaches neither a listed place nor the
+  model server; `crates/fence/tests/network.rs` holds the second port.
+- **A message moves nothing.** It is given to the recipient's agent as words marked as another agent's, not the
+  person's: in a running Claude Code turn between steps, at the next turn, or, when it asks for an answer and the
+  recipient is idle, as a turn of its own started through the one path every turn takes (`begin_turn_with`), with
+  the same sandbox, rules, consent and budgets. It never moves an item, runs a workflow's actions, answers a
+  permission request or merges. A message to an item that waits for the person, or is running a workflow's
+  actions, waits.
+- **What runs by itself ends by itself.** A chain of agents starting each other is held after 4 messages, and so is
+  a ninth message from one item to another within 30 minutes; a held message starts nobody until the person
+  releases it. One turn sends at most 10 messages, of at most 16,000 characters, and an item holds at most 50
+  unread. A test in `tests/flow.py` holds a chain of two stand-in agents answering each other: it is held at the
+  fifth message, held again four after a release, and still after a drop.
+- **The tools are not asked about.** Their calls are allowed by the rules (`agent::rules::WORKROOM_TOOLS`) and
+  recorded as such, since a message gives its recipient nothing it may do. A tool of another server whose name only
+  begins like Workroom's is asked about as before.
+- **Every message is in the record**: `message.send` by the sending agent, with its text and SHA-256;
+  `message.deliver` for each giving; `message.release` and `message.drop` by the person; and a turn a message
+  started as `prompt.send` by `workroom`, with the message as `principal`.
+- **"Before you start" names it.** The setting's line is part of the consent text when it is `project` or `family`,
+  so turning it on or widening it asks again; `off` asks nothing.
+- **What this does not hold.** What agents say is not checked: an agent can pass on anything it read to another
+  item's agent, which may act on it within its own rules. A session with messages on has the bridge and the proxy
+  even with no place on its list; the proxy then refuses every tunnel and every plain request but Workroom's own
+  path. With messages off and no place listed, the sandbox has no bridge, as before.
 
 A local-model account (`agent/src/server.rs`) names a model server of the person's own in place of a login: an
 address that is a scheme, a host and a port and nothing more, and a model. Workroom has no agent loop of its own: the

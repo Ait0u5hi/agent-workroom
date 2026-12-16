@@ -107,7 +107,7 @@ use agent::mcp::McpServer;
 use toml_edit::{value, Array, DocumentMut, InlineTable, Item, Table};
 
 /// Every setting: its key in the file, the environment variable that wins over it, and what it is.
-pub const KEYS: [(&str, &str, &str); 17] = [
+pub const KEYS: [(&str, &str, &str); 18] = [
     (
         "home",
         "WORKROOM_HOME",
@@ -193,10 +193,15 @@ pub const KEYS: [(&str, &str, &str); 17] = [
         "WORKROOM_INTAKE_HOOKS_START",
         "an item a webhook made: wait (its first step's actions wait for you) or run (default wait)",
     ),
+    (
+        MESSAGES_REACH,
+        "WORKROOM_MESSAGES_REACH",
+        "which other items' agents an agent may message: project (every item of its project), family (the items its item made, made it, or were made beside it) or off (default project)",
+    ),
 ];
 
 /// Settings with a few words to choose from, as the page offers them. The empty word is the default.
-pub const CHOICES: [(&str, &[&str]); 7] = [
+pub const CHOICES: [(&str, &[&str]); 8] = [
     ("agent.kind", &["claude", "antigravity", "copilot", "acp"]),
     ("rules.edits", &["allow", "ask", "deny"]),
     ("rules.commands", &["allow", "ask", "deny"]),
@@ -204,7 +209,13 @@ pub const CHOICES: [(&str, &[&str]); 7] = [
     ("rules.other_tools", &["allow", "ask", "deny"]),
     (INTAKE_SCHEDULES, &["off", "on"]),
     (INTAKE_HOOKS_START, &["wait", "run"]),
+    (MESSAGES_REACH, &["project", "family", "off"]),
 ];
+
+/// Which agents an agent at work may send a message to (`engine::messages`): those of every other item of its
+/// project (`project`, the default), of its item's family only (`family`), or none (`off`). A message from one agent
+/// can start another's turn, so this is one of the settings that ask "Before you start" again.
+pub const MESSAGES_REACH: &str = "messages.reach";
 
 /// Whether the schedules of workflow files fire. Off unless the person turns it on, on this machine: an
 /// organization's folder that was copied here starts nothing by being here.
@@ -215,7 +226,7 @@ pub const INTAKE_HOOKS_START: &str = "intake.hooks_start";
 
 /// Settings that change what an agent can reach, run or do without asking. Setting one shows "Before you start"
 /// again. The two of `intake` let work start with nobody at the page.
-pub const WIDENING: [&str; 14] = [
+pub const WIDENING: [&str; 15] = [
     "agent.kind",
     "agent.kinds",
     "agent.program",
@@ -230,6 +241,7 @@ pub const WIDENING: [&str; 14] = [
     "rules.other_tools",
     INTAKE_SCHEDULES,
     INTAKE_HOOKS_START,
+    MESSAGES_REACH,
 ];
 
 /// Settings a project can have of its own. Each takes the place of the setting of the same name for an agent that works
@@ -315,8 +327,9 @@ const MCP: &str = "mcp";
 pub const MCP_KEYS: [&str; 4] = ["command", "args", "env", "url"];
 
 /// Settings whose empty value means the default, not none.
-const EMPTY_IS_DEFAULT: [&str; 11] = [
+const EMPTY_IS_DEFAULT: [&str; 12] = [
     INTAKE_SCHEDULES,
+    MESSAGES_REACH,
     INTAKE_HOOKS_START,
     "agent.kind",
     "home",
@@ -1078,6 +1091,17 @@ impl Settings {
     /// Are the schedules of workflow files on, on this machine?
     pub fn schedules_on(&self) -> bool {
         self.get(INTAKE_SCHEDULES).is_some_and(|(v, _)| v == "on")
+    }
+
+    /// Which agents an agent may message: `project`, `family` or `off` ([`MESSAGES_REACH`]). A word that is not one
+    /// of them is refused where the file is checked; here it reads as `off`, the narrowest.
+    pub fn messages_reach(&self) -> &'static str {
+        match self.get(MESSAGES_REACH).map(|(v, _)| v) {
+            None => "project",
+            Some(v) if v.is_empty() || v == "project" => "project",
+            Some(v) if v == "family" => "family",
+            Some(_) => "off",
+        }
     }
 
     /// Does an item a webhook made run its first step's actions by itself?
@@ -1872,6 +1896,8 @@ pub struct Agents {
     /// `intake.schedules` is on; `intake.hooks_start` is run.
     pub schedules_on: bool,
     pub hooks_run: bool,
+    /// `messages.reach`: `project`, `family` or `off`.
+    pub messages_reach: &'static str,
     /// The tools (MCP servers) of the settings file, which a named agent names by their ids.
     pub mcp: Vec<McpServer>,
 }
@@ -1906,6 +1932,7 @@ impl Agents {
             hooks: settings.hooks(),
             schedules_on: settings.schedules_on(),
             hooks_run: settings.hooks_run(),
+            messages_reach: settings.messages_reach(),
             orgs,
             every,
             projects,
@@ -3977,6 +4004,7 @@ mod tests {
             hooks: BTreeMap::new(),
             schedules_on: false,
             hooks_run: false,
+            messages_reach: "project",
             mcp: vec![],
         };
         assert_eq!(agents.of_kind("/srv/x", "work").unwrap().id, "work");

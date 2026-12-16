@@ -247,10 +247,17 @@ impl Engine {
                 let takes_http = r["agentCapabilities"]["mcpCapabilities"]["http"]
                     .as_bool()
                     .unwrap_or(false);
+                // Workroom's own message tools are a remote server too: an agent that takes none is not given them.
+                let messages = self.messaging_for(task_id);
                 let (servers, left_out) = self
                     .agent_of_task(task_id)
-                    .map(|a| agent::mcp::acp_servers(&a.mcp, takes_http))
+                    .map(|a| agent::mcp::acp_servers(&a.mcp, takes_http, messages))
                     .unwrap_or_default();
+                if messages && !takes_http {
+                    self.emit(task_id, sid, "note", json!({"text": format!(
+                        "{name} does not take remote tools (MCP servers over HTTP), so it is not given Workroom's message tools in this task."
+                    )}));
+                }
                 if !left_out.is_empty() {
                     self.emit(task_id, sid, "note", json!({"text": format!(
                         "{name} does not take remote tools (MCP servers over HTTP), so {} {} not offered to it in this task.",

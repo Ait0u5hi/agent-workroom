@@ -295,12 +295,24 @@ pub fn suggest_prefix(command: &str) -> Option<String> {
     })
 }
 
+/// How Claude Code names Workroom's own message tools (`mcp::WORKROOM`).
+pub const WORKROOM_TOOLS: &str = "mcp__workroom__";
+/// Why they are allowed.
+pub const WORKROOM_TOOLS_ALLOWED: &str =
+    "Workroom's own message tools: their limits are Workroom's, and messages.reach turns them off";
+
 /// Who answers when the agent asks to use `tool`, running `command` when the tool runs one. `grants` are the "always
 /// allow" answers a person gave in this task and in its project; `rules` are the person's standing rules. A question
 /// to the person is always theirs to answer, and a rule that refuses a kind of request wins over any grant.
 pub fn decide(tool: &str, command: Option<&str>, grants: &[Grant], rules: &Rules) -> Decision {
     if tool == QUESTION_TOOL {
         return Decision::Ask;
+    }
+    // Workroom's own message tools are not asked about one call at a time: what a message may do is held by
+    // Workroom where it answers them (who the agent may reach, how many, how far a chain of them goes), and is
+    // turned off as a whole with `messages.reach = off`, which gives the tools to no agent.
+    if tool.starts_with(WORKROOM_TOOLS) {
+        return Decision::Allow(WORKROOM_TOOLS_ALLOWED);
     }
     let kind = Kind::of(tool);
     let granted = |project: bool| {
@@ -659,5 +671,34 @@ mod tests {
             command_of("acp:execute", &serde_json::json!({"command": 3})),
             None
         );
+    }
+
+    #[test]
+    fn workroom_s_own_message_tools_are_not_asked_about_but_a_look_alike_is() {
+        let refuse_all = Rules {
+            other_tools: Answer::Deny,
+            ..Rules::default()
+        };
+        for tool in ["mcp__workroom__send_message", "mcp__workroom__list_peers"] {
+            assert_eq!(
+                decide(tool, None, &[], &Rules::default()),
+                Decision::Allow(WORKROOM_TOOLS_ALLOWED)
+            );
+            assert_eq!(
+                decide(tool, None, &[], &refuse_all),
+                Decision::Allow(WORKROOM_TOOLS_ALLOWED)
+            );
+        }
+        for tool in [
+            "mcp__workroom_x__send",
+            "mcp__workroomx__send",
+            "workroom__send",
+        ] {
+            assert_ne!(
+                decide(tool, None, &[], &Rules::default()),
+                Decision::Allow(WORKROOM_TOOLS_ALLOWED),
+                "{tool}"
+            );
+        }
     }
 }
