@@ -38,6 +38,9 @@ pub(super) struct Extra {
     /// What Workroom tells the agent before the person's words, and does not show as theirs: that the task was
     /// reopened, say.
     pub preface: String,
+    /// Messages from other agents that are given with this turn (`messages.rs`), as the agent is told them. They
+    /// come first, and are not shown as the person's.
+    pub messages: String,
 }
 
 impl Extra {
@@ -66,6 +69,7 @@ impl Extra {
                 .collect(),
             mentions: Vec::new(),
             preface: String::new(),
+            messages: String::new(),
         }
     }
 
@@ -98,6 +102,12 @@ impl Extra {
             text.push_str(&format!(
                 "\n\n[File attached by the person: {name}]\n{body}\n[End of {name}]"
             ));
+        }
+        if !self.messages.is_empty() {
+            text = format!(
+                "[Workroom] {}\n\n[What started this turn]\n\n{text}",
+                self.messages
+            );
         }
         text
     }
