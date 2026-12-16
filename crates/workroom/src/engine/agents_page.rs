@@ -378,6 +378,10 @@ impl Engine {
             if body.get("tools").is_none() {
                 a.tools = was.tools;
             }
+            // And what it may do with messages: a page that does not know the key widens nothing.
+            if body.get("messages").is_none() {
+                a.messages = was.messages;
+            }
         }
         a.check().map_err(|why| no(400, why))?;
         a.check_here(&self.agents()).map_err(|why| no(400, why))?;
