@@ -673,6 +673,10 @@ out by the page. A step it names that the workflow does not have is passed over.
 | `POST /api/orgs/ORG/workflows/ID` | replace its text. With `"base_sha"`, refused when the file is not that version any more |
 | `POST /api/orgs/ORG/workflows/ID/layout` | `{"positions": {...}}` |
 | `POST /api/orgs/ORG/workflows/ID/remove` | remove the file and its layout. Refused while a project names it |
+| `GET /api/orgs/ORG/prompts` | the organization's prompts: each file under `prompts/` and each path a step names, with `used_by` (the workflow and step of each), its `sha`, and `problem` when a step could not read it |
+| `GET /api/orgs/ORG/prompts?path=P` | one prompt's `text`, `sha` and `used_by`, as a step that names it would read it now; 404 when there is no such file |
+| `POST /api/orgs/ORG/prompts` | `{"path": "prompts/NAME.md", "text": "..."}` writes one whole. With `"base_sha"`, refused when the file is not that version any more; with `"new": true`, refused when there is a file there |
+| `POST /api/orgs/ORG/prompts/remove` | `{"path": "prompts/NAME.md"}`. Refused while a step of the organization's workflows names it |
 | `POST /api/projects/N/workflow` | `{"workflow": "ID"}`, or `""` for the organization's default |
 | `POST /api/tasks/N/move` | `{"step": "ID"}`; `{"step": "ID", "again": true}` runs the step the task is in once more |
 | `POST /api/tasks/N/outcome` | `{"word": "WORD"}`: one of the words of the step the task is in |
@@ -681,7 +685,11 @@ out by the page. A step it names that the workflow does not have is passed over.
 
 A text is checked before it is written, and written exactly as it was sent, comments and spacing included, whole
 or not at all. Each change is in the record: `workflow.add`, `workflow.change` and `workflow.remove` with the text,
-and `workflow.layout`. An edge's `kind` is `outcome` (with its `word`), `move_to` or `on_cap`; `back` is true for an
+and `workflow.layout`; for prompts, `prompt.write` (with the text, and the hash of the one it replaced as `was`) and
+`prompt.remove` (with the text). A prompt is written or removed from the API only under the organization's
+`prompts/` folder, and never through a link: its other files (`org.md`, its named agents, and the settings file of
+the built-in one) are changed in their own ways, with their own checks. A prompt can be read wherever a step could
+name it. An edge's `kind` is `outcome` (with its `word`), `move_to` or `on_cap`; `back` is true for an
 arrow to its own step or to one written earlier in the file.
 
 A file changed by hand, in an editor or by git, is read as it is the next time it is asked for; there is nothing to

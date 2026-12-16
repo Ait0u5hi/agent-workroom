@@ -44,7 +44,7 @@ export default function WorkflowsPage() {
   const { id: org, org: o } = useOrg();
   const [open, setOpen] = useState<string | null>(null);
   const [making, setMaking] = useState<{ from: string } | null>(null);
-  useWorkflowsLive(["workflows", "workflow", "project-workflows"]);
+  useWorkflowsLive(["workflows", "workflow", "project-workflows", "prompts", "prompt"]);
   // Another organization picked in the left column: its list, not a workflow of the one before.
   const was = useRef(org);
   useEffect(() => { if (was.current !== org) { was.current = org; setOpen(null); } }, [org]);
@@ -356,7 +356,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
 
   const panel = step ? (
     <StepPanel
-      step={step} steps={steps} start={start} agents={agents} readOnly={readOnly}
+      org={org} workflow={id} step={step} steps={steps} start={start} agents={agents} readOnly={readOnly}
       problems={problems.filter((p) => p.step === step.id)}
       onName={(n) => n && change({ op: "key", step: step.id, key: "name", value: n })}
       onKey={(k, val) => change({ op: "key", step: step.id, key: k, value: val as string | boolean | undefined })}

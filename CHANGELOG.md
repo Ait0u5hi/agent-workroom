@@ -4,6 +4,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A step's prompt is written on the Workflows page. A step's panel has a Prompt part: pick one of the organization's
+  prompt files (or none), see its first lines, write a new one named for the step, or edit the one it names. A
+  prompt file is saved at once; which file a step names is saved with the workflow. The API has the same:
+  `GET /api/orgs/ORG/prompts` (with `?path=` for one), `POST /api/orgs/ORG/prompts` and `.../prompts/remove`, only
+  under the organization's `prompts/` folder and never through a link, each change in the record (`prompt.write`,
+  `prompt.remove`), and a prompt a step names is not removed.
 - An item on a workflow of your own shows where it is, on its page: the step it is in, and why the workflow waits
   for you or stopped (the agent reported no outcome, a command failed, an item from outside is held). From there you
   choose one of the step's outcomes (with a reason the next agent is told, if you like), run the step again when its
