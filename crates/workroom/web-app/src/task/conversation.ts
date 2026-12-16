@@ -221,8 +221,9 @@ export function buildConversation(events: Ev[], roles: Record<string, string>): 
     } else if (k === "note") {
       const b = block("setup", e) as Block & { t: "setup" };
       b.rows.push({ key: `e${e.id}`, text: d.text ?? "", error: !!d.error, lines: d.lines ?? [] });
+      // The line says the latest note, marked as that note is: an earlier error stays marked on its own row inside.
       b.sum = d.error ? d.text : /^Sandbox ready/.test(d.text ?? "") ? "Workroom set up the sandbox" : d.text;
-      if (d.error) b.bad = true;
+      b.bad = !!d.error;
     } else if (k === "result") {
       alone({ t: "turnEnd", key: `e${e.id}`, bad: !!d.is_error, text: `${d.is_error ? "Stopped with an error" : "Done"}${d.num_turns ? ` · ${plural(d.num_turns, "step")}` : ""}${d.cost_usd ? ` · ${money(d.cost_usd)}` : ""}` });
     } else if (k === "review") {

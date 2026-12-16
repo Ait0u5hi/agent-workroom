@@ -2323,6 +2323,27 @@ impl Engine {
             c if c["message"].as_str().is_some_and(|m| !m.is_empty()) => c,
             _ => Value::Null,
         };
+        // The steps of its version of the workflow, for the person's "move to": each with whether it takes an
+        // item moved by hand.
+        v["steps"] = self
+            .version(task["workflow_sha"].as_str().unwrap_or(""))
+            .ok()
+            .and_then(|p| p["steps"].as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .map(|s| json!({"id": s["id"], "name": s["name"], "category": s["category"], "manual": s["manual"], "final": s["final"]}))
+            .collect();
+        // The person may run the step the item is in once more (`POST /api/tasks/N/move` with `again`): on a
+        // workflow of their own, an open item, a step that is not final, nothing running.
+        let open = !["merged", "discarded"].contains(&task["state"].as_str().unwrap_or(""));
+        v["can_run_again"] = json!(
+            Self::on_own_workflow(task)
+                && open
+                && v["step"]["final"] != json!(true)
+                && v["step"]["id"].is_string()
+                && v["busy"] != json!(true)
+                && task["state"] != "working"
+        );
         v["limits"] = json!({"moves": MAX_AUTO_MOVES, "chain": MAX_CHAIN, "items_per_action": MAX_ITEMS_PER_ACTION,
             "children": MAX_CHILDREN, "item_depth": MAX_ITEM_DEPTH});
         v
