@@ -35,10 +35,12 @@
 //! sign-in file. An account with `base_url` and `model` in place of `login_dir` is a local-model account
 //! (`agent::server`): a model server of the person's own, no sign-in, and no key. An account with `api` (a
 //! provider known by name, such as `anthropic`), or with `base_url` and `key_header` (a gateway of the person's
-//! own), is a key account: the key itself is never in this file (`keys.rs`). The tables are changed from the page
-//! (`/api/accounts`) or in a text editor; `workroom config` reads and checks them, and of an account it writes
-//! only the key, read from standard input so that it is in no command line:
+//! own), is a key account: the key itself is never in this file (`keys.rs`). The tables are made from the page
+//! (`/api/accounts`) or in a text editor; `workroom config` reads and checks them, changes the keys of one that is
+//! there already, one at a time, and keeps an account's key outside the file, read from standard input so that it
+//! is in no command line:
 //!
+//!   workroom config account ID list | get KEY | set KEY VALUE | unset KEY
 //!   workroom config account ID key | key remove | key status
 //!
 //!   workroom config path | list | get KEY | set KEY VALUE | unset KEY
@@ -2227,9 +2229,11 @@ fn usage() -> ExitCode {
         "a project's own settings, used in place of these for its agents: {}",
         PROJECT_KEYS.join(", ")
     );
+    eprintln!("       workroom config account ID list | get KEY | set KEY VALUE | unset KEY");
     eprintln!("       workroom config account ID key | key remove | key status   [--home DIR]");
     eprintln!(
-        "accounts are tables of the file, [accounts.ID] with {}: change them from the page or in a text editor",
+        "accounts are tables of the file, [accounts.ID] with {}: change one that is there with \
+         `workroom config account ID set KEY VALUE`; make a new one from the page or in a text editor",
         ACCOUNT_KEYS.join(", ")
     );
     eprintln!(
@@ -2301,9 +2305,12 @@ pub fn main(args: &[String]) -> ExitCode {
         ["schedules"] => schedules_main(&settings),
         ["hooks"] => hooks_main(&settings),
         ["project", dir, rest @ ..] => project_main(&mut settings, dir, rest),
-        ["account", id, rest @ ..] => match crate::keys_cli::main(&settings, id, rest) {
+        ["account", id, rest @ ..] => match account_field(&mut settings, id, rest) {
             Some(code) => code,
-            None => usage(),
+            None => match crate::keys_cli::main(&settings, id, rest) {
+                Some(code) => code,
+                None => usage(),
+            },
         },
         ["set", key, v] if known(key) => change(&mut settings, key, Some(v)),
         ["unset", key] if known(key) => change(&mut settings, key, None),
@@ -2808,6 +2815,138 @@ fn change(settings: &mut Settings, key: &str, new: Option<&str>) -> ExitCode {
             } else {
                 println!("{LIVE_NOTE}");
             }
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("workroom config: {why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Why a key is refused in an account's table: it is not one of an account's, or it is a key, which is never
+/// written in the file. None: it is one of the account's keys.
+fn account_key_refused(id: &str, key: &str) -> Option<String> {
+    if NOT_IN_THE_FILE.contains(&key.to_ascii_lowercase().as_str()) {
+        return Some(format!(
+            "{key} in [{ACCOUNTS}.{id}]: a key is never written in the settings file. Give it to \
+             `workroom config account {id} key`, which keeps it outside every sandbox"
+        ));
+    }
+    if !ACCOUNT_KEYS.contains(&key) {
+        return Some(format!(
+            "{key} in [{ACCOUNTS}.{id}] is not something an account has ({})",
+            ACCOUNT_KEYS.join(", ")
+        ));
+    }
+    None
+}
+
+/// `workroom config account ID list | get KEY | set KEY VALUE | unset KEY`: the keys of an account's table in the
+/// file, read and changed one at a time. The account must be in the file already (the page and the API make new
+/// ones), and a change is saved only when the whole file passes the checks it is read with, as [`change`] does for
+/// a setting: a value they refuse leaves the file as it was. None: the words are not one of these, and a `key`
+/// command is [`crate::keys_cli`]'s. These touch the settings file only, so they take no `--home`.
+fn account_field(settings: &mut Settings, id: &str, words: &[&str]) -> Option<ExitCode> {
+    let text = || {
+        let found = settings.account_text(id);
+        if found.is_none() {
+            eprintln!("workroom config: there is no account {id} in the settings file");
+        }
+        found
+    };
+    match words {
+        ["list"] => {
+            let Some(text) = text() else {
+                return Some(ExitCode::FAILURE);
+            };
+            let set: Vec<_> = text
+                .pairs()
+                .into_iter()
+                .filter(|(_, v)| !v.is_empty())
+                .collect();
+            if set.is_empty() {
+                println!("the account {id} has nothing set");
+            }
+            for (key, v) in set {
+                println!("{key} = {v}");
+            }
+            Some(ExitCode::SUCCESS)
+        }
+        ["get", key] => {
+            if let Some(why) = account_key_refused(id, key) {
+                eprintln!("workroom config: {why}");
+                return Some(ExitCode::FAILURE);
+            }
+            let Some(text) = text() else {
+                return Some(ExitCode::FAILURE);
+            };
+            // Not set: nothing said, and it ends with 1, as `workroom config get` does.
+            let found = text
+                .pairs()
+                .into_iter()
+                .find(|(k, v)| k == key && !v.is_empty())
+                .map(|(_, v)| v.to_string());
+            match found {
+                Some(v) => {
+                    println!("{v}");
+                    Some(ExitCode::SUCCESS)
+                }
+                None => Some(ExitCode::from(1)),
+            }
+        }
+        ["set", key, v] => Some(change_account(settings, id, key, Some(v))),
+        ["unset", key] => Some(change_account(settings, id, key, None)),
+        _ => None,
+    }
+}
+
+/// `workroom config account ID set KEY VALUE` and `unset KEY`: one key of an account's table changed, the rest of
+/// the account kept as it is, and the file written only when the checks pass. An empty value takes the key out, as
+/// [`Settings::put_account`] reads it.
+fn change_account(settings: &mut Settings, id: &str, key: &str, value: Option<&str>) -> ExitCode {
+    if let Some(why) = account_key_refused(id, key) {
+        eprintln!("workroom config: {why}");
+        return ExitCode::FAILURE;
+    }
+    let Some(mut text) = settings.account_text(id) else {
+        eprintln!("workroom config: there is no account {id} in the settings file");
+        return ExitCode::FAILURE;
+    };
+    let v = value.unwrap_or("").to_string();
+    match key {
+        "kind" => text.kind = v,
+        "label" => text.label = v,
+        "login_dir" => text.login_dir = v,
+        "program" => text.program = v,
+        "base_url" => text.base_url = v,
+        "model" => text.model = v,
+        "api" => text.api = v,
+        "key_header" => text.key_header = v,
+        CONTEXT_TOKENS => text.context_tokens = v,
+        _ => {
+            eprintln!("workroom config: {key} cannot be changed here");
+            return ExitCode::FAILURE;
+        }
+    }
+    settings.put_account(id, Some(&text));
+    // Checked as `start` would check the file, before anything is written: a value the checks refuse leaves the
+    // file as it was.
+    if let Err(why) = check_all(settings, None) {
+        eprintln!("workroom config: not saved: {why}");
+        return ExitCode::FAILURE;
+    }
+    match settings.save() {
+        Ok(path) => {
+            match value {
+                Some(v) => println!(
+                    "[{ACCOUNTS}.{id}] {key} = {} in {}",
+                    shown(v),
+                    path.display()
+                ),
+                None => println!("[{ACCOUNTS}.{id}] {key} removed from {}", path.display()),
+            }
+            println!("{LIVE_NOTE}");
             ExitCode::SUCCESS
         }
         Err(why) => {
@@ -4278,5 +4417,160 @@ mod tests {
             env_of_key("rules.read_commands"),
             Some(agent::rules::READ_COMMANDS_VAR)
         );
+    }
+
+    /// A settings file of its own that `check_all` passes wherever the tests run: an ACP agent whose program is this
+    /// test binary, a data folder of its own, and one local-model account. Both stay until [`AccountCli`] is dropped.
+    struct AccountCli {
+        path: PathBuf,
+        data: PathBuf,
+    }
+
+    impl AccountCli {
+        fn new() -> AccountCli {
+            static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let at = |what: &str| {
+                std::env::temp_dir().join(format!(
+                    "workroom-account-cli-{what}-{}-{n}",
+                    std::process::id()
+                ))
+            };
+            let (path, data) = (at("file.toml"), at("data"));
+            std::fs::write(
+                &path,
+                format!(
+                    "agent.kind = \"acp\"\nagent.program = {:?}\nhome = {:?}\n\n\
+                     [accounts.local]\n\
+                     kind = \"claude\"\n\
+                     base_url = \"http://127.0.0.1:8010\"\n\
+                     model = \"m\"\n",
+                    std::env::current_exe().unwrap(),
+                    data
+                ),
+            )
+            .unwrap();
+            AccountCli { path, data }
+        }
+
+        fn settings(&self) -> Settings {
+            Settings::load_from(Some(self.path.clone())).unwrap()
+        }
+
+        fn text(&self) -> String {
+            std::fs::read_to_string(&self.path).unwrap()
+        }
+    }
+
+    impl Drop for AccountCli {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.path);
+            let _ = std::fs::remove_dir_all(&self.data);
+        }
+    }
+
+    #[test]
+    fn account_set_writes_a_key_and_unset_takes_it_out() {
+        let t = AccountCli::new();
+        let mut s = t.settings();
+        let code = account_field(&mut s, "local", &["set", "context_tokens", "131072"]).unwrap();
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert!(t.text().contains("context_tokens = 131072"), "{}", t.text());
+        let again = t.settings().account_text("local").unwrap();
+        assert_eq!(again.context_tokens, "131072");
+        // The rest of the account is kept as it is.
+        assert_eq!(again.model, "m");
+        let code = account_field(&mut s, "local", &["unset", "context_tokens"]).unwrap();
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert_eq!(
+            t.settings().account_text("local").unwrap().context_tokens,
+            ""
+        );
+        assert!(!t.text().contains("context_tokens"));
+    }
+
+    #[test]
+    fn account_list_and_get_say_what_the_file_has() {
+        let t = AccountCli::new();
+        let mut s = t.settings();
+        assert_eq!(
+            account_field(&mut s, "local", &["list"]).unwrap(),
+            ExitCode::SUCCESS
+        );
+        assert_eq!(
+            account_field(&mut s, "local", &["get", "model"]).unwrap(),
+            ExitCode::SUCCESS
+        );
+        // A key that is not set: nothing said, and it ends with 1, as `workroom config get` does.
+        assert_eq!(
+            account_field(&mut s, "local", &["get", "label"]).unwrap(),
+            ExitCode::from(1)
+        );
+        // An account that is not in the file: no command works for it.
+        for words in [
+            vec!["list"],
+            vec!["get", "model"],
+            vec!["set", "label", "x"],
+            vec!["unset", "label"],
+        ] {
+            assert_eq!(
+                account_field(&mut s, "nope", &words).unwrap(),
+                ExitCode::FAILURE,
+                "{words:?}"
+            );
+        }
+        // The key's own commands are left to `keys_cli`.
+        assert!(account_field(&mut s, "local", &["key"]).is_none());
+        assert!(account_field(&mut s, "local", &["key", "status"]).is_none());
+    }
+
+    #[test]
+    fn a_value_the_checks_refuse_leaves_the_file_as_it_was() {
+        let t = AccountCli::new();
+        let before = t.text();
+        // A context size under the least, an address with a path in it, a sign-in beside a model server: each is
+        // refused with the checks the file is read with, and the file is not written.
+        for (key, value) in [
+            ("context_tokens", "10"),
+            ("base_url", "http://127.0.0.1:8010/v1"),
+            ("login_dir", "/srv/logins/x"),
+        ] {
+            let mut s = t.settings();
+            let code = account_field(&mut s, "local", &["set", key, value]).unwrap();
+            assert_eq!(code, ExitCode::FAILURE, "{key} = {value}");
+            assert_eq!(t.text(), before, "{key} = {value} was written anyway");
+        }
+    }
+
+    #[test]
+    fn an_unknown_key_and_a_key_are_refused() {
+        let t = AccountCli::new();
+        let mut s = t.settings();
+        let before = t.text();
+        for words in [
+            vec!["set", "colour", "red"],
+            vec!["get", "colour"],
+            vec!["unset", "colour"],
+        ] {
+            assert_eq!(
+                account_field(&mut s, "local", &words).unwrap(),
+                ExitCode::FAILURE,
+                "{words:?}"
+            );
+        }
+        // A key, under any name a person might try: refused, pointing at where a key is kept instead.
+        for key in [
+            "key", "api_key", "apikey", "token", "secret", "password", "API_KEY",
+        ] {
+            assert_eq!(
+                account_field(&mut s, "local", &["set", key, "made-up"]).unwrap(),
+                ExitCode::FAILURE,
+                "{key}"
+            );
+            assert!(account_key_refused("local", key)
+                .unwrap()
+                .contains("workroom config account local key"));
+        }
+        assert_eq!(t.text(), before);
     }
 }

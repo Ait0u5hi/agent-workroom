@@ -288,10 +288,19 @@ What your own turns used is another thing: Workroom keeps what each program repo
 cost where the program names one), and you can set limits on it for an account, an organization, a workflow or
 each item. That is in [budgets.md](budgets.md).
 
-`workroom config` reads and checks these tables with the rest of the file, but has no command that writes them: edit
-the file (`workroom config path` says where it is), or use the API. The one thing it writes of an account is its
-key, which is not in the file (`workroom config account ID key`, above). A running Workroom reads the file again when it
-changes.
+`workroom config` reads and checks these tables with the rest of the file, and changes the keys of an account that
+is there already, one at a time:
+
+    workroom config account local list
+    workroom config account local get context_tokens
+    workroom config account local set context_tokens 131072
+    workroom config account local unset label
+
+A change is saved only when the whole file passes the checks it is read with; a value they refuse (`context_tokens
+= 10`, a `base_url` with a path) leaves the file as it was and ends with 1. A new account is made from the page, over
+the API, or in a text editor (`workroom config path` says where the file is). An account's key is never written in
+the file: `set key` and its other names are refused, pointing at `workroom config account ID key` (above). A
+running Workroom reads the file again when it changes.
 
 Not there yet: the page for accounts (an API key is set from a terminal or over the API), a key in the system's
 keyring, a provider whose API is not Anthropic's, an account as the agent a whole project runs (`agent.kind` names a kind), and

@@ -4,6 +4,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `workroom config account ID list | get KEY | set KEY VALUE | unset KEY` changes the keys of an account that is
+  in the settings file already (`kind`, `label`, `login_dir`, `program`, `base_url`, `model`, `api`, `key_header`,
+  `context_tokens`). A change is saved only when the whole file passes the checks it is read with; a value they
+  refuse leaves the file as it was and ends with 1. `set key` and the other names of a key are refused, pointing at
+  `workroom config account ID key`, which keeps the key out of the file. Before, an account's keys could only be
+  changed over the API or by hand in the file.
 - Hermes Agent 1.0.4 is found from the `hermes` its installer puts on `PATH`. That launcher now hands on to a second
   one in Hermes' code folder (`.hermes/bin/hermes`), and Workroom refused it as "not the launcher of Hermes Agent
   1.0 or later"; it now follows that one hand-on. Seen in a real run on a local Qwen model, which is now in
