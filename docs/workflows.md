@@ -133,7 +133,9 @@ steps:
 
 Workroom has no review of its own: no Review button, no reviewer and no task that is "under review". An agent that
 reviews is a step like any other, and [`examples/workflows/build-and-review.yaml`](examples/workflows/build-and-review.yaml)
-is one to copy and change, with its two prompt files and two named agents beside it
+is one to copy and change, with its two prompt files and two named agents beside it (New workflow on the page offers
+it as "Example: Build and review", and writes all five files into the organization, keeping any agent or prompt of
+the same name it has already)
 ([`prompts/build.md`](examples/workflows/prompts/build.md), [`prompts/review.md`](examples/workflows/prompts/review.md),
 [`agents/builder.md`](examples/workflows/agents/builder.md), [`agents/reviewer.md`](examples/workflows/agents/reviewer.md)):
 an agent builds, a second agent reads the change and ends with `approve` or `changes`, `changes` goes back to the
@@ -677,6 +679,8 @@ out by the page. A step it names that the workflow does not have is passed over.
 | `GET /api/orgs/ORG/prompts?path=P` | one prompt's `text`, `sha` and `used_by`, as a step that names it would read it now; 404 when there is no such file |
 | `POST /api/orgs/ORG/prompts` | `{"path": "prompts/NAME.md", "text": "..."}` writes one whole. With `"base_sha"`, refused when the file is not that version any more; with `"new": true`, refused when there is a file there |
 | `POST /api/orgs/ORG/prompts/remove` | `{"path": "prompts/NAME.md"}`. Refused while a step of the organization's workflows names it |
+| `GET /api/workflow-examples` | the examples a workflow can start from, each with the named agents and prompt files it names |
+| `POST /api/orgs/ORG/workflow-examples/EXAMPLE` | `{"id": "ID", "name": "NAME"}` (both optional): writes the example's named agents and prompt files where the organization has none of that name, then the workflow under that id and name. The answer lists each agent and prompt with `made` true or false. Refused when a workflow of that id is there |
 | `POST /api/projects/N/workflow` | `{"workflow": "ID"}`, or `""` for the organization's default |
 | `POST /api/tasks/N/move` | `{"step": "ID"}`; `{"step": "ID", "again": true}` runs the step the task is in once more |
 | `POST /api/tasks/N/outcome` | `{"word": "WORD"}`: one of the words of the step the task is in |

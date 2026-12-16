@@ -4,6 +4,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- New workflow can start from an example. "Example: Build and review" (one agent builds, a second reads the change
+  and approves or sends it back, then you decide) writes the workflow under the name you give it, with the named
+  agents Builder and Reviewer and the prompt files `prompts/build.md` and `prompts/review.md` it names, the same files
+  as `docs/examples/workflows`. An agent or a prompt file the organization already has of that name is kept and used,
+  never written over, and the dialog says which it adds and which of yours it uses. Each file is made the way the
+  page makes one by hand, so each is checked and in the record. API: `GET /api/workflow-examples` and
+  `POST /api/orgs/ORG/workflow-examples/EXAMPLE` with `{"id", "name"}`.
 - A step's prompt is written on the Workflows page. A step's panel has a Prompt part: pick one of the organization's
   prompt files (or none), see its first lines, write a new one named for the step, or edit the one it names. A
   prompt file is saved at once; which file a step names is saved with the workflow. The API has the same:

@@ -160,6 +160,31 @@ try {
   for (let i = 0; i < 20 && !gone; i++) { gone = !(await get("/api/orgs/default/workflows")).workflows.some((x) => x.id === "scratch-copy"); if (!gone) await sleep(150); }
   ok(gone, "Remove takes the workflow's file away");
 
+  // An example to start from: the workflow with the named agents and prompt files it names, made where the
+  // organization has none of them, and the organization's own agent kept where it has one.
+  await post("/api/orgs/default/agents", { name: "Reviewer", about: "My own reviewer", kind: "claude", mode: "ask", instructions: "Mine." });
+  await w.open("workflows");
+  await b.click("#wf-new");
+  await b.wait("#wf-new-name");
+  await b.type("#wf-new-name", "Ship a fix");
+  await b.click("[aria-label='Start from']");
+  const ITEM = "[data-slot=popover-content] [data-slot=command-item]";
+  const exampleItem = `[...document.querySelectorAll(${JSON.stringify(ITEM)})].find((e) => e.innerText.startsWith("Example: Build and review"))`;
+  await b.until(`!!${exampleItem}`, "the example in Start from");
+  await b.evaluate(`${exampleItem}.click()`);
+  await b.wait("#wf-new-example");
+  const says = await b.text("#wf-new-example");
+  ok(/Adds the agents Builder/.test(says) && /uses your Reviewer/.test(says) && says.includes("prompts/review.md"), "the dialog says what the example adds and what it uses of yours", says);
+  await b.click("#wf-new-make");
+  await b.wait(node("review"), 10000);
+  const ex = await view("ship-a-fix");
+  ok(ex.ok && ex.name === "Ship a fix" && ex.workflow.steps.find((s) => s.id === "review")?.agent === "reviewer", "the example becomes a workflow of the name given", JSON.stringify(ex.workflow?.steps?.map((s) => s.id)));
+  const agents = (await get("/api/orgs/default/agents")).agents;
+  ok(agents.find((a) => a.id === "builder")?.ok && agents.find((a) => a.id === "reviewer")?.about === "My own reviewer", "the missing agent is made and the person's own is kept", JSON.stringify(agents.map((a) => [a.id, a.about])));
+  ok((await get("/api/orgs/default/prompts?path=prompts/review.md")).text?.includes("approve"), "the example's prompt files are written");
+  const again = await post("/api/orgs/default/workflow-examples/build-and-review", { id: "ship-a-fix", name: "Ship a fix" }).catch((e) => e);
+  ok(String(again?.message ?? JSON.stringify(again)).includes("already"), "an example is not written over a workflow of the same id", String(again?.message ?? JSON.stringify(again)));
+
   // A phone: nothing wider than the screen, and the graph drawn.
   await b.viewport(390, 844);
   for (const v of ["workflows", "board"]) {
