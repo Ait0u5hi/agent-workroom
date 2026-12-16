@@ -96,6 +96,13 @@ try {
   a = (await agentsOf()).find((x) => x.id === "weekly-writer");
   ok(a.model === "opus" && a.mode === "plan" && JSON.stringify(a.tools) === '["notes"]', "Save changes its model and keeps the rest", JSON.stringify(a));
 
+  // New task as this agent goes in the organization's own project, with the agent picked from that organization's list.
+  await b.wait("#ag-form .ag-task:not([disabled])", 5000);
+  await b.click("#ag-form .ag-task"); await b.wait("#task-dialog:not([hidden])", 5000);
+  await b.until(`document.querySelector('#task-project')?.dataset.value === '${pid}' && document.querySelector('#task-named')?.dataset.value === 'weekly-writer'`, "the form to take the agent and its project");
+  ok(/Weekly writer's instructions/.test(await b.text("#task-named-note")), "New task from an organization's agent picks a project of that organization and the agent", await b.text("#task-form"));
+  await b.click("#task-cancel"); await b.until("document.querySelector('#task-dialog').hidden", "the form to close");
+
   // At a phone's width: the list, the agent in a sheet, and the organizations, none running off the side.
   await b.viewport(390, 844);
   await w.open("agents"); await b.wait('[data-agent="weekly-writer"] .ag-open', 10000);

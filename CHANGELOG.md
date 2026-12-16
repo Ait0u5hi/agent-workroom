@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The New task form offers the named agents of the organization the chosen project is in, not only the built-in
+  organization's, and New task on an agent's card works in every organization: it picks a project of the agent's own
+  organization.
 - The page shows messages between agents. Each item has a Messages tab: what its agent sent and was sent (from and
   to whom, with a link to that item, the words, whether it waits, was given, is held or was dropped, and whether it
   asks for an answer), and the items it can message. A held message shows why, in the item's head, on its item in the

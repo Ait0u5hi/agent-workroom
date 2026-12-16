@@ -60,7 +60,7 @@ const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 // ------------------------------------------------------------------ what the page reads
 
-// The built-in organization's agents are the ones the New task form offers, so both read them under one key.
+// The built-in organization's agents keep the key they have always had; New task reads each project's own (below).
 const agentsKey = (org: string) => (org === "default" ? ["named-agents"] : ["org-agents", org]);
 function useAgents(org: string) {
   return useQuery<any>({ queryKey: agentsKey(org), refetchOnMount: "always",
@@ -74,6 +74,8 @@ const useBudgets = () => useQuery<any>({ queryKey: ["budgets"], staleTime: 10_00
 // Everything that shows an agent is read again; the page waits for its own list before it shows the saved agent.
 const again = (org: string) => {
   const mine = queryClient.invalidateQueries({ queryKey: agentsKey(org) });
+  // New task's list for a project of any organization starts with the same word, so it is read again too.
+  if (org !== "default") void queryClient.invalidateQueries({ queryKey: ["named-agents"] });
   void queryClient.invalidateQueries({ queryKey: ["orgs"] });
   void queryClient.invalidateQueries({ queryKey: ["mcp"] });
   return mine;
@@ -109,8 +111,14 @@ function ReadyChip({ r, className }: { r: Ready | null; className?: string }) {
 
 // ------------------------------------------------------------------ the list
 
-function AgentCard({ a, kinds, accounts, selected, canStart, onOpen, delay }: {
-  a: Agent; kinds: any[]; accounts: any[] | undefined; selected: boolean; canStart: string | null; onOpen: () => void; delay: number;
+// A task started as an agent goes in a project of the agent's organization: the first one, as the list has them.
+function projectOf(st: any, org: string): number | undefined {
+  return st?.projects?.find((p: any) => p.kind !== "chats" && (p.org ?? "default") === org)?.id;
+}
+const noProject = (org: string, orgName: string) => org === "default" ? "Add a project first" : `Put a project in ${orgName} first`;
+
+function AgentCard({ a, kinds, accounts, selected, canStart, project, onOpen, delay }: {
+  a: Agent; kinds: any[]; accounts: any[] | undefined; selected: boolean; canStart: string | null; project: number | undefined; onOpen: () => void; delay: number;
 }) {
   if (!a.ok) {
     return (
@@ -146,7 +154,7 @@ function AgentCard({ a, kinds, accounts, selected, canStart, onOpen, delay }: {
         <ReadyChip r={readyOf(a, accounts)} />
         <Button variant="ghost" size="icon-sm" className="ag-task wb-press rounded-full" disabled={!!canStart}
           title={canStart ?? `A new task, started as ${a.name}`} aria-label={`New task as ${a.name}`}
-          onClick={() => { logAction("agent.task", { id: a.id }); newTask(undefined, undefined, a.id); }}>
+          onClick={() => { logAction("agent.task", { id: a.id }); newTask(project, undefined, a.id); }}>
           <MessageSquarePlus />
         </Button>
       </div>
@@ -261,16 +269,16 @@ function AgentPanel({ org, orgName, start, kinds, messagesKnown, onClose, onSave
     setBusy(false);
     if (r) { await again(org); onSaved(r.agent.id); }
   };
-  const stillHere = st?.projects?.some((p: any) => p.org === org && p.kind !== "chats");
+  const project = projectOf(st, org);
 
   return (
     <form id="ag-form" className="flex flex-col gap-5" aria-label={start ? `${start.name}` : "New agent"} onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <PanelHead name={d.name || (start ? start.name : "New agent")} sub={start ? (d.about || "No line yet on what it is for") : `A new agent of ${orgName}`} onClose={onClose}
         ready={start ? readyOf(d, accounts) : null}>
         {start ? (
-          <Button type="button" variant="outline" className="ag-task wb-press h-9 rounded-full" disabled={org !== "default" || !stillHere}
-            title={org !== "default" ? "New task offers the built-in organization’s agents for now" : !stillHere ? "Add a project first" : `A new task, started as ${start.name}`}
-            onClick={() => newTask(undefined, undefined, start.id)}>
+          <Button type="button" variant="outline" className="ag-task wb-press h-9 rounded-full" disabled={project === undefined}
+            title={project === undefined ? noProject(org, orgName) : `A new task, started as ${start.name}`}
+            onClick={() => newTask(project, undefined, start.id)}>
             <MessageSquarePlus />New task
           </Button>
         ) : null}
@@ -497,8 +505,8 @@ export default function AgentsPage() {
   const shown = open === null ? null : open === "" ? null : agents.find((a) => a.id === open) ?? null;
   const panelOpen = open !== null && (open === "" || !!shown);
   const show = (id: string | null) => { logAction("agent.open", { id }); setOpen(id); setN((x) => x + 1); };
-  const hasProjects = !!st?.projects?.some((p: any) => p.kind !== "chats");
-  const canStart = org !== "default" ? "New task offers the built-in organization’s agents for now" : !hasProjects ? "Add a project first" : null;
+  const project = projectOf(st, org);
+  const canStart = project === undefined ? noProject(org, orgName) : null;
 
   const panel = panelOpen ? (
     <AgentPanel key={`${open}-${n}`} org={org} orgName={orgName} start={shown} kinds={kinds} messagesKnown={shown ? shown.ok && "messages" in shown : messagesKnown} onClose={() => setOpen(null)} onSaved={(id) => show(id)} />
@@ -521,7 +529,7 @@ export default function AgentsPage() {
             ) : (
               <div className={cn("grid gap-3", !(panelOpen && !isMobile) && "sm:grid-cols-2 xl:grid-cols-3")}>
                 {agents.map((a, i) => (
-                  <AgentCard key={a.id} a={a} kinds={kinds} accounts={accounts} selected={open === a.id} canStart={canStart} delay={Math.min(i, 8) * 30} onOpen={() => show(a.id)} />
+                  <AgentCard key={a.id} a={a} kinds={kinds} accounts={accounts} selected={open === a.id} canStart={canStart} project={project} delay={Math.min(i, 8) * 30} onOpen={() => show(a.id)} />
                 ))}
               </div>
             )}
