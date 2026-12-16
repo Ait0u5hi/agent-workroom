@@ -4,6 +4,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A local-model account can say how many tokens its model takes: `context_tokens = 131072` in its table, or
+  `context_tokens` to `POST /api/accounts`. Claude Code is then started with `CLAUDE_CODE_MAX_CONTEXT_TOKENS` set
+  to it. Without it the program assumes a size of its own for a model it does not know (1,000,000 tokens in
+  2.1.346, against the 131,072 a llama.cpp server allowed), so it did not shorten a long conversation before the
+  server refused it. A whole number from 1024 to 10000000, for a local-model account only; not set, nothing
+  changes. The list of accounts and the record of a session's sandbox show it.
 - An item's `agent_report` events hold what changed in the agent's report, not the whole report each time. Every
   turn used to add two events with the full list of the agent program's slash commands and models, because how
   full the conversation is changes with every answer; the list is now in one event, when it is first reported or

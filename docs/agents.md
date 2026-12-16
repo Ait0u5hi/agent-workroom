@@ -71,6 +71,7 @@ login_dir = "~/.claude-work"
 | `program` | The program, when it is not the kind's own as found on `PATH`. An `acp` account needs it |
 | `base_url` | For a [local-model account](#local-models): the address of your own model server. Claude Code only, and never with `login_dir` |
 | `model` | For a local-model account: the model's name as its server knows it |
+| `context_tokens` | For a local-model account: how many tokens the model takes, as a number (`context_tokens = 131072`). Optional; from 1024 to 10000000 |
 | `api` | For an [account with an API key](#api-keys): the provider, by name (`anthropic`). Never with `login_dir`, `base_url` or `key_header` |
 | `key_header` | For an account with an API key at a gateway of your own: the header that takes the key, beside `base_url` |
 
@@ -122,6 +123,7 @@ kind = "claude"
 label = "Qwen on this machine"
 base_url = "http://127.0.0.1:8010"
 model = "qwen3-coder"
+context_tokens = 131072
 ```
 
 - `base_url` is `http://HOST[:PORT]` or `https://HOST[:PORT]` and nothing more. A name and password in it, a path, a
@@ -138,6 +140,16 @@ model = "qwen3-coder"
   and in the names it maps its own model words to (`ANTHROPIC_DEFAULT_OPUS_MODEL`, `..._SONNET_MODEL`,
   `..._HAIKU_MODEL`, and `ANTHROPIC_SMALL_FAST_MODEL`), so whatever the Model menu says, the server is asked for the
   one model. None of these is set for an account with a sign-in.
+- `context_tokens` says how many tokens your model takes, and is worth setting: Claude Code does not ask a server
+  for that, and for a model it does not know it assumes a size of its own. Claude Code 2.1.346 assumed 1,000,000
+  tokens for a model on a llama.cpp server that allowed 131,072, so it would send a long conversation whole, and
+  the server would refuse it, where the program should have shortened it first. With `context_tokens = 131072`
+  Workroom starts it with `CLAUDE_CODE_MAX_CONTEXT_TOKENS=131072`, and that version then reported 131,072 as its
+  size (`CLAUDE_CODE_AUTO_COMPACT_WINDOW` did not change what it reported). Give the size your server was started
+  with (llama.cpp: `--ctx-size`, per slot when it serves several at once), not the most the model could take.
+  Workroom does not ask the server for it, and does not check the number against it. It is a whole number from
+  1024 to 10000000, and only a local-model account has one: beside `login_dir`, `api` or `key_header` it is
+  refused, since a program on its maker's service knows its models' sizes. Without it nothing is set, as before.
 - Your server sees the placeholder as a bearer token and a `Host` line that names the sandbox's address, not its
   own. For a server that wants a real key, see [API keys](#api-keys).
 - Name it in `agent.kinds` to offer it for a task; "Before you start" asks again and names the server.
@@ -247,8 +259,8 @@ Accounts are listed and changed over the API, and each change is in the record, 
 
 | Request | What it does |
 |---|---|
-| `GET /api/accounts` | Every account, the default logins included: id, label, kind, whether the program is found and its version, the login folder written from the home folder, `signed_in` (`yes`, `no` or `unknown`; `none` for a local-model account and for one with an API key), `expires` where Claude Code gives it, the sign-in command, `base_url` and `model` of a local-model account, `api`, `key_header` and `key` (what is told of the key, never the key) of an account with an API key, `usage` (below), whether it is a kind's default, and whether a task can choose it now |
-| `POST /api/accounts` | Add one: `{"id", "kind", "label", "login_dir", "program", "base_url", "model", "api", "key_header"}`. A `key` sent here is not taken |
+| `GET /api/accounts` | Every account, the default logins included: id, label, kind, whether the program is found and its version, the login folder written from the home folder, `signed_in` (`yes`, `no` or `unknown`; `none` for a local-model account and for one with an API key), `expires` where Claude Code gives it, the sign-in command, `base_url`, `model` and `context_tokens` (a number, or null when not set) of a local-model account, `api`, `key_header` and `key` (what is told of the key, never the key) of an account with an API key, `usage` (below), whether it is a kind's default, and whether a task can choose it now |
+| `POST /api/accounts` | Add one: `{"id", "kind", "label", "login_dir", "program", "base_url", "model", "api", "key_header", "context_tokens"}`, the last a number. A `key` sent here is not taken |
 | `POST /api/accounts/ID` | Change one; a key left out stays as it is |
 | `POST /api/accounts/ID/remove` | Take one out of the file, and out of `agent.kinds` there. The login folder is not touched; a key kept for it is removed |
 | `POST /api/accounts/ID/key` | Keep the key of an account with an API key: `{"key": "..."}`. The answer says what is told of it, not the key |

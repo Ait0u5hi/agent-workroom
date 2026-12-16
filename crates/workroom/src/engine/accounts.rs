@@ -76,6 +76,7 @@ fn static_json(a: &Account, text: &AccountText) -> Value {
         "model": text.model,
         "api": text.api,
         "key_header": text.key_header,
+        "context_tokens": a.server.as_ref().and_then(|s| s.context_tokens).map(|n| n.get()),
         "sign_in_command": a.sign_in_command(),
     })
 }
@@ -242,6 +243,8 @@ impl Engine {
                             "model": row.server.as_ref().map(|s| s.model.clone()).filter(|m| !m.is_empty()),
                             "api": row.server.as_ref().and_then(|s| s.key.as_ref()).and_then(|k| k.api),
                             "key_header": row.server.as_ref().and_then(|s| s.key.as_ref()).map(|k| k.header.clone()),
+                            // How many tokens the model takes, when a local-model account says so.
+                            "context_tokens": row.server.as_ref().and_then(|s| s.context_tokens).map(|n| n.get()),
                             "key": key,
                             "usage": usage,
                             "sign_in_method": status["method"],
@@ -321,7 +324,8 @@ impl Engine {
         Ok((account, s.account_text(id).unwrap_or_default()))
     }
 
-    /// A new account: `{"id", "kind", "label", "login_dir", "program"}`. Without an id it is named after its label.
+    /// A new account: `{"id", "kind", "label", "login_dir", "program"}`, with `base_url`, `model` and
+    /// `context_tokens` for a local-model account. Without an id it is named after its label.
     pub fn add_account(self: &Arc<Self>, body: &Value) -> R<Value> {
         let text = text_of(body, None);
         let id = match body["id"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
@@ -391,6 +395,7 @@ impl Engine {
             || was.model != text.model
             || was.api != text.api
             || was.key_header != text.key_header
+            || was.context_tokens != text.context_tokens
         {
             said.push("Its tasks reach the server and ask for the model it names now, from their next turn.".into());
         }
@@ -440,6 +445,7 @@ impl Engine {
         let detail = json!({
             "id": id, "kind": was.kind, "label": was.label, "login_dir": was.login_dir, "program": was.program,
             "base_url": was.base_url, "model": was.model, "api": was.api, "key_header": was.key_header,
+            "context_tokens": was.context_tokens,
         });
         let file = self.save_accounts(&before, &after, "settings.account.remove", detail)?;
         // A key goes with its account: one left behind would be given to an account of the same name made later.
@@ -595,6 +601,11 @@ fn text_of(body: &Value, was: Option<&AccountText>) -> AccountText {
         model: pick("model", was.map(|w| &w.model)),
         api: pick("api", was.map(|w| &w.api)),
         key_header: pick("key_header", was.map(|w| &w.key_header)),
+        // A number, or its digits in quotes.
+        context_tokens: match body.get("context_tokens").filter(|v| v.is_number()) {
+            Some(n) => n.to_string(),
+            None => pick("context_tokens", was.map(|w| &w.context_tokens)),
+        },
     }
 }
 
