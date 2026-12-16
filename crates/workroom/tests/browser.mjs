@@ -80,6 +80,24 @@ export async function openBrowser(profileParent) {
       for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 });
       await sleep(200);
     },
+    // A drag with the mouse as a person makes it: pressed on the middle of `css`, moved in steps to the middle of `to`
+    // (a selector) or by { dx, dy }, and let go there. For parts that follow the pointer (a board's cards, a graph's
+    // boxes), which a bare click event does not move.
+    async drag(css, to, steps = 12) {
+      const mid = (sel) => evaluate(`(() => { const e = document.querySelector(${q(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      await until(`!!document.querySelector(${q(css)})`, `${css} to be there to drag`);
+      const from = await mid(css);
+      const end = typeof to === "string" ? await mid(to) : { x: from.x + to.dx, y: from.y + to.dy };
+      if (!end) throw new Error(`page: there is no ${to} to drag to`);
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from.x, y: from.y, button: "none", buttons: 0 });
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", x: from.x, y: from.y, button: "left", buttons: 1, clickCount: 1 });
+      for (let i = 1; i <= steps; i++) {
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from.x + ((end.x - from.x) * i) / steps, y: from.y + ((end.y - from.y) * i) / steps, button: "left", buttons: 1 });
+        await sleep(16);
+      }
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: end.x, y: end.y, button: "left", buttons: 0, clickCount: 1 });
+      await sleep(250);
+    },
     // Typing into a field the browser edits itself (the reply box): what is there is replaced by the words, typed as
     // a keyboard would, so the box's own / and @ lists open.
     async write(css, text) {

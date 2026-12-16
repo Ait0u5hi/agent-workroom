@@ -1,5 +1,469 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, Copy, FolderGit2, MoreHorizontal, Plus, Save, Settings2, Trash2, Undo2, Workflow as WorkflowIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
+import { useConfirm } from "@/components/workbench/confirm";
+import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
+import { Picker, type PickOption } from "@/components/workbench/picker";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { cn } from "@/lib/utils";
+import { act, api } from "../lib/api";
+import { useAppState } from "../lib/appState";
+import { isChatProject } from "../lib/chats";
+import { useOrg } from "../lib/org";
+import { queryClient } from "../lib/query";
+import { toast } from "../shell/toast";
+import {
+  againWorkflows, saidLine, useOrgAgents, useProjectWorkflows, useWorkflow, useWorkflows, useWorkflowsLive,
+  type Checked, type Listed, type ProjectWorkflow,
+} from "../lib/workflows";
+import {
+  apply, blankText, copyText, edgesOf, edit, FlowForm, freeWord, newId, workflowId, type Model, type Op, type Step,
+} from "../lib/workflowText";
 import { Page } from "./Page";
+import { GAP_X, GAP_Y, Graph, placeMissing, type Positions } from "./workflows/Graph";
+import { StepPanel, WorkflowPanel } from "./workflows/StepPanel";
+
+const enc = encodeURIComponent;
+type Project = { id: number; name: string };
+
+function useOrgProjects(org: string): Project[] {
+  const st = useAppState();
+  return useMemo(() => (st?.projects ?? [])
+    .filter((p: { id: number; org?: string }) => (p.org || "default") === org && !isChatProject(st, p.id))
+    .map((p: Project) => ({ id: p.id, name: p.name })), [st, org]);
+}
 
 export default function WorkflowsPage() {
-  return <Page title="Workflows" purpose="The steps work goes through in this organization, written by you. Drag the boxes to arrange them." />;
+  const { id: org, org: o } = useOrg();
+  const [open, setOpen] = useState<string | null>(null);
+  const [making, setMaking] = useState<{ from: string } | null>(null);
+  useWorkflowsLive(["workflows", "workflow", "project-workflows"]);
+  // Another organization picked in the left column: its list, not a workflow of the one before.
+  const was = useRef(org);
+  useEffect(() => { if (was.current !== org) { was.current = org; setOpen(null); } }, [org]);
+  return (
+    <>
+      {open
+        ? <Editor key={`${org}/${open}`} org={org} id={open} onBack={() => setOpen(null)} onCopy={(from) => setMaking({ from })} />
+        : <List org={org} orgName={o?.name ?? org} onOpen={setOpen} onNew={(from) => setMaking({ from })} />}
+      <NewWorkflow org={org} from={making?.from ?? null} open={making !== null} onClose={() => setMaking(null)} onMade={(id) => { setMaking(null); setOpen(id); }} />
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The list.
+
+function List({ org, orgName, onOpen, onNew }: { org: string; orgName: string; onOpen: (id: string) => void; onNew: (from: string) => void }) {
+  const q = useWorkflows(org);
+  const projects = useOrgProjects(org);
+  const uses = useProjectWorkflows(org, projects);
+  const [dialog, confirm] = useConfirm();
+  const [using, setUsing] = useState<Listed | null>(null);
+  const list = q.data?.workflows ?? [];
+  const usedBy = (id: string) => (uses.data ?? []).filter((p) => p.now === id);
+  const remove = async (w: Listed) => {
+    const yes = await confirm({
+      name: "workflow-remove", danger: true, yes: "Remove", title: `Remove ${w.name ?? w.id}?`,
+      body: "Its file and where you put its boxes are removed; the record keeps the text. Tasks made on it keep the version they were made with.",
+    });
+    if (!yes) return;
+    const r = await act(() => api("POST", `/api/orgs/${enc(org)}/workflows/${enc(w.id)}/remove`), null);
+    if (r) toast(r.said || `Removed ${w.name ?? w.id}.`);
+    againWorkflows();
+  };
+  return (
+    <Page
+      title="Workflows"
+      purpose="The steps work goes through in this organization, written by you. Drag the boxes to arrange them."
+      actions={<Button id="wf-new" className="wb-press wb-glow h-10 rounded-full px-4 md:ml-auto" onClick={() => onNew("")}><Plus />New workflow</Button>}
+    >
+      {dialog}
+      <section className="overflow-hidden rounded-2xl border bg-card wb-lift" aria-label={`Workflows of ${orgName}`}>
+        {q.isLoading ? <LoadingRows rows={3} label="Reading the workflows" />
+          : q.isError ? <ErrorState name="workflows" title="The workflows didn’t load" body={(q.error as Error).message} onRetry={() => void q.refetch()} />
+          : (
+            <ul className="divide-y" id="wf-list">
+              {list.map((w) => (
+                <li key={w.id} data-workflow={w.id} className="group flex items-center gap-3 px-4 py-3.5 hover:bg-muted/40 md:px-5">
+                  <span aria-hidden className={cn("grid size-9 shrink-0 place-items-center rounded-xl", w.ok ? "bg-primary/10 text-primary" : "bg-destructive/10 text-destructive")}>
+                    <WorkflowIcon className="size-4" />
+                  </span>
+                  <button type="button" className="min-w-0 flex-1 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onOpen(w.id)}>
+                    <span className="flex flex-wrap items-baseline gap-x-2">
+                      <span className="truncate font-medium">{w.name ?? w.id}</span>
+                      <span className="font-mono text-xs text-muted-foreground">{w.id}</span>
+                    </span>
+                    <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      {w.ok ? <span className="wb-num">{w.steps} step{w.steps === 1 ? "" : "s"}</span> : <span className="text-destructive">{w.problem}</span>}
+                      {w.builtin && <span className="rounded-full bg-muted px-2 py-0.5 font-medium">Built in</span>}
+                      {w.default && <span className="rounded-full bg-primary/10 px-2 py-0.5 font-medium text-primary">New tasks get this</span>}
+                      {usedBy(w.id).length > 0 && (
+                        <span className="inline-flex min-w-0 items-center gap-1"><FolderGit2 className="size-3.5 shrink-0" />
+                          <span className="truncate">{usedBy(w.id).map((p) => p.name).join(", ")}</span></span>
+                      )}
+                      {w.ok && (w.warnings?.length ?? 0) > 0 && <span className="text-wb-s-amber">{w.warnings!.length} note{w.warnings!.length === 1 ? "" : "s"}</span>}
+                    </span>
+                  </button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="size-10 shrink-0" aria-label={`More for ${w.name ?? w.id}`} />}>
+                      <MoreHorizontal />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-56">
+                      <DropdownMenuItem onClick={() => onOpen(w.id)}><WorkflowIcon />Open</DropdownMenuItem>
+                      <DropdownMenuItem disabled={!w.ok} onClick={() => onNew(w.id)}><Copy />Copy</DropdownMenuItem>
+                      <DropdownMenuItem disabled={!w.ok || !projects.length} onClick={() => setUsing(w)}><FolderGit2 />Use for a project…</DropdownMenuItem>
+                      {!w.builtin && <DropdownMenuSeparator />}
+                      {!w.builtin && <DropdownMenuItem variant="destructive" onClick={() => void remove(w)}><Trash2 />Remove</DropdownMenuItem>}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </li>
+              ))}
+            </ul>
+          )}
+        {q.data && list.length <= 1 && (
+          <p className="border-t px-5 py-4 text-sm text-muted-foreground">
+            Only the built-in workflow so far. Make one of your own with <span className="font-medium text-foreground">New workflow</span>: a blank one-step start, or a copy.
+          </p>
+        )}
+      </section>
+      <UseFor org={org} workflow={using} projects={uses.data ?? []} onClose={() => setUsing(null)} />
+    </Page>
+  );
+}
+
+function UseFor({ org, workflow, projects, onClose }: { org: string; workflow: Listed | null; projects: ProjectWorkflow[]; onClose: () => void }) {
+  const [pick, setPick] = useState("");
+  useEffect(() => setPick(projects[0] ? String(projects[0].id) : ""), [workflow, projects]);
+  const p = projects.find((x) => String(x.id) === pick);
+  const go = async () => {
+    if (!workflow || !p) return;
+    const r = await act(() => api("POST", `/api/projects/${p.id}/workflow`, { workflow: workflow.id }), null);
+    if (r) { toast(r.said ?? "Saved."); onClose(); }
+    void queryClient.invalidateQueries({ queryKey: ["project-workflows", org] });
+    againWorkflows();
+  };
+  const reset = async () => {
+    if (!p) return;
+    const r = await act(() => api("POST", `/api/projects/${p.id}/workflow`, { workflow: "" }), null);
+    if (r) { toast(r.said ?? "Saved."); onClose(); }
+    againWorkflows();
+  };
+  return (
+    <Dialog open={workflow !== null} onOpenChange={(o: boolean) => !o && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Use {workflow?.name ?? workflow?.id} for a project</DialogTitle>
+          <DialogDescription>New tasks of the project get it. Tasks made before keep the one they were made with.</DialogDescription>
+        </DialogHeader>
+        <Picker name="wf-use-project" label="Project" value={pick} onChange={setPick}
+          options={projects.map((x) => ({ value: String(x.id), label: x.name, description: x.workflow ? `now: ${x.now}` : `now: ${x.now} (the organization's default)` }))} />
+        <DialogFooter className="gap-2">
+          {p?.workflow && <Button variant="ghost" className="mr-auto" onClick={() => void reset()}>Back to the default</Button>}
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button id="wf-use-go" onClick={() => void go()}>Use it</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: string | null; open: boolean; onClose: () => void; onMade: (id: string) => void }) {
+  const q = useWorkflows(org);
+  const [name, setName] = useState("");
+  const [source, setSource] = useState("");
+  const [why, setWhy] = useState("");
+  useEffect(() => { if (open) { setName(""); setSource(from ?? ""); setWhy(""); } }, [open, from]);
+  const ids = (q.data?.workflows ?? []).map((w) => w.id);
+  const options: PickOption[] = [
+    { value: "", label: "Blank", description: "one step, nothing else" },
+    ...(q.data?.workflows ?? []).filter((w) => w.ok).map((w) => ({ value: w.id, label: `Copy of ${w.name ?? w.id}`, description: `${w.steps} steps` })),
+  ];
+  const make = async () => {
+    const n = name.trim().replace(/\s+/g, " ");
+    if (!n) { setWhy("Give it a name."); return; }
+    const id = workflowId(n, ids);
+    let text = blankText(id, n);
+    try {
+      if (source) text = copyText((await api("GET", `/api/orgs/${enc(org)}/workflows/${enc(source)}`)).text, id, n);
+      await api("POST", `/api/orgs/${enc(org)}/workflows`, { text });
+    } catch (e) { setWhy((e as Error).message); return; }
+    toast(`Made ${n}.`);
+    againWorkflows();
+    onMade(id);
+  };
+  return (
+    <Dialog open={open} onOpenChange={(o: boolean) => !o && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>New workflow</DialogTitle>
+          <DialogDescription>A file of its own in this organization’s workflows folder. Nothing is added to it but what you start from.</DialogDescription>
+        </DialogHeader>
+        <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); void make(); }}>
+          <div className="grid gap-1.5">
+            <Label htmlFor="wf-new-name">Name</Label>
+            <Input id="wf-new-name" className="h-9" value={name} autoFocus onChange={(e) => { setName(e.target.value); setWhy(""); }} placeholder="Draft and check" />
+            {name.trim() && <p className="font-mono text-xs text-muted-foreground">{workflowId(name.trim(), ids)}.yaml</p>}
+          </div>
+          <div className="grid gap-1.5">
+            <Label>Start from</Label>
+            <Picker name="wf-new-from" label="Start from" value={source} onChange={setSource} options={options} />
+          </div>
+          {why && <p role="alert" className="text-sm text-destructive">{why}</p>}
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+            <Button id="wf-new-make" type="submit">Make it</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// One workflow: the graph, the step being changed, and the text.
+
+function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: () => void; onCopy: (from: string) => void }) {
+  const q = useWorkflow(org, id);
+  const agentsQ = useOrgAgents(org);
+  const mobile = useIsMobile();
+  const [dialog, confirm] = useConfirm();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [checked, setChecked] = useState<Checked | null>(null);
+  const [positions, setPositions] = useState<Positions>({});
+  const [sel, setSel] = useState<string | null>(null);
+  const [details, setDetails] = useState(false);
+  const [tab, setTab] = useState<"graph" | "text">("graph");
+  const [saving, setSaving] = useState(false);
+  const v = q.data;
+  const text = draft ?? v?.text ?? "";
+  const dirty = draft !== null && draft !== v?.text;
+  // The steps as last read: the program's reading of the file, each change made here applied at once, and the
+  // program's reading of the changed text when it comes back.
+  const [own, setOwn] = useState<Model | null>(null);
+  const base = useMemo<Model | null>(() => (v?.workflow ? { name: v.workflow.name, about: v.workflow.about, start: v.workflow.start, steps: v.workflow.steps } : null), [v]);
+  const model = (dirty ? own : null) ?? base;
+  const readOnly = !!v?.builtin;
+
+  // Where the person put the boxes, read once; afterwards the page's own copy is what is drawn and saved.
+  const placedOnce = useRef(false);
+  useEffect(() => {
+    if (v && !placedOnce.current) { placedOnce.current = true; setPositions(v.layout?.positions ?? {}); }
+  }, [v]);
+
+  // A text that was changed here is checked by the program as it is typed: what it says is wrong shows before Save.
+  useEffect(() => {
+    if (!dirty) { setChecked(null); return; }
+    const t = setTimeout(() => {
+      api<Checked>("POST", `/api/orgs/${enc(org)}/workflows`, { text, check: true }).then((c) => {
+        setChecked(c);
+        if (c.ok && c.workflow) setOwn({ name: c.workflow.name, about: c.workflow.about, start: c.workflow.start, steps: c.workflow.steps });
+      }, (e: Error) => setChecked({ ok: false, problems: [{ line: 0, step: "", text: e.message }] }));
+    }, 350);
+    return () => clearTimeout(t);
+  }, [text, dirty, org]);
+  const problems = dirty ? checked?.problems ?? [] : v?.problems ?? [];
+  const warnings = dirty ? checked?.warnings ?? [] : v?.warnings ?? [];
+
+  // Box positions are saved a moment after a drag ends; they change nothing but the drawing.
+  const layoutTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const saveLayout = (p: Positions) => api("POST", `/api/orgs/${enc(org)}/workflows/${enc(id)}/layout`, { positions: p });
+  const moved = (p: Positions) => {
+    setPositions(p);
+    clearTimeout(layoutTimer.current);
+    layoutTimer.current = setTimeout(() => {
+      saveLayout(p).catch((e: Error) => toast(`Where the boxes are was not saved: ${e.message}`, true));
+    }, 400);
+  };
+
+  const change = (o: Op) => {
+    if (readOnly || !model) return;
+    try { setDraft(edit(text, o)); setOwn(apply(model, o)); }
+    catch (e) { toast(e instanceof FlowForm ? `Not changed here: ${e.message}.` : (e as Error).message, true); }
+  };
+  const save = async () => {
+    if (!v) return;
+    setSaving(true);
+    try {
+      const r = await api("POST", `/api/orgs/${enc(org)}/workflows/${enc(id)}`, { text, base_sha: v.sha });
+      await saveLayout(positions).catch(() => {});
+      await queryClient.refetchQueries({ queryKey: ["workflow", org, id] });
+      setDraft(null); setOwn(null);
+      toast(r.said ?? "Saved.");
+      againWorkflows();
+    } catch (e) { toast((e as Error).message, true); }
+    finally { setSaving(false); }
+  };
+  const back = async () => {
+    if (dirty && !(await confirm({ name: "workflow-leave", title: "Leave without saving?", body: "What you changed here is not in the file yet.", yes: "Leave", danger: true }))) return;
+    onBack();
+  };
+  const removeWorkflow = async () => {
+    if (!(await confirm({ name: "workflow-remove", danger: true, yes: "Remove", title: `Remove ${v?.name ?? id}?`,
+      body: "Its file and where you put its boxes are removed; the record keeps the text. Tasks made on it keep the version they were made with." }))) return;
+    const r = await act(() => api("POST", `/api/orgs/${enc(org)}/workflows/${enc(id)}/remove`), null);
+    if (r) { toast(r.said || "Removed."); againWorkflows(); onBack(); }
+  };
+
+  if (q.isLoading) return <Page title="Workflow" purpose="Reading the file…"><div className="rounded-2xl border bg-card"><LoadingRows rows={4} label="Reading the workflow" /></div></Page>;
+  if (q.isError || !v) {
+    return (
+      <Page title="Workflow" purpose="One workflow of this organization.">
+        <div className="rounded-2xl border bg-card"><ErrorState name="workflow" title="This workflow didn’t load" body={(q.error as Error)?.message} onRetry={() => void q.refetch()}
+          action={<Button variant="ghost" onClick={onBack}><ArrowLeft />All workflows</Button>} /></div>
+      </Page>
+    );
+  }
+
+  const steps: Step[] = model?.steps ?? [];
+  const edges = edgesOf(steps);
+  const start = model?.start ?? "";
+  const agents: PickOption[] = (agentsQ.data?.agents ?? []).map((a) => ({ value: a.id, label: a.name || a.id, description: a.about || a.id }));
+  const agentNames = Object.fromEntries(agents.map((a) => [a.value, a.label]));
+  const step = steps.find((s) => s.id === sel) ?? null;
+  const addOne = () => {
+    const sid = newId("New step", steps.map((s) => s.id));
+    // Under the step that is picked, or beside the others; never on top of a box.
+    const placed = placeMissing(steps, edges, start, positions);
+    const all = Object.values(placed);
+    const at = sel && placed[sel] ? { x: placed[sel].x, y: placed[sel].y + GAP_Y } : { x: all.length ? Math.max(...all.map((p) => p.x)) + GAP_X : 0, y: 0 };
+    while (all.some((p) => Math.abs(p.x - at.x) < GAP_X * 0.8 && Math.abs(p.y - at.y) < GAP_Y * 0.6)) at.x += GAP_X;
+    setPositions({ ...placed, [sid]: at });
+    change({ op: "add", step: sid, name: "New step", category: "active" });
+    setSel(sid);
+    setTab("graph");
+  };
+  const connect = (from: string, to: string) => {
+    const s = steps.find((x) => x.id === from);
+    const word = freeWord(Object.keys(s?.outcomes ?? {}));
+    change({ op: "outcome", step: from, word, to });
+    setSel(from);
+  };
+  const dropStep = async (s: typeof steps[number]) => {
+    const into = edges.filter((e) => e.to === s.id && e.from !== s.id).length;
+    if (!(await confirm({ name: "step-remove", danger: true, yes: "Remove", title: `Remove the step ${s.name || s.id}?`,
+      body: into ? `${into} arrow${into === 1 ? "" : "s"} into it ${into === 1 ? "goes" : "go"} too. Nothing is saved until you press Save.` : "Nothing is saved until you press Save." }))) return;
+    change({ op: "remove", step: s.id });
+    setSel(null);
+  };
+
+  const panel = step ? (
+    <StepPanel
+      step={step} steps={steps} start={start} agents={agents} readOnly={readOnly}
+      problems={problems.filter((p) => p.step === step.id)}
+      onName={(n) => n && change({ op: "key", step: step.id, key: "name", value: n })}
+      onKey={(k, val) => change({ op: "key", step: step.id, key: k, value: val as string | boolean | undefined })}
+      onStart={() => change({ op: "top", key: "start", value: step.id })}
+      onOutcome={(w, to) => change({ op: "outcome", step: step.id, word: w, to })}
+      onRename={(w, to) => {
+        if (!/^[a-z][a-z0-9_-]*$/.test(to)) { toast("An outcome word is lower-case letters, digits, - and _, starting with a letter.", true); return; }
+        if (to !== w && step.outcomes && to in step.outcomes) { toast(`This step has the word ${to} already.`, true); return; }
+        change({ op: "rename-outcome", step: step.id, word: w, to });
+      }}
+      onDrop={(w) => change({ op: "drop-outcome", step: step.id, word: w })}
+      onAddOutcome={() => {
+        const other = steps.find((s) => s.id !== step.id) ?? step;
+        change({ op: "outcome", step: step.id, word: freeWord(Object.keys(step.outcomes ?? {})), to: other.id });
+      }}
+      onRemove={() => void dropStep(step)}
+      onClose={mobile ? () => setSel(null) : undefined}
+    />
+  ) : (
+    <WorkflowPanel name={model?.name ?? v.name ?? id} about={model?.about ?? ""} start={start} steps={steps}
+      readOnly={readOnly || !model} problems={problems} warnings={warnings} onTop={(k, val) => change({ op: "top", key: k as "name", value: val })} />
+  );
+
+  return (
+    <Page
+      title={<span className="flex min-w-0 items-center gap-2"><span className="truncate">{model?.name || v.name || id}</span></span>}
+      purpose={readOnly
+        ? "The built-in workflow: it is not changed. Copy it to make one of your own."
+        : "Steps are boxes and outcomes are arrows. Drag the boxes anywhere; they stay where you put them."}
+      actions={
+        <div className="flex w-full flex-wrap items-center gap-2 md:w-auto">
+          <Button variant="ghost" className="h-10 rounded-full" onClick={() => void back()}><ArrowLeft />All workflows</Button>
+          {dirty && <Button variant="outline" className="wb-press h-10 rounded-full" onClick={() => { setDraft(null); setOwn(null); }}><Undo2 />Discard</Button>}
+          {!readOnly && (
+            <Button id="wf-save" variant={dirty ? "default" : "outline"} className={cn("wb-press h-10 rounded-full px-4", dirty && "wb-glow")} disabled={!dirty || saving} onClick={() => void save()}>
+              <Save />{saving ? "Saving…" : dirty ? "Save" : "Saved"}
+            </Button>
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="size-10" aria-label="More for this workflow" />}><MoreHorizontal /></DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-48">
+              <DropdownMenuItem disabled={!v.ok} onClick={() => onCopy(id)}><Copy />Copy</DropdownMenuItem>
+              {!readOnly && <DropdownMenuItem variant="destructive" onClick={() => void removeWorkflow()}><Trash2 />Remove</DropdownMenuItem>}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      }
+    >
+      {dialog}
+      <div className="flex flex-wrap items-center gap-2">
+        <Tabs value={tab} onValueChange={(t) => setTab(t as "graph" | "text")}>
+          <TabsList>
+            <TabsTrigger value="graph" id="wf-tab-graph" className="px-3">Graph</TabsTrigger>
+            <TabsTrigger value="text" id="wf-tab-text" className="px-3">Text</TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <span className="font-mono text-xs text-muted-foreground">{id}.yaml</span>
+        {dirty && <span className="rounded-full bg-wb-s-amber/10 px-2 py-0.5 text-xs font-medium text-foreground">Not saved</span>}
+        {problems.length > 0 && <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive wb-num">{problems.length} problem{problems.length === 1 ? "" : "s"}</span>}
+        <span className="ml-auto flex gap-2">
+          {mobile && tab === "graph" && <Button variant="outline" className="h-10 rounded-full" onClick={() => { setSel(null); setDetails(true); }}><Settings2 />Details</Button>}
+          {!readOnly && model && <Button id="wf-add-step" variant="outline" className="wb-press h-10 rounded-full" onClick={addOne}><Plus />Add step</Button>}
+        </span>
+      </div>
+      {tab === "graph" ? (
+        <div className="flex flex-col gap-4 lg:flex-row">
+          <div className="relative h-[62dvh] min-h-[380px] w-full min-w-0 overflow-hidden lg:w-auto lg:flex-1 rounded-2xl border bg-card wb-lift lg:h-[min(72dvh,760px)]" id="wf-graph">
+            {model ? (
+              <Graph steps={steps} edges={edges} start={start} positions={positions} agents={agentNames} selected={sel} readOnly={readOnly}
+                onSelect={(s) => { setSel(s); if (s) setDetails(false); }} onMoved={moved} onConnect={connect} onEdgeClick={(from) => setSel(from)} />
+            ) : (
+              <ErrorState name="workflow-text" title="The text cannot be drawn" body={problems.length ? `${saidLine(problems[0])}. Mend it in the Text tab.` : "Mend it in the Text tab."} action={<Button variant="outline" onClick={() => setTab("text")}>Open the text</Button>} />
+            )}
+          </div>
+          {!mobile && <aside className="w-full shrink-0 overflow-y-auto rounded-2xl border bg-card p-5 wb-lift lg:w-80 lg:max-h-[min(72dvh,760px)]" aria-label="Step details" id="wf-panel">{panel}</aside>}
+        </div>
+      ) : (
+        <TextTab text={text} readOnly={readOnly} problems={problems.map(saidLine)} onChange={(t) => setDraft(t)} />
+      )}
+      {mobile && (
+        <Sheet open={tab === "graph" && (step !== null || details)} onOpenChange={(o: boolean) => { if (!o) { setSel(null); setDetails(false); } }}>
+          <SheetContent side="bottom" className="max-h-[82dvh] overflow-y-auto rounded-t-2xl p-5" showCloseButton={!step}>
+            <SheetTitle className="sr-only">{step ? `Step ${step.name}` : "This workflow"}</SheetTitle>
+            {panel}
+          </SheetContent>
+        </Sheet>
+      )}
+    </Page>
+  );
+}
+
+function TextTab({ text, readOnly, problems, onChange }: { text: string; readOnly: boolean; problems: string[]; onChange: (t: string) => void }) {
+  return (
+    <div className="grid gap-3">
+      {problems.length > 0 && (
+        <ul role="alert" className="grid gap-1 rounded-xl bg-destructive/10 p-3 text-sm text-destructive">
+          {problems.map((p, i) => <li key={i}>{p}</li>)}
+        </ul>
+      )}
+      <Textarea
+        id="wf-text" aria-label="The workflow's file" spellCheck={false} readOnly={readOnly} value={text}
+        onChange={(e) => onChange(e.target.value)}
+        className="h-[62dvh] min-h-[320px] resize-y rounded-2xl bg-card p-4 font-mono text-xs leading-relaxed wb-lift"
+      />
+      <p className="text-xs text-muted-foreground">
+        This is the file itself{readOnly ? "" : ": what you change here is what Save writes, comments and all"}. The format is in docs/workflows.md.
+      </p>
+    </div>
+  );
 }
