@@ -9,7 +9,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   asks for an answer), and the items it can message. A held message shows why, in the item's head, on its item in the
   side column and the board, and in Needs you, each with Release and Drop (Drop asks first). A turn a message
   started shows as one line in the conversation, with a link to the sender's item. Settings names `messages.reach`
-  in words, and an agent's page offers what it may do with messages where Workroom's agents have that key.
+  in words, and an agent's page offers what it may do with messages (sends and is messaged, sends only, is messaged
+  only, or none). The page is 626 KB gzipped, from 620.
   `/api/state` gives `held_messages` and each task's `messages_held`.
 - Messages between agents, the gaps from the first real run: a named agent's file says what its agent may do with
   messages (`messages: both | send | receive | off`); `send_message` can wait for the answer (`wait_seconds`, at
