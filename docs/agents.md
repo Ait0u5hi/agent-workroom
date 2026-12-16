@@ -447,8 +447,8 @@ An organization's workflows are files of its `workflows/` folder: [workflows.md]
 
 The page's Organizations view (from the organization switcher, "Manage organizations") makes, changes, opens and
 removes organizations and puts each project in one; its Agents view shows the named agents of the organization that is
-open. Not there yet: the New task form still offers the built-in organization's named agents, whichever organization
-the project is in, and moving an agent or a project's past tasks from one organization to another.
+open. The New task form offers the named agents of the organization the chosen project is in. Not there yet: moving an
+agent or a project's past tasks from one organization to another.
 
 ## Named agents
 
@@ -479,7 +479,8 @@ path, so the folder can be copied to another machine. It cannot widen what an ag
 sandbox decide that, as for any task. Each change made from the page is in the record, with the whole file; a removed
 agent's file is kept there.
 
-A task can be started as a named agent: choose it in the New task form's "As" menu, or press New task on its card. The
+A task can be started as a named agent: choose it in the New task form's "As" menu, or press New task on its card (the form then
+picks the first project of the agent's organization). The
 form takes its program, model and mode, which can still be changed (choosing another program drops the named agent);
 a thinking level the form leaves unset comes from the file. The task keeps the named agent's name and instructions as
 they were when it was made, and its agent is told them with Workroom's own note, before the project's `CLAUDE.md`

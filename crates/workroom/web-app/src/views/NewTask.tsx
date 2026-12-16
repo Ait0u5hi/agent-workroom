@@ -5,6 +5,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { act, api } from "../lib/api";
+import { queryClient } from "../lib/query";
 import { loadState, useAppState } from "../lib/appState";
 import { byId, hide, show, useOpen } from "../lib/overlay";
 import { Bot, Cpu, FolderGit2, MessageSquare, ShieldCheck, Users } from "lucide-react";
@@ -71,10 +72,15 @@ export function agentModelBody(st: any, projectId: string, kind: string, model: 
   return { kind: k === kinds[0]?.word ? "" : k, model: models.some(([v]) => v === model) ? model : "" };
 }
 
-// The named agents a task can be started as: those whose files can be used.
-export function useNamedAgents(): any[] {
-  const q = useQuery({ queryKey: ["named-agents"], queryFn: () => api("GET", "/api/agents"), staleTime: 10_000 });
-  return (q.data?.agents ?? []).filter((a: any) => a.ok);
+// The named agents a task can be started as: those of the project's organization whose files can be used. None for
+// a quick chat.
+export function useNamedAgents(projectId: string): any[] {
+  const on = !!projectId && projectId !== CHAT;
+  const q = useQuery({
+    queryKey: ["named-agents", "project", projectId], enabled: on, staleTime: 10_000,
+    queryFn: () => api("GET", `/api/agents?project=${encodeURIComponent(projectId)}`),
+  });
+  return on ? (q.data?.agents ?? []).filter((a: any) => a.ok) : [];
 }
 // The named-agent menu's choices: none first, then each by its name, with what it is for.
 export const namedOptions = (agents: any[]): Option[] => [["", "None", "Choose the agent and model yourself"],
@@ -94,6 +100,8 @@ export function newTask(projectId?: number | typeof CHAT, carry?: Carry, agentId
   const el = byId("task-dialog");
   asked = { project: projectId === undefined ? undefined : String(projectId), carry, agent: agentId, n: el?.hidden || carry ? asked.n + 1 : asked.n };
   for (const fn of askFns) fn();
+  // Agents are files a person may have just changed: the form reads each project's list afresh when it opens.
+  void queryClient.invalidateQueries({ queryKey: ["named-agents", "project"] });
   show("task-dialog");
   setTimeout(() => byId("task-prompt")?.focus());
 }
@@ -108,7 +116,13 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const [kind, setKind] = useState("");
   const [mode, setMode] = useState("");
   const [named, setNamed] = useState("");
-  const agents = useNamedAgents();
+  const [carry, setCarry] = useState<Carry | null>(null);
+  const projects: any[] = st?.projects ?? [];
+  const options: Option[] = [...(carry ? [] : [CHAT_OPTION]), ...projects.map((p): Option => [String(p.id), p.name, p.path])];
+  const chosen = options.some(([v]) => v === project) ? project : String(projects[0]?.id ?? CHAT);
+  const chat = chosen === CHAT;
+  // Another project may be in another organization, with other named agents.
+  const agents = useNamedAgents(chosen);
   const namedNow = agents.find((a) => a.id === named);
   // Picking a named agent sets the form's choices to its own; they can still be changed before the task is made.
   const pickNamed = (id: string) => {
@@ -122,12 +136,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
   useEffect(() => {
     if (pending && agents.some((a) => a.id === pending)) { pickNamed(pending); setPending(""); }
   }, [pending, agents]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [carry, setCarry] = useState<Carry | null>(null);
   const seen = useRef(-1);
-  const projects: any[] = st?.projects ?? [];
-  const options: Option[] = [...(carry ? [] : [CHAT_OPTION]), ...projects.map((p): Option => [String(p.id), p.name, p.path])];
-  const chosen = options.some(([v]) => v === project) ? project : String(projects[0]?.id ?? CHAT);
-  const chat = chosen === CHAT;
   const rule = editsRuleOf(st, chosen);
   const edits = namedNow?.mode === "plan" && !chat ? [PLAN, ...editsOptions(rule)] : editsOptions(rule);
   // Opened afresh: the file-edits choice starts at the first; a project asked for is chosen.
