@@ -4,14 +4,64 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Messages between agents, the gaps from the first real run: a named agent's file says what its agent may do with
+  messages (`messages: both | send | receive | off`); `send_message` can wait for the answer (`wait_seconds`, at
+  most 300 for Claude Code) and give it back in the same turn; `list_peers` says when an agent waits for you, and a
+  wait ends at once then; and an agent with no name of its own is called by its item (`Agent on “QA pass” (Qwen 4
+  on this machine)`), so two agents of the same program are told apart. Claude Code is told to give Workroom's
+  server 330 seconds for a call, where its own limit for a server over HTTP is 60.
+- The named-agent requests of the API (`GET /api/agents` and `?project=N`, `POST /api/agents`,
+  `POST /api/agents/ID` and `POST /api/agents/ID/remove`) are written out in [agents.md](docs/agents.md), with
+  the JSON a POST takes, how a new agent's id is chosen and what an answer holds. The requests themselves do not
+  change.
+- A failed turn's long error is cut in its middle, not its end, wherever it is shown short (the item's note, a
+  workflow's reason, the record): a model server's own words come last in what Claude Code says, and were the part
+  cut off. On a local-model account, where Claude Code says to check "your inference gateway (127.0.0.1:8080)", the
+  note adds that this is the sandbox's bridge and names the account's real server.
 - A local-model account starts Claude Code with `ENABLE_TOOL_SEARCH=false`, so MCP tools are sent to the server
   whole. With tool search on, the program's search answered with a `tool_reference` part that a llama.cpp server
   (Qwen 4's template) refused with a 500, and every turn that used an MCP tool, the message tools included,
   failed. Found in the first real run of messages between agents on Qwen 4, which then worked end to end.
+- A person can run the step an item is in again: `POST /api/tasks/N/move {"step": "ID", "again": true}` enters
+  it once more, with its prompt and its `enter` actions. Before, an item whose step's agent could not start (a
+  model server's error, say) could only be moved away and back; a message to it reached the agent without the
+  step's prompt.
 - A session whose next turn ran a different sandbox (a step that only reads after one that builds, or back) lost
   its network: the last turn's proxy, ending after the new one had started at the same path, removed the new
   one's socket, so every later turn failed with "relay.sock: No such file or directory" until a restart. A proxy
   now removes only the socket it made.
+- "Before you start" says why no sign-in file is shown. With `agent.login_file = "none"` the details row reads
+  "none: your settings say none (agent.login_file)" and the text says no sign-in file is shown because the
+  settings say none, instead of "none found" and "none was found, or your settings say none", which read as
+  something being wrong when a person turned the sign-in off on purpose. With nothing set and no file there, the
+  text is as it was. An empty `login_file = ""` counts as none too, as the agent program's settings already read
+  it. The text stays version 7: what an earlier acceptance covers is unchanged, and it is not shown again.
+- A workflow file is refused when its text has something that looks like a key, a token or a password, wherever it
+  is in the file: a word of a command, a step's name, a comment. Each such line is named and the value itself is not
+  repeated, so a key pasted into a workflow of an organization's folder no longer travels with it. A text with one is
+  refused by `POST /api/orgs/ORG/workflows`, said as NOT USED by `workroom config workflows`, and no task is made on
+  the file. The words "basic" and "bearer" in a workflow's own prose are not taken for a key.
+- `workroom config account ID list | get KEY | set KEY VALUE | unset KEY` changes the keys of an account that is
+  in the settings file already (`kind`, `label`, `login_dir`, `program`, `base_url`, `model`, `api`, `key_header`,
+  `context_tokens`). A change is saved only when the whole file passes the checks it is read with; a value they
+  refuse leaves the file as it was and ends with 1. `set key` and the other names of a key are refused, pointing at
+  `workroom config account ID key`, which keeps the key out of the file. Before, an account's keys could only be
+  changed over the API or by hand in the file.
+- A file that was put back for holding something shaped like a sign-in token is taken again when the agent writes
+  it anew. Its sandbox kept the refused version, so every later take-back read the agent's fix as "changed on the
+  host" and left it out, one line among many, while the turns went on and a check passed on a commit without it.
+  After such a turn the sandbox is now made anew from the worktree (anything else it left out is set aside, as
+  after a failed take-back), and the agent's next prompt starts with which files were not kept and why: it saw
+  the token's text replaced wherever it printed it, so it could not tell.
+- A step that runs several commands one after another (the tests, then a linter) tells the next agent each one's
+  end, in order, and so does `show: [command_output]` in a later step. Only the last one was told, so a reviewer
+  after a check step that ran `cargo test` then `cargo clippy` saw clippy's output and never the tests'.
+- The note of what came out of the sandbox says what was left out first, then the files of the work, then one line
+  for each build-output folder with a count ("wrote 312 files in target/ (build output, not committed)"). It
+  listed up to 40 "wrote target/..." lines a turn first, which hid the one file that was left out.
+- A turn whose program never started (the sandbox refused it, or ended before it) is not counted by any budget,
+  one in turns included: its meter row has the state `not_started`. In a real run, five of 22 turns were such
+  failures, with no tokens, and each used up a turn of a budget in turns.
 - Agents can message each other. The agent of every item is given three tools Workroom serves itself
   (`list_peers`, `send_message`, `read_messages`) and can tell or ask the agent of another item of the same
   project. A question starts an idle agent; a note waits for its next turn; a working Claude Code agent is given it

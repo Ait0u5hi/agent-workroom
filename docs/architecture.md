@@ -295,6 +295,9 @@ MCP server named `workroom`, to the agent of every item while `messages.reach` i
   releases it. One turn sends at most 10 messages, of at most 16,000 characters, and an item holds at most 50
   unread. A test in `tests/flow.py` holds a chain of two stand-in agents answering each other: it is held at the
   fifth message, held again four after a release, and still after a drop.
+- **An agent file narrows, never widens.** A named agent's `messages` (`send`, `receive`, `off`) takes tools or
+  peers away; with `messages.reach` off no file gives them back. A call that waits for an answer holds only the
+  proxy's connection for that call, at most 300 seconds, and a turn of its own is never started by the answer.
 - **The tools are not asked about.** Their calls are allowed by the rules (`agent::rules::WORKROOM_TOOLS`) and
   recorded as such, since a message gives its recipient nothing it may do. A tool of another server whose name only
   begins like Workroom's is asked about as before.

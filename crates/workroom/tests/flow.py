@@ -572,6 +572,19 @@ def harder(base, others):
               and (wt / "node_modules/x/blob.bin").exists() and "node_modules" not in git(wt, "ls-files"),
               "build output is not committed: its text files with a token are removed and said, its binary files are left alone",
               str(removed))
+        # The agent writes the file again without the token. Its sandbox was made anew from the worktree, so the
+        # new file comes back (before, it was left out as "changed on the host" in every later turn), and the agent
+        # is told first which files were not kept and why.
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "heard\nwritenow leak.txt fixed"}); v = h.wait(t, idle)
+        heard = [x for x in says(v) if x.startswith("heard: ")]
+        check(v["turns"][-1]["state"] == "done" and (wt / "leak.txt").read_text() == "fixed\n"
+              and "leak.txt" in git(wt, "ls-files")
+              and heard and "[Workroom] Your last turn's changes to these files were not kept: leak.txt." in heard[-1],
+              "a file put back for a token is written again in the next turn and kept, and the agent is told why first",
+              str(v["turns"][-1]) + str(heard))
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "heard"}); v = h.wait(t, idle)
+        heard = [x for x in says(v) if x.startswith("heard: ")]
+        check(heard and heard[-1] == "heard: heard", "the note is said once, not again on the turn after", str(heard))
 
 
     def part4():
@@ -2337,6 +2350,17 @@ def workflows(base, others):
               and all(e["detail"]["workflow"] == "build" and e["detail"]["workflow_sha"] == sha1 and e["detail"]["org"] == "default" for e in mine) and mine[-1]["detail"]["visits"] == 3,
               "each move is in the record by the person, with the steps, the workflow, its version and the organization; visits are counted, and a person's move is not held by the cap",
               str([(e["actor"], e["detail"]) for e in mine])[:500])
+        # Again: the step the task is in is entered once more, as a move, and its agent starts again. It is how a
+        # person runs a step whose start failed; a message to the item does not set off the step's actions.
+        turns_before = len(h.task(tid)["turns"])
+        bad = [h.call("POST", f"/api/tasks/{tid}/move", body) for body in ({"step": "todo", "again": True}, {"step": "make", "again": "yes"})]
+        again = (h.ok("POST", f"/api/tasks/{tid}/move", {"step": "make", "again": True}), h.wait(tid, rested))[0]
+        va, last = h.task(tid), moves(tid)[-1]["detail"]
+        check([b[0] for b in bad] == [400, 400] and "once more" in bad[0][1].get("error", "") and row(tid)["step"] == "make"
+              and (again["again"], again["visits"]) == (True, 4) and (last["from"], last["to"], last["again"], last["visits"]) == ("make", "make", True, 4)
+              and len(va["turns"]) == turns_before + 1 and any("Making started again by a person." == e["data"].get("text") for e in va["events"]),
+              "a person runs the step a task is in again: it is a move in the record, counted as a visit, and the step's agent starts again; again names only that step",
+              json.dumps({"bad": bad, "again": {k: again.get(k) for k in ("again", "visits")}, "last": last, "turns": [len(va["turns"]), turns_before]})[:700])
         busy = h.ok("POST", "/api/tasks", {"project_id": pb, "title": "Busy", "prompt": "sleep 3\nsay hi"})["id"]
         h.ok("POST", f"/api/tasks/{busy}/start")
         status, said = h.call("POST", f"/api/tasks/{busy}/move", {"step": "make"})
@@ -3364,7 +3388,7 @@ def step_options(base, others):
             step_yaml("todo", "To do", "backlog"),
             step_yaml("make", "Making", "active", agent="builder", prompt="prompts/make.md", show="[last_message]",
                       on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "try"}),
-            step_yaml("try", "Trying", "active", on={"enter": ['run_command: { run: ["cat", "made.txt"], timeout: 30 }', "use_outcome"]}, outcomes={"ok": "judge", "failed": "judge"}),
+            step_yaml("try", "Trying", "active", on={"enter": ['run_command: { run: ["cat", "made.txt"], timeout: 30 }', 'run_command: { run: ["wc", "-c", "made.txt"], timeout: 30 }', "use_outcome"]}, outcomes={"ok": "judge", "failed": "judge"}),
             step_yaml("judge", "Judging", "active", agent="reader", prompt="prompts/judge.md", access="read", show="[diff, last_message, command_output]",
                       on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"changes": "remake", "approve": "end"}),
             step_yaml("remake", "Making again", "active", agent="builder", prompt="prompts/remake.md", show="[last_message]",
@@ -3393,6 +3417,11 @@ def step_options(base, others):
               "show: [last_message] gives it what the agent before it said at the end, without the outcome line and marked as that agent's words", told[1][:900] if len(told) > 1 else "")
         check(told[1].count("The command `cat made.txt` ran on the item's last commit: ok") == 1 and "first" in told[1].split("The end of what it wrote:")[1][:40],
               "a command that led to the step is told once, with show: [command_output] as without it", told[1][-600:] if len(told) > 1 else "")
+        check(told[1].count("The command `wc -c made.txt` ran on the item's last commit: ok") == 1
+              and told[1].index("The command `cat made.txt`") < told[1].index("The command `wc -c made.txt`")
+              and len(told) > 3 and told[3].count("The command `cat made.txt` ran") == 1 and told[3].count("The command `wc -c made.txt` ran") == 1,
+              "two commands a step ran one after another are both told, in order, to the next agent and to a later one shown command_output: not only the last",
+              told[3][:900] if len(told) > 3 else "")
         check('(Reader in the step "Judging")' in told[2] and "Finding one: made.txt is thin." in told[2] and "```diff" not in told[2] and "The command `" not in told[2]
               and "OUTCOME: changes" not in told[2] and not (wt / "REVIEW.md").exists() and git(wt, "ls-tree", "-r", "--name-only", "HEAD").split() == ["CLAUDE.md", "README.md", "made.txt"],
               "the findings of the agent that only reads reach the next agent as its last message: no file in the work carries them", told[2][:900] if len(told) > 2 else "")
@@ -3764,6 +3793,17 @@ def local_models(base, others):
         dend = record_of(h, td, "turn.end")[-1]
         check(abs(dv["turns"][-1]["cost_usd"] - 0.001) < 1e-9 and dv["turns"][-1]["no_cost"] == "" and abs(dend["cost_usd"] - 0.001) < 1e-9 and dend["no_cost"] == "",
               "a turn on a signed-in account keeps the cost its program reported", str((dv["turns"][-1], dend.get("cost_usd"))))
+
+        # A model server's error comes last in what the program says, after a long start: the item's note keeps
+        # both ends, and the address the program names is said to be the sandbox's bridge, with the real server.
+        te = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Server error", "prompt": "apierror Jinja Exception: unknown part tool_reference", "kind": "local"})["id"]
+        h.ok("POST", f"/api/tasks/{te}/start")
+        ve = h.wait(te, lambda v: idle(v) and v["turns"] and v["turns"][-1]["state"] == "failed")
+        note, failed = ve["task"]["note"], [e["data"]["text"] for e in ve["events"] if e["kind"] == "note" and e["data"].get("error")]
+        check("API Error: 500" in note and "bytes not shown" in note and note.endswith(f"the server is {url}, and its log says more")
+              and any("unknown part tool_reference" in x and f"the server is {url}" in x for x in failed),
+              "a failed turn's note keeps the start and the end of a long server error, and names the real server where the program named the bridge",
+              json.dumps({"note": note, "failed": [x[-300:] for x in failed]})[:900])
 
         # As in a real run: an item made with no agent of its own, on a workflow whose step names an agent that runs
         # on the local model. The record says at its making which account each step's agent runs as.
@@ -5044,6 +5084,8 @@ def messages(base, others):
     peers = said_json(v).get("peers", [])
     check([p["item"] for p in peers] == [qa] and peers[0]["title"] == "QA pass",
           "list_peers shows the other item of the project, and no item of another project", str(peers))
+    check(peers[0]["agent"].startswith("Agent on \u201cQA pass\u201d (") and peers[0]["waits_for_person"] is None,
+          "an agent with no name of its own is told apart by its item", str(peers[0]))
     check(not record_of(h, sec, "permission.ask") and v["permissions"] == [],
           "Workroom's own tools are not asked about: the person is not asked to approve a message", str(record_of(h, sec, "permission.ask"))[:300])
     v = turn(sec, f'wr send_message {{"to": {away}, "text": "say hello"}}')
@@ -5136,6 +5178,74 @@ def messages(base, others):
           "each turn a message started is in the record as Workroom's, set off by that message", str(woke[:2])[:400])
     check(not record_of(h, qa, "permission.ask") and not record_of(h, sec, "permission.ask"),
           "no message was asked about as a permission, in all the chain", "")
+
+    # Waiting for an answer inside the call: the answer comes back as the call's result, not as a turn. Two new
+    # items, so the limits the chain above reached do not hold these messages.
+    asker, answerer = started(project, "Asker"), started(project, "Answerer")
+    before = len(h.task(asker)["turns"])
+    v = turn(asker, f'wr send_message {{"to": {answerer}, "text": "answer here is the answer", "needs_reply": true, "wait_seconds": 60}}')
+    got = said_json(v)
+    check(got.get("reply") and "here is the answer" in got["reply"] and got["reply"].startswith("[Message ") and got["waited"].startswith("answered after"),
+          "with wait_seconds, the answer comes back as the call's result, marked as another agent's words", str(got)[:500])
+    h.wait(answerer, idle); time.sleep(1)
+    v = h.wait(asker, idle)
+    entries = h.ok("GET", "/api/record")["entries"]
+    check(len(v["turns"]) == before + 1 and any(e["action"] == "message.deliver" and e["detail"].get("how") == "reply_wait" for e in entries),
+          "the answer started no turn of its own, and the record says it was given to the waiting call", str(len(v["turns"]) - before))
+    v = turn(asker, f'wr send_message {{"to": {answerer}, "text": "say not answering", "needs_reply": true, "wait_seconds": 60}}')
+    got = said_json(v)
+    check(got.get("reply") is None and "ended its turn without answering" in got.get("waited", ""),
+          "a wait ends when the other agent ends its turn without answering", str(got)[:400])
+    v = turn(asker, f'wr send_message {{"to": {answerer}, "text": "say a note", "wait_seconds": 5}}')
+    check(any("wait_seconds goes with needs_reply" in x for x in says(v)), "a note has nothing to wait for", str(says(v)[-1:]))
+    v = turn(asker, f'wr send_message {{"to": {answerer}, "text": "say long", "needs_reply": true, "wait_seconds": 301}}')
+    check(any("wait_seconds is a whole number from 0 to 300" in x for x in says(v)), "a wait is at most five minutes", str(says(v)[-1:]))
+    h.wait(answerer, idle)
+
+    # A recipient that waits for the person: list_peers says so, and a wait comes back at once.
+    h.ok("POST", f"/api/tasks/{answerer}/prompt", {"text": "bash echo needs a yes"})
+    h.wait(answerer, lambda v: v["permissions"])
+    v = turn(asker, "wr list_peers {}")
+    peer = [p for p in said_json(v).get("peers", []) if p["item"] == answerer]
+    check(peer and "permission request" in (peer[0]["waits_for_person"] or ""), "list_peers says the other agent waits for the person", str(peer))
+    t0 = time.time()
+    v = turn(asker, f'wr send_message {{"to": {answerer}, "text": "say later", "needs_reply": true, "wait_seconds": 60}}')
+    got = said_json(v)
+    check("permission request" in got.get("waited", "") and time.time() - t0 < 30,
+          "a wait comes back at once when the other agent waits for the person", str(got)[:400])
+    answer_all(h, answerer)
+    h.wait(answerer, idle)
+
+    # The agent file says what each agent may do: send, be messaged, both (the default) or neither.
+    for name, word in (("Teller", "send"), ("Listener", "receive"), ("Quiet", "off")):
+        h.ok("POST", "/api/agents", {"name": name, "kind": "claude", "messages": word})
+    agents_files = {a["id"]: a for a in h.ok("GET", "/api/agents")["agents"]}
+    check(agents_files["teller"]["messages"] == "send", "an agent file keeps what its agent may do with messages", str(agents_files.get("teller"))[:300])
+    h.ok("POST", "/api/agents/quiet", {"name": "Quiet", "kind": "claude", "about": "changed by a page that does not know the key"})
+    check({a["id"]: a for a in h.ok("GET", "/api/agents")["agents"]}["quiet"]["messages"] == "off",
+          "a change that does not send the key keeps the agent's word: nothing is widened by leaving it out", "")
+    status, said = h.call("POST", "/api/agents", {"name": "Odd", "kind": "claude", "messages": "sometimes"})
+    check(status == 400 and "messages is one of" in said.get("error", ""), "a word that is not one of the four is refused", str(said))
+    made = {}
+    for name, agent_id in (("Teller", "teller"), ("Listener", "listener"), ("Quiet", "quiet")):
+        tid = h.ok("POST", "/api/tasks", {"project_id": project, "title": f"{name} item", "prompt": "mcp", "agent": agent_id})["id"]
+        h.ok("POST", f"/api/tasks/{tid}/start")
+        made[name] = h.wait(tid, idle)
+    check(f"mcp servers: none" in says(made["Quiet"]) and f"mcp servers: {OWN_SERVER}" in says(made["Teller"]),
+          "an agent that neither sends nor is messaged is given no message tools", str(says(made["Quiet"])[-1:]))
+    teller, listener, quiet = (made[n]["task"]["id"] for n in ("Teller", "Listener", "Quiet"))
+    v = turn(sec, "wr list_peers {}")
+    items = [p["item"] for p in said_json(v).get("peers", [])]
+    check(listener in items and teller not in items and quiet not in items and qa in items,
+          "an agent that is not messaged is in no one's list of peers", str(items))
+    v = turn(sec, f'wr send_message {{"to": {teller}, "text": "say hi"}}')
+    check(any("not one you can message" in x for x in says(v)), "a message to an agent that is not messaged is refused", str(says(v)[-1:]))
+    v = turn(teller, f'wr send_message {{"to": {qa}, "text": "say from the teller"}}\nwr send_message {{"to": {qa}, "text": "say asks", "needs_reply": true}}')
+    check(said_json(v).get("missing") is None and any(x.startswith("workroom said: ") for x in says(v))
+          and any("cannot ask for an answer" in x for x in says(v)),
+          "an agent that sends but is not messaged sends notes, and cannot ask for an answer", str(says(v)[-2:]))
+    v = turn(listener, f'wr send_message {{"to": {qa}, "text": "say from the listener"}}')
+    check(any("does not send messages" in x for x in says(v)), "an agent that is messaged but does not send is refused, though it calls the tool", str(says(v)[-1:]))
 
     # Off: no server, no tools.
     h.ok("POST", "/api/settings", {"key": "messages.reach", "value": "off"})
