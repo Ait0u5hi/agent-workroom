@@ -141,14 +141,11 @@ try {
   const listed = (await get("/api/agents")).agents.find((a) => a.id === "careful-reviewer");
   await w.open("agents");
   await b.click('[data-agent="careful-reviewer"] .ag-open'); await b.wait("#ag-form #ag-own", 5000);
-  if (listed && "messages" in listed) {
-    await pick("#ag-messages", "Is messaged only");
-    await b.click("#ag-save");
-    await waitFor(async () => (await get("/api/agents")).agents.find((a) => a.id === "careful-reviewer")?.messages === "receive", "the agent's messages to be saved");
-    ok(true, "the agent's messages choice is saved through the API");
-  } else {
-    ok(!(await b.evaluate("!!document.querySelector('#ag-messages')")), "this Workroom's agents have no messages key, and the page offers no choice for it");
-  }
+  ok(listed && "messages" in listed, "the API gives each agent its messages word");
+  await pick("#ag-messages", "Is messaged only");
+  await b.click("#ag-save");
+  await waitFor(async () => (await get("/api/agents")).agents.find((a) => a.id === "careful-reviewer")?.messages === "receive", "the agent's messages to be saved");
+  ok(true, "the agent's messages choice is saved through the API");
 
   // ---------------------------------------------------------------------------------------------- a phone
   await b.viewport(390, 844);
