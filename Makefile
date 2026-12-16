@@ -85,11 +85,12 @@ test-flow:
 	cargo build --locked --workspace
 	$(PYTHON) crates/workroom/tests/flow.py target/debug/workroom
 
-# The page in a real browser, with the same stand-in. Needs Node.js 22 and Chromium or Chrome; without a browser it says so
-# and passes, but not in CI.
+# The page in a real browser, with the same stand-in, then each kit page's own checks (tests/pages-*.mjs). Needs
+# Node.js 22 and Chromium or Chrome; without a browser it says so and passes, but not in CI.
 test-page:
 	cargo build --locked --workspace
 	node crates/workroom/tests/page.mjs target/debug/workroom
+	@for f in crates/workroom/tests/pages-*.mjs; do echo "node $$f"; node $$f target/debug/workroom || exit 1; done
 
 # Every tab, button and menu of the page tapped as a finger taps it, on phone sizes, in Chromium and, where it is
 # installed, WebKit (Safari's engine). CI installs WebKit; elsewhere a missing WebKit is said and skipped.

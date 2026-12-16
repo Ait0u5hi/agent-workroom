@@ -25,6 +25,14 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   one in Hermes' code folder (`.hermes/bin/hermes`), and Workroom refused it as "not the launcher of Hermes Agent
   1.0 or later"; it now follows that one hand-on. Seen in a real run on a local Qwen model, which is now in
   [agents.md](docs/agents.md#checked-so-far).
+- The page has its Accounts, Usage and budgets, and Tools views. Accounts lists every sign-in, API key and model
+  server with whether it is signed in, its key or its server's answer, what it reports of its own use and which named
+  agents run as it; you add one by choosing what it is (only the fields it needs are asked), see the command that
+  signs it in, and set a key in a password field that is never shown back. Usage and budgets shows spend, tokens and
+  turns for today, 7 or 30 days, a bar for each day, a breakdown by account, organization, model, item or day, and
+  each budget with a meter, its warning point and "Allow more turns" when it has stopped. Tools lists the MCP
+  servers with the agents that may use them, and adds, changes and removes them. `GET /api/usage` and `workroom
+  usage` can now add up by `model`.
 - Hermes Agent (Nous Research, MIT) is a fifth agent kind, `hermes`, run over the Agent Client Protocol on a model
   server of your own: an account with `kind = "hermes"`, `base_url` and `model`, named in `agent.kinds`. Workroom
   finds the install from its launcher, shows only its code and Python environment in the sandbox (never Hermes'
