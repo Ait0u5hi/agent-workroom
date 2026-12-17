@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { go } from "../lib/route";
+import { READY_STATE } from "../lib/words";
 import { toast } from "./toast";
 
 // The tab's title counts the requests and questions that wait on the person, so a page in another tab still says so.
@@ -7,7 +8,6 @@ import { toast } from "./toast";
 // too, unless that task is open in a page they are looking at. What was there when the page loaded is not announced.
 const TITLE = "Workroom";
 const NOTIFY_KEY = "workroom.notify";
-const READY_STATES = new Set(["idle"]);
 const seen: { asks: Set<number> | null; states: Map<number, string> | null } = { asks: null, states: null };
 
 // The tab's icon: the logo, with an amber dot while something waits on the person, a green one while agents work. The
@@ -60,7 +60,7 @@ export function useNoticeWaiting(st: any, openId: number | null) { // eslint-dis
       }
       for (const [id, state] of states) {
         const was = seen.states.get(id);
-        if (was && was !== state && READY_STATES.has(state) && !waiting.some((w) => w.task_id === id)) {
+        if (was && was !== state && state === READY_STATE && !waiting.some((w) => w.task_id === id)) {
           const t = st.tasks.find((x: any) => x.id === id); // eslint-disable-line @typescript-eslint/no-explicit-any
           notify(`${t?.title ?? "A task"} is ready for you`, "Open it to see what the agent did.", id, `ready-${id}`, openId);
         }
