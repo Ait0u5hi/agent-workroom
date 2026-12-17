@@ -27,6 +27,24 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - A turn that only reads the work (`access: read`) and was cut off by a stop of Workroom no longer has anything
   brought back and committed at the next start. Before, the start's recovery copied out its work copy and committed
   whatever was uncommitted in the worktree, in the agent's name.
+- Messages: when a workflow's step puts an agent that is not messaged (`send` or `off`) on an item, the messages
+  waiting for it are kept for the next agent there that is, instead of given to that agent; and an agent whose file
+  says `off` is told so, not that messages are off on this machine.
+- Agents: `POST /api/agents/ID` with `"messages": null` keeps the agent's word, as leaving the key out does; it
+  had widened an agent whose file said `off` to `both`. A value that is not a word is refused.
+- Messages: a message that asks for an answer from an agent whose file says `messages: receive` is refused: that
+  agent sends nothing, so it was started on a question it could not answer. `list_peers` says which agents can
+  answer (`answers`).
+- Messages: an agent that answers a waiting call is no longer told its answer "is given it now" before anything
+  was given; and the other messages waiting for the asking agent still go into its turn.
+- Messages: an answer to a `send_message` call that its program had given up on (its own time ran out, or you
+  stopped the tool call) is no longer lost in that call; it goes into the agent's turn, or starts its next one.
+- Messages: a `send_message` call that waits for an answer no longer gives up at once on an agent that has just ended
+  a turn and is about to start on the question; it waits up to 3 seconds from when that agent went idle.
+- Messages: two agents that ask each other with `wait_seconds` at the same moment, or three or more that ask round
+  in a ring, no longer all wait to the end of their waits; the call that would close the ring comes back at once.
+- Messages: two `send_message` calls of one agent that wait for answers side by side no longer undo each other; the
+  first to end left the other's answer to go into the turn instead of to its call.
 - An account added on the Accounts page is offered for new tasks at once, as most tools list a login once it is added;
   "Offer it for new tasks" in the Add dialog turns that off, and each row has an "Offered for new tasks" switch (both
   write `agent.kinds`, and "Before you start" asks again when it widens what runs). A model server you add is no

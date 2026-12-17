@@ -563,9 +563,9 @@ pub struct Engine {
     firing: Mutex<()>,
     /// This engine, for what starts a thread from a place that has only `&self`.
     me: std::sync::OnceLock<std::sync::Weak<Engine>>,
-    /// Items whose agent waits in `send_message` for the answer to one of its messages, with that message's id
-    /// (`messages.rs`): the answer goes to the waiting call, not into the turn.
-    awaiting: Mutex<HashMap<i64, i64>>,
+    /// The calls of `send_message` that wait for the answer to their message (`messages.rs`): the answer goes to the
+    /// waiting call, not into the turn.
+    awaiting: Mutex<messages::Awaiting>,
 }
 
 /// What a set of files looked like: which file each is, its size and its modification and status-change times.
@@ -665,7 +665,7 @@ impl Engine {
             intake: Mutex::new(intake::Intake::default()),
             firing: Mutex::new(()),
             me: std::sync::OnceLock::new(),
-            awaiting: Mutex::new(HashMap::new()),
+            awaiting: Mutex::new(messages::Awaiting::default()),
         });
         let _ = engine.me.set(Arc::downgrade(&engine));
         engine.rec(

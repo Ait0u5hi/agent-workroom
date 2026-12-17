@@ -5598,7 +5598,10 @@ def messages(base, others):
     got = said_json(v)
     check(got.get("reply") and "here is the answer" in got["reply"] and got["reply"].startswith("[Message ") and got["waited"].startswith("answered after"),
           "with wait_seconds, the answer comes back as the call's result, marked as another agent's words", str(got)[:500])
-    h.wait(answerer, idle); time.sleep(1)
+    told_answerer = said_json(h.wait(answerer, idle)).get("said", "")
+    check("the call takes it" in told_answerer and "given it now" not in told_answerer,
+          "the answering agent is told its answer goes to the waiting call, not that it was given already", told_answerer)
+    time.sleep(1)
     v = h.wait(asker, idle)
     entries = h.ok("GET", "/api/record")["entries"]
     check(len(v["turns"]) == before + 1 and any(e["action"] == "message.deliver" and e["detail"].get("how") == "reply_wait" for e in entries),
@@ -5627,6 +5630,20 @@ def messages(base, others):
     answer_all(h, answerer)
     h.wait(answerer, idle)
 
+    # A call its program gives up on (the stand-in's own limit is 20 seconds, as Claude Code's is 60 when it is not
+    # told more), while its turn goes on, is not given the answer that comes after: that answer would go into a call
+    # nobody reads. It goes into the turn, as any message does.
+    v = turn(asker, f'wr send_message {{"to": {answerer}, "text": "sleep 24\\nanswer the late answer came", "needs_reply": true, "wait_seconds": 60}}\nsleep 12')
+    check(any("not reached" in x for x in says(v)), "the stand-in gives up on its waiting call at its own limit", str(says(v)[-3:]))
+    v = h.wait(asker, lambda v: idle(v) and any("the late answer came" in x for x in says(v)), secs=90)
+    late = [m for m in h.ok("GET", f"/api/tasks/{asker}/messages")["messages"] if m["dir"] == "in" and "the late answer came" in m["text"]]
+    hows = [e["detail"].get("how") for e in h.ok("GET", "/api/record")["entries"]
+            if late and e["action"] == "message.deliver" and e["detail"].get("message") == late[0]["id"]]
+    check(any("the late answer came" in x for x in says(v)) and late and late[0]["state"] == "delivered" and hows and "reply_wait" not in hows,
+          "an answer that comes after the program gave up on its call is not taken by that call: the asking agent reads it",
+          str(hows) + str(late)[:300])
+    h.wait(answerer, idle)
+
     # The agent file says what each agent may do: send, be messaged, both (the default) or neither.
     for name, word in (("Teller", "send"), ("Listener", "receive"), ("Quiet", "off")):
         h.ok("POST", "/api/agents", {"name": name, "kind": "claude", "messages": word})
@@ -5635,6 +5652,10 @@ def messages(base, others):
     h.ok("POST", "/api/agents/quiet", {"name": "Quiet", "kind": "claude", "about": "changed by a page that does not know the key"})
     check({a["id"]: a for a in h.ok("GET", "/api/agents")["agents"]}["quiet"]["messages"] == "off",
           "a change that does not send the key keeps the agent's word: nothing is widened by leaving it out", "")
+    h.ok("POST", "/api/agents/quiet", {"name": "Quiet", "kind": "claude", "about": "sent as null", "messages": None})
+    status, said = h.call("POST", "/api/agents/quiet", {"name": "Quiet", "kind": "claude", "messages": 3})
+    check({a["id"]: a for a in h.ok("GET", "/api/agents")["agents"]}["quiet"]["messages"] == "off" and status == 400,
+          "a change that sends the key as null keeps the agent's word, and one that sends no word is refused: neither widens it", str(said))
     status, said = h.call("POST", "/api/agents", {"name": "Odd", "kind": "claude", "messages": "sometimes"})
     check(status == 400 and "messages is one of" in said.get("error", ""), "a word that is not one of the four is refused", str(said))
     made = {}
@@ -5649,14 +5670,45 @@ def messages(base, others):
     items = [p["item"] for p in said_json(v).get("peers", [])]
     check(listener in items and teller not in items and quiet not in items and qa in items,
           "an agent that is not messaged is in no one's list of peers", str(items))
+    listed = {p["item"]: p for p in said_json(v).get("peers", [])}
+    check(listed.get(listener, {}).get("answers") is False and listed.get(qa, {}).get("answers") is True,
+          "list_peers says which agents can answer", str(listed.get(listener)))
     v = turn(sec, f'wr send_message {{"to": {teller}, "text": "say hi"}}')
     check(any("not one you can message" in x for x in says(v)), "a message to an agent that is not messaged is refused", str(says(v)[-1:]))
+    v = turn(sec, f'wr send_message {{"to": {listener}, "text": "say can you answer", "needs_reply": true}}')
+    kept = [m for m in h.ok("GET", f"/api/tasks/{listener}/messages")["messages"] if m["text"] == "say can you answer"]
+    check(any(x.startswith("workroom refused: ") and "cannot answer" in x for x in says(v)) and not kept,
+          "a question to an agent that sends nothing is refused, and nothing is kept: it could not answer", str(says(v)[-1:]))
     v = turn(teller, f'wr send_message {{"to": {qa}, "text": "say from the teller"}}\nwr send_message {{"to": {qa}, "text": "say asks", "needs_reply": true}}')
     check(said_json(v).get("missing") is None and any(x.startswith("workroom said: ") for x in says(v))
           and any("cannot ask for an answer" in x for x in says(v)),
           "an agent that sends but is not messaged sends notes, and cannot ask for an answer", str(says(v)[-2:]))
     v = turn(listener, f'wr send_message {{"to": {qa}, "text": "say from the listener"}}')
     check(any("does not send messages" in x for x in says(v)), "an agent that is messaged but does not send is refused, though it calls the tool", str(says(v)[-1:]))
+
+    # An item whose agent becomes one that is not messaged, as a workflow's step can put one there: what waits for it
+    # is kept, not given to that agent, and is given once an agent that is messaged is on the item again.
+    h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("hands", "talk",
+        step_yaml("talk", "Talking", "active", on={"enter": ["start_agent"]}),
+        step_yaml("hush", "Hushed", "active", agent="teller", on={"enter": ["start_agent"]}),
+        step_yaml("done", "Done", "done"))})
+    hand = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Changes hands", "prompt": "say ready", "workflow": "hands"})["id"]
+    h.wait(hand, lambda v: idle(v) and len(v["turns"]) == 1)
+    v = turn(sec, f'wr send_message {{"to": {hand}, "text": "say kept for the next agent"}}')
+    check(said_json(v).get("state") == "waiting", "a note waits for the item", str(said_json(v)))
+    h.ok("POST", f"/api/tasks/{hand}/move", {"step": "hush"})
+    v = h.wait(hand, lambda v: idle(v) and len(v["turns"]) == 2)
+    kept = [m for m in h.ok("GET", f"/api/tasks/{hand}/messages")["messages"] if m["text"] == "say kept for the next agent"]
+    check(h.task(hand)["task"]["step"] == "hush" and kept and kept[0]["state"] == "waiting"
+          and not any("kept for the next agent" in x for x in says(v)),
+          "a message that waits for an item whose agent is not messaged is kept, not given to that agent", str(kept)[:300] + str(says(v)[-2:]))
+    v = turn(sec, f'wr send_message {{"to": {hand}, "text": "say hi"}}')
+    check(any("not one you can message" in x for x in says(v)), "and that item is no one's peer meanwhile", str(says(v)[-1:]))
+    h.ok("POST", f"/api/tasks/{hand}/move", {"step": "talk"})
+    v = h.wait(hand, lambda v: idle(v) and len(v["turns"]) == 3)
+    kept = [m for m in h.ok("GET", f"/api/tasks/{hand}/messages")["messages"] if m["text"] == "say kept for the next agent"]
+    check(kept and kept[0]["state"] == "delivered" and "kept for the next agent" in says(v),
+          "it is given once an agent that is messaged is on the item again", str(kept)[:300] + str(says(v)[-2:]))
 
     # An item that ends with a message still waiting for it: the message is closed, and the sender's item hears why.
     ends = started(project, "Ends unread")
