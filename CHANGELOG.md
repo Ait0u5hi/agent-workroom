@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The change a step shows its agent (`show: [diff]`) is now in a block that nothing in the change can end: its fence
+  is longer than any run of backticks in the diff, and ends on a line of its own. A diff of a file with its own
+  fenced blocks had ended the block early, so the rest of it read as the prompt's own text.
 - A turn after a commit you made by hand in an item's worktree now gets a new sandbox with that commit in it. It had
   gone on in the sandbox of the agent's last turn, which did not have the commit, while the turn was said to start
   on it, so an outcome was followed for work the agent never saw.
