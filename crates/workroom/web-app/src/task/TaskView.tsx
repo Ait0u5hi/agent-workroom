@@ -57,7 +57,7 @@ function useTask(id: number) {
         }
         if (e.kind === "note" && e.data?.text_back) setTextBack({ n: e.id, text: e.data.text_back });
         if (STREAM_KINDS.has(e.kind)) setExtra((xs) => [...xs, e as Ev]);
-        if (["ask", "answer", "state", "result", "note", "check"].includes(e.kind)) soon();
+        if (["ask", "answer", "state", "result", "note", "check", "workflow"].includes(e.kind)) soon();
       },
       gap: again.now,
     });

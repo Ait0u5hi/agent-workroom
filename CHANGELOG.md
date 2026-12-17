@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An item opened again by a link within the page shows where it is now: one whose workflow stopped for you while its
+  page was not open no longer says its agent is working with no choices until a reload. Every event of a task marks
+  what the page read of it out of date, and the item's page reads its workflow's events too.
 - A schedule can be finished on the page: a schedule whose word no project of its organization carries offers to
   give the word to one of its projects (Schedules page), and a project's settings show and change its word under
   Schedules. Each schedule's row says where its items are made and whether that step starts on them, waits for you,
