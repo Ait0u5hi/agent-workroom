@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A merged task's worktree is removed even when a test run left build output in it (`__pycache__`, `.pytest_cache`,
+  `node_modules` and the other folders a task's commits leave out). Until now such a folder kept the worktree, with
+  "files in it are not committed". Anything else not committed still keeps it, and the task says why.
 - A follow-up to a merged or discarded task of a workflow of your own takes it out of its final step, back to the step
   where its work is done (the final step's `reopen` word, else the last step it was in whose agent changes the work,
   else the first such step), so the steps after it run on the new change. The move is in the record as `task.move`

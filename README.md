@@ -212,8 +212,8 @@ typo) leaves agents with the settings from before, and the panel says why.
 5. **Merge it or discard it.** The merge is a local `git merge` into the branch that is checked out in your project
    folder. If the branch conflicts, "Update from" brings the base branch in and the agent resolves it. After the
    merge the task's worktree is removed and its branch deleted, since the base branch holds the work (a worktree
-   with anything in it that is not committed stays); a message to the task makes them again. A discarded task's
-   branch stays.
+   with anything in it that is not committed stays; build output such as `__pycache__` does not count); a message to
+   the task makes them again. A discarded task's branch stays.
 
 You can run several tasks at once. If the program is stopped or killed, its agents end with it. At the next start, what
 they had written is brought back, and a follow-up resumes the conversation.

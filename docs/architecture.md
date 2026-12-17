@@ -38,7 +38,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    of a workflow the person writes ([workflows.md](workflows.md)), an agent like any other, with no boundary of its
    own.
    After a merge the task's worktree is removed, and its branch deleted only when the base branch holds its last
-   commit and no worktree has it out (`engine/tidy.rs`); a worktree with anything not committed in it stays. Tasks
+   commit and no worktree has it out (`engine/tidy.rs`); a worktree with anything not committed in it stays, but
+   for build output that a task's commits leave out anyway (a `__pycache__` a test run wrote, say). Tasks
    merged earlier are looked at the same way after a start and once a day (`workroom.tidy`). The diff of a task
    whose worktree is gone is read in the project folder; a message to it makes worktree and branch again from the
    base branch. A discarded task's worktree is removed and its branch kept, since its work is nowhere else.
