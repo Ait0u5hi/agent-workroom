@@ -16,12 +16,38 @@ CLI, Hermes Agent and other programs that speak the Agent Client Protocol can be
 agents, tools, workflows and their boards, schedules and webhooks, and usage and budgets.
 The name is a placeholder.
 
+## Quick start
+
+On Linux (x86-64 or ARM64), as yourself, not root:
+
+```
+sudo apt-get install bubblewrap socat git          # Fedora: sudo dnf install bubblewrap socat git
+curl -fsSL https://raw.githubusercontent.com/Ait0u5hi/agent-workroom/main/scripts/install.sh | sh
+workroom setup
+workroom start
+```
+
+Then open `http://127.0.0.1:7480/` in a browser on the same machine. That is all when the machine has the
+`claude` program (Claude Code) signed in; `workroom setup` says what is missing and how to fix it.
+
+There is no release yet, so for now the install script builds Workroom from its source, which takes a few minutes
+and needs Rust and a C compiler. When they are not there it stops before doing anything and prints the two commands
+to run: `sudo apt-get install build-essential` (Fedora: `sudo dnf install gcc`) and the one from
+[rustup.rs](https://rustup.rs). To read the script before running it, download it first:
+`curl -fsSLO https://raw.githubusercontent.com/Ait0u5hi/agent-workroom/main/scripts/install.sh`, then `sh install.sh`.
+
+To keep Workroom running in the background, and after a reboot, see [Run it as a service](#run-it-as-a-service).
+
 ## What it needs
 
 - Linux on x86-64 or ARM64, with `bwrap` (bubblewrap), `socat` and `git`. On Debian or Ubuntu:
   `sudo apt-get install bubblewrap socat git`; on Fedora: `sudo dnf install bubblewrap socat git`.
 - The `claude` program (Claude Code) on your PATH, signed in. Run `claude` yourself once to sign in. This program starts
-  it as it is and never opens its sign-in file.
+  it as it is and never opens its sign-in file. A model server of your own or an API key are added on the page, and
+  run through the same program.
+- To build from source: Rust through [rustup](https://rustup.rs), which fetches the version this repository names by
+  itself, a C compiler, and `make` for the clone's commands (`build-essential` on Debian or Ubuntu, `gcc make` on
+  Fedora).
 
 `workroom doctor` checks all of that, starts a sandboxed program to be sure, and prints the fix for each problem. On
 Ubuntu 24.04 that includes letting bubblewrap make user namespaces. It never runs `sudo` itself: you run the fix, then
@@ -33,11 +59,24 @@ into the record. It asks again when a setting widens what an agent can reach.
 
 ## Install it
 
-Look on the [releases page](https://github.com/Ait0u5hi/agent-workroom/releases) first. If it has no release yet, build
-from source (below).
+`scripts/install.sh` (the Quick start's second line) puts the two programs, `workroom` and `workroom-fence`, side by
+side in `~/.local/bin`. It never runs `sudo`, changes no system setting and edits no shell file: when that folder is
+not on your PATH it prints the line to add. Run it again to update; your data and settings stay. It takes these
+options after `sh -s --` (or after `sh install.sh`):
 
-Each release has an archive for each architecture, a `SHA256SUMS` file, and a signed statement of how the archives were
-built. For version `X.Y.Z` on x86-64 (`aarch64` for ARM64):
+| Option | What it does |
+|---|---|
+| `--dir DIR` | Install somewhere else (also `WORKROOM_INSTALL_DIR`) |
+| `--version X.Y.Z` | That release, not the newest (also `WORKROOM_VERSION`) |
+| `--from-source` | Build from the source even when there is a release; `--ref REF` picks the branch or tag |
+| `--archive FILE --sha256sums FILE` | Install an archive you already downloaded, checked against its sums |
+| `--service` | Afterwards, run Workroom as a service (`workroom service install`) |
+| `--dry-run` | Say what it would do, and do nothing |
+| `--uninstall` | Take the programs (and the service) out; your data and settings stay |
+
+With a release, the script downloads this machine's archive and the release's `SHA256SUMS`, and installs nothing
+unless they match. The same by hand, for version `X.Y.Z` on x86-64 (`aarch64` for ARM64), with the
+[releases page](https://github.com/Ait0u5hi/agent-workroom/releases):
 
 ```
 curl -LO https://github.com/Ait0u5hi/agent-workroom/releases/download/vX.Y.Z/workroom-X.Y.Z-x86_64-linux.tar.gz
@@ -49,23 +88,58 @@ tar -xzf workroom-X.Y.Z-x86_64-linux.tar.gz
 workroom-X.Y.Z-x86_64-linux/workroom setup
 ```
 
-Keep `workroom` and `workroom-fence` in the same folder: the first starts the second from beside itself. To put them
-on your PATH, copy both to `~/.local/bin`. Then `workroom start`, and open the address it prints.
+Keep `workroom` and `workroom-fence` in the same folder: the first starts the second from beside itself. A checksum
+from the same place as the archive shows that the download is whole, not who made it; the signed statements
+(`gh attestation verify`) show that GitHub's release workflow built it from this repository.
 
 ## Or build it from source
-
-You need a Rust toolchain from [rustup](https://rustup.rs); it fetches the version this repository names by itself.
 
 ```
 git clone https://github.com/Ait0u5hi/agent-workroom
 cd agent-workroom
-make run
+make install
 ```
 
-`make run` builds on the first run (a few minutes), checks this machine, then prints an address such as
-`http://127.0.0.1:7480/`. Open it in a browser on the same machine. End it with Ctrl-C. The programs are in
-`target/release/`, so the commands above are `target/release/workroom doctor` and `target/release/workroom setup` in
-a build from source.
+`make install` builds the programs (a few minutes the first time) and copies them to `~/.local/bin`
+(`make install BINDIR=DIR` for another folder), so that the next build in the clone does not change what runs. Then
+`workroom setup` and `workroom start` as above. `make run` builds and starts in one step, from the clone itself
+(`target/release/workroom`); end it with Ctrl-C.
+
+## Run it as a service
+
+`workroom start` runs until you press Ctrl-C or close the terminal. To keep the page there, start it with your login,
+and have it come back by itself after a crash, make it a systemd user service:
+
+```
+workroom service install
+```
+
+It runs `workroom doctor`'s checks first and installs nothing that would not start, then writes
+`~/.config/systemd/user/workroom.service`, starts it, waits until the page answers, and prints its address. The
+service runs the program you installed it from, with your PATH (where the agent programs are found) and any
+`WORKROOM_*` variable set in that shell; the settings file is read as usual. Run `workroom service install` again
+after you change either: it writes the unit again and restarts the service.
+
+A user service stops when you log out, unless lingering is on for you. To keep Workroom running while you are logged
+out, and start it at boot, run once (Workroom never runs `sudo` itself; `service install` and `doctor` remind you):
+
+```
+sudo loginctl enable-linger $USER
+```
+
+| Command | What it does |
+|---|---|
+| `workroom service status` | Whether it runs, is started at login, lingers, and whether the page answers |
+| `workroom service logs [-f]` | What it printed (from the journal) |
+| `workroom service restart` | After an update. It ends any agent at work, as a stop would |
+| `workroom service stop` / `start` | Stop it or start it, until the next login |
+| `workroom service uninstall` | Stop it and remove the unit; your data and settings stay |
+| `workroom service install --dry-run` | Print the unit it would write, and do nothing |
+
+Each takes `--name NAME` for a second service, such as one with another data folder and port. Without systemd's user
+manager (in most containers, and WSL without systemd), `service install` says so and changes nothing; run
+`workroom start` in a terminal there, or in tmux or screen. The page's **Restart Workroom** button works the same in a
+service: the program starts again in place.
 
 ## Open it from another computer or phone
 
@@ -233,7 +307,7 @@ folders. Agents can read everything in such a folder.
 - A project's `CLAUDE.md` is passed to the agent. Its `.claude/settings` files are not used.
 - Nothing is pushed for you, and the commits are not signed.
 
-`target/release/workroom record verify` checks the record of every step and names each line that was changed, removed or
+`workroom record verify` checks the record of every step and names each line that was changed, removed or
 added by hand.
 
 `GET /api/health` says whether Workroom can go on with its work: the database answers, the record checks out, there is

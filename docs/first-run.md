@@ -13,6 +13,10 @@ The terminal does what needs the terminal: the checks, and the fixes that need `
 checks, then the settings, then the consent step, because a setting can change what the consent text says. The page
 shows the consent screen if it was not given in the terminal, then the first project.
 
+Installing is `scripts/install.sh` (or `make install` in a clone): the two programs side by side in `~/.local/bin`,
+from a release checked against its `SHA256SUMS`, or built from the source while there is none
+([README](../README.md#quick-start)).
+
 Workroom never runs `sudo` itself and never changes a system setting. It prints the exact command and why, and checks
 again afterwards. It never offers to sign anyone in to Claude and never reads the sign-in. It can start the unmodified
 `claude` in the same terminal so you sign in there.
@@ -71,7 +75,9 @@ What is checked, in this order, and why each is blocking or not:
 | The agent program | `WORKROOM_AGENT_PROGRAM` or `claude` on PATH, and `--version` | Yes |
 | A sign-in exists | That the sign-in file exists, without opening it | Warning only. The person may use another way the program supports. No warning when the settings say that none is meant (`workroom config set agent.login_file none`), as for an agent on a model server of your own or with an API key |
 | Data folder | Can be made and written; free space | Yes if it cannot be written |
-| Port | Free on 127.0.0.1 | Yes for `start`, with the flag to pick another |
+| Port | Free on 127.0.0.1 | Yes for `start`, with the flag to pick another. Taken by Workroom's own service is no problem |
+| Install (`doctor` only) | Whether `workroom` on PATH is this program, and the folder to add when PATH has none | Warning only |
+| Service (`doctor` only, when there is one) | Whether `workroom.service` runs, starts at login, and lingers | Warning only; the linger fix is printed |
 
 `workroom doctor --json` prints the same as data, for the page and for scripts. The exit code is 0 when nothing blocks.
 
@@ -199,6 +205,7 @@ agent is shown and may reach is yours to set (`agent.tools`, `agent.egress`).
 | `workroom start` | Start the page; refuses when `doctor` finds a blocking failure, and names it |
 | `workroom password set / clear / status` | A password for the page |
 | `workroom start --host ADDRESS` | Listen on an address other than 127.0.0.1. Without a password it prints a one-time setup link where the first browser chooses one |
+| `workroom service install / status / logs / restart / stop / start / uninstall` | Run it as a systemd user service ([README](../README.md#run-it-as-a-service)) |
 
 To reach the page from another machine, use an SSH tunnel, or `--host` with the password behind whatever you already
 use for HTTPS and remote access (a reverse proxy, a VPN). Workroom brings none of its own.
