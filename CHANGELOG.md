@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- "Always allow" no longer offers a program alone when an option comes before its subcommand (`git -c ...`,
+  `make -C ...`, `npm --prefix ...`): the program alone would let every option through. `stdbuf`, `setsid`, `flock`,
+  `watch`, `script` and a few more are taken as programs that run what they are handed.
 - Security: a listed name whose DNS answer is one of this machine's own addresses on its network (not only
   127.0.0.1), Alibaba Cloud's metadata address, or an inner address in the old IPv4-compatible IPv6 form is no
   longer joined, as the architecture promised. A place on this machine is listed by its address or `localhost`.

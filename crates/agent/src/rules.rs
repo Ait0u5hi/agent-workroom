@@ -360,6 +360,7 @@ pub fn suggest_prefix(
     rules: &Rules,
 ) -> Option<String> {
     let parts = crate::reading::parts(command);
+    let mut reads_only = false;
     let words: Vec<&str> = match &parts {
         Some(parts) => {
             let covered = |p: &crate::reading::Part| {
@@ -375,6 +376,7 @@ pub fn suggest_prefix(
                 (None, _) if parts.len() == 1 => &parts[0],
                 _ => return None,
             };
+            reads_only = one.reads();
             one.plain_words()?
         }
         // A simple command this check does not read through (one with a comment) is taken by its words.
@@ -408,9 +410,15 @@ pub fn suggest_prefix(
             _ => return None,
         }
     } else {
-        match words.next().filter(|w| plain(w)) {
-            Some(sub) => format!("{program} {sub}"),
-            None => program.to_string(),
+        match words.next() {
+            Some(sub) if plain(sub) => format!("{program} {sub}"),
+            // An option before the subcommand can change what the program runs (`git -c alias.x=!sh`, `make -f`,
+            // `cargo --config`, `npm --prefix`): the program alone would let them all through. Only a command that
+            // only reads is offered by its program then (`ls -la` offers `ls`).
+            Some(opt) if (opt.starts_with('-') || opt.starts_with('+')) && !reads_only => {
+                return None
+            }
+            _ => program.to_string(),
         }
     };
     // Asked as `decide` would be once the words are granted, with the rule on commands at "ask" (the only rule under
@@ -471,6 +479,14 @@ pub fn runs_any_code(program: &str) -> bool {
         "nohup",
         "timeout",
         "nice",
+        "stdbuf",
+        "setsid",
+        "flock",
+        "watch",
+        "script",
+        "ionice",
+        "taskset",
+        "doas",
     ]
     .contains(&base.to_ascii_lowercase().as_str())
 }
@@ -916,6 +932,13 @@ mod tests {
             ("node", None),
             ("npx prettier --check .", Some("npx prettier")),
             ("env FOO=1 make", None),
+            // An option before the subcommand: the program alone would let every option through.
+            ("git -c color.ui=never status", None),
+            ("make -C sub test", None),
+            ("npm --prefix web run build", None),
+            ("cargo +nightly test", None),
+            ("stdbuf -oL make", None),
+            ("setsid make", Some("setsid make")),
             (
                 "cd a && python3 -m unittest 2>&1 | tail",
                 Some("python3 -m unittest"),
