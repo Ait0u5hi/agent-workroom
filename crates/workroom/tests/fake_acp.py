@@ -30,7 +30,8 @@ commands, and takes images; after each prompt it reports how full its conversati
 `modes`, set with `session/set_model` and `session/set_mode`). Every setting it is asked for is said in a line of its
 standard error. Started with `--sign-in PATH` (a path below its home folder), `session/new` refuses unless that file can be read, as a
 real agent that is not signed in does. Started with `--mcp-http`, it says at `initialize` that it takes MCP servers
-over HTTP (`mcpCapabilities.http`); every ACP agent takes one that is a program.
+over HTTP (`mcpCapabilities.http`); every ACP agent takes one that is a program. Started with `--slow-init`, it waits
+three seconds before it answers `initialize`, so a test can change the settings while a turn starts.
 """
 import json, os, subprocess, sys, uuid
 
@@ -223,6 +224,9 @@ def handle(msg):
         mcp_given = msg["params"].get("mcpServers", [])
     if method == "initialize":
         offered = msg["params"].get("clientCapabilities", {})
+        if "--slow-init" in args:
+            import time
+            time.sleep(3)
         out({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True, "promptCapabilities": {"image": True},
                                                                                               "mcpCapabilities": {"http": "--mcp-http" in args, "sse": False}},
              "authMethods": [], "agentInfo": {"name": "fake-acp", "title": "Stand-in ACP agent", "version": "0.1"}}})

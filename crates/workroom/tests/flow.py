@@ -4436,6 +4436,26 @@ def mcp_tools(base, others):
             check((left_out == []) == http and bool(record_of(ha, seen["Tools"]["task"]["id"], "agent.tools_not_offered")) != http,
                   f"{'nothing is' if http else 'the remote tool is'} said to be left out for that program", str(notes))
             ha.kill(signal.SIGTERM)
+
+        # A tool taken out while a turn starts (after its sandbox, before the conversation opens): the conversation is
+        # not opened with no tools instead, the turn ends with the reason.
+        hs = Workroom(base / "h-mcp-acp-slow", {"WORKROOM_CONFIG": str(cfg), "HOME": str(me), "WORKROOM_AGENT_KIND": "acp",
+                                                "WORKROOM_AGENT_PROGRAM": FAKE_ACP, "WORKROOM_AGENT_ARGS": "acp --mcp-http --slow-init",
+                                                "WORKROOM_AGENT_EGRESS": "example.com:443"})
+        hs.start(); others.append(hs)
+        ps = hs.ok("POST", "/api/projects", {"path": str(repo)})["id"]
+        t = hs.ok("POST", "/api/tasks", {"project_id": ps, "title": "Slow", "prompt": "mcp", "agent": "acp-tools"})["id"]
+        hs.ok("POST", f"/api/tasks/{t}/start")
+        hs.wait(t, lambda v: any("Sandbox ready" in e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"))
+        cfg.write_text(kept.replace(f'[mcp.far]\nurl = "{url}"\n', ""))
+        v = hs.wait(t, lambda v: v["task"]["state"] != "working")
+        cfg.write_text(kept)
+        shown = json.dumps(v)
+        check(not any(x.startswith("mcp servers:") for x in says(v)) and "the task's tools could not be given to the agent" in shown
+              and "[mcp.far]" in shown and v["turns"][-1]["state"] == "failed",
+              "a tool gone between the sandbox and the conversation ends the turn, and no conversation opens without it",
+              str(says(v)) + str(v["turns"][-1:]) + v["task"]["note"])
+        hs.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the tool checks could not run to their end", f"{type(e).__name__}: {str(e)[:400]}")
     finally:

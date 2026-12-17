@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A turn of an ACP agent whose tools cannot be given to it when its conversation opens (a tool taken out of the
+  settings just then) ends with the reason. Before, the conversation was opened with no tools at all.
 - A task whose tool (MCP server) is gone from the settings, or whose tool's program is missing, no longer loses
   who its agent is: its mode can still be changed, checks run, and the record and commits name its own agent, not
   the default one. Only its turns stay refused until the tool is back.

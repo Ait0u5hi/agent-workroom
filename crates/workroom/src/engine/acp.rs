@@ -249,10 +249,21 @@ impl Engine {
                     .unwrap_or(false);
                 // Workroom's own message tools are a remote server too: an agent that takes none is not given them.
                 let messages = self.messaging_for(task_id);
-                let (servers, left_out) = self
-                    .task_agent(task_id)
-                    .map(|a| agent::mcp::acp_servers(&a.mcp, takes_http, messages))
-                    .unwrap_or_default();
+                // As the turn's start resolved them. When that cannot be done again now (a tool taken out of the
+                // settings since), the turn ends here: a conversation is not opened with fewer tools, or none.
+                let entry = match self.task_agent(task_id) {
+                    Ok(entry) => entry,
+                    Err(e) => {
+                        return fail(
+                            end,
+                            format!(
+                                "the task's tools could not be given to the agent: {}",
+                                e.text
+                            ),
+                        )
+                    }
+                };
+                let (servers, left_out) = agent::mcp::acp_servers(&entry.mcp, takes_http, messages);
                 if messages && !takes_http {
                     self.emit(task_id, sid, "note", json!({"text": format!(
                         "{name} does not take remote tools (MCP servers over HTTP), so it is not given Workroom's message tools in this task."
