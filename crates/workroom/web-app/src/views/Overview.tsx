@@ -191,6 +191,8 @@ export function Overview({ el }: { el: HTMLElement }) {
     finished: tasks.filter((t) => t.state === "merged" && (t.state_ts ?? 0) >= today),
   };
   const name = (id: number) => projectNameOf(st, id);
+  // Where a running item runs and as what: its project, its agent and its model, on one line.
+  const sub = (t: Task) => [name(t.project_id), t.kind ? taskAgentName(st, t) : "", t.model].filter(Boolean).join(" · ");
   return (
     <>
       <div className="view-head">
@@ -224,7 +226,7 @@ export function Overview({ el }: { el: HTMLElement }) {
             <h4 className="sec info">Running now · <span id="running-n">{String(running.length)}</span></h4>
             <div id="running">{running.length ? running.map((t) => (
               <div key={t.id} className="run" data-task={t.id} {...opens(t.id)}>
-                <div><div className="t">{t.title}</div><div className="sub">{[name(t.project_id), t.kind ? taskAgentName(st, t) : "", t.model].filter(Boolean).join(" · ")}</div></div>
+                <div><div className="t" title={t.title}>{t.title}</div><div className="sub" title={sub(t)}>{sub(t)}</div></div>
                 <div className="act">{activityWords(t.activity) || "starting…"}</div>
                 <div className="el">{ago(t.state_ts)}</div>
               </div>

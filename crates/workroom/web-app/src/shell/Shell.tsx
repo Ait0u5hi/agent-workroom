@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { logAction } from "@/components/workbench/log";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { reloadSoon, useAppState } from "../lib/appState";
 import { chooseOrg, useOrg } from "../lib/org";
@@ -114,6 +115,9 @@ export function Shell() {
     return () => document.removeEventListener("keydown", keys);
   }, []);
 
+  // A task, and on a phone an open team chat, fill the frame (#main.full in page.css): a conversation that scrolls on its
+  // own, with its reply box docked under it and above the tab bar.
+  const phone = useIsMobile();
   // One view at a time: the address says which. Until the state is read the first time, the Overview's place shows.
   const shows = (v: View) => (isReady ? route.view === v : v === "overview");
   const taskWant = want && route.view === "task" && route.task === want.id ? want : undefined;
@@ -123,7 +127,7 @@ export function Shell() {
       <div data-slot="sidebar-inset" className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         <Top st={st} projectName={projectName} />
         <div id="consent-banner" ref={bannerRef} className="banner bad legacy" hidden></div>
-        <main id="main" className={cn(route.view === "task" && isReady && "full")}>
+        <main id="main" className={cn(isReady && (route.view === "task" || (phone && route.view === "team" && !!route.path[0])) && "full")}>
           <section id="view-overview" ref={overviewRef} className="view legacy wb-enter fill-mode-backwards" hidden={!shows("overview")}>{overview && <Overview el={overview} />}</section>
           <section id="view-needs" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("needs")}><NeedsView /></section>
           <section id="view-tasks" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("tasks")}><TasksView /></section>

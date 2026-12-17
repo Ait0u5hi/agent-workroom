@@ -105,6 +105,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   also carries the same `name`, `words` and `fix`, `words` on a passing check too. `GET /api/record/verify` adds
   `check`, the record's check in the same words as the health answer's `record:intact`. The terminal output of
   `workroom doctor` is unchanged.
+- A team chat shows what an agent waits on you for (a request to use a tool, or a question) with the same answers as
+  its own chat, and says the agent waits for you, not that it is answering. The room also follows a new request as it
+  comes: it listened for an event name Workroom does not send.
+- On a phone, an open team chat fills the screen above the tab bar as a task does: what was said scrolls on its own and
+  the message box is docked under it. Until now the box sat under the tab bar, out of reach.
+- Overview's Running now: a row no longer puts the title in a column 30 pixels wide, which cut it to its first letter
+  and wrapped the project and agent one word a line on a phone. Each part keeps one line and ends in … when long.
 - The page's setup has an account step, "Your accounts", after the machine's checks: it lists the logins, API keys and
   model servers agents can run as, says whether each can run a turn now, adds one with the Accounts page's own form, and
   picks what new work runs as (offering the account first when it is not offered). `workroom setup` says what new work
