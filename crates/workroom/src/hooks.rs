@@ -26,6 +26,11 @@ use sha2::Sha256;
 pub const MAX_BODY: usize = 256 * 1024;
 /// How far a request's time may be from this machine's, either way, in seconds.
 pub const TOLERANCE: i64 = 5 * 60;
+/// How long a `webhook-id` taken is remembered, in seconds: three days. A sender that did not hear an answer sends the
+/// same id again, signed at a new time, for as long as its own schedule says (Standard Webhooks senders try again for
+/// more than a day: after 5 seconds, 5 minutes, 30 minutes, 2, 5 and 10 hours, and 10 more), so the id is kept well
+/// past the last of those, not only for [`TOLERANCE`].
+pub const SEEN_SECS: i64 = 3 * 24 * 3600;
 /// How many signed requests one hook takes in a minute. More get 429. Requests without its key are only counted.
 pub const PER_MINUTE: usize = 30;
 /// The longest `webhook-id` taken.
@@ -286,6 +291,17 @@ pub fn prompt_of(hook: &str, mark: &str, body: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::SEEN_SECS;
+
+    /// A sender's last try again, on the schedule Standard Webhooks senders use, still finds its id remembered.
+    #[test]
+    fn a_taken_id_outlasts_the_senders_tries_again() {
+        let tries: i64 = [5, 5 * 60, 30 * 60, 2 * 3600, 5 * 3600, 10 * 3600, 10 * 3600]
+            .iter()
+            .sum();
+        assert!(SEEN_SECS > tries + super::TOLERANCE, "{SEEN_SECS} {tries}");
+    }
+
     use super::*;
 
     const NOW: i64 = 1_800_000_000;

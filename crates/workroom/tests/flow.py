@@ -182,7 +182,7 @@ def main():
 
 
 # The parts after the first walk. Each starts a Workroom of its own, so each can also run alone (`--only NAME`).
-LATER = ["harder", "renewal", "accounts", "orgs", "workflows", "workflow_actions", "intake", "step_options", "review_example",
+LATER = ["harder", "renewal", "quiet_turns", "accounts", "orgs", "workflows", "workflow_actions", "restart_sweeps", "intake", "step_options", "review_example",
          "local_models", "budgets", "mcp_tools", "api_keys", "acp_flow", "hermes_flow", "messages", "prompt_files"]
 # The slowest parts, started first when they run side by side: intake waits on the clock for whole minutes.
 SLOWEST = ["intake", "harder", "step_options", "messages"]
@@ -1133,7 +1133,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               "the page's setup gets the machine's checks, without the port this program listens on", json.dumps(d)[:400])
         v = w.ok("GET", "/api/settings")
         rows = {r["key"]: r for r in v["settings"]}
-        check(v["file"] == str(cfg) and len(rows) == 18 and "rules.finish_unreviewed" not in rows and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
+        check(v["file"] == str(cfg) and len(rows) == 19 and "agent.quiet_minutes" in rows and "rules.finish_unreviewed" not in rows and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
         check(rows["port"]["by"] == "flag" and rows["port"]["file_value"] == "7999" and rows["agent.program"]["by"] == "environment"
               and rows["agent.tools"]["by"] == "default", "and says what decided each one: a flag, a variable, the file or the default", json.dumps(rows)[:400])
         check(rows["agent.tools"]["widening"] and not rows["port"]["widening"] and not rows["home"]["page_can_change"]
@@ -1895,6 +1895,45 @@ def renewal(base, others):
         check(False, "the sign-in renewal checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")
 
 
+def quiet_turns(base, others):
+    """A turn whose agent sends nothing for agent.quiet_minutes is ended and says why; time a request waits for the
+    person does not count."""
+    try:
+        home, repo, cfg = base / "h-quiet", new_repo(base / "repo-quiet"), base / "quiet-settings" / "config.toml"
+        h = Workroom(home, {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
+        status, said = h.call("POST", "/api/settings", {"key": "agent.quiet_minutes", "value": "soon"})
+        check(status == 400 and "whole number of minutes" in said.get("error", ""), "a quiet limit that is not a number of minutes is refused", str(said))
+        h.ok("POST", "/api/settings", {"key": "agent.quiet_minutes", "value": "1"})
+        project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
+
+        # Silent for longer than a minute: ended, with why, and the task can go on.
+        t = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Hangs", "prompt": "writenow before.txt kept\nsleep 150"})["id"]
+        started = time.time()
+        h.ok("POST", f"/api/tasks/{t}/start")
+        v = h.wait(t, lambda v: v["turns"] and v["turns"][-1]["state"] in ("failed", "done"), secs=140)
+        took = time.time() - started
+        turn = v["turns"][-1]
+        check(turn["state"] == "failed" and "sent nothing for 1 minute" in turn["outcome"] and "agent.quiet_minutes" in turn["outcome"]
+              and 55 < took < 120,
+              "a turn whose agent sends nothing for agent.quiet_minutes is ended, and says why", f"{took:.0f}s {turn}"[:500])
+        check((pathlib.Path(v["task"]["worktree"]) / "before.txt").exists(), "what it wrote before is kept")
+
+        # Waiting for the person's answer longer than the limit: not ended.
+        t2 = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Asks", "prompt": "write asked.txt yes\nsay done"})["id"]
+        h.ok("POST", f"/api/tasks/{t2}/start")
+        v = h.wait(t2, lambda v: v["permissions"])
+        time.sleep(75)
+        v = h.task(t2)
+        check(v["task"]["state"] == "working" and v["permissions"], "a turn that waits for the person's answer is not ended by the quiet limit", v["task"]["state"])
+        h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "allow"})
+        v = h.wait(t2, idle)
+        check([x["state"] for x in v["turns"]] == ["done"] and (pathlib.Path(v["task"]["worktree"]) / "asked.txt").exists(),
+              "and once answered, it ends as it would have", str(v["turns"])[:300])
+        h.kill(signal.SIGTERM)
+    except Exception as e:
+        check(False, "the quiet limit checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")
+
+
 def accounts(base, others):
     """A second login of the same program: a task on the account is shown that account's sign-in file and not the default
     one, and a task whose account was removed does not run."""
@@ -2595,6 +2634,61 @@ def workflows(base, others):
         check(False, "the workflow checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")
 
 
+def restart_sweeps(base, others):
+    """What would have followed while Workroom was stopped, and never did, follows at the next start: a task whose
+    items all ended gets its children_done, and an idle item with a message that asks it something is started on it.
+    A note that asks nothing still waits for the item's next turn."""
+    try:
+        cfg = base / "rs-settings" / "config.toml"
+        cfg.parent.mkdir(parents=True)
+        h = Workroom(base / "h-rs", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
+        pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-rs"))})["id"]
+        for text in (workflow_yaml("part", "open", step_yaml("open", "Open", "backlog"), step_yaml("closed", "Closed", "done")),
+                     workflow_yaml("fan", "split",
+                                   step_yaml("split", "Splitting", "active", on={"enter": ['create_items: [{title: One, workflow: part}, {title: Two, workflow: part}]', "move_to: gather"]}),
+                                   step_yaml("gather", "Gathering", "waiting", on={"children_done": ["move_to: all-done"]}),
+                                   step_yaml("all-done", "All done", "done"))):
+            h.ok("POST", "/api/orgs/default/workflows", {"text": text})
+        at = lambda step: (lambda v: v["task"]["step"] == step and rested(v))
+        p = h.ok("POST", "/api/tasks", {"project_id": pa, "title": "Fans out", "prompt": "say hi", "workflow": "fan"})["id"]
+        kids = [k["id"] for k in h.wait(p, at("gather"))["workflow"]["children"]]
+        h.ok("POST", f"/api/tasks/{kids[0]}/move", {"step": "closed"})
+
+        def started(title):
+            tid = h.ok("POST", "/api/tasks", {"project_id": pa, "title": title, "prompt": "say ready"})["id"]
+            h.ok("POST", f"/api/tasks/{tid}/start")
+            return tid
+        asker, asked, noted = started("Asks"), started("Is asked"), started("Is told")
+        for t in (asker, asked, noted):
+            h.wait(t, idle)
+        turns_of = lambda t: len(h.task(t)["turns"])
+        told_before = turns_of(noted)
+        h.kill(signal.SIGTERM)
+
+        # While it is stopped: the last item ends (as it would have just before a stop, before its maker was looked
+        # at), and a question and a note wait, as if sent as Workroom stopped.
+        con = sqlite3.connect(h.home / "workroom.db")
+        con.execute("UPDATE tasks SET step = 'closed' WHERE id = ?", (kids[1],))
+        last_turn = con.execute("SELECT t.id FROM turns t JOIN sessions s ON t.session_id = s.id WHERE s.task_id = ? ORDER BY t.id DESC", (asker,)).fetchone()[0]
+        for to, text, needs in ((asked, "say asked after the restart", 1), (noted, "say told after the restart", 0)):
+            con.execute("INSERT INTO messages (from_task, from_turn, from_actor, from_name, to_task, text, needs_reply, state, created_ts) "
+                        "VALUES (?, ?, 'agent', 'Asker', ?, ?, ?, 'waiting', ?)", (asker, last_turn, to, text, needs, int(time.time())))
+        con.commit(); con.close()
+
+        h.start()
+        v = h.wait(p, at("all-done"))
+        check(v["task"]["step"] == "all-done", "a task whose items all ended while Workroom was stopped gets its children_done at the next start", v["task"]["step"])
+        v = h.wait(asked, lambda v: idle(v) and len(v["turns"]) >= 2, secs=60)
+        check(any("asked after the restart" in x for x in says(v)),
+              "an idle item with a waiting question is started on it at the next start", str(says(v)[-3:]))
+        time.sleep(1)
+        check(turns_of(noted) == told_before and idle(h.task(noted)),
+              "a note that asks nothing still waits for the item's next turn", str(h.task(noted)["turns"])[:300])
+        h.kill(signal.SIGTERM)
+    except Exception as e:
+        check(False, "the restart sweep checks could not run to their end", f"{type(e).__name__}: {str(e)[:400]}")
+
+
 def intake(base, others):
     """Work that starts by itself. Schedules are written in a workflow file and fire only where the machine's
     settings turn them on and name a project for them; a firing makes a new item, never a second one while the last
@@ -2750,6 +2844,11 @@ def intake(base, others):
         other_body = post("/hooks/inbox", b"{}", signed(secret, b"{}", "msg_1"))
         check(again == (200, {"ok": True, "duplicate": True, "task": t1}) and other_body == again and len(tasks()) == 1 and len(entries("hook.receive")) == 1,
               "the same webhook-id again makes no second item, whatever it carries: the sender is told the first was taken", f"{again} {other_body}")
+        con = sqlite3.connect(f"file:{h.home / 'workroom.db'}?mode=ro", uri=True)
+        kept = con.execute("SELECT expires FROM hook_seen WHERE hook = 'inbox' AND msg_id = 'msg_1'").fetchone()
+        con.close()
+        check(kept is not None and kept[0] - time.time() > 2 * 24 * 3600,
+              "a taken webhook-id is remembered for days, past the sender's last try again, not only for the 5 minutes a time is taken", str(kept))
 
         # From elsewhere: the hook needs no page password, and everything else does.
         away = "workroom.example.test"
@@ -2908,7 +3007,9 @@ def intake(base, others):
         check(c2 != c1 and sorted(t["id"] for t in by(tick)) == [c1, c2] and h.task(c1)["task"]["step"] == "finished" and len(clock_skips()) == 1,
               "once that item is in a final step the schedule makes the next one: a new item, and the old one is not run again; a run of skips is one entry")
 
-        # Turned off again: nothing more by the clock or by hand.
+        # Turned off again: nothing more by the clock or by hand. (The new item's first step acts as it is made: its
+        # outcome is chosen once that is over, or the answer is 409.)
+        h.wait(c2, rested)
         h.ok("POST", f"/api/tasks/{c2}/outcome", {"word": "done"})
         h.ok("POST", "/api/settings", {"key": "intake.schedules", "unset": True})
         check(h.call("POST", "/api/schedules/default/routine/tick/fire")[0] == 409 and h.ok("GET", "/api/schedules")["on"] is False,
