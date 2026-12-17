@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Contributors: hashes and random marks are written in hexadecimal by `ledger::hex` (`hex`, `sha256_hex`) and
+  `password::random_hex`, in place of a dozen hand-written loops.
 - Contributors: `workroom config account ID key` and the Accounts page set and remove a key through the same two
   functions (`keys_cli::set_recorded`, `keys_cli::remove_recorded`).
 - Removing a named agent is written to the record before its file goes, as every other removal is: when the record

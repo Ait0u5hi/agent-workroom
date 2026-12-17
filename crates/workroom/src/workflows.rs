@@ -1425,15 +1425,6 @@ pub fn builtin() -> Workflow {
         .unwrap_or_default()
 }
 
-/// The name a version of a workflow is kept under: the SHA-256 of the file's bytes, in hex.
-pub fn sha_of(text: &str) -> String {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
 /// The folder of an organization's workflows.
 pub fn folder_of(root: &Path, org: &str) -> PathBuf {
     orgs::folder_of(root, org).join("workflows")
@@ -1571,7 +1562,7 @@ fn the_builtin() -> Listed {
         id: BUILTIN.into(),
         file: None,
         text: BUILTIN_TEXT.into(),
-        sha: sha_of(BUILTIN_TEXT),
+        sha: ledger::hex::sha256_hex(BUILTIN_TEXT),
         read: parse(BUILTIN, BUILTIN_TEXT),
     }
 }
@@ -1619,7 +1610,7 @@ fn read_file(root: &Path, org: &str, file: PathBuf) -> Listed {
     };
     Listed {
         id,
-        sha: sha_of(&text),
+        sha: ledger::hex::sha256_hex(&text),
         text,
         file: Some(file),
         read,
@@ -2359,7 +2350,7 @@ steps:
             assert!(w.step(builtin_step(state)).is_some());
         }
         assert_eq!(w.start, builtin_step("new"));
-        assert_eq!(sha_of(BUILTIN_TEXT).len(), 64);
+        assert_eq!(ledger::hex::sha256_hex(BUILTIN_TEXT).len(), 64);
     }
 
     #[test]
@@ -2926,7 +2917,7 @@ steps:
         assert!(why(2).contains("\"rules\" is not a key"), "{}", why(2));
         assert!(why(4).contains("not .yml"), "{}", why(4));
         assert!(why(6).contains("built-in"), "{}", why(6));
-        assert_eq!(all[5].sha, sha_of(PLAIN));
+        assert_eq!(all[5].sha, ledger::hex::sha256_hex(PLAIN));
         // By id: the built-in one is never the file of its name; a name that is no id finds nothing.
         assert!(load(&root, orgs::DEFAULT, BUILTIN).unwrap().builtin());
         assert!(load(&root, orgs::DEFAULT, "plain").unwrap().read.is_ok());

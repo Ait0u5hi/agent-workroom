@@ -35,7 +35,7 @@
 //!
 //! What it does not promise: that a workflow is a good one. A command is the person's, and so is a prompt.
 
-use super::check::{ledger_sha, tail, Fenced, FencedEnd};
+use super::check::{tail, Fenced, FencedEnd};
 use super::workflows::{step_of, visits_of};
 use super::*;
 use crate::workflows::{
@@ -1387,7 +1387,7 @@ impl Engine {
                 crate::workflows::prompt_in(&crate::orgs::folder_of(&root, &org), &org, path)?;
             let said = std::fs::read_to_string(&file)
                 .map_err(|e| format!("prompt {path:?} cannot be read: {e}"))?;
-            let sha = crate::workflows::sha_of(&said);
+            let sha = ledger::hex::sha256_hex(&said);
             let new = self
                 .db(|c| {
                     db::exec(
@@ -1563,7 +1563,7 @@ impl Engine {
                     ),
                     json!({"turn": turn, "session": sid, "agent": get("named_agent"), "runs": self.agent_id(task_id),
                         "new_conversation": session["agent_session"].as_str().unwrap_or("").is_empty(),
-                        "prompt": prompt, "told_sha256": ledger_sha(&told), "head": head, "shown": shown,
+                        "prompt": prompt, "told_sha256": ledger::hex::sha256_hex(&told), "head": head, "shown": shown,
                         "access": if reads { "read" } else { "write" }}),
                 );
                 Ok(())
@@ -1678,7 +1678,7 @@ impl Engine {
             &actor_of(&self.org_of_task(task_id), task["workflow"].as_str().unwrap_or("")),
             "workflow.note",
             json!({"step": note["step"], "turn": note["turn"], "head": note["head"], "agent": note["agent"],
-                "chars": text.chars().count(), "text_sha256": ledger_sha(&text),
+                "chars": text.chars().count(), "text_sha256": ledger::hex::sha256_hex(&text),
                 "principal": format!("turn:{}", note["turn"])}),
         );
         self.flow_keep(task_id, "note", &note);
@@ -1979,7 +1979,7 @@ impl Engine {
             result,
             &text,
             json!({"run": run, "timeout": timeout, "head": head, "head_after": head_after, "exit_code": exit_code, "duration_ms": ms,
-                "why": clip(&why, 600), "network": "none", "output_sha256": ledger_sha(&output), "output": output}),
+                "why": clip(&why, 600), "network": "none", "output_sha256": ledger::hex::sha256_hex(&output), "output": output}),
         );
         let told = format!(
             "The command `{shown}` ran on the item's last commit: {result}{}. The end of what it wrote:\n\n{}",

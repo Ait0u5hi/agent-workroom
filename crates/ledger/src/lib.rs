@@ -9,6 +9,7 @@
 
 pub mod chain;
 pub mod decision;
+pub mod hex;
 pub mod json;
 pub mod record;
 pub mod report;

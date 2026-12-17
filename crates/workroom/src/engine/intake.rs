@@ -813,7 +813,7 @@ impl Engine {
                 "hook.refuse",
                 &format!("hook/{id}"),
                 json!({"id": id, "principal": who, "msg_id": msg_id, "sent_ts": sent, "bytes": body.len(),
-                    "body_sha256": check::ledger_sha(&String::from_utf8_lossy(body)), "why": clip(&why, 1500)}),
+                    "body_sha256": ledger::hex::sha256_hex(String::from_utf8_lossy(body).as_bytes()), "why": clip(&why, 1500)}),
             );
             (status, json!({"error": why}))
         };
@@ -821,9 +821,9 @@ impl Engine {
             Ok(p) => p,
             Err(why) => return unplaced(409, why),
         };
-        let mark = match crate::password::random::<8>() {
+        let mark = match crate::password::random_hex::<8>() {
             // leak-gate: allow password module call, no secret
-            Ok(bytes) => bytes.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            Ok(mark) => mark,
             Err(e) => return (500, json!({"error": e})),
         };
         let run = self.agents().hooks_run;
@@ -867,7 +867,7 @@ impl Engine {
             "hook.receive",
             &format!("hook/{id}"),
             json!({"id": id, "principal": who, "task": task["id"], "msg_id": msg_id, "sent_ts": sent,
-                "bytes": body.len(), "body_sha256": check::ledger_sha(&String::from_utf8_lossy(body)),
+                "bytes": body.len(), "body_sha256": ledger::hex::sha256_hex(String::from_utf8_lossy(body).as_bytes()),
                 "held": !run, "workflow": task["workflow"], "workflow_sha": task["workflow_sha"]}),
         ) {
             eprintln!("workroom: NOT RECORDED (hook.receive): {e}");

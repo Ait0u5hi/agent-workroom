@@ -363,7 +363,7 @@ impl Engine {
             "workroom",
             "check.run",
             json!({"check": cid, "by": by, "command": command, "head": head, "state": end.state, "exit_code": end.exit_code,
-                   "duration_ms": ms, "why": clip(&end.why, 600), "output_sha256": ledger_sha(&output)}),
+                   "duration_ms": ms, "why": clip(&end.why, 600), "output_sha256": ledger::hex::sha256_hex(&output)}),
         );
         self.emit(
             task_id,
@@ -861,14 +861,6 @@ fn carry_in(worktree: &Path, copy: &Path, carry: &[String]) -> Vec<String> {
         });
     }
     said
-}
-
-pub(super) fn ledger_sha(text: &str) -> String {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }
 
 #[cfg(test)]

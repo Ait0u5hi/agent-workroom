@@ -18,7 +18,6 @@ use agent::entry::AgentEntry;
 use agent::kinds::AgentKind;
 use agent::rules::{Kind, Rules};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 use crate::settings::{self, Settings};
 
@@ -924,8 +923,7 @@ pub fn text(f: &Facts) -> Value {
 /// The hash of the text as shown: its version and all of it, the details too.
 pub fn hash(f: &Facts) -> String {
     let text = json!({"version": VERSION, "text": text(f)}).to_string();
-    let digest = Sha256::digest(text.as_bytes());
-    digest.iter().map(|b| format!("{b:02x}")).collect()
+    ledger::hex::sha256_hex(text)
 }
 
 /// The text for a terminal: all of it, the details too.

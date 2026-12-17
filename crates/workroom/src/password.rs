@@ -59,6 +59,11 @@ pub fn random<const N: usize>() -> Result<[u8; N], String> {
     Ok(buf)
 }
 
+/// `N` random bytes from the kernel in hexadecimal: a mark or a name no one can guess ahead.
+pub fn random_hex<const N: usize>() -> Result<String, String> {
+    random::<N>().map(|bytes| ledger::hex::hex(&bytes))
+}
+
 /// Hash a password for keeping: Argon2id with its recommended settings and a fresh salt.
 pub fn hash(password: &str) -> Result<String, String> {
     let salt = random::<16>()?;

@@ -201,7 +201,7 @@ impl Engine {
             return;
         };
         // Read again under the lock: the look that brought us here may be older than a change through the API.
-        let now_sha = std::fs::read_to_string(file).map(|t| workflows::sha_of(&t));
+        let now_sha = std::fs::read_to_string(file).map(|t| ledger::hex::sha256_hex(&t));
         if same(&row) || now_sha.as_deref().ok() != Some(l.sha.as_str()) {
             return;
         }
@@ -424,7 +424,7 @@ impl Engine {
             });
             return Ok(match read {
                 Ok(p) => json!({
-                    "ok": true, "written": false, "id": id, "sha": workflows::sha_of(text),
+                    "ok": true, "written": false, "id": id, "sha": ledger::hex::sha256_hex(text),
                     "workflow": p.workflow.json(), "edges": p.workflow.edges_json(), "warnings": said_json(&p.warnings),
                 }),
                 Err(wrong) => json!({
@@ -453,7 +453,7 @@ impl Engine {
             ));
         }
         let (file, parsed) = workflows::save(&root, org, &id, text).map_err(|w| refused(&w))?;
-        let sha = workflows::sha_of(text);
+        let sha = ledger::hex::sha256_hex(text);
         let detail = json!({"org": org, "id": id, "name": parsed.workflow.name, "file": inside(&root, &file), "sha": sha, "text": text});
         self.record_written(
             &file,
@@ -494,14 +494,14 @@ impl Engine {
         let file = workflows::file_of(&root, org, id);
         let before = std::fs::read_to_string(&file)
             .map_err(|_| no(404, format!("there is no workflow {id:?}")))?;
-        let was = workflows::sha_of(&before);
+        let was = ledger::hex::sha256_hex(&before);
         if body["base_sha"].as_str().is_some_and(|base| base != was) {
             return Err(no(
                 409,
                 "not saved: the file was changed since you read it. Read it again, then change it.",
             ));
         }
-        let sha = workflows::sha_of(text);
+        let sha = ledger::hex::sha256_hex(text);
         if before == text {
             return Ok(json!({"ok": true, "id": id, "sha": sha, "same": true}));
         }
@@ -597,7 +597,7 @@ impl Engine {
         }
         let layout = workflows::layout_file(&root, org, id);
         let detail = json!({
-            "org": org, "id": id, "file": inside(&root, &file), "sha": workflows::sha_of(&text), "text": text,
+            "org": org, "id": id, "file": inside(&root, &file), "sha": ledger::hex::sha256_hex(&text), "text": text,
             "layout": std::fs::read_to_string(&layout).ok(),
         });
         self.remove_recorded(

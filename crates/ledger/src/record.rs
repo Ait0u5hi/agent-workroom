@@ -14,8 +14,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rustix::fs::{flock, FlockOperation};
 
-use sha2::{Digest, Sha256};
-
 use crate::chain::{entry_hash, line, GENESIS};
 use crate::json::{self, Map, Value};
 
@@ -300,12 +298,7 @@ impl Record {
             detail.insert("cut_bytes".into(), Value::Int(last.len().to_string()));
             detail.insert(
                 "cut_sha256".into(),
-                Value::Str(
-                    Sha256::digest(&last)
-                        .iter()
-                        .map(|b| format!("{b:02x}"))
-                        .collect(),
-                ),
+                Value::Str(crate::hex::sha256_hex(&last)),
             );
             detail.insert(
                 "kept_in".into(),

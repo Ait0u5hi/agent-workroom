@@ -157,7 +157,7 @@ impl Engine {
                     .and_then(|f| std::fs::read_to_string(f).map_err(|e| format!("prompt {path:?} cannot be read: {e}")))
                 {
                     Ok(text) => {
-                        v["sha"] = json!(workflows::sha_of(&text));
+                        v["sha"] = json!(ledger::hex::sha256_hex(&text));
                         v["chars"] = json!(text.chars().count());
                         v["problem"] = Value::Null;
                     }
@@ -185,7 +185,7 @@ impl Engine {
         let text = std::fs::read_to_string(&file)
             .map_err(|e| no(500, format!("prompt {path:?} cannot be read: {e}")))?;
         Ok(json!({
-            "org": org, "path": path, "text": text, "sha": workflows::sha_of(&text), "chars": text.chars().count(),
+            "org": org, "path": path, "text": text, "sha": ledger::hex::sha256_hex(&text), "chars": text.chars().count(),
             "used_by": uses_of(&used_by(&root, org), path), "writable": writable(path).is_ok(), "max_bytes": MAX_INSTRUCTIONS,
         }))
     }
@@ -235,7 +235,7 @@ impl Engine {
             Err(e) if e.kind() == ErrorKind::NotFound => None,
             Err(e) => return Err(no(500, format!("prompt {path:?} cannot be read: {e}"))),
         };
-        let was = before.as_deref().map(workflows::sha_of);
+        let was = before.as_deref().map(ledger::hex::sha256_hex);
         if body["new"] == json!(true) && before.is_some() {
             return Err(no(
                 409,
@@ -260,7 +260,7 @@ impl Engine {
             }
             None => {}
         }
-        let sha = workflows::sha_of(text);
+        let sha = ledger::hex::sha256_hex(text);
         if before.as_deref() == Some(text) {
             return Ok(json!({"ok": true, "path": path, "sha": sha, "same": true}));
         }
@@ -400,7 +400,7 @@ impl Engine {
             super::org_files::FileEntry {
                 action: "prompt.remove",
                 subject: &subject_of(org, path),
-                detail: json!({"org": org, "path": path, "sha": workflows::sha_of(&text), "text": text}),
+                detail: json!({"org": org, "path": path, "sha": ledger::hex::sha256_hex(&text), "text": text}),
             },
             |_, e| {
                 no(

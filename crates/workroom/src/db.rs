@@ -259,8 +259,8 @@ fn retired_states(conn: &Connection) -> Result<(), String> {
 /// The built-in workflow is kept as a version like any other, and a task from before workflows is on it, in the
 /// step its state gives it (`workflows::builtin_step`), with one visit to each step it has been in for certain.
 fn workflows(conn: &Connection) -> Result<(), String> {
-    use crate::workflows::{builtin, sha_of, BUILTIN, BUILTIN_TEXT};
-    let sha = sha_of(BUILTIN_TEXT);
+    use crate::workflows::{builtin, BUILTIN, BUILTIN_TEXT};
+    let sha = ledger::hex::sha256_hex(BUILTIN_TEXT);
     conn.execute(
         "INSERT OR IGNORE INTO workflow_versions (sha, workflow, text, parsed, created_ts) VALUES (?1, ?2, ?3, ?4, ?5)",
         rusqlite::params![
@@ -362,7 +362,7 @@ mod tests {
 
     #[test]
     fn a_task_from_before_workflows_is_on_the_built_in_one_in_the_step_of_its_state() {
-        use crate::workflows::{builtin, builtin_step, sha_of, BUILTIN_TEXT};
+        use crate::workflows::{builtin, builtin_step, BUILTIN_TEXT};
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(SCHEMA).unwrap();
         let states = ["new", "working", "idle", "merged", "discarded"];
@@ -375,7 +375,7 @@ mod tests {
             .unwrap();
         }
         migrate(&conn).unwrap();
-        let sha = sha_of(BUILTIN_TEXT);
+        let sha = ledger::hex::sha256_hex(BUILTIN_TEXT);
         let tasks = rows(&conn, "SELECT * FROM tasks ORDER BY id", []).unwrap();
         for (task, state) in tasks.iter().zip(states) {
             let step = builtin_step(state);
