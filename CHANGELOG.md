@@ -8,6 +8,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   next account of the list that does not rest, in a new conversation in the same work, and the record and the item
   say so. Off by default, when an item waits for its account's reset. This reverses "Workroom never moves work
   between accounts" for that one case, which you set up.
+- Agent pull requests merge on their own when green up to 60 files and 4000 changed lines (was 5 files and 100
+  lines). Workflows, the Makefile, dependency and lock files, and security-named paths still wait for a person.
 - A message to an item whose account rests after its usage limit waits in the item's line and goes by itself once
   the limit has reset, instead of being refused.
 - An account that reaches its usage limit rests until the limit resets, instead of failing turn after turn. The turn
