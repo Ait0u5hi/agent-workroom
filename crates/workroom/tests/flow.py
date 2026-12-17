@@ -184,7 +184,7 @@ def main():
 # The parts after the first walk. Each starts a Workroom of its own, so each can also run alone (`--only NAME`).
 LATER = ["harder", "renewal", "quiet_turns", "accounts", "orgs", "workflows", "workflow_actions", "restart_sweeps", "intake", "step_options", "review_example",
          "local_models", "budgets", "mcp_tools", "api_keys", "acp_flow", "hermes_flow", "messages", "prompt_files",
-         "workflow_edges", "org_edges"]
+         "workflow_edges", "org_edges", "workflow_examples"]
 # The slowest parts, started first when they run side by side: intake waits on the clock for whole minutes.
 SLOWEST = ["intake", "harder", "step_options", "messages"]
 
@@ -5913,6 +5913,59 @@ def org_edges(base, others):
     except Exception as e:
         import traceback
         check(False, "the organization edge checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")
+
+
+def workflow_examples(base, others):
+    """An example workflow written into an organization adds all its files or none: a named agent or a prompt file
+    of the organization's own that has the example's name is kept and used only when a step can use it, and one that
+    cannot be used is refused before anything is written."""
+    try:
+        cfg = base / "we-settings" / "config.toml"
+        root = cfg.parent
+        (root / "agents").mkdir(parents=True)
+        h = Workroom(base / "h-we", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
+        files = lambda: sorted(str(p.relative_to(root)) for p in root.rglob("*") if not p.is_dir() or p.is_symlink())
+        add = lambda id: h.call("POST", "/api/orgs/default/workflow-examples/build-and-review", {"id": id, "name": id})
+
+        # An agent file of the example's name that does not read: it is not "kept", and nothing is written.
+        (root / "agents" / "reviewer.md").write_text("no front matter here\n")
+        before = files()
+        status, said = add("broken-agent")
+        check(status == 409 and "reviewer" in said.get("error", "") and files() == before,
+              "an example whose agent the organization has in a file that cannot be used is refused, and writes nothing",
+              f"{status} {said} {sorted(set(files()) - set(before))}")
+        (root / "agents" / "reviewer.md").unlink()
+
+        # A prompt of the example's name that is a folder, or a link out of the organization's folder: not a prompt
+        # a step can read, so refused before anything is written.
+        (root / "prompts" / "review.md").mkdir(parents=True)
+        before = files()
+        status, said = add("folder-prompt")
+        check(status == 409 and "prompts/review.md" in said.get("error", "") and files() == before,
+              "an example whose prompt's name is a folder is refused, and writes nothing", f"{status} {said} {sorted(set(files()) - set(before))}")
+        (root / "prompts" / "review.md").rmdir()
+        outside = base / "we-outside.md"
+        outside.write_text("elsewhere\n")
+        (root / "prompts" / "build.md").symlink_to(outside)
+        before = files()
+        status, said = add("linked-prompt")
+        check(status == 409 and "prompts/build.md" in said.get("error", "") and files() == before and outside.read_text() == "elsewhere\n",
+              "an example whose prompt's name is a link out of the organization's folder is refused, and writes nothing",
+              f"{status} {said} {sorted(set(files()) - set(before))}")
+        (root / "prompts" / "build.md").unlink()
+
+        # With nothing in the way, every file is made; a second copy keeps and uses them.
+        made = h.ok("POST", "/api/orgs/default/workflow-examples/build-and-review", {"id": "first", "name": "Ship #2"})
+        again = h.ok("POST", "/api/orgs/default/workflow-examples/build-and-review", {"id": "second", "name": "Fix: crash"})
+        names = {w["id"]: w.get("name") for w in h.ok("GET", "/api/orgs/default/workflows")["workflows"]}
+        check(all(a["made"] for a in made["agents"] + made["prompts"]) and not any(a["made"] for a in again["agents"] + again["prompts"])
+              and names.get("first") == "Ship #2" and names.get("second") == "Fix: crash",
+              "an example makes its files where there are none, a second copy uses them, and each keeps the name given",
+              json.dumps([made["agents"], made["prompts"], again["agents"], names])[:600])
+        check(h.ok("GET", "/api/record/verify")["ok"], "the record still checks")
+    except Exception as e:
+        import traceback
+        check(False, "the example workflow checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")
 
 
 if __name__ == "__main__":

@@ -157,18 +157,61 @@ impl Engine {
         // Read the workflow before anything is written: an example that would be refused here adds nothing.
         workflows::parse(id, &text).map_err(|w| no(400, workflows::first(&w)))?;
 
-        let have: Vec<String> = self.named_agents(org)?["agents"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v["id"].as_str().map(String::from))
-                    .collect()
-            })
-            .unwrap_or_default();
+        // Which of its files the organization has already, decided as a step that names them would read them,
+        // before anything is written: a file of that name that could not be used is refused here, not found out
+        // after the others were written.
+        let folder = crate::orgs::folder_of(&root, org);
+        let agents_dir = crate::orgs::agents_of(&root, org);
+        let listed = self.named_agents(org)?;
         let mut agents = Vec::new();
+        for (aid, _) in e.agents {
+            let file = agents_dir.join(format!("{aid}.md"));
+            let mine = listed["agents"]
+                .as_array()
+                .and_then(|a| a.iter().find(|v| v["id"] == json!(aid)));
+            match mine {
+                Some(v) if v["ok"] == json!(true) => {
+                    agents.push(json!({"id": aid, "made": false}));
+                }
+                Some(v) => {
+                    return Err(no(
+                        409,
+                        format!(
+                            "your agent {aid:?} is there but cannot be used ({}): fix it or remove it on the Agents page, then add the example",
+                            v["problem"].as_str().unwrap_or("it does not read")
+                        ),
+                    ))
+                }
+                None if std::fs::symlink_metadata(&file).is_ok() => {
+                    return Err(no(
+                        409,
+                        format!("there is a file agents/{aid}.md that is not a named agent: move it away, then add the example"),
+                    ))
+                }
+                None => agents.push(json!({"id": aid, "made": true})),
+            }
+        }
+        let mut prompts = Vec::new();
+        for (path, _) in e.prompts {
+            if workflows::prompt_in(&folder, org, path).is_ok() {
+                prompts.push(json!({"path": path, "made": false}));
+            } else if std::fs::symlink_metadata(folder.join(path)).is_ok() {
+                let why = workflows::prompt_in(&folder, org, path).unwrap_err();
+                return Err(no(
+                    409,
+                    format!("{why}: the example's workflow names it, so move it away or make it a prompt file, then add the example"),
+                ));
+            } else {
+                prompts.push(json!({"path": path, "made": true}));
+            }
+        }
+
+        // Then each file the organization lacks, through the door the page uses.
         for (aid, t) in e.agents {
-            if have.iter().any(|h| h == aid) {
-                agents.push(json!({"id": aid, "made": false}));
+            if !agents
+                .iter()
+                .any(|a| a["id"] == json!(aid) && a["made"] == json!(true))
+            {
                 continue;
             }
             let mut a = agent_of(aid, t);
@@ -185,17 +228,15 @@ impl Engine {
                     format!("the agent {aid:?} was made as {got:?}: make the workflow again"),
                 ));
             }
-            agents.push(json!({"id": aid, "made": true}));
         }
-        let folder = crate::orgs::folder_of(&root, org);
-        let mut prompts = Vec::new();
         for (path, t) in e.prompts {
-            if folder.join(path).exists() {
-                prompts.push(json!({"path": path, "made": false}));
+            if !prompts
+                .iter()
+                .any(|p| p["path"] == json!(path) && p["made"] == json!(true))
+            {
                 continue;
             }
             self.write_prompt(org, &json!({"path": path, "text": t, "new": true}))?;
-            prompts.push(json!({"path": path, "made": true}));
         }
         let mut made = self.add_workflow(org, &json!({"text": text, "id": id}))?;
         made["agents"] = json!(agents);

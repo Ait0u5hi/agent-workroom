@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Starting a workflow from an example no longer leaves some of its files behind when one of yours is in the way: an
+  agent of the same name that cannot be used, or a prompt of the same name that is a folder or a link out of the
+  organization's folder, is refused before anything is written, and the answer says which.
 - A workflow made from an example keeps the name you give it as written: "Ship #2" was saved as "Ship", and "Fix:
   crash", "2025" or "true" were refused. A name with a line break is refused.
 - An item that came in by a webhook and waits to be let in can no longer be run with "Run this step again" (a move
