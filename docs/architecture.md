@@ -61,6 +61,19 @@ the chat.
 
 The top of each source file says what it promises and what it does not.
 
+The record (`crates/ledger`, `crates/store`) is written one entry at a time under a lock: the entry is put down in the
+database as intended, with its whole line; the line is written to the file and flushed to disk; then its hash is copied
+to the anchor table, which ends the intent. `workroom record verify` names every line that does not fit its hash, the
+one before it, or the anchor copy. Workroom repairs one thing only, the entry it was writing itself when it was
+stopped (a crash, a kill, the power going), and only on its next write, which is the `workroom.start` entry when it
+starts again: a whole line that is the intended one gets its anchor row, and a line cut short whose bytes are the
+start of the intended one (and perhaps zero bytes after) is cut from the file and kept beside it as
+`ledger.ndjson.cut-N`. Either way a `record.repair` entry says what was done. A line the database did not put down as
+intended is never taken in or cut, so damage anywhere else, a line added by hand at the end included, stays for
+`verify` to name. This is what databases and other logs do with a record cut short at the end (SQLite and PostgreSQL
+write-ahead logs, etcd, Kafka, Redis, immudb), with the bytes kept as etcd keeps them. It does not guard against
+someone who can change both the file and the database: the anchor copy never did.
+
 The Agents page (`engine/agents_page.rs`) runs each agent program on the host, outside the sandbox, when the page asks:
 its `--version`, and its own question "am I signed in?" where it has one (`claude auth status`, `agy login --status`).
 Each runs with the person's own home folder, as the program would in their terminal, in the system's temporary folder,

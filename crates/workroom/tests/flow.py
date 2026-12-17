@@ -421,6 +421,29 @@ def flow(h, home, repo):
     v = h.wait(k, idle)
     check("turn 2 of this conversation (resumed)" in says(v) and "back again" in says(v), "after the restart the session is resumed in its own conversation")
 
+    # 6c. Workroom stops while it writes an entry: the next start cuts the part that reached the file, keeps it beside
+    # the record, and says so in the record.
+    h.kill(signal.SIGKILL)
+    ledger = home / "record" / "ledger.ndjson"
+    last = json.loads(ledger.read_text().splitlines()[-1])
+    cut = {"seq": last["seq"] + 1, "ts": last["ts"], "org": "local", "actor": "workroom", "action": "flow.cut_short",
+           "subject": "record", "detail": {}, "prev_hash": last["hash"]}
+    whole = subprocess.run([WORKROOM, "record", "hash", "--entry"], input=json.dumps(cut), capture_output=True, text=True).stdout.strip()
+    con = sqlite3.connect(home / "workroom.db")
+    con.execute("INSERT OR REPLACE INTO ledger_intent (one, seq, hash, line) VALUES (1, ?, ?, ?)", (cut["seq"], json.loads(whole)["hash"], whole))
+    con.commit(); con.close()
+    with open(ledger, "a") as f:
+        f.write(whole[:len(whole) // 2])
+    r = subprocess.run([WORKROOM, "record", "verify", "--home", str(home)], capture_output=True, text=True)
+    check(r.returncode == 3, "a line cut short by a stop shows while Workroom is stopped", r.stdout[-300:])
+    h2 = Workroom(home).start()
+    h.proc, h.url = h2.proc, h2.url
+    ver = h.ok("GET", "/api/record/verify")
+    fixed = [e for e in h.ok("GET", "/api/record?limit=100000")["entries"] if e["action"] in ("record.repair", "flow.cut_short")]
+    check(ver["ok"] and [e["action"] for e in fixed] == ["record.repair"] and fixed[0]["detail"]["entry"] == cut["seq"]
+          and (home / "record" / f"ledger.ndjson.cut-{cut['seq']}").read_text() == whole[:len(whole) // 2],
+          "starting again cuts that line, keeps its bytes beside the record, and writes what it did", str(ver["problems"]) + str(fixed))
+
     # 7. the record
     ver = h.ok("GET", "/api/record/verify")
     check(ver["ok"] and ver["entries"] == ver["anchored"] and ver["entries"] > 60, "the record checks out, every entry matched against the second copy", str(ver))
