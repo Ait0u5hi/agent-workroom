@@ -4,7 +4,7 @@
 import { startWorkroom, sleep } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-workflow-edits");
-const { b, ok, get, post, press } = w;
+const { b, ok, get, post, press, choose } = w;
 const pid = w.project.id;
 const node = (id) => `.react-flow__node[data-id="${id}"]`;
 const view = (id, org = "default") => get(`/api/orgs/${org}/workflows/${id}`);
@@ -123,6 +123,92 @@ try {
     const tidy = rt.workflow?.steps.find((s) => s.id === "tidy");
     ok(rt.ok && rt.workflow.steps.length === 3 && tidy && !Object.keys(tidy.on ?? {}).length && !/^\s*(on|turn_end):/m.test(rt.text),
       "removing a step takes the move_to into it, and the trigger and on: it leaves empty, so the file saves", rt.text);
+  });
+  await part("a step with an agent", async () => {
+    // A workflow built in the graph as a new person builds one: steps named in the panel, an agent picked for two of
+    // them, arrows drawn between them. What Save writes makes each agent start when an item comes in and follow the
+    // word it ends with, so an item moved into the first one goes through by itself (the stand-in agent ends with the
+    // word its prompt asks for).
+    for (const name of ["Planner", "Builder"]) await post("/api/orgs/default/agents", { name, about: `The ${name.toLowerCase()}`, kind: "claude", mode: "ask", instructions: "Do it." });
+    // The switch beside the label for `css` (the kit's switch keeps its state on its own element).
+    const checked = (css) => b.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(css)}); if (!e) return null;
+      const sw = e.matches('[data-slot=switch]') ? e : e.parentElement?.querySelector('[data-slot=switch]'); return sw ? sw.hasAttribute('data-checked') : 'no switch'; })()`);
+    const add = async (name, agent) => {
+      await b.click("#wf-add-step");
+      await b.wait(node("new-step"));
+      await fill("#wf-step-name", name);
+      const id = name.toLowerCase();
+      await b.wait(node(id));
+      if (agent) { await b.click("#wf-panel [aria-label='Agent']"); await choose(agent); await sleep(200); }
+      return id;
+    };
+    await w.open("workflows");
+    await b.click("#wf-new");
+    await b.wait("#wf-new-name");
+    await b.type("#wf-new-name", "Plan and build");
+    await b.click("#wf-new-make");
+    await b.wait(node("todo"), 10000);
+    ok(await checked("#wf-starts") === null, "a step with no agent shows no start switch until it is picked: the workflow panel is open");
+    await add("Planning", "Planner");
+    ok(await checked("#wf-starts") === true && await checked("#wf-follows") === true,
+      "picking an agent for a step with no actions turns on its start and the following of its outcome, where the person sees them");
+    await add("Building", "Builder");
+    await add("Done");
+    await b.click("#wf-panel [aria-label='Kind of step']");
+    await choose("Done (final)");
+    await b.drag(`${node("planning")} .react-flow__handle-bottom.source:not(.wf-handle-quiet)`, `${node("building")} .react-flow__handle-top`);
+    await b.until(`!!document.querySelector('[data-outcome="next"]')`, "the arrow out of Planning", 5000);
+    await b.drag(`${node("building")} .react-flow__handle-bottom.source:not(.wf-handle-quiet)`, `${node("done")} .react-flow__handle-top`);
+    await b.until(`document.querySelector('#wf-step-name')?.value === 'Building' && !!document.querySelector('[data-outcome="next"]')`, "the arrow out of Building", 5000);
+    await b.click("#wf-save");
+    await saved();
+    const made = await view("plan-and-build");
+    const step = (id) => made.workflow?.steps.find((s) => s.id === id);
+    ok(JSON.stringify(made.workflow?.steps.map((s) => s.id)) === JSON.stringify(["todo", "planning", "building", "done"]),
+      "each new step's id is made from its name", made.text);
+    ok(JSON.stringify(step("planning")?.on) === JSON.stringify({ enter: ["start_agent"], turn_end: ["use_outcome"] }) && step("planning")?.agent === "planner"
+      && step("planning")?.outcomes?.next === "building" && JSON.stringify(step("building")?.on?.enter) === JSON.stringify(["start_agent"]),
+      "the saved text starts each step's agent when an item comes in and follows its outcome", made.text);
+    ok(made.ok && !(made.warnings ?? []).length, "and the program has nothing to say about it", JSON.stringify(made.warnings));
+    const task = await post("/api/tasks", { project_id: pid, title: "Plan the spring page", prompt: "outcome next", workflow: "plan-and-build" });
+    await post(`/api/tasks/${task.id}/move`, { step: "planning" });
+    let at = "";
+    for (let i = 0; i < 100 && at !== "done"; i++) { await sleep(200); at = (await get(`/api/tasks/${task.id}`)).workflow?.step?.id; }
+    ok(at === "done", "an item moved into Planning is planned, built, and goes on to Done by itself", at);
+
+    // Turned off, nothing starts the agent: the panel says so, and Save asks first. Go back keeps the change unsaved.
+    await b.evaluate(`document.querySelector(${JSON.stringify(node("planning"))}).click()`);
+    await b.wait("#wf-starts");
+    await b.click("#wf-starts");
+    await b.wait("#wf-starts-idle", 5000);
+    ok(/nothing starts Planner/.test(await b.text("#wf-starts-idle")), "the step's panel says that nothing starts its agent", await b.text("#wf-starts-idle"));
+    await b.click("#wf-save");
+    await b.wait("#wf-idle-save", 5000);
+    ok(/Planning: nothing starts its agent/.test(await b.text("#wf-idle-save")), "Save names the step whose agent would not start", await b.text("#wf-idle-save"));
+    await press("Go back", "[role=alertdialog] button");
+    await sleep(300);
+    ok((await view("plan-and-build")).text === made.text && (await b.text("#wf-save")).includes("Save"), "Go back saves nothing");
+    await b.click("#wf-save");
+    await press("Save anyway", "[role=alertdialog] button");
+    await saved();
+    const idle = await view("plan-and-build");
+    ok(!idle.workflow.steps.find((s) => s.id === "planning").on?.enter && idle.warnings?.some((x) => x.step === "planning" && /nothing here starts it/.test(x.text)),
+      "Save anyway writes it, and the program's warning names the step", JSON.stringify(idle.warnings));
+
+    // The item's page says why nothing runs in that step, not to move it to a step it is in already.
+    const waits = await post("/api/tasks", { project_id: pid, title: "Plan the autumn page", prompt: "say hello", workflow: "plan-and-build" });
+    await post(`/api/tasks/${waits.id}/move`, { step: "planning" });
+    await b.goto(`${w.url}#task-${waits.id}`);
+    await b.wait(".chat-empty", 20000);
+    const says = await b.text(".chat-empty");
+    ok(/It waits in Planning\. That step names Planner, but its workflow does not start Planner/.test(says) && !/Move it to a step of its workflow/.test(says),
+      "an item in a step whose agent nothing starts is told why, and what to do", says);
+    const box = await b.evaluate("document.querySelector('#composer [contenteditable], #composer textarea')?.closest('#composer')?.innerText ?? ''");
+    const holder = await b.evaluate("[...document.querySelectorAll('#composer [data-placeholder], #composer [placeholder], #composer [aria-placeholder]')].map((e) => e.getAttribute('data-placeholder') ?? e.getAttribute('placeholder') ?? e.getAttribute('aria-placeholder')).join(' | ')");
+    ok(/This step starts no agent by itself/.test(holder + box) && !/Move it to a step first/.test(holder + box), "the message box says the same", holder + " / " + box);
+    ok(!(await b.visible("#t-flow-start")) || !/Planning/.test(await b.text("#t-flow-start")), "Start does not offer the step that starts nothing");
+    // The list as the parts after this one find it.
+    await post("/api/orgs/default/workflows/plan-and-build/remove", {});
   });
   await part("a workflow named Default", async () => {
     // A new workflow named Default is not default.yaml, which every project naming no workflow would get.

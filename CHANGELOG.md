@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A workflow built in the graph editor runs as drawn: an agent or a prompt picked for a step with no actions also
+  writes `on: enter: [start_agent]` and `turn_end: [use_outcome]`, shown as two switches in the step's panel that
+  turn either off. Until now such a step was saved with no `on:` and started nothing, with no word. Save asks before
+  it writes a step whose agent nothing starts.
 - In the workflow graph, a new step takes its id from the name you give it (Planning is `planning`, not `new-step`)
   until the workflow is saved; a saved step keeps its id when it is renamed.
 - An item waiting in a step that starts no agent says why (the step names an agent its workflow does not start, or

@@ -27,7 +27,8 @@ import {
   workflowPlace, type Checked, type Listed, type ProjectWorkflow, type WorkflowTab, type WorkflowView,
 } from "../lib/workflows";
 import {
-  apply, blankText, copyText, DEFAULT_ID, edgesOf, edit, FlowForm, freeWord, newId, renamable, workflowId, type Model, type Op, type Step,
+  apply, blankText, copyText, DEFAULT_ID, edgesOf, edit, FlowForm, FOLLOWS, freeWord, idleSteps, newId, renamable, STARTS, workflowId,
+  type Model, type Op, type Step,
 } from "../lib/workflowText";
 import { Page } from "./Page";
 import { GAP_X, GAP_Y, Graph, placeMissing, type Positions } from "./workflows/Graph";
@@ -356,6 +357,14 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
   };
   const save = async () => {
     if (!v) return;
+    // A step with an agent or a prompt that nothing starts does nothing when an item comes in. It is the person's
+    // workflow, so it is saved if they say so; they are told first, by the step.
+    const idle = idleSteps(model?.steps ?? []);
+    if (idle.length && !(await confirm({
+      name: "workflow-idle-agents", yes: "Save anyway", no: "Go back",
+      title: idle.length === 1 ? `${idle[0].name || idle[0].id} never starts its agent` : `${idle.length} steps never start their agent`,
+      body: <span id="wf-idle-save">{`${idle.map((s) => s.name || s.id).join(", ")}: nothing starts ${idle.length === 1 ? "its" : "their"} agent when an item comes in, so the item waits there until you write to it. To start it, pick the step and turn on “Start … when an item comes in”.`}</span>,
+    }))) return;
     setSaving(true);
     const { r } = await send(`/api/orgs/${enc(org)}/workflows/${enc(id)}`, { text, base_sha: from ?? v.sha }, WORKFLOW_KEYS);
     if (r) {
@@ -428,13 +437,22 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
     if (positions[s.id]) { const { [s.id]: at, ...rest } = positions; setPositions({ ...rest, [to]: at }); }
     setSel(to);
   };
+  // An agent or a prompt given to a step that has no actions yet: the agent starts when an item comes in and its
+  // outcome is followed, which is what a box with an agent and arrows out of it is drawn to do. The switches in the
+  // panel show it, and turn either off.
+  const keyed = (s: Step, k: string, val: string | boolean | undefined) => {
+    const set: Op = { op: "key", step: s.id, key: k, value: val };
+    const first = (k === "agent" || k === "prompt") && !!val && !Object.keys(s.on ?? {}).length;
+    change(first ? [set, { op: "action", step: s.id, ...STARTS, on: true }, { op: "action", step: s.id, ...FOLLOWS, on: true }] : set);
+  };
 
   const panel = step ? (
     <StepPanel
       org={org} workflow={id} step={step} steps={steps} start={start} agents={agents} readOnly={readOnly}
       problems={problems.filter((p) => p.step === step.id)}
       onName={(n) => n && named(step, n)}
-      onKey={(k, val) => change({ op: "key", step: step.id, key: k, value: val as string | boolean | undefined })}
+      onKey={(k, val) => keyed(step, k, val as string | boolean | undefined)}
+      onAction={(a, on) => change({ op: "action", step: step.id, ...a, on })}
       onStart={() => change({ op: "top", key: "start", value: step.id })}
       onOutcome={(w, to) => change({ op: "outcome", step: step.id, word: w, to })}
       onRename={(w, to) => {

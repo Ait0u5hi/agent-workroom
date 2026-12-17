@@ -23,7 +23,8 @@ export type Op =
   | { op: "outcome"; step: string; word: string; to: string }
   | { op: "drop-outcome"; step: string; word: string }
   | { op: "rename-outcome"; step: string; word: string; to: string }
-  | { op: "rename-step"; step: string; to: string };
+  | { op: "rename-step"; step: string; to: string }
+  | { op: "action"; step: string; trigger: "enter" | "turn_end"; action: "start_agent" | "use_outcome"; on: boolean };
 
 export class FlowForm extends Error {}
 
@@ -41,6 +42,22 @@ export function edgesOf(steps: Step[]): Edge[] {
     if (s.on_cap) edges.push({ from: s.id, to: s.on_cap, word: "", kind: "on_cap" });
   }
   return edges;
+}
+
+// What makes a step's agent work, as the program runs a workflow (docs/workflows.md, How a workflow runs): only a
+// `start_agent` starts it, and only a `use_outcome` after its turn follows the word it reports. A step with an agent and
+// neither does nothing when an item comes in. The panel turns these two on and off; any other list is the Text tab's.
+export const STARTS = { trigger: "enter", action: "start_agent" } as const;
+export const FOLLOWS = { trigger: "turn_end", action: "use_outcome" } as const;
+const listOf = (s: Step, trigger: string): unknown[] => (Array.isArray(s.on?.[trigger]) ? s.on![trigger] : []);
+export const has = (s: Step, a: { trigger: string; action: string }) => listOf(s, a.trigger).includes(a.action);
+// The list is the one action or nothing, so a switch says all there is of it.
+export const plain = (s: Step, a: { trigger: string; action: string }) => listOf(s, a.trigger).every((x) => x === a.action);
+// The steps that name an agent or a prompt that nothing starts: an item that comes in waits there (the program's
+// warning on the file says the same).
+export const final = (s: Step) => s.category === "done" || s.category === "stopped";
+export function idleSteps(steps: Step[]): Step[] {
+  return steps.filter((s) => !final(s) && (!!s.agent || !!s.prompt) && !Object.values(s.on ?? {}).some((l) => Array.isArray(l) && l.includes("start_agent")));
 }
 
 // The same change on the model, so the graph follows at once.
@@ -88,6 +105,16 @@ export function apply(m: Model, o: Op): Model {
         }
       }
       return { ...m, steps, start: to(m.start) };
+    }
+    case "action": {
+      const s = at(o.step);
+      if (!s) break;
+      const list = listOf(s, o.trigger).filter((x) => x !== o.action);
+      if (o.on) list.push(o.action);
+      const on: Record<string, unknown[]> = { ...s.on };
+      if (list.length) on[o.trigger] = list; else delete on[o.trigger];
+      s.on = Object.keys(on).length ? on : undefined;
+      break;
     }
   }
   return { ...m, steps };
@@ -305,6 +332,74 @@ function renameStep(lines: string[], was: string, to: string) {
   if (start >= 0 && unquote(kv(lines[start], 0)?.value ?? "") === was) setTopLine(lines, "start", to);
 }
 
+// One of a step's actions (`start_agent` on enter, `use_outcome` on turn_end) written or taken away. A list in block
+// form (`- start_agent`) or on one line (`[start_agent]`) is changed where it is; a trigger left with no action goes,
+// and `on:` with its last trigger. A step with no `on:` gets one, above its outcomes, in the form the docs write.
+function setAction(lines: string[], step: string, trigger: string, action: string, on: boolean) {
+  const it = item(lines, step);
+  const onE = it.keys.get("on");
+  if (!onE) {
+    if (!on) return;
+    const outs = it.keys.get("outcomes");
+    const at = outs ? outs.line : lastContent(lines, it) + 1;
+    lines.splice(at, 0, `${pad(it.keyIndent)}on:`, `${pad(it.keyIndent + 2)}${trigger}: [${action}]`);
+    return;
+  }
+  if (onE.kv.value && onE.kv.value !== "{}") throw new FlowForm("triggers written on one line are changed in the Text tab");
+  if (onE.kv.value === "{}") {
+    if (!on) return;
+    lines[onE.line] = lines[onE.line].slice(0, onE.kv.valueAt).trimEnd() + onE.kv.tail.replace(/^\s*$/, "");
+    lines.splice(onE.line + 1, 0, `${pad(it.keyIndent + 2)}${trigger}: [${action}]`);
+    return;
+  }
+  let indent = -1;
+  const list: { key: string; line: number; kv: KV }[] = [];
+  for (let i = onE.line + 1; i < onE.end; i++) {
+    if (quiet(lines[i])) continue;
+    if (indent < 0) indent = ind(lines[i]);
+    if (ind(lines[i]) !== indent) continue;
+    const k = kv(lines[i], indent);
+    if (k) list.push({ key: k.key, line: i, kv: k });
+  }
+  const hit = list.find((k) => k.key === trigger);
+  if (!hit) {
+    if (!on) return;
+    // `enter` first, as the docs write it; another trigger after the ones there.
+    const end = trigger === "enter" && list.length ? list[0].line : list.length ? under(lines, list[list.length - 1].line, indent, onE.end) : onE.line + 1;
+    lines.splice(end, 0, `${pad(indent >= 0 ? indent : it.keyIndent + 2)}${trigger}: [${action}]`);
+    return;
+  }
+  const v = hit.kv.value;
+  if (v.startsWith("[")) {
+    if (!v.endsWith("]") || /[{}[\]]/.test(v.slice(1, -1))) throw new FlowForm(`the actions of ${trigger} are changed in the Text tab`);
+    const words = v.slice(1, -1).split(",").map((x) => x.trim()).filter(Boolean);
+    const plainWords = words.map(unquote);
+    if (on === plainWords.includes(action)) return;
+    const next = on ? [...words, action] : words.filter((x) => unquote(x) !== action);
+    if (next.length) { setValue(lines, { key: hit.key, line: hit.line, end: hit.line + 1, kv: hit.kv }, `[${next.join(", ")}]`); return; }
+    // The trigger had only this action: it goes, and `on:` when it was the last.
+    dropAction(lines, hit.line);
+    return;
+  }
+  if (v) throw new FlowForm(`the actions of ${trigger} are changed in the Text tab`);
+  // A block list under the trigger: `- start_agent`, one a line.
+  // Its items are deeper than the trigger, or as deep and written as items (YAML takes both).
+  let end = hit.line + 1;
+  while (end < onE.end && (quiet(lines[end]) || ind(lines[end]) > indent || (ind(lines[end]) === indent && /^\s*-(\s|$)/.test(lines[end])))) end++;
+  const items: number[] = [];
+  for (let i = hit.line + 1; i < end; i++) if (!quiet(lines[i]) && /^\s*-(\s|$)/.test(lines[i]) && ind(lines[i]) <= indent + 2) items.push(i);
+  const mine = items.find((i) => new RegExp(`^\\s*-\\s*["']?${esc(action)}["']?\\s*(#.*)?$`).test(lines[i]));
+  if (on) {
+    if (mine !== undefined) return;
+    const last = items.length ? items[items.length - 1] : -1;
+    const at = last >= 0 ? under(lines, last, ind(lines[last]), end) : hit.line + 1;
+    const dash = last >= 0 ? ind(lines[last]) : indent + 2;
+    lines.splice(at, 0, `${pad(dash)}- ${action}`);
+    return;
+  }
+  if (mine !== undefined) dropAction(lines, mine);
+}
+
 function textOp(lines: string[], o: Op) {
   switch (o.op) {
     case "top": setTopLine(lines, o.key, o.value); return;
@@ -366,6 +461,7 @@ function textOp(lines: string[], o: Op) {
       return;
     }
     case "rename-step": renameStep(lines, o.step, o.to); return;
+    case "action": setAction(lines, o.step, o.trigger, o.action, o.on); return;
     case "rename-outcome": {
       const e = item(lines, o.step).keys.get("outcomes");
       const hit = e && children(lines, e).list.find((k) => k.key === o.word);
