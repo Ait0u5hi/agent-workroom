@@ -554,6 +554,8 @@ pub struct Engine {
     retried: Mutex<HashSet<i64>>,
     /// The last check of the whole record, and the record and its anchor copy's database as they were when it ran.
     verified: Mutex<Option<((Seen, Seen), Value)>>,
+    /// Where the last check that found the record intact stood, for the next to go on from (`report::verify_since`).
+    record_checked: Mutex<Option<ledger::report::Checked>>,
     /// The record's last word about consent, and the record file as it was when it was read.
     consent_word: Mutex<Option<(Seen, Option<crate::consent::Last>)>>,
     /// Tasks whose check runs now, each with who asked for another meanwhile (the person, or Workroom), if anyone.
@@ -668,6 +670,7 @@ impl Engine {
             starting: Mutex::new(()),
             retried: Mutex::new(HashSet::new()),
             verified: Mutex::new(None),
+            record_checked: Mutex::new(None),
             consent_word: Mutex::new(None),
             checking: Mutex::new(HashMap::new()),
             offers: Mutex::new(HashMap::new()),
@@ -1566,7 +1569,10 @@ impl Engine {
 
     /// The same check as `workroom record verify`: the chain against itself and against the anchor copy. The page
     /// asks often; while neither the record nor the database that holds its anchor copy has changed, the last answer
-    /// is given again (`checked_ts` says when the check ran). `fresh` runs the check whatever.
+    /// is given again (`checked_ts` says when the check ran). Otherwise the check goes on from the last one that
+    /// found the record intact, when every byte it read and every anchor up to there are still the same: only the
+    /// entries added since are worked out (`whole` is false), and the answer is the one a check of everything gives.
+    /// `fresh` checks every entry again, whatever.
     pub fn verify(&self, fresh: bool) -> R<Value> {
         let file = self.record_file();
         let db = self.home.join("workroom.db");
@@ -1584,8 +1590,17 @@ impl Engine {
         let anchors = Store::open_read_only(&db)
             .and_then(|s| s.anchors())
             .map_err(|e| no(500, e))?;
-        let r = ledger::report::verify(&file, Some(&anchors)).map_err(|e| no(500, e))?;
+        let since = if fresh {
+            None
+        } else {
+            lock(&self.record_checked).clone()
+        };
+        let checked = ledger::report::verify_since(&file, Some(&anchors), since.as_ref())
+            .map_err(|e| no(500, e))?;
+        *lock(&self.record_checked) = checked.checked;
+        let r = checked.report;
         let answer = json!({
+            "whole": checked.whole,
             "ok": r.ok,
             "entries": r.entries,
             "anchored": r.anchored,

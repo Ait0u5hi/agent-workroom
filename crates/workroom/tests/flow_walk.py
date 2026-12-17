@@ -263,6 +263,11 @@ def flow(h, home, repo):
     fresh = h.ok("GET", "/api/record/verify?fresh=1")
     check(again["checked_ts"] == first["checked_ts"] and fresh["checked_ts"] > first["checked_ts"] and fresh["ok"],
           "the page's repeated record check is answered from the last one while nothing changed, and `fresh` checks again", f"{first} {again} {fresh}")
+    h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "One more entry", "prompt": "say hi"})
+    added = h.ok("GET", "/api/record/verify")
+    check(fresh["whole"] and added["ok"] and not added["whole"] and added["entries"] == fresh["entries"] + 1 == added["anchored"],
+          "after an entry is added the next check works out only that entry, going on from the last intact one", f"{fresh} {added}")
+    text = ledger.read_text()
     st = ledger.stat()
     ledger.write_text(text.replace('"decision":"deny"', '"decision":"DENY"', 1))
     os.utime(ledger, ns=(st.st_atime_ns, st.st_mtime_ns))
