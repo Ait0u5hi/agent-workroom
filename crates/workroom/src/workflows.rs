@@ -495,6 +495,26 @@ impl Workflow {
                     });
                 }
             }
+            // An agent or a prompt on a step is started only by a `start_agent` (docs/workflows.md, How a workflow
+            // runs): a step that names one and has none does nothing when an item comes in, which a person who gave
+            // the step an agent would not expect.
+            let starts =
+                s.on.iter()
+                    .any(|(_, acts)| acts.contains(&Action::StartAgent));
+            if !starts && !s.is_final() && (!s.agent.is_empty() || !s.prompt.is_empty()) {
+                let what = if s.agent.is_empty() {
+                    "names a prompt, which only start_agent tells an agent".to_string()
+                } else {
+                    format!("names the agent {}", s.agent)
+                };
+                out.push(Said {
+                    line: s.line,
+                    step: s.id.clone(),
+                    text: format!(
+                        "{what}, and nothing here starts it: no list under on has start_agent, so an item that comes in waits until you write to it (on: enter: [start_agent] starts it when an item comes in)"
+                    ),
+                });
+            }
             let uses =
                 s.on.iter()
                     .any(|(_, acts)| acts.contains(&Action::UseOutcome));
@@ -2791,6 +2811,46 @@ steps:
                 timeout: DEFAULT_TIMEOUT
             }
         );
+    }
+
+    #[test]
+    fn a_step_with_an_agent_that_nothing_starts_is_read_with_a_warning() {
+        // What the graph editor wrote before: an agent on a step, arrows out of it, and no `on`.
+        let idle = PLAIN.replace(
+            "category: active",
+            "category: active\n    agent: planner\n    outcomes:\n      next: done",
+        );
+        let p = parse("plain", &idle).unwrap();
+        assert_eq!(p.warnings.len(), 1, "{:?}", p.warnings);
+        assert_eq!(p.warnings[0].step, "doing");
+        assert!(
+            p.warnings[0].text.contains("names the agent planner")
+                && p.warnings[0].text.contains("nothing here starts it"),
+            "{:?}",
+            p.warnings
+        );
+        // A prompt with no agent is told by start_agent alone, too.
+        let told = PLAIN.replace(
+            "category: active",
+            "category: active\n    prompt: prompts/doing.md",
+        );
+        let p = parse("plain", &told).unwrap();
+        assert!(
+            p.warnings.len() == 1 && p.warnings[0].text.contains("names a prompt"),
+            "{:?}",
+            p.warnings
+        );
+        // A start under any trigger is a start: on entering, or when the person writes.
+        for on in ["enter: [start_agent]", "comment: [start_agent]"] {
+            let started = idle.replace(
+                "    outcomes:",
+                &format!("    on:\n      {on}\n      turn_end: [use_outcome]\n    outcomes:"),
+            );
+            assert_eq!(parse("plain", &started).unwrap().warnings, [], "{on}");
+        }
+        // A final step's agent starts nothing anyway: no word about it.
+        let last = PLAIN.replace("category: done", "category: done\n    agent: planner");
+        assert_eq!(parse("plain", &last).unwrap().warnings, []);
     }
 
     #[test]

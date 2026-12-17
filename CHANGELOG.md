@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A workflow step that is not final, names an agent or a prompt and has no `start_agent` in any list is a warning of
+  its file: an item that comes into it waits there until you write to it. An item's view says, for its step and each
+  step, whether it starts its agent when an item comes in (`starts`).
 - The page's setup has an account step, "Your accounts", after the machine's checks: it lists the logins, API keys and
   model servers agents can run as, says whether each can run a turn now, adds one with the Accounts page's own form, and
   picks what new work runs as (offering the account first when it is not offered). `workroom setup` says what new work

@@ -520,9 +520,11 @@ A workflow is used whole or not at all. A file that cannot be used is listed wit
 each with its line and its step, and no task is made on it; the organization's other workflows still load. The same
 goes for a workflow whose agent's file was removed, or whose prompt is gone.
 
-Three things are said and do not refuse the file: a workflow in which no `done` or `stopped` step can be reached, a
-step that nothing leads to and nobody may move an item into, and an action written after `start_agent`,
-`wait_for_person` or `move_to` in the same list, which is never carried out.
+Four things are said and do not refuse the file: a workflow in which no `done` or `stopped` step can be reached, a
+step that nothing leads to and nobody may move an item into, an action written after `start_agent`,
+`wait_for_person` or `move_to` in the same list, which is never carried out, and a step that is not final, names an
+`agent` or a `prompt` and has no `start_agent` in any list, so that an item that comes in waits there until you write
+to it.
 
 `workroom config workflows` lists every workflow of every organization as the files are now, and ends with 1 when one
 cannot be used.

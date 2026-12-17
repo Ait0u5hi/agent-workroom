@@ -216,6 +216,15 @@ def workflows(base, others):
               and after["task"]["state"] == "idle" and len(after["sessions"]) == 1 and any("Moved from To do to Making" in e["data"].get("text", "") for e in after["events"])
               and after["workflow"]["needs_person"] and "reported no outcome" in after["workflow"]["why"],
               "a person moves a task to a step of its workflow; the step changes, and what the step says happens on entering happens: its agent starts", json.dumps(after["workflow"])[:400])
+        # The item's view says which steps start their agent when an item comes in, so the page can say why an item
+        # waits in one that does not. A step with an agent that nothing starts is read with a warning: it does nothing.
+        seen = after["workflow"]
+        check(seen["step"]["starts"] is True and seen["step"]["agent"] == "writer"
+              and [(s["id"], s["starts"]) for s in seen["steps"]] == [("todo", False), ("dropped", False), ("make", True), ("check", False), ("finished", False)],
+              "an item's view says whether its step, and each step, starts its agent when an item comes in", json.dumps({"step": seen["step"], "steps": seen["steps"]})[:500])
+        quiet = h.ok("POST", "/api/orgs/default/workflows", {"text": WORKFLOW.replace("    on:\n      enter: [start_agent]\n      turn_end: [use_outcome]\n", "", 1), "check": True})
+        check(quiet["ok"] and quiet["written"] is False and [(w["step"], "names the agent writer, and nothing here starts it" in w["text"]) for w in quiet["warnings"]] == [("make", True)],
+              "a step that names an agent and has no start_agent is read with a warning that says so", json.dumps(quiet.get("warnings"))[:400])
         refused = []
         for step, status, why in (("check", 409, "manual: false"), ("nowhere", 400, 'has no step "nowhere"'), ("", 400, "say which step"), ("../x", 400, "has no step")):
             got, said = h.call("POST", f"/api/tasks/{tid}/move", {"step": step})
