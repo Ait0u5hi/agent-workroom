@@ -2793,8 +2793,9 @@ def intake(base, others):
         key_b = h.ok("POST", "/api/hooks/burst/secret")["secret"]
         before = len(record())
         unsigned = [post("/hooks/burst", b"{}", {"content-type": "application/json"})[0] for _ in range(34)]
-        check(unsigned == [401] * 34 and len(record()) == before and h.ok("GET", "/api/hooks")["hooks"][0]["since_start"]["too_many"] == 0,
-              "requests without the key are refused and only counted, however many, and use up nothing of the hook's limit", str(unsigned))
+        unsigned += [post("/hooks/burst", big, {"content-type": "application/json"})[0] for _ in range(34)]
+        check(unsigned == [401] * 34 + [413] * 34 and len(record()) == before and h.ok("GET", "/api/hooks")["hooks"][0]["since_start"]["too_many"] == 0,
+              "requests without the key, too large ones too, are refused and only counted, however many, and use up nothing of the hook's limit", str(unsigned))
         taken = [post("/hooks/burst", b"{}", signed(key_b, b"{}", f"burst_{i}"))[0] for i in range(31)]
         still = post("/hooks/inbox", b"{\"n\": 3}", signed(secret, b"{\"n\": 3}", "msg_3"))
         burst = [x for x in h.ok("GET", "/api/hooks")["hooks"] if x["id"] == "burst"][0]

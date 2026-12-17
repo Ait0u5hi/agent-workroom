@@ -14,6 +14,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   check runs its later parts side by side, each with a Workroom of its own (`make test-flow FLOW_JOBS=4`, the default;
   `FLOW_JOBS=1` for one after another), and the page checks run three at a time (`PAGE_JOBS`). A pull request's title
   and body are checked first, so a refused word is said in seconds. Only main writes the Rust cache.
+- A webhook request that says it is larger than a hook takes no longer uses up the hook's thirty requests a minute.
+  Such requests are not read, so nobody knows they are signed: thirty of them from anyone kept the real sender out
+  for a minute. They are counted as refused, like every other request without the hook's key.
 - `workroom doctor` warns when `SSL_CERT_FILE` or `SSL_CERT_DIR` is set: a key account's place is then checked
   against the certificate authorities they name, in place of this machine's own store.
 - When a running task's key account has no usable key (it was removed, or its file cannot be used), the agent is
