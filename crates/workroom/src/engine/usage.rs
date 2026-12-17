@@ -356,11 +356,15 @@ fn unchunk(mut body: &[u8]) -> Vec<u8> {
             break;
         };
         let start = eol + 2;
-        if n == 0 || body.len() < start + n {
+        // The size is the server's word: one past what this answer holds ends it, however large.
+        let Some(end) = start
+            .checked_add(n)
+            .filter(|&end| n > 0 && end <= body.len())
+        else {
             break;
-        }
-        out.extend_from_slice(&body[start..start + n]);
-        body = body.get(start + n + 2..).unwrap_or(&[]);
+        };
+        out.extend_from_slice(&body[start..end]);
+        body = body.get(end + 2..).unwrap_or(&[]);
     }
     out
 }
@@ -405,6 +409,19 @@ fn status_of(head: &[u8]) -> Option<u16> {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    #[test]
+    fn a_chunk_size_past_what_the_answer_holds_ends_the_body_without_a_panic() {
+        // A size so large that adding it to the start overflows: the server's word, not this program's arithmetic.
+        assert_eq!(unchunk(b"ffffffffffffffff\r\nabc\r\n0\r\n\r\n"), b"");
+        assert_eq!(unchunk(b"2\r\nab\r\nffffffffffffffff\r\nabc\r\n"), b"ab");
+        assert_eq!(
+            unchunk(b"5\r\nab\r\n"),
+            b"",
+            "a chunk cut short is not taken"
+        );
+        assert_eq!(unchunk(b"2\r\nab\r\n1\r\nc\r\n0\r\n\r\n"), b"abc");
+    }
 
     #[test]
     fn a_version_is_the_first_three_numbers_of_the_line() {

@@ -201,14 +201,7 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
         let files: usize = tracked.iter().map(|(_, n)| n).sum();
         let mut lines: Vec<String> = tracked
             .iter()
-            .map(|(f, _)| {
-                let name = f.rsplit('/').next().unwrap_or(f);
-                if name == "target" {
-                    "/target/".to_string()
-                } else {
-                    format!("{name}/")
-                }
-            })
+            .map(|(f, _)| worktree::ignore_line(f.rsplit('/').next().unwrap_or(f)))
             .collect();
         lines.sort();
         lines.dedup();
@@ -224,7 +217,7 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
         fix.extend(
             tracked
                 .iter()
-                .map(|(f, _)| format!("git rm -r --cached {}", shell_word(f))),
+                .map(|(f, _)| format!("git rm -r --cached -- {}", worktree::shell_word(f))),
         );
         if lines.is_empty() {
             fix.push("Then commit.".to_string());
@@ -312,19 +305,6 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
         (None, false) => {}
     }
     out
-}
-
-/// A path as it is typed after a command in a shell: as it is when it needs no quoting, else in single quotes.
-fn shell_word(path: &str) -> String {
-    if !path.is_empty()
-        && path
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-/+=:@,".contains(&b))
-    {
-        path.to_string()
-    } else {
-        format!("'{}'", path.replace('\'', r"'\''"))
-    }
 }
 
 fn size(bytes: u64) -> String {
@@ -466,8 +446,8 @@ mod tests {
             out.fix,
             vec![
                 "Take them out of git, keeping the files on disk, in this folder:",
-                "git rm -r --cached __pycache__",
-                "git rm -r --cached tests/__pycache__",
+                "git rm -r --cached -- __pycache__",
+                "git rm -r --cached -- tests/__pycache__",
                 "Add these lines to .gitignore, then commit both:",
                 "__pycache__/",
             ]
@@ -494,6 +474,34 @@ mod tests {
         git(&t.0, &["commit", "-q", "-m", "no pyc"]);
         let checks = super::checks(&t.0, &Ok(()));
         assert_eq!(find(&checks, "build output").unwrap().status, Status::Pass);
+    }
+
+    #[test]
+    fn the_commands_to_take_committed_build_output_out_work_on_a_folder_whose_name_starts_with_a_dash(
+    ) {
+        let t = repo("py-dash", &[("app.py", "print(1)\n")]);
+        let d = t.0.join("-odd dir/__pycache__");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("m.pyc"), "x").unwrap();
+        git(&t.0, &["add", "-A"]);
+        git(&t.0, &["commit", "-q", "-m", "with pyc"]);
+        let checks = checks(&t.0, &Ok(()));
+        let out = find(&checks, "build output").unwrap();
+        let commands: Vec<&String> = out.fix.iter().filter(|l| l.starts_with("git ")).collect();
+        assert_eq!(commands.len(), 1, "{:?}", out.fix);
+        // Run as the person would paste it: without `--` git reads the name as an option.
+        let ran = std::process::Command::new("sh")
+            .args(["-c", commands[0]])
+            .current_dir(&t.0)
+            .output()
+            .unwrap();
+        assert!(
+            ran.status.success(),
+            "{}: {}",
+            commands[0],
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        assert!(d.join("m.pyc").is_file(), "the files stay on disk");
     }
 
     #[test]

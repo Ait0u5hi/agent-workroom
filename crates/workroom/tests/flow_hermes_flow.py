@@ -75,8 +75,7 @@ def hermes_flow(base, others):
                             f"exists {data / 'hermes-agent' / 'fake_acp.py'}", "exists /etc/hermes/config.yaml",
                             "bash cat /etc/hermes/config.yaml; touch /etc/hermes/config.yaml && echo wrote-managed || echo managed-is-read-only",
                             "write hello.txt hi"])
-        t = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Hermes", "prompt": prompt, "kind": "hq"})["id"]
-        h.ok("POST", f"/api/tasks/{t}/start")
+        t = h.new_task(project, prompt, title="Hermes", kind="hq", start=True)
         v = answer_all(h, t)
         said = "\n".join(says(v))
         sid = v["sessions"][0]["id"]

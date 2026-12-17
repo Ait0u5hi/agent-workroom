@@ -486,21 +486,28 @@ export function edit(text: string, o: Op): string {
 export function renamable(step: Step, oldName: string, saved: string[]): boolean {
   if (saved.includes(step.id)) return false;
   const base = newId(oldName, []);
-  return step.id === base || new RegExp(`^${esc(base)}-\\d+$`).test(step.id);
+  const n = /-(\d+)$/.exec(step.id)?.[1];
+  return step.id === base || (n !== undefined && Number(n) >= 2 && step.id === numbered(base, Number(n)));
+}
+
+// The longest word the workflow format takes for an id (MAX_WORD in workflows.rs).
+export const MAX_WORD = 40;
+// `base` with a number after it, cut first so the whole stays a word the format takes: as the program numbers a named
+// agent's id (36 characters of the name, then `-2`, `-3`...).
+export function numbered(base: string, n: number): string {
+  const end = `-${n}`;
+  return `${base.slice(0, MAX_WORD - end.length).replace(/-+$/, "")}${end}`;
 }
 
 // An id for a new step from its name: lower-case letters, digits and dashes, starting with a letter, not taken.
 export function newId(name: string, taken: string[]): string {
-  let base = name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+|-+$/g, "").slice(0, 40) || "step";
-  if (!/^[a-z]/.test(base)) base = `s-${base}`;
-  let id = base;
-  for (let n = 2; taken.includes(id); n++) id = `${base}-${n}`;
-  return id;
+  const base = name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+|-+$/g, "").slice(0, MAX_WORD).replace(/-+$/, "") || "step";
+  return freeWord(taken, base);
 }
 
 export function freeWord(taken: string[], base = "next"): string {
   let w = base;
-  for (let n = 2; taken.includes(w); n++) w = `${base}-${n}`;
+  for (let n = 2; taken.includes(w); n++) w = numbered(base, n);
   return w;
 }
 

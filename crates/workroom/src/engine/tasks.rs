@@ -2,18 +2,10 @@
 
 use super::*;
 
-/// The folder a person named for a project, by its real path.
+/// The folder a person named for a project, by its real path: as a folder is named when a project is added any other
+/// way (`adding::real_folder`), so a path typed from the home folder (`~/code/app`) is taken here as it is there.
 fn project_folder(body: &Value) -> R<PathBuf> {
-    let path = body["path"].as_str().unwrap_or("").trim();
-    if !path.starts_with('/') {
-        return Err(no(400, "give the project's folder as an absolute path"));
-    }
-    let real = std::fs::canonicalize(path)
-        .map_err(|_| no(400, format!("{path} is not a folder on this machine")))?;
-    if !real.is_dir() {
-        return Err(no(400, format!("{path} is not a folder")));
-    }
-    Ok(real)
+    adding::real_folder(body["path"].as_str().unwrap_or(""))
 }
 
 /// What made a task, when a person did not make it by hand.

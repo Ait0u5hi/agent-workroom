@@ -140,7 +140,7 @@ def accounts(base, others):
         prompt = "signinwait 1 sign-in\nbash cat /run/workroom-login/credentials.json"
         tb = h.ok("POST", "/api/tasks", {"project_id": project, "title": "On b", "prompt": prompt, "kind": "b"})
         td = h.ok("POST", "/api/tasks", {"project_id": project, "title": "On the default", "prompt": prompt})
-        later = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Later", "prompt": "argv", "kind": "b"})["id"]
+        later = h.new_task(project, "argv", title="Later", kind="b")
         for t in (tb, td):
             h.ok("POST", f"/api/tasks/{t['id']}/start")
         vb, vd = h.wait(tb["id"], idle), h.wait(td["id"], idle)
@@ -205,8 +205,7 @@ def accounts(base, others):
               "a task whose account was removed does not run: it is not started with another login", str(outcomes)[:500])
         status, said = h.call("POST", "/api/tasks", {"project_id": project, "title": "Gone", "prompt": "argv", "kind": "b"})
         check(status == 400, "and no new task can choose it", str(said))
-        t2 = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Still", "prompt": "signinwait 1 sign-in"})["id"]
-        h.ok("POST", f"/api/tasks/{t2}/start")
+        t2 = h.new_task(project, "signinwait 1 sign-in", title="Still", start=True)
         check("sign-in read: default sign-in" in says(h.wait(t2, idle)), "the default login still runs")
         h.kill(signal.SIGTERM)
 

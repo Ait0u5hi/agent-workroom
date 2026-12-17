@@ -27,15 +27,14 @@ def live_stream(base, others):
         reader = threading.Thread(target=listen, daemon=True)
         reader.start()
         prompt = "quiet\n" + "\n".join(["read README.md"] * 80)
-        tasks = [h.ok("POST", "/api/tasks", {"project_id": project, "title": f"Reads {i}", "prompt": prompt})["id"] for i in range(6)]
+        tasks = [h.new_task(project, prompt, title=f"Reads {i}") for i in range(6)]
         starts = [threading.Thread(target=h.ok, args=("POST", f"/api/tasks/{t}/start")) for t in tasks]
         for s in starts: s.start()
         for s in starts: s.join()
         for t in tasks:
             h.wait(t, lambda v: idle(v) and v["turns"], secs=120)
         # One more event, after all of theirs, so the reader has read everything before it stops.
-        last = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Last", "prompt": "say done"})["id"]
-        h.ok("POST", f"/api/tasks/{last}/start")
+        last = h.new_task(project, "say done", title="Last", start=True)
         h.wait(last, lambda v: idle(v) and v["turns"])
         done.set()
         wanted = [e["id"] for t in tasks for e in h.task(t)["events"]]
