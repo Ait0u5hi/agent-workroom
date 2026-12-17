@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A project that names a workflow for its new tasks is no longer put in an organization without that workflow.
+  Before, the move was saved and every new task of the project was then refused. `POST /api/projects/N/org` and
+  `workroom config project DIR set org ID` (and `unset org`) now refuse it, and say to name another workflow first.
 - A step of the built-in organization's workflow can no longer read another organization's prompt through a link
   (`prompts -> orgs/other/prompts`): a prompt whose real place is under `orgs/` is refused, as one written with that
   path already was.

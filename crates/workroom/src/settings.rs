@@ -2467,6 +2467,13 @@ fn change_project_org(settings: &mut Settings, dir: &str, new: Option<&str>) -> 
             return ExitCode::FAILURE;
         }
     }
+    // The workflow the project names for its new tasks must be one of the organization it goes to, or no task
+    // of it could be made.
+    let to = new.unwrap_or(crate::orgs::DEFAULT);
+    if let Err(why) = workflow_goes_with(settings, dir, to) {
+        eprintln!("workroom config: not saved: {why}");
+        return ExitCode::FAILURE;
+    }
     // The built-in organization is the one a project is in without the key.
     settings.put_project_org(dir, new.filter(|id| *id != crate::orgs::DEFAULT));
     let saved = check_all(settings, None).and_then(|()| settings.save());
@@ -2485,6 +2492,22 @@ fn change_project_org(settings: &mut Settings, dir: &str, new: Option<&str>) -> 
             ExitCode::FAILURE
         }
     }
+}
+
+/// Whether the workflow the project in `dir` names for its new tasks, when it names one, is one the organization
+/// `org` has and can use: a project is not put in an organization where no task of it could be made.
+pub(crate) fn workflow_goes_with(settings: &Settings, dir: &str, org: &str) -> Result<(), String> {
+    let Some(id) = settings.project_workflow(dir) else {
+        return Ok(());
+    };
+    let Some(root) = crate::orgs::root() else {
+        return Ok(());
+    };
+    crate::workflows::named_usable(&root, org, &id).map_err(|why| {
+        format!(
+            "the project names the workflow {id:?} for its new tasks, and {why}. Name one of that organization's workflows first (workroom config project DIR set workflow ID), or none (unset workflow)"
+        )
+    })
 }
 
 /// `workroom config project DIR set workflow ID`: the workflow must be one of the project's organization that

@@ -173,6 +173,7 @@ def main():
         messages(base, others)
         prompt_files(base, others)
         workflow_edges(base, others)
+        org_edges(base, others)
     finally:
         for one in [h] + others:
             if one.proc and one.proc.poll() is None:
@@ -5515,6 +5516,41 @@ def workflow_edges(base, others):
     except Exception as e:
         import traceback
         check(False, "the workflow edge checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")
+
+
+def org_edges(base, others):
+    """A project, its organization and the workflow it names stay in step: a project does not go to an organization
+    that lacks the workflow its new tasks get."""
+    try:
+        cfg = base / "oe-settings" / "config.toml"
+        root = cfg.parent
+        root.mkdir(parents=True)
+        h = Workroom(base / "h-oe", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
+        repo = new_repo(base / "repo-oe")
+        pa = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
+        config = lambda *words: subprocess.run([WORKROOM, "config", "project", str(repo.resolve()), *words], env=h.env, capture_output=True, text=True)
+        triage = workflow_yaml("triage", "open", step_yaml("open", "Open", "backlog"), step_yaml("closed", "Closed", "done"))
+        h.ok("POST", "/api/orgs/default/workflows", {"text": triage})
+        h.ok("POST", "/api/orgs", {"id": "desk", "name": "Desk"})
+        h.ok("POST", f"/api/projects/{pa}/workflow", {"workflow": "triage"})
+        settings_before = cfg.read_text()
+        status, said = h.call("POST", f"/api/projects/{pa}/org", {"org": "desk"})
+        by_hand = config("set", "org", "desk")
+        check(status == 409 and 'names the workflow "triage"' in said.get("error", "") and by_hand.returncode != 0
+              and 'names the workflow "triage"' in by_hand.stderr and cfg.read_text() == settings_before
+              and h.call("POST", "/api/tasks", {"project_id": pa, "title": "Still", "prompt": "x"})[0] == 200,
+              "a project that names a workflow is not put in an organization that has none of that id, from the page or the command line",
+              f"{status} {said} {by_hand.stderr}")
+        h.ok("POST", "/api/orgs/desk/workflows", {"text": triage})
+        h.ok("POST", f"/api/projects/{pa}/org", {"org": "desk"})
+        t = h.ok("POST", "/api/tasks", {"project_id": pa, "title": "Moved", "prompt": "x"})
+        h.ok("POST", "/api/orgs/default/workflows/triage/remove")
+        back = config("unset", "org")
+        check((t["org"], t["workflow"]) == ("desk", "triage") and back.returncode != 0 and "has no workflow" in back.stderr,
+              "where the organization has it, the project goes; back to one that has lost it, it does not", t["workflow"] + back.stderr)
+    except Exception as e:
+        import traceback
+        check(False, "the organization edge checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")
 
 
 if __name__ == "__main__":

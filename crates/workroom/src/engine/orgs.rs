@@ -341,6 +341,8 @@ impl Engine {
         if before.project_org(&dir) == org {
             return self.project_settings_view(project_id);
         }
+        // The workflow it names for its new tasks goes with it, or no task of it could be made there.
+        crate::settings::workflow_goes_with(&before, &dir, org).map_err(|why| no(409, why))?;
         let mut after = before.clone();
         after.put_project_org(&dir, Some(org).filter(|o| *o != DEFAULT));
         crate::settings::check_all(&after, None)

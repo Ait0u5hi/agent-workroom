@@ -411,6 +411,10 @@ workroom config project /srv/work/letter set org newsroom    # refused when ther
 workroom config project /srv/work/letter unset org           # back in the built-in one
 ```
 
+A project that names a workflow for its new tasks (`workflow = "ID"`) is put only in an organization that has a
+workflow of that id it can use: elsewhere no task of it could be made. The change is refused, from the page and the
+command line, with the reason; name another workflow first, or none.
+
 A task is made in its project's organization and can be started as one of that organization's named agents, not as
 another's. A quick chat has no project of yours, so it is in the built-in organization, unless the request that
 starts it names one (`"org": "newsroom"`). A task keeps the organization it was made in: putting its project in
@@ -439,7 +443,7 @@ Over the API, each change in the record, by the person:
 | `POST /api/orgs/ID/remove` | Remove its `org.md` and its named agents' files; the record keeps what each said. Refused while a project is in it, and for `default`. Other files you keep in the folder are left, and the folder with them |
 | `GET /api/orgs/ID/agents`, `POST /api/orgs/ID/agents`, `POST /api/orgs/ID/agents/AGENT`, `POST /api/orgs/ID/agents/AGENT/remove` | The organization's named agents, as the [`/api/agents` requests below](#named-agents) are for the built-in one |
 | `GET /api/agents?project=N` | The named agents a task on project N can be started as: those of its organization |
-| `POST /api/projects/N/org` | Put project N in an organization: `{"org": "newsroom"}`, or `default` |
+| `POST /api/projects/N/org` | Put project N in an organization: `{"org": "newsroom"}`, or `default`. Refused (409) when the project names a workflow that organization does not have or cannot use |
 
 `workroom config` writes only which organization a project is in; to make or change an organization without the API,
 make the folder and write the files. A change made in a text editor is not in the record; what a task was made with

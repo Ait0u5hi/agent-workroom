@@ -1673,6 +1673,18 @@ pub fn load(root: &Path, org: &str, id: &str) -> Option<Listed> {
     file.is_file().then(|| read_file(root, org, file))
 }
 
+/// Whether a project of the organization `org` can name the workflow `id` for its new tasks: the organization has
+/// it, and it can be used. Says why not.
+pub fn named_usable(root: &Path, org: &str, id: &str) -> Result<(), String> {
+    match load(root, org, id) {
+        None => Err(format!("the organization {org:?} has no workflow {id:?}")),
+        Some(l) => l
+            .usable()
+            .map(|_| ())
+            .map_err(|why| format!("the workflow {id:?} cannot be used: {why}")),
+    }
+}
+
 /// The workflow a new task of an organization gets where its project names none: the organization's
 /// `default.yaml` when it is there, else the built-in one.
 pub fn default_of(root: &Path, org: &str) -> &'static str {
