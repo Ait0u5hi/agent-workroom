@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A stop while Workroom writes to the record (a crash, a kill, the power going) no longer leaves the record reading as
+  tampered with for good. Each entry is put down in the database as intended before its line is written, and the next
+  write finishes it (its hash copied to the anchor) or, when only part of the line reached the file, cuts that part
+  and keeps it beside the record as `ledger.ndjson.cut-N`; a `record.repair` entry says which. Nothing else is ever
+  repaired: this reverses, for that one line only, "appending never repairs a damaged file".
 - An account added on the Accounts page is offered for new tasks at once, as most tools list a login once it is added;
   "Offer it for new tasks" in the Add dialog turns that off, and each row has an "Offered for new tasks" switch (both
   write `agent.kinds`, and "Before you start" asks again when it widens what runs). A model server you add is no
