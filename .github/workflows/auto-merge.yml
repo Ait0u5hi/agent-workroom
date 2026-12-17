@@ -1,9 +1,14 @@
-# Merges small agent pull requests on their own. A pull request merges only when
-# it comes from a claude/ branch in this repository, is not a draft, changes at
-# most 5 files and 100 lines, touches no protected path (workflows, dependency
-# and lock files, auth, crypto, secrets, licences), and every check on its head
-# commit passed. Everything else waits for a person. fleet/ branches are left
-# to the fleet publish gate.
+# Merges agent pull requests on their own once they are green: a pull request
+# merges only when it comes from a claude/ branch in this repository, is not a
+# draft, changes at most 60 files and 4000 lines, touches no protected path
+# (workflows, Makefile, dependency and lock files, auth, crypto, secrets,
+# licences), and every check on its head commit passed. Everything else waits
+# for a person. fleet/ branches are left to the fleet publish gate.
+#
+# The caps were 5 files and 100 lines until Dec 17: then 8 of the last 30
+# merged pull requests fitted, and the rest waited for a person to press merge
+# after CI was already green. The protected paths, which carry the supply-chain
+# and security risk, are unchanged.
 #
 # `workflows:` lists every workflow that runs on pull requests here; keep it in
 # step when one is added or renamed.
@@ -35,3 +40,6 @@ jobs:
       checks: read
       statuses: read
     uses: Ait0u5hi/gh-workflows/.github/workflows/reusable-auto-merge.yml@a8d5e9fd71bda9f88cf8ee7e170e6a39fed70be1
+    with:
+      max-files: 60
+      max-lines: 4000

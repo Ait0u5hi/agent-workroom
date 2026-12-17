@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Agent pull requests merge on their own when green up to 60 files and 4000 changed lines (was 5 files and 100
+  lines). Workflows, the Makefile, dependency and lock files, and security-named paths still wait for a person.
 - An account that reaches its usage limit rests until the limit resets, instead of failing turn after turn. The turn
   Claude Code's limit cut says so and when the limit resets; the account shows until when it rests; another turn on
   it is refused with that time; and the cut turn starts again by itself after the reset, in the same conversation.
