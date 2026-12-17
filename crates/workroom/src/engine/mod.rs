@@ -212,9 +212,14 @@ fn allowed_rows(rows: Vec<Value>) -> Value {
         .collect()
 }
 
-/// The words offered for "always allow" on a request to run a command, when there are any to offer.
-fn offered_prefix(tool: &str, input: &Value) -> Option<String> {
-    rules::command_of(tool, input).and_then(|c| rules::suggest_prefix(&c))
+/// The words offered for "always allow" on a request to run a command, when there are any to offer: words a grant of
+/// which, with the task's grants, would let this command through under its agent's rules (`rules::suggest_prefix`).
+fn offered_prefix(
+    tool: &str,
+    input: &Value,
+    (grants, rules): &(Vec<rules::Grant>, rules::Rules),
+) -> Option<String> {
+    rules::command_of(tool, input).and_then(|c| rules::suggest_prefix(tool, &c, grants, rules))
 }
 
 fn summarize(tool: &str, input: &Value) -> String {
@@ -1008,6 +1013,16 @@ impl Engine {
         .collect()
     }
 
+    /// What a task allows now: its grants and those of its project, and its agent's rules (the defaults when the
+    /// settings cannot be read, as then the task's requests are refused anyway).
+    fn allowed_now(&self, task_id: i64) -> (Vec<rules::Grant>, rules::Rules) {
+        let rules = self
+            .agent_of_task(task_id)
+            .map(|a| a.rules)
+            .unwrap_or_default();
+        (self.grants(task_id), rules)
+    }
+
     // ------------------------------------------------------------------ reading
 
     pub fn state(&self) -> R<Value> {
@@ -1074,7 +1089,9 @@ impl Engine {
                 json!({"ts": a["ts"], "kind": a["kind"], "data": clip_value(&data.unwrap_or(Value::Null), 200)})
             });
         }
-        // Every request and question that waits on the person, oldest first, with one line on what it is about.
+        // Every request and question that waits on the person, oldest first, with one line on what it is about, and
+        // the words offered for "always allow" under its task's rules.
+        let mut allowed_of: HashMap<i64, (Vec<rules::Grant>, rules::Rules)> = HashMap::new();
         let waiting: Vec<Value> = waiting
             .into_iter()
             .map(|mut w| {
@@ -1083,7 +1100,15 @@ impl Engine {
                     .and_then(|s| serde_json::from_str::<Value>(s).ok())
                     .unwrap_or(Value::Null);
                 w["what"] = json!(summarize(w["tool"].as_str().unwrap_or(""), &input));
-                w["prefix"] = json!(offered_prefix(w["tool"].as_str().unwrap_or(""), &input));
+                let task_id = w["task_id"].as_i64().unwrap_or(0);
+                let allowed = allowed_of
+                    .entry(task_id)
+                    .or_insert_with(|| self.allowed_now(task_id));
+                w["prefix"] = json!(offered_prefix(
+                    w["tool"].as_str().unwrap_or(""),
+                    &input,
+                    allowed
+                ));
                 if let Some(o) = w.as_object_mut() {
                     o.remove("input");
                 }
@@ -1295,12 +1320,22 @@ impl Engine {
             .remove(&task_id)
             .unwrap_or(Value::Null);
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+        // The words offered for "always allow" are those that would cover the command, with what the task allows.
+        let allowed = if perms.is_empty() {
+            (Vec::new(), rules::Rules::default())
+        } else {
+            self.allowed_now(task_id)
+        };
         for p in perms.iter_mut() {
             let input = p["input"]
                 .as_str()
                 .and_then(|s| serde_json::from_str(s).ok())
                 .unwrap_or(Value::Null);
-            p["prefix"] = json!(offered_prefix(p["tool"].as_str().unwrap_or(""), &input));
+            p["prefix"] = json!(offered_prefix(
+                p["tool"].as_str().unwrap_or(""),
+                &input,
+                &allowed
+            ));
             p["input"] = input;
         }
         let chat = project["kind"] == chats::CHATS;

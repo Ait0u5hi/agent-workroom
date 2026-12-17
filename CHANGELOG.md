@@ -4,6 +4,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- "Always allow" by a command's words holds for what it was offered on. One command with a redirection this check
+  reads through (`cargo test 2>&1`, `cargo test >/dev/null`, `make < in`) is now covered by the words it starts with;
+  before, they were offered but the command asked again every time. Words are offered only when, allowed, they let
+  that very line through under the task's rules and what it already allows: with `rules.read_commands` at `ask`,
+  `cd x && cargo test | tail` is offered no words, where "cargo test" was offered and never applied. A command with
+  a brace, a quote or a carriage return after its second word (`cargo run -- '{}'`) no longer stops Workroom when a
+  request to run it is shown.
 - The network proxy no longer joins a listed name to an address of this machine, a link-local address (a cloud's
   metadata service) or a multicast one. Before, a listed domain whose DNS answer became 127.0.0.1 opened a tunnel to
   this machine, Workroom's own page included, which trusts this user's programs without a password. An address
