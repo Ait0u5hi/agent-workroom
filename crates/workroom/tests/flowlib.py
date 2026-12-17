@@ -1,7 +1,7 @@
 """What every part of the flow check (flow.py) shares: the check count and check(), the Workroom under test,
 git and process helpers, the stand-ins' paths, and every other name more than one part uses. The count lives
 here alone: a part calls check(); flow.py adds the counts of the parts it runs beside it to flowlib.checks."""
-import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import json, os, pathlib, re, signal, subprocess, sys, time, urllib.request, urllib.error
 
 WORKROOM = str(pathlib.Path(sys.argv[1]).resolve())
 FAKE = str(pathlib.Path(__file__).resolve().parent / "fake_claude.py")
@@ -86,6 +86,18 @@ class Workroom:
         raise AssertionError(f"timed out on task {tid}: state={view['task']['state']} note={view['task']['note']!r} "
                              f"pending={len(view['permissions'])} last={[(e['kind'], e['data']) for e in view['events'][-4:]]}")
 
+    def entries(self, action=None, task=None, prefix=None, limit=100000):
+        """The record's entries, oldest first: all of them, or a task's (`task`), of one action (`action`) or of the
+        actions whose names start with `prefix`. The API gives the newest 500 unless asked for more, which would drop
+        older entries without a word, so this asks for `limit`."""
+        query = f"?limit={limit}" + (f"&task={task}" if task is not None else "")
+        return [e for e in self.ok("GET", "/api/record" + query)["entries"]
+                if (action is None or e["action"] == action) and (prefix is None or e["action"].startswith(prefix))]
+
+    def acted(self, task, name):
+        """The record's `workflow.action` entries of a task for one action of its workflow (start_agent, run_command...)."""
+        return [e for e in self.entries("workflow.action", task=task) if e["detail"]["action"] == name]
+
     def kill(self, sig=signal.SIGKILL):
         self.proc.send_signal(sig)
         self.proc.wait(timeout=10)
@@ -148,7 +160,20 @@ def new_repo(path):
 
 
 def record_of(h, task, action):
-    return [e["detail"] for e in h.ok("GET", f"/api/record?task={task}")["entries"] if e["action"] == action]
+    return [e["detail"] for e in h.entries(action, task=task)]
+
+
+def until(fn, what, secs=40, every=0.2):
+    """Ask `fn()` until it gives something true, and return that; after `secs` seconds fail as Workroom.wait does,
+    naming `what` and the last answer."""
+    end = time.time() + secs
+    got = None
+    while time.time() < end:
+        got = fn()
+        if got:
+            return got
+        time.sleep(every)
+    raise AssertionError(f"timed out waiting for {what}: last {str(got)[:300]}")
 
 
 def answer_all(h, tid, decision="allow"):

@@ -1,7 +1,7 @@
 """The flow check's `tidy` part, in a Workroom of its own: `flow.py WORKROOM --only tidy` runs it alone.
 What the parts share is in flowlib.py."""
 import pathlib, signal, sqlite3, time
-from flowlib import check, git, idle, new_repo, record_of, Workroom
+from flowlib import check, git, idle, new_repo, record_of, until, Workroom
 
 
 def tidy(base, others):
@@ -65,10 +65,7 @@ def tidy(base, others):
         con.commit(); con.close()
         h2 = Workroom(home).start(); others.append(h2)
         h.proc, h.url = h2.proc, h2.url
-        end, swept = time.time() + 60, []
-        while time.time() < end and not swept:
-            swept = [e["detail"] for e in h.ok("GET", "/api/record?limit=100000")["entries"] if e["action"] == "workroom.tidy"]
-            time.sleep(0.5)
+        swept = until(lambda: [e["detail"] for e in h.entries("workroom.tidy")], "the tidy after a start", 60, 0.5)
         check(swept and swept[0]["tasks"] == [{"task": b, "worktree_removed": True, "branch_removed": True}] and not wt_b.exists() and not has_branch(br_b)
               and wt_a.is_dir(), "after a start, Workroom clears a merged task's worktree and branch that were left, and writes what it cleared; an open task keeps its own",
               str(swept))

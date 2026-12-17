@@ -4,18 +4,13 @@
 import { startWorkroom, sleep } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-workflow-edits");
-const { b, ok, get, post } = w;
+const { b, ok, get, post, press } = w;
 const pid = w.project.id;
 const node = (id) => `.react-flow__node[data-id="${id}"]`;
 const view = (id, org = "default") => get(`/api/orgs/${org}/workflows/${id}`);
 const hash = () => b.evaluate("location.hash");
 const toast = () => b.evaluate("document.querySelector('#toast')?.hidden ? '' : document.querySelector('#toast')?.innerText ?? ''");
 // A menu item, a dialog's button or any element by its words, clicked.
-const press = async (css, words) => {
-  await b.until(`[...document.querySelectorAll(${JSON.stringify(css)})].some((e) => e.innerText.trim() === ${JSON.stringify(words)})`, `${words} to be there`);
-  await b.evaluate(`[...document.querySelectorAll(${JSON.stringify(css)})].find((e) => e.innerText.trim() === ${JSON.stringify(words)}).click()`);
-  await sleep(250);
-};
 // A field that is kept when it is left: typed, then Enter.
 const fill = async (css, text) => { await b.type(css, text); await b.key("Enter"); await sleep(150); };
 const saved = () => b.until(`document.querySelector('#wf-save')?.innerText.includes('Saved')`, "the save");
@@ -119,8 +114,8 @@ try {
     // A step removed that a step's only action moves to: the action goes, and the trigger left with none with it.
     await fresh("remove-target");
     await b.evaluate(`document.querySelector(${JSON.stringify(node("gone"))}).click()`);
-    await press("#wf-panel button", "Remove step");
-    await press("[role=alertdialog] button", "Remove");
+    await press("Remove step", "#wf-panel button");
+    await press("Remove", "[role=alertdialog] button");
     await b.gone(node("gone"));
     await b.click("#wf-save");
     await saved().catch(() => {});
@@ -169,7 +164,7 @@ try {
     ok((await view("timed")).workflow?.schedules?.length === 1, "a workflow with a schedule is there to copy");
     await w.open("workflows");
     await b.tap("#wf-list [data-workflow=timed] [aria-label^='More for']");
-    await press("[role=menuitem]", "Copy");
+    await press("Copy", "[role=menuitem]");
     await b.wait("#wf-new-name");
     await b.type("#wf-new-name", "Timed copy");
     await b.wait("#wf-new-schedules", 5000).catch(() => {});
@@ -210,7 +205,7 @@ try {
       "a link to another organization's workflow opens it, also when the organization chosen before is gone", await hash());
     // Another organization chosen in the left column takes the page back to its list.
     await b.click("#org-switch");
-    await press("[data-org=default]", "Default");
+    await press("Default", "[data-org=default]");
     await b.until("location.hash === '#workflows'", "the list", 5000).catch(() => {});
     ok((await hash()) === "#workflows", "choosing another organization in the left column goes back to the list", await hash());
   });

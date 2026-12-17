@@ -1,6 +1,6 @@
 """The flow check's `quiet_turns` part, in a Workroom of its own: `flow.py WORKROOM --only quiet_turns` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import pathlib, signal, time
 from flowlib import check, idle, new_repo, Workroom
 
 

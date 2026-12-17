@@ -1,6 +1,6 @@
 """The flow check's `workflow_edges` part, in a Workroom of its own: `flow.py WORKROOM --only workflow_edges` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import json, pathlib, time
 from flowlib import check, idle, new_repo, rested, says, step_yaml, workflow_yaml, Workroom
 
 
@@ -14,8 +14,6 @@ def workflow_edges(base, others):
         (root / "agents" / "builder.md").write_text("---\nname: Builder\nkind: claude\nmodel: opus\n---\nbuild-rule\n")
         h = Workroom(base / "h-we", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
         pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-we"))})["id"]
-        entries = lambda task, action: [e for e in h.ok("GET", f"/api/record?task={task}&limit=2000")["entries"] if e["action"] == action]
-        acted = lambda task, name: [e for e in entries(task, "workflow.action") if e["detail"]["action"] == name]
         new = lambda title, workflow, prompt="say hi": h.ok("POST", "/api/tasks", {"project_id": pa, "title": title, "prompt": prompt, "workflow": workflow})["id"]
         move = lambda task, step: h.ok("POST", f"/api/tasks/{task}/move", {"step": step})
         at = lambda step: (lambda v: v["task"]["step"] == step and rested(v))
@@ -31,10 +29,10 @@ def workflow_edges(base, others):
         v = h.wait(b, lambda v: v["task"]["state"] == "working" and v["workflow"]["children"])
         move(v["workflow"]["children"][0]["id"], "closed")
         v = h.wait(b, lambda v: rested(v) and len(v["turns"]) == 2, secs=60)
-        late = acted(b, "start_agent")
+        late = h.acted(b, "start_agent")
         check(not v["workflow"]["needs_person"] and [t["state"] for t in v["turns"]] == ["done", "done"]
               and [(e["detail"]["by"], e["detail"]["result"]) for e in late] == [("create", "started"), ("children_done", "started")]
-              and entries(b, "workflow.flag") == [],
+              and h.entries("workflow.flag", task=b) == [],
               "the items an item made end while its agent is at work: what follows waits for the turn to end and then runs, not refused over it",
               json.dumps([v["workflow"]["why"], [e["detail"] for e in late]])[:600])
 
@@ -50,7 +48,7 @@ def workflow_edges(base, others):
         still = h.task(g)["task"]["step"]
         move(g, "gather")
         v = h.wait(g, at("end"), secs=20)
-        last = entries(g, "task.move")[-1]["detail"]
+        last = h.entries("task.move", task=g)[-1]["detail"]
         check(still == "split" and (last["from"], last["to"], last["by"]) == ("gather", "end", "children_done"),
               "an item moved into a step that listens for children_done after its items all ended runs that list then, not never",
               json.dumps(last)[:400])
@@ -64,10 +62,10 @@ def workflow_edges(base, others):
         queued = h.ok("POST", f"/api/tasks/{c}/prompt", {"text": "say queued hello"})
         v = h.wait(c, lambda v: rested(v) and len(v["turns"]) == 2 and not v["queued"], secs=60)
         told = [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"]
-        check(queued.get("queued_now") and [(e["actor"], e["detail"]["text"]) for e in entries(c, "task.comment")] == [("person", "say queued hello")]
-              and [e["detail"]["by"] for e in acted(c, "start_agent")] == ["create", "comment"] and "The person wrote:\n\nsay queued hello" in told[-1],
+        check(queued.get("queued_now") and [(e["actor"], e["detail"]["text"]) for e in h.entries("task.comment", task=c)] == [("person", "say queued hello")]
+              and [e["detail"]["by"] for e in h.acted(c, "start_agent")] == ["create", "comment"] and "The person wrote:\n\nsay queued hello" in told[-1],
               "a message that waited for the workflow's turn goes through the step's comment list when the turn ends, as one written then would",
-              json.dumps([told, [e["detail"] for e in acted(c, "start_agent")]])[:700])
+              json.dumps([told, [e["detail"] for e in h.acted(c, "start_agent")]])[:700])
         add(workflow_yaml("ask", "work",
             step_yaml("work", "Working", "active", on={"enter": ["start_agent"], "turn_end": ["wait_for_person"]}, outcomes={"ok": "end"}),
             step_yaml("end", "End", "done")))
@@ -112,7 +110,7 @@ def workflow_edges(base, others):
         m = new("Merged after a command", "cmd", "writenow a.txt hi")
         v = h.wait(m, at("ready"), secs=60)
         copy = pathlib.Path(h.home) / "check-copies" / f"w{m}"
-        had = copy.is_dir() and [e["detail"]["result"] for e in acted(m, "run_command")] == ["ok"]
+        had = copy.is_dir() and [e["detail"]["result"] for e in h.acted(m, "run_command")] == ["ok"]
         assert h.finish(m)[0] == 200
         v = h.task(m)
         check(had and v["task"]["state"] == "merged" and not copy.exists() and not (pathlib.Path(h.home) / "check-copies" / f"w{m}.index").exists(),

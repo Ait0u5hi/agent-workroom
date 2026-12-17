@@ -19,27 +19,39 @@ impl Engine {
                 [],
             )
         })?;
-        let tasks: Vec<String> = busy
+        let tasks: Vec<i64> = busy
             .iter()
-            .map(|r| format!("T{}", r["task_id"].as_i64().unwrap_or(0)))
+            .map(|r| r["task_id"].as_i64().unwrap_or(0))
             .collect();
         if !tasks.is_empty() {
             return Ok(Some(format!(
                 "an agent is working in {}. Restart when it is done, or stop it first",
-                tasks.join(", ")
+                named(&self.titles(&tasks))
             )));
         }
-        let checks: Vec<String> = lock(&self.checking)
-            .keys()
-            .map(|id| format!("T{id}"))
-            .collect();
+        let mut checks: Vec<i64> = lock(&self.checking).keys().copied().collect();
+        checks.sort_unstable();
         if !checks.is_empty() {
             return Ok(Some(format!(
                 "a check is running in {}. Restart when it is done",
-                checks.join(", ")
+                named(&self.titles(&checks))
             )));
         }
         Ok(None)
+    }
+
+    /// The tasks' titles, as the page calls tasks: (id, title), with an empty title for one that cannot be read.
+    fn titles(&self, ids: &[i64]) -> Vec<(i64, String)> {
+        ids.iter()
+            .map(|&id| {
+                let title = self
+                    .row("tasks", id)
+                    .ok()
+                    .and_then(|t| t["title"].as_str().map(str::to_string))
+                    .unwrap_or_default();
+                (id, title)
+            })
+            .collect()
     }
 
     /// Write the restart to the record and end every sandbox, under the lock a turn starts under, which is then never
@@ -73,5 +85,33 @@ impl Engine {
             self.drop_live(sid, !kept);
         }
         Ok(guard)
+    }
+}
+
+/// Tasks named in a sentence by their titles, in quotes, as the page calls them; one without a title by its number.
+fn named(tasks: &[(i64, String)]) -> String {
+    tasks
+        .iter()
+        .map(|(id, title)| {
+            if title.trim().is_empty() {
+                format!("item {id}")
+            } else {
+                format!("“{title}”")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::named;
+
+    #[test]
+    fn busy_tasks_are_named_by_their_titles_not_their_numbers() {
+        let said = named(&[(3, "Fix the login".into()), (5, "Add a README".into())]);
+        assert_eq!(said, "“Fix the login”, “Add a README”");
+        assert!(!said.contains("T3") && !said.contains("T5"), "{said}");
+        assert_eq!(named(&[(7, " ".into())]), "item 7");
     }
 }

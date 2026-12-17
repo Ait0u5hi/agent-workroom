@@ -1,6 +1,6 @@
 """The flow check's the first walk (`flow`), in the same Workroom. What the parts share is in flowlib.py."""
-import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
-from flowlib import check, git, idle, processes_of, record_of, says, WORKROOM, Workroom
+import json, os, pathlib, signal, sqlite3, subprocess, time, urllib.request, urllib.error
+from flowlib import check, git, idle, processes_of, record_of, says, until, Workroom, WORKROOM
 
 
 def flow(h, home, repo):
@@ -100,7 +100,7 @@ def flow(h, home, repo):
           "the merge is a merge commit of the project's own")
     status, data = h.finish(t1, anyway=True)
     assert status == 200, data
-    merges = [e["detail"] for e in h.ok("GET", f"/api/record?task={t1}")["entries"] if e["action"] == "task.merge"]
+    merges = [e["detail"] for e in h.entries("task.merge", task=t1)]
     check((repo / "hello.txt").exists() and (repo / "fixed.txt").exists() and len(merges) == 1
           and {k for k in merges[0] if k != "org"} == {"branch", "into", "merge_commit", "head", "worktree_removed", "branch_removed"}
           and merges[0]["merge_commit"] == data["merge_commit"] and merges[0]["worktree_removed"] and merges[0]["branch_removed"],
@@ -193,9 +193,7 @@ def flow(h, home, repo):
     h.wait(k, lambda v: any(e["kind"] == "tool_result" for e in v["events"]))
     check(len(processes_of(home, h)) > 0, "before the kill the agent's processes are there")
     h.kill(signal.SIGKILL)
-    end = time.time() + 10
-    while time.time() < end and processes_of(home):
-        time.sleep(0.1)
+    until(lambda: not processes_of(home), "the killed Workroom's processes to end", 10, 0.1)
     check(processes_of(home) == [], "after Workroom is killed no process of its sessions is left", str(processes_of(home)))
     h2 = Workroom(home).start()
     h.proc, h.url = h2.proc, h2.url
@@ -228,7 +226,7 @@ def flow(h, home, repo):
     h2 = Workroom(home).start()
     h.proc, h.url = h2.proc, h2.url
     ver = h.ok("GET", "/api/record/verify")
-    fixed = [e for e in h.ok("GET", "/api/record?limit=100000")["entries"] if e["action"] in ("record.repair", "flow.cut_short")]
+    fixed = [e for e in h.entries() if e["action"] in ("record.repair", "flow.cut_short")]
     check(ver["ok"] and [e["action"] for e in fixed] == ["record.repair"] and fixed[0]["detail"]["entry"] == cut["seq"]
           and (home / "record" / f"ledger.ndjson.cut-{cut['seq']}").read_text() == whole[:len(whole) // 2],
           "starting again cuts that line, keeps its bytes beside the record, and writes what it did", str(ver["problems"]) + str(fixed))
@@ -241,12 +239,12 @@ def flow(h, home, repo):
     shown = h.ok("GET", "/api/record/verify")["command"]
     r = subprocess.run(["sh", "-c", shown], capture_output=True, text=True, cwd="/")
     check(r.returncode == 0 and "RESULT: INTACT" in r.stdout, "the check command that the page shows runs as it is shown, from any folder", shown + " " + r.stderr[-200:])
-    actions = {e["action"] for e in h.ok("GET", "/api/record?limit=100000")["entries"]}
+    actions = {e["action"] for e in h.entries()}
     want = {"workroom.start", "project.add", "task.create", "task.start", "session.sandbox", "prompt.send", "permission.ask", "permission.answer",
             "permission.rule", "work.takeback", "work.commit", "turn.end", "task.merge",
             "session.stop", "workroom.recover"}
     check(want <= actions, "every step is in the record", f"missing: {sorted(want - actions)}")
-    mine = [e["action"] for e in h.ok("GET", f"/api/record?task={t1}")["entries"]]
+    mine = [e["action"] for e in h.entries(task=t1)]
     check(mine[0] == "task.create" and mine[-1] == "task.merge" and "permission.answer" in mine, "a task's own entries can be read in order")
     # a tampered record is caught
     ledger = home / "record" / "ledger.ndjson"

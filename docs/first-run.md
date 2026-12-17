@@ -25,24 +25,36 @@ command. A warning does not.
 ```
 workroom doctor
 
-  ok    Linux, kernel 6.8
-  ok    git 2.43
-  FAIL  bubblewrap (bwrap) is not installed
-          sudo apt-get install bubblewrap
-  ok    socat 1.8
-  FAIL  bubblewrap cannot make a user namespace: Ubuntu's AppArmor restriction is on
-          The narrow fix lets only /usr/bin/bwrap do it (lasts across reboots):
-            sudo tee /etc/apparmor.d/bwrap  …  (the full file is printed with --fix-text)
-            sudo systemctl reload apparmor
-          The broad fix lets every program do it, until the next reboot:
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-  ok    systemd user session (agents run in their own scopes)
-  ok    claude 2.x found at /usr/local/bin/claude
-  warn  no Claude sign-in found. Run `claude` once and sign in, or answer yes below to start it now
-  ok    data folder ~/.local/share/workroom (will be made; 40 GB free)
-  ok    port 7480 is free on 127.0.0.1
+  ok    linux          Linux, kernel 6.8.0-49-generic
+  ok    git            git version 2.43.0
+  ok    bubblewrap     bubblewrap 0.9.0
+  FAIL  sandbox        a sandboxed program could not start: <what bubblewrap said>
+          Ubuntu's AppArmor restriction on user namespaces is on, and bubblewrap needs one.
+          The narrow fix lets only /usr/bin/bwrap make them, and lasts across reboots:
+            sudo tee /etc/apparmor.d/bwrap > /dev/null <<'EOF'
+            abi <abi/4.0>,
+            include <tunables/global>
 
-2 problems block the sandbox. Fix them and run `workroom doctor` again.
+            profile bwrap /usr/bin/bwrap flags=(unconfined) {
+              userns,
+              include if exists <local/bwrap>
+            }
+            EOF
+            sudo systemctl reload apparmor
+          The broad fix lets every program make them, until the next reboot:
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          More: https://ubuntu.com/blog/ubuntu-23-10-restricted-unprivileged-user-namespaces
+  ok    socat          socat 1.8.0.0
+  ok    systemd        systemd user manager: running
+  ok    data folder    ~/.local/share/workroom (will be made), 40.0 GB free
+  ok    agent program  /usr/local/bin/claude (2.x.y (Claude Code))
+  warn  sign-in        no sign-in file for the agent program was found
+          Run `claude` once and sign in. Workroom never asks for your sign-in and never reads it.
+          If the agent signs in another way, this is not a problem. To say that no sign-in is meant: workroom config set agent.login_file none
+  ok    certificate authorities a key's place is checked against this machine's 140 certificate authorities
+  ok    port           127.0.0.1:7480 is free
+
+1 problem blocks Workroom. Fix it and run `workroom doctor` again.
 ```
 
 What is checked, in this order, and why each is blocking or not:
@@ -122,15 +134,18 @@ How it is kept:
 `workroom setup` shows what it found and asks only what it cannot guess:
 
 ```
-Settings, saved to ~/.config/workroom/config.toml
+2. Settings (~/.config/workroom/config.toml)
 
-  data folder       ~/.local/share/workroom        (Enter to keep)
-  page              127.0.0.1:7480                 (Enter to keep)
-  agent program     /usr/local/bin/claude          (found on PATH)
-  tool folders      none   Agents get /usr/bin only. Add a Node.js or Rust folder? (path, or Enter for none)
-  network list      api.anthropic.com:443
+  data folder     ~/.local/share/workroom
+  page            127.0.0.1:7480
+  agent program   `claude` found on PATH
+  network         api.anthropic.com:443
+  tool folders    none: agents get the programs in /usr/bin only
 
-Start `claude` now to sign in? [y/N]
+Does your project need tools from outside /usr/bin, such as Node.js or Rust? Give their folders
+(DIR:DIR), or press Enter for none:
+
+No sign-in for the agent program was found. Start /usr/local/bin/claude now, here, to sign in? [y/N]
 ```
 
 - The file is `$WORKROOM_CONFIG`, else `$XDG_CONFIG_HOME/workroom/config.toml`, else `~/.config/workroom/config.toml`. Its keys match the

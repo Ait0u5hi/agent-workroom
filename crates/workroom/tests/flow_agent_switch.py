@@ -14,7 +14,6 @@ def agent_switch(base, others):
         (cfg.parent / "agents" / "helper.md").write_text("---\nname: Helper\nabout: Takes the second step\nkind: claude\nmode: ask\n---\nHelp.\n")
         h = Workroom(base / "h-as", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
         project = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-as"))})["id"]
-        entries = lambda task, action: [e for e in h.ok("GET", f"/api/record?task={task}&limit=2000")["entries"] if e["action"] == action]
         notes = lambda v: [e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"]
         h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("handover", "first",
             step_yaml("first", "First", "active"),
@@ -30,7 +29,7 @@ def agent_switch(base, others):
         a = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Fresh", "prompt": "heard", "workflow": "helped"})["id"]
         h.ok("POST", f"/api/tasks/{a}/start")
         v = h.wait(a, idle)
-        took = entries(a, "task.agent")
+        took = h.entries("task.agent", task=a)
         check(says(v)[-1] == "heard: heard" and not any("Another agent" in x for x in says(v))
               and len(took) == 1 and took[0]["detail"]["agent"] == "helper" and took[0]["detail"]["told"] == ""
               and any(n == "Helper takes this turn, as the agent of the step the item is in." for n in notes(v))
@@ -44,7 +43,7 @@ def agent_switch(base, others):
         h.ok("POST", f"/api/tasks/{b}/start")
         v = h.wait(b, idle)
         first_conversation = v["sessions"][0]["agent_session"]
-        check(says(v)[-1] == "heard: heard" and entries(b, "task.agent") == [] and first_conversation != "",
+        check(says(v)[-1] == "heard: heard" and h.entries("task.agent", task=b) == [] and first_conversation != "",
               "an item's first turn on a step that names no agent is its own agent's, told nothing more than its prompt", json.dumps(says(v)))
         h.ok("POST", f"/api/tasks/{b}/move", {"step": "second"})
         h.wait(b, rested)
@@ -52,7 +51,7 @@ def agent_switch(base, others):
         status, said = h.call("POST", f"/api/tasks/{b}/prompt", {"text": "heard"})
         v = h.task(b)
         check(status == 409 and "per-item" in said.get("error", "") and len(v["turns"]) == 1
-              and entries(b, "task.agent") == [] and not any("takes this turn" in n for n in notes(v))
+              and h.entries("task.agent", task=b) == [] and not any("takes this turn" in n for n in notes(v))
               and v["task"]["agent_on"] is None and v["sessions"][0]["agent_session"] == first_conversation,
               "a turn a budget refuses puts no other agent on the item, keeps its conversation, and says no agent took it",
               json.dumps({"status": status, "said": said, "agent_on": v["task"]["agent_on"],
@@ -60,7 +59,7 @@ def agent_switch(base, others):
         h.ok("POST", "/api/budgets/per-item", {"limit": 10})
         h.ok("POST", f"/api/tasks/{b}/prompt", {"text": "heard"})
         v = h.wait(b, lambda v: idle(v) and len(v["turns"]) == 2)
-        took = entries(b, "task.agent")
+        took = h.entries("task.agent", task=b)
         told = took[0]["detail"]["told"] if took else ""
         check(len(took) == 1 and took[0]["detail"]["agent"] == "helper" and v["task"]["agent_on"] == {"agent": "helper", "name": "Helper"}
               and told.startswith("Another agent worked on this item before you") and told.endswith("The item: Handed over")

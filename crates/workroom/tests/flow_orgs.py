@@ -1,7 +1,7 @@
 """The flow check's `orgs` part, in a Workroom of its own: `flow.py WORKROOM --only orgs` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
-from flowlib import answer_all, check, idle, new_repo, says, WORKROOM, Workroom
+import json, signal, subprocess
+from flowlib import answer_all, check, idle, new_repo, says, until, Workroom, WORKROOM
 
 
 def orgs(base, others):
@@ -80,7 +80,7 @@ def orgs(base, others):
               "a task of another organization is told none of them", str(says(v))[-300:])
 
         # The record: which organization, and an agent's name with its organization outside the built-in one.
-        entries = h.ok("GET", "/api/record?limit=2000")["entries"]
+        entries = h.entries()
         mine = [e for e in entries if e["subject"] == f"task/{t['id']}"]
         theirs = [e for e in entries if e["subject"] == f"task/{other}"]
         create = [e for e in mine if e["action"] == "task.create"][0]
@@ -149,9 +149,7 @@ def orgs(base, others):
         r3 = subprocess.run([WORKROOM, "config", "project", repo_a, "get", "org"], env=h.env, capture_output=True, text=True)
         check(r1.returncode != 0 and "cannot be used" in r1.stderr and r2.returncode == 0 and r3.stdout.strip() == "newsroom",
               "workroom config project DIR set org puts a project in an organization that can be used, and no other", r1.stderr + r2.stdout + r2.stderr + r3.stdout)
-        end = time.time() + 10
-        while time.time() < end and "editor" not in offered(pa):
-            time.sleep(0.1)
+        until(lambda: "editor" in offered(pa), "the running Workroom to follow the settings file", 10, 0.1)
         check("editor" in offered(pa) and "writer" not in offered(pa), "a running Workroom follows the settings file", str(offered(pa)))
         r4 = subprocess.run([WORKROOM, "config", "project", repo_a, "unset", "org"], env=h.env, capture_output=True, text=True)
         check(r4.returncode == 0 and repo_a not in cfg.read_text(), "and unset puts it back in the built-in one, leaving no empty table", cfg.read_text())
@@ -165,7 +163,7 @@ def orgs(base, others):
         gone = h.ok("POST", "/api/orgs/newsroom/remove")
         check(gone["left"] is True and not (folder / "org.md").exists() and not (folder / "agents").exists() and (folder / "workflows" / "mine.md").exists(),
               "removing takes its org.md and its named agents, and leaves what else the person keeps in the folder", str(gone))
-        removed = [e for e in h.ok("GET", "/api/record?limit=2000")["entries"] if e["action"] == "org.remove"][0]
+        removed = h.entries("org.remove")[0]
         files = {f["file"]: f["text"] for f in removed["detail"]["files"]}
         check(removed["actor"] == "person" and removed["detail"]["org"] == "newsroom" and files.get("orgs/newsroom/org.md") == good
               and "editor-rule" in files.get("orgs/newsroom/agents/editor.md", ""),

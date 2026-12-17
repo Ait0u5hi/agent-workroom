@@ -2,6 +2,7 @@
 // flow.py, which talks to the API, cannot see.
 //   node page.mjs WORKROOM [PICTURE-FOLDER]      exit 0 = every check held
 import { browser, openBrowser, sleep } from "./browser.mjs";
+import { bootWorkroom, git, kit } from "./kitpage.mjs";
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,22 +12,14 @@ if (!browser()) {
   process.exit(process.env.CI ? 1 : 0);
 }
 const [bin, pictures] = process.argv.slice(2);
-// Not under /tmp, which the sandbox replaces.
-const base = fs.mkdtempSync("/var/tmp/workroom-page-");
-const repo = `${base}/repo`; fs.mkdirSync(repo);
-const g = (...a) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a]).toString();
-g("init", "-q", "-b", "main"); fs.writeFileSync(`${repo}/README.md`, "# x\n"); fs.writeFileSync(`${repo}/app.py`, "print(1)\n"); g("add", "-A"); g("commit", "-q", "-m", "first");
-const server = spawn(path.resolve(bin), ["start", "--home", `${base}/data`, "--port", "0"], { env: { ...process.env, WORKROOM_AGENT_PROGRAM: path.join(import.meta.dirname, "fake_claude.py"), WORKROOM_AGENT_LOGIN_FILE: "none", WORKROOM_AGENT_EGRESS: "", WORKROOM_CONFIG: `${base}/settings.toml` } });
-let out = "", checks = 0, bad = 0;
-server.stdout.on("data", (d) => (out += d)); server.stderr.on("data", (d) => (out += d));
-const ok = (c, what, detail = "") => { checks++; console.log(`${c ? "ok    " : "FAILED"} ${what} ${c ? "" : `[${detail}]`}`); if (!c) bad++; };
+// "Before you start" is left to the page: these checks read it there and accept it.
+const w = await bootWorkroom("page", { files: { "app.py": "print(1)\n" }, accept: false });
+const { base, repo, ok } = w;
 let b, second;
 // The reply box's words: a field the browser edits itself, inside the box's #followup.
 const ED = "#followup [contenteditable]";
 try {
-  for (let i = 0; i < 100 && !/is at (\S+)/.test(out); i++) await sleep(100);
-  const url = out.match(/is at (\S+)/)?.[1];
-  if (!url) throw new Error(`the program did not start: ${out}`);
+  const url = w.url;
   b = await openBrowser(`${base}/chrome`);
   const ready = () => b.until("document.querySelector('#t-state').textContent === 'ready for you'", "the turn to end", 40000);
   const shot = (name) => (pictures ? b.shot(path.join(pictures, name)) : null);
@@ -34,13 +27,7 @@ try {
   // The page's one menu for a choice (the design kit's Picker), driven as a person does: its button, then the item with
   // these words. `menuOf` opens it, reads each item as [label, help] and closes it again with Escape.
   const ITEM = "[data-slot=popover-content] [data-slot=command-item]";
-  const pick = async (css, words) => {
-    const find = `[...document.querySelectorAll(${JSON.stringify(ITEM)})].find((e) => ${JSON.stringify([words, `${words} (default)`])}.includes(e.innerText.split('\\n')[0].trim()))`;
-    await b.click(`${css} button`);
-    await b.until(`!!${find}`, `${words} in the menu`);
-    await b.evaluate(`${find}.click()`);
-    await b.gone("[data-slot=popover-content]", 5000);
-  };
+  const { pick } = kit(b);
   const menuOf = async (css) => {
     await b.click(`${css} button`); await b.wait(ITEM, 5000);
     const items = await b.evaluate(`[...document.querySelectorAll(${JSON.stringify(ITEM)})].map((e) => e.innerText.split('\\n').map((x) => x.trim()))`);
@@ -299,7 +286,7 @@ try {
   // The branch moves on after the person looked, without the page being told.
   const worktree = `${base}/data/worktrees/t2`;
   fs.writeFileSync(`${worktree}/later.txt`, "later\n");
-  execFileSync("git", ["-C", worktree, "add", "-A"]); execFileSync("git", ["-C", worktree, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "later"]);
+  git(worktree, "add", "-A"); git(worktree, "commit", "-q", "-m", "later");
   ok(await b.evaluate("!document.querySelector('#fin-merge').hidden && !document.querySelector('#act-merge').hidden && ['act-review', 'act-anyway', 'fin-anyway', 'fin-sendback', 'act-sendback', 'sendback-note', 'rv-verdict', 'review-body'].every((id) => !document.getElementById(id))")
     && !/review|second agent|send back/i.test(await b.text(".rv-review")) && !/Ask for review|Send back/.test(await b.text("#task")),
     "work that rests can be finished at once: there is one Finish, and no button, field or word of a review by a second agent", await b.text(".rv-review"));
@@ -615,8 +602,9 @@ try {
   await b.click("#queue .q-now"); await b.until("/from the queue/.test(document.querySelector('#stream').textContent)", "the waiting message to go", 30000);
   ok(await b.evaluate("document.querySelector('#queue').children.length") === 0, "after a stop a waiting message is held, and Send now sends it");
   // How full the conversation is: numbers by a ring, and words in its menu.
-  // The ring is drawn from the newest turn's numbers, so it can go and come back while the sent message's turn starts.
-  await b.until("/K \\//.test(document.querySelector('#cm-ctx')?.innerText ?? '')", "the context ring", 30000).catch(() => {});
+  // The ring is drawn from the newest turn's numbers, so it can go and come back while the sent message's turn starts;
+  // and the turn's result (the model's whole window) comes before the answer about where it compacts, so wait for that.
+  await b.until("/K \\/ 400K/.test(document.querySelector('#cm-ctx')?.innerText ?? '')", "the context ring", 30000).catch(() => {});
   ok(/K \/ 400K/.test(await b.text("#cm-ctx")), "the context ring says the tokens in the conversation and the model's window", await b.text("#cm-ctx"));
   await b.tap("#cm-ctx"); await b.wait("#cm-menu[data-menu=ctx] [data-compact]", 5000);
   ok(/of 400,000 tokens/.test(await b.text("#cm-menu")) && /by itself at about 367,000/.test(await b.text("#cm-menu")),
@@ -636,9 +624,8 @@ try {
   // Finding a project's folder without typing it: the repositories found on this machine, clicking through folders,
   // a clone, a new folder. A folder git does not track becomes a project by starting to track it, after the check
   // says what its first commit would take.
-  const gx = (dir, ...a) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a]).toString();
   const other = `${base}/code/other`; fs.mkdirSync(other, { recursive: true });
-  gx(other, "init", "-q", "-b", "trunk"); fs.writeFileSync(`${other}/notes.txt`, "x\n"); gx(other, "add", "-A"); gx(other, "commit", "-q", "-m", "first");
+  git(other, "init", "-q", "-b", "trunk"); fs.writeFileSync(`${other}/notes.txt`, "x\n"); git(other, "add", "-A"); git(other, "commit", "-q", "-m", "first");
   const writing = `${base}/writing`; fs.mkdirSync(writing);
   fs.writeFileSync(`${writing}/chapter1.md`, "It begins.\n"); fs.writeFileSync(`${writing}/.env`, "KEY=1\n");
   await b.evaluate("location.hash = 'overview'"); await b.click("#project-new");
@@ -669,7 +656,7 @@ try {
   await b.evaluate("document.querySelector('#toast').hidden = true"); await shot("add-project-plain-folder.png");
   const nBefore = await b.evaluate("document.querySelectorAll('#projects .project').length");
   await b.click("#pc-add"); await b.until(`document.querySelectorAll('#projects .project').length === ${nBefore + 1}`, "the plain folder to be added");
-  ok(gx(writing, "ls-files").includes("chapter1.md") && gx(writing, "status", "--porcelain") === "", "starting to track a folder commits its files, leaving nothing uncommitted");
+  ok(git(writing, "ls-files").includes("chapter1.md") && git(writing, "status", "--porcelain") === "", "starting to track a folder commits its files, leaving nothing uncommitted");
   // A clone takes https and ssh addresses only.
   await b.click("#project-new"); await b.click("#project-picker [data-pick=clone]");
   await b.type("#project-picker [data-role=url]", "/etc"); await b.click("#project-picker [data-role=clone]");
@@ -844,7 +831,6 @@ try {
   ok(false, "the walk through the page ran to its end", e.message);
   if (process.env.PAGE_DUMP) console.log(await b?.evaluate("'HASH ' + location.hash + ' STATE ' + document.querySelector('#t-state')?.textContent + ' ASKS ' + document.querySelector('#asks')?.textContent + ' TASK ' + document.querySelector('#task')?.innerHTML.length").catch(() => ""), b?.errors.join("\n"));
 } finally {
-  await b?.close(); server.kill("SIGTERM"); second?.kill("SIGTERM"); await sleep(500); fs.rmSync(base, { recursive: true, force: true });
+  await b?.close(); second?.kill("SIGTERM"); await w.stop();
 }
-console.log(`page: ${checks - bad} of ${checks} checks held`);
-process.exit(bad ? 1 : 0);
+w.end();

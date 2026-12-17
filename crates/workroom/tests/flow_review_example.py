@@ -1,6 +1,6 @@
 """The flow check's `review_example` part, in a Workroom of its own: `flow.py WORKROOM --only review_example` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import json, pathlib, shutil, signal, time
 from flowlib import check, git, idle, new_repo, rested, says, Workroom
 
 
@@ -21,8 +21,6 @@ def review_example(base, others):
         (root / "workflows" / "build-and-review.yaml").write_text(text)
         h = Workroom(base / "h-rv", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
         pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-rv"))})["id"]
-        entries = lambda task, action: [e for e in h.ok("GET", f"/api/record?task={task}&limit=2000")["entries"] if e["action"] == action]
-        acted = lambda task, name: [e for e in entries(task, "workflow.action") if e["detail"]["action"] == name]
         at = lambda step: (lambda v: v["task"]["step"] == step and rested(v))
         new = lambda title: h.ok("POST", "/api/tasks", {"project_id": pa, "title": title, "prompt": "Add the file.", "workflow": "build-and-review"})["id"]
 
@@ -46,7 +44,7 @@ def review_example(base, others):
         h.ok("POST", f"/api/tasks/{simple}/start"); h.wait(simple, idle)
         time.sleep(0.5)
         v = h.task(simple)
-        check(len(v["sessions"]) == 1 and len(v["turns"]) == 1 and v["task"]["state"] == "idle" and entries(simple, "workflow.action") == []
+        check(len(v["sessions"]) == 1 and len(v["turns"]) == 1 and v["task"]["state"] == "idle" and h.entries("workflow.action", task=simple) == []
               and h.call("POST", f"/api/tasks/{simple}/review")[0] == 404 and h.call("POST", f"/api/tasks/{simple}/sendback", {"text": "x"})[0] == 404
               and h.finish(simple)[0] == 200 and h.task(simple)["task"]["state"] == "merged",
               "with the example in the folder, a task that is not on it gets no review: one agent, one turn, no request for a review to send, and Finish asks for none",
@@ -59,10 +57,10 @@ def review_example(base, others):
         a = new("Approved")
         h.ok("POST", f"/api/tasks/{a}/move", {"step": "build"})
         v = h.wait(a, at("approval"), secs=90)
-        starts = acted(a, "start_agent")
+        starts = h.acted(a, "start_agent")
         prompts = [e["data"] for e in v["events"] if e["kind"] == "prompt"]
         who = "workflow:default/build-and-review"
-        mv = [(e["actor"], e["detail"]["from"], e["detail"]["to"], e["detail"].get("word", "")) for e in entries(a, "task.move")]
+        mv = [(e["actor"], e["detail"]["from"], e["detail"]["to"], e["detail"].get("word", "")) for e in h.entries("task.move", task=a)]
         check(mv == [("person", "todo", "build", ""), (who, "build", "review", "done"), (who, "review", "approval", "approve")]
               and [(e["detail"]["agent"], e["detail"]["new_conversation"], e["detail"]["prompt"]["path"]) for e in starts] == [("builder", True, "prompts/build.md"), ("reviewer", True, "prompts/review.md")]
               and len(v["turns"]) == 2 and all(p["by"] == who for p in prompts) and "The item: Approved" in prompts[1]["text"]
@@ -72,7 +70,7 @@ def review_example(base, others):
               json.dumps({"moves": mv, "starts": [e["detail"] for e in starts]})[:900])
         wt = pathlib.Path(v["task"]["worktree"])
         built = v["turns"][0]["commit_sha"]
-        use = acted(a, "use_outcome")[-1]["detail"]
+        use = h.acted(a, "use_outcome")[-1]["detail"]
         check("```diff" in prompts[1]["text"] and "+built" in prompts[1]["text"] and '(Builder in the step "Building")' in prompts[1]["text"] and "I built work.txt." in prompts[1]["text"]
               and "```diff" not in prompts[0]["text"] and "The last message of the agent" not in prompts[0]["text"],
               "the example's reviewer is shown the change as a diff and what the builder said last; the builder, with nothing before it, is shown neither", prompts[1]["text"][:900])
@@ -87,7 +85,7 @@ def review_example(base, others):
               "a turn's commit is named after the item and the step it ran in, not after the first line of the step's prompt", str(subjects))
         w = v["workflow"]
         s_bad, said_bad = h.call("POST", f"/api/tasks/{a}/outcome", {"word": "done"})
-        check(w["waiting"] and not w["needs_person"] and [o["word"] for o in w["offered"]] == ["approve", "changes"] and s_bad == 400 and len(acted(a, "start_agent")) == 2,
+        check(w["waiting"] and not w["needs_person"] and [o["word"] for o in w["offered"]] == ["approve", "changes"] and s_bad == 400 and len(h.acted(a, "start_agent")) == 2,
               "an approving review does not finish anything: the item waits for the person, who is offered the step's two words and no other", f"{json.dumps(w)[:300]} {said_bad}")
         # A message the person writes now is not the reviewer's to take: the step the item waits in names no agent,
         # so it goes to the item's own agent, in a conversation of its own. The item's view says so beforehand.
@@ -99,7 +97,7 @@ def review_example(base, others):
         h.ok("POST", f"/api/tasks/{a}/prompt", {"text": "writenow mine.txt asked\nsay the item's own agent answered"})
         v = h.wait(a, lambda v: idle(v) and len(v["turns"]) == 3, secs=60)
         told = [e["data"] for e in v["events"] if e["kind"] == "prompt"][-1]
-        took = entries(a, "task.agent")
+        took = h.entries("task.agent", task=a)
         check(len(took) == 1 and (took[0]["detail"]["agent"], took[0]["detail"]["of"], took[0]["detail"]["new_conversation"], took[0]["detail"]["step"]) == ("", "item", True, "approval")
               and v["sessions"][0]["agent_session"] not in ("", reviewers) and "the item's own agent answered" in says(v)
               and "The item: Approved\n\nAdd the file." in took[0]["detail"]["told"] and told["by"] == "person" and v["task"]["agent_on"] is None
@@ -108,7 +106,7 @@ def review_example(base, others):
               json.dumps({"took": [e["detail"] for e in took], "told": told["text"][:300], "turn": v["turns"][2]})[:900])
         s, done = h.call("POST", f"/api/tasks/{a}/outcome", {"word": "approve"})
         v = h.task(a)
-        last = entries(a, "task.move")[-1]
+        last = h.entries("task.move", task=a)[-1]
         merged = h.finish(a)
         check(s == 200 and done["step"] == "finished" and (last["actor"], last["detail"]["by"], last["detail"]["word"]) == ("person", "outcome", "approve")
               and v["task"]["merge_sha"] == "" and merged[0] == 200 and h.task(a)["task"]["state"] == "merged"
@@ -130,7 +128,7 @@ def review_example(base, others):
         h.ok("POST", f"/api/tasks/{c}/prompt", {"text": "writenow sneak.txt x\nsay the reviewer answered"})
         v = h.wait(c, lambda v: idle(v) and len(v["turns"]) == 3, secs=60)
         check(to == {"agent": "reviewer", "name": "Reviewer", "account": "claude", "of": "step", "access": "read", "step": "review", "by": "message"}
-              and v["sessions"][0]["agent_session"] == reviewers and entries(c, "task.agent") == [] and "could not write sneak.txt" in " ".join(says(v))
+              and v["sessions"][0]["agent_session"] == reviewers and h.entries("task.agent", task=c) == [] and "could not write sneak.txt" in " ".join(says(v))
               and v["turns"][2]["commit_sha"] == "" and not (pathlib.Path(v["task"]["worktree"]) / "sneak.txt").exists(),
               "in a step that only reads, a person's message goes to that step's agent, whose turn only reads: the restriction is the step's, with the agent that receives the message",
               json.dumps({"to": to, "says": says(v)[-3:], "turn": v["turns"][2]})[:900])
@@ -142,8 +140,8 @@ def review_example(base, others):
         v = h.wait(b, at("needs-me"), secs=180)
         visits = json.loads(v["task"]["visits"])
         w = v["workflow"]
-        capped = entries(b, "task.move")[-1]["detail"]
-        agents = [e["detail"]["agent"] for e in acted(b, "start_agent")]
+        capped = h.entries("task.move", task=b)[-1]["detail"]
+        agents = [e["detail"]["agent"] for e in h.acted(b, "start_agent")]
         check(visits == {"todo": 1, "build": 3, "review": 3, "needs-me": 1} and agents == ["builder", "reviewer"] * 3 and len(v["turns"]) == 6
               and capped.get("capped") == {"wanted": "build", "visits": 3, "max_visits": 3} and capped["word"] == "changes"
               and w["waiting"] and [o["word"] for o in w["offered"]] == ["retry", "stop"] and v["task"]["state"] == "idle",
@@ -160,11 +158,11 @@ def review_example(base, others):
         n_before = len(h.task(b)["turns"])
         s, chose = h.call("POST", f"/api/tasks/{b}/outcome", {"word": "retry", "message": "  Add the second line, then stop.  "})
         v = h.wait(b, lambda v: rested(v) and len(v["turns"]) == n_before + 1 and v["task"]["step"] == "needs-me", secs=90)
-        start = acted(b, "start_agent")[n_before]["detail"]
+        start = h.acted(b, "start_agent")[n_before]["detail"]
         h.ok("POST", f"/api/tasks/{b}/outcome", {"word": "retry"})
         v = h.wait(b, lambda v: rested(v) and len(v["turns"]) == n_before + 2 and v["task"]["step"] == "needs-me", secs=90)
         told = [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"][n_before:]
-        move, plain = [e for e in entries(b, "task.move") if e["detail"].get("by") == "outcome"][-2:]
+        move, plain = [e for e in h.entries("task.move", task=b) if e["detail"].get("by") == "outcome"][-2:]
         moved = [e["data"] for e in v["events"] if e["kind"] == "note" and e["data"].get("moved", {}).get("word") == "retry"][-2]
         check(all(st == 400 and "message" in said.get("error", "") for st, said in refused) and s == 200 and chose["message"] == "Add the second line, then stop."
               and (move["actor"], move["detail"]["word"], move["detail"]["message"]) == ("person", "retry", "Add the second line, then stop.")

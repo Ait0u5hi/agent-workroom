@@ -1,7 +1,7 @@
 """The flow check's `backups` part, in a Workroom of its own: `flow.py WORKROOM --only backups` runs it alone.
 What the parts share is in flowlib.py."""
 import os, signal, sqlite3, stat, subprocess, time
-from flowlib import check, new_repo, WORKROOM, Workroom
+from flowlib import check, new_repo, until, Workroom, WORKROOM
 
 
 def backups(base, others):
@@ -19,16 +19,10 @@ def backups(base, others):
         h = Workroom(home, {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_CLOCK_FILE": str(clock_file)}).start(); others.append(h)
         h.ok("POST", "/api/projects", {"path": str(repo)})
 
-        def made(n, secs=30):
-            end = time.time() + secs
-            while time.time() < end:
-                got = [e["detail"] for e in h.ok("GET", "/api/record?limit=100000")["entries"] if e["action"] == "workroom.backup"]
-                if len(got) >= n:
-                    return got
-                time.sleep(0.3)
-            return got
+        made = lambda: [e["detail"] for e in h.entries("workroom.backup")]
+        made_at_least = lambda n: until(lambda: [got for got in [made()] if len(got) >= n], f"backup {n} in the record", 30, 0.3)[0]
 
-        got = made(1)
+        got = made_at_least(1)
         first = got[0] if got else {}
         folder = home / "backups" / first.get("name", "?")
         r = subprocess.run([WORKROOM, "record", "verify", "--home", str(folder)], capture_output=True, text=True)
@@ -50,7 +44,7 @@ def backups(base, others):
         h.ok("POST", "/api/settings", {"key": "backup.keep", "value": "2"})
         for day in (1, 2):
             clock_file.write_text(str(day * 24 * 3600 + 60))
-            got = made(day + 1)
+            got = made_at_least(day + 1)
         names = sorted(p.name for p in (home / "backups").iterdir())
         check(len(got) == 3 and names == sorted([got[1]["name"], got[2]["name"]]) and got[2]["removed"] == [first.get("name")],
               "a backup is made each day, and the newest `backup.keep` are kept", f"{names} {got}")
@@ -58,8 +52,8 @@ def backups(base, others):
         check(status == 400 and "whole number" in said.get("error", ""), "backup.keep takes a whole number", str(said))
         h.ok("POST", "/api/settings", {"key": "backup.keep", "value": "0"})
         clock_file.write_text(str(4 * 24 * 3600))
-        time.sleep(4)
-        check(len(made(4, secs=1)) == 3, "with backup.keep 0, none is made")
+        time.sleep(5)
+        check(len(made()) == 3, "with backup.keep 0, none is made")
         h.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the backup checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")

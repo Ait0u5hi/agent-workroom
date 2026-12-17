@@ -7,16 +7,10 @@
 import { startWorkroom, sleep } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-menus");
-const { b, ok, get, post } = w;
+const { b, ok, get, post, choose, fits } = w;
 const ITEM = "[data-slot=popover-content] [data-slot=command-item]";
 const POP = "[data-slot=popover-content]";
 const items = () => b.evaluate(`[...document.querySelectorAll(${JSON.stringify(ITEM)})].map((e) => e.innerText.split('\\n')[0].trim())`);
-async function choose(words) {
-  const find = `[...document.querySelectorAll(${JSON.stringify(ITEM)})].find((e) => e.innerText.split('\\n')[0].trim() === ${JSON.stringify(words)})`;
-  await b.until(`!!${find}`, `${words} in the menu`);
-  await b.evaluate(`${find}.click()`); await b.gone(POP, 5000);
-}
-const fits = () => b.evaluate("document.scrollingElement.scrollWidth <= innerWidth && (document.querySelector('#app')?.scrollWidth ?? 0) <= innerWidth");
 // Shown: there, not hidden, and drawn (a dialog is fixed to the window, so its offsetParent says nothing).
 const shown = (css) => b.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(css)}); return !!e && !e.hidden && e.getClientRects().length > 0; })()`);
 

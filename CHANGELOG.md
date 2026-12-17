@@ -39,6 +39,24 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   `$XDG_DATA_HOME/workroom`, else `~/.local/share/workroom`.
 - `messages.reach` takes only `project`, `family` or `off`: `workroom config set` and the Settings page refuse another
   word, as they do for the other settings with words to choose. Until now such a word was saved, and read as `off`.
+- docs/first-run.md shows what `workroom doctor` and `workroom setup` print now. It named a `--fix-text` flag that
+  does not exist.
+- The page checks share their helpers for the kit's menus and dialogs, for waiting and for a page that fits the
+  window (kitpage.mjs), instead of a copy in each file.
+- `make test-page` makes its throwaway repositories as the flow check does, without the git settings of whoever runs
+  it (signing, hooks, a template), which could stop it. page.mjs and phone.mjs start Workroom as the kit pages'
+  checks do (`bootWorkroom` in kitpage.mjs), and phone.mjs looks for a browser in the same order as the others.
+- The flow check's parts wait with one helper, `flowlib.until`, which fails naming what it waited for, in place of
+  a dozen loops of their own. Some of those went on with their last answer when the time was up, so the check after
+  them failed far from the cause, or not at all.
+- The flow check reads the record of a task whole (`Workroom.entries`, `Workroom.acted`, `record_of`). Most of its
+  reads asked for the API's default, the newest 500 entries, so an older entry a check looked for could be missed
+  without a word.
+- Restart Workroom, refused while an agent or a check is at work, names those tasks by their titles ("an agent is
+  working in “Fix the login”"). It named them by numbers such as T3, which the page no longer shows.
+- Workroom's unit tests write a program they then run through a child process, as the sandbox's tests do. Written
+  and made runnable by the test itself, the file could still be open in a process another test was starting at that
+  moment, and running it failed now and then with "Text file busy".
 - `agent.default` says what new work runs as when nobody chooses: a task, a quick chat, a webhook's, a schedule's or
   another item's new item, a new named agent, an example workflow's agents. Until now every one of them ran as the
   program's own login, a paid plan on most machines, even after a model server of your own was added. The Accounts
