@@ -111,8 +111,8 @@ def accounts(base, others):
               "offering the account asks \"Before you start\" again, which names it and its sign-in file", text[:600])
         h.ok("POST", "/api/consent", {"hash": c["hash"]})
         kinds = next(p["kinds"] for p in h.ok("GET", "/api/state")["projects"] if p["id"] == project)
-        check(kinds == [{"word": "claude", "name": "Claude Code", "kind": "claude", "default": True, "own": True, "server": False},
-                        {"word": "b", "name": "Second plan", "kind": "claude", "default": False, "own": False, "server": False}],
+        check(kinds == [{"word": "claude", "name": "Claude Code", "kind": "claude", "default": True, "own": True, "server": False, "way": "signin"},
+                        {"word": "b", "name": "Second plan", "kind": "claude", "default": False, "own": False, "server": False, "way": "signin"}],
               "the project offers its own agent, then the account by its id and label", str(kinds))
 
         # The Accounts page's switch: offer a login or stop, as agent.kinds; the agent every project runs is always offered.
