@@ -21,6 +21,8 @@ import { toast } from "../shell/toast";
 import { openTask } from "../shell/Shell";
 import { openProjectDialog } from "./AddProject";
 import { useConfirm } from "@/components/workbench/confirm";
+import { NothingYet } from "@/components/app/nothing-yet";
+import { FolderGit2, ListTodo } from "lucide-react";
 import { HeldCard } from "../task/Messages";
 import { CHAT, newTask } from "./NewTask";
 import { ProjectTable } from "./Projects";
@@ -205,7 +207,9 @@ export function Overview({ el }: { el: HTMLElement }) {
         </div>
         <div className="row"><button id="empty-add" className="primary" type="button" onClick={() => openProjectDialog()}>Add your first project</button><button id="empty-chat" type="button" onClick={() => newTask(CHAT)}>Or just ask an agent: quick chat</button><button id="empty-setup" type="button" onClick={() => openSetup()}>Go through setup</button></div>
       </div>
-      <div id="no-tasks" className="empty-state" hidden={!hasProjects || tasks.length > 0}><span>No tasks yet. A task is a prompt plus a project: the agent works on a copy, you decide.</span><button id="no-tasks-new" className="primary" type="button" onClick={() => newTask()}>New task</button></div>
+      <div id="no-tasks" className="mb-4 max-w-[860px]" hidden={!hasProjects || tasks.length > 0}>
+        <NothingYet icon={ListTodo} title="No tasks yet" body="A task is a prompt plus a project: the agent works on a copy, you decide." label="New task" run={() => newTask()} />
+      </div>
       <div id="overview-summary" hidden={!!st && !hasProjects}>
         <div id="needs-section">
           {confirmDialog}
@@ -268,18 +272,14 @@ export function NeedsView() {
   );
 }
 
-// A view with nothing in it says so in one line, with the one thing to do next.
-export function EmptyState({ text, label, run }: { text: string; label?: string; run?: () => void }) {
-  return <div className="empty-state"><span>{text}</span>{label ? <button className="primary" type="button" onClick={run}>{label}</button> : null}</div>;
-}
 export function TasksView() {
   const st = useAppState();
   const tasks: Task[] = st?.tasks ?? [];
   return (
     <>
       <div className="view-head"><div><h1 className="text-balance">Tasks</h1><p className="dim">Every task that is not discarded.</p></div></div>
-      <div id="task-table">{!st ? null : !tasks.length ? (st.projects.length ? <EmptyState text="No tasks yet." label="New task" run={() => newTask()} />
-        : <EmptyState text="No tasks yet. A task needs a project first." label="Add a project" run={() => openProjectDialog()} />)
+      <div id="task-table">{!st ? null : !tasks.length ? (st.projects.length ? <NothingYet icon={ListTodo} title="No tasks yet" body="A task is a prompt plus a project: the agent works on a copy, you decide." label="New task" run={() => newTask()} />
+        : <NothingYet icon={FolderGit2} title="No tasks yet" body="A task needs a project first: the folder its agent works in." label="Add a project" run={() => openProjectDialog()} />)
         : <table className="tasks">
           <thead><tr>{["task", "project", "state", "model", "check", "since"].map((x) => <th key={x}>{x}</th>)}</tr></thead>
           <tbody>{tasks.map((t) => (

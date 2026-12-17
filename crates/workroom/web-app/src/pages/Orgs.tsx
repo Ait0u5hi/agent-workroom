@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { Field, FormDialog, NAME_FIRST, TextInput } from "@/components/app/form";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
+import { isChatProject } from "../lib/chats";
 import { setOrg, useOrg, useOrgs, type Org } from "../lib/org";
 import { queryClient } from "../lib/query";
 import { go, place } from "../lib/route";
@@ -144,7 +145,7 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
 // Which organization each project is in: one menu per project.
 function ProjectsIn({ orgs }: { orgs: OrgRow[] }) {
   const st = useAppState();
-  const projects: { id: number; name: string; path: string; kind: string; org?: string }[] = (st?.projects ?? []).filter((p: { kind?: string }) => p.kind !== "chats");
+  const projects: { id: number; name: string; path: string; kind: string; org?: string }[] = (st?.projects ?? []).filter((p: { id: number }) => !isChatProject(st, p.id));
   const options = orgs.filter((o) => o.ok).map((o) => ({ value: o.id, label: o.name ?? o.id, description: o.about || undefined, icon: Building2 }));
   const orgOf = (id: number) => orgs.find((o) => o.projects.includes(id))?.id ?? "default";
   const move = async (id: number, org: string) => {

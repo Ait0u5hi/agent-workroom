@@ -21,6 +21,7 @@ import { Page } from "./Page";
 import { ListCard, RowMenu } from "./accounts-shared";
 import { dateTime, rel, useNow } from "@/lib/time";
 import { whole } from "@/lib/figures";
+import { flowOf } from "@/lib/words";
 import { Pill } from "@/components/app/pill";
 import { CopyText } from "@/components/app/copy";
 import { Field, FormDialog, Refusal, TextInput } from "@/components/app/form";
@@ -79,8 +80,7 @@ export default function TriggersPage() {
   const held: Held[] = useMemo(() => (st?.tasks ?? []).flatMap((t: Record<string, unknown>) => {
     const source = String(t.source ?? "");
     if (!source.startsWith("hook:") || ["merged", "discarded"].includes(String(t.state))) return [];
-    let flow: { waiting?: string; why?: string } = {};
-    try { flow = typeof t.flow === "string" && t.flow ? JSON.parse(t.flow) : (t.flow as typeof flow) ?? {}; } catch { flow = {}; }
+    const flow = flowOf(t);
     if (flow.waiting !== "held") return [];
     return [{ id: Number(t.id), title: String(t.title ?? ""), source, project_id: Number(t.project_id), org: String(t.org || "default"), created_ts: Number(t.created_ts), why: flow.why ?? "" }];
   }), [st]);

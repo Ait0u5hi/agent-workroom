@@ -11,6 +11,7 @@ import { byId, hide, show, useOpen } from "../lib/overlay";
 import { Bot, Cpu, FolderGit2, MessageSquare, ShieldCheck, Users } from "lucide-react";
 import { Choose, type Option } from "../lib/Choose";
 import { go } from "../lib/route";
+import { modelsOf } from "../task/chatView";
 
 // The choices on file edits for a new task, as the person's rules leave them.
 export const editsOptions = (rule: string): Option[] => (rule === "allow" ? [["accept-edits", "Allowed by your rules", "Your rules let agents change files without asking"]]
@@ -19,7 +20,6 @@ export const editsOptions = (rule: string): Option[] => (rule === "allow" ? [["a
 // The model a task's agent uses. The empty value leaves it to the agent program. These are Claude Code's usual ones, for
 // before it has said which it offers.
 const MODEL_OPTIONS: Option[] = [["", "Agent's default", "Whatever the agent program is set to use"], ["haiku", "Haiku", "Fastest and cheapest"], ["sonnet", "Sonnet", "Balanced, for everyday work"], ["opus", "Opus", "Most capable, slowest"]];
-const modelsOf = (report: any) => (report?.models ?? []).filter((m: any) => m.value && m.value !== "default");
 // The rule on edits for a task of this project: its own, when it has one, else the one every project has.
 const editsRuleOf = (st: any, projectId: string) => st?.projects?.find((p: any) => String(p.id) === projectId)?.agent?.rules?.edits ?? st?.agent?.rules?.edits ?? "ask";
 // The agents a task on this project can run: what it runs when nobody chooses first (agent.default, else the project's

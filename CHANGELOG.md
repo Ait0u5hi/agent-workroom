@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The Overview, Tasks and Projects views say they are empty with the same card as the other pages: an icon, "No tasks
+  yet" or "No project yet", a line of what one is, and the one button.
 - "Before you start" asking again reads the same on Settings, a project's settings, Accounts and Tools: "What agents
   may do has changed, so “Before you start” asks you again before the next agent starts.", with "Read it now"; the
   banner shown before it was ever read says "Read it now" too.
