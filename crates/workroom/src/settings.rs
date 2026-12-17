@@ -428,13 +428,13 @@ pub const SETTINGS: [Setting; 22] = [
         "agent.kind",
         "WORKROOM_AGENT_KIND",
         Shape::Kind,
-        "which agent program runs: claude, antigravity, copilot or acp (default claude)",
+        "the agent program of the default login, which new work runs as unless agent.default names another: claude, antigravity, copilot or acp (default claude)",
     )
     .default("claude")
     .page(
         "agent",
-        "Kind of agent",
-        "Which agent program runs, and how Workroom talks to it.",
+        "Default login's program",
+        "Which agent program the default login runs, and how Workroom talks to it. New work runs as this login unless New work runs as, below, names another account.",
     )
     .widening()
     .project()
@@ -460,7 +460,7 @@ pub const SETTINGS: [Setting; 22] = [
     .page(
         "agent",
         "New work runs as",
-        "What a task, quick chat, webhook or schedule item runs as when nobody chooses: the kind of agent above, or one of the more agents, by its word or account id. Empty: the kind of agent above. Accounts has a button for it.",
+        "What a task, quick chat, webhook or schedule item runs as when nobody chooses: the default login above, or one of the more agents, by its word or account id. Empty: the default login above. Accounts has a button for it.",
     )
     .empty_is_default(),
     Setting::new(

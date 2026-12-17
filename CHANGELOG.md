@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Settings: the row for `agent.kind` is called "Default login's program" and, when new work runs as another account,
+  says so.
 - A note at the foot of the page goes after its time also when it came in under a pointer at rest; a note that says
   something is under way (a start, a check) goes when it is over or when you open another page. "Update from main"
   says it is done when it is.

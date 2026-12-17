@@ -4,7 +4,8 @@
 // is, also while the add-account dialog is open, with a number as the file writes it. With new work on a model server,
 // the network step, "Before you start" and Settings name its server as the one place it reaches. The first task's model
 // menu offers the server's one model, with no price. "Start the task" starts the task, and its side panel names the
-// server. A note that comes in under a pointer at rest goes after its time.
+// server. A note that comes in under a pointer at rest goes after its time. Settings names the program's row as the
+// default login's, and says what new work runs as there.
 //   node pages-setup.mjs WORKROOM [PICTURE-FOLDER]
 import http from "node:http";
 import fs from "node:fs";
@@ -150,8 +151,13 @@ try {
   await b.until("document.querySelector('#toast').hidden", "a note under a pointer at rest to go after its time", 9000);
   ok(true, "a note that came in under a pointer at rest went after its time");
 
-  // Settings says the same as setup: what each account reaches, new work first.
+  // Settings says the same as setup: the default login's program is that login's, and new work runs as the server.
   await b.click("#settings-open"); await b.wait("#settings-nav", 10000);
+  await b.click("#settings-nav [data-section=agent]");
+  await b.until("/New work runs as Spare server/.test(document.querySelector('.setting[data-key=\"agent.kind\"]')?.innerText ?? '')", "the default login's row to say what new work runs as", 10000);
+  const kindRow = await b.text('.setting[data-key="agent.kind"]');
+  ok(/Default login's program/.test(kindRow) && !/Kind of agent/.test(kindRow) && /A task runs this login only when it is chosen for it/.test(kindRow),
+    "Settings names the program row as the default login's, and says new work runs as the account on the server", kindRow);
   await b.click("#settings-nav [data-section=network]");
   const reachRows = await b.text("#settings-reach");
   ok(new RegExp(`New work runs as Spare server, which reaches ${esc(otherPlace)}\\.`).test(reachRows), "Settings' network section says what each account reaches, new work first", reachRows);

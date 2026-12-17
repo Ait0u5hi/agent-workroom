@@ -287,12 +287,17 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
   const [section, setSection] = useState(queueSection);
   const [n, setN] = useState(settingsN);
   const { marks, save } = useSaver();
+  const st = useAppState();
   useEffect(() => {
     const fn = () => { setV(queueSettings); setN(settingsN); setSection(queueSection); };
     settingsFns.add(fn);
     return () => { settingsFns.delete(fn); };
   }, []);
   if (!v) return null;
+  // New work runs as another account than the default login (agent.default): the default login's row says so, so the
+  // two rows do not read as two answers to one question.
+  const newWork = (st?.kinds ?? []).find((k: any) => k.default && !k.own);
+  const kindNote = newWork ? `New work runs as ${newWork.name} (New work runs as, below). A task runs this login only when it is chosen for it.` : null;
   const rows = (k: string) => v.settings.filter((r: any) => r.section === k).map((r: any) => {
     const def = defaultOf(r);
     const wins = ["environment", "flag"].includes(r.by);
@@ -302,7 +307,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
       id: "all", own: r.file_value, inherited: wins ? r.value : r.value ?? def, readonly: !r.page_can_change,
       from: BY_WORDS[r.by]?.(r) ?? r.by, resetWords: "Reset to default", unsetWords: def ? `Default (${def})` : "Default",
       means: rule && shown && rule[shown] ? `${CHOICE_WORDS[shown] ?? shown}: ${rule[shown]}.` : "",
-      note: !r.page_can_change ? `Changed in a terminal: workroom config set ${r.key} VALUE` : wins && r.file_value !== null ? `The file says "${r.file_value}", but ${r.by === "flag" ? `--${r.key}` : r.variable} wins over it.` : wins ? `${r.by === "flag" ? `--${r.key}` : r.variable} decides this, over the file.` : null,
+      note: !r.page_can_change ? `Changed in a terminal: workroom config set ${r.key} VALUE` : wins && r.file_value !== null ? `The file says "${r.file_value}", but ${r.by === "flag" ? `--${r.key}` : r.variable} wins over it.` : wins ? `${r.by === "flag" ? `--${r.key}` : r.variable} decides this, over the file.` : r.key === "agent.kind" ? kindNote : null,
       save: (value) => void save(`all:${r.key}`, async () => { setV(await api("POST", "/api/settings", value === null ? { key: r.key, unset: true } : { key: r.key, value })); afterSave(); }),
     };
     return <SettingRow key={r.key} r={r} scope={scope} marks={marks} />;
