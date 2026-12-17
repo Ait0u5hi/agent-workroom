@@ -5,6 +5,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use testdir::TestDir;
 
 use ledger::json::Map;
 use ledger::{NewEntry, Record};
@@ -43,12 +44,9 @@ pub fn workroom(args: &[&str], stdin: &str) -> Run {
     }
 }
 
-/// A fresh folder under the system's temp folder, named for the test.
-pub fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("record-test-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+/// A fresh folder under the system's temp folder, named for the test, removed when the test is done with it.
+pub fn tmp(name: &str) -> TestDir {
+    TestDir::new("record-test", name)
 }
 
 pub fn ledger(home: &Path) -> PathBuf {
@@ -56,7 +54,7 @@ pub fn ledger(home: &Path) -> PathBuf {
 }
 
 /// A record of four entries, the second the task's creation by Maya.
-pub fn demo_home(name: &str) -> PathBuf {
+pub fn demo_home(name: &str) -> TestDir {
     let home = tmp(name);
     let rec = Record::new(ledger(&home));
     let mut store = Store::open(&home.join("workroom.db")).unwrap();

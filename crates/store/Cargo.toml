@@ -9,3 +9,6 @@ publish.workspace = true
 [dependencies]
 ledger = { path = "../ledger" }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
+
+[dev-dependencies]
+testdir = { path = "../testdir" }
