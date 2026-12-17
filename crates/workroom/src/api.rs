@@ -646,6 +646,7 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "accounts"]) => engine.add_account(&body),
         ("POST", ["api", "accounts", id]) => engine.change_account(id, &body),
         ("POST", ["api", "accounts", id, "remove"]) => engine.remove_account(id),
+        ("POST", ["api", "accounts", id, "offer"]) => engine.offer_account(id, &body),
         // Budgets: limits of the person's own in the settings file, and what the meter holds.
         ("GET", ["api", "budgets"]) => engine.budgets_view(),
         ("POST", ["api", "budgets"]) => engine.add_budget(&body),

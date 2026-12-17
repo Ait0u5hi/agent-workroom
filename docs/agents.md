@@ -161,7 +161,8 @@ context_tokens = 131072
   tool failed after its retries. An account with an API key keeps the program's own choice.
 - Your server sees the placeholder as a bearer token and a `Host` line that names the sandbox's address, not its
   own. For a server that wants a real key, see [API keys](#api-keys).
-- Name it in `agent.kinds` to offer it for a task; "Before you start" asks again and names the server.
+- Name it in `agent.kinds` to offer it for a task (the Accounts page does this when it is added, unless you switch
+  "Offer it for new tasks" off); "Before you start" asks again and names the server.
 
 What was tried: Claude Code 2.1.347, outside the sandbox, with these variables and a stand-in server, sent
 `POST /v1/messages?beta=true` with the placeholder and the model, straight to the server when `NO_PROXY` names it,
@@ -276,6 +277,14 @@ Accounts are listed and changed over the API, and each change is in the record, 
 | `POST /api/accounts/ID/remove` | Take one out of the file, and out of `agent.kinds` there. The login folder is not touched; a key kept for it is removed |
 | `POST /api/accounts/ID/key` | Keep the key of an account with an API key: `{"key": "..."}`. The answer says what is told of it, not the key |
 | `POST /api/accounts/ID/key/remove` | Take the key away |
+
+`POST /api/accounts` takes `"offer": true` as well: the account is then named in `agent.kinds` in the same write, as
+the Accounts page's Add does unless "Offer it for new tasks" is switched off, the way most tools list a login once it
+is added. `POST /api/accounts/ID/offer` with `{"offer": true}` or `{"offer": false}` puts a login in `agent.kinds` or
+takes it out, as the page's "Offered for new tasks" switch: a kind's own login by the kind's word, an account by its
+id. It is a change of the setting (`settings.set` in the record), and "Before you start" asks again when it widens
+what runs. The agent every project runs is always offered, and is refused here (409). A task already made keeps its
+account either way. The list of accounts says `always_offered` for that one.
 
 `usage` is what the account says of its own use, asked when the list is asked for and not stored. It always has
 `known`; when that is false, `why` says so in words, and nothing is guessed.
