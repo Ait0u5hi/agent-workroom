@@ -333,12 +333,16 @@ impl Engine {
         } else {
             org.trim()
         };
+        // The organization's files first, then the settings file, as every change that needs both takes them: the
+        // organization is not removed between the look below and the save.
+        let files = SAVING.lock().unwrap_or_else(|e| e.into_inner());
         usable(org)?;
-        let _one = settings_page::SAVING
+        let one = settings_page::SAVING
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let before = crate::settings::Settings::load().map_err(settings_page::unusable)?;
         if before.project_org(&dir) == org {
+            drop((one, files));
             return self.project_settings_view(project_id);
         }
         // The workflow it names for its new tasks goes with it, or no task of it could be made there.
@@ -366,6 +370,7 @@ impl Engine {
                 ),
             ));
         }
+        drop((one, files));
         self.emit(0, 0, "state", json!({"project": project_id}));
         let mut view = self.project_settings_view(project_id)?;
         view["said"] = json!(format!(

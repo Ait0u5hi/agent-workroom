@@ -326,8 +326,9 @@ impl Engine {
     /// A new named agent, in a file named after it. The record gets all of it; a file the record could not take is
     /// taken back.
     pub fn add_named_agent(&self, org: &str, body: &Value) -> R<Value> {
-        let dir = folder(org)?;
+        // The lock first: the organization is not removed between the look at it and the write.
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = folder(org)?;
         let stem = agent_files::id_from(body["name"].as_str().unwrap_or(""));
         let mut id = stem.clone();
         let mut n = 2;
@@ -363,8 +364,8 @@ impl Engine {
     /// A named agent changed in place: its file is written again.
     pub fn change_named_agent(&self, org: &str, id: &str, body: &Value) -> R<Value> {
         let id = named_id(id)?;
-        let dir = folder(org)?;
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = folder(org)?;
         let file = dir.join(format!("{id}.md"));
         let before = std::fs::read_to_string(&file)
             .map_err(|_| no(404, format!("there is no named agent {id:?}")))?;
@@ -412,8 +413,8 @@ impl Engine {
     /// A named agent taken away: its file is removed, and the record keeps what it said.
     pub fn remove_named_agent(&self, org: &str, id: &str) -> R<Value> {
         let id = named_id(id)?;
-        let dir = folder(org)?;
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = folder(org)?;
         let file = dir.join(format!("{id}.md"));
         let before = std::fs::read_to_string(&file)
             .map_err(|_| no(404, format!("there is no named agent {id:?}")))?;

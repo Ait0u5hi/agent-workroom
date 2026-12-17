@@ -447,6 +447,8 @@ impl Engine {
             });
         }
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        // Looked at again under the lock an organization is removed under.
+        usable(org)?;
         if id != BUILTIN && workflows::word_ok(&id) && workflows::file_of(&root, org, &id).exists()
         {
             return Err(no(
@@ -493,6 +495,8 @@ impl Engine {
             .as_str()
             .ok_or_else(|| no(400, "send the workflow's text as {\"text\": \"...\"}"))?;
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        // Looked at again under the lock an organization is removed under.
+        usable(org)?;
         let file = workflows::file_of(&root, org, id);
         let before = std::fs::read_to_string(&file)
             .map_err(|_| no(404, format!("there is no workflow {id:?}")))?;
@@ -548,6 +552,8 @@ impl Engine {
         let positions =
             workflows::positions_of(w, &body["positions"]).map_err(|why| no(400, why))?;
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        // Looked at again under the lock an organization is removed under.
+        usable(org)?;
         let file = workflows::layout_file(&root, org, id);
         let before = std::fs::read_to_string(&file).ok();
         workflows::write_layout(&root, org, id, &positions).map_err(|why| no(500, why))?;
@@ -587,6 +593,8 @@ impl Engine {
             ));
         }
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        // Looked at again under the lock an organization is removed under.
+        usable(org)?;
         let file = workflows::file_of(&root, org, id);
         // One whose text is wrong can still be removed: only a file that is not there is not found.
         let text = std::fs::read_to_string(&file)

@@ -226,6 +226,8 @@ impl Engine {
         }
         let folder = orgs::folder_of(&root, org);
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        // Looked at again under the lock an organization is removed under.
+        usable(org)?;
         no_links(&folder, path)?;
         let file = folder.join(path);
         let before = match std::fs::read_to_string(&file) {
@@ -291,6 +293,8 @@ impl Engine {
         writable(path)?;
         let folder = orgs::folder_of(&root, org);
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        // Looked at again under the lock an organization is removed under.
+        usable(org)?;
         no_links(&folder, path)?;
         let file = folder.join(path);
         let text = std::fs::read_to_string(&file)
