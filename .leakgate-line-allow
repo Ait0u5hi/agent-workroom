@@ -46,3 +46,5 @@ e11f64f1e1c6f3ead5359b71c7ce34a93df2c653bdc016093c8f750f12e55eae crates/workroom
 677ecb3a4b1240ec6a4d26f204d0168150734c66300f418c466451607cc05ed5 crates/workroom/web/ui.js [credential] minified third-party code built by make web, no secret
 a22076690e056f56a429d627f0c31ad69b0094bd7f10893052f3b31b8f3c1799 docs/intake.md [credential] a documented placeholder, no secret
 1cfd4f34e41abff8d4070aee8845392ad779c57f743385d8f6ddbfdf5f9e1046 docs/intake.md [credential] a documented placeholder, no secret
+384d17b1d79699b14c3b5573bf11ff5f4b2cf41ca7f0bd52bf8238e7edcc517d crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
+4ff5ad75909ef24ef4b93a10a899ba312fbc82bb05947f4b1a04beeec5f63825 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
