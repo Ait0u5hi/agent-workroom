@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A message from another agent ends at a line with a word drawn for it, which its sender never sees. Before, the
+  sender could write the fixed end line, `[End of message N]`, itself and go on in words that read as the person's.
 - New workflow can start from an example. "Example: Build and review" (one agent builds, a second reads the change
   and approves or sends it back, then you decide) writes the workflow under the name you give it, with the named
   agents Builder and Reviewer and the prompt files `prompts/build.md` and `prompts/review.md` it names, the same files
