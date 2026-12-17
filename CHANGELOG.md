@@ -158,6 +158,23 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - Finish refused because the project folder has edits in no commit to files the merge would change now says which
   files, and what to do (`git restore --staged --worktree -- FILES` there, or commit them), in place of git's own
   words. It is still refused (409), before anything is tried.
+- `workroom doctor` and setup's checks: with no sign-in found, the fix says that an account with no sign-in (a model
+  server of your own or an API key) will do as well as signing in, and it is no warning once new work runs as one.
+- Settings: the row for `agent.kind` is called "Default login's program" and, when new work runs as another account,
+  says so.
+- A note at the foot of the page goes after its time also when it came in under a pointer at rest; a note that says
+  something is under way (a start, a check) goes when it is over or when you open another page. "Update from main"
+  says it is done when it is.
+- Setup's last step, "Start the task", starts the task it makes, as what new work runs as; until now it only made it.
+- An account that fixes its model (a model server, or a key that names one) offers that model alone, with no prices, in
+  New task's model menu and the reply box's, in place of Claude Code's own list; a model a program lists twice is offered
+  once.
+- Where agents reach is said from the account they run as: setup's network step, Settings' Network section, "Before
+  you start", `workroom setup` and a task's side panel name a model server's own address for an account on one, in place
+  of the default login's network list. With new work on another account (`agent.default`), "Before you start" says that
+  account first; it asks nothing again, since no agent reaches more.
+- Setup's side panel shows the settings file as it is while the add-account dialog is open, and a number as the file
+  writes it (`port = 7480`, not `port = "7480"`).
 - The page's setup has an account step, "Your accounts", after the machine's checks: it lists the logins, API keys and
   model servers agents can run as, says whether each can run a turn now, adds one with the Accounts page's own form, and
   picks what new work runs as (offering the account first when it is not offered). `workroom setup` says what new work

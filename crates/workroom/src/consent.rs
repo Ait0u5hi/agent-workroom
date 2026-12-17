@@ -46,6 +46,11 @@ pub struct Facts {
     pub projects: Vec<String>,
     /// Each other agent a person may choose for a task (`agent.kinds`), with what it can reach, in words.
     pub choices: Vec<String>,
+    /// What new work runs as when nobody chooses (`agent.default`), when it is one of [`Facts::choices`]: that line.
+    /// None when new work runs as the agent program's own account. It changes what the text says, not what an
+    /// agent can reach (each account offered is in `choices` either way), so it is not weighed in `covers`: picking
+    /// another account that is offered asks nothing again.
+    pub new_work: Option<String>,
     /// Each tool (MCP server) of the settings file, which a named agent may be given, in words
     /// (`agent::mcp::McpServer::line`): the program it runs in the sandbox, or the place it adds to the network.
     pub mcp: Vec<String>,
@@ -91,6 +96,7 @@ impl Facts {
             .with_sign_in_none(agents.sign_in_none)
             .with_projects(&agents.projects, &agents.own)
             .with_choices(&agents.choices)
+            .with_new_work(agents)
             .with_intake(agents.schedules_on, agents.hooks_run)
             .with_messages(agents.messages_reach)
             .with_mcp(&agents.mcp)
@@ -129,6 +135,7 @@ impl Facts {
             rules: rules_facts(&agent.rules),
             projects: vec![],
             choices: vec![],
+            new_work: None,
             mcp: vec![],
             each_project: BTreeMap::new(),
             intake: vec![],
@@ -143,6 +150,17 @@ impl Facts {
             .filter(|a| !a.label.trim().is_empty())
             .map(|a| (a.id.clone(), a.label.trim().to_string()))
             .collect();
+        self
+    }
+
+    /// With what new work runs as (`agent.default`) where it is not the agent program's own account: the line of
+    /// [`Facts::choices`] that says it.
+    pub fn with_new_work(mut self, agents: &crate::settings::Agents) -> Facts {
+        let word = agents.default_word("");
+        self.new_work = agents
+            .choices
+            .get(&(String::new(), word))
+            .map(|agent| choice_line("", agent));
         self
     }
 
@@ -194,6 +212,7 @@ impl Facts {
                 "projects",
                 "each_project",
                 "choices",
+                "new_work",
                 "intake",
                 "mcp",
             ] {
@@ -233,7 +252,8 @@ impl Facts {
             "kind": self.kind.word(), "program": self.program, "network": self.network, "data": self.data,
             "tools": self.tools, "extra_ro": self.extra_ro, "sign_in": self.sign_in,
             "sign_in_none": self.sign_in_none, "rules": self.rules,
-            "projects": self.projects, "choices": self.choices, "each_project": self.each_project,
+            "projects": self.projects, "choices": self.choices, "new_work": self.new_work,
+            "each_project": self.each_project,
             "intake": self.intake,
             "mcp": self.mcp,
         })
@@ -343,6 +363,7 @@ pub fn covers(then: &Value, now: &Facts) -> bool {
                 "projects",
                 "each_project",
                 "choices",
+                "new_work",
                 "intake",
                 "mcp",
             ] {
@@ -503,6 +524,53 @@ fn choice_line(dir: &str, agent: &AgentEntry) -> String {
     )
 }
 
+/// The name an account's line (`choice_line`) gives it, without the project it is offered in. "Claude Code, account
+/// qwen-local" is said as the person named the account: "Qwen on this machine (Claude Code)". The id stays in the
+/// details, which are the facts as accepted.
+fn choice_name(line: &str, names: &BTreeMap<String, String>) -> String {
+    let who = line.split_once(": ").map_or(line, |(who, _)| who);
+    let name = who.split_once(" in /").map_or(who, |(name, _)| name);
+    match name.split_once(", account ") {
+        Some((program, id)) => names
+            .get(id)
+            .map_or(name.to_string(), |label| format!("{label} ({program})")),
+        None => name.to_string(),
+    }
+}
+
+/// The server an account's line names, for one on a model server of the person's own or with a key: the one place
+/// its agents reach (`AgentEntry::reaches`).
+fn server_in(line: &str) -> Option<&str> {
+    let rest = line.split_once("connects only to ")?.1;
+    let rest = rest.strip_prefix("your own model server ").unwrap_or(rest);
+    rest.split([' ', ',', ';']).next().filter(|s| !s.is_empty())
+}
+
+/// What the text says of the account new work runs as (`agent.default`), when it is not the program's own: what a task
+/// that names no other runs as, the way it gets to its model, and, for a server, the one place it reaches.
+fn new_work_line(who: &str, line: &str) -> String {
+    let start = format!(
+        "Run {who} for new work, which is any task, quick chat or item that names no other agent"
+    );
+    match (Way::of(line), server_in(line)) {
+        (Way::OwnServer, Some(server)) => format!(
+            "{start}: on a model server of your own, with no sign-in and no key, connecting to {server} and \
+             nowhere else. What they read and write goes to that server, and nothing is billed to a plan of yours"
+        ),
+        (Way::ApiKey, Some(server)) => format!(
+            "{start}: with an API key you stored, connecting to {server} and nowhere else; their work is billed \
+             to that key's account. They never hold the key"
+        ),
+        (Way::NoSignIn, _) => format!(
+            "{start}: no sign-in file was found for it, so none is shown to it; it reaches that program's own \
+             places, as the details list them"
+        ),
+        _ => format!(
+            "{start}: with your sign-in, reaching that program's own places, as the details list them"
+        ),
+    }
+}
+
 /// How an account offered for a task gets to its model, read from its line (`choice_line`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Way {
@@ -653,14 +721,27 @@ pub fn text(f: &Facts) -> Value {
     let claude = f.kind == AgentKind::Claude;
     let mut can = vec!["Work on a copy of a project you add, never on the original".to_string()];
     let mut cannot = vec!["See your home folder, your keys or your other projects".to_string()];
+    // New work runs as another account than the program's own (`agent.default`): it is said first, with the place it
+    // reaches, and what the program's own account does is said as what a task gets when it is chosen for it.
+    let new_work = f.new_work.as_deref().map(|line| (choice_name(line, &f.names), line));
+    if let Some((who, line)) = &new_work {
+        can.push(new_work_line(who, line));
+    }
+    let chosen = if new_work.is_some() {
+        format!(
+            " when a task runs as {}'s default account, which you choose for it",
+            f.kind.name()
+        )
+    } else {
+        String::new()
+    };
     // What an agent bills its work to follows the accounts that are there: a sign-in only where one is shown.
     match (&f.sign_in, claude) {
-        (Some(_), true) => can.push(
-            "Use your Claude sign-in: their work counts against your Claude plan or API account"
-                .to_string(),
-        ),
+        (Some(_), true) => can.push(format!(
+            "Use your Claude sign-in{chosen}: their work counts against your Claude plan or API account"
+        )),
         (Some(_), false) => can.push(format!(
-            "Run {} with your sign-in: their work counts against {}",
+            "Run {} with your sign-in{chosen}: their work counts against {}",
             f.kind.name(),
             f.kind.account()
         )),
@@ -686,7 +767,7 @@ pub fn text(f: &Facts) -> Value {
     } else {
         let places: Vec<String> = f.network.iter().map(|p| place(p)).collect();
         can.push(format!(
-            "Connect to {}, and nowhere else",
+            "Connect to {}, and nowhere else{chosen}",
             and_list(&places)
         ));
         // Only Claude Code's own command sandbox, switched on by the wall, takes the network from its commands.
@@ -701,18 +782,9 @@ pub fn text(f: &Facts) -> Value {
     for way in [Way::SignIn, Way::NoSignIn, Way::OwnServer, Way::ApiKey] {
         let mut names: Vec<String> = Vec::new();
         for line in f.choices.iter().filter(|line| Way::of(line) == way) {
-            let who = line.split_once(": ").map_or(line.as_str(), |(who, _)| who);
-            let name = who.split_once(" in /").map_or(who, |(name, _)| name);
-            // "Claude Code, account qwen-local" is said as the person named the account: "Qwen on this machine
-            // (Claude Code)". The id stays in the details, which are the facts as accepted.
-            let name = match name.split_once(", account ") {
-                Some((program, id)) => f
-                    .names
-                    .get(id)
-                    .map_or(name.to_string(), |label| format!("{label} ({program})")),
-                None => name.to_string(),
-            };
-            if !names.contains(&name) {
+            let name = choice_name(line, &f.names);
+            // What new work runs as is said above, once.
+            if !names.contains(&name) && new_work.as_ref().is_none_or(|(who, _)| *who != name) {
                 names.push(name);
             }
         }
@@ -909,8 +981,13 @@ pub fn text(f: &Facts) -> Value {
     }
     for line in &f.choices {
         let (who, rest) = line.split_once(": ").unwrap_or((line.as_str(), ""));
+        let label = if f.new_work.as_deref() == Some(line.as_str()) {
+            format!("New work runs as: {who}")
+        } else {
+            format!("Also offered for a task: {who}")
+        };
         details.push(row(
-            &format!("Also offered for a task: {who}"),
+            &label,
             rest.split("; ").map(str::to_string).collect(),
             true,
         ));
@@ -1254,6 +1331,7 @@ mod tests {
             rules: rules_facts(&Rules::default()),
             projects: vec![],
             choices: vec![],
+            new_work: None,
             mcp: vec![],
             each_project: BTreeMap::new(),
             intake: vec![],
@@ -1844,6 +1922,92 @@ mod tests {
             "a new name for an account asks nothing again"
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// New work that runs as a model server of the person's own (`agent.default`) is said as that, first, with the one
+    /// place it reaches: not as an account "you choose for a task", and the program's own network list is said as
+    /// that account's. It is what the text says, not what agents can reach, so picking it asks nothing again.
+    #[test]
+    fn new_work_on_another_account_is_said_first_with_its_place_and_asks_nothing_again() {
+        let one_line = |f: &Facts| render(f).split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut local = AgentEntry {
+            id: "local".into(),
+            kind: AgentKind::Claude,
+            args: vec![],
+            program: "/usr/local/bin/claude".into(),
+            program_named: "/usr/local/bin/claude".into(),
+            login_file: None,
+            egress: vec![],
+            extra_ro: vec![],
+            tools: vec![],
+            user_home: None,
+            rules: Rules::default(),
+            kept: vec![],
+            server: None,
+            mcp: vec![],
+            hermes: None,
+        };
+        local = local.with_server(
+            agent::server::ModelServer::parse("http://127.0.0.1:8010", "qwen").unwrap(),
+        );
+        assert_eq!(local.reaches(), ["127.0.0.1:8010"]);
+        let offered = facts().with_choices(&BTreeMap::from([(
+            ("".to_string(), "local".to_string()),
+            local.clone(),
+        )]));
+        let mut runs_local = offered.clone();
+        runs_local.new_work = Some(choice_line("", &local));
+        let before = one_line(&offered);
+        let text = one_line(&runs_local);
+        assert!(
+            before.contains("account local instead, in a task you choose it for")
+                && !before.contains("for new work")
+                && !before.contains("when a task runs as"),
+            "{before}"
+        );
+        assert!(
+            text.contains(
+                "Run Claude Code, account local for new work, which is any task, quick chat or item that names no \
+                 other agent: on a model server of your own, with no sign-in and no key, connecting to \
+                 http://127.0.0.1:8010 and nowhere else"
+            ) && text.contains(
+                "Connect to api.anthropic.com, and nowhere else when a task runs as Claude Code's default account, \
+                 which you choose for it"
+            ) && text.contains(
+                "Use your Claude sign-in when a task runs as Claude Code's default account, which you choose for it"
+            ) && text.contains("New work runs as: Claude Code, account local:"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("account local instead")
+                && !text.contains("Also offered for a task: Claude Code, account local"),
+            "what new work runs as is not said as a choice for a task: {text}"
+        );
+        // The first line after the copy is what new work runs as.
+        let can = super::text(&runs_local)["can"].clone();
+        assert!(
+            can[1]
+                .as_str()
+                .unwrap()
+                .starts_with("Run Claude Code, account local for new work"),
+            "{can}"
+        );
+        // The text is another, and an acceptance of the one before covers it: no agent reaches more.
+        assert_ne!(hash(&offered), hash(&runs_local));
+        let accepted = Last {
+            action: "consent.accept".into(),
+            ts: 1,
+            hash: hash(&offered),
+            version: VERSION,
+            facts: offered.to_json(),
+        };
+        assert!(accepts(Some(&accepted), &runs_local));
+        assert_eq!(
+            status_of(Some(&accepted), &runs_local)["covered"],
+            json!(true)
+        );
+        // With no other account for new work, the text is the one of this version.
+        assert_eq!(hash(&facts()), TEXT_OF_THIS_VERSION);
     }
 
     #[test]

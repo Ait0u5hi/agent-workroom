@@ -109,6 +109,9 @@ async function openBrowserOnce(profileParent) {
       for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 });
       await sleep(200);
     },
+    // The pointer moved to a place of the window and left there, pressing nothing: where it rests when something
+    // comes in under it.
+    async point(x, y) { await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 }); await sleep(100); },
     // A drag with the mouse as a person makes it: pressed on the middle of `css`, moved in steps to the middle of `to`
     // (a selector) or by { dx, dy }, and let go there. For parts that follow the pointer (a board's cards, a graph's
     // boxes), which a bare click event does not move.
