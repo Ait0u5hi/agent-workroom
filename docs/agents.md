@@ -584,7 +584,9 @@ offered to that program.
 **Every call asks first.** A call of an MCP tool comes to the same rules as any other tool. Claude Code names it
 `mcp__ID__TOOL`, which is one of the "other tools" (`rules.other_tools`, `ask` by default): you are asked, with the
 tool's name and its input; "Always allow" holds for that tool of that server, in the task or in every task of the
-project, and can be taken back in the project's settings; `deny` refuses them all. An ACP agent's request comes by
+project, and can be taken back in the project's settings; `deny` refuses them all. Changing or removing a tool takes
+out every "always allow" for its tools (`mcp__ID__...`), of every task and project, and the record's
+`settings.mcp.change` or `.remove` says how many (`grants_dropped`): they were given for what the tool was. An ACP agent's request comes by
 the kind the agent gives it, usually `other`. Under the wall, Claude Code's hook is asked before an MCP tool's call
 as before any other, and a request that names the sign-in is refused by rule.
 

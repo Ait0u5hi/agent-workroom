@@ -4362,7 +4362,23 @@ def mcp_tools(base, others):
         h.ok("POST", "/api/settings", {"key": "rules.other_tools", "unset": True})
 
         # Changed and removed: a change asks again; a tool an agent names is not removed; one that is gone stops its tasks.
+        # An "always allow" for one of its tools was given for what the tool was, so it goes with the change; one for
+        # another tool, or for no tool of a server, stays.
+        db = sqlite3.connect(home / "workroom.db")
+        db.execute("INSERT INTO rules (task_id, tool, prefix, created_ts) VALUES (?, 'mcp__echo-two__t', '', 0), (?, 'Bash', 'ls', 0)",
+                   (t1["id"], t1["id"]))
+        db.execute("INSERT INTO project_rules (project_id, tool, prefix, created_ts) VALUES (?, 'mcp__echo__echo', '', 0)", (project,))
+        db.commit()
+        grants = lambda: sorted(r[0] for r in db.execute("SELECT tool FROM rules UNION ALL SELECT tool FROM project_rules"))
+        before = grants()
         changed = h.ok("POST", "/api/mcp/echo", {"args": ["--as", "echo2"]})
+        after = grants()
+        db.close()
+        change = [e for e in h.ok("GET", "/api/record")["entries"] if e["action"] == "settings.mcp.change"]
+        check(before.count("mcp__echo__echo") == 2 and after == sorted(["mcp__echo-two__t", "Bash"])
+              and change and change[-1]["detail"]["grants_dropped"] == 2,
+              "a changed tool's \"always allow\" answers, of its tasks and its project, are taken out, and the record says how many",
+              str(before) + str(after) + str(change)[:300])
         check(changed["consent_needed"] is True and changed["tool"]["env"] == {"FAKE_MCP_GREETING": "hello"} and 'args = ["--as", "echo2"]' in cfg.read_text(),
               "a change keeps what it does not name, and asks \"Before you start\" again", str(changed)[:300])
         status, said = h.call("POST", f"/api/tasks/{t1['id']}/prompt", {"text": "mcp"})

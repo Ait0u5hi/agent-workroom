@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Changing or removing a tool (MCP server) takes out every "Always allow" answer for its tools, in tasks and
+  projects: such an answer was given for what the tool was, and held for a new program or address under the same id.
+  The record of the change says how many were taken out.
 - A tool (MCP server) changed from a program to a remote one in Settings is saved. The page sends the program's
   field empty with the address, and the change was refused because the program's words and variables were kept.
 - The network proxy no longer joins a listed name to an address of this machine, a link-local address (a cloud's
