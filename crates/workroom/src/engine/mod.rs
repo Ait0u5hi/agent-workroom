@@ -52,6 +52,7 @@ mod mcp;
 mod messages;
 mod news;
 mod notices;
+mod org_files;
 mod orgs;
 mod probe;
 mod prompts;

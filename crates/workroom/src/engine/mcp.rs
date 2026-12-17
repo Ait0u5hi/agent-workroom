@@ -14,7 +14,7 @@
 
 use std::sync::Arc;
 
-use super::settings_page::{unusable, SAVING};
+use super::settings_page::{unusable, SAVING_SETTINGS};
 use super::*;
 use crate::settings::{self, McpText, Settings, MCP_KEYS};
 
@@ -35,11 +35,7 @@ fn users() -> Vec<(User, PathBuf)> {
     for org in crate::orgs::list(&root) {
         for listed in org.agents {
             if let Ok(a) = listed.agent {
-                let file = listed
-                    .file
-                    .strip_prefix(&root)
-                    .unwrap_or(&listed.file)
-                    .to_path_buf();
+                let file = super::org_files::relative(&root, &listed.file).to_path_buf();
                 out.push((
                     User {
                         org: org.id.clone(),
@@ -257,7 +253,7 @@ impl Engine {
         let id = body["id"].as_str().unwrap_or("").trim().to_string();
         agent::mcp::id_ok(&id).map_err(|why| no(400, why))?;
         let text = text_of(body, None)?;
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = SAVING_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
         let before = Settings::load().map_err(unusable)?;
         if before.mcp_text(&id).is_some() {
             return Err(no(409, format!("there is a tool {id} already")));
@@ -279,7 +275,7 @@ impl Engine {
 
     /// A tool changed in place. A key the body leaves out stays as it is.
     pub fn change_mcp(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = SAVING_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
         let before = Settings::load().map_err(unusable)?;
         let was = before
             .mcp_text(id)
@@ -312,7 +308,7 @@ impl Engine {
     /// A tool taken out of the file. Refused while a named agent's file names it: that agent would be left out, and
     /// its tasks would not start.
     pub fn remove_mcp(self: &Arc<Self>, id: &str) -> R<Value> {
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = SAVING_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
         let before = Settings::load().map_err(unusable)?;
         if before.mcp_text(id).is_none() {
             return Err(no(404, format!("there is no tool {id:?}")));

@@ -12,6 +12,7 @@ use std::io::Read;
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::Instant;
 
+use super::org_files::{cannot_remove, inside, FileEntry};
 use super::*;
 use crate::agent_files;
 
@@ -260,11 +261,11 @@ impl Engine {
 }
 
 /// One change to the folder of named agents at a time: two at once could each pick the same new file name.
-pub(super) static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(super) static SAVING_ORG_FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// The folder of an organization's named agents. The organization must be one that can be used: a folder whose
-/// `org.md` is wrong gets no agents added, and offers none.
-fn folder(org: &str) -> R<PathBuf> {
+/// The settings folder, and the folder of an organization's named agents in it. The organization must be one that
+/// can be used: a folder whose `org.md` is wrong gets no agents added, and offers none.
+fn places(org: &str) -> R<(PathBuf, PathBuf)> {
     let root = crate::orgs::root().ok_or_else(|| {
         no(
             409,
@@ -272,7 +273,13 @@ fn folder(org: &str) -> R<PathBuf> {
         )
     })?;
     super::orgs::usable(org)?;
-    Ok(crate::orgs::agents_of(&root, org))
+    let dir = crate::orgs::agents_of(&root, org);
+    Ok((root, dir))
+}
+
+/// The folder of an organization's named agents.
+fn folder(org: &str) -> R<PathBuf> {
+    places(org).map(|(_, dir)| dir)
 }
 
 /// A named agent a task is started as: its file in the task's organization, as it is now. One that is not there
@@ -331,8 +338,8 @@ impl Engine {
     /// taken back.
     pub fn add_named_agent(&self, org: &str, body: &Value) -> R<Value> {
         // The lock first: the organization is not removed between the look at it and the write.
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = folder(org)?;
+        let _one = SAVING_ORG_FILES.lock().unwrap_or_else(|e| e.into_inner());
+        let (root, dir) = places(org)?;
         let stem = agent_files::id_from(body["name"].as_str().unwrap_or(""));
         let mut id = stem.clone();
         let mut n = 2;
@@ -351,25 +358,25 @@ impl Engine {
         a.check_here(&self.agents()).map_err(|why| no(400, why))?;
         let file = agent_files::save(&dir, &a).map_err(|why| no(500, why))?;
         let mut detail = a.json();
-        detail["file"] = json!(file.display().to_string());
+        detail["file"] = json!(inside(&root, &file));
         detail["org"] = json!(org);
-        if let Err(e) = self.rec("person", "named_agent.add", "agents", detail) {
-            let _ = std::fs::remove_file(&file);
-            return Err(no(
-                500,
-                format!(
-                    "the change could not be written to the record ({e}), so it was taken back"
-                ),
-            ));
-        }
+        self.record_written(
+            &file,
+            None,
+            FileEntry {
+                action: "named_agent.add",
+                subject: "agents",
+                detail,
+            },
+        )?;
         Ok(json!({"ok": true, "agent": a.json()}))
     }
 
     /// A named agent changed in place: its file is written again.
     pub fn change_named_agent(&self, org: &str, id: &str, body: &Value) -> R<Value> {
         let id = named_id(id)?;
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = folder(org)?;
+        let _one = SAVING_ORG_FILES.lock().unwrap_or_else(|e| e.into_inner());
+        let (root, dir) = places(org)?;
         let file = dir.join(format!("{id}.md"));
         let before = std::fs::read_to_string(&file)
             .map_err(|_| no(404, format!("there is no named agent {id:?}")))?;
@@ -406,51 +413,38 @@ impl Engine {
         }
         agent_files::save(&dir, &a).map_err(|why| no(500, why))?;
         let mut detail = a.json();
-        detail["file"] = json!(file.display().to_string());
+        detail["file"] = json!(inside(&root, &file));
         detail["org"] = json!(org);
-        if let Err(e) = self.rec("person", "named_agent.change", "agents", detail) {
-            let undone = std::fs::write(&file, &before).is_ok();
-            return Err(no(
-                500,
-                format!(
-                    "the change could not be written to the record ({e}), so it {}",
-                    if undone {
-                        "was taken back"
-                    } else {
-                        "is in the file but NOT in the record"
-                    }
-                ),
-            ));
-        }
+        self.record_written(
+            &file,
+            Some(&before),
+            FileEntry {
+                action: "named_agent.change",
+                subject: "agents",
+                detail,
+            },
+        )?;
         Ok(json!({"ok": true, "agent": a.json()}))
     }
 
     /// A named agent taken away: its file is removed, and the record keeps what it said.
     pub fn remove_named_agent(&self, org: &str, id: &str) -> R<Value> {
         let id = named_id(id)?;
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = folder(org)?;
+        let _one = SAVING_ORG_FILES.lock().unwrap_or_else(|e| e.into_inner());
+        let (root, dir) = places(org)?;
         let file = dir.join(format!("{id}.md"));
         let before = std::fs::read_to_string(&file)
             .map_err(|_| no(404, format!("there is no named agent {id:?}")))?;
-        std::fs::remove_file(&file)
-            .map_err(|e| no(500, format!("cannot remove {}: {e}", file.display())))?;
-        let detail =
-            json!({"id": id, "org": org, "file": file.display().to_string(), "text": before});
-        if let Err(e) = self.rec("person", "named_agent.remove", "agents", detail) {
-            let undone = std::fs::write(&file, &before).is_ok();
-            return Err(no(
-                500,
-                format!(
-                    "the change could not be written to the record ({e}), so it {}",
-                    if undone {
-                        "was taken back"
-                    } else {
-                        "is gone but NOT in the record"
-                    }
-                ),
-            ));
-        }
+        let detail = json!({"id": id, "org": org, "file": inside(&root, &file), "text": before});
+        self.remove_recorded(
+            &[&file],
+            FileEntry {
+                action: "named_agent.remove",
+                subject: "agents",
+                detail,
+            },
+            cannot_remove,
+        )?;
         Ok(json!({"ok": true}))
     }
 }

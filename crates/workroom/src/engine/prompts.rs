@@ -15,7 +15,7 @@ use std::io::ErrorKind;
 
 use serde_json::{json, Value};
 
-use super::agents_page::SAVING;
+use super::agents_page::SAVING_ORG_FILES;
 use super::orgs::{root, usable};
 use super::*;
 use crate::agent_files::MAX_INSTRUCTIONS;
@@ -225,7 +225,7 @@ impl Engine {
             ));
         }
         let folder = orgs::folder_of(&root, org);
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = SAVING_ORG_FILES.lock().unwrap_or_else(|e| e.into_inner());
         // Looked at again under the lock an organization is removed under.
         usable(org)?;
         no_links(&folder, path)?;
@@ -267,23 +267,15 @@ impl Engine {
         workflows::write_whole(&file, text)
             .map_err(|_| no(500, format!("prompt {path:?} could not be written")))?;
         let detail = json!({"org": org, "path": path, "sha": sha, "was": was, "text": text});
-        if let Err(e) = self.rec("person", "prompt.write", &subject_of(org, path), detail) {
-            let undone = match &before {
-                Some(t) => std::fs::write(&file, t).is_ok(),
-                None => std::fs::remove_file(&file).is_ok(),
-            };
-            return Err(no(
-                500,
-                format!(
-                    "the change could not be written to the record ({e}), so it {}",
-                    if undone {
-                        "was taken back"
-                    } else {
-                        "is in the file but NOT in the record"
-                    }
-                ),
-            ));
-        }
+        self.record_written(
+            &file,
+            before.as_deref(),
+            super::org_files::FileEntry {
+                action: "prompt.write",
+                subject: &subject_of(org, path),
+                detail,
+            },
+        )?;
         self.emit(0, 0, "state", json!({"prompt": path, "org": org}));
         Ok(json!({
             "ok": true, "path": path, "sha": sha, "made": before.is_none(),
@@ -348,7 +340,7 @@ impl Engine {
             .ok_or_else(|| no(400, "say which prompt: {\"path\": \"prompts/NAME.md\"}"))?;
         writable(path)?;
         let folder = orgs::folder_of(&root, org);
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = SAVING_ORG_FILES.lock().unwrap_or_else(|e| e.into_inner());
         // Looked at again under the lock an organization is removed under.
         usable(org)?;
         no_links(&folder, path)?;
@@ -403,29 +395,22 @@ impl Engine {
                 ),
             ));
         }
-        // The record first: a removal that is not in it does not happen.
-        self.rec(
-            "person",
-            "prompt.remove",
-            &subject_of(org, path),
-            json!({"org": org, "path": path, "sha": workflows::sha_of(&text), "text": text}),
-        )
-        .map_err(|e| {
-            no(
-                500,
-                format!(
-                    "the change could not be written to the record ({e}), so nothing was removed"
-                ),
-            )
-        })?;
-        std::fs::remove_file(&file).map_err(|e| {
-            no(
-                500,
-                format!(
-                    "prompt {path:?} is in the record as removed, but could not be removed: {e}"
-                ),
-            )
-        })?;
+        self.remove_recorded(
+            &[&file],
+            super::org_files::FileEntry {
+                action: "prompt.remove",
+                subject: &subject_of(org, path),
+                detail: json!({"org": org, "path": path, "sha": workflows::sha_of(&text), "text": text}),
+            },
+            |_, e| {
+                no(
+                    500,
+                    format!(
+                        "prompt {path:?} is in the record as removed, but could not be removed: {e}"
+                    ),
+                )
+            },
+        )?;
         self.emit(0, 0, "state", json!({"prompt": path, "org": org}));
         Ok(
             json!({"ok": true, "path": path, "said": format!("Removed {path}. The record keeps its text.")}),

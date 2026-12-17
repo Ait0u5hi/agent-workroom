@@ -491,6 +491,10 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               "each change made from the page is in the record", str(acts))
         removed = [e for e in w.ok("GET", "/api/record?limit=1000")["entries"] if e["action"] == "named_agent.remove"][0]
         check("kind: copilot" in removed["detail"].get("text", ""), "and a removed one's file is kept there in full", str(removed["detail"]))
+        added = [e for e in w.ok("GET", "/api/record?limit=1000")["entries"] if e["action"] == "named_agent.add"][0]
+        check(all(not e["detail"]["file"].startswith("/") and e["detail"]["file"].endswith(".md") for e in (added, removed)),
+              "the record names an agent's file by its place in the settings folder, as it names every other file there",
+              str([added["detail"]["file"], removed["detail"]["file"]]))
 
         # a task started as a named agent: its program, its choices where the form leaves them, its instructions
         w.ok("POST", "/api/agents", {"name": "Writer", "kind": "claude", "model": "opus", "effort": "high", "mode": "plan", "instructions": "named-rule-one"})

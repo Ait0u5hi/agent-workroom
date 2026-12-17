@@ -39,7 +39,7 @@ fn used_from(key: &str) -> &'static str {
 const MAX_VALUE: usize = 4096;
 
 /// One change at a time: two saves at once would each write the file as they read it, and one would be lost.
-pub(super) static SAVING: Mutex<()> = Mutex::new(());
+pub(super) static SAVING_SETTINGS: Mutex<()> = Mutex::new(());
 
 /// A change of the settings file from the page, as the record has it: the key checked alone (`check_all`'s), and the
 /// entry's action, subject and detail. The detail gets the file and `"via": "page"`.
@@ -182,7 +182,7 @@ impl Engine {
                 ));
             }
         }
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = SAVING_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
         let before = Settings::load().map_err(unusable)?;
         if before.file_value(key).as_deref() == value {
             return self.settings_view();
@@ -303,7 +303,7 @@ impl Engine {
                 ));
             }
         }
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = SAVING_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
         let before = Settings::load().map_err(unusable)?;
         if before.project_value(&dir, key).as_deref() == value {
             return self.project_settings_view(project_id);

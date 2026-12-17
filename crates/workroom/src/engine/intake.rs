@@ -31,7 +31,7 @@
 
 use serde_json::{json, Value};
 
-use super::settings_page::SAVING;
+use super::settings_page::SAVING_SETTINGS;
 use super::*;
 use crate::cron::{self, Cron};
 use crate::hooks::{self, Bad};
@@ -616,7 +616,7 @@ impl Engine {
 
     /// Write a hook's table to the settings file, or take it out, and say so in the record.
     fn hook_save(&self, id: &str, new: Option<&HookText>, action: &str) -> R<()> {
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = SAVING_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
         let before = Settings::load().map_err(settings_page::unusable)?;
         let was = before.hook_text(id);
         match (action, &was) {
