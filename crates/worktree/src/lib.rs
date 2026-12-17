@@ -329,6 +329,43 @@ pub fn worktree_remove(repo: &Path, worktree: &Path) -> Result<(), String> {
     git(repo, &["worktree", "remove", "--force", &wt]).map(|_| ())
 }
 
+/// Forget worktrees whose folder is gone (removed by hand, say), so their branches are free again.
+pub fn prune(repo: &Path) {
+    let _ = run(repo, &["worktree", "prune"]);
+}
+
+/// Delete a task's branch, but only where nothing is lost by it: the base branch holds its last commit, and no
+/// worktree has it checked out. Says whether it was deleted. A branch that is not there is not deleted again.
+pub fn remove_branch_if_held(repo: &Path, branch: &str, base: &str) -> Result<bool, String> {
+    let name = format!("refs/heads/{branch}");
+    let Ok(tip) = one_line(repo, &["rev-parse", "--verify", "--quiet", &name]) else {
+        return Ok(false);
+    };
+    if tip.is_empty() {
+        return Ok(false);
+    }
+    let held = run(
+        repo,
+        &[
+            "merge-base",
+            "--is-ancestor",
+            &tip,
+            &format!("refs/heads/{base}"),
+        ],
+    )?
+    .0 == 0;
+    if !held {
+        return Ok(false);
+    }
+    let listed = git(repo, &["worktree", "list", "--porcelain", "-z"])?;
+    if listed.split('\0').any(|l| l == format!("branch {name}")) {
+        return Ok(false);
+    }
+    // Deleted only if it is still at the commit just looked at.
+    git(repo, &["update-ref", "-d", &name, &tip])?;
+    Ok(true)
+}
+
 /// The commit a merge in progress in this folder is bringing in, if there is one.
 pub fn merge_head(dir: &Path) -> Option<String> {
     one_line(dir, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"])
@@ -641,7 +678,13 @@ pub struct Diff {
 }
 
 pub fn diff(worktree: &Path, base_sha: &str, max_bytes: usize) -> Result<Diff, String> {
-    let range = format!("{base_sha}..HEAD");
+    diff_to(worktree, base_sha, "HEAD", max_bytes)
+}
+
+/// The change from `base_sha` to `head`, read in `dir`: a task's worktree, or the project folder once a merged task's
+/// worktree is gone (the commits are the project's own then).
+pub fn diff_to(dir: &Path, base_sha: &str, head: &str, max_bytes: usize) -> Result<Diff, String> {
+    let range = format!("{base_sha}..{head}");
     let common = [
         "--no-ext-diff",
         "--no-textconv",
@@ -659,7 +702,7 @@ pub fn diff(worktree: &Path, base_sha: &str, max_bytes: usize) -> Result<Diff, S
     let capped = |first: &[&'static str], max: usize| {
         let owned = args(first);
         let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-        git_capped(worktree, &refs, max)
+        git_capped(dir, &refs, max)
     };
     let (stat, _) = capped(&["diff", "--stat"], 64_000)?;
     let (names, names_cut) = capped(&["diff", "--name-status", "-z"], 1 << 20)?;
@@ -1179,6 +1222,43 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn a_branch_is_deleted_only_when_the_base_holds_it_and_no_worktree_has_it() {
+        let (_temp, dir, wt) = Temp::repo("branchgone");
+        worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+        std::fs::write(wt.join("b.txt"), "two\n").unwrap();
+        let tip = commit_all(&wt, "work", "agent").unwrap().unwrap();
+        assert!(
+            !remove_branch_if_held(&dir, "task/t1", "main").unwrap(),
+            "not while main lacks its commit"
+        );
+        merge(&dir, "main", &tip, "Merge task T1").unwrap();
+        assert!(
+            !remove_branch_if_held(&dir, "task/t1", "main").unwrap(),
+            "not while a worktree has it checked out"
+        );
+        worktree_remove(&dir, &wt).unwrap();
+        assert!(remove_branch_if_held(&dir, "task/t1", "main").unwrap());
+        assert!(!branch_exists(&dir, "task/t1"));
+        assert!(
+            !remove_branch_if_held(&dir, "task/t1", "main").unwrap(),
+            "a branch that is gone is not deleted again"
+        );
+        let d = diff_to(&dir, &parent(&dir, &tip).unwrap(), &tip, 1 << 20).unwrap();
+        assert_eq!(
+            d.files,
+            vec![("A".to_string(), "b.txt".to_string())],
+            "the change is still read in the project folder"
+        );
+        // A branch whose last commit main does not hold stays, worktree or not.
+        worktree_add(&dir, &wt, "task/t2", "main").unwrap();
+        std::fs::write(wt.join("c.txt"), "three\n").unwrap();
+        commit_all(&wt, "more", "agent").unwrap().unwrap();
+        worktree_remove(&dir, &wt).unwrap();
+        assert!(!remove_branch_if_held(&dir, "task/t2", "main").unwrap());
+        assert!(branch_exists(&dir, "task/t2"));
     }
 
     #[test]
