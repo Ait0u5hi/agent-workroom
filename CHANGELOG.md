@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A stop while Workroom writes to the record (a crash, a kill, the power going) no longer leaves the record reading as
+  tampered with for good. Each entry is put down in the database as intended before its line is written, and the next
+  write finishes it (its hash copied to the anchor) or, when only part of the line reached the file, cuts that part
+  and keeps it beside the record as `ledger.ndjson.cut-N`; a `record.repair` entry says which. Nothing else is ever
+  repaired: this reverses, for that one line only, "appending never repairs a damaged file".
 - An item that came in by a webhook can no longer be started while it waits to be let in. Start had run the
   request's text on an agent with the item still held, which the docs allowed; that is reversed. Held items are in
   Needs you and its count, and the item's page shows the request's data to read before Let it in.

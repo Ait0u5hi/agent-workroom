@@ -1,5 +1,10 @@
-//! Writing the record: one entry per line, appended under a lock, flushed to disk, then copied to the anchor.
-//! The lock is `flock` on a file beside the record, `<record>.lock`.
+//! Writing the record: one entry per line, appended under a lock. The entry is put down in the anchor database as
+//! intended, its line is written and flushed to disk, and then its hash is copied to the anchor, which ends the
+//! intent. The lock is `flock` on a file beside the record, `<record>.lock`.
+//!
+//! A stop between those steps (a crash, a kill, the power going) leaves the intent behind, and the next append, which
+//! is the `workroom.start` entry when Workroom starts again, finishes it or cuts it (`recover`). Nothing else is
+//! ever repaired: damage that is not the cut-short line Workroom was writing itself is left for `verify` to name.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -9,16 +14,33 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rustix::fs::{flock, FlockOperation};
 
+use sha2::{Digest, Sha256};
+
 use crate::chain::{entry_hash, line, GENESIS};
 use crate::json::{self, Map, Value};
+
+/// The entry an append is about to write, put down before its line goes to the file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Intent {
+    pub seq: u64,
+    pub hash: String,
+    /// The whole line, without its newline.
+    pub line: String,
+}
 
 /// The second copy of every entry's hash, kept apart from the file. A
 /// tamperer who rewrites an entry and its hash in the file is caught by this copy.
 pub trait AnchorCopy {
-    /// Record `hash` as entry `seq`'s.
+    /// Record `hash` as entry `seq`'s, and end any intent for that entry or one before it.
     fn put(&mut self, seq: u64, hash: &str) -> Result<(), String>;
     /// The anchored entry with the highest number, if any.
     fn last(&self) -> Result<Option<(u64, String)>, String>;
+    /// Put down the one entry being written now, in place of any other.
+    fn intend(&mut self, intent: &Intent) -> Result<(), String>;
+    /// The entry put down as being written whose hash is not anchored yet, if any.
+    fn intended(&self) -> Result<Option<Intent>, String>;
+    /// End the intent without anchoring anything: its line never reached the file.
+    fn forget_intent(&mut self) -> Result<(), String>;
 }
 
 /// Hold a shared lock on `<record>.lock` while reading, so a reader does not see a line whose anchor row is not
@@ -180,6 +202,149 @@ impl Record {
         ts: u64,
         anchors: &mut dyn AnchorCopy,
     ) -> Result<Map, String> {
+        if let Some(detail) = self.recover(anchors)? {
+            self.write_entry(
+                NewEntry {
+                    org: "local",
+                    actor: "workroom",
+                    action: "record.repair",
+                    subject: "record",
+                    detail,
+                },
+                ts,
+                anchors,
+            )?;
+        }
+        self.write_entry(entry, ts, anchors)
+    }
+
+    /// Finish or cut the line an append was writing when a stop cut it short. Its intent says which entry it was and
+    /// what its line is, and only that is touched:
+    /// - the file ends with that whole line: it is anchored (its newline added if that was all that was missing);
+    /// - the file ends with a line cut short, whose bytes are the start of that line (perhaps followed by zero bytes,
+    ///   which some filesystems leave after a power loss): those bytes are copied to a file of their own beside the
+    ///   record and cut from it;
+    /// - the file ends where the anchor copy ends (the line never reached it): the intent is ended.
+    ///
+    /// In any other case nothing is changed, and `verify` names what it finds. What was done is returned, as the
+    /// detail of the `record.repair` entry that the caller writes; None when there was nothing to write.
+    pub fn recover(&self, anchors: &mut dyn AnchorCopy) -> Result<Option<Map>, String> {
+        let Some(intent) = anchors.intended()? else {
+            return Ok(None);
+        };
+        let (anchored_seq, anchored_hash) = anchors.last()?.unwrap_or((0, GENESIS.to_string()));
+        if intent.seq != anchored_seq + 1 {
+            return Ok(None);
+        }
+        let failed = |what: &str, e: std::io::Error| format!("repair failed: {what}: {e}");
+        let len = match fs::metadata(&self.path) {
+            Ok(m) => m.len(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(e) => return Err(failed("cannot read the record", e)),
+        };
+        let (last, unterminated) = if len == 0 {
+            (None, false)
+        } else {
+            last_line(&self.path).map_err(|e| failed("cannot read the record", e))?
+        };
+        let mut detail = Map::new();
+        detail.insert("entry".into(), Value::Int(intent.seq.to_string()));
+        detail.insert("hash".into(), Value::Str(intent.hash.clone()));
+        let last = last.unwrap_or_default();
+        if last == intent.line.as_bytes() {
+            if unterminated {
+                let mut f = OpenOptions::new()
+                    .append(true)
+                    .open(&self.path)
+                    .map_err(|e| failed("cannot open the record", e))?;
+                f.write_all(b"\n")
+                    .and_then(|_| f.sync_all())
+                    .map_err(|e| failed("cannot end the line", e))?;
+            }
+            anchors.put(intent.seq, &intent.hash)?;
+            detail.insert(
+                "what".into(),
+                Value::Str("the entry was written whole but Workroom stopped before its hash was copied to the anchor; the copy is made now".into()),
+            );
+            return Ok(Some(detail));
+        }
+        let torn = {
+            let bytes = &last[..last.len() - last.iter().rev().take_while(|b| **b == 0).count()];
+            intent.line.as_bytes().starts_with(bytes)
+        };
+        if unterminated && torn {
+            let start = len - last.len() as u64;
+            let kept = self.path.with_file_name(format!(
+                "{}.cut-{}",
+                self.path.file_name().unwrap_or_default().to_string_lossy(),
+                intent.seq
+            ));
+            let mut k = OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&kept)
+                .map_err(|e| failed("cannot keep the cut bytes", e))?;
+            k.write_all(&last)
+                .and_then(|_| k.sync_all())
+                .map_err(|e| failed("cannot keep the cut bytes", e))?;
+            let f = OpenOptions::new()
+                .write(true)
+                .open(&self.path)
+                .map_err(|e| failed("cannot open the record", e))?;
+            f.set_len(start)
+                .and_then(|_| f.sync_all())
+                .map_err(|e| failed("cannot cut the record", e))?;
+            anchors.forget_intent()?;
+            detail.insert("cut_bytes".into(), Value::Int(last.len().to_string()));
+            detail.insert(
+                "cut_sha256".into(),
+                Value::Str(
+                    Sha256::digest(&last)
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect(),
+                ),
+            );
+            detail.insert(
+                "kept_in".into(),
+                Value::Str(
+                    kept.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+            );
+            detail.insert(
+                "what".into(),
+                Value::Str("Workroom stopped while it wrote this entry; the part that reached the file was cut from it and kept beside it, and the entry was not made".into()),
+            );
+            return Ok(Some(detail));
+        }
+        // The line never reached the file: the file still ends with the last anchored entry (or is empty).
+        let ends_anchored = if last.is_empty() {
+            anchored_seq == 0
+        } else {
+            !unterminated
+                && matches!(
+                    json::parse(&String::from_utf8_lossy(&last)),
+                    Ok(Value::Object(m)) if m.get("hash").and_then(Value::as_str) == Some(anchored_hash.as_str())
+                )
+        };
+        if ends_anchored {
+            anchors.forget_intent()?;
+        }
+        Ok(None)
+    }
+
+    /// Write one entry: intent, line, `fsync`, anchor.
+    fn write_entry(
+        &self,
+        entry: NewEntry<'_>,
+        ts: u64,
+        anchors: &mut dyn AnchorCopy,
+    ) -> Result<Map, String> {
         let (seq, prev, unterminated) = self.head(anchors)?;
         // The anchor copy keeps numbers as SQLite integers (i64): refuse before anything is written.
         let seq = seq
@@ -199,7 +364,15 @@ impl Record {
         m.insert("hash".into(), Value::Str(hash.clone()));
         // A last line without its newline (a torn write, a hand edit) stays a line of its own; the new entry is not
         // glued to it.
-        let text = if unterminated { "\n" } else { "" }.to_string() + &line(&m)? + "\n";
+        let one = line(&m)?;
+        anchors
+            .intend(&Intent {
+                seq,
+                hash: hash.clone(),
+                line: one.clone(),
+            })
+            .map_err(|e| format!("append failed: anchor copy: {e}"))?;
+        let text = if unterminated { "\n" } else { "" }.to_string() + &one + "\n";
         let mut f: File = OpenOptions::new()
             .create(true)
             .append(true)
