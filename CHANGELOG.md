@@ -16,6 +16,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   KB, checked before the body is read, and the page serves at most 256 connections at once.
 - A webhook's `webhook-id` is remembered for three days, not five minutes. A sender that tried again after five
   minutes or more (Standard Webhooks senders do, for over a day) made a second item.
+- A turn whose agent program sends nothing for 30 minutes, while it waits for no answer of yours, is ended and says
+  why. Before, a hung turn (a model server that stopped answering) held its sandbox and its item for good, and a
+  schedule that skips while its last item runs never fired again. The new setting `agent.quiet_minutes` changes the
+  limit, or turns it off with `0`.
 - New workflow can start from an example. "Example: Build and review" (one agent builds, a second reads the change
   and approves or sends it back, then you decide) writes the workflow under the name you give it, with the named
   agents Builder and Reviewer and the prompt files `prompts/build.md` and `prompts/review.md` it names, the same files
