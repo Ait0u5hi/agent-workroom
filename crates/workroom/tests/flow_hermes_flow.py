@@ -32,7 +32,7 @@ def stand_in_hermes(me):
     (env / "bin" / "python").symlink_to("/usr/bin/python3")
     (env / "pyvenv.cfg").write_text("home = /usr/bin\ninclude-system-site-packages = false\n")
     (data / "installs" / key / "facts.json").write_text(json.dumps({"packages": {"venv": {"environment": str(env)}}, "schema": 1}))
-    (data / ".env").write_text("SOME_PROVIDER_API_KEY=not-a-real-key\n")
+    (data / ".env").write_text("SOME_PROVIDER_API_KEY=not-a-real-key\n")  # leak-gate: allow a made-up key the test plants
     (data / "auth.json").write_text("{}\n")
     script = f"import os, re, sys\nos.environ.pop('PYTHONHOME', None)\nsys.path.insert(0, {str(real)!r})\nimport hermes_bootstrap\n"
     # As Hermes 1.0.4 lays them out: the launcher on PATH hands on to the one in the code folder, which starts Python.

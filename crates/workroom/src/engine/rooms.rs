@@ -29,7 +29,7 @@ const MAX_CATCH_UP: usize = 24_000;
 static TURNING: Mutex<()> = Mutex::new(());
 
 /// The @handles a text names, in the order it names them, each once: `@` then letters, digits, `-` and `_`, not
-/// after a letter or digit (so an address `a@b.c` names nobody).
+/// after a letter or digit (so an address `a@b.c` names nobody). <!-- leak-gate: allow an example address, names nobody -->
 pub(super) fn mentions(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let chars: Vec<char> = text.chars().collect();
