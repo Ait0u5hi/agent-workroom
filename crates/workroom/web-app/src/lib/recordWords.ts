@@ -7,6 +7,8 @@ import { api } from "./api";
 import { queryClient } from "./query";
 import { AUTONOMY_WORDS, CHOICE_WORDS, choiceLabel, settingWords } from "./settingWords";
 import { agentName, capital, local, short } from "./words";
+import { getAppState } from "./appState";
+import { runsAsName } from "../task/chatView";
 
 // A setting as a person names it in a sentence ("set commands to Deny"), and its value in the page's words.
 const SETTING_NOUNS: Record<string, string> = { "rules.edits": "file edits", "rules.commands": "commands", "rules.other_tools": "other tools", "agent.egress": "the network list", "agent.tools": "the tool folders", "agent.extra_ro": "the read-only folders" };
@@ -92,7 +94,13 @@ export function whoWords(e: any) {
   if (who === "person") return "You";
   if (who === "workroom") return "Workroom";
   if (who === "reviewer") return name ? `Reviewer (${capital(name)})` : "Reviewer";
-  if (who === "agent" || who === "author") return name ? capital(name) : agentName("author");
+  // `agent:ID` or `agent:ORG/ID`: the account or program by the name the person reads, not its id.
+  if (who === "agent" || who === "author") {
+    if (!name) return agentName("author");
+    const id = name.split("/").pop() ?? name;
+    const named = runsAsName(getAppState(), 0, id);
+    return named === id ? capital(id) : named;
+  }
   return capital(e.actor);
 }
 // A record entry's detail, one `name: value` per line, long values cut (the whole entry is in the record file).

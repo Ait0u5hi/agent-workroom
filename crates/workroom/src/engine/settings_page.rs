@@ -43,6 +43,7 @@ fn page_words(s: &Setting) -> Value {
         "default": s.default,
         "choices": s.choices(),
         "choice_labels": labels,
+        "used": used_short(s.key),
     })
 }
 
@@ -55,14 +56,27 @@ fn row_of(s: &Setting, fields: Value) -> Value {
     row
 }
 
-/// When a saved setting is used, in words.
+/// When a saved setting is used, in words. A setting that is not about an agent's turns says what it is about.
 fn used_from(key: &str) -> &'static str {
-    if at_start(key) {
-        "It is used from the next start of Workroom."
-    } else if key.starts_with("rules.") {
-        "Agents use it now: a stricter rule from their next request, even in a turn that runs; a looser one from their next turn."
-    } else {
-        "Agents use it from their next turn. A turn that runs now keeps what it started with."
+    match key {
+        _ if at_start(key) => "It is used from the next start of Workroom.",
+        _ if key.starts_with("rules.") => "Agents use it now: a stricter rule from their next request, even in a turn that runs; a looser one from their next turn.",
+        settings::INTAKE_SCHEDULES => "It is used from the next time a schedule is due.",
+        settings::INTAKE_HOOKS_START => "It is used for the next item a webhook makes.",
+        settings::BACKUP_KEEP => "It is used at the next daily backup.",
+        _ => "Agents use it from their next turn. A turn that runs now keeps what it started with.",
+    }
+}
+
+/// When a saved setting is used, in the few words the page puts after "Saved": the start of [`used_from`]'s.
+fn used_short(key: &str) -> &'static str {
+    match key {
+        _ if at_start(key) => "",
+        _ if key.starts_with("rules.") => "used now",
+        settings::INTAKE_SCHEDULES => "used from the next time a schedule is due",
+        settings::INTAKE_HOOKS_START => "used for the next item a webhook makes",
+        settings::BACKUP_KEEP => "used at the next daily backup",
+        _ => "used from the next turn",
     }
 }
 
@@ -437,5 +451,37 @@ impl Engine {
             None => "No schedule names this project now.".to_string(),
         });
         Ok(view)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_switch_that_is_not_about_turns_does_not_say_next_turn() {
+        for key in [
+            settings::INTAKE_SCHEDULES,
+            settings::INTAKE_HOOKS_START,
+            settings::BACKUP_KEEP,
+        ] {
+            assert!(
+                !used_from(key).contains("turn") && !used_short(key).contains("turn"),
+                "{key}"
+            );
+        }
+        assert_eq!(
+            used_short(settings::INTAKE_SCHEDULES),
+            "used from the next time a schedule is due"
+        );
+        assert_eq!(
+            used_short(settings::QUIET_MINUTES),
+            "used from the next turn"
+        );
+        assert_eq!(used_short("rules.edits"), "used now");
+        assert_eq!(used_short("port"), "");
+        // The page's row carries the short words.
+        let row = page_words(settings::setting(settings::INTAKE_SCHEDULES).unwrap());
+        assert_eq!(row["used"], "used from the next time a schedule is due");
     }
 }

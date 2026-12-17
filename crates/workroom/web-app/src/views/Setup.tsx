@@ -2,7 +2,7 @@
 // may reach, "Before you start", a first project and a first task. Each step uses what the rest of the page uses (the
 // same endpoints, the same settings file, the same record), so skipping it loses nothing.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useState, useSyncExternalStore } from "react";
 import { act, api } from "../lib/api";
 import { loadState, useAppState } from "../lib/appState";
 import { acceptConsent, getConsent, loadConsent, showConsent, useConsent } from "../lib/consent";
@@ -126,10 +126,18 @@ function Network({ v, setV }: StepProps) {
   );
 }
 
+// A path that wraps after its slashes, not in the middle of a folder's name: a break is offered after each "/".
+function pathBreaks(path: string) {
+  return path.split("/").map((part, i, all) => <Fragment key={i}>{part}{i < all.length - 1 ? <>/<wbr /></> : null}</Fragment>);
+}
+
 function ProjectStep({ n }: { n: number }) {
   const st = useAppState();
   const [path, setPath] = useState("");
   const [checked, setChecked] = useState<any>(null);
+  // The folder picked in the list, marked there while it is checked; and the project just added, said as added.
+  const [picked, setPicked] = useState("");
+  const [added, setAdded] = useState<string | null>(null);
   const have: any[] = st?.projects ?? [];
   const check = async (p = path) => {
     const typed = p.trim();
@@ -139,11 +147,11 @@ function ProjectStep({ n }: { n: number }) {
   };
   const add = async () => {
     const p = await act(() => api("POST", "/api/projects", { path: checked.path, start_tracking: !!checked.track }), checked.track ? "Tracking started, and the project added." : "Project added.");
-    if (p) { await loadState().catch(() => {}); setPath(""); setChecked(null); }
+    if (p) { await loadState().catch(() => {}); setPath(""); setChecked(null); setPicked(""); setAdded(p.name ?? checked.path); }
   };
   return (
     <>
-      <Picker id="su-picker" className="picker box" open={n} onPick={(p) => { setPath(p); void check(p); }} />
+      <Picker id="su-picker" className="picker box" open={n} picked={picked} onPick={(p) => { setPath(p); setPicked(p); setAdded(null); void check(p); }} />
       <label className="field ap-typed" htmlFor="su-path">Or type a folder's path</label>
       <div className="row"><input id="su-path" type="text" className="grow mono" placeholder="/absolute/path/to/a/folder" autoComplete="off" spellCheck={false}
         value={path} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void check(); }} />
@@ -153,7 +161,8 @@ function ProjectStep({ n }: { n: number }) {
           <div className="pc-path mono">{checked.path}</div><ChecksTable v={checked} />
           <div className="row spaced"><button className="primary" id="su-add" type="button" disabled={!checked.ok || checked.already} onClick={() => void add()}>
             {checked.already ? "Already a project" : checked.track ? "Start tracking and add" : "Add project"}</button></div>
-        </> : have.length ? <div className="banner ok">{`Already added: ${have.map((p) => p.name).join(", ")}. You can add another or continue.`}</div> : null}
+        </> : added ? <div className="banner ok" id="su-added">{`Added ${added}. You can add another or continue.`}</div>
+          : have.length ? <div className="banner ok">{`Already added: ${have.map((p) => p.name).join(", ")}. You can add another or continue.`}</div> : null}
       </div>
     </>
   );
@@ -292,7 +301,7 @@ export function Setup() {
           </div>
         </div>
         <aside className="box su-file">
-          <div className="row"><b id="su-file-name" className="mono small">{v ? v.file ?? "no settings file" : ""}</b><span className="grow"></span><span className="dim small">live</span></div>
+          <div className="row"><b id="su-file-name" className="mono small">{v ? (v.file ? pathBreaks(v.file) : "no settings file") : ""}</b><span className="grow"></span><span className="dim small">live</span></div>
           <pre id="su-file" className="mono small">
             {fileRows.length ? fileRows.map((r: any) => <div key={r.key} className={marked(r.key) ? "mark" : undefined}>{`${r.key} = ${JSON.stringify(r.file_value)}`}</div>)
               : <div className="dim"># nothing set yet: every setting has its default</div>}

@@ -11,7 +11,7 @@ import { Page } from "./Page";
 import { ListCard, ProblemNote, RowMenu } from "./accounts-shared";
 import { AccountDialog, KEYS, KeyDialog, WAY } from "./account-dialog";
 import { ConsentNote } from "@/components/app/consent";
-import { dateTime } from "@/lib/time";
+import { resetWords } from "@/lib/time";
 import { whole } from "@/lib/figures";
 import { Pill } from "@/components/app/pill";
 import { CopyText } from "@/components/app/copy";
@@ -242,7 +242,7 @@ function QuotaLine({ q }: { q: Quota }) {
           <div className={cn("h-full rounded-full", pct >= 100 ? "bg-wb-s-red" : pct >= 80 ? "bg-wb-s-amber" : "bg-primary")} style={{ width: `${Math.min(100, pct)}%` }} />
         </div>
       )}
-      {q.resets !== undefined && <div className="mt-0.5">Starts again {typeof q.resets === "number" ? dateTime(q.resets) : q.resets}</div>}
+      {q.resets !== undefined && <div className="mt-0.5">Starts again {resetWords(q.resets)}</div>}
     </li>
   );
 }

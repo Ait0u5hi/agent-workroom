@@ -26,13 +26,17 @@ export function local(text: unknown): string {
   if (!home) return text;
   return text.replaceAll(new RegExp(`${home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/sessions/s\\d+/work/?`, "g"), "");
 }
-// `reviewer` is the role of a session in which an earlier version ran a review: its messages are still in the task.
-export const agentName = (role?: string) => (role === "reviewer" ? "Reviewer" : capital(getAppState()?.agent?.id ?? "agent"));
+// Who speaks for an agent: the name the server gives (`speaker`: the named agent, else its account's label or its
+// program's name), never a word of the page's own. `reviewer` is the role of a session in which an earlier version ran
+// a review: its messages are still in the task.
+export const agentName = (role?: string, speaker?: string | null) => (role === "reviewer" ? "Reviewer" : speaker?.trim() || "The agent");
 
 // Where a task stands. A task whose agent asks something waits on the person, whatever its state says; a turn that
 // failed leaves the task waiting too, with nothing new to finish.
 // A quick chat that answered is not waiting on the person as a task's work is.
 export const CHAT_IDLE: [string, string] = ["answered", ""];
+// The last turn, stopped by the person before it ended: not an answer.
+export const STOPPED: [string, string] = ["stopped", "warn"];
 // The states Workroom keeps for a task, as the server stores and sends them (TaskState in task_state.rs, whose test
 // reads this line), and each in the page's words. A task is ready for the person when its turn has ended (idle).
 export const TASK_STATES = ["new", "working", "idle", "merged", "discarded"] as const;

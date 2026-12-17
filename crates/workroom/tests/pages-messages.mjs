@@ -82,7 +82,8 @@ try {
   await openTab(qa);
   await b.wait(`#msg-held li[data-message="${held.id}"]`, 10000);
   row = await b.text(`#msg-held li[data-message="${held.id}"]`);
-  ok(/held for you/.test(row) && /held: /.test(row) && await b.evaluate("!!document.querySelector('#msg-held .msg-release') && !!document.querySelector('#msg-held .msg-drop')"),
+  // Why, in the person's words: what the agents did and what the person can do, not the sender's own words.
+  ok(/held for you/.test(row) && /messages in a row went from agent to agent.*held for you: let it go or drop it/.test(row) && !/held: |the person lets/.test(row) && await b.evaluate("!!document.querySelector('#msg-held .msg-release') && !!document.querySelector('#msg-held .msg-drop')"),
     "a held message shows why, with Release and Drop", row);
   ok(/message held/.test(await b.text("#t-held")) && (await b.text("#tab-messages-n")).trim() === "1", "the item's head and its tab say a message is held", await b.text("#t-held"));
   ok(/1 held/.test(await b.text(`#side [data-task="${qa}"]`)), "the side column marks the item", await b.text(`#side [data-task="${qa}"]`));
@@ -99,7 +100,7 @@ try {
   await w.open("needs");
   await b.wait(`#needs-list .held-msg[data-message="${again.id}"]`, 10000);
   const card = await b.text(`#needs-list .held-msg[data-message="${again.id}"]`);
-  ok(/message held/.test(card) && /bounce/.test(card) && /held: /.test(card), "Needs you lists the held message with its words and why", card);
+  ok(/message held/.test(card) && /bounce/.test(card) && /held for you: let it go or drop it/.test(card) && !/held: /.test(card), "Needs you lists the held message with its words and why, in the person's words", card);
   const st = await get("/api/state");
   ok((await b.text("#needs-count")).trim() === String(st.tasks.filter((t) => t.state === "idle").length + st.held_messages.length), "the side column's count takes the held message in", await b.text("#needs-count"));
   await w.shot("messages-needs.png");

@@ -30,7 +30,8 @@ export const runsAsName = (st: any, projectId: number, word: string): string => 
   for (const l of lists) { const k = l.find((x: any) => x.word === word); if (k?.name) return k.name; }
   return word;
 };
-export const taskAgentName = (st: any, task: any) => (task?.kind ? runsAsName(st, task.project_id, task.kind) : null)
+// A task's own view says it in the server's words (`runs_as_name`, an account's label), which every list may not have.
+export const taskAgentName = (st: any, task: any) => (task?.runs_as_name || (task?.kind ? runsAsName(st, task.project_id, task.kind) : null))
   ?? projectAgent(st, task?.project_id).kind ?? st?.agent?.kind;
 // The models a menu offers. A model the agent calls "default" is the agent's default, shown once.
 export const modelsOf = (report: any) => (report?.models ?? []).filter((m: any) => m.value && m.value !== "default");
@@ -65,7 +66,7 @@ export function chatView(st: any, v: any, textBack: View["textBack"]): View {
   const agent = taskAgentName(st, task) ?? "the agent";
   // Who a message written now goes to, as the server says it: the step's agent, else the item's own.
   const to = v.workflow?.reply_to;
-  const toWords = `${to?.name || agentName("author")}${to?.access === "read" ? " (it only reads in this step)" : ""}`;
+  const toWords = `${to?.name || agentName("author", task.speaker)}${to?.access === "read" ? " (it only reads in this step)" : ""}`;
   const mode = rules.edits === "deny" && task.mode === "accept-edits" ? "ask" : task.mode;
   const modeWords = rules.edits === "allow" && mode !== "plan" ? "Edits go ahead" : rules.edits === "deny" && mode !== "plan" ? "No edits" : MODE_WORDS[mode]?.[0] ?? mode;
   const models = modelsOf(report);
@@ -81,7 +82,7 @@ export function chatView(st: any, v: any, textBack: View["textBack"]): View {
   return {
     taskId: task.id,
     disabled: closed || task.state === "new", plusDisabled: closed || task.state === "new", closed, running, steers,
-    placeholder: task.state === "new" ? (v.workflow?.held ? "Let it in first" : v.workflow && !v.workflow.builtin ? "Move it to a step first" : "Start the agent first") : task.state === "merged" ? `Finished. Write to keep going from ${base}`
+    placeholder: task.state === "new" ? (v.workflow?.held ? "Let it in first" : v.workflow?.needs_person ? "Run the step again, or move it, first" : v.workflow && !v.workflow.builtin ? "Move it to a step first" : "Start the agent first") : task.state === "merged" ? `Finished. Write to keep going from ${base}`
       : task.state === "discarded" ? (closed ? "This task was discarded before it started" : "Discarded. A message brings it back, with its work")
       : steers ? "Write now: it goes in when the agent's current step ends" : running ? "Write now: it waits, and goes when this turn ends" : `Reply to ${toWords}, / for commands, @ for files`,
     sendTitle: steers ? "It goes in when the agent's current step ends" : running ? "Queue: it goes when this turn ends" : "Send",

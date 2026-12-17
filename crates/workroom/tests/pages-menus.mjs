@@ -54,7 +54,7 @@ try {
   ok(refusal.length > 0 && (await b.text("#toast-say [role=alert]")) === refusal, "a refusal is in the toast strip, marked as one, and read out at once", refusal);
   await w.shot("toast-refusal.png");
   await sleep(5000);
-  ok(await shown("#toast"), "a refusal stays until it is closed");
+  ok(await shown("#toast"), "a refusal stays longer than a note, until it is closed or 15 seconds have gone");
   await b.click("#toast-close");
   ok(!(await shown("#toast")), "its close button puts it away");
   await b.click("#task-cancel");

@@ -8,6 +8,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
   md TEXT                  an answer in words over several lines: each \\n in TEXT is a line break (a prompt line is one line)
   write PATH TEXT          ask to use Write, and write the file if allowed
   writenow PATH TEXT       write the file without asking (as under "allow file edits")
+  edit PATH OLD|NEW        ask to use Edit, replacing OLD with NEW in the file (each \\n a line break), and do it if allowed
   bash COMMAND             ask to use Bash, and run it if allowed
   bashd WHAT|COMMAND       the same, with WHAT as the request's description (as the real program writes one)
   read PATH                read a file with Read, without asking (as the real program reads its work copy)
@@ -287,6 +288,22 @@ for raw in prompt.split("\n"):
                 result_of(tid, f"could not write: {e}", True); last = f"could not write {name}: {e}"
         else:
             result_of(tid, got, True); last = f"not allowed to write {name}: {got}"
+        if not quiet:
+            say(last)
+    elif verb == "edit":
+        name, _, change = rest.partition(" ")
+        old, _, new = change.partition("|")
+        old, new = old.replace("\\n", "\n"), new.replace("\\n", "\n")
+        tid, ok, got = tool("Edit", {"file_path": os.path.join(os.getcwd(), name), "old_string": old, "new_string": new}, ask=True)
+        if ok:
+            try:
+                text = open(got["file_path"]).read()
+                open(got["file_path"], "w").write(text.replace(got["old_string"], got["new_string"], 1))
+                result_of(tid, f"The file {got['file_path']} has been updated."); last = f"edited {name}"
+            except OSError as e:
+                result_of(tid, f"could not edit: {e}", True); last = f"could not edit {name}: {e}"
+        else:
+            result_of(tid, got, True); last = f"not allowed to edit {name}: {got}"
         if not quiet:
             say(last)
     elif verb in ("bash", "bashd"):

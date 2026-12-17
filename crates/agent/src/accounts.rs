@@ -111,19 +111,46 @@ impl Account {
             // A local-model account has nothing to sign in to.
             return None;
         }
-        sign_in_command(self.kind, self.login_dir.as_deref())
+        let program = self
+            .program
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty());
+        sign_in_command_of(self.kind, self.login_dir.as_deref(), program)
     }
 }
 
 /// The program's own sign-in command, with the variable that names a login folder in front when there is one.
 pub fn sign_in_command(kind: AgentKind, login_dir: Option<&Path>) -> Option<String> {
-    let command = kind.sign_in_command()?;
+    sign_in_command_of(kind, login_dir, None)
+}
+
+/// The same, run with `program` (an account's program of its own) in place of the one the kind's command names: an
+/// account of another install signs in with that install, not the one found on PATH.
+pub fn sign_in_command_of(
+    kind: AgentKind,
+    login_dir: Option<&Path>,
+    program: Option<&str>,
+) -> Option<String> {
+    let own = kind.sign_in_command()?;
+    let command = match program {
+        Some(program) => {
+            let args = own.split_once(' ').map_or("", |(_, args)| args);
+            // A program under the home folder keeps its `~/`, which the shell reads only unquoted.
+            let program = match program.strip_prefix("~/") {
+                Some(rest) => format!("~/{}", shell_word(rest)),
+                None => shell_word(program),
+            };
+            format!("{program} {args}").trim_end().to_string()
+        }
+        None => own.to_string(),
+    };
     match kind.login_dir_var().zip(login_dir) {
         Some((var, dir)) => Some(format!(
             "{var}={} {command}",
             shell_word(&dir.to_string_lossy())
         )),
-        None => Some(command.to_string()),
+        None => Some(command),
     }
 }
 
@@ -386,6 +413,25 @@ mod tests {
         assert_eq!(
             team.sign_in_command().unwrap(),
             "COPILOT_HOME='/srv/person/copilot team' copilot login"
+        );
+        // An account of a program of its own signs in with that program.
+        let own = Account {
+            program: Some("/opt/claude-next/bin/claude".into()),
+            ..work.clone()
+        };
+        assert_eq!(
+            own.sign_in_command().unwrap(),
+            "CLAUDE_CONFIG_DIR=/srv/person/.claude-work /opt/claude-next/bin/claude auth login"
+        );
+        let home = Account {
+            program: Some("~/tools/my agy".into()),
+            login_dir: None,
+            kind: AgentKind::Antigravity,
+            ..work.clone()
+        };
+        assert_eq!(
+            home.sign_in_command().unwrap(),
+            "~/'tools/my agy' login --no-browser"
         );
         // An account of the default place: the program's own command, and nothing kept beyond the kind's own.
         let plain = Account {

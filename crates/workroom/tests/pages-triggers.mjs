@@ -169,7 +169,9 @@ try {
   await post("/api/orgs", { name: "Elsewhere desk" });
   await post("/api/hooks", { id: "moved", project_id: w.project.id });
   await post(`/api/projects/${w.project.id}/settings`, { key: "org", value: "elsewhere-desk" });
-  // A list read between the two requests above shows the hook with no word of the move: the page is read again.
+  // A list read between the two requests above shows the hook with no word of the move: the page is read again. The
+  // browser looks at the built-in organization, where the hook is (with none chosen it would follow the project).
+  await b.evaluate("localStorage.setItem('workroom.org', 'default')");
   await b.reload();
   await w.open("triggers");
   await b.until("/its project is in/.test(document.querySelector('#hook-list li[data-hook=moved]')?.textContent || '')",
