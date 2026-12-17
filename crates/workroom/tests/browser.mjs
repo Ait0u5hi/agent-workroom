@@ -6,7 +6,9 @@ import path from "node:path";
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export const browser = () => ["chromium-browser", "chromium", "google-chrome"].find((b) => (process.env.PATH ?? "").split(":").some((d) => fs.existsSync(path.join(d, b))));
+// The Chromium or Chrome on the PATH, as a whole path, or undefined. Every check that drives a browser looks in this order.
+export const browser = () => ["chromium-browser", "chromium", "google-chrome"]
+  .map((b) => (process.env.PATH ?? "").split(":").map((d) => path.join(d, b)).find((f) => fs.existsSync(f))).find(Boolean);
 
 // A browser that has not started in 20 s is started once more, with a new profile: on a busy machine (checks run side by
 // side) the first start now and then never gets as far as listening.

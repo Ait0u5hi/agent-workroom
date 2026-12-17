@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `make test-page` makes its throwaway repositories as the flow check does, without the git settings of whoever runs
+  it (signing, hooks, a template), which could stop it. page.mjs and phone.mjs start Workroom as the kit pages'
+  checks do (`bootWorkroom` in kitpage.mjs), and phone.mjs looks for a browser in the same order as the others.
 - The flow check's parts wait with one helper, `flowlib.until`, which fails naming what it waited for, in place of
   a dozen loops of their own. Some of those went on with their last answer when the time was up, so the check after
   them failed far from the cause, or not at all.

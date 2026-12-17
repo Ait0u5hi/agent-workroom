@@ -6,9 +6,9 @@
 // Uses Playwright from crates/workroom/web-app. Chromium: Playwright's own, else PLAYWRIGHT_CHROMIUM_EXECUTABLE, else
 // one on the PATH. WebKit: Playwright's own (npx playwright install webkit); without it, said and skipped, but not in CI.
 import { createRequire } from "node:module";
-import { spawn, execFileSync } from "node:child_process";
-import fs from "node:fs";
 import path from "node:path";
+import { browser } from "./browser.mjs";
+import { bootWorkroom, sleep } from "./kitpage.mjs";
 
 const require = createRequire(path.join(import.meta.dirname, "../web-app/package.json"));
 let pw;
@@ -16,25 +16,16 @@ try { pw = require("playwright"); } catch {
   console.log("phone: NOT RUN, Playwright is not installed: cd crates/workroom/web-app && npm ci");
   process.exit(process.env.CI ? 1 : 0);
 }
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const [bin] = process.argv.slice(2);
 
-const base = fs.mkdtempSync("/var/tmp/workroom-phone-");
-const repo = `${base}/repo`; fs.mkdirSync(repo);
-const g = (...a) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a]).toString();
-g("init", "-q", "-b", "main"); fs.writeFileSync(`${repo}/README.md`, "# x\n"); g("add", "-A"); g("commit", "-q", "-m", "first");
-const server = spawn(path.resolve(bin), ["start", "--home", `${base}/data`, "--port", "0"], { env: { ...process.env, WORKROOM_AGENT_PROGRAM: path.join(import.meta.dirname, "fake_claude.py"), WORKROOM_AGENT_LOGIN_FILE: "none", WORKROOM_AGENT_EGRESS: "", WORKROOM_CONFIG: `${base}/settings.toml` } });
-let out = "";
-server.stdout.on("data", (d) => (out += d)); server.stderr.on("data", (d) => (out += d));
-let checks = 0, bad = 0;
-const ok = (c, what, detail = "") => { checks++; console.log(`${c ? "ok    " : "FAILED"} ${what} ${c ? "" : `[${detail}]`}`); if (!c) bad++; };
+// "Before you start" accepted and a project, as the page needs them to show a task.
+const w = await bootWorkroom("phone");
+const { url, project, ok, get, post } = w;
 
 async function launch(name) {
   const type = pw[name];
   try { return await type.launch(); } catch (first) {
     if (name !== "chromium") throw first;
-    const exe = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE
-      ?? ["chromium", "chromium-browser", "google-chrome"].map((b) => (process.env.PATH ?? "").split(":").map((d) => path.join(d, b)).find((p) => fs.existsSync(p))).find(Boolean);
+    const exe = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ?? browser();
     if (!exe) throw first;
     return type.launch({ executablePath: exe });
   }
@@ -44,14 +35,7 @@ async function launch(name) {
 const PHONES = [["small iPhone", "iPhone SE"], ["iPhone", "iPhone 15"], ["Android", "Pixel 7"]];
 
 try {
-  for (let i = 0; i < 100 && !/is at (\S+)/.test(out); i++) await sleep(100);
-  const url = out.match(/is at (\S+)/)?.[1];
-  if (!url) throw new Error(`the program did not start: ${out}`);
-  // What the page needs to show a task: "Before you start" accepted, a project, a task that has run.
-  const post = (p, body) => fetch(new URL(p, url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) }).then(async (r) => { if (!r.ok) throw new Error(`${p}: ${r.status} ${await r.text()}`); return r.json(); });
-  const get = (p) => fetch(new URL(p, url)).then((r) => r.json());
-  await post("/api/consent", { hash: (await get("/api/consent")).hash });
-  const project = await post("/api/projects", { path: repo, start_tracking: false });
+  // And a task that has run.
   const task = await post("/api/tasks", { project_id: project.id ?? 1, title: "Read the README", prompt: "say The README has one line." });
   await post(`/api/tasks/${task.id}/start`);
   for (let i = 0; i < 400; i++) { const v = await get(`/api/tasks/${task.id}`); if (v.turns?.length && v.turns[0].state !== "running") break; await sleep(100); }
@@ -154,8 +138,6 @@ try {
 } catch (e) {
   ok(false, "the phone checks ran to the end", e.stack ?? String(e));
 } finally {
-  server.kill();
-  try { fs.rmSync(base, { recursive: true, force: true }); } catch { /* busy */ }
+  await w.stop();
 }
-console.log(`phone: ${checks - bad} of ${checks} checks held`);
-process.exit(bad ? 1 : 0);
+w.end();

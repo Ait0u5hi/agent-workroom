@@ -9,18 +9,25 @@ import path from "node:path";
 
 export { sleep };
 
-export async function startWorkroom(name) {
-  if (!browser()) {
-    console.log(`${name}: NOT RUN, there is no Chromium or Chrome on this machine`);
-    process.exit(process.env.CI ? 1 : 0);
-  }
+// A git command on a throwaway repository, as flowlib.git runs one: the settings of whoever runs the checks (signing,
+// hooks, a template) are not read, and the author is fixed.
+export const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], {
+  env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid",
+    GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" },
+}).toString();
+
+// A Workroom with the stand-in agent, and no browser: a throwaway repository (a README and `files`, one commit), the
+// program (argv[2]) started on a free port with a data folder and a settings file of its own, and, unless `accept` is
+// false, "Before you start" accepted and the repository added as a project. page.mjs and phone.mjs start from here;
+// startWorkroom adds the browser.
+export async function bootWorkroom(name, { files = {}, accept = true } = {}) {
   const bin = process.argv[2];
-  const pictures = process.argv[3];
   // Not under /tmp, which the sandbox replaces.
   const base = fs.mkdtempSync(`/var/tmp/workroom-${name}-`);
   const repo = `${base}/repo`; fs.mkdirSync(repo);
-  const g = (...a) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a]).toString();
-  g("init", "-q", "-b", "main"); fs.writeFileSync(`${repo}/README.md`, "# x\n"); g("add", "-A"); g("commit", "-q", "-m", "first");
+  git(repo, "init", "-q", "-b", "main");
+  for (const [file, text] of Object.entries({ "README.md": "# x\n", ...files })) fs.writeFileSync(`${repo}/${file}`, text);
+  git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "first");
   const env = { ...process.env, WORKROOM_AGENT_PROGRAM: path.join(import.meta.dirname, "fake_claude.py"), WORKROOM_AGENT_LOGIN_FILE: "none",
     WORKROOM_AGENT_EGRESS: "", WORKROOM_CONFIG: `${base}/settings.toml` };
   let server, out = "", checks = 0, bad = 0;
@@ -42,14 +49,13 @@ export async function startWorkroom(name) {
     return data;
   };
   const get = (p) => call("GET", p), post = (p, body) => call("POST", p, body);
-  await post("/api/consent", { hash: (await get("/api/consent")).hash });
-  const project = await post("/api/projects", { path: repo, start_tracking: false });
-  const b = await openBrowser(`${base}/chrome`);
-  // The first-run steps are done in this browser.
-  await b.goto(url);
-  await b.evaluate("localStorage.setItem('workroom.setup', 'done')");
+  let project;
+  if (accept) {
+    await post("/api/consent", { hash: (await get("/api/consent")).hash });
+    project = await post("/api/projects", { path: repo, start_tracking: false });
+  }
   return {
-    url, base, repo, project, b, ok, get, post, out: () => out,
+    bin, url, base, repo, env, project, ok, get, post, out: () => out,
     get server() { return server; },
     // Stops the program, runs `between` (on the stopped home: `${base}/data`), and starts it again at the same address.
     async restart(between) {
@@ -58,6 +64,29 @@ export async function startWorkroom(name) {
       if (between) await between(`${base}/data`);
       if ((await launch(new URL(url).port)) !== url) throw new Error(`the program did not start again: ${out.slice(-500)}`);
     },
+    // Stops the program and removes its folder.
+    async stop() { server.kill("SIGTERM"); await sleep(500); try { fs.rmSync(base, { recursive: true, force: true }); } catch { /* busy */ } },
+    // Prints the count, and ends the process with an exit that says whether every check held.
+    end() { console.log(`${name}: ${checks - bad} of ${checks} checks held`); process.exit(bad ? 1 : 0); },
+  };
+}
+
+export async function startWorkroom(name) {
+  if (!browser()) {
+    console.log(`${name}: NOT RUN, there is no Chromium or Chrome on this machine`);
+    process.exit(process.env.CI ? 1 : 0);
+  }
+  const pictures = process.argv[3];
+  const w = await bootWorkroom(name);
+  const { url, base, ok } = w;
+  const b = await openBrowser(`${base}/chrome`);
+  // The first-run steps are done in this browser.
+  await b.goto(url);
+  await b.evaluate("localStorage.setItem('workroom.setup', 'done')");
+  return {
+    ...w, b,
+    // After the spread, so that it reads the program of now, after a restart too.
+    get server() { return w.server; },
     shot: (file) => (pictures ? b.shot(path.join(pictures, file)) : null),
     // Opens a view by its address, freshly loaded, and waits for its section.
     async open(view) { await b.goto(`${url}#${view}`); await b.wait(`#view-${view}:not([hidden])`, 20000); await sleep(300); },
@@ -65,9 +94,8 @@ export async function startWorkroom(name) {
     async done(error) {
       if (error) ok(false, `the walk through ${name} ran to its end`, error.stack ?? String(error));
       ok(b.errors.every((e) => !/Content Security Policy|Refused/.test(e)), `${name}: nothing broke the page's content rules`, b.errors.join(" | "));
-      await b.close(); server.kill("SIGTERM"); await sleep(500); fs.rmSync(base, { recursive: true, force: true });
-      console.log(`${name}: ${checks - bad} of ${checks} checks held`);
-      process.exit(bad ? 1 : 0);
+      await b.close(); await w.stop();
+      w.end();
     },
   };
 }
