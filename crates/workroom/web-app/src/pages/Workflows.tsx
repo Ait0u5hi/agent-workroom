@@ -333,6 +333,11 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
     }, 350);
     return () => { current = false; clearTimeout(t); };
   }, [text, dirty, org]);
+  // A step picked that is not in the steps any more (removed here or in the text, or a link to one that is gone) is
+  // not left in the address.
+  useEffect(() => {
+    if (model && sel && !model.steps.some((s) => s.id === sel)) setSel(null);
+  }, [model, sel]); // eslint-disable-line react-hooks/exhaustive-deps
   const problems = dirty ? checked?.problems ?? [] : v?.problems ?? [];
   const warnings = dirty ? checked?.warnings ?? [] : v?.warnings ?? [];
 

@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- In the workflow graph, a step removed in the Text tab leaves the address, and a workflow too long to show whole at
+  a readable size is shown from its start, not from its middle with the start out of sight.
 - A workflow built in the graph editor runs as drawn: an agent or a prompt picked for a step with no actions also
   writes `on: enter: [start_agent]` and `turn_end: [use_outcome]`, shown as two switches in the step's panel that
   turn either off. Until now such a step was saved with no `on:` and started nothing, with no word. Save asks before

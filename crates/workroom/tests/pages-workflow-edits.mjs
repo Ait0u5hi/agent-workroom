@@ -210,6 +210,36 @@ try {
     // The list as the parts after this one find it.
     await post("/api/orgs/default/workflows/plan-and-build/remove", {});
   });
+  await part("the address and the boxes after the Text tab", async () => {
+    // A step removed in the Text tab leaves the address, and a long workflow written there is shown from its start.
+    await fresh("text-edits");
+    await b.evaluate(`document.querySelector(${JSON.stringify(node("check"))}).click()`);
+    await b.until("location.hash.endsWith('?step=check')", "the step in the address");
+    await b.tap("#wf-tab-text");
+    await b.wait("#wf-text");
+    const t = (await view("text-edits")).text;
+    await b.type("#wf-text", t.replace("    outcomes:\n      next: check\n", "").replace("  - id: check\n    name: Check\n    category: active\n", ""));
+    await sleep(900);
+    await b.tap("#wf-tab-graph");
+    await b.gone(node("check"));
+    await b.until("!location.hash.includes('step=')", "the address to let the step go", 5000).catch(() => {});
+    ok(!(await hash()).includes("step="), "a step removed in the text is not left in the address", await hash());
+    const ids = ["triage", "plan", "build", "test", "review", "fix", "approve", "ship", "shipped"];
+    let long = head("text-edits", "text-edits").replace("start: draft", "start: draft") + "  - id: draft\n    name: Draft\n    category: backlog\n    outcomes:\n      go: triage\n";
+    ids.forEach((id, i) => { long += `  - id: ${id}\n    name: ${id}\n    category: ${i + 1 < ids.length ? "active" : "done"}\n` + (i + 1 < ids.length ? `    outcomes:\n      next: ${ids[i + 1]}\n` : ""); });
+    await b.tap("#wf-tab-text");
+    await b.wait("#wf-text");
+    await b.type("#wf-text", long);
+    await sleep(900);
+    await b.tap("#wf-tab-graph");
+    await b.wait(node("shipped"), 5000);
+    await sleep(800);
+    const seen = await b.evaluate(`(() => { const g = document.querySelector('#wf-graph').getBoundingClientRect(); const r = document.querySelector(${JSON.stringify(node("draft"))}).getBoundingClientRect();
+      return r.top >= g.top && r.bottom <= g.bottom && r.left >= g.left && r.right <= g.right ? "" : JSON.stringify([g.top, g.bottom, r.top, r.bottom]); })()`);
+    ok(seen === "", "after a long workflow is written in the Text tab, its start is in sight in the graph", seen);
+    await press("Discard", "button");
+    await post("/api/orgs/default/workflows/text-edits/remove", {});
+  });
   await part("a workflow named Default", async () => {
     // A new workflow named Default is not default.yaml, which every project naming no workflow would get.
     await w.open("workflows");
