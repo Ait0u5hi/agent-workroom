@@ -1,7 +1,8 @@
 //! Example workflows a person may start from: a workflow file with the prompt files and named agents it names,
 //! the same files `docs/examples/workflows` shows. Nothing of them is built in: choosing one writes ordinary files
 //! into the organization's folder, each as the page's own forms would, and each in the record. A named agent or a
-//! prompt file the organization has already is kept as it is and used, never written over.
+//! prompt file the organization has already is kept as it is and used, never written over. An example is written
+//! whole or not at all: one refused after some of its files were written takes them back, each in the record.
 
 use serde_json::{json, Value};
 
@@ -206,39 +207,71 @@ impl Engine {
             }
         }
 
-        // Then each file the organization lacks, through the door the page uses.
-        for (aid, t) in e.agents {
-            if !agents
-                .iter()
-                .any(|a| a["id"] == json!(aid) && a["made"] == json!(true))
-            {
-                continue;
+        // Then each file the organization lacks, through the door the page uses. A step that fails after some
+        // were written (a write that cannot be made, a name taken meanwhile) takes back the files this call made,
+        // through the same doors, so a refused example adds nothing; the record has both.
+        let mut made_agents: Vec<String> = Vec::new();
+        let mut made_prompts: Vec<&str> = Vec::new();
+        let written = (|| {
+            for (aid, t) in e.agents {
+                if !agents
+                    .iter()
+                    .any(|a| a["id"] == json!(aid) && a["made"] == json!(true))
+                {
+                    continue;
+                }
+                let mut a = agent_of(aid, t);
+                if let Some((kind, account)) = &runs_as {
+                    a.kind = kind.clone();
+                    a.account = account.clone();
+                }
+                let made = self.add_named_agent(org, &a.json())?;
+                let got = made["agent"]["id"].as_str().unwrap_or("").to_string();
+                made_agents.push(got.clone());
+                if got != *aid {
+                    // Another file took the name meanwhile: the workflow would name the wrong agent.
+                    return Err(no(
+                        409,
+                        format!("the agent {aid:?} was made as {got:?}: make the workflow again"),
+                    ));
+                }
             }
-            let mut a = agent_of(aid, t);
-            if let Some((kind, account)) = &runs_as {
-                a.kind = kind.clone();
-                a.account = account.clone();
+            for (path, t) in e.prompts {
+                if !prompts
+                    .iter()
+                    .any(|p| p["path"] == json!(path) && p["made"] == json!(true))
+                {
+                    continue;
+                }
+                self.write_prompt(org, &json!({"path": path, "text": t, "new": true}))?;
+                made_prompts.push(path);
             }
-            let made = self.add_named_agent(org, &a.json())?;
-            let got = made["agent"]["id"].as_str().unwrap_or("").to_string();
-            if got != *aid {
-                // Another file took the name meanwhile: the workflow would name the wrong agent.
-                return Err(no(
-                    409,
-                    format!("the agent {aid:?} was made as {got:?}: make the workflow again"),
-                ));
+            self.add_workflow(org, &json!({"text": text, "id": id}))
+        })();
+        let mut made = match written {
+            Ok(made) => made,
+            Err(mut refused) => {
+                let mut left = Vec::new();
+                for path in made_prompts.iter().rev() {
+                    if let Err(e) = self.remove_prompt(org, &json!({"path": path})) {
+                        left.push(format!("{path} ({})", e.text));
+                    }
+                }
+                for aid in made_agents.iter().rev() {
+                    if let Err(e) = self.remove_named_agent(org, aid) {
+                        left.push(format!("agents/{aid}.md ({})", e.text));
+                    }
+                }
+                if !left.is_empty() {
+                    refused.text = format!(
+                        "{}; and what was written before could not all be taken back: {}",
+                        refused.text,
+                        left.join(", ")
+                    );
+                }
+                return Err(refused);
             }
-        }
-        for (path, t) in e.prompts {
-            if !prompts
-                .iter()
-                .any(|p| p["path"] == json!(path) && p["made"] == json!(true))
-            {
-                continue;
-            }
-            self.write_prompt(org, &json!({"path": path, "text": t, "new": true}))?;
-        }
-        let mut made = self.add_workflow(org, &json!({"text": text, "id": id}))?;
+        };
         made["agents"] = json!(agents);
         made["prompts"] = json!(prompts);
         made["example"] = json!(e.id);

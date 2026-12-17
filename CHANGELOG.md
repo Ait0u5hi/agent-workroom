@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A workflow example that fails part way (a prompt that cannot be written, a name taken meanwhile) takes back the
+  agents and prompt files it had written, instead of leaving them in the organization. The record has both.
 - Starting a workflow from an example no longer leaves some of its files behind when one of yours is in the way: an
   agent of the same name that cannot be used, or a prompt of the same name that is a folder or a link out of the
   organization's folder, is refused before anything is written, and the answer says which.

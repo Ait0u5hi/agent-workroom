@@ -5954,6 +5954,19 @@ def workflow_examples(base, others):
               f"{status} {said} {sorted(set(files()) - set(before))}")
         (root / "prompts" / "build.md").unlink()
 
+        # A write that fails after the agents were made (here prompts/ is a file, so no prompt can be written in it):
+        # the agents this call made are taken back, through the same door, and the record has both.
+        (root / "prompts").rmdir()
+        (root / "prompts").write_text("not a folder\n")
+        before = files()
+        status, said = add("late-failure")
+        agent_rec = [(e["action"], e["detail"].get("id")) for e in h.ok("GET", "/api/record?limit=2000")["entries"] if e["action"].startswith("named_agent.")]
+        check(status >= 400 and files() == before
+              and sorted(agent_rec) == sorted([("named_agent.add", "builder"), ("named_agent.add", "reviewer"), ("named_agent.remove", "builder"), ("named_agent.remove", "reviewer")]),
+              "an example that fails after some of its files were written takes them back, and the record has both",
+              f"{status} {said} {sorted(set(files()) - set(before))} {agent_rec}")
+        (root / "prompts").unlink()
+
         # With nothing in the way, every file is made; a second copy keeps and uses them.
         made = h.ok("POST", "/api/orgs/default/workflow-examples/build-and-review", {"id": "first", "name": "Ship #2"})
         again = h.ok("POST", "/api/orgs/default/workflow-examples/build-and-review", {"id": "second", "name": "Fix: crash"})
