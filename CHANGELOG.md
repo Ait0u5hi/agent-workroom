@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Usage and budgets: when turns ran but their programs reported no cost or tokens above 0, the days say so and how
+  many turns ran. They said "No usage yet", as if no agent had run.
 - Tools: an edit sends only what you changed, and arguments are kept as you typed them, one per line, empty lines and
   spaces included. Every edit had sent the arguments and variables back from the form, which dropped an empty
   argument and trimmed spaces, so changing only a tool's program changed its arguments too.

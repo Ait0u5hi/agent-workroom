@@ -90,8 +90,12 @@ try {
   // ---------------------------------------------------------------------------------------------- usage
   await w.open("usage");
   ok((await b.text("#view-usage")).startsWith("Usage and budgets"), "the Usage page opens with its title");
-  await b.until("/No usage yet|Nothing yet/.test(document.querySelector('#view-usage').innerText)", "the empty state");
-  ok(/No usage yet/.test(await b.text("#view-usage")), "with nothing metered, the page says plainly there is no usage yet");
+  // The turn cut by the limit above is the one turn metered, and its program reported nothing above 0: the days say
+  // that a turn ran, not that there is no usage yet.
+  const metered = (await get("/api/usage?by=day")).usage;
+  await b.until("/No usage yet|with nothing to draw/.test(document.querySelector('#view-usage').innerText)", "the days' empty state");
+  ok(metered.length === 1 && metered[0].turns === 1 && /1 turn ran in these days/.test(await b.text("#view-usage")) && !/No usage yet/.test(await b.text("#view-usage")),
+    "with a turn that reported nothing to draw, the page says the turn ran, not that there is no usage", `${JSON.stringify(metered)} ${await b.text("#view-usage")}`);
   await b.click("#budget-add"); await b.wait("#budget-form");
   await b.type("#budget-form input[name=id]", "default-day");
   await b.click("[data-name=scope][data-value=org]");

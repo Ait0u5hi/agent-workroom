@@ -100,6 +100,7 @@ function DayBars({ days, rows, loading, error, onRetry }: { days: string[]; rows
   const useCost = rows.some((r) => r.cost_usd !== null);
   const val = (r?: Row) => (r ? (useCost ? r.cost_usd ?? 0 : tokensOf(r) ?? 0) : 0);
   const max = Math.max(...byDay.map(val), 0);
+  const turns = byDay.reduce((a, r) => a + (r?.turns ?? 0), 0);
   const fmt = (r?: Row) => (useCost ? dollars(r?.cost_usd ?? 0) : `${whole(r ? tokensOf(r) ?? 0 : 0)} tokens`);
   const label = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
   const h = hover !== null ? byDay[hover] : undefined;
@@ -107,7 +108,9 @@ function DayBars({ days, rows, loading, error, onRetry }: { days: string[]; rows
     <ListCard title={useCost ? "Spend by day" : "Tokens by day"}>
       {error ? <ErrorState name="usage-days" body={error} onRetry={onRetry} />
         : loading ? <LoadingRows rows={2} label="Loading the days" />
-        : max === 0 ? <EmptyState icon={<BarChart3 className="size-5" />} title="No usage yet" body="Each day’s spend shows here once an agent has run a turn. Start a task, and what its program reports is counted." />
+        : turns === 0 ? <EmptyState icon={<BarChart3 className="size-5" />} title="No usage yet" body="Each day’s spend shows here once an agent has run a turn. Start a task, and what its program reports is counted." />
+        : max === 0 ? <EmptyState icon={<CircleAlert className="size-5" />} title="Turns ran, with nothing to draw"
+            body={`${whole(turns)} ${turns === 1 ? "turn ran" : "turns ran"} in these days. ${useCost ? `The cost their programs reported adds up to ${dollars(0)}` : "Their programs reported no cost and no tokens"}, so there is no bar to draw; the turns are counted under Turns.`} />
         : (
           <div className="px-5 pb-4">
             <p className="wb-num flex h-5 justify-between gap-3 text-xs text-muted-foreground" aria-live="polite">
