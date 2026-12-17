@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Open its messages (a held message in Needs you) opens only that item on its Messages tab. Every item opened after
+  it opened there too, and a quick chat, which has no Messages tab, showed an empty page.
 - A note in the strip at the bottom goes by itself again after the strip was closed with its × button. Where the
   browser sent no word that focus had left the hidden strip, every later note stayed until it was closed by hand.
 - Escape closes a dialog again while focus is in the left column (on its + button, say). The page took the

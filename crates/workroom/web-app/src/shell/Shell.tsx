@@ -50,11 +50,12 @@ const readyFns = new Set<() => void>();
 export function markReady() { ready = true; for (const fn of readyFns) fn(); }
 const useReady = () => useSyncExternalStore((fn) => { readyFns.add(fn); return () => readyFns.delete(fn); }, () => ready);
 
-// A tab asked for along with a task (a Needs-you card opens a task on its Changes tab).
-let want: { tab: Tab; n: number } | undefined;
+// A tab asked for along with a task (a Needs-you card opens a task on its Changes tab). It is for that task only, and
+// only until the page goes somewhere else: a task opened later opens on its conversation.
+let want: { tab: Tab; n: number; id: number } | undefined;
 let wantN = 0;
 export function openTask(id: number, tab?: Tab) {
-  if (tab) want = { tab, n: ++wantN };
+  want = tab ? { tab, n: ++wantN, id } : undefined;
   go(`task-${id}`);
 }
 
@@ -86,6 +87,7 @@ export function Shell() {
   // The record is checked again a few seconds after a step that writes to it.
   useEffect(() => live.listen({ event: (e) => { if (["state", "ask", "answer", "check"].includes(e.kind)) recordSoon(); } }), []);
   useEffect(() => { if (isReady && route.view === "task") reloadSoon(); }, [isReady, route]);
+  useEffect(() => { if (want && !(route.view === "task" && route.task === want.id)) want = undefined; }, [route]);
 
   // Escape closes the open dialogs, but not "Before you start" or the setup steps, which are closed by their buttons.
   // A menu or a confirm open over a dialog takes its own Escape: it closes, and the dialog under it stays.
@@ -110,7 +112,7 @@ export function Shell() {
 
   // One view at a time: the address says which. Until the state is read the first time, the Cockpit's place shows.
   const shows = (v: View) => (isReady ? route.view === v : v === "cockpit");
-  const taskWant = want && route.view === "task" ? want : undefined;
+  const taskWant = want && route.view === "task" && route.task === want.id ? want : undefined;
   return (
     <SidebarProvider className="min-h-0 flex-1">
       <Side st={st} view={route.view} openId={openId} />
