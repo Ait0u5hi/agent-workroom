@@ -17,6 +17,22 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - An item opened again by a link within the page shows where it is now: one whose workflow stopped for you while its
   page was not open no longer says its agent is working with no choices until a reload. Every event of a task marks
   what the page read of it out of date, and the item's page reads its workflow's events too.
+- Accounts no longer says "Every project runs it" of the default login when new work runs as another account: the row
+  says the default login runs only where a task or project chooses it, and "Default login, offered always" when new
+  work runs as it. An offered account that cannot run a turn yet says why beside "Offered for new tasks" ("though not
+  signed in", "though not answering").
+- The picture in "Before you start" draws where new work connects: with new work on a model server of your own, its
+  door goes to that server, not to the program's own network list (api.anthropic.com), and each other account a task
+  can run is named under it with the places it reaches, as the text says. The consent text adds `picture`; it is not
+  part of the hash, so nobody is asked again.
+- A request for permission says where the asking agent works and what it reaches from that agent's own account: a
+  team chat's agent on a model server of your own reaches that server, not api.anthropic.com, and a chat (a quick
+  chat, or a team chat agent's) works in its scratch folder, not on "this task's own copy of the project". A team
+  chat shows an agent's plan request as the plan card, as its own chat does.
+- A step that only reads the work (`access: read`) no longer starts its agent in plan mode: there is nothing it could
+  carry out there, so it reads and reports, and the task keeps plan mode for the next step that writes. A plan request
+  that comes in such a step all the same says the agent can only read here ("Go on, reading only"), not that it will
+  make changes, and letting it go on switches no mode.
 - A schedule can be finished on the page: a schedule whose word no project of its organization carries offers to
   give the word to one of its projects (Schedules page), and a project's settings show and change its word under
   Schedules. Each schedule's row says where its items are made and whether that step starts on them, waits for you,

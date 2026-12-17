@@ -546,6 +546,48 @@ fn server_in(line: &str) -> Option<&str> {
     rest.split([' ', ',', ';']).next().filter(|s| !s.is_empty())
 }
 
+/// The places an account's line (`choice_line`) says its agents reach, as host:port: its server, for one on a model
+/// server of the person's own or with a key, else its network list; none for one with no network at all.
+fn places_in(line: &str) -> Vec<String> {
+    if matches!(Way::of(line), Way::OwnServer | Way::ApiKey) {
+        return server_in(line)
+            .map(|s| {
+                let hp = s.split_once("://").map_or(s, |(_, rest)| rest);
+                vec![hp.trim_end_matches('/').to_string()]
+            })
+            .unwrap_or_default();
+    }
+    line.split_once("connects only to ")
+        .map(|(_, rest)| rest.split(';').next().unwrap_or(""))
+        .map(|list| {
+            list.split(", ")
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// What the text's picture draws: the account new work runs as, with the places it reaches, and each other account a
+/// task can run, with its own. The program's own account is named by the program and reaches the network list.
+fn picture(f: &Facts, new_work: Option<&(String, &str)>) -> Value {
+    let own = json!({"name": f.kind.name(), "places": f.network});
+    let (first, mut others) = match new_work {
+        Some((who, line)) => (json!({"name": who, "places": places_in(line)}), vec![own]),
+        None => (own, vec![]),
+    };
+    let mut named = vec![first["name"].clone()];
+    for line in &f.choices {
+        let name = json!(choice_name(line, &f.names));
+        if !named.contains(&name) {
+            named.push(name.clone());
+            others.push(json!({"name": name, "places": places_in(line)}));
+        }
+    }
+    json!({"new_work": first, "others": others})
+}
+
 /// What the text says of the account new work runs as (`agent.default`), when it is not the program's own: what a task
 /// that names no other runs as, the way it gets to its model, and, for a server, the one place it reaches.
 fn new_work_line(who: &str, line: &str) -> String {
@@ -1016,6 +1058,8 @@ pub fn text(f: &Facts) -> Value {
 
     json!({
         "intro": INTRO,
+        // What the page draws above the text: where new work's agents connect, and where the other accounts' do.
+        "picture": picture(f, new_work.as_ref()),
         "can": can,
         "cannot": cannot,
         "rules": rules,
@@ -1026,9 +1070,15 @@ pub fn text(f: &Facts) -> Value {
     })
 }
 
-/// The hash of the text as shown: its version and all of it, the details too.
+/// The hash of the text as shown: its version and all of it, the details too. The picture is drawn from what the
+/// details already say (each account and the places it reaches), so it is left out: drawing it differently asks
+/// nobody again.
 pub fn hash(f: &Facts) -> String {
-    let text = json!({"version": VERSION, "text": text(f)}).to_string();
+    let mut shown = text(f);
+    if let Some(t) = shown.as_object_mut() {
+        t.remove("picture");
+    }
+    let text = json!({"version": VERSION, "text": shown}).to_string();
     ledger::hex::sha256_hex(text)
 }
 
@@ -1994,6 +2044,19 @@ mod tests {
                 .unwrap()
                 .starts_with("Run Claude Code, account local for new work"),
             "{can}"
+        );
+        // The picture draws the same: new work reaches the server alone, and the program's own account its list.
+        let drawn = super::text(&runs_local)["picture"].clone();
+        assert_eq!(
+            drawn,
+            json!({"new_work": {"name": "Claude Code, account local", "places": ["127.0.0.1:8010"]},
+                "others": [{"name": "Claude Code", "places": ["api.anthropic.com:443"]}]}),
+            "{drawn}"
+        );
+        assert_eq!(
+            super::text(&offered)["picture"],
+            json!({"new_work": {"name": "Claude Code", "places": ["api.anthropic.com:443"]},
+                "others": [{"name": "Claude Code, account local", "places": ["127.0.0.1:8010"]}]})
         );
         // The text is another, and an acceptance of the one before covers it: no agent reaches more.
         assert_ne!(hash(&offered), hash(&runs_local));

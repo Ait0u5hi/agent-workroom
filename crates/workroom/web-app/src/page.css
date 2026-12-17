@@ -245,6 +245,10 @@ ul.plain { margin:4px 0; padding-left:18px; }
 .cs-door.shut .cs-arrow { background:repeating-linear-gradient(90deg, var(--bad) 0 6px, transparent 6px 10px); } .cs-door.shut .cs-arrow::after { display:none; }
 .cs-out { border:1px solid var(--wb-hairline); border-radius:12px; padding:12px 14px; }
 .cs-out .cs-list + .cs-list { margin-top:6px; }
+.cs-who { font-size:12.5px; color:var(--wb-muted); margin-bottom:4px; }
+.cs-none { font-size:13px; }
+.cs-others { margin-top:10px; padding-top:8px; border-top:1px solid var(--wb-hairline); font-size:12.5px; }
+.cs-others ul { list-style:none; margin:0 0 6px; padding:0; display:flex; flex-direction:column; gap:2px; } .cs-others li { overflow-wrap:anywhere; }
 @media (max-width: 640px) {
   .cs-picture { grid-template-columns:minmax(0, 1fr); }
   .cs-door { flex-direction:row; padding:8px 0 8px 20px; } .cs-arrow { width:2px; height:22px; } .cs-arrow::after { right:-4px; top:auto; bottom:-1px; border:5px solid transparent; border-top-color:var(--ok); border-bottom:0; }
