@@ -15,6 +15,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { AgentAvatar } from "@/components/workbench/agent-avatar";
+import { restEnds } from "./accounts-shared";
 import { useConfirm } from "@/components/workbench/confirm";
 import { EmptyState } from "@/components/workbench/empty-state";
 import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
@@ -91,6 +92,7 @@ function readyOf(a: { kind: string; account: string }, accounts: any[] | undefin
   const acct = accountOf(a, accounts);
   if (!acct) return { tone: "quiet", words: "Account not known", why: "This machine's settings do not list the account it runs as." };
   if (!acct.found) return { tone: "bad", words: "Not installed", why: `${acct.kind_name} is not installed on this machine.` };
+  if (acct.resting_until) return { tone: "warn", words: `Resting until ${restEnds(acct.resting_until)}`, why: "Its account reached its usage limit. No turn starts on it until then." };
   if (acct.key && !acct.key.usable) return { tone: "warn", words: "No key", why: acct.key.why ?? "Its account has no API key set yet: set one on Accounts." };
   if (acct.signed_in === "yes") return { tone: "ok", words: "Ready", why: `${acct.label} is signed in.` };
   if (acct.signed_in === "none") return { tone: "ok", words: "Ready", why: `${acct.label} needs no sign-in.` };

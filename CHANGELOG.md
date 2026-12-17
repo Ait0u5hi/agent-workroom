@@ -8,6 +8,23 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   the schedules' clock (`WORKROOM_TEST_CLOCK_FILE` names a file holding the seconds it is ahead), so the part jumps
   to just before a whole minute instead of waiting for one; its checks are the same. A release build has no such
   code, and `make dist` checks that.
+- An account that reaches its usage limit rests until the limit resets, instead of failing turn after turn. The turn
+  Claude Code's limit cut says so and when the limit resets; the account shows until when it rests; another turn on
+  it is refused with that time; and the cut turn starts again by itself after the reset, in the same conversation.
+- A stop while Workroom writes to the record (a crash, a kill, the power going) no longer leaves the record reading as
+  tampered with for good. Each entry is put down in the database as intended before its line is written, and the next
+  write finishes it (its hash copied to the anchor) or, when only part of the line reached the file, cuts that part
+  and keeps it beside the record as `ledger.ndjson.cut-N`; a `record.repair` entry says which. Nothing else is ever
+  repaired: this reverses, for that one line only, "appending never repairs a damaged file".
+- An account added on the Accounts page is offered for new tasks at once, as most tools list a login once it is added;
+  "Offer it for new tasks" in the Add dialog turns that off, and each row has an "Offered for new tasks" switch (both
+  write `agent.kinds`, and "Before you start" asks again when it widens what runs). A model server you add is no
+  longer left unusable with nothing on its row saying so. API: `"offer": true` on `POST /api/accounts`, and
+  `POST /api/accounts/ID/offer`.
+- New workflow asks what an example's agents run as, among the logins offered for tasks, with the first ready one
+  chosen. Its agents were always Claude Code on its own login, which on a machine with only a model server is a login
+  that is not there. API: `"account"` on `POST /api/orgs/ORG/workflow-examples/EXAMPLE`.
+
 - An item that came in by a webhook can no longer be started while it waits to be let in. Start had run the
   request's text on an agent with the item still held, which the docs allowed; that is reversed. Held items are in
   Needs you and its count, and the item's page shows the request's data to read before Let it in.
@@ -37,6 +54,20 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   this machine, Workroom's own page included, which trusts this user's programs without a password. An address
   written in the list, or `localhost`, still reaches what it names. A network list that names the page's own port is
   refused when a task would start, as a model server on it already was.
+- A message from another agent ends at a line with a word drawn for it, which its sender never sees. Before, the
+  sender could write the fixed end line, `[End of message N]`, itself and go on in words that read as the person's.
+- Wrong page passwords are counted for each address, so one address guessing no longer locks every browser out (300
+  an hour from all addresses together still stops a wide guess). A browser that has not signed in may send at most 16
+  KB, checked before the body is read, and the page serves at most 256 connections at once.
+- A webhook's `webhook-id` is remembered for three days, not five minutes. A sender that tried again after five
+  minutes or more (Standard Webhooks senders do, for over a day) made a second item.
+- A turn whose agent program sends nothing for 30 minutes, while it waits for no answer of yours, is ended and says
+  why. Before, a hung turn (a model server that stopped answering) held its sandbox and its item for good, and a
+  schedule that skips while its last item runs never fired again. The new setting `agent.quiet_minutes` changes the
+  limit, or turns it off with `0`.
+- What would have followed while Workroom was stopped now follows when it starts: an item whose items all ended gets
+  its `children_done`, and an idle item with a waiting question from another agent is started on it. Before, the
+  first waited forever and the second until the item's next turn.
 - New workflow can start from an example. "Example: Build and review" (one agent builds, a second reads the change
   and approves or sends it back, then you decide) writes the workflow under the name you give it, with the named
   agents Builder and Reviewer and the prompt files `prompts/build.md` and `prompts/review.md` it names, the same files

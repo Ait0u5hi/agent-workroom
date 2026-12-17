@@ -228,6 +228,9 @@ try {
   await b.wait("#wf-new-example");
   const says = await b.text("#wf-new-example");
   ok(/Adds the agents Builder/.test(says) && /uses your Reviewer/.test(says) && says.includes("prompts/review.md"), "the dialog says what the example adds and what it uses of yours", says);
+  // The agent it adds runs as a login chosen here: one offered for tasks, the ready one first.
+  await b.until("!!document.querySelector(\"[aria-label='Its agents run as']\")", "the choice of what its agents run as");
+  ok(/Claude Code/.test(await b.text("[aria-label='Its agents run as']")), "the dialog asks what its agents run as, with the login every project runs chosen", await b.text("[aria-label='Its agents run as']"));
   await b.click("#wf-new-make");
   await b.wait(node("review"), 10000);
   const ex = await view("ship-a-fix");
@@ -237,6 +240,18 @@ try {
   ok((await get("/api/orgs/default/prompts?path=prompts/review.md")).text?.includes("approve"), "the example's prompt files are written");
   const again = await post("/api/orgs/default/workflow-examples/build-and-review", { id: "ship-a-fix", name: "Ship a fix" }).catch((e) => e);
   ok(String(again?.message ?? JSON.stringify(again)).includes("already"), "an example is not written over a workflow of the same id", String(again?.message ?? JSON.stringify(again)));
+
+  // Its agents run as the login chosen: an account offered for tasks, written into the agents' files. One that is not
+  // offered is refused, and nothing is written.
+  await post("/api/accounts", { id: "qwen", kind: "claude", label: "Qwen here", base_url: "http://127.0.0.1:9", model: "qwen", offer: true });
+  await post("/api/consent", { hash: (await get("/api/consent")).hash });
+  const org2 = (await post("/api/orgs", { name: "Qwen studio" })).org?.id ?? "qwen-studio";
+  const notOffered = await post(`/api/orgs/${org2}/workflow-examples/build-and-review`, { account: "copilot" }).catch((e) => e);
+  ok(String(notOffered?.message ?? "").includes("not offered") && !(await get(`/api/orgs/${org2}/agents`)).agents.length,
+    "an example's agents are not made to run as a login that is not offered", String(notOffered?.message ?? JSON.stringify(notOffered)));
+  await post(`/api/orgs/${org2}/workflow-examples/build-and-review`, { account: "qwen" });
+  const onQwen = (await get(`/api/orgs/${org2}/agents`)).agents;
+  ok(onQwen.length === 2 && onQwen.every((a) => a.account === "qwen" && a.kind === "claude"), "the example's agents run as the account chosen", JSON.stringify(onQwen.map((a) => [a.id, a.kind, a.account])));
 
   // A phone: nothing wider than the screen, and the graph drawn.
   await b.viewport(390, 844);
