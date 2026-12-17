@@ -335,9 +335,11 @@ What is promised of it:
   counted under the server's name, as a tunnel is; the requests inside one connection are not counted one by one,
   as the bytes inside a tunnel are not read.
 - **It is never this page.** A server address on this page's own port, on a loopback address, `localhost`, every
-  address, or the host the page was started on, is refused when the session would start (409): the page takes no
-  password from this machine and answers the agent's own permission requests, so an agent joined to it could approve
-  itself. A test in `tests/flow.py` holds it.
+  address, or the host the page was started on, or a name that resolves to one of these, is refused when the session
+  would start (409): the page takes no password from this machine and answers the agent's own permission requests,
+  so an agent joined to it could approve itself. A test in `tests/flow.py` holds it. And a server's name is joined
+  as a listed name is (step 4 above): never to an address of this machine, whatever DNS says, unless the name is an
+  address or `localhost`. A test in `crates/proxy` holds that.
 - **It has no sign-in and no key.** No sign-in file is shown to its sandbox, the default login's neither. The token
   the program is given is a fixed placeholder that says what it is. Only such an account, and one with an API key
   (below), is given a base address and a token: an account with a sign-in never is, because Claude Code prefers
@@ -383,12 +385,14 @@ is added. This is the one place where the proxy reads what passes and adds to it
 - **Only to a server whose certificate is checked.** The proxy speaks TLS 1.2 or 1.3 itself (rustls) and checks
   the certificate against the machine's certificate authorities and the place's name before a byte of a request
   is sent. Nothing switches that off. `WORKROOM_EXTRA_ROOTS` names a file of more authorities to trust; it only
-  adds, and `workroom doctor` says when it is set.
+  adds, and `workroom doctor` says when it is set. The machine's store is found as OpenSSL finds it, so
+  `SSL_CERT_FILE` and `SSL_CERT_DIR` put another in its place, and `workroom doctor` says when either is set.
 - **What the program sent as a credential does not pass.** `Authorization`, `X-Api-Key`, `Proxy-Authorization`
   and any header of the key's own name are taken out, `Host` is set to the place, and `Upgrade` is taken out so
   that every request on a connection passes the rewriting. A request whose framing could be read two ways (two
-  lengths, a length and `chunked`, a folded header, a line feed alone) is refused, and so are `TRACE` and
-  `CONNECT`.
+  lengths, a length and `chunked`, `chunked` on HTTP/1.0, a folded header, a line feed alone, a header's name with
+  `_`, which some servers read as `-`, a chunk's line with a carriage return, a NUL or a space in it, a trailer
+  after the last chunk) is refused, and so are `TRACE` and `CONNECT`.
 - **An answer is not held back.** It goes to the program as its bytes arrive, so a stream of events streams.
 - **What this does not hold.** The agent cannot read the key and can still spend it: every request it sends to
   that one place carries the key, so it can use whatever the key allows there, on any endpoint and any model, up to

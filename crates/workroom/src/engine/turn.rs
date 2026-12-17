@@ -431,8 +431,8 @@ impl Engine {
         } else if ctx.mode == "plan" {
             add(&["--permission-mode", "plan"]);
         }
-        if !ctx.model.is_empty() {
-            add(&["--model", &ctx.model]);
+        if let Some(model) = model_flag(agent.server.as_ref(), &ctx.model) {
+            add(&["--model", model]);
         }
         if !ctx.effort.is_empty() {
             add(&["--effort", &ctx.effort]);
@@ -1806,9 +1806,36 @@ fn bridge_named(said: &str, server_url: &str) -> Option<String> {
     })
 }
 
+/// The model Claude Code is told with `--model`, if any: the task's, unless the account's server is asked for its
+/// one model. Such an account names that model in `ANTHROPIC_MODEL` and every name Claude Code maps its own model
+/// words to (`agent::server::ModelServer::env`), and `--model` would win over them all: a full model name, or a
+/// word with no such variable, would be sent to the server as it is.
+fn model_flag<'a>(server: Option<&agent::server::ModelServer>, model: &'a str) -> Option<&'a str> {
+    let one_model = server.is_some_and(|s| !s.model.is_empty());
+    (!model.is_empty() && !one_model).then_some(model)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{bridge_named, commit_message, takeback_lines, turn_cost};
+    use super::{bridge_named, commit_message, model_flag, takeback_lines, turn_cost};
+
+    #[test]
+    fn a_server_that_is_asked_for_its_one_model_is_not_told_another() {
+        use agent::server::ModelServer;
+        let local = ModelServer::parse("http://127.0.0.1:8010", "qwen3-coder").unwrap();
+        // Whatever the task or its named agent says, the server's own model is asked for.
+        for chosen in ["claude-sonnet-4-5", "fable", "opus", ""] {
+            assert_eq!(model_flag(Some(&local), chosen), None, "{chosen}");
+        }
+        // A key account that names its model is the same; one that names none leaves the choice to the task.
+        let keyed = ModelServer::keyed("anthropic", "", "", "claude-sonnet-4-5").unwrap();
+        assert_eq!(model_flag(Some(&keyed), "opus"), None);
+        let open = ModelServer::keyed("anthropic", "", "", "").unwrap();
+        assert_eq!(model_flag(Some(&open), "opus"), Some("opus"));
+        // With a sign-in, the task's model as before.
+        assert_eq!(model_flag(None, "opus"), Some("opus"));
+        assert_eq!(model_flag(None, ""), None);
+    }
 
     #[test]
     fn a_failed_turn_that_names_the_bridge_is_told_the_real_server() {

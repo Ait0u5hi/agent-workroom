@@ -66,6 +66,34 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - A turn you allowed past a used-up budget is used only by a turn that starts. Before, a turn the budget let
   through that then could not start (its sandbox refused, the message it was to send gone) used up the allowance and
   wrote `budget.pass`, and a warning, for a turn that never ran.
+- A local-model account's plain HTTP server is joined as a listed place is: its name is never joined to an address
+  of this machine unless the name is an address or `localhost`. Before, a `base_url` whose name resolved to
+  127.0.0.1 on the page's port passed the check that a server is not Workroom's page, which compared names as text,
+  and the agent's requests reached the page. That check now also looks the name up, and so do the same checks of a
+  network list and of a tool's url.
+- A task on a local-model account (or a key account that names its model) is no longer started with the task's or
+  its named agent's model as `--model`. Claude Code puts that over the account's model, so a full model name, or a
+  word it has no variable for, was sent to your server as it was, though the docs say the server is asked for its
+  one model whatever the Model menu says.
+- An account's `base_url` with a comma in its host (`http://a:1,127.0.0.1:8010`) is refused. It was read as a list
+  of places and the first was kept, so the address named more than the one place it was taken for.
+- A webhook request that says it is larger than a hook takes no longer uses up the hook's thirty requests a minute.
+  Such requests are not read, so nobody knows they are signed: thirty of them from anyone kept the real sender out
+  for a minute. They are counted as refused, like every other request without the hook's key.
+- `workroom doctor` warns when `SSL_CERT_FILE` or `SSL_CERT_DIR` is set: a key account's place is then checked
+  against the certificate authorities they name, in place of this machine's own store.
+- When a running task's key account has no usable key (it was removed, or its file cannot be used), the agent is
+  told only "no usable key for PLACE; see `workroom doctor`". Before, it was told why, which named the key file's
+  full path on this machine. `workroom doctor` and the page still say why.
+- The proxy of a key account refuses more requests whose framing a server could read another way: a header's name
+  with `_` (CGI and WSGI servers read `Content_Length` as `Content-Length`), `Transfer-Encoding` on HTTP/1.0, a
+  version other than HTTP/1.1 and 1.0, a chunk's line with a carriage return, a NUL or a space in it, and any
+  trailer after the last chunk. Before, these passed as they were, and a server that read them another way could
+  take the next request, with the key the proxy added to it, as part of a body the model reads.
+- A key account's answer no longer waits behind a long request that its place stopped reading. The proxy held the
+  connection's TLS state while it wrote to the place, and the thread that reads the answer needs that state, so a
+  place that answered early (an error before the end of a large upload) was not heard until the write gave up a
+  minute later. The state is now held only to move bytes in and out of it.
 - The network proxy no longer joins a listed name to an address of this machine, a link-local address (a cloud's
   metadata service) or a multicast one. Before, a listed domain whose DNS answer became 127.0.0.1 opened a tunnel to
   this machine, Workroom's own page included, which trusts this user's programs without a password. An address

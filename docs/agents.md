@@ -138,12 +138,14 @@ context_tokens = 131072
   either. A plain HTTP server is reached through the sandbox's own address, which the proxy outside joins to your
   server; the agent is never told the server's address. An HTTPS server is the one place on the task's network list,
   and its certificate must be one Claude Code accepts (it carries its own list of authorities, so a self-signed
-  certificate does not pass).
+  certificate does not pass). A server on this machine is named by its address (`127.0.0.1`) or `localhost`:
+  another name that resolves to this machine is not joined to it.
 - No sign-in file is shown to it. Claude Code is started with `ANTHROPIC_BASE_URL`, a placeholder in
   `ANTHROPIC_AUTH_TOKEN` (`workroom-local-model-no-key`, which is no secret), and your model in `ANTHROPIC_MODEL`
   and in the names it maps its own model words to (`ANTHROPIC_DEFAULT_OPUS_MODEL`, `..._SONNET_MODEL`,
   `..._HAIKU_MODEL`, and `ANTHROPIC_SMALL_FAST_MODEL`), so whatever the Model menu says, the server is asked for the
-  one model. None of these is set for an account with a sign-in.
+  one model: a model a task or its named agent chooses is not passed to Claude Code (`--model`) on such an account.
+  None of these is set for an account with a sign-in.
 - `context_tokens` says how many tokens your model takes, and is worth setting: Claude Code does not ask a server
   for that, and for a model it does not know it assumes a size of its own. Claude Code 2.1.346 assumed 1,000,000
   tokens for a model on a llama.cpp server that allowed 131,072, so it would send a long conversation whole, and
@@ -250,7 +252,8 @@ taken out. The answer goes back as its bytes arrive, so a streamed answer stream
   the check off. For a gateway signed by an authority of your own that the system does not know, start Workroom with
   `WORKROOM_EXTRA_ROOTS=/path/to/authorities.pem`: the certificates in that file are trusted as well. It only adds;
   it is a deliberate way in, also used by the tests, and `workroom doctor` says every time that it is set and which
-  file it names. (The system's store is found as OpenSSL finds it, so `SSL_CERT_FILE` and `SSL_CERT_DIR` move it.)
+  file it names. (The system's store is found as OpenSSL finds it, so `SSL_CERT_FILE` and `SSL_CERT_DIR` put
+  another in its place; `workroom doctor` says when either is set.)
 - Usage is `known: false` with why: no request says what is left of a key's budget without an administrator's key
   or spending from it, and Workroom sends the key only with a task's own requests. Look on the provider's own page.
 
