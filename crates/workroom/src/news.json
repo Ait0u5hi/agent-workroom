@@ -1,0 +1,37 @@
+[
+  {
+    "id": "2026-12-17-notifications",
+    "date": "2026-12-17",
+    "title": "Notifications",
+    "body": "The bell above Settings lists what happened while you were away: an item ready for you, an ask, a failed turn, a held message, a budget warning, a team chat's round. Each opens what it tells of and stays until you clear it.",
+    "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-17-team-chats",
+    "date": "2026-12-17",
+    "title": "Team chats",
+    "body": "Talk with two to six of your agents in one conversation. @mention one to ask it, or write to all of them; they answer in turn, and an agent can ask a teammate by @mentioning it.",
+    "open": "team",
+    "moved": []
+  },
+  {
+    "id": "2026-12-17-board-panel",
+    "date": "2026-12-17",
+    "title": "Board cards open beside the board",
+    "body": "A card's title opens the item in a panel beside the board: what its agent said last, a message to the agent (it waits while a turn runs), and a move to another step with a note the next agent is told.",
+    "open": "board",
+    "moved": []
+  },
+  {
+    "id": "2026-12-16-frame",
+    "date": "2026-12-16",
+    "title": "A new frame, and your organization's pages",
+    "body": "The left column groups the views, with a switcher for the organization you work in. New pages: Organizations, Agents (each framed as a person), Workflows (a graph you drag), Board, Schedules and webhooks, Accounts, Usage and budgets, Tools.",
+    "open": "",
+    "moved": [
+      {"was": "Settings, a row of the left column", "now": "the bottom left corner"},
+      {"was": "Record and Sandbox, rows of the left column", "now": "the ··· menu beside Settings"}
+    ]
+  }
+]

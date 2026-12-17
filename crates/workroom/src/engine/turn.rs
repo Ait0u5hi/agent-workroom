@@ -384,6 +384,8 @@ impl Engine {
                     me.send_queued(ctx.task_id);
                     // Else a message from another agent that waits and asks for an answer starts the next turn.
                     me.messages_after_turn(ctx.task_id);
+                    // When nothing more runs on the item now, the bell says it waits for the person (or failed).
+                    me.notice_after_turn(ctx.task_id, ctx.turn_id, &said);
                 }));
                 if ran.is_err() {
                     me.abandon_turn(&live, &ctx, "Workroom hit a fault of its own in this turn");
@@ -1219,6 +1221,7 @@ impl Engine {
                     "permission.ask",
                     json!({"session": sid, "permission": perm_id, "tool": tool, "what": summarize(&tool, &input)}),
                 );
+                self.notice_ask(task_id, perm_id, &tool, &summarize(&tool, &input));
             }
         }
     }
