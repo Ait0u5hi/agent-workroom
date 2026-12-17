@@ -898,6 +898,20 @@ pub fn agent_from_lookup(
         ))?;
         extra_ro.push((src.to_string(), dst.to_string()));
     }
+    // As for a tool folder: no bind shows a sign-in, the agent's own or any account's, or a folder that holds one.
+    for (src, _) in &extra_ro {
+        if let Some(place) = login_file
+            .iter()
+            .chain(kept)
+            .find(|place| crate::accounts::folders_meet(Path::new(src), place))
+        {
+            return Err(format!(
+                "WORKROOM_AGENT_EXTRA_RO: {src} holds or lies in {}, the sign-in of one of your accounts; an \
+                 agent is shown nothing of a sign-in",
+                place.display()
+            ));
+        }
+    }
     let hermes = if kind == AgentKind::Hermes {
         if var(MODEL_SERVER_VAR).is_none() {
             return Err(format!(
@@ -1397,6 +1411,42 @@ mod tests {
             assert!(
                 err.contains(why) && err.contains("[mcp.bad]"),
                 "{command}: {err}"
+            );
+        }
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_bind_never_shows_a_sign_in() {
+        let base = people_home();
+        let me = base.join("me");
+        let data = me.join(".local/share/workroom");
+        let kept = [me.join("signs"), me.join("plain/other.json")];
+        let with = |binds: &str| {
+            let binds = binds.to_string();
+            agent_from_lookup(
+                Some(&me),
+                &data,
+                &move |name| match name {
+                    "WORKROOM_AGENT_PROGRAM" => Some("/bin/sh".into()),
+                    "WORKROOM_AGENT_LOGIN_FILE" => Some("none".into()),
+                    "WORKROOM_AGENT_EXTRA_RO" => Some(binds.clone()),
+                    _ => None,
+                },
+                &kept,
+            )
+        };
+        assert!(with(&format!("{}=/opt/x", me.join("node").display())).is_ok());
+        for src in [
+            me.clone(),
+            me.join("signs"),
+            me.join("signs/in.json"),
+            me.join("plain"),
+        ] {
+            let err = with(&format!("{}=/opt/x", src.display())).unwrap_err();
+            assert!(
+                err.contains("sign-in of one of your accounts"),
+                "{src:?}: {err}"
             );
         }
         std::fs::remove_dir_all(base).unwrap();

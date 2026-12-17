@@ -1914,6 +1914,27 @@ def accounts(base, others):
         h.ok("POST", "/api/projects", {"path": str(inside)})
         status, said = h.call("POST", "/api/accounts", {"id": "c", "kind": "claude", "login_dir": "~/site/.login"})
         check(status == 400 and "the project" in said.get("error", ""), "a login folder inside a project Workroom knows is refused", str(said))
+        # The other way round: a folder that holds an account's login folder, or lies in one, is not added as a project
+        # and not started with git, and the check of the folder says why.
+        status, said = h.call("POST", "/api/projects", {"path": str(me / "logins"), "start_tracking": True})
+        under = new_repo(me / "logins" / "b" / "work")
+        status2, said2 = h.call("POST", "/api/projects", {"path": str(under)})
+        seen = h.ok("POST", "/api/projects/check", {"path": str(me / "logins")})
+        check(status == 400 and "login folder" in said.get("error", "") and not (me / "logins" / ".git").exists()
+              and status2 == 400 and "login folder" in said2.get("error", "")
+              and seen["checks"][0]["name"] == "login" and seen["checks"][0]["level"] == "fail",
+              "a folder that holds an account's login folder, or lies in one, is not made a project, nor a repository",
+              str(said) + str(said2) + str(seen["checks"][:1]))
+        shutil.rmtree(under)
+        # An account written by hand with its login folder in a project of the database: the file is not used.
+        kept = cfg.read_text()
+        cfg.write_text(kept + '\n[accounts.d]\nkind = "claude"\nlogin_dir = "~/site/.d"\n')
+        time.sleep(0.2)
+        problem = h.ok("GET", "/api/accounts")["problem"] or ""
+        check("meets the project" in problem and "d" not in {a["id"] for a in h.ok("GET", "/api/accounts")["accounts"]},
+              "an account written by hand with its login in a project Workroom knows leaves the file unused, and says why", problem)
+        cfg.write_text(kept)
+        time.sleep(0.2)
 
         # The list: the default login and the account, each asked with its own folder, neither file opened.
         rows = {a["id"]: a for a in h.ok("GET", "/api/accounts")["accounts"]}
@@ -1971,6 +1992,35 @@ def accounts(base, others):
         check(status == 400 and "the sign-in of one of your accounts" in said.get("error", ""),
               "a tool folder that holds a second account's sign-in file is refused", str(said))
 
+        # Another program under the same id would resume the old one's conversations: refused while items use it.
+        kept = cfg.read_text()
+        status, said = h.call("POST", "/api/accounts/b", {"kind": "copilot"})
+        check(status == 409 and f"item {tb['id']}" in said.get("error", "") and "kind" in said.get("error", "") and cfg.read_text() == kept,
+              "an account's kind is not changed while an item runs as it, and the file is left as it was", str(said))
+
+        # What an account's program offers (its models and modes) is asked again when the account becomes another
+        # program, and forgotten when it is removed: never the old program's menus under the new one.
+        def report_of(word, want, secs=30):
+            end = time.time() + secs
+            while time.time() < end:
+                got = h.ok("GET", "/api/state")["agent_reports"].get(word)
+                if want(got):
+                    return got
+                time.sleep(0.2)
+            return h.ok("GET", "/api/state")["agent_reports"].get(word)
+        h.ok("POST", "/api/accounts", {"id": "y", "kind": "claude", "login_dir": "~/logins/y"})
+        h.ok("POST", "/api/settings", {"key": "agent.kinds", "value": "b,y"})
+        h.ok("POST", "/api/accounts/y", {"label": "Why"})
+        first = report_of("y", lambda r: r is not None)
+        h.ok("POST", "/api/accounts/y", {"kind": "acp", "program": FAKE_ACP, "login_dir": ""})
+        then = report_of("y", lambda r: r is not None and r.get("protocol") == "acp")
+        h.ok("POST", "/api/accounts/y/remove")
+        gone = report_of("y", lambda r: r is None, secs=5)
+        check(first is not None and first.get("protocol") != "acp" and (then or {}).get("protocol") == "acp" and gone is None,
+              "an account made another program is asked again what it offers, and a removed one's offer is forgotten",
+              str(first)[:200] + str(then)[:200] + str(gone)[:200])
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+
         # Changed, then removed: the task made for it does not run, with the default login or any other.
         changed = h.ok("POST", "/api/accounts/b", {"label": "Team plan"})
         check(changed["account"]["label"] == "Team plan" and changed["account"]["login_dir"] == "~/logins/b" and 'label = "Team plan"' in cfg.read_text(),
@@ -1979,7 +2029,7 @@ def accounts(base, others):
         check(status == 400 and "default login" in said.get("error", ""), "a kind's own default login is not removed", str(said))
         h.ok("POST", "/api/accounts/b/remove")
         text = cfg.read_text()
-        actions = [e["action"] for e in h.ok("GET", "/api/record")["entries"] if e["action"].startswith("settings.account.")]
+        actions = [e["action"] for e in h.ok("GET", "/api/record")["entries"] if e["action"].startswith("settings.account.") and e["detail"].get("id") == "b"]
         check("accounts" not in text and 'kinds = "b"' not in text and sorted(actions) == ["settings.account.add", "settings.account.change", "settings.account.remove"]
               and second.read_text() == "sign-in of b\n",
               "removing the account takes it out of the file and of agent.kinds, is in the record, and leaves its login folder alone", text)
@@ -1995,6 +2045,17 @@ def accounts(base, others):
         h.ok("POST", f"/api/tasks/{t2}/start")
         check("sign-in read: default sign-in" in says(h.wait(t2, idle)), "the default login still runs")
         h.kill(signal.SIGTERM)
+
+        # agent.kinds in the environment wins over the file's: an account it names is not removed, with why.
+        cfg.write_text(cfg.read_text() + '\n[accounts.z]\nkind = "claude"\nlogin_dir = "~/logins/z"\n')
+        kept = cfg.read_text()
+        he = Workroom(base / "h-acct-env", {"WORKROOM_CONFIG": str(cfg), "HOME": str(me), "WORKROOM_AGENT_KINDS": "z"})
+        he.env.pop("WORKROOM_AGENT_LOGIN_FILE")
+        he.start(); others.append(he)
+        status, said = he.call("POST", "/api/accounts/z/remove")
+        check(status == 409 and "WORKROOM_AGENT_KINDS" in said.get("error", "") and cfg.read_text() == kept,
+              "an account that agent.kinds names in the environment is not removed, and the answer says where it is named", str(said))
+        he.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the account checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")
 

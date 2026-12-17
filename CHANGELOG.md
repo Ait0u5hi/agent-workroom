@@ -140,6 +140,21 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   The record of the change says how many were taken out.
 - A tool (MCP server) changed from a program to a remote one in Settings is saved. The page sends the program's
   field empty with the address, and the change was refused because the program's words and variables were kept.
+- `agent.extra_ro` is refused when a folder it shows holds or lies in an account's login folder or sign-in file, as
+  `agent.tools` already was: such a bind showed another account's sign-in to every agent.
+- Removing an account that `WORKROOM_AGENT_KINDS` in Workroom's environment names says so, instead of failing with
+  "agent.kinds: ... (got ID)": the environment wins over the file, and Workroom does not change it.
+- An account changed to another program shows that program's models and modes in the reply box, not the old one's,
+  and a removed account's menus are forgotten.
+- An account's kind, or an ACP account's program, is no longer changed while an item runs as it or a named agent names
+  it: the new program would have been handed the old one's conversations to resume. Add another account instead.
+- An account of an open ACP agent (`kind = "acp"`) no longer runs its program with the words, sign-in file and
+  network list set for `agent.kind = "acp"`, which belong to another program. It gets none of them until an
+  account can name its own.
+- A folder that holds an account's login folder, or lies in one, is no longer added as a project or started with
+  git: its first commit would have taken the account's sign-in, and tasks' work copies would have shown it to agents.
+  The folder check on the page says why. An account written by hand into a project Workroom knows leaves the settings
+  file unused, as one in a project of the file did, and Workroom does not start with one.
 - The network proxy no longer joins a listed name to an address of this machine, a link-local address (a cloud's
   metadata service) or a multicast one. Before, a listed domain whose DNS answer became 127.0.0.1 opened a tunnel to
   this machine, Workroom's own page included, which trusts this user's programs without a password. An address

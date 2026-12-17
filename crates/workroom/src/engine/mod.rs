@@ -623,6 +623,13 @@ impl Engine {
         }
         write_wall(&home)?;
         let conn = db::open(&home.join("workroom.db"))?;
+        // The projects of the database, besides the file's own: no account's login folder is in one, or the start is
+        // refused, as it is for a project of the file.
+        let projects: Vec<PathBuf> = db::rows(&conn, "SELECT path FROM projects", [])?
+            .iter()
+            .filter_map(|r| r["path"].as_str().map(PathBuf::from))
+            .collect();
+        crate::settings::logins_outside(&cfg.agents.accounts, &projects)?;
         let store = Store::open(&home.join("workroom.db"))?;
         let record = Record::new(home.join("record").join("ledger.ndjson"));
         let agents = (
@@ -813,6 +820,14 @@ impl Engine {
     pub(crate) fn agents(&self) -> Arc<crate::settings::Agents> {
         let file: Vec<PathBuf> = crate::settings::file_path().into_iter().collect();
         let seen = Seen::of(&file);
+        {
+            let now = lock(&self.agents);
+            if now.0 == seen {
+                return now.1.clone();
+            }
+        }
+        // Read before the agents are locked: the database has a lock of its own.
+        let projects = self.project_folders();
         let mut now = lock(&self.agents);
         if now.0 == seen {
             return now.1.clone();
@@ -822,7 +837,10 @@ impl Engine {
             .map(PathBuf::from);
         let read = crate::settings::Settings::load().and_then(|s| {
             crate::settings::check_all(&s, None)?;
-            crate::settings::Agents::of(&s, user_home.as_deref(), &self.home)
+            let agents = crate::settings::Agents::of(&s, user_home.as_deref(), &self.home)?;
+            // The projects this Workroom knows, besides the file's own: no login folder is in one.
+            crate::settings::logins_outside(&agents.accounts, &projects)?;
+            Ok(agents)
         });
         now.0 = seen;
         match read {
