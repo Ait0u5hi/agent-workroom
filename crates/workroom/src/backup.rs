@@ -1,7 +1,8 @@
-//! Daily backups of what Workroom could not make again: its database, the record, the keys it keeps (`keys`, and
-//! the hooks' in `hooks`) and the settings folder (the settings file, organizations, workflows, named agents and
-//! prompts). Not the projects, which are the person's own repositories and hold every task's branch, nor what a task
-//! works in (worktrees, sandbox copies, check copies), which Workroom makes again.
+//! Daily backups of what Workroom could not make again: its database, the record and the settings folder (the
+//! settings file, organizations, workflows, named agents and prompts). Not the projects, which are the person's own
+//! repositories and hold every task's branch, nor what a task works in (worktrees, sandbox copies, check copies),
+//! which Workroom makes again. Nor the keys (`keys/`, and the hooks' in `hooks/`): each is promised to be in one file
+//! and no other place (`keys.rs`, `hooks.rs`), so after going back to a backup they are set again.
 //!
 //! A backup is a folder `backups/YYYYMMDD-HHMMSS` (UTC) in the data folder, readable by its owner only. The database
 //! is written with SQLite's `VACUUM INTO`, a consistent copy of a database in use, and the record is copied while the
@@ -113,8 +114,9 @@ fn copy_tree(from: &Path, to: &Path, skip: &Path, most: u64) -> Result<u64, Stri
 const README: &str = "A backup of Workroom's own data, made by Workroom.\n\n\
 This folder is a data folder of its own: `workroom record verify --home THIS-FOLDER` checks its record against its\n\
 database. To go back to it, stop Workroom, move the data folder's workroom.db (and any workroom.db-wal and\n\
-workroom.db-shm beside it), record, keys and hooks aside, copy those of this folder in their place, copy\n\
-settings/ over the settings folder (~/.config/workroom), and start Workroom again.\n";
+workroom.db-shm beside it) and record aside, copy those of this folder in their place, copy settings/ over the\n\
+settings folder (~/.config/workroom), and start Workroom again. Keys are not in a backup (each is kept in one file\n\
+only): if they were lost too, set the accounts' keys and the webhooks' keys again.\n";
 
 /// Make a backup of the data folder `home`, with the settings folder when there is one, and keep the newest `keep`.
 pub fn make(
@@ -157,11 +159,6 @@ pub fn make(
             }
             bytes
         };
-        for dir in ["keys", "hooks"] {
-            if home.join(dir).is_dir() {
-                bytes += copy_tree(&home.join(dir), &partial.join(dir), &root, u64::MAX)?;
-            }
-        }
         if let Some(s) = settings_dir.filter(|s| s.is_dir()) {
             // A data folder inside the settings folder is not copied into its own backup.
             bytes += copy_tree(s, &partial.join("settings"), home, MOST_FILE)?;

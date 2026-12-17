@@ -176,7 +176,7 @@ pub const KEYS: [(&str, &str, &str); 21] = [
     (
         BACKUP_KEEP,
         "WORKROOM_BACKUP_KEEP",
-        "how many daily backups of Workroom's own data (its database, the record, the settings folder, keys) to keep in the backups folder of the data folder (default 7; 0: none are made)",
+        "how many daily backups of Workroom's own data (its database, the record, the settings folder; not keys) to keep in the backups folder of the data folder (default 7; 0: none are made)",
     ),
     (
         "rules.edits",
