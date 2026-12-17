@@ -48,7 +48,7 @@ def review_example(base, others):
         v = h.task(simple)
         check(len(v["sessions"]) == 1 and len(v["turns"]) == 1 and v["task"]["state"] == "idle" and entries(simple, "workflow.action") == []
               and h.call("POST", f"/api/tasks/{simple}/review")[0] == 404 and h.call("POST", f"/api/tasks/{simple}/sendback", {"text": "x"})[0] == 404
-              and h.call("POST", f"/api/tasks/{simple}/merge", {})[0] == 200 and h.task(simple)["task"]["state"] == "merged",
+              and h.finish(simple)[0] == 200 and h.task(simple)["task"]["state"] == "merged",
               "with the example in the folder, a task that is not on it gets no review: one agent, one turn, no request for a review to send, and Finish asks for none",
               json.dumps({"sessions": len(v["sessions"]), "turns": len(v["turns"])}))
 
@@ -108,7 +108,7 @@ def review_example(base, others):
         s, done = h.call("POST", f"/api/tasks/{a}/outcome", {"word": "approve"})
         v = h.task(a)
         last = entries(a, "task.move")[-1]
-        merged = h.call("POST", f"/api/tasks/{a}/merge", {})
+        merged = h.finish(a)
         check(s == 200 and done["step"] == "finished" and (last["actor"], last["detail"]["by"], last["detail"]["word"]) == ("person", "outcome", "approve")
               and v["task"]["merge_sha"] == "" and merged[0] == 200 and h.task(a)["task"]["state"] == "merged"
               and git(base / "repo-rv", "show", "main:work.txt").strip() == "built",

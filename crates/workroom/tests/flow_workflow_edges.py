@@ -113,7 +113,7 @@ def workflow_edges(base, others):
         v = h.wait(m, at("ready"), secs=60)
         copy = pathlib.Path(h.home) / "check-copies" / f"w{m}"
         had = copy.is_dir() and [e["detail"]["result"] for e in acted(m, "run_command")] == ["ok"]
-        h.ok("POST", f"/api/tasks/{m}/merge")
+        assert h.finish(m)[0] == 200
         v = h.task(m)
         check(had and v["task"]["state"] == "merged" and not copy.exists() and not (pathlib.Path(h.home) / "check-copies" / f"w{m}.index").exists(),
               "a merged task's command copy is removed with it, as a discarded one's is", f"had={had} state={v['task']['state']} left={copy.exists()}")

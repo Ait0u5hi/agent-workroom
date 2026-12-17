@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Finish (`POST /api/tasks/N/merge`) now needs `head`, the commit you looked at, and answers 400 naming it when
+  it is left out. Without it, whatever the branch held at that moment was merged, which may not be the change you
+  read. The page always sends it.
 - Team chats: talk with two to six agents of an organization in one conversation. A message goes to the agents it
   @mentions, or to all of them in turn; each answers in a quick chat of its own, told what was said since it last
   spoke, and can ask a teammate by @mentioning it. A round ends when nobody else was asked, when you press Stop,
