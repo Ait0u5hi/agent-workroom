@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowRight, Flag, Plus, Trash2, X } from "lucide-react";
+import { ArrowRight, CircleAlert, Flag, Plus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -8,11 +8,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { Picker, type PickOption } from "@/components/workbench/picker";
 import { cn } from "@/lib/utils";
 import { CATEGORY_DOT, CATEGORY_WORDS, saidLine, type Said } from "../../lib/workflows";
-import { CATEGORIES, type Step } from "../../lib/workflowText";
+import { CATEGORIES, FOLLOWS, final, has, idleSteps, plain, STARTS, type Step } from "../../lib/workflowText";
 import { StepPrompt } from "./PromptDialog";
 
 // What the person edits of one step, and what the step does, said in words. Keys the panel has no field for
 // (access, show, actions) are shown here and changed in the text. The prompt is picked here, and its file written.
+// The two actions that make a step's agent work (start it when an item comes in; follow the word it reports) are
+// switches here while each is all its list holds: nothing else starts an agent (docs/workflows.md).
 
 const TRIGGERS: Record<string, string> = {
   enter: "When an item comes in", turn_end: "When its agent's turn ends", comment: "When you write to the item",
@@ -59,16 +61,21 @@ function Commit({ id, value, onCommit, label, mono, disabled }: { id: string; va
   );
 }
 
-export function StepPanel({ org, workflow, step, steps, start, agents, readOnly, problems, onName, onKey, onStart, onOutcome, onRename, onDrop, onAddOutcome, onRemove, onClose }: {
+export function StepPanel({ org, workflow, step, steps, start, agents, readOnly, problems, onName, onKey, onAction, onStart, onOutcome, onRename, onDrop, onAddOutcome, onRemove, onClose }: {
   org: string; workflow: string; step: Step; steps: Step[]; start: string; agents: PickOption[]; readOnly: boolean; problems: Said[];
   onName: (v: string) => void; onKey: (key: string, v: unknown) => void; onStart: () => void;
+  onAction: (a: typeof STARTS | typeof FOLLOWS, on: boolean) => void;
   onOutcome: (word: string, to: string) => void; onRename: (word: string, to: string) => void; onDrop: (word: string) => void;
   onAddOutcome: () => void; onRemove: () => void; onClose?: () => void;
 }) {
   const nameOf = (id: string) => steps.find((s) => s.id === id)?.name || id;
   const targets: PickOption[] = steps.map((s) => ({ value: s.id, label: s.name || s.id, description: s.id }));
   const outcomes = Object.entries(step.outcomes ?? {});
-  const on = Object.entries(step.on ?? {});
+  // A switch for each of the two actions where it is the whole of its list; any other list is shown in words below.
+  const switches = final(step) ? [] : [STARTS, FOLLOWS].filter((a) => plain(step, a));
+  const on = Object.entries(step.on ?? {}).filter(([t]) => !switches.some((a) => a.trigger === t));
+  const idle = idleSteps([step]).length > 0;
+  const agentName = step.agent ? agents.find((a) => a.value === step.agent)?.label ?? step.agent : "";
   const facts: [string, ReactNode][] = [];
   if (step.access) facts.push(["The agent may", step.access === "read" ? "only read the work" : "change the work"]);
   if (step.show?.length) facts.push(["Its agent is also shown", step.show.map((s) => ({ diff: "the change", last_message: "the last agent's message", command_output: "the last command's output" } as Record<string, string>)[s] ?? s).join(", ")]);
@@ -104,6 +111,33 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
       </Field>
       <StepPrompt org={org} workflow={workflow} step={step.id} path={step.prompt} readOnly={readOnly}
         onPick={(p) => onKey("prompt", p)} />
+      {switches.length > 0 && (
+        <section className="grid grid-cols-1 gap-3" aria-label="When its agent works" data-part="step-runs">
+          {switches.includes(STARTS) && (
+            <div className="grid gap-1">
+              <div className="flex items-center justify-between gap-3">
+                <Label htmlFor="wf-starts" className="text-sm">Start {agentName ? agentName : "its agent"} when an item comes in</Label>
+                <Switch id="wf-starts" checked={has(step, STARTS)} disabled={readOnly} onCheckedChange={(c: boolean) => onAction(STARTS, c)} />
+              </div>
+              {idle
+                ? <p id="wf-starts-idle" role="note" className="flex items-start gap-1.5 text-xs text-foreground"><CircleAlert className="mt-px size-3.5 shrink-0 text-wb-s-amber" aria-hidden />
+                    {`Off, so nothing starts ${agentName || "an agent"} here: an item that comes in waits until you write to it.`}</p>
+                : <p className="text-xs text-muted-foreground">{has(step, STARTS) ? (agentName ? "It is given the step's prompt and the item." : "With no agent picked, the item's own agent starts, with the step's prompt.") : "Off: an item here waits for you."}</p>}
+            </div>
+          )}
+          {switches.includes(FOLLOWS) && (
+            <div className="grid gap-1">
+              <div className="flex items-center justify-between gap-3">
+                <Label htmlFor="wf-follows" className="text-sm">Follow the outcome its agent reports</Label>
+                <Switch id="wf-follows" checked={has(step, FOLLOWS)} disabled={readOnly} onCheckedChange={(c: boolean) => onAction(FOLLOWS, c)} />
+              </div>
+              <p className="text-xs text-muted-foreground">{has(step, FOLLOWS)
+                ? "The agent is told the outcome words below and ends with one; the item goes where it leads. No word, and the item waits for you."
+                : "Off: when its turn ends the item stays here, and you choose an outcome."}</p>
+            </div>
+          )}
+        </section>
+      )}
       <div className="flex items-center justify-between gap-3">
         <Label htmlFor="wf-manual" className="text-sm">People may move items here by hand</Label>
         <Switch id="wf-manual" checked={step.manual !== false} disabled={readOnly}

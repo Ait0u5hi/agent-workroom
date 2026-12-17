@@ -29,10 +29,12 @@ and its step, moving a task by hand, the board, and the running of a workflow: i
 carried out ([How a workflow runs](#how-a-workflow-runs)), and schedules, which make an item at a time
 ([Schedules](#schedules)). On the page, the Workflows view lists an organization's workflows and opens each as a
 graph whose boxes you place and as its text, with a panel per step for its name, kind, agent, outcomes and prompt
-file; the Board view shows a project's items in the columns of its workflow; an item's page shows its step, why it
-waits, and its outcomes; and the Schedules and webhooks view lists both. **What is not built yet:** an outcome
-reported by a tool call in place of the last line, a changed file that takes effect only when you confirm it, and
-secrets by name.
+file, and two switches for the actions that make its agent work (`start_agent` when an item comes in, `use_outcome`
+when its turn ends: an agent or a prompt given in the panel to a step with no `on` turns both on, and either can be
+turned off; any other list is changed in the text); the Board view shows a project's items in the columns of its
+workflow; an item's page shows its step, why it waits, and its outcomes; and the Schedules and webhooks view lists
+both. **What is not built yet:** an outcome reported by a tool call in place of the last line, a changed file that
+takes effect only when you confirm it, and secrets by name.
 
 ## The smallest one
 
@@ -531,9 +533,11 @@ A workflow is used whole or not at all. A file that cannot be used is listed wit
 each with its line and its step, and no task is made on it; the organization's other workflows still load. The same
 goes for a workflow whose agent's file was removed, or whose prompt is gone.
 
-Three things are said and do not refuse the file: a workflow in which no `done` or `stopped` step can be reached, a
-step that nothing leads to and nobody may move an item into, and an action written after `start_agent`,
-`wait_for_person` or `move_to` in the same list, which is never carried out.
+Four things are said and do not refuse the file: a workflow in which no `done` or `stopped` step can be reached, a
+step that nothing leads to and nobody may move an item into, an action written after `start_agent`,
+`wait_for_person` or `move_to` in the same list, which is never carried out, and a step that is not final, names an
+`agent` or a `prompt` and has no `start_agent` in any list, so that an item that comes in waits there until you write
+to it. The page's Save asks before it writes a workflow with such a step.
 
 `workroom config workflows` lists every workflow of every organization as the files are now, and ends with 1 when one
 cannot be used.

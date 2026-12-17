@@ -112,6 +112,20 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   the message box is docked under it. Until now the box sat under the tab bar, out of reach.
 - Overview's Running now: a row no longer puts the title in a column 30 pixels wide, which cut it to its first letter
   and wrapped the project and agent one word a line on a phone. Each part keeps one line and ends in … when long.
+- In the workflow graph, a step removed in the Text tab leaves the address, and a workflow too long to show whole at
+  a readable size is shown from its start, not from its middle with the start out of sight.
+- A workflow built in the graph editor runs as drawn: an agent or a prompt picked for a step with no actions also
+  writes `on: enter: [start_agent]` and `turn_end: [use_outcome]`, shown as two switches in the step's panel that
+  turn either off. Until now such a step was saved with no `on:` and started nothing, with no word. Save asks before
+  it writes a step whose agent nothing starts.
+- In the workflow graph, a new step takes its id from the name you give it (Planning is `planning`, not `new-step`)
+  until the workflow is saved; a saved step keeps its id when it is renamed.
+- An item waiting in a step that starts no agent says why (the step names an agent its workflow does not start, or
+  the step starts nothing), instead of telling you to move it to the step it is in; Start offers only a step that
+  starts its agent.
+- A workflow step that is not final, names an agent or a prompt and has no `start_agent` in any list is a warning of
+  its file: an item that comes into it waits there until you write to it. An item's view says, for its step and each
+  step, whether it starts its agent when an item comes in (`starts`).
 - The page's setup has an account step, "Your accounts", after the machine's checks: it lists the logins, API keys and
   model servers agents can run as, says whether each can run a turn now, adds one with the Accounts page's own form, and
   picks what new work runs as (offering the account first when it is not offered). `workroom setup` says what new work

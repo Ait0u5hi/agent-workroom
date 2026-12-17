@@ -28,7 +28,8 @@ import {
   workflowPlace, type Checked, type Listed, type ProjectWorkflow, type WorkflowTab, type WorkflowView,
 } from "../lib/workflows";
 import {
-  apply, blankText, copyText, DEFAULT_ID, edgesOf, edit, FlowForm, freeWord, newId, workflowId, type Model, type Op, type Step,
+  apply, blankText, copyText, DEFAULT_ID, edgesOf, edit, FlowForm, FOLLOWS, freeWord, idleSteps, newId, renamable, STARTS, workflowId,
+  type Model, type Op, type Step,
 } from "../lib/workflowText";
 import { Page } from "./Page";
 import { GAP_X, GAP_Y, Graph, placeMissing, type Positions } from "./workflows/Graph";
@@ -351,6 +352,11 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
     }, 350);
     return () => { current = false; clearTimeout(t); };
   }, [text, dirty, org]);
+  // A step picked that is not in the steps any more (removed here or in the text, or a link to one that is gone) is
+  // not left in the address.
+  useEffect(() => {
+    if (model && sel && !model.steps.some((s) => s.id === sel)) setSel(null);
+  }, [model, sel]); // eslint-disable-line react-hooks/exhaustive-deps
   const problems = dirty ? checked?.problems ?? [] : v?.problems ?? [];
   const warnings = dirty ? checked?.warnings ?? [] : v?.warnings ?? [];
 
@@ -365,13 +371,24 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
     }, 400);
   };
 
-  const change = (o: Op) => {
-    if (readOnly || !model) return;
-    try { setDraft(edit(text, o)); setOwn(apply(model, o)); }
-    catch (e) { toast(e instanceof FlowForm ? `Not changed here: ${e.message}.` : (e as Error).message, true); }
+  // One change, or several made as one (a new step's name and the id it gives, an agent and the actions that start
+  // it): all of them or none.
+  const change = (o: Op | Op[]) => {
+    if (readOnly || !model) return false;
+    const ops = Array.isArray(o) ? o : [o];
+    try { setDraft(ops.reduce((t, x) => edit(t, x), text)); setOwn(ops.reduce((m, x) => apply(m, x), model)); return true; }
+    catch (e) { toast(e instanceof FlowForm ? `Not changed here: ${e.message}.` : (e as Error).message, true); return false; }
   };
   const save = async () => {
     if (!v) return;
+    // A step with an agent or a prompt that nothing starts does nothing when an item comes in. It is the person's
+    // workflow, so it is saved if they say so; they are told first, by the step.
+    const idle = idleSteps(model?.steps ?? []);
+    if (idle.length && !(await confirm({
+      name: "workflow-idle-agents", yes: "Save anyway", no: "Go back",
+      title: idle.length === 1 ? `${idle[0].name || idle[0].id} never starts its agent` : `${idle.length} steps never start their agent`,
+      body: <span id="wf-idle-save">{`${idle.map((s) => s.name || s.id).join(", ")}: nothing starts ${idle.length === 1 ? "its" : "their"} agent when an item comes in, so the item waits there until you write to it. To start it, pick the step and turn on “Start … when an item comes in”.`}</span>,
+    }))) return;
     setSaving(true);
     const { r } = await send(`/api/orgs/${enc(org)}/workflows/${enc(id)}`, { text, base_sha: from ?? v.sha }, WORKFLOW_KEYS);
     if (r) {
@@ -434,12 +451,32 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
     setSel(null);
   };
 
+  // A name given to a step the file was not saved with gives it its id too (Add step's new-step becomes planning).
+  const saved = (v.workflow?.steps ?? []).map((s) => s.id);
+  const named = (s: Step, n: string) => {
+    if (!renamable(s, s.name, saved)) { change({ op: "key", step: s.id, key: "name", value: n }); return; }
+    const to = newId(n, steps.filter((x) => x.id !== s.id).map((x) => x.id));
+    if (to === s.id) { change({ op: "key", step: s.id, key: "name", value: n }); return; }
+    if (!change([{ op: "key", step: s.id, key: "name", value: n }, { op: "rename-step", step: s.id, to }])) return;
+    if (positions[s.id]) { const { [s.id]: at, ...rest } = positions; setPositions({ ...rest, [to]: at }); }
+    setSel(to);
+  };
+  // An agent or a prompt given to a step that has no actions yet: the agent starts when an item comes in and its
+  // outcome is followed, which is what a box with an agent and arrows out of it is drawn to do. The switches in the
+  // panel show it, and turn either off.
+  const keyed = (s: Step, k: string, val: string | boolean | undefined) => {
+    const set: Op = { op: "key", step: s.id, key: k, value: val };
+    const first = (k === "agent" || k === "prompt") && !!val && !Object.keys(s.on ?? {}).length;
+    change(first ? [set, { op: "action", step: s.id, ...STARTS, on: true }, { op: "action", step: s.id, ...FOLLOWS, on: true }] : set);
+  };
+
   const panel = step ? (
     <StepPanel
       org={org} workflow={id} step={step} steps={steps} start={start} agents={agents} readOnly={readOnly}
       problems={problems.filter((p) => p.step === step.id)}
-      onName={(n) => n && change({ op: "key", step: step.id, key: "name", value: n })}
-      onKey={(k, val) => change({ op: "key", step: step.id, key: k, value: val as string | boolean | undefined })}
+      onName={(n) => n && named(step, n)}
+      onKey={(k, val) => keyed(step, k, val as string | boolean | undefined)}
+      onAction={(a, on) => change({ op: "action", step: step.id, ...a, on })}
       onStart={() => change({ op: "top", key: "start", value: step.id })}
       onOutcome={(w, to) => change({ op: "outcome", step: step.id, word: w, to })}
       onRename={(w, to) => {

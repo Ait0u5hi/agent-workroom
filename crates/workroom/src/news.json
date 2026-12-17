@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-17-step-agents",
+    "date": "2026-12-17",
+    "title": "A step's agent starts when an item comes in",
+    "body": "In a workflow's graph, picking an agent for a step also turns on two switches in its panel: start the agent when an item comes in, and follow the outcome it reports. Save asks first when a step's agent would never start, and a new step takes its id from the name you give it.",
+    "open": "workflows",
+    "moved": []
+  },
+  {
     "id": "2026-12-17-schedules-on-the-page",
     "date": "2026-12-17",
     "title": "Schedules, budgets and checks say what they will do",
