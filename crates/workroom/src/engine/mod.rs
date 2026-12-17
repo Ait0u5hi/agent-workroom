@@ -41,6 +41,7 @@ mod acp;
 mod actions;
 mod adding;
 mod agents_page;
+mod backups;
 mod budgets;
 mod chats;
 mod check;
@@ -579,6 +580,10 @@ pub struct Engine {
     /// The calls of `send_message` that wait for the answer to their message (`messages.rs`): the answer goes to the
     /// waiting call, not into the turn.
     awaiting: Mutex<messages::Awaiting>,
+    /// When the next daily backup is due (`backups.rs`); 0 before the first look.
+    backup_next: Mutex<i64>,
+    /// A backup is being made now.
+    backing_up: AtomicBool,
     /// When the clock thread last looked (`intake.rs`); 0 before its first look. `health` reads it.
     ticked: AtomicI64,
     /// When this engine started.
@@ -686,6 +691,8 @@ impl Engine {
             firing: Mutex::new(()),
             me: std::sync::OnceLock::new(),
             awaiting: Mutex::new(messages::Awaiting::default()),
+            backup_next: Mutex::new(0),
+            backing_up: AtomicBool::new(false),
             ticked: AtomicI64::new(0),
             started_ts: now(),
             tidied: Mutex::new(0),

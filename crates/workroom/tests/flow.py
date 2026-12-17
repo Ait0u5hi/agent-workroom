@@ -50,6 +50,7 @@ from flow_notices import notices
 from flow_news import news
 from flow_tidy import tidy
 from flow_health import health
+from flow_backups import backups
 
 
 def main():
@@ -97,7 +98,7 @@ def main():
 # The parts after the first walk. Each starts a Workroom of its own, so each can also run alone (`--only NAME`).
 LATER = ["harder", "renewal", "account_limits", "account_fallback", "quiet_turns", "accounts", "orgs", "workflows", "workflow_actions", "restart_sweeps", "intake", "step_options", "review_example",
          "local_models", "budgets", "mcp_tools", "api_keys", "acp_flow", "hermes_flow", "messages", "prompt_files",
-         "workflow_edges", "org_edges", "workflow_examples", "team_chat", "agent_switch", "notices", "news", "tidy", "health"]
+         "workflow_edges", "org_edges", "workflow_examples", "team_chat", "agent_switch", "notices", "news", "tidy", "health", "backups"]
 # The slowest parts, started first when they run side by side.
 SLOWEST = ["harder", "step_options", "messages", "intake"]
 

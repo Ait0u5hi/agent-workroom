@@ -86,6 +86,13 @@ intended is never taken in or cut, so damage anywhere else, a line added by hand
 write-ahead logs, etcd, Kafka, Redis, immudb), with the bytes kept as etcd keeps them. It does not guard against
 someone who can change both the file and the database: the anchor copy never did.
 
+Once a day (`backup.rs`, from the clock thread) Workroom backs up what it could not make again: the database with
+SQLite's `VACUUM INTO` and the record copied while the record's lock keeps appends out, so the two are of one moment,
+with the settings folder; keys stay out, as each is promised to be in one file only. A backup is written as `.partial-NAME` and renamed when whole, into
+`backups/` of the data folder, folders and files readable by their owner only; it is a data folder of its own, which
+`workroom record verify --home` checks. The newest `backup.keep` (7) are kept. Projects are not in it: they are the
+person's repositories and hold every task's branch.
+
 The page checks the record every 20 seconds while it is open. That check goes on from the last one that found the
 record intact (`report::verify_since`): when every byte that check read is still there unchanged (a SHA-256 of them,
 read again each time) and the anchor copy holds the same entries up to there, only the entries added since are worked

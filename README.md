@@ -135,6 +135,7 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `agent.extra_ro` | `WORKROOM_AGENT_EXTRA_RO` | More read-only folders, `SRC=DST,...` |
 | `agent.fallback` | `WORKROOM_AGENT_FALLBACK` | Accounts in the order an item moves along when its account reaches its usage limit: it goes on with the next that does not rest, in a new conversation in the same work (default none: an item waits for its account's reset) |
 | `agent.quiet_minutes` | `WORKROOM_AGENT_QUIET_MINUTES` | How many minutes an agent's turn may go without a word from its program before Workroom ends it; time it waits for your answer does not count (default 30; `0`: never) |
+| `backup.keep` | `WORKROOM_BACKUP_KEEP` | How many daily backups of Workroom's own data (database, record, settings folder; not keys, which stay in one file each) stay in `backups/` of the data folder (default 7; `0`: none are made). Each is a data folder of its own: `workroom record verify --home` it checks it, and its `README.txt` says how to go back to it |
 | `rules.edits` | `WORKROOM_RULES_EDITS` | When an agent asks to change a file: `allow`, `ask` or `deny` (default `ask`) |
 | `rules.commands` | `WORKROOM_RULES_COMMANDS` | When it asks to run a command: `allow`, `ask` or `deny` (default `ask`) |
 | `rules.read_commands` | `WORKROOM_RULES_READ_COMMANDS` | A command that only lists, reads or searches files (`ls`, `cat`, `grep`, `sed -n`, `find` without `-exec`...): `allow`, or `ask` to treat it as any other command (default `allow`) |
@@ -222,7 +223,7 @@ folders. Agents can read everything in such a folder.
 added by hand.
 
 `GET /api/health` says whether Workroom can go on with its work: the database answers, the record checks out, there is
-room to write, the clock thread is looking, and "Before you start" is accepted. Its `status` is `pass`, `warn` or
+room to write, the clock thread is looking, "Before you start" is accepted, and a backup was made in the last two days. Its `status` is `pass`, `warn` or
 `fail`, with each check beside it, in the shape of the IETF health-check draft; a `fail` comes with HTTP 503. Like the
 rest of `/api/`, it answers only you on this machine, or a browser signed in with the password, so a monitor runs here
 as you: `curl -fsS http://127.0.0.1:7480/api/health`.

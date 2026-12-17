@@ -107,7 +107,8 @@ fn an_earlier_anchor_changed_is_found_by_a_check_of_everything() {
     append(&p, &["four"]);
     let db = rusqlite::Connection::open(&p.db).unwrap();
     db.execute(
-        "UPDATE ledger_index SET hash = 'f' || substr(hash, 2) WHERE seq = 1",
+        // Its first character made another, whatever it was (a fixed one would be no change one time in 16).
+        "UPDATE ledger_index SET hash = (CASE WHEN substr(hash, 1, 1) = '0' THEN '1' ELSE '0' END) || substr(hash, 2) WHERE seq = 1",
         [],
     )
     .unwrap();

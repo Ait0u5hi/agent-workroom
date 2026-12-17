@@ -22,6 +22,7 @@ export const SETTING_WORDS: Record<string, [string, string, string]> = {
   "agent.args": ["agent", "Words that start its ACP mode", "For an agent that speaks ACP. Split at spaces."],
   "intake.schedules": ["general", "Schedules", "Whether the schedules written in workflow files make items by themselves on this machine."],
   "intake.hooks_start": ["general", "Items from webhooks", "Whether an item a webhook made waits for you to let it go, or runs its first step by itself."],
+  "backup.keep": ["advanced", "Daily backups kept", "How many daily backups of Workroom's own data (its database, the record and settings; not keys) stay in the backups folder of the data folder. 0: none are made."],
   "messages.reach": ["agent", "Messages between agents", "Which other items' agents an agent at work may message. A message that asks for an answer starts that agent's turn; limits hold long chains for you. Widening it asks for your consent again."],
 };
 // The words to show for a setting's choices, with a line of help each, where the file's own word would say little.

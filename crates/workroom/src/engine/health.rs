@@ -11,7 +11,7 @@
 //! Each check is quick and changes nothing: the database answers a question, the record checks out (the same check as
 //! the page's, which goes on from the last one), the data folder has room to write, the thread that looks at the
 //! clock (schedules, usage-limit resets, the daily look at merged work) has looked lately, and "Before you start" is
-//! accepted (no agent starts until it is). It says nothing of the agents' sign-ins: the Agents page asks the programs.
+//! accepted (no agent starts until it is), and a backup was made in the last two days (`backup.rs`). It says nothing of the agents' sign-ins: the Agents page asks the programs.
 
 use super::*;
 
@@ -20,6 +20,8 @@ use super::*;
 pub const FAIL_SPACE: u64 = 512 << 20;
 /// The clock thread looks every few seconds; one that has not looked for this long is stuck.
 pub const CLOCK_LATE_SECS: i64 = 120;
+/// Backups are made daily; when the newest is older than two days, one was missed.
+pub const BACKUP_LATE_SECS: i64 = 2 * 24 * 3600;
 
 fn check(status: &str, value: Value, unit: &str, output: Option<String>) -> Value {
     let mut c = json!({"status": status, "observedValue": value, "time": now()});
@@ -127,6 +129,24 @@ impl Engine {
                 )
             } else {
                 check("pass", json!(late), "s", None)
+            },
+        );
+
+        let keep = self.agents().backup_keep;
+        let newest = crate::backup::list(&self.home).last().map(|(t, _)| *t);
+        checks.insert(
+            "backup:recent".into(),
+            match newest {
+                _ if keep == 0 => check("pass", Value::Null, "s", Some("backups are off (backup.keep is 0)".into())),
+                Some(t) if now - t <= BACKUP_LATE_SECS => check("pass", json!(now - t), "s", None),
+                None if now - started <= BACKUP_LATE_SECS => check("pass", Value::Null, "s", None),
+                Some(t) => check(
+                    "warn",
+                    json!(now - t),
+                    "s",
+                    Some(format!("the newest backup is {} hours old; the record says why the last one failed", (now - t) / 3600)),
+                ),
+                None => check("warn", Value::Null, "s", Some("no backup has been made; the record says why".into())),
             },
         );
 

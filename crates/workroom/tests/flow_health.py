@@ -14,7 +14,7 @@ def health(base, others):
         time.sleep(6)  # the clock thread's first look
         status, v = h.call("GET", "/api/health")
         c = {k: x[0] for k, x in v.get("checks", {}).items()}
-        check(status == 200 and set(c) == {"database:responsive", "record:intact", "disk:free", "clock:looked", "consent:accepted"}
+        check(status == 200 and set(c) == {"database:responsive", "record:intact", "disk:free", "clock:looked", "consent:accepted", "backup:recent"}
               and c["database:responsive"]["status"] == "pass" and c["record:intact"]["status"] == "pass" and c["record:intact"]["observedValue"] > 0
               and c["clock:looked"]["status"] == "pass" and c["clock:looked"]["observedValue"] < 30 and c["disk:free"]["observedUnit"] == "bytes"
               and v["version"] and v["uptime_s"] >= 0 and v["running_turns"] == 0,
