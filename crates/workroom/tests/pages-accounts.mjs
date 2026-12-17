@@ -38,7 +38,8 @@ try {
   for (let i = 0; i < 100 && !(await get("/api/accounts")).accounts.some((a) => a.resting_until); i++) await sleep(200);
   await b.reload(); await w.open("accounts");
   await b.until("/Resting until/.test(document.querySelector('#account-list li[data-account=claude]')?.innerText ?? '')", "the account to show it rests");
-  ok(/Resting until \d/.test(await b.text("#account-list li[data-account=claude]")), "an account that reached its usage limit shows until when it rests");
+  // The time, after the day when it is not today ("Resting until Fri, Dec 18 12:36 AM" in the last hour of a day).
+  ok(/Resting until [^\n]*\d{1,2}:\d{2}/.test(await b.text("#account-list li[data-account=claude]")), "an account that reached its usage limit shows until when it rests");
 
   // A model server on this machine, with a refusal first.
   await b.click("#account-add");
