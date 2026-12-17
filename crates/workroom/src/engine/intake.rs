@@ -111,7 +111,10 @@ fn then_of(step: Option<&workflows::Step>) -> &'static str {
         .filter(|(t, _)| t == "enter")
         .flat_map(|(_, list)| list.iter())
         .collect();
-    if enter.iter().any(|a| !matches!(a, Action::WaitForPerson | Action::UseOutcome)) {
+    if enter
+        .iter()
+        .any(|a| !matches!(a, Action::WaitForPerson | Action::UseOutcome))
+    {
         "starts"
     } else if enter.iter().any(|a| matches!(a, Action::WaitForPerson)) {
         "asks"
@@ -326,7 +329,10 @@ impl Engine {
             .iter()
             .any(|p| {
                 p["kind"] != chats::CHATS
-                    && agents.intakes.get(p["path"].as_str().unwrap_or("")).is_some_and(|w| w == word)
+                    && agents
+                        .intakes
+                        .get(p["path"].as_str().unwrap_or(""))
+                        .is_some_and(|w| w == word)
                     && self.org_of_project(p) == org
             })
     }
@@ -507,7 +513,8 @@ impl Engine {
                 v["fires"] = json!(on && problem.is_none() && next.is_some());
                 v["problem"] = json!(problem);
                 // Whether no project of its organization carries its word yet: the page then offers to give it one.
-                v["needs_project"] = json!(project.is_err() && !self.carried_in(&f.org, &f.s.project));
+                v["needs_project"] =
+                    json!(project.is_err() && !self.carried_in(&f.org, &f.s.project));
                 v["project_id"] = project.map_or(Value::Null, |p| p["id"].clone());
                 v["missed_ts"] = json!(timer.and_then(|t| t.missed));
                 v["last"] = self.last_made_json(&who);

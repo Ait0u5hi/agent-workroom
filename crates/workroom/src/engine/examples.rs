@@ -117,7 +117,10 @@ fn with_check(text: &str, command: &str) -> R<String> {
     let mut out = text.to_string();
     for (from, to) in swaps {
         if out.matches(from).count() != 1 {
-            return Err(no(500, format!("the example's text has no one line {from:?}")));
+            return Err(no(
+                500,
+                format!("the example's text has no one line {from:?}"),
+            ));
         }
         out = out.replacen(from, &to, 1);
     }
@@ -205,7 +208,10 @@ impl Engine {
         let check = body["check"].as_str().map(str::trim).unwrap_or("");
         if !check.is_empty() {
             if !e.takes_check {
-                return Err(no(400, format!("the example {:?} takes no check command", e.id)));
+                return Err(no(
+                    400,
+                    format!("the example {:?} takes no check command", e.id),
+                ));
             }
             text = with_check(&text, check)?;
         }
@@ -427,9 +433,20 @@ mod tests {
         assert!(p.warnings.is_empty(), "{:?}", p.warnings);
         let ids: Vec<&str> = p.workflow.steps.iter().map(|s| s.id.as_str()).collect();
         let at = |id: &str| ids.iter().position(|s| *s == id).unwrap();
-        assert!(at("build") < at("check") && at("check") < at("review"), "{ids:?}");
+        assert!(
+            at("build") < at("check") && at("check") < at("review"),
+            "{ids:?}"
+        );
         let v = p.workflow.json();
-        let step = |id: &str| v["steps"].as_array().unwrap().iter().find(|s| s["id"] == id).unwrap().clone();
+        let step = |id: &str| {
+            v["steps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["id"] == id)
+                .unwrap()
+                .clone()
+        };
         assert_eq!(step("build")["outcomes"]["done"], "check");
         assert_eq!(step("check")["outcomes"]["ok"], "review");
         assert_eq!(step("check")["outcomes"]["failed"], "build");
@@ -449,16 +466,29 @@ mod tests {
     }
 
     fn words(v: &Value) -> Vec<String> {
-        v.as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).collect()
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w.as_str().unwrap().to_string())
+            .collect()
     }
 
     #[test]
     fn a_check_command_is_one_line() {
         let e = &EXAMPLES[0];
         for bad in ["make test\nrm -rf x", "a\rb", "\u{1b}[31m"] {
-            assert_eq!(with_check(e.workflow, bad).unwrap_err().status, 400, "{bad:?}");
+            assert_eq!(
+                with_check(e.workflow, bad).unwrap_err().status,
+                400,
+                "{bad:?}"
+            );
         }
-        assert_eq!(with_check(e.workflow, &"x".repeat(MAX_CHECK + 1)).unwrap_err().status, 400);
+        assert_eq!(
+            with_check(e.workflow, &"x".repeat(MAX_CHECK + 1))
+                .unwrap_err()
+                .status,
+            400
+        );
     }
 
     #[test]

@@ -2101,11 +2101,18 @@ steps:
         let w = parse("daily", &with("work")).unwrap().workflow;
         assert_eq!(w.schedules[0].step, "work");
         assert_eq!(w.json()["schedules"][0]["step"], "work");
-        let plain = parse("daily", &with("todo").replace("    step: todo\n", "")).unwrap().workflow;
-        assert!(plain.schedules[0].step.is_empty() && plain.json()["schedules"][0]["step"].is_null());
+        let plain = parse("daily", &with("todo").replace("    step: todo\n", ""))
+            .unwrap()
+            .workflow;
+        assert!(
+            plain.schedules[0].step.is_empty() && plain.json()["schedules"][0]["step"].is_null()
+        );
         for (step, said) in [
             ("nowhere", "names the step \"nowhere\", which is not there"),
-            ("check", "only the workflow's own moves lead to (manual: false)"),
+            (
+                "check",
+                "only the workflow's own moves lead to (manual: false)",
+            ),
             ("done", "a step that ends the work"),
             ("Not A Word", "must be"),
         ] {
