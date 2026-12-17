@@ -9,6 +9,69 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   running agent), and a move to another step with a note. The note is told to the next agent the workflow starts on
   the item, once, as the person's words (API: `"message"` on `POST /api/tasks/N/move`). Ctrl or Cmd and click, or
   Open the item, still opens the whole item. The board's project, workflow and open card are in its address.
+- A turn you allowed past a budget's stop is given back when the turn's program never starts (its sandbox refused
+  it), with `budget.return` in the record and a note on the item. Such a turn was not counted by the budget, but it
+  used up the allowed turn.
+- That note is no longer lost when the turn after the one with the files put back never started (its sandbox
+  refused the program): it is given at the next turn that runs.
+- A turn you allowed past a budget's stop is given back when the turn's program never starts (its sandbox refused
+  it), with `budget.return` in the record and a note on the item. Such a turn was not counted by the budget, but it
+  used up the allowed turn.
+- The note that tells an agent which files of its last turn were put back for holding something shaped like a
+  sign-in token is no longer lost when the turn after that one never started (its sandbox refused the program): it
+  is given at the next turn that runs.
+- An agent whose turn you stopped is told at its next turn which files were put back for holding something shaped
+  like a sign-in token, as it is after a turn that failed for it. It was told only after a failed turn, and went on
+  as if its change to those files were there.
+- The change a step shows its agent (`show: [diff]`) is now in a block that nothing in the change can end: its fence
+  is longer than any run of backticks in the diff, and ends on a line of its own. A diff of a file with its own
+  fenced blocks had ended the block early, so the rest of it read as the prompt's own text.
+- A turn after a commit you made by hand in an item's worktree now gets a new sandbox with that commit in it. It had
+  gone on in the sandbox of the agent's last turn, which did not have the commit, while the turn was said to start
+  on it, so an outcome was followed for work the agent never saw.
+- A turn that only reads the work (`access: read`) and was cut off by a stop of Workroom no longer has anything
+  brought back and committed at the next start. Before, the start's recovery copied out its work copy and committed
+  whatever was uncommitted in the worktree, in the agent's name.
+- Messages: when a workflow's step puts an agent that is not messaged (`send` or `off`) on an item, the messages
+  waiting for it are kept for the next agent there that is, instead of given to that agent; and an agent whose file
+  says `off` is told so, not that messages are off on this machine.
+- Agents: `POST /api/agents/ID` with `"messages": null` keeps the agent's word, as leaving the key out does; it
+  had widened an agent whose file said `off` to `both`. A value that is not a word is refused.
+- Messages: a message that asks for an answer from an agent whose file says `messages: receive` is refused: that
+  agent sends nothing, so it was started on a question it could not answer. `list_peers` says which agents can
+  answer (`answers`).
+- Messages: an agent that answers a waiting call is no longer told its answer "is given it now" before anything
+  was given; and the other messages waiting for the asking agent still go into its turn.
+- Messages: an answer to a `send_message` call that its program had given up on (its own time ran out, or you
+  stopped the tool call) is no longer lost in that call; it goes into the agent's turn, or starts its next one.
+- Messages: a `send_message` call that waits for an answer no longer gives up at once on an agent that has just ended
+  a turn and is about to start on the question; it waits up to 3 seconds from when that agent went idle.
+- Messages: two agents that ask each other with `wait_seconds` at the same moment, or three or more that ask round
+  in a ring, no longer all wait to the end of their waits; the call that would close the ring comes back at once.
+- Messages: two `send_message` calls of one agent that wait for answers side by side no longer undo each other; the
+  first to end left the other's answer to go into the turn instead of to its call.
+- An item's conversation keeps showing a stop of its workflow as failed after you write to the item: your message made
+  the group's line plain again although the workflow had not gone on.
+- An item's workflow bar no longer offers its step's outcomes while its agent works on a message you sent: choosing
+  one was always refused then.
+- Workflows page: "Write it" for a prompt a saved workflow names whose file is gone writes the file again; it said
+  there was a prompt of that name already.
+- Workflows page: saving a step's prompt is refused when someone else saved the file after you opened it, instead of
+  writing over their change; a file that could not be read shows why, with Try again, and is not saved over.
+- A workflow example that fails part way (a prompt that cannot be written, a name taken meanwhile) takes back the
+  agents and prompt files it had written, instead of leaving them in the organization. The record has both.
+- Starting a workflow from an example no longer leaves some of its files behind when one of yours is in the way: an
+  agent of the same name that cannot be used, or a prompt of the same name that is a folder or a link out of the
+  organization's folder, is refused before anything is written, and the answer says which.
+- A workflow made from an example keeps the name you give it as written: "Ship #2" was saved as "Ship", and "Fix:
+  crash", "2025" or "true" were refused. A name with a line break is refused.
+- An item that came in by a webhook and waits to be let in can no longer be run with "Run this step again" (a move
+  with `"again": true`): that ran its step on the request's text without Let it in. Its page did not offer the button,
+  but the API took it.
+- A prompt file is not removed while an open item follows a version of a workflow that names it: the item reads the
+  prompt again at each start of a step, and would have stopped there. The refusal names the items.
+- A prompt file that is there is no longer written over by a `POST /api/orgs/ORG/prompts` that names no version it was
+  read at: send the `sha` you read as `base_sha`, or `"new": true` for a file that is not there yet.
 - The flow check's `intake` part takes seconds instead of about three minutes. A debug build can be told to move
   the schedules' clock (`WORKROOM_TEST_CLOCK_FILE` names a file holding the seconds it is ahead), so the part jumps
   to just before a whole minute instead of waiting for one; its checks are the same. A release build has no such
@@ -61,6 +124,133 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   check runs its later parts side by side, each with a Workroom of its own (`make test-flow FLOW_JOBS=4`, the default;
   `FLOW_JOBS=1` for one after another), and the page checks run three at a time (`PAGE_JOBS`). A pull request's title
   and body are checked first, so a refused word is said in seconds. Only main writes the Rust cache.
+- A turn's work is committed whatever the length of the task's title. The commit message, which holds the whole
+  title, went to git as one argument, and a title over 128 KiB made it too long for the system: the work was left
+  staged and not committed. Git now reads the message from its input.
+- An ACP agent's `execute` call that gives its command as a list of words is judged as the one program it runs.
+  Before, the words were joined with spaces and read as a shell line, so a `;` given as a word looked like the end of
+  a command: `["find", ".", ";", "ls", "-delete"]` went ahead as only reading, and `["find", ".", ";", "cargo",
+  "test", "-exec", "rm", "{}", "+"]` as covered by "cargo test", while what ran was `find` deleting files. Each word
+  is now quoted where the shell would read more into it, so the rules see `find . ';' ls -delete`, and ask.
+- "Always allow" by a command's words holds for what it was offered on. One command with a redirection this check
+  reads through (`cargo test 2>&1`, `cargo test >/dev/null`, `make < in`) is now covered by the words it starts with;
+  before, they were offered but the command asked again every time. Words are offered only when, allowed, they let
+  that very line through under the task's rules and what it already allows: with `rules.read_commands` at `ask`,
+  `cd x && cargo test | tail` is offered no words, where "cargo test" was offered and never applied. A command with
+  a brace, a quote or a carriage return after its second word (`cargo run -- '{}'`) no longer stops Workroom when a
+  request to run it is shown.
+- Upgrading: a tool of your own named `workroom` (`[mcp.workroom]`) must be renamed, since Workroom's message tools
+  take that name. The settings file is refused until it is, and the refusal now says how: rename the table (as
+  `[mcp.workroom-tools]`) and the id in the `tools` list of each agent file that names it.
+- The sandbox listens on `127.0.0.1:8081` only when its agent has the message tools, which are reached there. Before,
+  every sandbox with a way out took the port, so a program the agent ran could not listen on it even with messages
+  off. `workroom-fence` has `--workroom-port` for it.
+- With messages between agents on (the default), a place of this machine on the network list (a model server at
+  `localhost:11434`, say) is reached again through the proxy. The sandbox's `NO_PROXY` had `127.0.0.1` and
+  `localhost` added, so programs went straight to such a place, where nothing listens inside the sandbox, and got
+  "connection refused". Now only the message tools' own address, `127.0.0.1:8081`, is named there.
+- Messages from other agents that a turn was to be given wait again when its thread cannot be started, as a wake's
+  already did, and `message.deliver` is written only once the turn has started. Before, they were marked given, and
+  recorded as given, to a turn that never ran.
+- A turn a message started takes that message's chain on before its agent can act. Before, it was written only
+  after the turn had started, so an agent that answered at once started a new chain at its first hop, and a chain of
+  agents starting each other could go past the four messages after which the next is held for you.
+- `messages.reach = family` reaches what it says: the item that made the agent's item, the items it made, and the
+  items made beside it. Before, every item under the same first item counted, so an agent could message a
+  grandparent, an aunt or a cousin item, and five or more levels down an item and the one that made it could not
+  reach each other.
+- A turn you allowed past a used-up budget is used only by a turn that starts. Before, a turn the budget let
+  through that then could not start (its sandbox refused, the message it was to send gone) used up the allowance and
+  wrote `budget.pass`, and a warning, for a turn that never ran.
+- A local-model account's plain HTTP server is joined as a listed place is: its name is never joined to an address
+  of this machine unless the name is an address or `localhost`. Before, a `base_url` whose name resolved to
+  127.0.0.1 on the page's port passed the check that a server is not Workroom's page, which compared names as text,
+  and the agent's requests reached the page. That check now also looks the name up, and so do the same checks of a
+  network list and of a tool's url.
+- A task on a local-model account (or a key account that names its model) is no longer started with the task's or
+  its named agent's model as `--model`. Claude Code puts that over the account's model, so a full model name, or a
+  word it has no variable for, was sent to your server as it was, though the docs say the server is asked for its
+  one model whatever the Model menu says.
+- An account's `base_url` with a comma in its host (`http://a:1,127.0.0.1:8010`) is refused. It was read as a list
+  of places and the first was kept, so the address named more than the one place it was taken for.
+- A webhook request that says it is larger than a hook takes no longer uses up the hook's thirty requests a minute.
+  Such requests are not read, so nobody knows they are signed: thirty of them from anyone kept the real sender out
+  for a minute. They are counted as refused, like every other request without the hook's key.
+- `workroom doctor` warns when `SSL_CERT_FILE` or `SSL_CERT_DIR` is set: a key account's place is then checked
+  against the certificate authorities they name, in place of this machine's own store.
+- When a running task's key account has no usable key (it was removed, or its file cannot be used), the agent is
+  told only "no usable key for PLACE; see `workroom doctor`". Before, it was told why, which named the key file's
+  full path on this machine. `workroom doctor` and the page still say why.
+- The proxy of a key account refuses more requests whose framing a server could read another way: a header's name
+  with `_` (CGI and WSGI servers read `Content_Length` as `Content-Length`), `Transfer-Encoding` on HTTP/1.0, a
+  version other than HTTP/1.1 and 1.0, a chunk's line with a carriage return, a NUL or a space in it, and any
+  trailer after the last chunk. Before, these passed as they were, and a server that read them another way could
+  take the next request, with the key the proxy added to it, as part of a body the model reads.
+- A key account's answer no longer waits behind a long request that its place stopped reading. The proxy held the
+  connection's TLS state while it wrote to the place, and the thread that reads the answer needs that state, so a
+  place that answered early (an error before the end of a large upload) was not heard until the write gave up a
+  minute later. The state is now held only to move bytes in and out of it.
+- An organization removed while its folder held other files (its workflows, notes of your own) can be added again
+  with the same id: it is made in that folder, and has those files again. Before, the folder was listed as a broken
+  organization and the id was refused as taken. The list says what to do with such a folder.
+- A project that names a workflow for its new tasks is no longer put in an organization without that workflow.
+  Before, the move was saved and every new task of the project was then refused. `POST /api/projects/N/org` and
+  `workroom config project DIR set org ID` (and `unset org`) now refuse it, and say to name another workflow first.
+- A step of the built-in organization's workflow can no longer read another organization's prompt through a link
+  (`prompts -> orgs/other/prompts`): a prompt whose real place is under `orgs/` is refused, as one written with that
+  path already was.
+- A merged task no longer leaves behind the copy of its files its workflow's commands ran on. Only a discarded
+  task's was removed; a merged one's stayed in the data folder.
+- A step's agent that cannot start (its prompt file is gone, "Before you start" is not accepted, the turn is
+  refused) no longer stays on the item. Before, the item named that agent, with its model and mode, and its own
+  agent's conversation was dropped, though no turn had run.
+- A message you write while a workflow's agent is at work goes, when the turn ends, the way one written then would:
+  through the step's `comment` list where it has one, not while the workflow's actions still run, and not by itself
+  into an item that waits for you, where it stays in the line until you send it. Before, it always started a plain
+  turn of the item's agent, in a step that waited for you too, and that turn's end set the step's `turn_end` off
+  again.
+- An item moved into a step whose `children_done` list waits for the items it made runs that list when those items
+  have all ended already. Before, a step with no `enter` list let the item go without looking, and it waited there
+  for ever.
+- A step's `children_done` list waits for a turn that runs in the item, and runs when the turn has ended. Before,
+  items that ended while the item's agent was at work set the list off at once: its `start_agent` was refused over
+  the running turn and the item was left waiting for you, its command ran while the agent wrote, and the list never
+  came again.
+- An ACP agent that does not take remote tools (MCP servers over HTTPS) no longer reaches their places. Before,
+  the place of every remote tool its named agent lists was on its sandbox's network list although the tool was not
+  given to it, so its commands could reach that host. The place is now opened only once the program says at
+  `initialize` that it takes remote tools, the conversation says so, and the record has `session.network_opened`.
+- A turn of an ACP agent whose tools cannot be given to it when its conversation opens (a tool taken out of the
+  settings just then) ends with the reason. Before, the conversation was opened with no tools at all.
+- A task whose tool (MCP server) is gone from the settings, or whose tool's program is missing, no longer loses
+  who its agent is: its mode can still be changed, checks run, and the record and commits name its own agent, not
+  the default one. Only its turns stay refused until the tool is back.
+- A tool (MCP server) the sandbox could not run stops its task with the reason, as the agent program does: a
+  bare name whose file is a link into a home folder (an npm or nvm install linked into `/usr/local/bin`), or a script
+  whose runner (`#!/usr/bin/env node`) is in neither `/usr` nor a tool folder. Before, the task started and the tool
+  failed inside the sandbox without a word. The agent program's own check follows links the same way.
+- "Before you start" writes a tool's word or variable in quotes when it holds a space, a comma or another sign, so
+  a change that only moved words between arguments, or between variables, asks again instead of reading the same.
+- Changing or removing a tool (MCP server) takes out every "Always allow" answer for its tools, in tasks and
+  projects: such an answer was given for what the tool was, and held for a new program or address under the same id.
+  The record of the change says how many were taken out.
+- A tool (MCP server) changed from a program to a remote one in Settings is saved. The page sends the program's
+  field empty with the address, and the change was refused because the program's words and variables were kept.
+- `agent.extra_ro` is refused when a folder it shows holds or lies in an account's login folder or sign-in file, as
+  `agent.tools` already was: such a bind showed another account's sign-in to every agent.
+- Removing an account that `WORKROOM_AGENT_KINDS` in Workroom's environment names says so, instead of failing with
+  "agent.kinds: ... (got ID)": the environment wins over the file, and Workroom does not change it.
+- An account changed to another program shows that program's models and modes in the reply box, not the old one's,
+  and a removed account's menus are forgotten.
+- An account's kind, or an ACP account's program, is no longer changed while an item runs as it or a named agent names
+  it: the new program would have been handed the old one's conversations to resume. Add another account instead.
+- An account of an open ACP agent (`kind = "acp"`) no longer runs its program with the words, sign-in file and
+  network list set for `agent.kind = "acp"`, which belong to another program. It gets none of them until an
+  account can name its own.
+- A folder that holds an account's login folder, or lies in one, is no longer added as a project or started with
+  git: its first commit would have taken the account's sign-in, and tasks' work copies would have shown it to agents.
+  The folder check on the page says why. An account written by hand into a project Workroom knows leaves the settings
+  file unused, as one in a project of the file did, and Workroom does not start with one.
 - The network proxy no longer joins a listed name to an address of this machine, a link-local address (a cloud's
   metadata service) or a multicast one. Before, a listed domain whose DNS answer became 127.0.0.1 opened a tunnel to
   this machine, Workroom's own page included, which trusts this user's programs without a password. An address

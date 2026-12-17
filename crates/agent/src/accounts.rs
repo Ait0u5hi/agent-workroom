@@ -198,11 +198,7 @@ pub fn login_dir(
     if std::fs::symlink_metadata(&real).is_ok_and(|m| !m.is_dir()) {
         return bad("is not a folder");
     }
-    let meets = |place: &Path| {
-        [place, &settled(place)].iter().any(|p| {
-            p.starts_with(&real) || real.starts_with(p) || p.starts_with(&dir) || dir.starts_with(p)
-        })
-    };
+    let meets = |place: &Path| folders_meet(&dir, place);
     if meets(data) {
         return bad("meets Workroom's data folder; give the account a folder of its own");
     }
@@ -220,6 +216,17 @@ pub fn login_dir(
         ));
     }
     Ok(dir)
+}
+
+/// Do two folders meet: is one of them the other, or inside it? Each is taken by its name and by where it leads, so
+/// a link to a folder meets what the folder meets.
+pub fn folders_meet(a: &Path, b: &Path) -> bool {
+    let (a_real, b_real) = (settled(a), settled(b));
+    [a, a_real.as_path()].iter().any(|x| {
+        [b, b_real.as_path()]
+            .iter()
+            .any(|y| x.starts_with(y) || y.starts_with(x))
+    })
 }
 
 #[cfg(test)]

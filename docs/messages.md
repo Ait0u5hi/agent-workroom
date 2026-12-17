@@ -17,7 +17,7 @@ Each agent at work on an item gets three tools from a server named `workroom`, w
 
 | Tool | What it does |
 |---|---|
-| `list_peers` | The other items it can message: each item's number, title, step, the agent on it, whether that agent is working now, and what it waits for from you, if anything (`waits_for_person`) |
+| `list_peers` | The other items it can message: each item's number, title, step, the agent on it, whether that agent is working now, what it waits for from you, if anything (`waits_for_person`), and whether it can answer (`answers`) |
 | `send_message` | `to` (an item's number), `text`, and optionally `needs_reply` (you want an answer), `reply_to` (the id of the message this answers) and `wait_seconds` (wait for the answer, below) |
 | `read_messages` | The messages sent to its item that it has not been given yet |
 
@@ -26,6 +26,10 @@ agent nothing it may do. A tool of another server whose name only looks like Wor
 An agent that speaks the Agent Client Protocol (Antigravity CLI, Copilot CLI, Hermes Agent) is given the server
 only when it says it takes servers over HTTP, and its calls go by its rules like any tool's: ACP names a tool
 call by its kind, not its server, so Workroom cannot yet tell them apart.
+
+The tools are at `http://127.0.0.1:8081/.workroom/mcp` inside the sandbox, so with messages on that port is taken
+there: a program the agent runs cannot listen on it. With messages off (`off`, or an agent whose file says `off`)
+the port is free.
 
 An agent with no name of its own (no named agent) is called by its item and its program, such as
 `Agent on “QA pass” (Qwen 4 on this machine)`, so two agents of the same program are told apart.
@@ -64,11 +68,15 @@ A [named agent's file](agents.md#named-agents) can narrow what its agent does wi
 |---|---|
 | `both` (the default, also with no key) | Sends messages and is messaged |
 | `send` | Sends notes; no agent messages it, so it is in no one's `list_peers`, and it cannot ask for an answer |
-| `receive` | Is messaged and sends none: it is not offered `send_message`, and a call of it is refused |
+| `receive` | Is messaged and sends none: it is not offered `send_message`, and a call of it is refused. So it cannot answer: a message to it that asks for an answer is refused, and is sent as a note instead |
 | `off` | Neither: it is given no message tools at all |
 
 It can only narrow what `messages.reach` allows. A task keeps the word its named agent had when the task was made, or
-when a workflow's step put that agent on it.
+when a workflow's step put that agent on it. When a step puts an agent that is not messaged (`send` or `off`) on an item, the messages
+that wait for the item are kept, not given to that agent: they are given once an agent that is messaged is on the
+item again, or dropped when the item ends, or by you. A call that waits for an answer from that item stops waiting,
+and says why. An agent with no message tools that reaches them all the same is told its own reason: the machine's
+setting, a quick chat, or its file.
 
 ## What a message does
 
@@ -91,12 +99,22 @@ With `needs_reply` and `wait_seconds`, `send_message` waits for the answer and g
 marked as the other agent's words, so the asking agent can carry on in the same turn. The answer starts no turn of its
 own. The wait ends sooner when the other agent waits for you (a permission request, or a step that asks you), when
 its item has ended, when its turn ends without an answer, or when it could not start on the message. An answer that
-comes after the wait is given as any message is. Two agents never wait for each other: an agent whose recipient
-already waits for its answer is told to answer that first.
+comes after the wait is given as any message is. The wait also ends when the asking agent's turn ends, or when its
+program gives up on the call (its own time ran out, or you stopped the tool call); an answer is given to the call only
+once the program has it, and otherwise goes into the agent's turn, or starts its next one. Agents never wait for each other in a ring: an agent whose
+recipient already waits for its answer, itself or through other agents each waiting for the next, is not kept waiting,
+and is told which message to answer first.
 
 A wait is at most 300 seconds for Claude Code, which Workroom tells to give the call 330 seconds (its own limit for
 a server over HTTP is 60 seconds otherwise). For a program that speaks the Agent Client Protocol it is at most 50
 seconds, since that program ends a request when it chooses.
+
+What was tried (December 2026), with a stand-in model server and a stand-in MCP server whose tool answered after 75
+seconds, each told with `--mcp-config` as Workroom tells Claude Code: Claude Code 2.1.351 ended the call at 60 seconds
+with no `timeout` on the server, waited the 75 seconds with `"timeout": 330000`, and ended it at 70 seconds with
+`"timeout": 70000`, so the key is its limit for that server (`MCP_TOOL_TIMEOUT` in its environment lifts the limit
+too, but for every server, so Workroom does not set it). An old release, 2.1.42, ended the call at 60 seconds
+whatever it was told. With such a version a wait longer than its limit ends early, and the answer comes as a message.
 
 A turn that a message started can still stop at a permission request with nobody at the page. Workroom does not
 answer it for you: `list_peers` and a waiting call say that the agent waits for you, and the request is in Needs you

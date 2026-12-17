@@ -79,6 +79,9 @@ def prompt_files(base, others):
     got, said = h.call("POST", "/api/orgs/default/prompts", {"path": "prompts/make.md", "text": "Late.\n", "base_sha": sha("old")})
     check(got == 409 and "changed since you read it" in said.get("error", "") and (root / "prompts" / "make.md").read_text() == "Make it.\n",
           "a change made from an old reading is refused", str(said))
+    got, said = h.call("POST", "/api/orgs/default/prompts", {"path": "prompts/make.md", "text": "Blind.\n"})
+    check(got == 409 and "base_sha" in said.get("error", "") and (root / "prompts" / "make.md").read_text() == "Make it.\n",
+          "a file that is there is not written over by a change that names no version it was read at", str(said))
     same = h.ok("POST", "/api/orgs/default/prompts", {"path": "prompts/make.md", "text": "Make it.\n", "base_sha": one["sha"]})
     changed = h.ok("POST", "/api/orgs/default/prompts", {"path": "prompts/make.md", "text": "Make it well.\n", "base_sha": one["sha"]})
     writes = record("prompt.write")
@@ -107,4 +110,16 @@ def prompt_files(base, others):
     check(gone["ok"] and not (root / "prompts" / "notes.txt").exists() and [(e["subject"], e["detail"]["text"]) for e in removed]
           == [("prompt/default/prompts/notes.txt", "loose\n")],
           "a prompt no step names is removed, and the record keeps its text", json.dumps(removed)[:300])
+
+    # A task follows the version of its workflow it was made with, and reads the prompt again at each step's start:
+    # while it is open, the prompt its version names is not removed, whatever the workflow's file says now.
+    unnamed = workflow_yaml("pf", "make", step_yaml("make", "Making", "active", agent="writer", on={"enter": ["start_agent"]}),
+                            step_yaml("done", "Done", "done"))
+    h.ok("POST", "/api/orgs/default/workflows/pf", {"text": unnamed})
+    got, said = h.call("POST", "/api/orgs/default/prompts/remove", {"path": "prompts/make.md"})
+    check(got == 409 and f"{tid} (Prompted)" in said.get("error", "") and (root / "prompts" / "make.md").exists(),
+          "a prompt an open task's version of its workflow names is not removed, and the answer names the task", str(said))
+    h.ok("POST", f"/api/tasks/{tid}/discard")
+    h.ok("POST", "/api/orgs/default/prompts/remove", {"path": "prompts/make.md"})
+    check(not (root / "prompts" / "make.md").exists(), "once the task is discarded, the prompt is removed")
     check(h.ok("GET", "/api/record/verify")["ok"], "the record still checks")

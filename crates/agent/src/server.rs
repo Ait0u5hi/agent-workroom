@@ -230,7 +230,11 @@ pub fn parse_base_url(text: &str) -> Result<(Scheme, String, u16), String> {
     if host.is_empty() {
         return bad("the host is missing");
     }
-    // The same rule as a place on a network list: letters, digits, dots and dashes.
+    // The same rule as a place on a network list: letters, digits, dots and dashes. A list is read at its commas,
+    // so a host with one would be read as several places: refused before it is read as one.
+    if host.contains(',') {
+        return bad("the host is a plain name or an IPv4 address");
+    }
     let Ok(places) = proxy::parse_places(&format!("{host}:{port}")) else {
         return bad("the host is a plain name or an IPv4 address");
     };
@@ -511,6 +515,10 @@ mod tests {
             ("http://127.0.0.1:80a", "port"),
             ("http://127.0.0.1:", "port"),
             ("http://a:b:8010", "plain name"),
+            ("http://x:1,127.0.0.1:8010", "plain name"),
+            ("http://127.0.0.1:8010,x:1", "plain name"),
+            ("http://x,y:8010", "plain name"),
+            ("http://,x:8010", "plain name"),
             ("http://under_score:8010", "plain name"),
             ("http://-dash:8010", "plain name"),
             ("http://dot.:8010", "plain name"),

@@ -688,7 +688,14 @@ fn key_accounts(settings: &Settings, user_home: Option<&Path>, data: &Path) -> V
             .filter_map(|a| Some((a.id.clone(), crate::keys::Bound::of(a.server.as_ref()?)?)))
             .collect();
     let more = extra_roots();
-    if keyed.is_empty() && more.is_none() {
+    let moved: Vec<(&str, String)> = STORE_VARS
+        .iter()
+        .filter_map(|name| {
+            let value = std::env::var_os(name).filter(|v| !v.is_empty())?;
+            Some((*name, value.to_string_lossy().into_owned()))
+        })
+        .collect();
+    if keyed.is_empty() && more.is_none() && moved.is_empty() {
         return out;
     }
     for (id, bound) in &keyed {
@@ -763,7 +770,34 @@ fn key_accounts(settings: &Settings, user_home: Option<&Path>, data: &Path) -> V
             vec![],
         ),
     });
+    out.extend(store_moved(&moved));
     out
+}
+
+/// The variables that move the machine's own store of certificate authorities: the key's place is checked against
+/// what they name in place of the system's store (they are read as OpenSSL reads them).
+const STORE_VARS: [&str; 2] = ["SSL_CERT_FILE", "SSL_CERT_DIR"];
+
+/// A warning when the system's store of certificate authorities is taken from elsewhere: whoever sets the variable
+/// decides which servers a key is sent to, and it does not only add, as `WORKROOM_EXTRA_ROOTS` does.
+fn store_moved(set: &[(&str, String)]) -> Option<Check> {
+    if set.is_empty() {
+        return None;
+    }
+    let named: Vec<String> = set.iter().map(|(n, v)| format!("{n}={v}")).collect();
+    Some(check(
+        "certificate store",
+        Level::Warn,
+        format!(
+            "{} is set: a key's place is checked against the certificate authorities there, in place of this \
+             machine's own store",
+            named.join(" and ")
+        ),
+        vec![format!(
+            "If you did not set it on purpose, start Workroom without {}.",
+            set.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(" and ")
+        )],
+    ))
 }
 
 pub fn blocking(checks: &[Check]) -> usize {
@@ -907,6 +941,21 @@ mod tests {
             gone.level == Level::Warn && gone.said.contains("is not there"),
             "{}",
             gone.said
+        );
+    }
+
+    #[test]
+    fn a_store_of_certificate_authorities_taken_from_elsewhere_is_said() {
+        assert!(store_moved(&[]).is_none());
+        let said = store_moved(&[("SSL_CERT_FILE", "/etc/other/roots.pem".into())]).unwrap();
+        assert!(
+            said.level == Level::Warn
+                && said
+                    .said
+                    .contains("SSL_CERT_FILE=/etc/other/roots.pem is set")
+                && said.said.contains("in place of this machine's own store")
+                && said.fix[0].contains("without SSL_CERT_FILE"),
+            "{said:?}"
         );
     }
 

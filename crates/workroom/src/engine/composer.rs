@@ -41,6 +41,9 @@ pub(super) struct Extra {
     /// Messages from other agents that are given with this turn (`messages.rs`), as the agent is told them. They
     /// come first, and are not shown as the person's.
     pub messages: String,
+    /// The messages from other agents a wake took for this turn (`messages.rs`), as their rows. The turn takes their
+    /// chain on before it can run, so a message it sends at once is one hop further along it.
+    pub woken: Vec<Value>,
     /// The waiting message this turn sends, by its id in `queued`. It leaves the line in the same step that writes
     /// the turn and makes the task working, so that no one reading the task sees the message in neither place, or a
     /// turn running in a task that says it is idle.
@@ -74,6 +77,7 @@ impl Extra {
             mentions: Vec::new(),
             preface: String::new(),
             messages: String::new(),
+            woken: Vec::new(),
             queued: None,
         }
     }
@@ -847,11 +851,18 @@ impl Engine {
 
     /// After a turn: the first waiting message is sent, when the task is free for it. A turn that failed holds the
     /// messages back, unless the person asked for one to go now, so that nothing goes on from a state no one has seen.
+    /// On a workflow of the person's own the message goes as one written now would: not while the workflow acts on
+    /// the item (the end of that run sends it, `flow_done`), and through the step's `comment` list where it has
+    /// one. An item that waits for the person (its step asked, or the workflow stopped) keeps it in the line, shown,
+    /// until the person sends it.
     pub(super) fn send_queued(self: &Arc<Self>, task_id: i64) {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };
         if task["state"] != "idle" || !matches!(self.running_session(task_id), Ok(None)) {
+            return;
+        }
+        if self.not_while_flowing(task_id).is_err() {
             return;
         }
         // Its account rests: the message waits for the reset, when `resume_tick` sends it.
@@ -876,7 +887,11 @@ impl Engine {
             .and_then(|t| t["state"].as_str())
             .unwrap_or("done")
             .to_string();
-        if next["now"].as_i64() != Some(1) && last_state != "done" {
+        let now = next["now"].as_i64() == Some(1);
+        if !now && last_state != "done" {
+            return;
+        }
+        if !now && !actions::Flow::of(&task).waiting_for_person().is_empty() {
             return;
         }
         let id = next["id"].as_i64().unwrap_or(0);
@@ -885,9 +900,32 @@ impl Engine {
             .and_then(|s| serde_json::from_str::<Value>(s).ok())
             .map(|v| Extra::from_stored(&v))
             .unwrap_or_default();
+        let text = next["text"].as_str().unwrap_or("").to_string();
+        if self.takes_comment(&task).unwrap_or(false) {
+            // The step's list is what happens with the message. The item is held for it before the message leaves
+            // the line, so that no reader finds the message gone and nothing at work on the item.
+            let Ok(claim) = self.flow_claim(task_id) else {
+                return;
+            };
+            let taken = self
+                .db(|c| {
+                    c.execute("DELETE FROM queued WHERE id = ?1", params![id])
+                        .map_err(|e| e.to_string())
+                })
+                .unwrap_or(0);
+            if taken == 0 {
+                return;
+            }
+            if let Err(e) = self.flow_comment_held(claim, &task, &text, &extra) {
+                self.emit(task_id, 0, "note", json!({"text": format!("A waiting message could not be sent: {}. It is back in the box.", e.text), "error": true, "text_back": text}));
+            }
+            if let Ok(q) = self.queued(task_id) {
+                self.emit(task_id, 0, "queue", json!({"queued": q}));
+            }
+            return;
+        }
         // The message leaves the line as its turn begins (`begin_turn_with`), not before.
         extra.queued = Some(id);
-        let text = next["text"].as_str().unwrap_or("").to_string();
         let started = self.author_session(task_id).and_then(|s| {
             self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "person", extra)
         });

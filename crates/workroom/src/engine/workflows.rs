@@ -447,6 +447,8 @@ impl Engine {
             });
         }
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        // Looked at again under the lock an organization is removed under.
+        usable(org)?;
         if id != BUILTIN && workflows::word_ok(&id) && workflows::file_of(&root, org, &id).exists()
         {
             return Err(no(
@@ -493,6 +495,8 @@ impl Engine {
             .as_str()
             .ok_or_else(|| no(400, "send the workflow's text as {\"text\": \"...\"}"))?;
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        // Looked at again under the lock an organization is removed under.
+        usable(org)?;
         let file = workflows::file_of(&root, org, id);
         let before = std::fs::read_to_string(&file)
             .map_err(|_| no(404, format!("there is no workflow {id:?}")))?;
@@ -548,6 +552,8 @@ impl Engine {
         let positions =
             workflows::positions_of(w, &body["positions"]).map_err(|why| no(400, why))?;
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        // Looked at again under the lock an organization is removed under.
+        usable(org)?;
         let file = workflows::layout_file(&root, org, id);
         let before = std::fs::read_to_string(&file).ok();
         workflows::write_layout(&root, org, id, &positions).map_err(|why| no(500, why))?;
@@ -587,6 +593,8 @@ impl Engine {
             ));
         }
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        // Looked at again under the lock an organization is removed under.
+        usable(org)?;
         let file = workflows::file_of(&root, org, id);
         // One whose text is wrong can still be removed: only a file that is not there is not found.
         let text = std::fs::read_to_string(&file)
@@ -666,12 +674,22 @@ impl Engine {
             l.usable()
                 .map_err(|why| no(409, format!("the workflow {id:?} cannot be used: {why}")))?;
         }
-        let _one = settings_page::SAVING
+        // The organization's files first, then the settings file, as every change that needs both takes them: the
+        // workflow is not removed, nor the project moved to another organization, between the look and the save.
+        // Looked at again under them.
+        let files = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let one = settings_page::SAVING
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let before = crate::settings::Settings::load().map_err(settings_page::unusable)?;
+        let org = before.project_org(&dir);
+        if let Some(id) = new {
+            usable(&org)?;
+            workflows::named_usable(&root()?, &org, id).map_err(|why| no(409, why))?;
+        }
         let was = before.project_workflow(&dir);
         if was.as_deref() == new {
+            drop((one, files));
             return self.project_settings_view(project_id);
         }
         let mut after = before.clone();
@@ -696,6 +714,7 @@ impl Engine {
                 ),
             ));
         }
+        drop((one, files));
         self.emit(0, 0, "state", json!({"project": project_id}));
         let mut view = self.project_settings_view(project_id)?;
         view["said"] = json!(format!(
@@ -783,6 +802,14 @@ impl Engine {
         }
         if from == to && !again {
             return Ok(json!({"ok": true, "same": true, "step": to}));
+        }
+        // An item that came from outside and was not let in has not run its step: running it "again" would run
+        // it for the first time, on a stranger's text, without the person's letting it in.
+        if again && actions::Flow::of(&task).waiting_for_person() == "held" {
+            return Err(no(
+                409,
+                "this item came from outside and waits to be let in: Let it in runs its step",
+            ));
         }
         if workflow == BUILTIN {
             return Err(no(

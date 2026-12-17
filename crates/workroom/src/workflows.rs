@@ -1520,6 +1520,16 @@ pub fn prompt_in(folder: &Path, org: &str, path: &str) -> Result<PathBuf, String
             "prompt {path:?} leads out of the organization's folder (a link), and is not read"
         ));
     }
+    // And not, through a link, into the other organizations that folder holds.
+    if org == orgs::DEFAULT {
+        if let Ok(others) = std::fs::canonicalize(folder.join("orgs")) {
+            if real.starts_with(&others) {
+                return Err(format!(
+                    "prompt {path:?} leads into another organization's folder (a link), and is not read"
+                ));
+            }
+        }
+    }
     match std::fs::metadata(&real) {
         Ok(m) if !m.is_file() => Err(format!("prompt {path:?} is not a file")),
         Ok(m) if m.len() > agent_files::MAX_INSTRUCTIONS as u64 => Err(format!(
@@ -1661,6 +1671,18 @@ pub fn load(root: &Path, org: &str, id: &str) -> Option<Listed> {
     }
     let file = file_of(root, org, id);
     file.is_file().then(|| read_file(root, org, file))
+}
+
+/// Whether a project of the organization `org` can name the workflow `id` for its new tasks: the organization has
+/// it, and it can be used. Says why not.
+pub fn named_usable(root: &Path, org: &str, id: &str) -> Result<(), String> {
+    match load(root, org, id) {
+        None => Err(format!("the organization {org:?} has no workflow {id:?}")),
+        Some(l) => l
+            .usable()
+            .map(|_| ())
+            .map_err(|why| format!("the workflow {id:?} cannot be used: {why}")),
+    }
 }
 
 /// The workflow a new task of an organization gets where its project names none: the organization's
@@ -2844,6 +2866,23 @@ steps:
         assert!(prompt_in(&root, orgs::DEFAULT, "orgs/other/prompts/x.md")
             .unwrap_err()
             .contains("another organization"));
+        // Nor through a link whose own name does not say so.
+        std::fs::create_dir_all(root.join("orgs/other/prompts")).unwrap();
+        std::fs::write(root.join("orgs/other/prompts/x.md"), "theirs").unwrap();
+        std::os::unix::fs::symlink(root.join("orgs/other/prompts"), root.join("prompts/theirs"))
+            .unwrap();
+        std::os::unix::fs::symlink("../orgs/other/prompts/x.md", root.join("prompts/one.md"))
+            .unwrap();
+        for path in ["prompts/theirs/x.md", "prompts/one.md"] {
+            assert!(
+                prompt_in(&root, orgs::DEFAULT, path)
+                    .unwrap_err()
+                    .contains("into another organization's folder"),
+                "{path}"
+            );
+        }
+        // Their own folder is theirs to name.
+        assert!(prompt_in(&root.join("orgs/other"), "other", "prompts/x.md").is_ok());
         assert!(prompt_in(&root, orgs::DEFAULT, "prompts").is_err());
         std::fs::write(
             root.join("prompts/long.md"),

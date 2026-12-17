@@ -150,6 +150,20 @@ def budgets(base, others):
         check(allowed["allowed_turns_left"] == 1 and len(e) == 1 and e[0]["actor"] == "person" and e[0]["detail"]["budget"] == "org-usd" and e[0]["detail"]["turns"] == 1
               and e[0]["detail"]["period_start"] == b["period_start"] and budget("org-usd")["state"] == "allowed",
               "POST /api/budgets/ID/allow lets more turns through in this period, and is in the record by the person", str(allowed) + str(e)[:300])
+        # A turn the budget lets through that then cannot start (here its sandbox is refused: the network list names
+        # this page) uses no allowed turn, and nothing says one passed.
+        page_port = int(h.url.rsplit(":", 1)[1])
+        h.ok("POST", f"/api/projects/{project}/settings", {"key": "agent.egress", "value": f"localhost:{page_port}"})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        status, said = h.call("POST", f"/api/tasks/{t}/prompt", {"text": "say not started"})
+        v = h.task(t)
+        check(status == 409 and "Workroom's own page" in said.get("error", "") and len(v["turns"]) == 5
+              and budget("org-usd")["allowed_turns_left"] == 1 and entries("budget.pass", t) == []
+              and not [n for n in notes(v) if n["budget"].get("pass")],
+              "a turn let through that cannot start keeps the allowed turn, and no pass is in the record or on the item",
+              f"{status} {said} {budget('org-usd')} {entries('budget.pass', t)}"[:600])
+        h.ok("POST", f"/api/projects/{project}/settings", {"key": "agent.egress", "unset": True})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
         v = say(t, "say allowed")
         passed = [n for n in notes(v) if n["budget"].get("pass")]
         e = entries("budget.pass", t)
@@ -278,6 +292,36 @@ def budgets(base, others):
         check("above 0" in (problem["problem"] or "") and [x["id"] for x in problem["budgets"]] == ["org-usd", "other-usd"] and status == 409,
               "a budget mistyped in the file is said, and the budgets from before go on holding: a typo is not no limit", str(problem)[:400])
         cfg.write_text(good)
+
+        # A turn a person allowed past a stop whose program then never starts gives the allowed turn back: here the
+        # sandbox kept from the item's last turn has lost its proxy's socket, and refuses to start the program.
+        pn = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-bud-net"))})["id"]
+        h.ok("POST", f"/api/projects/{pn}/settings", {"key": "agent.egress", "value": "example.com:443"})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        h.ok("POST", "/api/budgets", {"id": "net-item", "scope": "item", "measure": "turns", "limit": 1, "period": "total", "warn_at": 100})
+        n = h.ok("POST", "/api/tasks", {"project_id": pn, "title": "On the network", "prompt": "say one"})["id"]
+        h.ok("POST", f"/api/tasks/{n}/start")
+        v = h.wait(n, idle)
+        h.ok("POST", "/api/budgets/net-item/allow", {"turns": 1, "item": n})
+        left = lambda: next(i for i in budget("net-item")["items"] if i["item"] == n)["allowed_turns_left"]
+        sock = home / "sessions" / f"s{v['turns'][0]['session_id']}" / "sock" / "relay.sock"
+        had = sock.exists()
+        sock.unlink(missing_ok=True)
+        v = say(n, "say not started")
+        last = v["turns"][-1]
+        back = entries("budget.return", n)
+        check(had and len(v["turns"]) == 2 and last["state"] == "failed" and meter(f"turn_id = {last['id']}")[0]["state"] == "not_started"
+              and left() == 1 and len(entries("budget.pass", n)) == 1 and len(back) == 1
+              and (back[0]["actor"], back[0]["detail"]["budget"], back[0]["detail"]["turn"], back[0]["detail"]["allowed_turns_left"]) == ("workroom", "net-item", last["id"], 1)
+              and any(x["budget"].get("return") == "net-item" and "1 more may start" in x["text"] for x in notes(v)),
+              "an allowed turn whose program never starts gives the allowed turn back: budget.return beside its budget.pass, and a note on the item",
+              json.dumps({"had": had, "turn": {k: last.get(k) for k in ("state", "outcome")}, "left": left(), "return": [e["detail"] for e in back]})[:700])
+        h.ok("POST", f"/api/projects/{pn}/settings", {"key": "agent.egress", "value": "example.org:443"})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        v = say(n, "say allowed")
+        check(v["turns"][-1]["state"] == "done" and left() == 0 and len(entries("budget.pass", n)) == 2,
+              "the turn given back is used by the next turn that starts", str(v["turns"][-1])[:300])
+        h.ok("POST", "/api/budgets/net-item/remove")
         check(h.ok("GET", "/api/record/verify?fresh=1")["ok"], "the record still verifies after all of it")
     except Exception as e:
         check(False, "the budgets checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]}")

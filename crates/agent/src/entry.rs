@@ -222,7 +222,10 @@ pub struct AgentEntry {
 
 impl AgentEntry {
     /// This entry as the agent of a task that uses these MCP servers. A remote server's place is added to the
-    /// network list, of this entry alone. A program is looked for on this machine: an absolute path by where it
+    /// network list, of this entry alone, when the agent is Claude Code, which is always given remote servers. An
+    /// ACP agent is given them only when it says at `initialize` that it takes them, after its sandbox is made, so
+    /// for it the place is held back ([`AgentEntry::held_places`]) and opened on the session's proxy only then. A
+    /// program is looked for on this machine: an absolute path by where it
     /// leads, a bare name in the tool folders and then in the system's places, as the fence's PATH would find it.
     /// One that is not there, is no file, or lies where private files are ([`mcp_program_place`]) is refused, and
     /// so is the whole entry: a task is not started with fewer tools than its agent names.
@@ -237,7 +240,9 @@ impl AgentEntry {
             let at = |why: String| format!("the tool {} ([mcp.{}]): {why}", server.id, server.id);
             let (command, bind) = match &server.transport {
                 Transport::Http { host, port, .. } => {
-                    if !self.egress.iter().any(|(h, p)| h == host && p == port) {
+                    if self.protocol() == Protocol::ClaudeStream
+                        && !self.egress.iter().any(|(h, p)| h == host && p == port)
+                    {
                         self.egress.push((host.clone(), *port));
                     }
                     (String::new(), None)
@@ -259,6 +264,9 @@ impl AgentEntry {
                                 "its program {command} is not a file on this machine"
                             ))
                         })?;
+                    if let Some(runner) = unseen_runner(&real, &self.tools) {
+                        return Err(at(script_problem(command, &runner)));
+                    }
                     let in_tools = self.tool_binds().into_iter().find_map(|(src, dst)| {
                         real.strip_prefix(&src)
                             .ok()
@@ -281,34 +289,36 @@ impl AgentEntry {
                     }
                 }
                 Transport::Stdio { command, .. } => {
-                    // As the fence's PATH would find it: each tool folder's programs, then the system's places.
-                    let mut places: Vec<(PathBuf, String)> = self
-                        .tool_binds()
-                        .into_iter()
-                        .map(|(src, dst)| {
-                            let programs = programs_of(Path::new(&src));
-                            let shown = if programs == Path::new(&src) {
-                                dst
-                            } else {
-                                format!("{dst}/bin")
-                            };
-                            (programs, shown)
-                        })
-                        .collect();
-                    places.extend(
-                        FENCED_PATH
-                            .split(':')
-                            .map(|dir| (PathBuf::from(dir), dir.to_string())),
-                    );
+                    // As the fence's PATH would find it: each tool folder's programs, then the system's places. A
+                    // place's file counts only when the fence finds it there too: a link in /usr/local/bin into a
+                    // home folder is there on this machine and not in the sandbox.
+                    let places = fenced_places(&self.tools);
                     let found = places
                         .iter()
-                        .find(|(dir, _)| dir.join(command).is_file())
-                        .map(|(_, shown)| format!("{shown}/{command}"))
-                        .ok_or_else(|| {
-                            at(format!(
+                        .map(|dir| format!("{dir}/{command}"))
+                        .find(|shown| fence_finds(Path::new(shown), &self.tools));
+                    let Some(found) = found else {
+                        let here = places
+                            .iter()
+                            .filter_map(|dir| host_of(&Path::new(dir).join(command), &self.tools))
+                            .find(|host| host.is_file());
+                        return Err(at(match here {
+                            Some(host) => format!(
+                                "its program {command} is {}, which leads where the sandbox does not show it (a \
+                                 link into a home folder?); name the program by its own path in command, or put \
+                                 its folder in agent.tools",
+                                host.display()
+                            ),
+                            None => format!(
                                 "no program {command} was found in the agent's tool folders or in {FENCED_PATH}"
-                            ))
-                        })?;
+                            ),
+                        }));
+                    };
+                    let host = host_of(Path::new(&found), &self.tools)
+                        .ok_or_else(|| at(format!("its program {command} cannot be found")))?;
+                    if let Some(runner) = unseen_runner(&host, &self.tools) {
+                        return Err(at(script_problem(command, &runner)));
+                    }
                     (found, None)
                 }
             };
@@ -319,6 +329,18 @@ impl AgentEntry {
             });
         }
         Ok(self)
+    }
+
+    /// The places of this entry's remote tools that are not on its network list: an ACP agent's, which its session's
+    /// proxy refuses until the program has said that it takes remote servers. Each once.
+    pub fn held_places(&self) -> Vec<(String, u16)> {
+        let mut out: Vec<(String, u16)> = Vec::new();
+        for place in self.mcp.iter().filter_map(|m| m.server.place()) {
+            if !self.egress.contains(&place) && !out.contains(&place) {
+                out.push(place);
+            }
+        }
+        out
     }
 
     /// The read-only binds of the MCP servers' programs that the fence does not show already (source, destination).
@@ -458,29 +480,7 @@ impl AgentEntry {
             // Its Python and the folders it needs are shown with it (`hermes.rs`).
             return None;
         }
-        let mut head = [0u8; 256];
-        let n = std::fs::File::open(&self.program)
-            .and_then(|mut f| std::io::Read::read(&mut f, &mut head))
-            .ok()?;
-        let line = std::str::from_utf8(&head[..n]).ok()?.strip_prefix("#!")?;
-        let line = line.lines().next().unwrap_or("");
-        let mut words = line.split_whitespace();
-        let first = words.next()?;
-        let runner = if first.ends_with("/env") {
-            words.find(|w| !w.starts_with('-'))?
-        } else {
-            first
-        };
-        let seen = if runner.starts_with('/') {
-            Path::new(runner).starts_with("/usr") || Path::new(runner).starts_with("/bin")
-        } else {
-            let mut places: Vec<PathBuf> = FENCED_PATH.split(':').map(PathBuf::from).collect();
-            places.extend(self.tools.iter().map(|t| programs_of(t)));
-            places.iter().any(|d| d.join(runner).is_file())
-        };
-        if seen {
-            return None;
-        }
+        let runner = unseen_runner(&self.program, &self.tools)?;
         let hint = if self.kind == AgentKind::Copilot {
             " An npm install of Copilot CLI keeps it at node_modules/@github/copilot-linux-ARCH/copilot."
         } else {
@@ -547,6 +547,115 @@ pub fn copilot_native(program: &Path) -> Option<PathBuf> {
         })
         .find(|p| p.is_file())
         .and_then(|p| std::fs::canonicalize(p).ok())
+}
+
+/// The places of the fence's PATH, as paths inside the fence: each tool folder's programs, then the system's.
+fn fenced_places(tools: &[PathBuf]) -> Vec<String> {
+    let mut places: Vec<String> = tools
+        .iter()
+        .enumerate()
+        .map(|(i, dir)| {
+            if programs_of(dir) == *dir {
+                format!("{FENCED_TOOLS_DIR}/{}", i + 1)
+            } else {
+                format!("{FENCED_TOOLS_DIR}/{}/bin", i + 1)
+            }
+        })
+        .collect();
+    places.extend(FENCED_PATH.split(':').map(str::to_string));
+    places
+}
+
+/// The file on this machine behind a path inside the fence, when the fence shows that place: the system's `/usr`
+/// (and `/bin`, `/sbin` and `/lib`, which lead into it) and [`SYSTEM_LINKS`] at their own paths, and the tool
+/// folders at `/opt/workroom/tools/N`. A `..` is taken away by its name first.
+fn host_of(fenced: &Path, tools: &[PathBuf]) -> Option<PathBuf> {
+    let mut path = PathBuf::new();
+    for part in fenced.components() {
+        match part {
+            std::path::Component::ParentDir => {
+                path.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => path.push(other),
+        }
+    }
+    if let Ok(rest) = path.strip_prefix(FENCED_TOOLS_DIR) {
+        let mut parts = rest.components();
+        let n: usize = parts.next()?.as_os_str().to_str()?.parse().ok()?;
+        return Some(tools.get(n.checked_sub(1)?)?.join(parts.as_path()));
+    }
+    // The links behind `python3` and others, shown when they are a real folder (as the sandbox is made).
+    let links = path.starts_with(SYSTEM_LINKS)
+        && std::fs::symlink_metadata(SYSTEM_LINKS).is_ok_and(|m| m.is_dir());
+    (links
+        || ["/usr", "/bin", "/sbin", "/lib", "/lib64"]
+            .iter()
+            .any(|p| path.starts_with(p)))
+    .then_some(path)
+}
+
+/// Does a program in the fence find a file at `fenced`, a path inside the fence? Each link of its last part is
+/// followed as the fence follows it: one that leads where the fence shows nothing of this machine (a home folder,
+/// or a tool folder by its own path rather than where the fence shows it) finds nothing. A folder on the way that
+/// is a link is followed on this machine, so this catches the plain cases, not every one.
+pub(crate) fn fence_finds(fenced: &Path, tools: &[PathBuf]) -> bool {
+    let mut at = fenced.to_path_buf();
+    for _ in 0..40 {
+        let Some(host) = host_of(&at, tools) else {
+            return false;
+        };
+        match std::fs::symlink_metadata(&host) {
+            Ok(m) if m.file_type().is_symlink() => {
+                let Ok(to) = std::fs::read_link(&host) else {
+                    return false;
+                };
+                at = match at.parent() {
+                    Some(dir) if to.is_relative() => dir.join(to),
+                    _ => to,
+                };
+            }
+            Ok(m) => return m.is_file(),
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+/// When `program` on this machine is a script (`#!`), the program that runs it, if the fence does not find that
+/// one: an absolute path as [`fence_finds`] says, a name (`#!/usr/bin/env node`) in the places of the fence's PATH.
+/// None for a program that is not a script, or cannot be read.
+fn unseen_runner(program: &Path, tools: &[PathBuf]) -> Option<String> {
+    let mut head = [0u8; 256];
+    let n = std::fs::File::open(program)
+        .and_then(|mut f| std::io::Read::read(&mut f, &mut head))
+        .ok()?;
+    let line = std::str::from_utf8(&head[..n]).ok()?.strip_prefix("#!")?;
+    let line = line.lines().next().unwrap_or("");
+    let mut words = line.split_whitespace();
+    let first = words.next()?;
+    let runner = if first.ends_with("/env") {
+        words.find(|w| !w.starts_with('-'))?
+    } else {
+        first
+    };
+    let seen = if runner.starts_with('/') {
+        fence_finds(Path::new(runner), tools)
+    } else {
+        fenced_places(tools)
+            .iter()
+            .any(|dir| fence_finds(&Path::new(dir).join(runner), tools))
+    };
+    (!seen).then(|| runner.to_string())
+}
+
+/// Why an MCP server's program cannot run in the fence: it is a script whose runner the fence does not show.
+fn script_problem(command: &str, runner: &str) -> String {
+    format!(
+        "its program {command} is a script run by `{runner}`, which the sandbox does not show (it shows the \
+         system's /usr and your tool folders): put the runner's folder in agent.tools, or name a program the \
+         sandbox can run"
+    )
 }
 
 /// Where a tool folder's programs are: its `bin`, or the folder itself when it has none.
@@ -788,6 +897,20 @@ pub fn agent_from_lookup(
             "WORKROOM_AGENT_EXTRA_RO items are SRC=DST (got {item:?})"
         ))?;
         extra_ro.push((src.to_string(), dst.to_string()));
+    }
+    // As for a tool folder: no bind shows a sign-in, the agent's own or any account's, or a folder that holds one.
+    for (src, _) in &extra_ro {
+        if let Some(place) = login_file
+            .iter()
+            .chain(kept)
+            .find(|place| crate::accounts::folders_meet(Path::new(src), place))
+        {
+            return Err(format!(
+                "WORKROOM_AGENT_EXTRA_RO: {src} holds or lies in {}, the sign-in of one of your accounts; an \
+                 agent is shown nothing of a sign-in",
+                place.display()
+            ));
+        }
     }
     let hermes = if kind == AgentKind::Hermes {
         if var(MODEL_SERVER_VAR).is_none() {
@@ -1173,6 +1296,23 @@ mod tests {
             "the remote server's place is added once"
         );
         assert_eq!(agent.egress.len(), 1, "and to no other entry");
+        assert!(
+            with.held_places().is_empty(),
+            "Claude Code's are on its list"
+        );
+        // An ACP agent may not take remote servers: the place is held back until it says it does, and is not on
+        // its list before.
+        let acp = AgentEntry {
+            kind: AgentKind::Acp,
+            ..agent.clone()
+        }
+        .with_mcp(&[remote.clone(), remote.clone()], &data)
+        .unwrap();
+        assert_eq!(acp.egress, agent.egress);
+        assert_eq!(
+            acp.held_places(),
+            vec![("mcp.example.com".to_string(), 443)]
+        );
         let none = agent.clone().with_mcp(&[], &data).unwrap();
         assert_eq!(
             format!("{none:?}"),
@@ -1205,6 +1345,110 @@ mod tests {
             err.contains("no program no-such-program-here was found"),
             "{err}"
         );
+        // What the fence can run, not only what is a file here. A name on PATH that is a link into a home folder
+        // finds nothing in the fence; a link within its tool folder does.
+        let tool_bin = me.join("node/bin");
+        std::os::unix::fs::symlink(&own, tool_bin.join("away")).unwrap();
+        std::fs::create_dir_all(me.join("node/lib")).unwrap();
+        std::fs::write(me.join("node/lib/near.js"), "#!/usr/bin/env node2\n").unwrap();
+        std::os::unix::fs::symlink("../lib/near.js", tool_bin.join("near")).unwrap();
+        // A script whose runner the fence finds (in the tool folder, by name), one whose runner it does not (by
+        // name, or by a path in a home folder), and the same by an absolute command.
+        std::fs::write(tool_bin.join("node2"), "\x7fELF").unwrap();
+        std::fs::write(
+            me.join("plain/lost.js"),
+            "#!/usr/bin/env -S nodexyz-not-there --flag\n",
+        )
+        .unwrap();
+        std::fs::write(
+            me.join("plain/home-runner"),
+            format!("#!{}\n", tool_bin.join("node2").display()),
+        )
+        .unwrap();
+        std::fs::write(
+            tool_bin.join("lost-by-name"),
+            "#!/usr/bin/env nodexyz-not-there\n",
+        )
+        .unwrap();
+        let fine = agent
+            .clone()
+            .with_mcp(&[program("near", "near")], &data)
+            .unwrap();
+        assert_eq!(fine.mcp[0].command, "/opt/workroom/tools/1/bin/near");
+        // The system's own runners, also where /usr/bin/python3 leads through /etc/alternatives.
+        if Path::new("/usr/bin/python3").exists() {
+            for runner in ["#!/usr/bin/python3\n", "#!/usr/bin/env python3\n"] {
+                std::fs::write(me.join("plain/py-server"), runner).unwrap();
+                let py = me.join("plain/py-server");
+                assert!(
+                    agent
+                        .clone()
+                        .with_mcp(&[program("py", py.to_str().unwrap())], &data)
+                        .is_ok(),
+                    "{runner}"
+                );
+            }
+        }
+        for (command, why) in [
+            (
+                "away".to_string(),
+                "leads where the sandbox does not show it",
+            ),
+            ("lost-by-name".to_string(), "run by `nodexyz-not-there`"),
+            (
+                me.join("plain/lost.js").to_string_lossy().into_owned(),
+                "run by `nodexyz-not-there`",
+            ),
+            (
+                me.join("plain/home-runner").to_string_lossy().into_owned(),
+                "which the sandbox does not show",
+            ),
+        ] {
+            let err = agent
+                .clone()
+                .with_mcp(&[program("bad", &command)], &data)
+                .unwrap_err();
+            assert!(
+                err.contains(why) && err.contains("[mcp.bad]"),
+                "{command}: {err}"
+            );
+        }
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_bind_never_shows_a_sign_in() {
+        let base = people_home();
+        let me = base.join("me");
+        let data = me.join(".local/share/workroom");
+        let kept = [me.join("signs"), me.join("plain/other.json")];
+        let with = |binds: &str| {
+            let binds = binds.to_string();
+            agent_from_lookup(
+                Some(&me),
+                &data,
+                &move |name| match name {
+                    "WORKROOM_AGENT_PROGRAM" => Some("/bin/sh".into()),
+                    "WORKROOM_AGENT_LOGIN_FILE" => Some("none".into()),
+                    "WORKROOM_AGENT_EXTRA_RO" => Some(binds.clone()),
+                    _ => None,
+                },
+                &kept,
+            )
+        };
+        assert!(with(&format!("{}=/opt/x", me.join("node").display())).is_ok());
+        for src in [
+            me.clone(),
+            me.join("signs"),
+            me.join("signs/in.json"),
+            me.join("plain"),
+        ] {
+            let err = with(&format!("{}=/opt/x", src.display())).unwrap_err();
+            assert!(
+                err.contains("sign-in of one of your accounts"),
+                "{src:?}: {err}"
+            );
+        }
         std::fs::remove_dir_all(base).unwrap();
     }
 
