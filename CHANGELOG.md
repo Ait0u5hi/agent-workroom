@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Schedules and webhooks: editing a webhook whose project is gone or in another organization leaves its project to
+  choose, and says why. It showed the first project of the organization instead, and Save moved the hook there
+  without a word.
 - Schedules and webhooks: a webhook with no key whose project is gone or in another organization now says so on its
   row. It said only "No key yet", which hid the problem a key would not mend.
 - A turn you allowed past a budget's stop is given back when the turn's program never starts (its sandbox refused

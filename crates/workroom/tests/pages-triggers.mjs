@@ -179,7 +179,8 @@ try {
 
   // ---------------------------------------------------------------------------------------------- a hook whose project moved
   // A hook made for the project in the built-in organization, with no key yet; the project then moves to another
-  // organization. Its row says what is wrong, not only that it has no key.
+  // organization. Its row says what is wrong, not only that it has no key, and its edit asks for a project again
+  // instead of putting it in the first one it finds.
   await post("/api/orgs", { name: "Elsewhere desk" });
   await post("/api/hooks", { id: "moved", project_id: w.project.id });
   await post(`/api/projects/${w.project.id}/org`, { org: "elsewhere-desk" });
@@ -188,6 +189,14 @@ try {
   const movedRow = await b.text("#hook-list li[data-hook=moved]");
   ok(/No key yet/.test(movedRow) && /its project is in "elsewhere-desk" now/.test(movedRow),
     "a hook with no key whose project moved says what is wrong, beside the missing key", movedRow);
+  await b.tap("#hook-list li[data-hook=moved] button[aria-label^='More for']");
+  await b.click("#hook-edit-moved"); await b.wait("#hook-form");
+  ok(/Choose a project/.test(await b.text("#hook-form button[aria-label=Project]")) && !!(await b.evaluate("!!document.querySelector('[data-hook-project-lost]')")),
+    "editing it leaves the project to choose, and says why", await b.text("#hook-form"));
+  await b.click("#hook-form-save");
+  ok(/Choose the project its items are made in/.test(await dialogText()), "Save says a project is missing, and sends nothing", await dialogText());
+  ok((await get("/api/hooks")).hooks.find((h) => h.id === "moved")?.org === "default", "the hook was not moved anywhere");
+  await press("Cancel"); await noDialog();
   await post("/api/hooks/moved/remove");
   await post(`/api/projects/${w.project.id}/org`, { org: "default" });
 

@@ -509,7 +509,11 @@ function HookDialog({ hook, projects, org, orgName, onClose, onElsewhere }: {
   hook: Hook | null; projects: Project[]; org: string; orgName: (id: string) => string; onClose: () => void; onElsewhere: () => void;
 }) {
   const editing = hook !== null;
-  const first = hook?.project_id ?? projects.find((p) => p.org === org)?.id ?? projects[0]?.id;
+  // A hook whose project is gone or in another organization now has none here (project_id null): the person chooses
+  // again, as nothing else says where its items should go. A project still at its path and of the hook's
+  // organization (a hook whose workflow is the problem) is that project.
+  const kept = hook && (hook.project_id ?? projects.find((p) => p.path === hook.project && (!hook.org || p.org === hook.org))?.id);
+  const first = editing ? kept : projects.find((p) => p.org === org)?.id ?? projects[0]?.id;
   const [f, setF] = useState<Form>({ id: hook?.id ?? "", project: first ? String(first) : "", workflow: hook?.workflow ?? "", title: hook?.title ?? "" });
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -561,7 +565,12 @@ function HookDialog({ hook, projects, org, orgName, onClose, onElsewhere }: {
         <span className="text-sm font-semibold">Project</span>
         <p className="-mt-1 text-xs text-muted-foreground">Where its items are made. Its workflows are those of the project’s organization.</p>
         <Picker name="hook-project" label="Project" options={projectOptions} value={f.project} placeholder="Choose a project"
-          onChange={(v) => setF((s) => ({ ...s, project: v, workflow: projects.find((p) => String(p.id) === v)?.org === project?.org ? s.workflow : "" }))} className="h-10 max-w-none" />
+          onChange={(v) => setF((s) => ({ ...s, project: v, workflow: projects.find((p) => String(p.id) === v)?.org === (project?.org ?? (hook?.org || undefined)) ? s.workflow : "" }))} className="h-10 max-w-none" />
+        {editing && !kept && !shown.project && (
+          <p data-hook-project-lost className="text-xs text-wb-s-amber">
+            Its project, <span className="font-mono">{hook.project}</span>, is gone or in another organization now. Choose where its items are made.
+          </p>
+        )}
         {shown.project && <p role="alert" className="text-xs font-medium text-destructive">{shown.project}</p>}
       </div>
       <div className="grid gap-1.5">
