@@ -177,6 +177,20 @@ try {
   ok(!(await get("/api/hooks")).hooks.some((h) => h.id === "inbox"), "a webhook removed through the page is gone from the API");
   ok(/No webhook yet/.test(await b.text("#hook-list")), "with none left, the list says how to start");
 
+  // ---------------------------------------------------------------------------------------------- a hook whose project moved
+  // A hook made for the project in the built-in organization, with no key yet; the project then moves to another
+  // organization. Its row says what is wrong, not only that it has no key.
+  await post("/api/orgs", { name: "Elsewhere desk" });
+  await post("/api/hooks", { id: "moved", project_id: w.project.id });
+  await post(`/api/projects/${w.project.id}/org`, { org: "elsewhere-desk" });
+  await w.open("triggers");
+  await b.wait("#hook-list li[data-hook=moved]", 10000);
+  const movedRow = await b.text("#hook-list li[data-hook=moved]");
+  ok(/No key yet/.test(movedRow) && /its project is in "elsewhere-desk" now/.test(movedRow),
+    "a hook with no key whose project moved says what is wrong, beside the missing key", movedRow);
+  await post("/api/hooks/moved/remove");
+  await post(`/api/projects/${w.project.id}/org`, { org: "default" });
+
   // ---------------------------------------------------------------------------------------------- a phone
   await post("/api/hooks", { id: "monitor-alerts-from-the-staging-machines", project_id: w.project.id });
   await b.viewport(390, 844);

@@ -350,6 +350,8 @@ function LastItem({ last }: { last: NonNullable<Last> }) {
 
 // ------------------------------------------------------------------------------------------------- webhooks
 
+// How the server begins the problem of a hook whose only problem is that it has no key yet.
+const NO_KEY = "it has no key yet";
 const kb = (n: number) => `${Math.round(n / 1024)} KB`;
 const REFUSAL: Record<string, string> = {
   headers: "a header was missing or unreadable", time: "its time was more than five minutes off", signature: "no signature matched",
@@ -394,7 +396,9 @@ function HookRow({ h, now, project, orgName, onEdit, onKey, onRemove }: {
 }) {
   const address = `${location.origin}${h.path}`;
   const n = h.since_start;
-  const problem = h.has_key ? h.problem : null; // "no key yet" is said by the pill and its button
+  // "No key yet" is said by the pill and its button; any other problem (its project gone or moved, its workflow
+  // missing) is the server's first word on the hook, and is said even while it has no key.
+  const problem = !h.has_key && h.problem?.startsWith(NO_KEY) ? null : h.problem;
   return (
     <li data-hook={h.id} className="relative grid gap-3 px-5 py-4">
       <div className="flex min-w-0 items-start gap-3 pr-12">

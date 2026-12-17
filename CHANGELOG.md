@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Schedules and webhooks: a webhook with no key whose project is gone or in another organization now says so on its
+  row. It said only "No key yet", which hid the problem a key would not mend.
 - A turn you allowed past a budget's stop is given back when the turn's program never starts (its sandbox refused
   it), with `budget.return` in the record and a note on the item. Such a turn was not counted by the budget, but it
   used up the allowed turn.
