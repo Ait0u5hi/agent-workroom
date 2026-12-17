@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A step of the built-in organization's workflow can no longer read another organization's prompt through a link
+  (`prompts -> orgs/other/prompts`): a prompt whose real place is under `orgs/` is refused, as one written with that
+  path already was.
 - A merged task no longer leaves behind the copy of its files its workflow's commands ran on. Only a discarded
   task's was removed; a merged one's stayed in the data folder.
 - A step's agent that cannot start (its prompt file is gone, "Before you start" is not accepted, the turn is
