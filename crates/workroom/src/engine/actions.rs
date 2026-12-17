@@ -2181,6 +2181,11 @@ impl Engine {
         {
             return false;
         }
+        // Not while a turn runs in the task: the list's agent would not start over it, and its command would run
+        // while the agent writes. The end of that turn looks again (`flow_turn_end`, through `flow_done`).
+        if !matches!(self.running_session(task_id), Ok(None)) {
+            return false;
+        }
         let listens = self
             .version(task["workflow_sha"].as_str().unwrap_or(""))
             .ok()
@@ -2200,10 +2205,12 @@ impl Engine {
         if !self.children_due(task_id) {
             return;
         }
-        // A run that is under way on the task looks again when it ends (`flow_done`).
+        // A run that is under way on the task looks again when it ends (`flow_done`), and so does a turn.
         let Some(claim) = self.flow_claim_wait(task_id) else {
             return;
         };
+        // Asked again with the task held, a turn's end included: the items are marked as answered only when the
+        // list is about to run, before it, so that an item this list makes is waited for anew.
         if self.children_due(task_id) {
             self.flow_put(task_id, |f| f["kids"] = json!("done"));
             self.flow_chain(

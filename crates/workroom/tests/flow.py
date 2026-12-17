@@ -172,6 +172,7 @@ def main():
         hermes_flow(base, others)
         messages(base, others)
         prompt_files(base, others)
+        workflow_edges(base, others)
     finally:
         for one in [h] + others:
             if one.proc and one.proc.poll() is None:
@@ -5396,6 +5397,44 @@ def prompt_files(base, others):
           == [("prompt/default/prompts/notes.txt", "loose\n")],
           "a prompt no step names is removed, and the record keeps its text", json.dumps(removed)[:300])
     check(h.ok("GET", "/api/record/verify")["ok"], "the record still checks")
+
+
+def workflow_edges(base, others):
+    """Where a workflow's own run meets a turn, a person's hand or an item's end: what the items an item made set off
+    waits for a turn that runs, and is not lost when the item comes into a step after they ended."""
+    try:
+        cfg = base / "we-settings" / "config.toml"
+        root = cfg.parent
+        (root / "agents").mkdir(parents=True)
+        (root / "agents" / "builder.md").write_text("---\nname: Builder\nkind: claude\nmodel: opus\n---\nbuild-rule\n")
+        h = Workroom(base / "h-we", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
+        pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-we"))})["id"]
+        entries = lambda task, action: [e for e in h.ok("GET", f"/api/record?task={task}&limit=2000")["entries"] if e["action"] == action]
+        acted = lambda task, name: [e for e in entries(task, "workflow.action") if e["detail"]["action"] == name]
+        new = lambda title, workflow, prompt="say hi": h.ok("POST", "/api/tasks", {"project_id": pa, "title": title, "prompt": prompt, "workflow": workflow})["id"]
+        move = lambda task, step: h.ok("POST", f"/api/tasks/{task}/move", {"step": step})
+        at = lambda step: (lambda v: v["task"]["step"] == step and rested(v))
+        add = lambda text: h.ok("POST", "/api/orgs/default/workflows", {"text": text})
+        add(workflow_yaml("piece", "open", step_yaml("open", "Open", "backlog"), step_yaml("closed", "Closed", "done")))
+
+        # The items end while the agent of the item that made them is at work: children_done waits for its turn to end.
+        add(workflow_yaml("busy", "split",
+            step_yaml("split", "Splitting", "active", on={"enter": ["create_items: [{title: Piece, workflow: piece}]", "start_agent"],
+                                                           "children_done": ["start_agent"]}),
+            step_yaml("end", "End", "done")))
+        b = new("Busy maker", "busy", "sleep 4\nsay first")
+        v = h.wait(b, lambda v: v["task"]["state"] == "working" and v["workflow"]["children"])
+        move(v["workflow"]["children"][0]["id"], "closed")
+        v = h.wait(b, lambda v: rested(v) and len(v["turns"]) == 2, secs=60)
+        late = acted(b, "start_agent")
+        check(not v["workflow"]["needs_person"] and [t["state"] for t in v["turns"]] == ["done", "done"]
+              and [(e["detail"]["by"], e["detail"]["result"]) for e in late] == [("create", "started"), ("children_done", "started")]
+              and entries(b, "workflow.flag") == [],
+              "the items an item made end while its agent is at work: what follows waits for the turn to end and then runs, not refused over it",
+              json.dumps([v["workflow"]["why"], [e["detail"] for e in late]])[:600])
+    except Exception as e:
+        import traceback
+        check(False, "the workflow edge checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")
 
 
 if __name__ == "__main__":

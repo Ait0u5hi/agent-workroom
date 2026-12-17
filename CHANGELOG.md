@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A step's `children_done` list waits for a turn that runs in the item, and runs when the turn has ended. Before,
+  items that ended while the item's agent was at work set the list off at once: its `start_agent` was refused over
+  the running turn and the item was left waiting for you, its command ran while the agent wrote, and the list never
+  came again.
 - The network proxy no longer joins a listed name to an address of this machine, a link-local address (a cloud's
   metadata service) or a multicast one. Before, a listed domain whose DNS answer became 127.0.0.1 opened a tunnel to
   this machine, Workroom's own page included, which trusts this user's programs without a password. An address
