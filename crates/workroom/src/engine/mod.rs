@@ -1682,8 +1682,15 @@ pub(crate) fn kinds_offered(agents: &crate::settings::Agents, dir: &str) -> Vec<
         .enumerate()
         .map(|(i, o)| {
             let first = if default.is_empty() { i == 0 } else { o.id == default };
+            // How it reaches its model, for the words of a choice: a model server of the person's own (no sign-in),
+            // an API key, or the program's own sign-in.
+            let way = match o.server.as_ref() {
+                Some(s) if s.key.is_some() => "key",
+                Some(_) => "server",
+                None => "signin",
+            };
             json!({"word": o.id, "name": agents.name_of(o), "kind": o.kind.word(), "default": first, "own": i == 0,
-                "server": agents.account(&o.id).is_some_and(|a| a.server.is_some())})
+                "server": o.server.is_some(), "way": way})
         })
         .collect();
     all.sort_by_key(|k| k["default"] != json!(true));

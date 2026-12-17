@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- New task says how a choice reaches its model: a model server of your own is "on your model server, with no
+  sign-in", an account with a key "with an API key you stored".
 - A task is named after what it runs as: a turn on a model server of your own is "Qwen 4 on this machine", not
   "Claude", in the conversation, the reply box, the permission cards and the record; "Before you start" and the
   usage-limit note name an account by its label, not its id; a turn that waits for its model server to answer says so.
