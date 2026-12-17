@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An item's workflow bar no longer offers its step's outcomes while its agent works on a message you sent: choosing
+  one was always refused then.
 - Workflows page: "Write it" for a prompt a saved workflow names whose file is gone writes the file again; it said
   there was a prompt of that name already.
 - Workflows page: saving a step's prompt is refused when someone else saved the file after you opened it, instead of

@@ -76,6 +76,14 @@ try {
   await b.until("!!document.querySelector('#t-flow [data-outcome=good]')", "the waiting step's outcomes");
   await w.shot?.("flow-waiting.png");
 
+  // While the item's agent works (here on a message the person sent it), no outcome is offered: the program would
+  // refuse the choice. They come back when the turn ends.
+  await post(`/api/tasks/${id}/prompt`, { text: "sleep 4" });
+  await waitFor(async () => (await get(`/api/tasks/${id}`)).task.state === "working", "the agent to work");
+  await b.until("!document.querySelector('#t-flow [data-outcome]')", "the outcomes to go while the agent works", 3000);
+  ok(true, "no outcome is offered while the item's agent works");
+  await b.until("!!document.querySelector('#t-flow [data-outcome=good]')", "the outcomes back after the turn", 30000);
+
   // An outcome chosen with a reason.
   await b.click("#t-flow [data-outcome=good]");
   await b.wait("#t-flow-reason");
