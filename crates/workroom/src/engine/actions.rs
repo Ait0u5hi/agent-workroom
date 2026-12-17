@@ -586,7 +586,8 @@ impl Engine {
             task_id,
             0,
             "note",
-            json!({"text": format!("The workflow stopped and waits for you: {why}"), "error": true}),
+            json!({"text": format!("The workflow stopped and waits for you: {why}"), "error": true,
+                "workflow": {"waiting": "flagged"}}),
         );
         self.flow_state(task_id);
     }

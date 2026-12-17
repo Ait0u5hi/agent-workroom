@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An item's conversation keeps showing a stop of its workflow as failed after you write to the item: your message made
+  the group's line plain again although the workflow had not gone on.
 - An item's workflow bar no longer offers its step's outcomes while its agent works on a message you sent: choosing
   one was always refused then.
 - Workflows page: "Write it" for a prompt a saved workflow names whose file is gone writes the file again; it said
