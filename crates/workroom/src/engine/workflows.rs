@@ -447,6 +447,8 @@ impl Engine {
             });
         }
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        // Looked at again under the lock an organization is removed under.
+        usable(org)?;
         if id != BUILTIN && workflows::word_ok(&id) && workflows::file_of(&root, org, &id).exists()
         {
             return Err(no(
@@ -493,6 +495,8 @@ impl Engine {
             .as_str()
             .ok_or_else(|| no(400, "send the workflow's text as {\"text\": \"...\"}"))?;
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        // Looked at again under the lock an organization is removed under.
+        usable(org)?;
         let file = workflows::file_of(&root, org, id);
         let before = std::fs::read_to_string(&file)
             .map_err(|_| no(404, format!("there is no workflow {id:?}")))?;
@@ -548,6 +552,8 @@ impl Engine {
         let positions =
             workflows::positions_of(w, &body["positions"]).map_err(|why| no(400, why))?;
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        // Looked at again under the lock an organization is removed under.
+        usable(org)?;
         let file = workflows::layout_file(&root, org, id);
         let before = std::fs::read_to_string(&file).ok();
         workflows::write_layout(&root, org, id, &positions).map_err(|why| no(500, why))?;
@@ -587,6 +593,8 @@ impl Engine {
             ));
         }
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        // Looked at again under the lock an organization is removed under.
+        usable(org)?;
         let file = workflows::file_of(&root, org, id);
         // One whose text is wrong can still be removed: only a file that is not there is not found.
         let text = std::fs::read_to_string(&file)
@@ -666,12 +674,22 @@ impl Engine {
             l.usable()
                 .map_err(|why| no(409, format!("the workflow {id:?} cannot be used: {why}")))?;
         }
-        let _one = settings_page::SAVING
+        // The organization's files first, then the settings file, as every change that needs both takes them: the
+        // workflow is not removed, nor the project moved to another organization, between the look and the save.
+        // Looked at again under them.
+        let files = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let one = settings_page::SAVING
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let before = crate::settings::Settings::load().map_err(settings_page::unusable)?;
+        let org = before.project_org(&dir);
+        if let Some(id) = new {
+            usable(&org)?;
+            workflows::named_usable(&root()?, &org, id).map_err(|why| no(409, why))?;
+        }
         let was = before.project_workflow(&dir);
         if was.as_deref() == new {
+            drop((one, files));
             return self.project_settings_view(project_id);
         }
         let mut after = before.clone();
@@ -696,6 +714,7 @@ impl Engine {
                 ),
             ));
         }
+        drop((one, files));
         self.emit(0, 0, "state", json!({"project": project_id}));
         let mut view = self.project_settings_view(project_id)?;
         view["said"] = json!(format!(
@@ -769,6 +788,12 @@ impl Engine {
             Value::Bool(true) => true,
             _ => return Err(no(400, "again is true or false")),
         };
+        // A note in the person's words, for the next agent started on the item: optional.
+        let message = actions::person_message(
+            body,
+            "a move",
+            "{\"step\": \"ID\", \"message\": \"a note for the agent\"}",
+        )?;
         if again && from != to {
             return Err(no(
                 400,
@@ -777,6 +802,14 @@ impl Engine {
         }
         if from == to && !again {
             return Ok(json!({"ok": true, "same": true, "step": to}));
+        }
+        // An item that came from outside and was not let in has not run its step: running it "again" would run
+        // it for the first time, on a stranger's text, without the person's letting it in.
+        if again && actions::Flow::of(&task).waiting_for_person() == "held" {
+            return Err(no(
+                409,
+                "this item came from outside and waits to be let in: Let it in runs its step",
+            ));
         }
         if workflow == BUILTIN {
             return Err(no(
@@ -809,17 +842,25 @@ impl Engine {
                 "a turn is running in this task; wait for it or stop it first",
             ));
         }
+        // A step that starts its agent on entering is refused before the task moves while "Before you start" waits
+        // to be read, as a start by hand is: the page then shows it, and the task is not left flagged in a step whose
+        // agent could not start.
+        let starts_agent = step["on"]["enter"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|x| x == "start_agent"));
+        if starts_agent {
+            self.require_consent()?;
+        }
         let mut visits = visits_of(&task);
         let count = visits[to.as_str()].as_i64().unwrap_or(0) + 1;
         visits[to.as_str()] = json!(count);
+        let mut detail = json!({"from": from, "to": to, "again": again, "workflow": workflow, "workflow_sha": sha,
+            "visits": count, "category": step["category"], "head": super::actions::head_of_task(&task)});
+        if !message.is_empty() {
+            detail["message"] = json!(message);
+        }
         // The record first: a move that is not in it does not happen.
-        self.rec(
-            "person",
-            "task.move",
-            &subject(task_id),
-            json!({"from": from, "to": to, "again": again, "workflow": workflow, "workflow_sha": sha, "visits": count,
-                "category": step["category"], "head": super::actions::head_of_task(&task)}),
-        )
+        self.rec("person", "task.move", &subject(task_id), detail)
         .map_err(|e| {
             no(
                 500,
@@ -841,15 +882,34 @@ impl Engine {
                 .unwrap_or(id)
                 .to_string()
         };
+        // Kept with the item until an agent is started on it, as a chosen outcome's message is: that agent is told
+        // where the person put the item and why, whichever step starts it. A move with no note replaces an older
+        // one, as a chosen outcome with no message does: it would be about a place the item has left.
+        let how = if again {
+            format!("ran the step {:?} again", name(&to))
+        } else {
+            format!("moved the item from {:?} to {:?}", name(&from), name(&to))
+        };
+        self.flow_keep(
+            task_id,
+            "choice",
+            &if message.is_empty() {
+                json!({})
+            } else {
+                json!({"moved": how, "message": message, "from": from, "to": to, "ts": now()})
+            },
+        );
+        let said = if again {
+            format!("{} started again by a person", name(&to))
+        } else {
+            format!("Moved from {} to {} by a person", name(&from), name(&to))
+        };
         self.emit(
             task_id,
             0,
             "note",
-            json!({"text": if again {
-                format!("{} started again by a person.", name(&to))
-            } else {
-                format!("Moved from {} to {} by a person.", name(&from), name(&to))
-            }, "moved": {"from": from, "to": to, "again": again}}),
+            json!({"text": if message.is_empty() { format!("{said}.") } else { format!("{said}: {message}") },
+                "moved": {"from": from, "to": to, "again": again, "message": message}}),
         );
         self.emit(
             task_id,
@@ -859,7 +919,8 @@ impl Engine {
         );
         self.messages_to_ended(task_id);
         Ok(
-            json!({"ok": true, "step": to, "from": from, "again": again, "visits": count, "task": self.row("tasks", task_id)?}),
+            json!({"ok": true, "step": to, "from": from, "again": again, "visits": count, "message": message,
+                "task": self.row("tasks", task_id)?}),
         )
     }
 

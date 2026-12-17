@@ -53,6 +53,14 @@ fn kinds_with(named: Option<String>, id: &str, offer: bool) -> Option<Option<Str
     Some((!words.is_empty()).then(|| words.join(",")))
 }
 
+/// Why an account new work runs as by default is not taken away: the work would quietly run as another.
+fn default_named(id: &str) -> String {
+    format!(
+        "new work runs as {id} when nobody chooses (agent.default): make another the default first, on Accounts \
+         (Use for new work) or with workroom config set agent.default WORD"
+    )
+}
+
 /// One login as the list shows it, before its program is asked.
 struct Row {
     id: String,
@@ -107,12 +115,18 @@ fn static_json(a: &Account, text: &AccountText) -> Value {
 
 impl Engine {
     /// Every project Workroom knows, by its folder: a login folder is kept outside each of them.
-    fn project_folders(&self) -> Vec<PathBuf> {
+    pub(crate) fn project_folders(&self) -> Vec<PathBuf> {
         self.db(|c| db::rows(c, "SELECT path FROM projects", []))
             .unwrap_or_default()
             .iter()
             .filter_map(|r| r["path"].as_str().map(PathBuf::from))
             .collect()
+    }
+
+    /// Why `dir` may not be a project, when an account's login folder is in it or it is in one: git would take the
+    /// sign-in into a commit, and a task's work copy would show it to the agent.
+    pub(crate) fn login_in(&self, dir: &Path) -> Result<(), String> {
+        settings::logins_outside(&self.agents().accounts, &[dir.to_path_buf()])
     }
 
     /// Each kind's default login and every account of the settings file. The programs are asked at the same time.
@@ -201,17 +215,32 @@ impl Engine {
                 server: a.server.clone(),
             });
         }
+        // What new work runs as when nobody chooses: `agent.default`, else what every project runs.
+        let new_work = match now.default_word("") {
+            w if w.is_empty() => now.every.id.clone(),
+            w => w,
+        };
+        // Agents are given no sign-in of the agent every project runs (`agent.login_file = none`): its program on this
+        // machine may be signed in, but a task of it is not, and the list says so rather than what the program says.
+        let hidden = |row: &Row| row.default && now.sign_in_none && row.id == now.every.id;
         let mut out = Vec::new();
         std::thread::scope(|scope| {
             let asked: Vec<_> = rows
                 .iter()
                 .map(|row| {
                     let home = home.clone();
+                    let hidden = hidden(row);
+                    let new_work = new_work == row.id;
                     scope.spawn(move || {
                         let (said, status) = match &row.program {
                             // A local-model account has no sign-in: the program is not asked about one, which
                             // would be the default login's.
                             Some(p) if row.server.is_some() => (version(p), json!({"known": false})),
+                            Some(p) if hidden => (
+                                version(p),
+                                json!({"known": true, "signed_in": false,
+                                    "why": "the settings give agents no sign-in (agent.login_file is none), so a task that runs as this login is not signed in"}),
+                            ),
                             Some(p) => (version(p), sign_in_status(row.kind, p, &row.env)),
                             None => (
                                 Err("not found on PATH".to_string()),
@@ -286,6 +315,10 @@ impl Engine {
                             "offered": row.offered,
                             // The agent every project runs: offered always, so it has no switch.
                             "always_offered": row.always,
+                            // What new work runs as when nobody chooses (`agent.default`).
+                            "new_work_default": new_work,
+                            // Agents get no sign-in of it, whatever its program says (`agent.login_file = none`).
+                            "sign_in_hidden": hidden,
                         })
                     })
                 })
@@ -316,13 +349,15 @@ impl Engine {
     }
 
     /// Write the settings file as `after` says, when every account in it may be had and the program would start with
-    /// it, and write the change to the record. A change the record could not take is taken back.
+    /// it, and write the change to the record. A change the record could not take is taken back. `changed` names an
+    /// account that is now another program, or gone.
     fn save_accounts(
         self: &Arc<Self>,
         before: &Settings,
         after: &Settings,
         action: &str,
         mut detail: Value,
+        changed: Option<&str>,
     ) -> R<PathBuf> {
         let home = user_home();
         settings::accounts_of(after, home.as_deref(), &self.home, &self.project_folders())
@@ -347,7 +382,12 @@ impl Engine {
                 ),
             ));
         }
-        // An account's program is asked what it offers (models, modes), as at a start.
+        // An account's program is asked what it offers (models, modes), as at a start. With `changed`, the account
+        // became another program or is gone: what its old program offered is forgotten first, as the asking skips
+        // an id it has an answer for.
+        if let Some(id) = changed {
+            lock(&self.offers).remove(id);
+        }
         self.probe_agents();
         Ok(file)
     }
@@ -392,11 +432,17 @@ impl Engine {
                 after.put("agent.kinds", kinds.as_deref());
             }
         }
+        // New work runs as it when nobody chooses (`agent.default`), in the same write: only an offered one can be.
+        let default = offer && body["default"] == json!(true);
+        if default {
+            after.put(settings::AGENT_DEFAULT, Some(&id));
+        }
         let (account, text) = self.account_in(&after, &id)?;
         let shown = static_json(&account, &text);
         let mut detail = shown.clone();
         detail["offered"] = json!(offer);
-        let file = self.save_accounts(&before, &after, "settings.account.add", detail)?;
+        detail["default"] = json!(default);
+        let file = self.save_accounts(&before, &after, "settings.account.add", detail, None)?;
         let mut said = vec![format!("Account {id} saved to {}.", file.display())];
         if let Some(command) = account.sign_in_command() {
             said.push(format!(
@@ -415,13 +461,16 @@ impl Engine {
             )),
             None => {}
         }
+        if default {
+            said.push("New work runs as it unless you choose another.".to_string());
+        }
         said.push(if offer {
             "It is offered for new tasks; \"Before you start\" asks you again before an agent starts.".to_string()
         } else {
             format!("A task can run as it once it is offered (agent.kinds names {id}); \"Before you start\" asks you again then.")
         });
         Ok(json!({
-            "ok": true, "account": shown, "said": said.join(" "), "offered": offer,
+            "ok": true, "account": shown, "said": said.join(" "), "offered": offer, "default": default,
             "consent_needed": self.require_consent().is_err(),
         }))
     }
@@ -436,11 +485,36 @@ impl Engine {
             let (account, text) = self.account_in(&before, id)?;
             return Ok(json!({"ok": true, "same": true, "account": static_json(&account, &text)}));
         }
+        // Another program under the same id: a conversation of the old one would be resumed by the new one, and a
+        // named agent of the old kind would run the new one. Refused while anything uses the id.
+        let program_changed =
+            was.program != text.program && (was.kind == "acp" || text.kind == "acp");
+        if was.kind != text.kind || program_changed {
+            let users = self.account_users(id);
+            if !users.is_empty() {
+                return Err(no(
+                    409,
+                    format!(
+                        "the account {id} is used by {}: its {} is not changed while a conversation of the old \
+                         program could be resumed by the new one. Add a new account for the other program instead",
+                        users.join(", "),
+                        if was.kind != text.kind { "kind" } else { "program" }
+                    ),
+                ));
+            }
+        }
         let mut after = before.clone();
         after.put_account(id, Some(&text));
         let (account, text) = self.account_in(&after, id)?;
         let shown = static_json(&account, &text);
-        let file = self.save_accounts(&before, &after, "settings.account.change", shown.clone())?;
+        let other_program = (was.kind != text.kind || was.program != text.program).then_some(id);
+        let file = self.save_accounts(
+            &before,
+            &after,
+            "settings.account.change",
+            shown.clone(),
+            other_program,
+        )?;
         let mut said = vec![format!("Account {id} saved to {}.", file.display())];
         if was.base_url != text.base_url
             || was.model != text.model
@@ -497,6 +571,9 @@ impl Engine {
                 format!("{id} is the agent every project runs, so it is always offered"),
             ));
         }
+        if !offer && now.default == id {
+            return Err(no(409, default_named(id)));
+        }
         let named = Settings::load()
             .map_err(unusable)?
             .file_value("agent.kinds");
@@ -527,6 +604,27 @@ impl Engine {
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
         let before = Settings::load().map_err(unusable)?;
         let was = self.written(&before, id)?;
+        if before
+            .var("WORKROOM_AGENT_DEFAULT")
+            .is_some_and(|w| w.trim() == id)
+        {
+            return Err(no(409, default_named(id)));
+        }
+        // agent.kinds as the program reads it: a list in its environment wins over the file's, and Workroom does not
+        // change its own environment. Taken out of the file alone, the account would still be named, and the
+        // settings refused.
+        if let Some((named, settings::Source::Environment)) = before.get("agent.kinds") {
+            if named.split(',').map(str::trim).any(|w| w == id) {
+                return Err(no(
+                    409,
+                    format!(
+                        "the account {id} is named in agent.kinds by the environment variable WORKROOM_AGENT_KINDS, \
+                         which Workroom does not change: take {id} out of it and start Workroom again, then remove \
+                         the account"
+                    ),
+                ));
+            }
+        }
         let mut after = before.clone();
         after.put_account(id, None);
         if let Some(named) = before.file_value("agent.kinds") {
@@ -545,7 +643,8 @@ impl Engine {
             "base_url": was.base_url, "model": was.model, "api": was.api, "key_header": was.key_header,
             "context_tokens": was.context_tokens,
         });
-        let file = self.save_accounts(&before, &after, "settings.account.remove", detail)?;
+        let file =
+            self.save_accounts(&before, &after, "settings.account.remove", detail, Some(id))?;
         // A key goes with its account: one left behind would be given to an account of the same name made later.
         let key_said = match keys::remove(&self.home, id) {
             Ok(true) => {
@@ -669,8 +768,41 @@ impl Engine {
     }
 
     /// An account's table as written, or why `id` names none that can be changed.
+    /// What uses the account `id`, in words: each item not merged or discarded that runs as it or has a
+    /// conversation of it that could be resumed, and each named agent whose file names it.
+    fn account_users(&self, id: &str) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT id FROM tasks WHERE state NOT IN ('merged', 'discarded') AND (kind = ?1 OR id IN \
+                     (SELECT task_id FROM sessions WHERE agent = ?1 AND agent_session != '')) ORDER BY id",
+                    params![id],
+                )
+            })
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|r| r["id"].as_i64())
+            .map(|t| format!("item {t}"))
+            .collect();
+        if let Some(root) = crate::orgs::root() {
+            for org in crate::orgs::list(&root) {
+                for listed in org.agents {
+                    if let Some(a) = listed.agent.ok().filter(|a| a.account == id) {
+                        out.push(if org.id == crate::orgs::DEFAULT {
+                            format!("the named agent {}", a.id)
+                        } else {
+                            format!("the named agent {}/{}", org.id, a.id)
+                        });
+                    }
+                }
+            }
+        }
+        out
+    }
+
     fn written(&self, s: &Settings, id: &str) -> R<AccountText> {
-        if let Some(kind) = AgentKind::ALL.into_iter().find(|k| k.word() == id) {
+        if let Some(kind) = AgentKind::of_default_login(id) {
             return Err(no(
                 400,
                 format!(

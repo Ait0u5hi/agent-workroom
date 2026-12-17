@@ -205,7 +205,7 @@ export function Setup() {
     if (key === "task") {
       const prompt = form.prompt.trim();
       closeSetup();
-      if (!prompt || !st?.projects?.length) { go("cockpit"); return; }
+      if (!prompt || !st?.projects?.length) { go("overview"); return; }
       const rule = st?.agent?.rules?.edits ?? "ask";
       const edits = editsOptions(rule);
       const projectId = String(st.projects.some((p: any) => String(p.id) === form.project) ? form.project : st.projects[0].id);
@@ -218,7 +218,7 @@ export function Setup() {
     stepTo(i + 1);
   };
   const nextWords = i === 0 ? "Start setup" : key === "consent" ? (consent && !consent.accepted ? "I agree, continue" : "Continue")
-    : key === "task" ? (st?.projects?.length && form.prompt.trim() ? "Start the task" : "Open the cockpit") : "Continue";
+    : key === "task" ? (st?.projects?.length && form.prompt.trim() ? "Start the task" : "Open the Overview") : "Continue";
   const mark = ({ network: "agent.egress", rules: "rules." } as Record<string, string>)[key];
   const marked = (k: string) => !!mark && (mark.endsWith(".") ? k.startsWith(mark) : k === mark);
   const fileRows = (v?.settings ?? []).filter((r: any) => r.file_value !== null);

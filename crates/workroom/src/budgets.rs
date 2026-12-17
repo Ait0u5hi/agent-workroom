@@ -786,7 +786,9 @@ pub fn usage(conn: &Connection, by: &str, since: i64, tz: &TimeZone) -> Result<V
         let key = match by {
             "account" => text("account"),
             "org" => text("org"),
-            // The model the program said it used; empty when it said none (a turn still running, or one that failed).
+            // The model of the turn's last answer, as its program said it: the whole turn is counted under it, also
+            // when other answers of it (a fallback, a subagent's) were of another model. Empty when it said none (a
+            // turn still running, or one that failed).
             "model" => text("model"),
             "item" => format!("{:>8}", r["task_id"].as_i64().unwrap_or(0)),
             _ => zoned(r["started_ts"].as_i64().unwrap_or(0), tz)?
@@ -855,10 +857,16 @@ fn number(v: &Value) -> String {
     }
 }
 
+/// What the grouping by model is, said under its table.
+pub const LAST_MODEL: &str =
+    "Each turn is counted whole under the model of its last answer: a turn whose answers used more than one model \
+     is not split between them.\n";
+
 /// The rows of [`usage`] as a short table for a terminal.
 pub fn usage_table(by: &str, rows: &[Value]) -> String {
     let mut lines = vec![[
-        by.to_string(),
+        // A turn is under the model of its last answer, not split by model.
+        if by == "model" { "last model" } else { by }.to_string(),
         "turns".into(),
         "cost (USD)".into(),
         "in".into(),
@@ -1022,6 +1030,9 @@ pub fn main(args: &[String]) -> std::process::ExitCode {
             out.push_str("No turn has run since then.\n");
         } else {
             out.push_str(&usage_table(&by, &rows));
+            if by == "model" {
+                out.push_str(LAST_MODEL);
+            }
         }
         if !views.is_empty() {
             out.push_str("\nBudgets:\n");
@@ -1730,6 +1741,7 @@ mod tests {
         );
         assert_eq!(since_of("1700000000", &utc).unwrap(), 1_700_000_000);
         assert!(since_of("yesterday", &utc).is_err());
+        assert!(usage_table("model", &models).starts_with("last model"));
         let table = usage_table("account", &accounts);
         assert!(
             table.contains("unknown")

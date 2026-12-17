@@ -1,4 +1,4 @@
-// The Cockpit (what runs, what waits on the person, what just happened, a board of all work), Needs you (every agent
+// The Overview (what runs, what waits on the person, what just happened, a board of all work), Needs you (every agent
 // that waits, oldest first) and Tasks (every task, and the projects' table under it, views/Projects.tsx).
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { isChatProject, placeName } from "../lib/chats";
@@ -38,7 +38,7 @@ function needsOf(st: any): Task[] {
     .sort((a: Task, b: Task) => ORDER[stageOf(a)] - ORDER[stageOf(b)] || (a.state_ts ?? 0) - (b.state_ts ?? 0));
 }
 
-// What each waiting task asks, read once per set of open requests: the Cockpit shows the command or the question
+// What each waiting task asks, read once per set of open requests: the Overview shows the command or the question
 // itself, so it can be answered without opening the task. The set is known by the requests' ids, not by how many there
 // are: an agent that asks again right after an answer still has one request open, but a new one, and a card that kept
 // the old one would offer an Allow that answers nothing.
@@ -171,9 +171,9 @@ function Happened({ st }: { st: any }) {
 }
 
 const BOARD: [string, string, string][] = [["new", "Not started", ""], ["needs", "Needs you", "warn"], ["running", "Running", "info"], ["finished", "Finished today", "dim"]];
-export function Cockpit({ el }: { el: HTMLElement }) {
+export function Overview({ el }: { el: HTMLElement }) {
   const st = useAppState();
-  const [mode, setMode] = useState<"overview" | "board">("overview");
+  const [mode, setMode] = useState<"summary" | "board">("summary");
   useEffect(() => { el.classList.toggle("board-only", mode === "board"); }, [el, mode]);
   const tasks: Task[] = st?.tasks ?? [];
   const needs = useMemo(() => needsOf(st), [st]);
@@ -193,9 +193,9 @@ export function Cockpit({ el }: { el: HTMLElement }) {
   return (
     <>
       <div className="view-head">
-        <div><h1 className="text-balance">Cockpit</h1><p id="cockpit-sum" className="dim">{st ? `${tasks.length} task${tasks.length === 1 ? "" : "s"} across ${projects} project${projects === 1 ? "" : "s"} · ${running.length} running · ${needs.length + held} need${needs.length + held === 1 ? "s" : ""} you` : ""}</p></div>
-        <div className="seg" id="cockpit-mode" role="tablist">
-          <button data-mode="overview" className={mode === "overview" ? "on" : ""} type="button" onClick={() => setMode("overview")}>Overview</button>
+        <div><h1 className="text-balance">Overview</h1><p id="overview-sum" className="dim">{st ? `${tasks.length} task${tasks.length === 1 ? "" : "s"} across ${projects} project${projects === 1 ? "" : "s"} · ${running.length} running · ${needs.length + held} need${needs.length + held === 1 ? "s" : ""} you` : ""}</p></div>
+        <div className="seg" id="overview-mode" role="tablist">
+          <button data-mode="summary" className={mode === "summary" ? "on" : ""} type="button" onClick={() => setMode("summary")}>Summary</button>
           <button data-mode="board" className={mode === "board" ? "on" : ""} type="button" onClick={() => setMode("board")}>Board</button>
         </div>
       </div>
@@ -210,7 +210,7 @@ export function Cockpit({ el }: { el: HTMLElement }) {
         <div className="row"><button id="empty-add" className="primary" type="button" onClick={() => openProjectDialog()}>Add your first project</button><button id="empty-chat" type="button" onClick={() => newTask(CHAT)}>Or just ask an agent: quick chat</button><button id="empty-setup" type="button" onClick={() => openSetup()}>Go through setup</button></div>
       </div>
       <div id="no-tasks" className="empty-state" hidden={!hasProjects || tasks.length > 0}><span>No tasks yet. A task is a prompt plus a project: the agent works on a copy, you decide.</span><button id="no-tasks-new" className="primary" type="button" onClick={() => newTask()}>New task</button></div>
-      <div id="cockpit-overview" hidden={!!st && !hasProjects}>
+      <div id="overview-summary" hidden={!!st && !hasProjects}>
         <div id="needs-section">
           {confirmDialog}
           <h4 className="sec warn">Needs you · <span id="needs-n">{String(needs.length + held)}</span></h4>

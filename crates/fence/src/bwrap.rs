@@ -8,8 +8,9 @@
 //!   launcher's working directory is the socket's folder, which keeps clear of the 108-byte socket path limit)
 //! - the work copy writable at its own path, or read-only there when the request says so (`work_read_only`);
 //!   optionally a login folder writable at its own path
-//! - optionally a `socat` bridge inside the fence (127.0.0.1:8080 to the relay socket) and a
-//!   `systemd-run --user --scope` wrapper with memory and task limits
+//! - optionally a `socat` bridge inside the fence (127.0.0.1:8080 to the relay socket; with `workroom_port`,
+//!   127.0.0.1:8081 too, for Workroom's own tools) and a `systemd-run --user --scope` wrapper with memory and task
+//!   limits
 //!
 //! And the rules it keeps to:
 //!
@@ -42,7 +43,9 @@ pub const SANDBOX_EGRESS_SOCK: &str = "/run/workroom/relay.sock";
 pub const SANDBOX_PROXY_URL: &str = "http://127.0.0.1:8080";
 /// The bridge's second port, to the same relay socket. Workroom's own tools are reached on it
 /// (`proxy::LOCAL_PATH`), so that a connection to them is never one a program also uses for its model server on
-/// the first port: a connection joined to a model server is not read again by the proxy.
+/// the first port: a connection joined to a model server is not read again by the proxy. It is listened on only
+/// when the request asks for it ([`Spec::workroom_port`]): a session with Workroom's tools has the port taken, and
+/// a program of its own cannot listen there.
 pub const SANDBOX_WORKROOM_URL: &str = "http://127.0.0.1:8081";
 pub const SANDBOX_HOME: &str = "/tmp/home";
 pub const DEFAULT_MEMORY_MAX: &str = "512M";
@@ -70,10 +73,17 @@ pub const NEEDED: [&str; 17] = [
     "--setenv",
 ];
 
-/// The script the fenced command is wrapped in when the bridge is on: it starts `socat` from the fence's two loopback
-/// ports (8080, and 8081 for Workroom's own tools) to the one relay socket, waits until both answer (at most a
-/// second), then runs the command. Both lead to the same proxy: the second port reaches nothing the first does not.
+/// The script the fenced command is wrapped in when the bridge is on: it starts `socat` from the fence's loopback
+/// port 8080 to the relay socket, waits until it answers (at most a second), then runs the command.
 const SOCAT_WRAPPER: &str = "socat TCP-LISTEN:8080,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/workroom/relay.sock </dev/null >/dev/null 2>&1 &\n\
+i=0\n\
+while [ \"$i\" -lt 50 ]; do\n  if socat -u OPEN:/dev/null TCP:127.0.0.1:8080 2>/dev/null; then break; fi\n  i=$((i + 1))\n  sleep 0.02\ndone\n\
+exec \"$@\"\n";
+
+/// The same with the second port ([`SANDBOX_WORKROOM_URL`], 8081, for Workroom's own tools) to the same relay
+/// socket: it waits until both answer. Both lead to the same proxy: the second port reaches nothing the first does
+/// not.
+const SOCAT_WRAPPER_WORKROOM: &str = "socat TCP-LISTEN:8080,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/workroom/relay.sock </dev/null >/dev/null 2>&1 &\n\
 socat TCP-LISTEN:8081,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/workroom/relay.sock </dev/null >/dev/null 2>&1 &\n\
 i=0\n\
 while [ \"$i\" -lt 50 ]; do\n  if socat -u OPEN:/dev/null TCP:127.0.0.1:8080 2>/dev/null && socat -u OPEN:/dev/null TCP:127.0.0.1:8081 2>/dev/null; then break; fi\n  i=$((i + 1))\n  sleep 0.02\ndone\n\
@@ -548,6 +558,9 @@ pub struct Spec {
     pub env: BTreeMap<String, String>,
     /// Start the `socat` bridge inside the fence and point `HTTP_PROXY` at it. Needs a relay socket.
     pub socat_bridge: bool,
+    /// With the bridge, listen on its second port too ([`SANDBOX_WORKROOM_URL`]), for Workroom's own tools. Only a
+    /// session that has them asks: the port is then taken inside the fence. Needs the bridge.
+    pub workroom_port: bool,
     /// Wrap the whole thing in a systemd scope with limits.
     pub scope: Option<Scope>,
     /// A `node` program to show inside the fence at `/usr/local/bin/node`: the real, absolute path of a file
@@ -627,6 +640,9 @@ impl Spec {
         }
         if self.socat_bridge {
             add(&["--socat-bridge".as_ref()]);
+        }
+        if self.workroom_port {
+            add(&["--workroom-port".as_ref()]);
         }
         if let Some(node) = &self.node_bin {
             add(&["--node-bin".as_ref(), node.as_os_str()]);
@@ -870,6 +886,9 @@ pub fn build_argv(
     if spec.socat_bridge && spec.relay.is_none() {
         return refused("the socat bridge needs a relay socket".to_string());
     }
+    if spec.workroom_port && !spec.socat_bridge {
+        return refused("the bridge's second port needs the bridge".to_string());
+    }
     let bwrap = spec.bwrap_path();
     if !bwrap.is_absolute() {
         return refused(format!(
@@ -1054,7 +1073,12 @@ pub fn build_argv(
     }
 
     if spec.socat_bridge {
-        push(&mut argv, &["/bin/sh", "-c", SOCAT_WRAPPER, "_"]);
+        let wrapper = if spec.workroom_port {
+            SOCAT_WRAPPER_WORKROOM
+        } else {
+            SOCAT_WRAPPER
+        };
+        push(&mut argv, &["/bin/sh", "-c", wrapper, "_"]);
     }
     argv.extend(cmd.iter().cloned());
     Ok(argv)
@@ -1813,6 +1837,17 @@ mod tests {
         assert!(argv
             .windows(3)
             .any(|w| w == ["--setenv", "HTTP_PROXY", SANDBOX_PROXY_URL]));
+        // The second port is listened on only when it is asked for.
+        assert_eq!(argv[n - 4], SOCAT_WRAPPER);
+        assert!(!argv[n - 4].contains("8081"));
+        s.workroom_port = true;
+        let argv = list(&s, &["node", "agent.js"], &fds(), &Caps::default()).expect("a list");
+        assert_eq!(argv[n - 4], SOCAT_WRAPPER_WORKROOM);
+        assert!(argv[n - 4].contains("TCP-LISTEN:8081,bind=127.0.0.1"));
+        s.socat_bridge = false;
+        assert!(
+            why(list(&s, &["/bin/true"], &fds(), &Caps::default())).contains("needs the bridge")
+        );
     }
 
     #[test]

@@ -43,6 +43,26 @@ it offers when Workroom asked it at start (`initialize`), its default named by t
 "Default (Opus 5.5)". An agent that says nothing before it is signed in (Antigravity and Copilot) offers its default
 only in the form; its models are in the task's reply box from its first turn.
 
+### What new work runs as
+
+`agent.default` names which of them new work runs as when nobody chooses: a task made with the form's first choice, a
+quick chat, an item a webhook, a schedule or another item makes, a chat carried into a task, a new named agent and the
+agents an example workflow adds. It is the word of the program `agent.kind` runs or one that `agent.kinds` offers;
+anything else is refused, as is taking that account out of the offer or removing it while it is the default. Empty, it
+is what each project runs. A person with a paid sign-in and a model server of their own picks here which one runs
+unless they choose, so a sign-in is never used for work nobody pointed at it. The New task form lists the default
+first; the Accounts page marks it ("New work runs as it"), makes another offered one it ("Use for new work"), and the
+Add dialog's "Use it for new work" does both in one write (`"default": true` with `"offer": true` on
+`POST /api/accounts`). It is switched on there when what new work runs as now could not run: no sign-in, or one that
+`agent.login_file = none` keeps from agents. Changing it widens nothing, so "Before you start" does not ask again.
+
+```
+workroom config set agent.default local    # the account [accounts.local], offered in agent.kinds
+```
+
+With `agent.login_file = none`, the Accounts and Agents pages say the program's own login gives agents no sign-in,
+whatever the program says of this machine, and offer no sign-in command for it.
+
 Every agent named is looked for when Workroom starts. One whose program is not installed is left out with a warning,
 in the terminal and in `workroom doctor`: tasks are not offered it until it is installed and Workroom starts again.
 Any other fault in its settings still stops the start. Each agent offered, with its program, sign-in and network
@@ -58,7 +78,8 @@ each task which one it runs as.
 
 Each kind's own default login is an account without being written anywhere, named by the kind's word: `claude` is
 Claude Code signed in at `~/.claude`, as before there were accounts. Settings and tasks from before keep working
-unchanged. A second login is a table in the settings file, named by a short id (lower-case letters, digits and dashes):
+unchanged. So no account has the id of such a kind (`claude`, `antigravity`, `copilot`, `acp`); `hermes` has no
+default login (Hermes Agent runs only as an account), so an account may be named `hermes`. A second login is a table in the settings file, named by a short id (lower-case letters, digits and dashes):
 
 ```
 [accounts.work]
@@ -72,7 +93,7 @@ login_dir = "~/.claude-work"
 | `kind` | `claude`, `copilot`, `antigravity`, `acp` or `hermes` |
 | `label` | What you call it, shown where a task chooses its agent. Without one: the program's name and the id |
 | `login_dir` | The program's own folder for this login. Claude Code and Copilot CLI only |
-| `program` | The program, when it is not the kind's own as found on `PATH`. An `acp` account needs it |
+| `program` | The program, when it is not the kind's own as found on `PATH`. An `acp` account needs it, and runs it with no words after it, no sign-in file and no network: what `agent.args`, `agent.login_file` and `agent.egress` say for `agent.kind = "acp"` is that other program's, and an account has no keys of its own for them yet |
 | `base_url` | For a [local-model account](#local-models): the address of your own model server. Claude Code and Hermes Agent (which needs it) only, and never with `login_dir` |
 | `model` | For a local-model account: the model's name as its server knows it |
 | `context_tokens` | For a local-model account: how many tokens the model takes, as a number (`context_tokens = 131072`). Optional; from 1024 to 10000000 |
@@ -92,7 +113,8 @@ How each program holds a second login:
 
 A login folder is given as an absolute path or from your home folder (`~/NAME`). It lies inside your home folder, is
 not the home folder itself, and meets neither Workroom's data folder nor a project, by its name or by where a link
-leads. It is not the kind's default folder, which is the kind's own account already, and two accounts cannot name the
+leads: a project of the settings file or one Workroom knows, and the other way round, a folder that holds or lies in
+an account's login folder is not added as a project (nor started with git, whose first commit would take the sign-in). It is not the kind's default folder, which is the kind's own account already, and two accounts cannot name the
 same login. It need not be there yet: the program makes it when you sign in.
 
 **Signing in is yours.** Workroom shows the command with the account's folder in it; you run it in your own terminal
@@ -105,11 +127,12 @@ file is there.
 its label; "Before you start" asks again first, naming the account and its sign-in file. The task's sandbox is shown
 that account's sign-in file, read-only, in the place where the default login's would be, and nothing of any other
 login. What holds for the default sign-in holds for it: the wall and the rule that refuses a request naming the
-sign-in, taking it out before the prompt for a program without a wall. No tool folder (`agent.tools`) may hold or lie
-in any account's login folder, whichever account an agent runs as. An account whose sign-in file is not there runs
-with no sign-in, and the program says so; it is never given the default login in its stead. Workroom never moves a
-task from one account to another, for a limit that is used up or for any other reason, and spreads no work across
-accounts by itself. A task made for an account that is no longer in the settings, or no longer named in
+sign-in, taking it out before the prompt for a program without a wall. No tool folder (`agent.tools`) and no
+read-only bind (`agent.extra_ro`) may hold or lie in any account's login folder or sign-in file, whichever account an
+agent runs as. An account whose sign-in file is not there runs
+with no sign-in, and the program says so; it is never given the default login in its stead. Workroom moves a task
+from one account to another in one case only, the one you set up: an account of `agent.fallback` that reached its
+usage limit (below). It never does for a budget or any other reason, and spreads no work across accounts otherwise. A task made for an account that is no longer in the settings, or no longer named in
 `agent.kinds`, does not start, and its check does not run. An account takes its kind's network list, and the
 project's tool folders, other folders and rules.
 
@@ -121,12 +144,19 @@ resets; paid overage does not count). The turn ends, and Workroom:
 - keeps the account resting until that time, says so on the item and in the record (`account.rest`), and shows it on
   the account (`resting_until` in `/api/accounts`); when the program gives no time, it rests for an hour;
 - refuses to start another turn on the account while it rests, saying until when, as a used-up budget does, so no
-  turn is sent only to be turned away;
+  turn is sent only to be turned away. A message you write to an item that runs on it waits in the item's line
+  instead, as it does while a turn runs, and goes by itself once the limit has reset;
 - starts the cut turn again by itself 15 seconds after the reset, in the same conversation and on the same account,
   once. Until then nothing that follows a turn runs for it (the check, the workflow's outcome, a message that waits).
   A turn started on the item meanwhile, on another account, takes over from it.
 
-It still never moves the item to another account.
+**Going on with another account (`agent.fallback`).** Off unless you list accounts, in order: `claude,work,b`.
+An item whose account is in the list and rests goes on, before its next turn, with the next account of the list that
+does not rest and that `agent.kinds` offers for its project, going round from its own. Its cut turn starts again at
+once, not at the reset. The move is in the record (`task.account_fallback`, from and to) and on the item, and the
+item stays on the new account afterwards. A conversation is kept by the account it was had with, so the other
+account starts a new one, in the same work copy and branch, and its agent is told it was moved and should look at
+what is there first. With no list, or no account free, the item waits for its own account's reset, as above.
 
 ### Local models
 
@@ -151,12 +181,14 @@ context_tokens = 131072
   either. A plain HTTP server is reached through the sandbox's own address, which the proxy outside joins to your
   server; the agent is never told the server's address. An HTTPS server is the one place on the task's network list,
   and its certificate must be one Claude Code accepts (it carries its own list of authorities, so a self-signed
-  certificate does not pass).
+  certificate does not pass). A server on this machine is named by its address (`127.0.0.1`) or `localhost`:
+  another name that resolves to this machine is not joined to it.
 - No sign-in file is shown to it. Claude Code is started with `ANTHROPIC_BASE_URL`, a placeholder in
   `ANTHROPIC_AUTH_TOKEN` (`workroom-local-model-no-key`, which is no secret), and your model in `ANTHROPIC_MODEL`
   and in the names it maps its own model words to (`ANTHROPIC_DEFAULT_OPUS_MODEL`, `..._SONNET_MODEL`,
   `..._HAIKU_MODEL`, and `ANTHROPIC_SMALL_FAST_MODEL`), so whatever the Model menu says, the server is asked for the
-  one model. None of these is set for an account with a sign-in.
+  one model: a model a task or its named agent chooses is not passed to Claude Code (`--model`) on such an account.
+  None of these is set for an account with a sign-in.
 - `context_tokens` says how many tokens your model takes, and is worth setting: Claude Code does not ask a server
   for that, and for a model it does not know it assumes a size of its own. Claude Code 2.1.346 assumed 1,000,000
   tokens for a model on a llama.cpp server that allowed 131,072, so it would send a long conversation whole, and
@@ -264,7 +296,8 @@ taken out. The answer goes back as its bytes arrive, so a streamed answer stream
   the check off. For a gateway signed by an authority of your own that the system does not know, start Workroom with
   `WORKROOM_EXTRA_ROOTS=/path/to/authorities.pem`: the certificates in that file are trusted as well. It only adds;
   it is a deliberate way in, also used by the tests, and `workroom doctor` says every time that it is set and which
-  file it names. (The system's store is found as OpenSSL finds it, so `SSL_CERT_FILE` and `SSL_CERT_DIR` move it.)
+  file it names. (The system's store is found as OpenSSL finds it, so `SSL_CERT_FILE` and `SSL_CERT_DIR` put
+  another in its place; `workroom doctor` says when either is set.)
 - Usage is `known: false` with why: no request says what is left of a key's budget without an administrator's key
   or spending from it, and Workroom sends the key only with a task's own requests. Look on the provider's own page.
 
@@ -286,8 +319,8 @@ Accounts are listed and changed over the API, and each change is in the record, 
 |---|---|
 | `GET /api/accounts` | Every account, the default logins included: id, label, kind, whether the program is found and its version, the login folder written from the home folder, `signed_in` (`yes`, `no` or `unknown`; `none` for a local-model account and for one with an API key), `expires` where Claude Code gives it, the sign-in command, `base_url`, `model` and `context_tokens` (a number, or null when not set) of a local-model account, `api`, `key_header` and `key` (what is told of the key, never the key) of an account with an API key, `usage` (below), whether it is a kind's default, and whether a task can choose it now |
 | `POST /api/accounts` | Add one: `{"id", "kind", "label", "login_dir", "program", "base_url", "model", "api", "key_header", "context_tokens"}`, the last a number. A `key` sent here is not taken |
-| `POST /api/accounts/ID` | Change one; a key left out stays as it is |
-| `POST /api/accounts/ID/remove` | Take one out of the file, and out of `agent.kinds` there. The login folder is not touched; a key kept for it is removed |
+| `POST /api/accounts/ID` | Change one; a key left out stays as it is. Its `kind` (and an `acp` account's `program`) is not changed while an item not merged or discarded runs as it or has a conversation of it, or a named agent names it: the new program would resume the old one's conversations. Add another account instead |
+| `POST /api/accounts/ID/remove` | Take one out of the file, and out of `agent.kinds` there. The login folder is not touched; a key kept for it is removed. Refused while the environment's `WORKROOM_AGENT_KINDS` names it, which Workroom does not change |
 | `POST /api/accounts/ID/key` | Keep the key of an account with an API key: `{"key": "..."}`. The answer says what is told of it, not the key |
 | `POST /api/accounts/ID/key/remove` | Take the key away |
 
@@ -414,7 +447,9 @@ When organizations get such keys, they will only narrow.
   This holds for the built-in organization's optional `org.md` too.
 - One named agent's file that is wrong, or that names an account this machine does not have: that agent is left out,
   with what is wrong; the organization and its other agents are used.
-- A folder in `orgs/` with no `org.md`, or whose name is not a short id, is listed with that said.
+- A folder in `orgs/` with no `org.md`, or whose name is not a short id, is listed with that said. A folder with no
+  `org.md` is what removing an organization leaves when you keep other files in it: adding an organization with that
+  id makes it in that folder, with those files.
 
 `GET /api/orgs` and `workroom config orgs` list every organization with each such file and what is wrong with it;
 the command ends with 1 when there is one. A running Workroom reads the files each time it needs them, so a mended
@@ -432,6 +467,10 @@ org = "newsroom"
 workroom config project /srv/work/letter set org newsroom    # refused when there is no such organization to use
 workroom config project /srv/work/letter unset org           # back in the built-in one
 ```
+
+A project that names a workflow for its new tasks (`workflow = "ID"`) is put only in an organization that has a
+workflow of that id it can use: elsewhere no task of it could be made. The change is refused, from the page and the
+command line, with the reason; name another workflow first, or none.
 
 A task is made in its project's organization and can be started as one of that organization's named agents, not as
 another's. A quick chat has no project of yours, so it is in the built-in organization, unless the request that
@@ -458,10 +497,10 @@ Over the API, each change in the record, by the person:
 | `GET /api/orgs` | Every organization: `id`, `name`, `about`, `notes`, its `agents` as `GET /api/agents` gives them, each without a `file`, the ids of the `projects` in it, its `folder`, whether it is the built-in one, and `problems`: each file that is not used (`file`, from the settings folder, and `problem`) |
 | `POST /api/orgs` | Make one: `{"id", "name", "about", "notes"}`. Without an id it is named after its name. Writes `orgs/ID/org.md` and makes `agents/` and `workflows/` beside it |
 | `POST /api/orgs/ID` | Change `name`, `about` or `notes`; a key left out stays. For `default` this writes its `org.md` the first time |
-| `POST /api/orgs/ID/remove` | Remove its `org.md` and its named agents' files; the record keeps what each said. Refused while a project is in it, and for `default`. Other files you keep in the folder are left, and the folder with them |
+| `POST /api/orgs/ID/remove` | Remove its `org.md` and its named agents' files; the record keeps what each said. Refused while a project is in it, and for `default`. Other files you keep in the folder are left, and the folder with them; `POST /api/orgs` with the same id makes the organization there again, with them |
 | `GET /api/orgs/ID/agents`, `POST /api/orgs/ID/agents`, `POST /api/orgs/ID/agents/AGENT`, `POST /api/orgs/ID/agents/AGENT/remove` | The organization's named agents, as the [`/api/agents` requests below](#named-agents) are for the built-in one |
 | `GET /api/agents?project=N` | The named agents a task on project N can be started as: those of its organization |
-| `POST /api/projects/N/org` | Put project N in an organization: `{"org": "newsroom"}`, or `default` |
+| `POST /api/projects/N/org` | Put project N in an organization: `{"org": "newsroom"}`, or `default`. Refused (409) when the project names a workflow that organization does not have or cannot use |
 
 `workroom config` writes only which organization a project is in; to make or change an organization without the API,
 make the folder and write the files. A change made in a text editor is not in the record; what a task was made with
@@ -519,7 +558,7 @@ Over the API, each change in the record, by the person (`named_agent.add`, `name
 | `GET /api/agents` | The named agents of the built-in organization: `agents`, each an agent as `id`, `name`, `about`, `kind`, `account`, `model`, `effort`, `mode`, `tools` and `instructions`, with its `file` and `ok: true`; one that cannot be used is there as only `id`, `file`, `ok: false` and `problem`, saying why; with the `org` whose agents these are, the `folder`, the `kinds` (each kind's word and name) and the `modes` |
 | `GET /api/agents?project=N` | The same of the named agents a task on project N can be started as: those of its [organization](#organizations) |
 | `POST /api/agents` | Make one: `{"name", "about", "kind", "account", "model", "effort", "mode", "tools", "messages", "instructions"}`, `tools` a list of ids, `messages` one of `both`, `send`, `receive`, `off` (empty is `both`). `name` and `kind` are needed; the others may be left out and are then empty |
-| `POST /api/agents/ID` | Change one, `ID` being its id; a key left out is emptied, except `account`, which stays while its `kind` stays, `tools`, which stays whatever the kind, and `messages`, which stays too, so a page that does not know it widens nothing. An `id` in the JSON is not read. The answer says `same` when the file would not change |
+| `POST /api/agents/ID` | Change one, `ID` being its id; a key left out is emptied, except `account`, which stays while its `kind` stays, `tools`, which stays whatever the kind, and `messages`, which stays too when left out or `null`, so a page that does not know it widens nothing (a value that is not a word is refused). An `id` in the JSON is not read. The answer says `same` when the file would not change |
 | `POST /api/agents/ID/remove` | Take one out: its file is removed and the record keeps its whole text |
 
 A new agent's id is made from its `name`: lower-case letters, digits and dashes, at most 40 characters, and when a
@@ -587,12 +626,16 @@ the work copy, `/usr`, the tool folders, and its own file, which is shown read-o
 `/opt/workroom/mcp-programs/ID/NAME` when it lies in none of those. Only that one file is shown, not its folder: a
 server made of several files belongs in a tool folder (`agent.tools`), named by its bare name. It has no network but
 the task's own list, through the same proxy. A program whose path lies among private files (`~/.ssh`, `~/.config`,
-Workroom's data folder, any account's login folder) is refused.
+Workroom's data folder, any account's login folder) is refused. So is one the sandbox could not run, as the agent
+program is: a bare name whose file on PATH is a link to a place the sandbox does not show (a link in `/usr/local/bin`
+into a home folder), and a script whose runner (`#!/usr/bin/env node`) is in neither `/usr` nor a tool folder.
 
 **A remote tool adds one place to one task's network.** Its host and port join the network list of a task whose
 agent names it, and of no other task: not of the same project's other agents, and not of an agent that does not list
-it. The agent's commands and other tools can reach that place too, as any place on the list. Workroom sends the
-server nothing itself and adds no header.
+it. For an ACP agent the place is opened only once the program has said that it takes remote tools (below), before
+its first prompt; one that does not take them is not given the tool, and its sandbox does not reach the place. The
+agent's commands and other tools can reach an opened place too, as any place on the list. Workroom sends the server
+nothing itself and adds no header.
 
 **No other server gets in.** Claude Code is started with `--mcp-config` naming a list Workroom wrote
 (`/opt/workroom/mcp/servers.json`, read-only in the sandbox) and `--strict-mcp-config`, so it loads those servers
@@ -606,7 +649,9 @@ offered to that program.
 **Every call asks first.** A call of an MCP tool comes to the same rules as any other tool. Claude Code names it
 `mcp__ID__TOOL`, which is one of the "other tools" (`rules.other_tools`, `ask` by default): you are asked, with the
 tool's name and its input; "Always allow" holds for that tool of that server, in the task or in every task of the
-project, and can be taken back in the project's settings; `deny` refuses them all. An ACP agent's request comes by
+project, and can be taken back in the project's settings; `deny` refuses them all. Changing or removing a tool takes
+out every "always allow" for its tools (`mcp__ID__...`), of every task and project, and the record's
+`settings.mcp.change` or `.remove` says how many (`grants_dropped`): they were given for what the tool was. An ACP agent's request comes by
 the kind the agent gives it, usually `other`. Under the wall, Claude Code's hook is asked before an MCP tool's call
 as before any other, and a request that names the sign-in is refused by rule.
 
@@ -713,9 +758,14 @@ hands on to one, as from version 1.0.4, and reads three places from it: the code
 package manager records for that code (`~/.hermes/installs/KEY/facts.json`), and the Python that environment was made
 from. Only those folders are shown in the sandbox, read-only, at their own paths; nothing else of `~/.hermes` is,
 so the keys and sign-ins Hermes keeps there (`.env`, `auth.json`), its settings and its memory stay outside. An
-install whose folders are your home folder, `~/.hermes` itself, or hold or meet such a file, a login folder or
-Workroom's data folder is refused, as is a launcher Workroom cannot read. Workroom never runs the launcher: it
-starts the environment's Python with Hermes' own start-up and `acp` (`python -I -c ... acp`).
+install whose folders are your home folder, `~/.hermes` itself, or hold or meet such a file (at any depth: each
+folder is looked through whole, without following links, down to 40 folders and through 300,000 entries, and one
+past that is refused), a login folder or Workroom's data folder is refused, as is a launcher Workroom cannot read.
+Such an install leaves its account out, with why, in the terminal and in `workroom doctor`, as a program that is not
+installed does; every other agent is offered as before. The folders are checked so again before every turn, and the
+environment's Python must still be there: a turn is refused when a key file has been written into one since. Workroom
+never runs the launcher: it starts the environment's Python with Hermes' own start-up and `acp` (`python -I -c ...
+acp`).
 
 **Its settings for the task come from Workroom.** Before each turn Workroom writes Hermes' managed settings (a
 `config.yaml` that wins over any setting of the user's) into its data folder and shows them read-only at
@@ -760,7 +810,9 @@ Each turn is one run of the program behind the session's fence, as with Claude C
    `edit`, `delete` and `move` are file changes, `execute` is a command, `read`, `search` and `think` only read, and the
    rest are other tools. The rules answer, or the person does in the page, and Workroom picks the agent's option that
    allows or refuses once. "Always allow" in the page is remembered for that kind of call in the task, or in every
-   task of the project; on `execute` it can hold only for commands that start with the same words.
+   task of the project; on `execute` it can hold only for commands that start with the same words. An `execute`
+   call that gives its command as a list of words is one program run with those words, and is judged so: a `;` or
+   `|` among them is a word the program gets, never the start of another command.
 7. When the prompt ends, Workroom closes the program's input, brings the work back and commits it.
 
 Workroom's note says where the agent runs and how its work comes back. It does not ask an agent to report its

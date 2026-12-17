@@ -72,7 +72,7 @@ try {
   // Settings: seen and changed on the page, saved to the file, used without a restart.
   fs.mkdirSync(`${base}/tools/bin`, { recursive: true });
   await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
-  ok(await b.evaluate("document.querySelectorAll('#settings .setting:not([data-key^=\"browser.\"])').length") === 19 && /given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "the Settings panel lists every setting and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));
+  ok(await b.evaluate("document.querySelectorAll('#settings .setting:not([data-key^=\"browser.\"])').length") === 22 && /given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "the Settings panel lists every setting and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));
   ok(await b.evaluate("!document.querySelector('[data-key=home] input')"), "the data folder is not changed from the page");
   ok(await b.evaluate("[...document.querySelectorAll('#settings-nav [data-section]')].map((x) => x.textContent.replace(/\\d+$/, '')).join(',')") === "General,Agent,Network,Rules,Files and projects"
     && await b.evaluate("document.querySelectorAll('#settings .settings-sec:not([hidden])').length") === 1, "Settings is in sections, one shown at a time", await b.text("#settings-nav"));
@@ -137,8 +137,8 @@ try {
   await b.evaluate("document.querySelector('#toast').hidden = true"); await shot("first-project.png");
   await b.click("#pc-add"); await b.until("document.querySelector('#project-check').hidden && document.querySelectorAll('#projects .project').length === 1", "the project to be added");
   // The project's check: the person writes the command beside the project, in the Tasks view.
-  await b.evaluate("location.hash = 'cockpit'"); await b.wait("#no-tasks:not([hidden])", 5000);
-  ok(/No tasks yet/.test(await b.text("#no-tasks")) && /Nothing here/.test(await b.text("#board")), "with a project and no task, the Cockpit says so with a New task button, and the board's columns say they are empty", await b.text("#view-cockpit"));
+  await b.evaluate("location.hash = 'overview'"); await b.wait("#no-tasks:not([hidden])", 5000);
+  ok(/No tasks yet/.test(await b.text("#no-tasks")) && /Nothing here/.test(await b.text("#board")), "with a project and no task, the Overview says so with a New task button, and the board's columns say they are empty", await b.text("#view-overview"));
   await b.evaluate("location.hash = 'tasks'"); await b.wait("#project-table .check-command", 5000);
   ok(/No tasks yet/.test(await b.text("#task-table")) && await b.text("#task-table .empty-state button") === "New task", "the Tasks view with no task says so, with one button", await b.text("#task-table"));
   await b.type("#project-table .check-command", "test -f a.txt"); await b.click("#project-table .check-save");
@@ -215,17 +215,17 @@ try {
   await b.click("#settings-close");
   await b.evaluate("Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })");
   await b.click("#act-start");
-  // The Cockpit shows what the agent asks, and answers it without opening the task.
-  await b.evaluate("location.hash = 'cockpit'");
+  // The Overview shows what the agent asks, and answers it without opening the task.
+  await b.evaluate("location.hash = 'overview'");
   await b.wait(".need[data-task='2'] .need-always", 30000);
   await b.until("document.title.startsWith('(1) ')", "the title to count the request");
   await b.until("window.__notes.length > 0", "the notification");
   const notes = await b.evaluate("window.__notes");
   ok(/^Two asks to use Write$/.test(notes[0][0]) && /a\.txt/.test(notes[0][1]), "a request that waits is counted in the tab's title, and is a notification while the page is not in view", JSON.stringify(notes));
   await b.evaluate("delete document.hidden");
-  ok(/asks to edit/.test(await b.text(".need[data-task='2']")) && /a\.txt/.test(await b.text(".need[data-task='2']")), "the Cockpit says what a waiting agent asks", await b.text("#needs-cards"));
+  ok(/asks to edit/.test(await b.text(".need[data-task='2']")) && /a\.txt/.test(await b.text(".need[data-task='2']")), "the Overview says what a waiting agent asks", await b.text("#needs-cards"));
   ok(/One/.test(await b.text("[data-col=new]")) && await b.evaluate("document.querySelector('#needs-count').textContent") === "1", "the board and the left column say where each task stands", await b.text("#board"));
-  await shot("cockpit.png");
+  await shot("overview.png");
   // On a phone the page opens on what needs you, with a tab bar instead of the left column.
   await b.viewport(390, 844); await b.evaluate("location.hash = 'needs'");
   await b.wait("#needs-list .need[data-task='2'] .need-allow", 10000);
@@ -267,7 +267,7 @@ try {
   await b.click("[data-slot=dropdown-menu-content] [data-view=sandbox]"); await b.until(`location.hash === '#sandbox' && !document.querySelector('${SHEET}')`, "the sandbox from the corner menu");
   await b.click("#tab-more"); await b.wait(`${SHEET} #settings-open`, 5000); await b.click("#settings-open"); await b.wait("#settings:not([hidden])", 5000);
   ok(true, "Settings opens from More on a phone"); await b.click("#settings-close");
-  await b.viewport(); await b.evaluate("location.hash = 'cockpit'"); await b.wait(".need[data-task='2'] .need-always", 10000);
+  await b.viewport(); await b.evaluate("location.hash = 'overview'"); await b.wait(".need[data-task='2'] .need-always", 10000);
   await b.click(".need[data-task='2'] .need-always");
   await b.evaluate("location.hash = 'task-2'"); await b.until("!document.querySelector('#task').hidden", "the task to open from the address");
   await b.wait(".q-own", 20000); await b.type(".q-own", "gamma"); await shot("question.png"); await b.click(".q-send"); await ready();
@@ -330,7 +330,7 @@ try {
 
   // Jump: a command menu under the box. Typing narrows tasks and commands; arrows move; Enter takes the marked one.
   const key = (k) => b.evaluate(`document.querySelector('#jump').dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true }))`);
-  await b.evaluate("location.hash = 'cockpit'"); await b.type("#jump", "");
+  await b.evaluate("location.hash = 'overview'"); await b.type("#jump", "");
   await b.wait("#jump-menu:not([hidden]) .jump-item", 5000);
   ok(await b.evaluate("document.querySelectorAll('#jump-menu [data-command]').length") >= 8 && /Settings/.test(await b.text("#jump-menu")), "the jump box opens a menu of tasks and commands", await b.text("#jump-menu"));
   await b.type("#jump", "one");
@@ -386,13 +386,13 @@ try {
   await b.until("document.querySelector('#t-state').textContent === 'turn failed'", "the failed turn", 40000);
   await b.until("!document.querySelector('#act-retry').hidden && document.querySelector('#act-merge').hidden", "the buttons of a failed turn");
   ok(/ended with code 3/.test(await b.text("#t-note")) && !/ready for you/.test(await b.text("#details")), "a failed turn says so, and offers Retry instead of Finish", await b.text("#details"));
-  await b.evaluate("location.hash = 'cockpit'"); await b.wait(`.need[data-task='${failing}'] .need-retry`, 10000);
-  ok(/turn failed/.test(await b.text(`.need[data-task='${failing}']`)) && !/Finish/.test(await b.text(`.need[data-task='${failing}']`)), "the Cockpit card of a failed turn says so and offers Retry", await b.text(`.need[data-task='${failing}']`));
+  await b.evaluate("location.hash = 'overview'"); await b.wait(`.need[data-task='${failing}'] .need-retry`, 10000);
+  ok(/turn failed/.test(await b.text(`.need[data-task='${failing}']`)) && !/Finish/.test(await b.text(`.need[data-task='${failing}']`)), "the Overview card of a failed turn says so and offers Retry", await b.text(`.need[data-task='${failing}']`));
   await b.click(`.need[data-task='${failing}'] .need-retry`);
   await b.until(`fetch("/api/tasks/${failing}").then((r) => r.json()).then((v) => v.turns.length === 2 && v.turns[1].prompt === "fail" && v.turns[1].state !== "running")`, "the retried turn", 40000);
   ok(true, "Retry sends the failed turn's prompt again");
   // The page hears of the retried turn's end from the live connection and reads its state again: wait for that.
-  await b.evaluate("location.hash = 'cockpit'");
+  await b.evaluate("location.hash = 'overview'");
   await b.until(`document.querySelector('#board .bcard[data-task="${failing}"]')?.dataset.stage === "failed"`, "the board to show the retried turn's end", 10000);
   ok(await b.evaluate(`document.querySelector('#board .bcard[data-task="${failing}"]')?.dataset.stage`) === "failed" && /turn failed/.test(await b.text(`#board .bcard[data-task="${failing}"]`)), "on the board a failed turn is marked as failed, not as your turn", await b.text("#board"));
 
@@ -552,7 +552,7 @@ try {
   const closeAll = "document.querySelectorAll('.overlay').forEach((o) => (o.hidden = true)); document.querySelector('#task')?.classList.remove('info-open'); document.querySelector('#toast').hidden = true; document.activeElement?.blur()";
   for (const [w, h] of [[320, 568], [390, 844]]) {
     await b.viewport(w, h);
-    const places = [["needs", "location.hash = 'needs'"], ["cockpit", "location.hash = 'cockpit'"], ["tasks", "location.hash = 'tasks'"],
+    const places = [["needs", "location.hash = 'needs'"], ["overview", "location.hash = 'overview'"], ["tasks", "location.hash = 'tasks'"],
       ["record", "location.hash = 'record'"], ["sandbox", "location.hash = 'sandbox'"],
       ["the task's conversation", `location.hash = 'task-${wide}'`], ["the task's review", "document.querySelector('#tabs [data-tab=changes]').click()"],
       ["the task's record", "document.querySelector('#tabs [data-tab=record]').click()"], ["the task's details", "document.querySelector('#tabs [data-tab=session]').click(); document.querySelector('#t-info').click()"],
@@ -615,7 +615,8 @@ try {
   await b.click("#queue .q-now"); await b.until("/from the queue/.test(document.querySelector('#stream').textContent)", "the waiting message to go", 30000);
   ok(await b.evaluate("document.querySelector('#queue').children.length") === 0, "after a stop a waiting message is held, and Send now sends it");
   // How full the conversation is: numbers by a ring, and words in its menu.
-  await b.until("!document.querySelector('#cm-ctx').hidden", "the context ring", 30000);
+  // The ring is drawn from the newest turn's numbers, so it can go and come back while the sent message's turn starts.
+  await b.until("/K \\//.test(document.querySelector('#cm-ctx')?.innerText ?? '')", "the context ring", 30000).catch(() => {});
   ok(/K \/ 400K/.test(await b.text("#cm-ctx")), "the context ring says the tokens in the conversation and the model's window", await b.text("#cm-ctx"));
   await b.tap("#cm-ctx"); await b.wait("#cm-menu[data-menu=ctx] [data-compact]", 5000);
   ok(/of 400,000 tokens/.test(await b.text("#cm-menu")) && /by itself at about 367,000/.test(await b.text("#cm-menu")),
@@ -640,7 +641,7 @@ try {
   gx(other, "init", "-q", "-b", "trunk"); fs.writeFileSync(`${other}/notes.txt`, "x\n"); gx(other, "add", "-A"); gx(other, "commit", "-q", "-m", "first");
   const writing = `${base}/writing`; fs.mkdirSync(writing);
   fs.writeFileSync(`${writing}/chapter1.md`, "It begins.\n"); fs.writeFileSync(`${writing}/.env`, "KEY=1\n");
-  await b.evaluate("location.hash = 'cockpit'"); await b.click("#project-new");
+  await b.evaluate("location.hash = 'overview'"); await b.click("#project-new");
   await b.wait("#project-dialog:not([hidden]) #project-picker [data-role=look]", 5000);
   await b.evaluate(`(() => { const i = document.querySelector('#project-picker [data-role=look]'); i.value = ${JSON.stringify(base)}; document.querySelector('#project-picker [data-role=scan]').click(); })()`);
   await b.until(`/in ${base.replace(/\//g, "\\/")},/.test(document.querySelector('#project-picker .ap-status').textContent)`, "the scan of the test folder", 15000);
@@ -724,8 +725,8 @@ try {
   await b.click("#act-discard"); await answer("Discard task");
   await b.until(`fetch("/api/tasks/${cmds}").then((r) => r.json()).then((v) => v.task.state === "discarded")`, "the task to be discarded", 10000);
   await b.until("/Task discarded/.test(document.querySelector('#toast').textContent) && !document.querySelector('#toast').hidden", "the toast");
-  ok(/Task discarded/.test(await b.text("#toast-say [role=status]")) && await b.evaluate("location.hash") === "#cockpit",
-    "Discard task discards it, opens the Cockpit, and the toast that says so is read out", await b.text("#toast-say"));
+  ok(/Task discarded/.test(await b.text("#toast-say [role=status]")) && await b.evaluate("location.hash") === "#overview",
+    "Discard task discards it, opens the Overview, and the toast that says so is read out", await b.text("#toast-say"));
   await shot("toast.png");
   // A named agent from the Agents page starts a task: the form takes its program, model and mode, and the task says so.
   await b.evaluate(`fetch("/api/agents", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Planner", kind: "claude", model: "opus", mode: "plan", instructions: "Plan, then wait." }) }).then((r) => r.status)`);

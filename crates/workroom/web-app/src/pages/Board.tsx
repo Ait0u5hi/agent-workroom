@@ -13,12 +13,13 @@ import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
 import { queryClient } from "../lib/query";
-import { go } from "../lib/route";
+import { go, place, replace, useRoute } from "../lib/route";
 import { turnFailed } from "../lib/words";
 import { CATEGORY_DOT, useOrgAgents, useWorkflows, useWorkflowsLive, workflowPlace } from "../lib/workflows";
 import { toast } from "../shell/toast";
 import { openProjectDialog } from "../views/AddProject";
 import { newTask } from "../views/NewTask";
+import { CardPanel } from "./CardPanel";
 import { Page } from "./Page";
 
 type Card = {
@@ -57,11 +58,21 @@ const elapsed = (s: number) => {
 export default function BoardPage() {
   const st = useAppState();
   const projects: { id: number; name: string; org?: string }[] = useMemo(() => (st?.projects ?? []).filter((p: { id: number }) => !isChatProject(st, p.id)), [st]);
-  const [pid, setPid] = useState(stored);
+  // Where the board is, in the address: #board?project=2&workflow=letters&card=7 opens that project's board on that
+  // workflow with that card beside it, so a reload or a kept link comes back to it. Without them: the project this
+  // browser chose last, on its own workflow.
+  const route = useRoute();
+  const pid = Number(route.query.project) || stored();
   const project = projects.find((p) => p.id === pid) ?? projects[0];
-  const [wf, setWf] = useState("");
+  const wf = route.query.workflow ?? "";
+  const opened = Number(route.query.card) || null;
+  const at = (q: { project?: string | null; workflow?: string | null; card?: number | null }) =>
+    replace(place("board", [], { project: q.project ?? route.query.project, workflow: q.workflow === undefined ? route.query.workflow : q.workflow,
+      card: q.card === undefined ? route.query.card : q.card ? String(q.card) : null }));
+  const setWf = (w: string) => at({ workflow: w || null, card: null });
+  const openCard = (id: number | null) => at({ card: id });
   useWorkflowsLive(["board"]);
-  const pick = (id: string) => { setPid(Number(id)); setWf(""); try { localStorage.setItem(KEY, id); } catch { /* private mode */ } };
+  const pick = (id: string) => { try { localStorage.setItem(KEY, id); } catch { /* private mode */ } at({ project: id, workflow: null, card: null }); };
   const board = useQuery<Board>({
     queryKey: ["board", project?.id ?? 0, wf],
     enabled: !!project,
@@ -73,7 +84,7 @@ export default function BoardPage() {
   return (
     <Page
       title="Board"
-      purpose="Every work item in the open project, in the steps of its workflow. Drag a card to move it."
+      purpose="Every work item in the open project, in the steps of its workflow. Drag a card to move it; open one to see it and write to its agent beside the board."
       actions={project ? <Button className="wb-press wb-glow h-10 rounded-full px-4 md:ml-auto" onClick={() => newTask(project.id)}><Plus />New task</Button> : undefined}
     >
       {!st ? <BoardSkeleton />
@@ -104,7 +115,8 @@ export default function BoardPage() {
             {b?.problem && <p role="status" className="rounded-xl bg-wb-s-amber/10 px-4 py-3 text-sm">{b.problem}. The board shows the items still on it.</p>}
             {board.isLoading ? <BoardSkeleton />
               : board.isError ? <div className="rounded-2xl border bg-card"><ErrorState name="board" title="The board didn’t load" body={(board.error as Error).message} onRetry={() => void board.refetch()} /></div>
-              : b && <Lanes board={b} queryKey={["board", project.id, wf]} tasks={st.tasks ?? []} projectId={project.id} onShow={(w) => setWf(w === b.default ? "" : w)} />}
+              : b && <Lanes board={b} queryKey={["board", project.id, wf]} tasks={st.tasks ?? []} projectId={project.id} onShow={(w) => setWf(w === b.default ? "" : w)}
+                opened={opened} openCard={openCard} />}
           </>
         )}
     </Page>
@@ -127,7 +139,10 @@ function BoardSkeleton() {
 
 type Drag = { id: number; from: string; title: string; x: number; y: number; dx: number; dy: number; w: number; over: string | null };
 
-function Lanes({ board, queryKey, tasks, projectId, onShow }: { board: Board; queryKey: unknown[]; tasks: any[]; projectId: number; onShow: (wf: string) => void }) { // eslint-disable-line @typescript-eslint/no-explicit-any
+function Lanes({ board, queryKey, tasks, projectId, onShow, opened, openCard }: {
+  board: Board; queryKey: unknown[]; tasks: any[]; projectId: number; onShow: (wf: string) => void; // eslint-disable-line @typescript-eslint/no-explicit-any
+  opened: number | null; openCard: (id: number | null) => void;
+}) {
   const [drag, setDrag] = useState<Drag | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [hover, setHover] = useState<string | null>(null);
@@ -140,6 +155,7 @@ function Lanes({ board, queryKey, tasks, projectId, onShow }: { board: Board; qu
   const elsewhere = board.elsewhere.find((e) => e.org === board.org);
   const agents = useOrgAgents(board.org).data?.agents ?? [];
   const agentName = (id: string) => agents.find((a) => a.id === id)?.name || id;
+  const openedCard = opened ? all.find((c) => c.id === opened) ?? null : null;
 
   const move = async (card: Card, to: string) => {
     if (card.step === to) return;
@@ -273,8 +289,8 @@ function Lanes({ board, queryKey, tasks, projectId, onShow }: { board: Board; qu
                   </header>
                   <ol className="flex min-h-16 flex-1 flex-col gap-2">
                     {lane.tasks.map((card) => (
-                      <CardView key={card.id} card={card} app={byId.get(card.id)} now={now} lanes={board.steps} dragging={drag?.id === card.id}
-                        onDown={(e) => down(e, card, lane.id)} onOpen={() => { if (!dragged.current) go(`task-${card.id}`); }} onMove={(to) => void move(card, to)} />
+                      <CardView key={card.id} card={card} app={byId.get(card.id)} now={now} lanes={board.steps} dragging={drag?.id === card.id} open={opened === card.id}
+                        onDown={(e) => down(e, card, lane.id)} onOpen={() => { if (!dragged.current) openCard(card.id); }} onMove={(to) => void move(card, to)} />
                     ))}
                     {lane.tasks.length === 0 && <li className="grid flex-1 place-items-center rounded-xl border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">Drop a card here</li>}
                   </ol>
@@ -284,6 +300,10 @@ function Lanes({ board, queryKey, tasks, projectId, onShow }: { board: Board; qu
           );
         })}
       </div>
+      <CardPanel card={openedCard} state={openedCard ? stateOf(openedCard, byId.get(openedCard.id)) : null}
+        agent={openedCard ? openedCard.agent_on?.name || openedCard.agent_name || byId.get(openedCard.id)?.agent_name || "" : ""}
+        steps={board.steps.map((s) => ({ id: s.id, name: s.name, category: s.category, manual: s.manual, final: s.final }))}
+        builtin={board.workflow.builtin} onClose={() => openCard(null)} />
       {drag && (
         <div aria-hidden className="pointer-events-none fixed left-0 top-0 z-50 rounded-xl border border-primary/40 bg-card p-3 text-sm font-medium wb-float"
           style={{ width: drag.w, transform: `translate(${drag.x - drag.dx}px, ${drag.y - drag.dy}px) rotate(1.5deg)` }}>
@@ -305,8 +325,8 @@ function stateOf(card: Card, app: any): RunState | "discarded" | null { // eslin
   return null;
 }
 
-function CardView({ card, app, now, lanes, dragging, onDown, onOpen, onMove }: {
-  card: Card; app: any; now: number; lanes: Column[]; dragging: boolean; // eslint-disable-line @typescript-eslint/no-explicit-any
+function CardView({ card, app, now, lanes, dragging, open, onDown, onOpen, onMove }: {
+  card: Card; app: any; now: number; lanes: Column[]; dragging: boolean; open: boolean; // eslint-disable-line @typescript-eslint/no-explicit-any
   onDown: (e: ReactPointerEvent<HTMLElement>) => void; onOpen: () => void; onMove: (to: string) => void;
 }) {
   const s = stateOf(card, app);
@@ -322,12 +342,15 @@ function CardView({ card, app, now, lanes, dragging, onDown, onOpen, onMove }: {
         "motion-safe:transition-[box-shadow,opacity,transform] motion-safe:duration-[var(--wb-dur-micro)] hover:border-primary/30",
         s === "running" && "border-l-2 border-l-primary",
         dragging && "opacity-40",
+        open && "ring-2 ring-primary/50",
       )}
     >
-      <button type="button" onClick={onOpen}
-        className="block w-full rounded-md text-left text-sm font-medium leading-snug focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      {/* A link to the item, opened beside the board; with Ctrl, Cmd or the middle button, the whole item as usual. */}
+      <a href={`#task-${card.id}`} aria-haspopup="dialog" aria-expanded={open}
+        onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); onOpen(); }}
+        className="block w-full rounded-md text-left text-sm font-medium leading-snug text-foreground no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <span className="line-clamp-3 break-words pr-7">{card.title}</span>
-      </button>
+      </a>
       {(card.status.needs_person || card.status.held) && card.status.why && (
         <p className="mt-1.5 line-clamp-2 text-xs text-muted-foreground">{card.status.why}</p>
       )}

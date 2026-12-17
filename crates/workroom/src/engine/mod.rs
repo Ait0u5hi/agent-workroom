@@ -15,7 +15,7 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -41,23 +41,29 @@ mod acp;
 mod actions;
 mod adding;
 mod agents_page;
+mod backups;
 mod budgets;
 mod chats;
 mod check;
 mod composer;
 mod examples;
+mod health;
 mod intake;
 mod mcp;
 mod messages;
+mod news;
+mod notices;
 mod orgs;
 mod probe;
 mod prompts;
 mod recover;
 mod rest;
 mod restart;
+mod rooms;
 mod session;
 mod settings_page;
 mod tasks;
+mod tidy;
 mod turn;
 mod usage;
 mod workflows;
@@ -213,9 +219,14 @@ fn allowed_rows(rows: Vec<Value>) -> Value {
         .collect()
 }
 
-/// The words offered for "always allow" on a request to run a command, when there are any to offer.
-fn offered_prefix(tool: &str, input: &Value) -> Option<String> {
-    rules::command_of(tool, input).and_then(|c| rules::suggest_prefix(&c))
+/// The words offered for "always allow" on a request to run a command, when there are any to offer: words a grant of
+/// which, with the task's grants, would let this command through under its agent's rules (`rules::suggest_prefix`).
+fn offered_prefix(
+    tool: &str,
+    input: &Value,
+    (grants, rules): &(Vec<rules::Grant>, rules::Rules),
+) -> Option<String> {
+    rules::command_of(tool, input).and_then(|c| rules::suggest_prefix(tool, &c, grants, rules))
 }
 
 fn summarize(tool: &str, input: &Value) -> String {
@@ -462,6 +473,11 @@ pub struct Live {
     /// What the sandbox was made of (`session::fence_of`). A session whose agent's settings changed since gets a new
     /// sandbox before its next turn.
     built_for: String,
+    /// The commit the work copy holds: the one the task's worktree was at when it was handed in, then the one each
+    /// turn that brought its work back left the branch at, when that is the turn's own commit on it. A turn starts
+    /// on this commit (`turns.head_start`): what its agent sees. A sandbox whose worktree has moved to another one
+    /// since is made anew before the next turn.
+    handed_from: Mutex<String>,
 }
 
 #[derive(Clone)]
@@ -492,11 +508,18 @@ struct TurnCtx {
     /// sandbox shows the work copy read-only, nothing is brought back or committed, and tools that change files
     /// are refused.
     read_only: bool,
-    /// The commit the task's branch was at when the turn started; empty when it could not be read.
+    /// The commit the turn started on: the one its work copy holds (`Live::handed_from`); empty when it could not
+    /// be read.
     head: String,
     worktree: PathBuf,
     /// Files and images that go with the prompt, and files of the work copy it points at.
     extra: composer::Extra,
+    /// The rows of `budget_allowed` whose turns a person allowed past a stop this turn used: given back when its
+    /// program never starts.
+    allowed: Vec<i64>,
+    /// What the turn's agent was told for taking the item over from another agent (`agent_for_turn`), empty when
+    /// it took nothing over: told again by a retry that starts a new conversation.
+    switch_told: String,
 }
 
 #[derive(Default)]
@@ -533,6 +556,8 @@ pub struct Engine {
     retried: Mutex<HashSet<i64>>,
     /// The last check of the whole record, and the record and its anchor copy's database as they were when it ran.
     verified: Mutex<Option<((Seen, Seen), Value)>>,
+    /// Where the last check that found the record intact stood, for the next to go on from (`report::verify_since`).
+    record_checked: Mutex<Option<ledger::report::Checked>>,
     /// The record's last word about consent, and the record file as it was when it was read.
     consent_word: Mutex<Option<(Seen, Option<crate::consent::Last>)>>,
     /// Tasks whose check runs now, each with who asked for another meanwhile (the person, or Workroom), if anyone.
@@ -552,9 +577,19 @@ pub struct Engine {
     firing: Mutex<()>,
     /// This engine, for what starts a thread from a place that has only `&self`.
     me: std::sync::OnceLock<std::sync::Weak<Engine>>,
-    /// Items whose agent waits in `send_message` for the answer to one of its messages, with that message's id
-    /// (`messages.rs`): the answer goes to the waiting call, not into the turn.
-    awaiting: Mutex<HashMap<i64, i64>>,
+    /// The calls of `send_message` that wait for the answer to their message (`messages.rs`): the answer goes to the
+    /// waiting call, not into the turn.
+    awaiting: Mutex<messages::Awaiting>,
+    /// When the next daily backup is due (`backups.rs`); 0 before the first look.
+    backup_next: Mutex<i64>,
+    /// A backup is being made now.
+    backing_up: AtomicBool,
+    /// When the clock thread last looked (`intake.rs`); 0 before its first look. `health` reads it.
+    ticked: AtomicI64,
+    /// When this engine started.
+    started_ts: i64,
+    /// When merged tasks' worktrees and branches were last looked at (`tidy.rs`); 0 before the first look.
+    tidied: Mutex<i64>,
 }
 
 /// What a set of files looked like: which file each is, its size and its modification and status-change times.
@@ -621,6 +656,13 @@ impl Engine {
         }
         write_wall(&home)?;
         let conn = db::open(&home.join("workroom.db"))?;
+        // The projects of the database, besides the file's own: no account's login folder is in one, or the start is
+        // refused, as it is for a project of the file.
+        let projects: Vec<PathBuf> = db::rows(&conn, "SELECT path FROM projects", [])?
+            .iter()
+            .filter_map(|r| r["path"].as_str().map(PathBuf::from))
+            .collect();
+        crate::settings::logins_outside(&cfg.agents.accounts, &projects)?;
         let store = Store::open(&home.join("workroom.db"))?;
         let record = Record::new(home.join("record").join("ledger.ndjson"));
         let agents = (
@@ -638,6 +680,7 @@ impl Engine {
             starting: Mutex::new(()),
             retried: Mutex::new(HashSet::new()),
             verified: Mutex::new(None),
+            record_checked: Mutex::new(None),
             consent_word: Mutex::new(None),
             checking: Mutex::new(HashMap::new()),
             offers: Mutex::new(HashMap::new()),
@@ -647,7 +690,12 @@ impl Engine {
             intake: Mutex::new(intake::Intake::default()),
             firing: Mutex::new(()),
             me: std::sync::OnceLock::new(),
-            awaiting: Mutex::new(HashMap::new()),
+            awaiting: Mutex::new(messages::Awaiting::default()),
+            backup_next: Mutex::new(0),
+            backing_up: AtomicBool::new(false),
+            ticked: AtomicI64::new(0),
+            started_ts: now(),
+            tidied: Mutex::new(0),
         });
         let _ = engine.me.set(Arc::downgrade(&engine));
         engine.rec(
@@ -666,6 +714,8 @@ impl Engine {
         engine.recover();
         engine.flow_recover();
         engine.flow_recover_waiting();
+        engine.rooms_after_restart();
+        engine.news_sync();
         engine.probe_agents();
         engine.start_schedules();
         Ok(engine)
@@ -812,6 +862,14 @@ impl Engine {
     pub(crate) fn agents(&self) -> Arc<crate::settings::Agents> {
         let file: Vec<PathBuf> = crate::settings::file_path().into_iter().collect();
         let seen = Seen::of(&file);
+        {
+            let now = lock(&self.agents);
+            if now.0 == seen {
+                return now.1.clone();
+            }
+        }
+        // Read before the agents are locked: the database has a lock of its own.
+        let projects = self.project_folders();
         let mut now = lock(&self.agents);
         if now.0 == seen {
             return now.1.clone();
@@ -821,7 +879,10 @@ impl Engine {
             .map(PathBuf::from);
         let read = crate::settings::Settings::load().and_then(|s| {
             crate::settings::check_all(&s, None)?;
-            crate::settings::Agents::of(&s, user_home.as_deref(), &self.home)
+            let agents = crate::settings::Agents::of(&s, user_home.as_deref(), &self.home)?;
+            // The projects this Workroom knows, besides the file's own: no login folder is in one.
+            crate::settings::logins_outside(&agents.accounts, &projects)?;
+            Ok(agents)
         });
         now.0 = seen;
         match read {
@@ -838,8 +899,9 @@ impl Engine {
     }
 
     /// Whether `host:port` is this program's own page: its port, on a name or address of this machine that the page
-    /// may listen on (loopback, `localhost`, every address, or the host it was started with). A model server's address
-    /// must never be this page, which answers an agent's requests and takes no password from this machine.
+    /// may listen on (loopback, `localhost`, every address, the host it was started with, or a name whose addresses
+    /// are among these). A model server's address must never be this page, which answers an agent's requests and
+    /// takes no password from this machine.
     pub(crate) fn is_this_page(&self, host: &str, port: u16) -> bool {
         let started = |key: &str| {
             self.cfg
@@ -852,19 +914,7 @@ impl Engine {
         let page_port = crate::api::listening_port()
             .or_else(|| started("port").and_then(|p| p.parse::<u16>().ok()))
             .unwrap_or(crate::api::DEFAULT_PORT);
-        if port != page_port {
-            return false;
-        }
-        let host = host
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .to_ascii_lowercase();
-        let local = host == "localhost"
-            || host.ends_with(".localhost")
-            || host
-                .parse::<std::net::IpAddr>()
-                .is_ok_and(|a| a.is_loopback() || a.is_unspecified());
-        local || started("host").is_some_and(|h| h.eq_ignore_ascii_case(&host))
+        port == page_port && names_the_page(host, port, started("host").as_deref())
     }
 
     /// Why the settings file as it is now is not what agents run with, when it is not.
@@ -891,9 +941,12 @@ impl Engine {
         self.agents().of_kind(dir, kind).cloned()
     }
 
-    /// The agent for a task's work: the kind chosen for the task, with its project's settings. A task whose project
-    /// cannot be read gets no agent: a project's rules may be narrower than the others', so none are guessed. Nor does
-    /// a task whose kind is no longer offered: it does not run with another's sign-in and network list instead.
+    /// The agent of a task, as who it is and what its settings say: the kind chosen for the task, with its
+    /// project's settings, without its tools. A task whose project cannot be read gets no agent: a project's rules
+    /// may be narrower than the others', so none are guessed. Nor does a task whose kind is no longer offered: it
+    /// does not run with another's sign-in and network list instead. Whatever builds a sandbox or a turn takes
+    /// [`Engine::task_agent`], which adds the tools; a tool that is gone does not change who the agent is, the
+    /// record's actor, or its rules.
     pub(crate) fn agent_of_task(&self, task_id: i64) -> R<AgentEntry> {
         let task = self.row("tasks", task_id)?;
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
@@ -910,6 +963,14 @@ impl Engine {
                     ),
                 )
             })?;
+        Ok(agent)
+    }
+
+    /// The agent a task's sandbox and turns run: [`Engine::agent_of_task`] with the task's tools (MCP servers), as
+    /// [`Engine::with_tools`] gives them. A tool that is gone, or a program that is not there, refuses it.
+    pub(crate) fn task_agent(&self, task_id: i64) -> R<AgentEntry> {
+        let agent = self.agent_of_task(task_id)?;
+        let task = self.row("tasks", task_id)?;
         let tools: Vec<String> = task["agent_tools"]
             .as_str()
             .unwrap_or("")
@@ -1013,6 +1074,16 @@ impl Engine {
         .collect()
     }
 
+    /// What a task allows now: its grants and those of its project, and its agent's rules (the defaults when the
+    /// settings cannot be read, as then the task's requests are refused anyway).
+    fn allowed_now(&self, task_id: i64) -> (Vec<rules::Grant>, rules::Rules) {
+        let rules = self
+            .agent_of_task(task_id)
+            .map(|a| a.rules)
+            .unwrap_or_default();
+        (self.grants(task_id), rules)
+    }
+
     // ------------------------------------------------------------------ reading
 
     pub fn state(&self) -> R<Value> {
@@ -1043,7 +1114,7 @@ impl Engine {
                 db::rows(c, "SELECT * FROM project_rules ORDER BY id", [])?,
             ))
         })?;
-        // For the Cockpit: when each task came to its state, and the last thing its agent did, cut short. One look back
+        // For the Overview: when each task came to its state, and the last thing its agent did, cut short. One look back
         // along each task's events, newest first, so a long task costs no more than a short one.
         let ids: Vec<i64> = tasks
             .iter()
@@ -1079,7 +1150,9 @@ impl Engine {
                 json!({"ts": a["ts"], "kind": a["kind"], "data": clip_value(&data.unwrap_or(Value::Null), 200)})
             });
         }
-        // Every request and question that waits on the person, oldest first, with one line on what it is about.
+        // Every request and question that waits on the person, oldest first, with one line on what it is about, and
+        // the words offered for "always allow" under its task's rules.
+        let mut allowed_of: HashMap<i64, (Vec<rules::Grant>, rules::Rules)> = HashMap::new();
         let waiting: Vec<Value> = waiting
             .into_iter()
             .map(|mut w| {
@@ -1088,7 +1161,15 @@ impl Engine {
                     .and_then(|s| serde_json::from_str::<Value>(s).ok())
                     .unwrap_or(Value::Null);
                 w["what"] = json!(summarize(w["tool"].as_str().unwrap_or(""), &input));
-                w["prefix"] = json!(offered_prefix(w["tool"].as_str().unwrap_or(""), &input));
+                let task_id = w["task_id"].as_i64().unwrap_or(0);
+                let allowed = allowed_of
+                    .entry(task_id)
+                    .or_insert_with(|| self.allowed_now(task_id));
+                w["prefix"] = json!(offered_prefix(
+                    w["tool"].as_str().unwrap_or(""),
+                    &input,
+                    allowed
+                ));
                 if let Some(o) = w.as_object_mut() {
                     o.remove("input");
                 }
@@ -1140,11 +1221,7 @@ impl Engine {
                     .collect(),
             );
             // `word` is what a task names: a kind's word, or an account's id.
-            project["kinds"] = json!(agents
-                .offered(&dir)
-                .iter()
-                .map(|o| json!({"word": o.id, "name": agents.name_of(o), "kind": o.kind.word()}))
-                .collect::<Vec<_>>());
+            project["kinds"] = json!(kinds_offered(&agents, &dir));
             project["agent"] = json!({
                 "id": a.id,
                 "kind": a.kind.name(),
@@ -1157,8 +1234,22 @@ impl Engine {
                 },
             });
         }
+        // Items whose last turn its account's usage limit cut: Workroom starts it again by itself at this time.
+        let resumes = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT task_id, MAX(at) AS at FROM resume_after_limit GROUP BY task_id",
+                    [],
+                )
+            })
+            .unwrap_or_default();
         for task in tasks.iter_mut() {
             let id = task["id"].clone();
+            task["resumes_at"] = resumes
+                .iter()
+                .find(|r| r["task_id"] == id)
+                .map_or(Value::Null, |r| r["at"].clone());
             let n = pending
                 .iter()
                 .find(|p| p["task_id"] == id)
@@ -1213,17 +1304,16 @@ impl Engine {
             // The project that holds the quick chats, once there is one; its tasks are marked `chat`.
             "chats_project": chats_id,
             // The agents a quick chat can run: those every project without settings of its own can.
-            "chat_kinds": agents
-                .offered(&self.home.join("chats").to_string_lossy())
-                .iter()
-                .map(|o| json!({"word": o.id, "name": agents.name_of(o), "kind": o.kind.word()}))
-                .collect::<Vec<_>>(),
+            "chat_kinds": kinds_offered(&agents, &self.home.join("chats").to_string_lossy()),
             "tasks": tasks,
             // What each agent last said it offers: the reply box's menus, for a task whose agent has not reported yet.
             "agent_reports": self.reports_by_agent(),
             "last_event": last.map_or(json!(0), |l| l["id"].clone()),
             "waiting": waiting,
             "held_messages": held,
+            // "Before you start" waits to be read: a change made anywhere (an account added, a setting, the terminal)
+            // shows the page's banner at its next reading of the state.
+            "consent_needed": self.require_consent().is_err(),
         }))
     }
 
@@ -1295,17 +1385,39 @@ impl Engine {
             ))
         })?;
         let mut task = task.ok_or_else(|| no(404, format!("no such entry in tasks: {task_id}")))?;
+        // A turn its account's usage limit cut starts again by itself at this time; the page says so, not "failed".
+        task["resumes_at"] = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT MAX(at) AS at FROM resume_after_limit WHERE task_id = ?1",
+                    params![task_id],
+                )
+            })
+            .ok()
+            .and_then(|r| r.first().map(|r| r["at"].clone()))
+            .unwrap_or(Value::Null);
         task["last_turn"] = self
             .last_author_turns()?
             .remove(&task_id)
             .unwrap_or(Value::Null);
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+        // The words offered for "always allow" are those that would cover the command, with what the task allows.
+        let allowed = if perms.is_empty() {
+            (Vec::new(), rules::Rules::default())
+        } else {
+            self.allowed_now(task_id)
+        };
         for p in perms.iter_mut() {
             let input = p["input"]
                 .as_str()
                 .and_then(|s| serde_json::from_str(s).ok())
                 .unwrap_or(Value::Null);
-            p["prefix"] = json!(offered_prefix(p["tool"].as_str().unwrap_or(""), &input));
+            p["prefix"] = json!(offered_prefix(
+                p["tool"].as_str().unwrap_or(""),
+                &input,
+                &allowed
+            ));
             p["input"] = input;
         }
         let chat = project["kind"] == chats::CHATS;
@@ -1359,10 +1471,31 @@ impl Engine {
             );
         }
         let wt = Path::new(worktree);
-        let d = worktree::diff(wt, base, MAX_PATCH).map_err(|e| no(500, e))?;
+        let (d, head) = if wt.is_dir() {
+            let d = worktree::diff(wt, base, MAX_PATCH).map_err(|e| no(500, e))?;
+            (d, worktree::head(wt).unwrap_or_default())
+        } else {
+            // A merged task's worktree is removed (`tidy.rs`), a discarded one's too: the change is read in the
+            // project folder, to the branch's tip while it is there, else to the last commit the task kept.
+            let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+            let repo = Path::new(project["path"].as_str().unwrap_or(""));
+            let branch = task["branch"].as_str().unwrap_or("");
+            let head = if !branch.is_empty() && worktree::branch_exists(repo, branch) {
+                worktree::head_of(repo, branch).unwrap_or_default()
+            } else {
+                task["head_sha"].as_str().unwrap_or("").to_string()
+            };
+            if head.is_empty() || base.is_empty() {
+                return Ok(
+                    json!({"base": base, "head": head, "branch": task["branch"], "stat": "", "files": [], "patch": "", "cut": false}),
+                );
+            }
+            let d = worktree::diff_to(repo, base, &head, MAX_PATCH).map_err(|e| no(500, e))?;
+            (d, head)
+        };
         Ok(json!({
             "base": base,
-            "head": worktree::head(wt).unwrap_or_default(),
+            "head": head,
             "branch": task["branch"],
             "stat": d.stat,
             "files": d.files.iter().map(|(s, f)| json!({"status": s, "path": f})).collect::<Vec<_>>(),
@@ -1471,7 +1604,10 @@ impl Engine {
 
     /// The same check as `workroom record verify`: the chain against itself and against the anchor copy. The page
     /// asks often; while neither the record nor the database that holds its anchor copy has changed, the last answer
-    /// is given again (`checked_ts` says when the check ran). `fresh` runs the check whatever.
+    /// is given again (`checked_ts` says when the check ran). Otherwise the check goes on from the last one that
+    /// found the record intact, when every byte it read and every anchor up to there are still the same: only the
+    /// entries added since are worked out (`whole` is false), and the answer is the one a check of everything gives.
+    /// `fresh` checks every entry again, whatever.
     pub fn verify(&self, fresh: bool) -> R<Value> {
         let file = self.record_file();
         let db = self.home.join("workroom.db");
@@ -1489,8 +1625,17 @@ impl Engine {
         let anchors = Store::open_read_only(&db)
             .and_then(|s| s.anchors())
             .map_err(|e| no(500, e))?;
-        let r = ledger::report::verify(&file, Some(&anchors)).map_err(|e| no(500, e))?;
+        let since = if fresh {
+            None
+        } else {
+            lock(&self.record_checked).clone()
+        };
+        let checked = ledger::report::verify_since(&file, Some(&anchors), since.as_ref())
+            .map_err(|e| no(500, e))?;
+        *lock(&self.record_checked) = checked.checked;
+        let r = checked.report;
         let answer = json!({
+            "whole": checked.whole,
             "ok": r.ok,
             "entries": r.entries,
             "anchored": r.anchored,
@@ -1524,9 +1669,85 @@ fn deny_response(request_id: &str, message: &str) -> Value {
         "response": {"behavior": "deny", "message": message}}})
 }
 
+/// What a task on the project in `dir` can run, for a form: what it runs when nobody chooses first (`default`,
+/// `agent.default` where it is offered there, else the project's own), then the others. `word` is what a task names
+/// (a kind's word or an account's id); `own` marks the project's own agent and `server` an account on a model server
+/// of the person's own, which has no sign-in.
+pub(crate) fn kinds_offered(agents: &crate::settings::Agents, dir: &str) -> Vec<Value> {
+    let default = agents.default_word(dir);
+    let mut all: Vec<Value> = agents
+        .offered(dir)
+        .iter()
+        .enumerate()
+        .map(|(i, o)| {
+            let first = if default.is_empty() { i == 0 } else { o.id == default };
+            json!({"word": o.id, "name": agents.name_of(o), "kind": o.kind.word(), "default": first, "own": i == 0,
+                "server": agents.account(&o.id).is_some_and(|a| a.server.is_some())})
+        })
+        .collect();
+    all.sort_by_key(|k| k["default"] != json!(true));
+    all
+}
+
+/// Whether `host`, on the page's port, is the page: `localhost` or a name under it, a loopback address or "every
+/// address", the host the page was started with (`started`), or a name whose addresses, looked up as the proxy looks
+/// them up, include a loopback one or "every address", or the address the page was started on. A name is looked up
+/// only here, when the port is the page's.
+fn names_the_page(host: &str, port: u16, started: Option<&str>) -> bool {
+    use std::net::{IpAddr, ToSocketAddrs};
+    let host = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    let inner = |ip: IpAddr| {
+        let ip = ip.to_canonical();
+        ip.is_loopback() || ip.is_unspecified()
+    };
+    if host == "localhost" || host.ends_with(".localhost") {
+        return true;
+    }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return inner(ip) || started.and_then(|h| h.parse::<IpAddr>().ok()) == Some(ip);
+    }
+    if started.is_some_and(|h| h.eq_ignore_ascii_case(&host)) {
+        return true;
+    }
+    let started_ip = started.and_then(|h| h.parse::<IpAddr>().ok());
+    (host.as_str(), port)
+        .to_socket_addrs()
+        .is_ok_and(|mut addrs| {
+            addrs.any(|a| inner(a.ip()) || Some(a.ip().to_canonical()) == started_ip)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_whose_address_is_this_machine_is_the_page() {
+        for host in [
+            "localhost",
+            "models.localhost",
+            "127.0.0.1",
+            "127.0.0.2",
+            "0.0.0.0",
+            "[::1]",
+            "::ffff:127.0.0.1",
+        ] {
+            assert!(names_the_page(host, 7480, None), "{host}");
+        }
+        // `127.1` is no address as written here, but the resolver (and so the proxy) takes it for 127.0.0.1: a name
+        // whose DNS answer is this machine.
+        assert!(names_the_page("127.1", 7480, None));
+        // The host the page was started on, by its name or by a name of that address.
+        let lan = [192, 168, 1, 20].map(|b: u8| b.to_string()).join(".");
+        assert!(names_the_page("Desk", 7480, Some("desk")));
+        assert!(names_the_page(&lan, 7480, Some(&lan)));
+        // Another machine's address, and a name that is no machine's, are not.
+        assert!(!names_the_page(&lan, 7480, None));
+        assert!(!names_the_page("nowhere.invalid", 7480, None));
+    }
 
     #[test]
     fn a_subject_is_cut_between_words() {

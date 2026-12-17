@@ -463,8 +463,18 @@ fn choice_line(dir: &str, agent: &AgentEntry) -> String {
     } else {
         format!(", account {}", agent.id)
     };
+    // Hermes Agent's install is shown read-only by its folders (its code, its Python environment and the Python that
+    // was made from), which `hermes update` can change: they are part of what is accepted.
+    let shown = agent.hermes.as_ref().map_or(String::new(), |h| {
+        let folders: Vec<String> = h
+            .folders
+            .iter()
+            .map(|f| f.to_string_lossy().into_owned())
+            .collect();
+        format!("; its install shown read-only: {}", folders.join(", "))
+    });
     format!(
-        "{}{account}{place}: {}; {sign_in}; {network}",
+        "{}{account}{place}: {}; {sign_in}; {network}{shown}",
         agent.kind.name(),
         agent.program_named.to_string_lossy()
     )
@@ -1650,6 +1660,62 @@ mod tests {
 
     /// The setup of a real run: the default account has no sign-in and no network, and the one account a task
     /// runs as is a model server of the person's own. The text follows the accounts that are there.
+    #[test]
+    fn a_hermes_install_shown_from_other_folders_asks_again() {
+        let install = |env: &str| agent::hermes::Install {
+            root: "/srv/me/.hermes/hermes-agent".into(),
+            python: format!("{env}/bin/python").into(),
+            folders: vec![
+                "/srv/me/.hermes/hermes-agent".into(),
+                env.into(),
+                "/srv/me/.hermes/tools/python-3.14".into(),
+            ],
+            home: "/srv/me".into(),
+            private: vec![],
+        };
+        let hermes = |env: &str| AgentEntry {
+            id: "local".into(),
+            kind: AgentKind::Hermes,
+            args: vec![],
+            program: "/srv/me/.local/bin/hermes".into(),
+            program_named: "/srv/me/.local/bin/hermes".into(),
+            login_file: None,
+            egress: vec![],
+            extra_ro: vec![],
+            tools: vec![],
+            user_home: None,
+            rules: Rules::default(),
+            kept: vec![],
+            server: None,
+            mcp: vec![],
+            hermes: Some(install(env)),
+        };
+        let with = |env: &str| {
+            facts().with_choices(&BTreeMap::from([(
+                (String::new(), "local".to_string()),
+                hermes(env),
+            )]))
+        };
+        let before = with("/srv/me/.hermes/installs/k/environments/e1/venv");
+        let last = Last {
+            action: "consent.accept".into(),
+            ts: 1,
+            hash: hash(&before),
+            version: VERSION,
+            facts: before.to_json(),
+        };
+        assert!(before.choices[0].contains("its install shown read-only: /srv/me/.hermes/hermes-agent, /srv/me/.hermes/installs/k/environments/e1/venv"));
+        assert!(accepts(
+            Some(&last),
+            &with("/srv/me/.hermes/installs/k/environments/e1/venv")
+        ));
+        // After `hermes update` made another environment: another folder is shown, and it is asked again.
+        assert!(!accepts(
+            Some(&last),
+            &with("/srv/me/.hermes/installs/k/environments/e2/venv")
+        ));
+    }
+
     #[test]
     fn the_text_follows_the_accounts_offered_and_names_no_sign_in_that_is_not_there() {
         let one_line = |f: &Facts| render(f).split_whitespace().collect::<Vec<_>>().join(" ");

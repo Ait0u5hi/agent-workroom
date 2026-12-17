@@ -107,7 +107,7 @@ use agent::mcp::McpServer;
 use toml_edit::{value, Array, DocumentMut, InlineTable, Item, Table};
 
 /// Every setting: its key in the file, the environment variable that wins over it, and what it is.
-pub const KEYS: [(&str, &str, &str); 19] = [
+pub const KEYS: [(&str, &str, &str); 22] = [
     (
         "home",
         "WORKROOM_HOME",
@@ -132,6 +132,11 @@ pub const KEYS: [(&str, &str, &str); 19] = [
         "agent.kinds",
         "WORKROOM_AGENT_KINDS",
         "more agent programs a person may choose for a task, in place of agent.kind: claude, antigravity, copilot, or the id of an account ([accounts.ID]), split at commas (default none)",
+    ),
+    (
+        AGENT_DEFAULT,
+        "WORKROOM_AGENT_DEFAULT",
+        "what new work runs as when nobody chooses (a task, a quick chat, an item a webhook, a schedule or another item makes): agent.kind's program, or one agent.kinds names, by its word or account id (default: agent.kind's)",
     ),
     (
         "agent.program",
@@ -164,9 +169,19 @@ pub const KEYS: [(&str, &str, &str); 19] = [
         "more read-only binds, SRC=DST,...",
     ),
     (
+        FALLBACK,
+        "WORKROOM_AGENT_FALLBACK",
+        "accounts in the order an item moves along when its account reaches its usage limit: an item on one of them goes on with the next that does not rest, in a new conversation in the same work; claude, antigravity, copilot or an account's id, split at commas (default none: an item waits for the reset)",
+    ),
+    (
         QUIET_MINUTES,
         "WORKROOM_AGENT_QUIET_MINUTES",
         "how many minutes an agent's turn may go without a word from its program before Workroom ends it; time it waits for your answer does not count (default 30; 0: never)",
+    ),
+    (
+        BACKUP_KEEP,
+        "WORKROOM_BACKUP_KEEP",
+        "how many daily backups of Workroom's own data (its database, the record, the settings folder; not keys) to keep in the backups folder of the data folder (default 7; 0: none are made)",
     ),
     (
         "rules.edits",
@@ -217,10 +232,20 @@ pub const CHOICES: [(&str, &[&str]); 8] = [
     (MESSAGES_REACH, &["project", "family", "off"]),
 ];
 
+/// What new work runs as when nobody chooses ([`Agents::default_word`]): the agent every project runs, or one that
+/// `agent.kinds` offers. It widens nothing (each one it may name is offered already, and "Before you start" lists
+/// them), so it does not ask again; it only says which of them a task gets when its form, webhook or schedule names
+/// none. A person with a paid sign-in and a model server of their own picks which one runs by default here.
+pub const AGENT_DEFAULT: &str = "agent.default";
+
 /// Which agents an agent at work may send a message to (`engine::messages`): those of every other item of its
 /// project (`project`, the default), of its item's family only (`family`), or none (`off`). A message from one agent
 /// can start another's turn, so this is one of the settings that ask "Before you start" again.
 pub const MESSAGES_REACH: &str = "messages.reach";
+
+/// The accounts an item moves along, in order, when its account reaches its usage limit ([`Settings::fallback`],
+/// `engine::rest`). None by default: an item waits for its own account's reset.
+pub const FALLBACK: &str = "agent.fallback";
 
 /// How long a turn may go without a line from its agent program before it is ended ([`Settings::quiet_secs`]).
 pub const QUIET_MINUTES: &str = "agent.quiet_minutes";
@@ -228,6 +253,13 @@ pub const QUIET_MINUTES: &str = "agent.quiet_minutes";
 pub const QUIET_MINUTES_DEFAULT: u64 = 30;
 /// The most it may be: a day.
 pub const QUIET_MINUTES_MOST: u64 = 24 * 60;
+
+/// How many daily backups of Workroom's own data are kept ([`Settings::backup_keep`], `backup.rs`); 0 makes none.
+pub const BACKUP_KEEP: &str = "backup.keep";
+/// What [`BACKUP_KEEP`] is when it is not set: a week.
+pub const BACKUP_KEEP_DEFAULT: usize = 7;
+/// The most it may be: a year of days.
+pub const BACKUP_KEEP_MOST: usize = 366;
 
 /// Whether the schedules of workflow files fire. Off unless the person turns it on, on this machine: an
 /// organization's folder that was copied here starts nothing by being here.
@@ -325,6 +357,38 @@ pub const ACCOUNT_KEYS: [&str; 9] = [
     CONTEXT_TOKENS,
 ];
 
+/// The words of [`FALLBACK`]: each account's id or kind word, blanks around it dropped.
+fn fallback_words(v: &str) -> Vec<String> {
+    v.split(',')
+        .map(str::trim)
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// A list of [`FALLBACK`] is two or more names of accounts, none twice. Whether each is an account of the file is
+/// looked at when an item moves: one that is not, or that `agent.kinds` does not offer, is passed over.
+fn fallback_ok(v: &str) -> Result<(), String> {
+    let words = fallback_words(v);
+    if words.len() < 2 {
+        return Err("name two accounts or more, in the order an item moves along them".into());
+    }
+    for (i, w) in words.iter().enumerate() {
+        let slug = w.len() <= 64
+            && w.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        if !slug {
+            return Err(format!(
+                "{w:?} is not the name of an account (lower-case letters, digits and dashes)"
+            ));
+        }
+        if words[..i].contains(w) {
+            return Err(format!("{w} is named twice"));
+        }
+    }
+    Ok(())
+}
+
 /// The account key that says how many tokens the model takes. In the file it is a number; one in quotes is read too.
 const CONTEXT_TOKENS: &str = "context_tokens";
 
@@ -339,8 +403,10 @@ const MCP: &str = "mcp";
 pub const MCP_KEYS: [&str; 4] = ["command", "args", "env", "url"];
 
 /// Settings whose empty value means the default, not none.
-const EMPTY_IS_DEFAULT: [&str; 13] = [
+const EMPTY_IS_DEFAULT: [&str; 15] = [
     QUIET_MINUTES,
+    AGENT_DEFAULT,
+    BACKUP_KEEP,
     INTAKE_SCHEDULES,
     MESSAGES_REACH,
     INTAKE_HOOKS_START,
@@ -1106,6 +1172,14 @@ impl Settings {
         self.get(INTAKE_SCHEDULES).is_some_and(|(v, _)| v == "on")
     }
 
+    /// The accounts of [`FALLBACK`], in order. A list the file check would refuse reads as none.
+    pub fn fallback(&self) -> Vec<String> {
+        match self.get(FALLBACK).map(|(v, _)| v) {
+            Some(v) if fallback_ok(&v).is_ok() => fallback_words(&v),
+            _ => Vec::new(),
+        }
+    }
+
     /// How many seconds a turn may go without a line from its agent program before it is ended, 0 for never
     /// ([`QUIET_MINUTES`]). A value the file check would refuse reads as the default.
     pub fn quiet_secs(&self) -> u64 {
@@ -1118,6 +1192,19 @@ impl Settings {
             _ => QUIET_MINUTES_DEFAULT,
         };
         minutes * 60
+    }
+
+    /// How many daily backups to keep, 0 for none ([`BACKUP_KEEP`]). A value the file check would refuse reads as
+    /// the default.
+    pub fn backup_keep(&self) -> usize {
+        match self.get(BACKUP_KEEP).map(|(v, _)| v) {
+            Some(v) if !v.is_empty() => v
+                .parse::<usize>()
+                .ok()
+                .filter(|n| *n <= BACKUP_KEEP_MOST)
+                .unwrap_or(BACKUP_KEEP_DEFAULT),
+            _ => BACKUP_KEEP_DEFAULT,
+        }
     }
 
     /// Which agents an agent may message: `project`, `family` or `off` ([`MESSAGES_REACH`]). A word that is not one
@@ -1611,12 +1698,23 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
         p.parse::<u16>()
             .map_err(|_| format!("port is not a port number: {p}"))?;
     }
+    if let Some(f) = pick(FALLBACK).filter(|f| !f.is_empty()) {
+        fallback_ok(&f).map_err(|why| format!("{FALLBACK}: {why}"))?;
+    }
     if let Some(m) = pick(QUIET_MINUTES).filter(|m| !m.is_empty()) {
         m.parse::<u64>()
             .ok()
             .filter(|m| *m <= QUIET_MINUTES_MOST)
             .ok_or(format!(
                 "{QUIET_MINUTES} is a whole number of minutes from 0 (never) to {QUIET_MINUTES_MOST}, not {m:?}"
+            ))?;
+    }
+    if let Some(n) = pick(BACKUP_KEEP).filter(|n| !n.is_empty()) {
+        n.parse::<usize>()
+            .ok()
+            .filter(|n| *n <= BACKUP_KEEP_MOST)
+            .ok_or(format!(
+                "{BACKUP_KEEP} is a whole number of backups from 0 (none) to {BACKUP_KEEP_MOST}, not {n:?}"
             ))?;
     }
     for (key, words) in [
@@ -1664,7 +1762,34 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
         &accounts,
         &|program| agent::entry::find_program(program).is_some(),
     )?;
+    default_ok(&global, &accounts)?;
     Ok(())
+}
+
+/// `agent.default` names what every project runs, or one that `agent.kinds` offers: a word that is neither is
+/// refused, not skipped, since a task would quietly run as something else.
+pub fn default_ok(
+    every: &dyn Fn(&str) -> Option<String>,
+    accounts: &[Account],
+) -> Result<(), String> {
+    let Some(word) = every("WORKROOM_AGENT_DEFAULT").filter(|w| !w.trim().is_empty()) else {
+        return Ok(());
+    };
+    let word = word.trim();
+    let own = AgentKind::parse(every("WORKROOM_AGENT_KIND").as_deref())?;
+    let offered: Vec<String> = std::iter::once(own.word().to_string())
+        .chain(chosen(every, accounts)?.into_iter().map(|c| match c {
+            Chosen::Kind(k) => k.word().to_string(),
+            Chosen::Account(a) => a.id,
+        }))
+        .collect();
+    if offered.iter().any(|w| w == word) {
+        return Ok(());
+    }
+    Err(format!(
+        "{AGENT_DEFAULT} is one of what tasks are offered ({}), not {word:?}: offer it first (agent.kinds)",
+        offered.join(", ")
+    ))
 }
 
 /// The accounts of the file, each checked: its kind is one Workroom knows, its login folder is one an account may
@@ -1755,6 +1880,29 @@ pub fn accounts_of(
         });
     }
     Ok(out)
+}
+
+/// Refuses an account whose login folder meets one of `projects`, the project folders a running Workroom knows
+/// (its database's), besides those of the file that [`accounts_of`] looks at: a login is kept outside every project,
+/// where git would take the sign-in into a commit and a task's work copy would show it to the agent.
+pub fn logins_outside(accounts: &[Account], projects: &[PathBuf]) -> Result<(), String> {
+    for account in accounts {
+        let Some(login) = &account.login_dir else {
+            continue;
+        };
+        if let Some(project) = projects
+            .iter()
+            .find(|p| agent::accounts::folders_meet(login, p))
+        {
+            return Err(format!(
+                "[{ACCOUNTS}.{}]: its login folder {} meets the project {}; a login is kept outside every project",
+                account.id,
+                login.display(),
+                project.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// A local-model account's server, from `base_url` and `model` of its table: none when neither is written.
@@ -1935,12 +2083,18 @@ pub struct Agents {
     pub messages_reach: &'static str,
     /// `agent.quiet_minutes`, in seconds: how long a turn may go without a line from its agent; 0 for never.
     pub quiet_secs: u64,
+    /// `backup.keep`: how many daily backups are kept; 0 makes none.
+    pub backup_keep: usize,
+    /// The accounts an item moves along when its account reaches its usage limit ([`FALLBACK`]).
+    pub fallback: Vec<String>,
     /// The tools (MCP servers) of the settings file, which a named agent names by their ids.
     pub mcp: Vec<McpServer>,
     /// The settings say the agent's sign-in file is none (`agent.login_file`, or WORKROOM_AGENT_LOGIN_FILE): a
     /// person who set it meant it (an agent on a model server of their own, or with an API key, needs none). This
     /// is not the same as no sign-in file being found, which "Before you start" says apart.
     pub sign_in_none: bool,
+    /// `agent.default`: what new work runs as when nobody chooses; empty for what each project runs.
+    pub default: String,
 }
 
 impl Agents {
@@ -1969,7 +2123,12 @@ impl Agents {
         let sign_in_none = settings
             .var("WORKROOM_AGENT_LOGIN_FILE")
             .is_some_and(|s| s == "none" || s.is_empty());
+        let default = settings
+            .var("WORKROOM_AGENT_DEFAULT")
+            .map(|w| w.trim().to_string())
+            .unwrap_or_default();
         Ok(Agents {
+            default,
             sign_in_none,
             budgets: settings.budgets()?,
             mcp,
@@ -1980,6 +2139,8 @@ impl Agents {
             hooks_run: settings.hooks_run(),
             messages_reach: settings.messages_reach(),
             quiet_secs: settings.quiet_secs(),
+            backup_keep: settings.backup_keep(),
+            fallback: settings.fallback(),
             orgs,
             every,
             projects,
@@ -2015,6 +2176,23 @@ impl Agents {
             return Some(self.for_dir(dir));
         }
         self.offered(dir).into_iter().find(|a| a.id == kind)
+    }
+
+    /// The word a task on the project in `dir` runs as when nobody chooses: `agent.default` where the project is
+    /// offered it, else the empty word, the project's own. A project whose own agent is set apart (its own
+    /// `agent.kind`) keeps it when the default is not offered there.
+    pub fn default_word(&self, dir: &str) -> String {
+        if self.default.is_empty() {
+            return String::new();
+        }
+        let offered = self.offered(dir);
+        if offered.first().is_some_and(|a| a.id == self.default) {
+            return String::new();
+        }
+        if offered.iter().any(|a| a.id == self.default) {
+            return self.default.clone();
+        }
+        String::new()
     }
 
     /// The account an agent runs as, when it is one of the file's.
@@ -2121,7 +2299,9 @@ pub fn chosen(
 
 /// The value of a setting for an agent that runs as `account`, chosen for a task: the account's own program and
 /// sign-in file where it names them, and for the rest what an agent of its kind gets ([`value_for_kind`]): the
-/// kind's network list and words, and the project's tool folders, folders shown and rules. An account with a login
+/// kind's network list and words, and the project's tool folders, folders shown and rules. An account of an open ACP
+/// agent (`acp`) is another program than the one `agent.kind = "acp"` sets these for, and gets no sign-in file, no
+/// words and no network list. An account with a login
 /// folder is given that folder's sign-in file and no other, whether or not the file is there.
 pub fn value_for_account(
     account: &Account,
@@ -2147,6 +2327,13 @@ pub fn value_for_account(
                 .collect::<Vec<_>>()
                 .join(","),
         ),
+        // An open ACP agent's account is a program of its own. The words, sign-in file and network list set for
+        // `agent.kind = "acp"` are another program's, so it is given none of them: no sign-in, no words after its
+        // program and no network, until an account can name its own.
+        "WORKROOM_AGENT_LOGIN_FILE" if account.kind == AgentKind::Acp => Some("none".into()),
+        "WORKROOM_AGENT_ARGS" | "WORKROOM_AGENT_EGRESS" if account.kind == AgentKind::Acp => {
+            Some(String::new())
+        }
         "WORKROOM_AGENT_PROGRAM" if account.program.is_some() => account.program.clone(),
         "WORKROOM_AGENT_LOGIN_FILE" if account.login_dir.is_some() => account
             .login_file()
@@ -2243,15 +2430,30 @@ fn agents_to_choose(
                 }
                 continue;
             }
-            let mut agent = agent::entry::agent_from_lookup(user_home, data, &lookup, &kept)
-                .map_err(|why| {
-                    let place = if dir.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" in the settings of the project {dir}")
-                    };
-                    format!("agent.kinds names {id}{place}: {why}")
-                })?;
+            let found = agent::entry::agent_from_lookup(user_home, data, &lookup, &kept);
+            // An install of Hermes Agent that cannot be used (gone, half updated, or with a key file among what would
+            // be shown) is left out with why, as a program that is not found is: it is not the settings' fault, and
+            // it does not stop every other agent.
+            if let Err(why) = &found {
+                if let Some(problem) = why.strip_prefix(agent::entry::HERMES_INSTALL_PROBLEM) {
+                    let why = format!(
+                        "agent.kinds names {id}, but Hermes Agent's install cannot be used: {problem}. Tasks are not \
+                         offered {name} until it is put right and Workroom starts again or its settings change"
+                    );
+                    if !left_out.contains(&why) {
+                        left_out.push(why);
+                    }
+                    continue;
+                }
+            }
+            let mut agent = found.map_err(|why| {
+                let place = if dir.is_empty() {
+                    String::new()
+                } else {
+                    format!(" in the settings of the project {dir}")
+                };
+                format!("agent.kinds names {id}{place}: {why}")
+            })?;
             // An account's agent is named by the account: its sessions, its record entries and its task.
             agent.id = id.clone();
             if let Chosen::Account(Account {
@@ -2505,6 +2707,13 @@ fn change_project_org(settings: &mut Settings, dir: &str, new: Option<&str>) -> 
             return ExitCode::FAILURE;
         }
     }
+    // The workflow the project names for its new tasks must be one of the organization it goes to, or no task
+    // of it could be made.
+    let to = new.unwrap_or(crate::orgs::DEFAULT);
+    if let Err(why) = workflow_goes_with(settings, dir, to) {
+        eprintln!("workroom config: not saved: {why}");
+        return ExitCode::FAILURE;
+    }
     // The built-in organization is the one a project is in without the key.
     settings.put_project_org(dir, new.filter(|id| *id != crate::orgs::DEFAULT));
     let saved = check_all(settings, None).and_then(|()| settings.save());
@@ -2523,6 +2732,22 @@ fn change_project_org(settings: &mut Settings, dir: &str, new: Option<&str>) -> 
             ExitCode::FAILURE
         }
     }
+}
+
+/// Whether the workflow the project in `dir` names for its new tasks, when it names one, is one the organization
+/// `org` has and can use: a project is not put in an organization where no task of it could be made.
+pub(crate) fn workflow_goes_with(settings: &Settings, dir: &str, org: &str) -> Result<(), String> {
+    let Some(id) = settings.project_workflow(dir) else {
+        return Ok(());
+    };
+    let Some(root) = crate::orgs::root() else {
+        return Ok(());
+    };
+    crate::workflows::named_usable(&root, org, &id).map_err(|why| {
+        format!(
+            "the project names the workflow {id:?} for its new tasks, and {why}. Name one of that organization's workflows first (workroom config project DIR set workflow ID), or none (unset workflow)"
+        )
+    })
 }
 
 /// `workroom config project DIR set workflow ID`: the workflow must be one of the project's organization that
@@ -3766,6 +3991,11 @@ mod tests {
                 "[mcp.workspace]\ncommand = \"/opt/x\"\n",
                 "keeps for a server of its own",
             ),
+            // A tool of this name from before Workroom took it: the refusal says how to rename it.
+            (
+                "[mcp.workroom]\ncommand = \"/opt/x\"\n",
+                "[mcp.workroom]: \"workroom\" is the name of Workroom's own server now",
+            ),
             (
                 "[mcp.docs]\ncommand = \"/opt/x\"\nheaders = { Authorization = \"x\" }\n",
                 "no place for a key or a header",
@@ -3950,6 +4180,108 @@ mod tests {
     }
 
     #[test]
+    fn an_account_named_hermes_of_another_kind_is_read_as_before() {
+        let me = accounts_home("named-hermes");
+        let data = me.join("data");
+        let program = me.join("bin/agent");
+        std::fs::write(&program, "\x7fELF").unwrap();
+        // A file written before Workroom knew Hermes Agent: `hermes` was a free name, and is one still, since
+        // Hermes Agent has no default login of its own that the name would stand for.
+        let s = from(&format!(
+            "[agent]\nkinds = \"hermes\"\n\n[accounts.hermes]\nkind = \"acp\"\nprogram = \"{}\"\n",
+            program.display()
+        ))
+        .unwrap();
+        let accounts = accounts_of(&s, Some(&me), &data, &[]).unwrap();
+        assert_eq!(
+            accounts
+                .iter()
+                .map(|a| (a.id.as_str(), a.kind))
+                .collect::<Vec<_>>(),
+            [("hermes", AgentKind::Acp)]
+        );
+        let every = |n: &str| key_of_env(n).and_then(|k| s.file_value(k));
+        let (choices, _) =
+            agents_to_choose(Some(&me), &data, &every, &s, &accounts, &|_| true).unwrap();
+        assert_eq!(
+            choices[&(String::new(), "hermes".to_string())].kind,
+            AgentKind::Acp
+        );
+        // The words of the programs that have a default login are no account's still.
+        assert!(
+            from("[accounts.claude]\nkind = \"acp\"\nprogram = \"/x\"\n")
+                .and_then(|s| accounts_of(&s, Some(&me), &data, &[]))
+                .unwrap_err()
+                .contains("default login")
+        );
+        std::fs::remove_dir_all(me).unwrap();
+    }
+
+    #[test]
+    fn a_hermes_install_that_cannot_be_used_leaves_out_its_account_and_no_other() {
+        let me = accounts_home("hermes-broken");
+        let data = me.join("data");
+        // Not a launcher of Hermes Agent 1.0 or later: a broken or half-updated install, as `hermes::find` sees it.
+        let launcher = me.join("bin/hermes");
+        std::fs::write(&launcher, "#!/bin/sh\necho old\n").unwrap();
+        // Claude Code named by its path, so the check does not hang on what this machine's PATH holds.
+        let claude = me.join("bin/claude");
+        std::fs::write(&claude, "\x7fELF").unwrap();
+        let s = from(&format!(
+            "[agent]\nkinds = \"work, local\"\n\n\
+             [accounts.work]\nkind = \"claude\"\nlogin_dir = \"~/logins/work\"\nprogram = \"{}\"\n\n\
+             [accounts.local]\nkind = \"hermes\"\nbase_url = \"http://127.0.0.1:8080\"\nmodel = \"m\"\nprogram = \"{}\"\n",
+            claude.display(),
+            launcher.display(),
+        ))
+        .unwrap();
+        let every = |n: &str| key_of_env(n).and_then(|k| s.file_value(k));
+        let accounts = accounts_of(&s, Some(&me), &data, &[]).unwrap();
+        let (choices, left_out) =
+            agents_to_choose(Some(&me), &data, &every, &s, &accounts, &|_| true).unwrap();
+        assert!(
+            choices.contains_key(&(String::new(), "work".to_string()))
+                && !choices.contains_key(&(String::new(), "local".to_string())),
+            "{:?}",
+            choices.keys().collect::<Vec<_>>()
+        );
+        assert!(
+            left_out.len() == 1
+                && left_out[0].contains("agent.kinds names local")
+                && left_out[0].contains("is not the launcher of Hermes Agent"),
+            "{left_out:?}"
+        );
+        std::fs::remove_dir_all(me).unwrap();
+    }
+
+    #[test]
+    fn an_open_acp_account_gets_nothing_of_the_acp_agent_of_the_settings() {
+        let me = accounts_home("acp");
+        let data = me.join("data");
+        let (base, other) = (me.join("bin/agent"), me.join("bin/other"));
+        std::fs::write(&other, "\x7fELF").unwrap();
+        let login = me.join(".claude/.credentials.json");
+        let s = from(&format!(
+            "[agent]\nkind = \"acp\"\nprogram = \"{}\"\nargs = \"--acp --profile work\"\nlogin_file = \"{}\"\n\
+             egress = \"llm.example.com:443\"\nkinds = \"other\"\n\n\
+             [accounts.other]\nkind = \"acp\"\nprogram = \"{}\"\n",
+            base.display(),
+            login.display(),
+            other.display(),
+        ))
+        .unwrap();
+        let every = |n: &str| key_of_env(n).and_then(|k| s.file_value(k));
+        let accounts = accounts_of(&s, Some(&me), &data, &[]).unwrap();
+        let (choices, _) =
+            agents_to_choose(Some(&me), &data, &every, &s, &accounts, &|_| true).unwrap();
+        let account = &choices[&(String::new(), "other".to_string())];
+        assert_eq!(account.program, std::fs::canonicalize(&other).unwrap());
+        assert!(account.args.is_empty(), "{:?}", account.args);
+        assert_eq!(account.login_file, None, "not the ACP agent's sign-in");
+        assert!(account.egress.is_empty(), "{:?}", account.egress);
+    }
+
+    #[test]
     fn a_task_on_an_account_gets_that_accounts_sign_in_and_never_another() {
         let me = accounts_home("entries");
         let data = me.join("data");
@@ -4053,8 +4385,11 @@ mod tests {
             hooks_run: false,
             messages_reach: "project",
             quiet_secs: QUIET_MINUTES_DEFAULT * 60,
+            backup_keep: BACKUP_KEEP_DEFAULT,
+            fallback: Vec::new(),
             mcp: vec![],
             sign_in_none: false,
+            default: String::new(),
         };
         assert_eq!(agents.of_kind("/srv/x", "work").unwrap().id, "work");
         assert_eq!(
@@ -4075,6 +4410,47 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["Claude Code", "Team", "Claude Code (work)"]
         );
+        // What new work runs as when nobody chooses: the project's own (the empty word) until agent.default names
+        // an offered one; one that is not offered there is not used, and the project's own is never named by it.
+        assert_eq!(agents.default_word("/srv/x"), "");
+        let mut agents = agents;
+        agents.default = "work".into();
+        assert_eq!(agents.default_word("/srv/x"), "work");
+        assert_eq!(
+            agents
+                .of_kind("/srv/x", &agents.default_word("/srv/x"))
+                .unwrap()
+                .id,
+            "work"
+        );
+        agents.default = "claude".into();
+        assert_eq!(
+            agents.default_word("/srv/x"),
+            "",
+            "the project's own is the empty word"
+        );
+        agents.default = "spare".into();
+        assert_eq!(agents.default_word("/srv/x"), "", "spare is not offered");
+        // The setting names what is offered, or the start is refused: a task must not quietly run as another.
+        let with = |word: &'static str| {
+            move |n: &str| {
+                if n == "WORKROOM_AGENT_DEFAULT" {
+                    Some(word.to_string())
+                } else {
+                    every(n)
+                }
+            }
+        };
+        assert!(default_ok(&with("work"), &accounts).is_ok());
+        assert!(default_ok(&with("team"), &accounts).is_ok());
+        assert!(default_ok(&with("claude"), &accounts).is_ok());
+        assert!(default_ok(&with(""), &accounts).is_ok());
+        let said = default_ok(&with("spare"), &accounts).unwrap_err();
+        assert!(
+            said.contains("agent.default") && said.contains("\"spare\"") && said.contains("work"),
+            "{said}"
+        );
+        assert!(default_ok(&with("gone"), &accounts).is_err());
         // A name in agent.kinds that is neither a kind nor an account stops the start: so does an account taken out
         // of the file while agent.kinds still names it.
         let fewer: Vec<Account> = accounts

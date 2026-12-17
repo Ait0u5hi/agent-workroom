@@ -8,7 +8,7 @@ import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { live, type LiveEvent } from "../live";
 import { queryClient } from "../lib/query";
-import { agentName, CHAT_IDLE, CHECK_WORDS, failWords, isHeld, money, short, seconds, stageOf, STATE_WORDS, turnFailed } from "../lib/words";
+import { agentName, CHAT_IDLE, CHECK_WORDS, failWords, hm, isHeld, isResting, money, restWords, short, seconds, stageOf, STATE_WORDS, turnFailed } from "../lib/words";
 import { PermissionCard, QuestionCard } from "./Asks";
 import { chatView, reportOf, steersIn } from "./chatView";
 import { BlockView } from "./Conversation";
@@ -28,6 +28,7 @@ export type Tab = "session" | "changes" | "record" | "messages";
 
 export function StatePill({ task, id }: { task: any; id?: string }) {
   if (task.pending > 0) return <span id={id} className="pill bad">needs your answer</span>;
+  if (isResting(task)) return <span id={id} className="pill info" title="Its account reached its usage limit; Workroom starts the cut turn again by itself then">{restWords(task)}</span>;
   if (turnFailed(task)) return <span id={id} className="pill bad" title={task.last_turn.outcome ?? ""}>turn failed</span>;
   if (isHeld(task)) return <span id={id} className="pill warn">waits to be let in</span>;
   const [word, cls] = task.chat && task.state === "idle" ? CHAT_IDLE : STATE_WORDS[task.state] ?? [task.state, ""];
@@ -92,6 +93,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const { v, events, error, textBack } = useTask(id);
   const [tab, setTab] = useState<Tab>(want?.tab ?? "session");
   useEffect(() => { if (want) setTab(want.tab); }, [want?.n]);
+  // A quick chat has no Messages tab: asked for it, the conversation shows.
+  useEffect(() => { if (v?.chat && tab === "messages") setTab("session"); }, [v?.chat, tab]);
   const [info, setInfo] = useState(false);
   const [looked, setLooked] = useState<string | null>(null);
   const task = v?.task;
@@ -170,7 +173,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         title: chat ? "Discard this chat?" : "Discard this task?",
         body: chat ? "Its scratch folder is removed." : "Its worktree is removed. Its branch stays in the project, so the work can still be found there." });
       if (!yes) return;
-      if (await taskAct("discard", {}, chat ? "Chat discarded." : "Task discarded.")) go("cockpit");
+      if (await taskAct("discard", {}, chat ? "Chat discarded." : "Task discarded.")) go("overview");
     },
     carry: () => carryChat(id),
   };
@@ -181,7 +184,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const phoneCls: Record<string, string> = { start: "primary", retry: "primary", stop: "", merge: "primary", carry: "" };
 
   const cost = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
-  const note = turnFailed(task) ? failWords(task.last_turn) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
+  const note = isResting(task) ? `Its account reached its usage limit. Workroom starts the cut turn again by itself at ${hm(task.resumes_at)}; a message takes it over sooner.`
+    : turnFailed(task) ? failWords(task.last_turn) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
   const projectName = chat ? CHAT_WORDS : st?.projects?.find((p: any) => p.id === task.project_id)?.name ?? project.name;
 
   // The reply box: the page's own commands are the task's buttons.
@@ -231,7 +235,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
       {confirmDialog}
       <div className="task-main">
         <div className="task-head">
-          <div className="crumbs"><button className="link" data-view="cockpit" type="button" aria-label="Cockpit" onClick={() => go("cockpit")}><span className="l-wide">Cockpit</span><span className="l-phone" aria-hidden="true">‹</span></button><span className="l-wide"> / </span><span id="t-key" data-id={task.id}>{projectName}</span></div>
+          <div className="crumbs"><button className="link" data-view="overview" type="button" aria-label="Overview" onClick={() => go("overview")}><span className="l-wide">Overview</span><span className="l-phone" aria-hidden="true">‹</span></button><span className="l-wide"> / </span><span id="t-key" data-id={task.id}>{projectName}</span></div>
           <h2 className="text-balance max-sm:text-nowrap" id="t-title">{task.title}</h2>
           <StatePill id="t-state" task={{ ...task, pending: permissions.length }} />
           {heldN ? <button id="t-held" className="pill warn" type="button" title="A message between agents waits for you: release or drop it" onClick={() => setTab("messages")}>{heldN === 1 ? "message held" : `${heldN} messages held`}</button> : null}

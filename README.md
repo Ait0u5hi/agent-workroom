@@ -133,7 +133,9 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `agent.egress` | `WORKROOM_AGENT_EGRESS` | Where an agent may connect, `host:port,...` (default `api.anthropic.com:443`) |
 | `agent.tools` | `WORKROOM_AGENT_TOOLS` | Folders of tools an agent may use, `DIR:DIR`, shown read-only |
 | `agent.extra_ro` | `WORKROOM_AGENT_EXTRA_RO` | More read-only folders, `SRC=DST,...` |
+| `agent.fallback` | `WORKROOM_AGENT_FALLBACK` | Accounts in the order an item moves along when its account reaches its usage limit: it goes on with the next that does not rest, in a new conversation in the same work (default none: an item waits for its account's reset) |
 | `agent.quiet_minutes` | `WORKROOM_AGENT_QUIET_MINUTES` | How many minutes an agent's turn may go without a word from its program before Workroom ends it; time it waits for your answer does not count (default 30; `0`: never) |
+| `backup.keep` | `WORKROOM_BACKUP_KEEP` | How many daily backups of Workroom's own data (database, record, settings folder; not keys, which stay in one file each) stay in `backups/` of the data folder (default 7; `0`: none are made). Each is a data folder of its own: `workroom record verify --home` it checks it, and its `README.txt` says how to go back to it |
 | `rules.edits` | `WORKROOM_RULES_EDITS` | When an agent asks to change a file: `allow`, `ask` or `deny` (default `ask`) |
 | `rules.commands` | `WORKROOM_RULES_COMMANDS` | When it asks to run a command: `allow`, `ask` or `deny` (default `ask`) |
 | `rules.read_commands` | `WORKROOM_RULES_READ_COMMANDS` | A command that only lists, reads or searches files (`ls`, `cat`, `grep`, `sed -n`, `find` without `-exec`...): `allow`, or `ask` to treat it as any other command (default `allow`) |
@@ -143,9 +145,10 @@ The `rules.*` settings are yours: Workroom ships no rules of its own beyond the 
 everything but a command that only reads files, as the agent's own reading tools do not ask either. That command is
 judged by its shape (each program in it, joined by `|`, `;`, `&&` or `||`, with no redirection but to `/dev/null`, no
 `$`, no backquote) and it still runs in the sandbox; a refusal of commands refuses it too. "Always allow" on a
-command holds for the commands that start with the words you give (`cargo test`); a line of several commands joined
-the same way goes ahead when each of them is one you allowed by its words or only reads (`cd crates/x && cargo test
-2>&1 | tail` does, `cargo test; curl ...` asks). A rule that refuses a kind of request wins over "always allow" given in a task. One thing is not a rule
+command holds for the commands that start with the words you give (`cargo test`, also `cargo test 2>&1`); a line of
+several commands joined the same way goes ahead when each of them is one you allowed by its words or only reads (`cd
+crates/x && cargo test 2>&1 | tail` does, `cargo test; curl ...` asks). The words offered are ones that, allowed, let
+that very line through under your rules; when none would, none are offered. A rule that refuses a kind of request wins over "always allow" given in a task. One thing is not a rule
 and does not change: a question an agent puts to you is yours to answer. An agent
 cannot change your rules, since the settings file is outside its sandbox. A rule made stricter holds at once, from the
 agent's next request, even in a turn that runs; a rule that lets agents do more is used from their next turn, and
@@ -193,7 +196,10 @@ typo) leaves agents with the settings from before, and the panel says why.
    reviews the work is a step of a workflow you write
    ([an example](docs/examples/workflows/build-and-review.yaml)).
 5. **Merge it or discard it.** The merge is a local `git merge` into the branch that is checked out in your project
-   folder. If the branch conflicts, "Update from" brings the base branch in and the agent resolves it.
+   folder. If the branch conflicts, "Update from" brings the base branch in and the agent resolves it. After the
+   merge the task's worktree is removed and its branch deleted, since the base branch holds the work (a worktree
+   with anything in it that is not committed stays); a message to the task makes them again. A discarded task's
+   branch stays.
 
 You can run several tasks at once. If the program is stopped or killed, its agents end with it. At the next start, what
 they had written is brought back, and a follow-up resumes the conversation.
@@ -215,6 +221,12 @@ folders. Agents can read everything in such a folder.
 
 `target/release/workroom record verify` checks the record of every step and names each line that was changed, removed or
 added by hand.
+
+`GET /api/health` says whether Workroom can go on with its work: the database answers, the record checks out, there is
+room to write, the clock thread is looking, "Before you start" is accepted, and a backup was made in the last two days. Its `status` is `pass`, `warn` or
+`fail`, with each check beside it, in the shape of the IETF health-check draft; a `fail` comes with HTTP 503. Like the
+rest of `/api/`, it answers only you on this machine, or a browser signed in with the password, so a monitor runs here
+as you: `curl -fsS http://127.0.0.1:7480/api/health`.
 
 ## Read more
 
