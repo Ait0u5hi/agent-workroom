@@ -119,7 +119,8 @@ try {
     "a reload opens the same room with what was said");
 
   // ------------------------------------------------------------------------------ desktop and phone, light and dark
-  for (const [size, wd, ht] of [["desktop", 1440, 900], ["phone", 390, 844]]) {
+  // The phone is an iPhone 13's window in Safari (390 by 664): the room, its box and the tab bar must all fit in it.
+  for (const [size, wd, ht] of [["desktop", 1440, 900], ["phone", 390, 664]]) {
     for (const theme of ["light", "dark"]) {
       if (size === "phone") await b.viewport(wd, ht); else await b.viewport();
       await b.evaluate(`localStorage.setItem('workroom.theme', '${theme}')`);
@@ -138,6 +139,19 @@ try {
       const listShown = await b.evaluate(`!!document.querySelector('#rooms-list')`);
       ok(size === "phone" ? !listShown : listShown, size === "phone" ? "phone: the open room takes the whole width, without the list beside it" : "desktop: the list of team chats stands beside the room");
       if (size === "phone") ok(await b.evaluate(`document.querySelector('#room-back')?.getAttribute('href') === '#team'`), "phone: the room has a way back to all team chats");
+      if (size === "phone") {
+        // As a task does: the room fills the frame above the tab bar, what was said scrolls on its own, and the box is
+        // docked under it, in view without scrolling the page.
+        const fit = await b.evaluate(`(() => {
+          const box = document.querySelector('#room-say').getBoundingClientRect(), tab = document.querySelector('#tabbar').getBoundingClientRect();
+          const lines = document.querySelector('#room-lines'), main = document.querySelector('#main'), last = [...lines.querySelectorAll('li')].at(-1).getBoundingClientRect();
+          return { box: [Math.round(box.top), Math.round(box.bottom)], tab: Math.round(tab.top), tabShown: tab.height > 0, window: innerHeight,
+            page: main.scrollHeight - main.clientHeight, lines: [lines.clientHeight, lines.scrollHeight], last: Math.round(last.bottom), linesEnd: Math.round(lines.getBoundingClientRect().bottom) };
+        })()`);
+        ok(fit.tabShown && fit.box[0] >= 0 && fit.box[1] <= fit.tab + 1, `phone ${theme}: the message box is in view, above the tab bar`, JSON.stringify(fit));
+        ok(fit.page <= 1 && fit.lines[1] > fit.lines[0], `phone ${theme}: the page does not scroll; what was said scrolls on its own`, JSON.stringify(fit));
+        ok(fit.last <= fit.linesEnd + 1, `phone ${theme}: the last thing said is in view`, JSON.stringify(fit));
+      }
       const send = await b.evaluate(`(() => { const r = document.querySelector('#room-send').getBoundingClientRect(); return [r.width, r.height]; })()`);
       ok(send[1] >= 36, `${size} ${theme}: Send is big enough to press`, JSON.stringify(send));
       await w.shot?.(`team-${size}-${theme}.png`);

@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- On a phone, an open team chat fills the screen above the tab bar as a task does: what was said scrolls on its own and
+  the message box is docked under it. Until now the box sat under the tab bar, out of reach.
 - Overview's Running now: a row no longer puts the title in a column 30 pixels wide, which cut it to its first letter
   and wrapped the project and agent one word a line on a phone. Each part keeps one line and ends in … when long.
 - The page's setup has an account step, "Your accounts", after the machine's checks: it lists the logins, API keys and

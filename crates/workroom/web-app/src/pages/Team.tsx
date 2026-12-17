@@ -65,6 +65,16 @@ export default function TeamPage() {
   const rooms = useRooms();
   const list = rooms.data?.rooms ?? [];
   const showList = !phone || open === null;
+  // On a phone an open room is the whole view, as a task is: it fills the frame above the tab bar (the Shell makes #main
+  // full), its own head says where it is and leads back, and only what was said scrolls, so the box stays in view.
+  if (phone && open !== null) {
+    return (
+      <>
+        <RoomView key={open} id={open} />
+        <NewRoomDialog open={making} onClose={() => setMaking(false)} />
+      </>
+    );
+  }
   // The page's head offers it, and so does the empty page: two buttons, so two ids.
   const newButton = (id: string) => (
     <Button id={id} className="wb-glow wb-press h-9 rounded-full" onClick={() => { logAction("team.new", {}); setMaking(true); }}>
@@ -132,12 +142,13 @@ function RoomView({ id }: { id: number }) {
   const end = useRef<HTMLDivElement>(null);
   const count = v?.lines.length ?? 0;
   useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [count]);
-  if (q.isError) return <ErrorState name="room" title="This team chat didn’t load" body={(q.error as Error).message} onRetry={() => void q.refetch()} />;
-  if (!v) return <div className="rounded-2xl bg-card p-5 wb-lift"><LoadingRows rows={4} label="Reading the team chat" /></div>;
+  if (q.isError) return <div className={cn(phone && "overflow-y-auto p-3")}><ErrorState name="room" title="This team chat didn’t load" body={(q.error as Error).message} onRetry={() => void q.refetch()} /></div>;
+  if (!v) return <div className={cn("bg-card p-5", phone ? "flex-1" : "rounded-2xl wb-lift")}><LoadingRows rows={4} label="Reading the team chat" /></div>;
   const busy = v.answering !== null || v.next.length > 0;
   return (
-    <section id="room" data-room={id} aria-labelledby="room-title" className="wb-enter flex min-w-0 flex-col rounded-2xl bg-card wb-lift">
-      <header className="flex flex-col gap-3 border-b px-5 pb-4 pt-5">
+    <section id="room" data-room={id} aria-labelledby="room-title"
+      className={cn("wb-enter flex min-w-0 flex-col bg-card", phone ? "min-h-0 flex-1" : "rounded-2xl wb-lift")}>
+      <header className={cn("flex flex-col border-b", phone ? "gap-2 px-3 pb-3 pt-2" : "gap-3 px-5 pb-4 pt-5")}>
         <div className="flex items-center gap-2 font-mono text-xs text-muted-foreground">
           {phone && (
             <a id="room-back" href="#team" className="wb-press -ml-1 inline-flex min-h-9 items-center gap-1 rounded-full px-1 text-xs text-foreground no-underline hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -146,7 +157,7 @@ function RoomView({ id }: { id: number }) {
           )}
           <span className="inline-flex items-center gap-2"><Users className="size-3.5" aria-hidden />{v.agents.length} agents · made {ago(v.room.created_ts)}</span>
         </div>
-        <h2 id="room-title" className="m-0 text-balance break-words font-display text-xl font-bold tracking-tight">{v.room.name}</h2>
+        <h2 id="room-title" className={cn("m-0 text-balance break-words font-display font-bold tracking-tight", phone ? "text-lg" : "text-xl")}>{v.room.name}</h2>
         <ul id="room-agents" className="m-0 flex list-none flex-wrap gap-2 p-0">
           {v.agents.map((a) => (
             <li key={a.id} data-agent={a.id}>
@@ -165,13 +176,14 @@ function RoomView({ id }: { id: number }) {
           ))}
         </ul>
       </header>
-      <ol id="room-lines" aria-live="polite" className="m-0 flex max-h-[60dvh] min-h-48 list-none flex-col gap-4 overflow-y-auto px-5 py-4 text-sm">
+      <ol id="room-lines" aria-live="polite"
+        className={cn("m-0 flex list-none flex-col gap-4 overflow-y-auto text-sm", phone ? "min-h-0 flex-1 px-3 py-3" : "max-h-[60dvh] min-h-48 px-5 py-4")}>
         {v.lines.length === 0 ? (
           <li><EmptyState title="Nothing said yet" body="Write to everyone below, or start with @ and an agent’s handle to ask one of them." /></li>
         ) : v.lines.map((l) => <LineView key={l.id} l={l} />)}
         <div ref={end} />
       </ol>
-      <div className="flex flex-col gap-2 border-t px-5 pb-5 pt-3">
+      <div className={cn("flex flex-none flex-col gap-2 border-t", phone ? "px-3 pb-3 pt-2" : "px-5 pb-5 pt-3")}>
         <p id="room-status" role="status" className="m-0 flex min-h-9 flex-wrap items-center gap-2 text-xs text-muted-foreground">
           {v.answering ? (
             <>
@@ -190,7 +202,7 @@ function RoomView({ id }: { id: number }) {
             </Button>
           )}
         </p>
-        <Say id={id} agents={v.agents} />
+        <Say id={id} agents={v.agents} phone={phone} />
       </div>
     </section>
   );
@@ -223,7 +235,7 @@ function LineView({ l }: { l: Line }) {
   );
 }
 
-function Say({ id, agents }: { id: number; agents: Member[] }) {
+function Say({ id, agents, phone }: { id: number; agents: Member[]; phone: boolean }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [missing, setMissing] = useState(false);
@@ -249,7 +261,7 @@ function Say({ id, agents }: { id: number; agents: Member[] }) {
       onSubmit={(e) => { e.preventDefault(); void send(); }}>
       <Textarea id="room-text" ref={box} value={text} maxLength={MAX_SAY} aria-label="Message the team" aria-invalid={missing || undefined}
         placeholder="Write to everyone, or @mention one agent…"
-        className="min-h-[72px] resize-none border-0 bg-transparent shadow-none focus-visible:ring-0"
+        className={cn("resize-none border-0 bg-transparent shadow-none focus-visible:ring-0", phone ? "max-h-32 min-h-12" : "min-h-[72px]")}
         onChange={(e) => { setText(e.target.value); setMissing(false); }}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
       {missing && <p className="m-0 px-2 text-xs text-destructive">Write something first.</p>}

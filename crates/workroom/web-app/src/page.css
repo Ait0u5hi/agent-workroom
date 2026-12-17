@@ -643,6 +643,8 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
   .cm-pop { left:0; right:0; width:auto; }
   #tabbar .count { position:absolute; top:2px; left:calc(50% + 6px); font-size:10px; }
   #task { display:flex; flex-direction:column; flex:1; min-height:0; }
+  /* A kit page in the same frame (an open team chat, pages/Team.tsx) takes the height left in the same way. */
+  #main.full > .view.kit:not([hidden]) { display:flex; flex-direction:column; flex:1; min-height:0; }
   #task .task-main { flex:1; min-height:0; overflow-y:auto; padding-bottom:8px; }
   .phone-only { display:flex !important; } #t-info.phone-only { display:inline-flex !important; }
   /* A task's details: a sheet behind its Info button, over the conversation. */
@@ -674,7 +676,7 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 }
 /* Writing on a phone: the keyboard takes the bottom of the screen, so the tab bar steps aside for the reply box. */
 @media (max-width: 640px) {
-  body:has(#composer:focus-within) #tabbar, :root[data-keyboard=up] #tabbar { display:none; }
+  body:has(#composer:focus-within, #room-say:focus-within) #tabbar, :root[data-keyboard=up] #tabbar { display:none; }
 }
 /* A short screen (a small phone, or the keyboard up): the chat and the reply box come before the task's details, which
    stay behind Info. */
