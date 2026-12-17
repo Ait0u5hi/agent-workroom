@@ -870,15 +870,14 @@ impl Engine {
         (200, json!({"ok": true, "task": task["id"], "held": !run}))
     }
 
-    /// A request to a hook declared more than a hook takes, and was not read: counted, as any refused one.
+    /// A request to a hook declared more than a hook takes, and was not read: counted, as any refused one. It is
+    /// not signed as far as anyone knows, so it uses up nothing of the hook's limit, which is for signed requests.
     pub(crate) fn hook_too_large(&self, id: &str) {
         let known = hooks::id_ok(id) && self.agents().hooks.contains_key(id);
         let name = if known { id } else { hooks::UNKNOWN };
-        let mut intake = lock(&self.intake);
-        let at = now();
-        if intake.counters.admit(name, at) {
-            intake.counters.refused(name, "too large", at);
-        }
+        lock(&self.intake)
+            .counters
+            .refused(name, "too large", now());
     }
 
     /// Are there hooks at all? Asked before a request from another account of this machine is read.

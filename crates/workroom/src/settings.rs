@@ -1757,6 +1757,29 @@ pub fn accounts_of(
     Ok(out)
 }
 
+/// Refuses an account whose login folder meets one of `projects`, the project folders a running Workroom knows
+/// (its database's), besides those of the file that [`accounts_of`] looks at: a login is kept outside every project,
+/// where git would take the sign-in into a commit and a task's work copy would show it to the agent.
+pub fn logins_outside(accounts: &[Account], projects: &[PathBuf]) -> Result<(), String> {
+    for account in accounts {
+        let Some(login) = &account.login_dir else {
+            continue;
+        };
+        if let Some(project) = projects
+            .iter()
+            .find(|p| agent::accounts::folders_meet(login, p))
+        {
+            return Err(format!(
+                "[{ACCOUNTS}.{}]: its login folder {} meets the project {}; a login is kept outside every project",
+                account.id,
+                login.display(),
+                project.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// A local-model account's server, from `base_url` and `model` of its table: none when neither is written.
 ///
 /// Only an account of Claude Code or Hermes Agent can have one for now. It has no sign-in, so a `login_dir` beside it
@@ -2121,7 +2144,9 @@ pub fn chosen(
 
 /// The value of a setting for an agent that runs as `account`, chosen for a task: the account's own program and
 /// sign-in file where it names them, and for the rest what an agent of its kind gets ([`value_for_kind`]): the
-/// kind's network list and words, and the project's tool folders, folders shown and rules. An account with a login
+/// kind's network list and words, and the project's tool folders, folders shown and rules. An account of an open ACP
+/// agent (`acp`) is another program than the one `agent.kind = "acp"` sets these for, and gets no sign-in file, no
+/// words and no network list. An account with a login
 /// folder is given that folder's sign-in file and no other, whether or not the file is there.
 pub fn value_for_account(
     account: &Account,
@@ -2147,6 +2172,13 @@ pub fn value_for_account(
                 .collect::<Vec<_>>()
                 .join(","),
         ),
+        // An open ACP agent's account is a program of its own. The words, sign-in file and network list set for
+        // `agent.kind = "acp"` are another program's, so it is given none of them: no sign-in, no words after its
+        // program and no network, until an account can name its own.
+        "WORKROOM_AGENT_LOGIN_FILE" if account.kind == AgentKind::Acp => Some("none".into()),
+        "WORKROOM_AGENT_ARGS" | "WORKROOM_AGENT_EGRESS" if account.kind == AgentKind::Acp => {
+            Some(String::new())
+        }
         "WORKROOM_AGENT_PROGRAM" if account.program.is_some() => account.program.clone(),
         "WORKROOM_AGENT_LOGIN_FILE" if account.login_dir.is_some() => account
             .login_file()
@@ -2505,6 +2537,13 @@ fn change_project_org(settings: &mut Settings, dir: &str, new: Option<&str>) -> 
             return ExitCode::FAILURE;
         }
     }
+    // The workflow the project names for its new tasks must be one of the organization it goes to, or no task
+    // of it could be made.
+    let to = new.unwrap_or(crate::orgs::DEFAULT);
+    if let Err(why) = workflow_goes_with(settings, dir, to) {
+        eprintln!("workroom config: not saved: {why}");
+        return ExitCode::FAILURE;
+    }
     // The built-in organization is the one a project is in without the key.
     settings.put_project_org(dir, new.filter(|id| *id != crate::orgs::DEFAULT));
     let saved = check_all(settings, None).and_then(|()| settings.save());
@@ -2523,6 +2562,22 @@ fn change_project_org(settings: &mut Settings, dir: &str, new: Option<&str>) -> 
             ExitCode::FAILURE
         }
     }
+}
+
+/// Whether the workflow the project in `dir` names for its new tasks, when it names one, is one the organization
+/// `org` has and can use: a project is not put in an organization where no task of it could be made.
+pub(crate) fn workflow_goes_with(settings: &Settings, dir: &str, org: &str) -> Result<(), String> {
+    let Some(id) = settings.project_workflow(dir) else {
+        return Ok(());
+    };
+    let Some(root) = crate::orgs::root() else {
+        return Ok(());
+    };
+    crate::workflows::named_usable(&root, org, &id).map_err(|why| {
+        format!(
+            "the project names the workflow {id:?} for its new tasks, and {why}. Name one of that organization's workflows first (workroom config project DIR set workflow ID), or none (unset workflow)"
+        )
+    })
 }
 
 /// `workroom config project DIR set workflow ID`: the workflow must be one of the project's organization that
@@ -3766,6 +3821,11 @@ mod tests {
                 "[mcp.workspace]\ncommand = \"/opt/x\"\n",
                 "keeps for a server of its own",
             ),
+            // A tool of this name from before Workroom took it: the refusal says how to rename it.
+            (
+                "[mcp.workroom]\ncommand = \"/opt/x\"\n",
+                "[mcp.workroom]: \"workroom\" is the name of Workroom's own server now",
+            ),
             (
                 "[mcp.docs]\ncommand = \"/opt/x\"\nheaders = { Authorization = \"x\" }\n",
                 "no place for a key or a header",
@@ -3947,6 +4007,33 @@ mod tests {
         );
         s.put_account("gone", None);
         assert_eq!(s.account_text("work"), None);
+    }
+
+    #[test]
+    fn an_open_acp_account_gets_nothing_of_the_acp_agent_of_the_settings() {
+        let me = accounts_home("acp");
+        let data = me.join("data");
+        let (base, other) = (me.join("bin/agent"), me.join("bin/other"));
+        std::fs::write(&other, "\x7fELF").unwrap();
+        let login = me.join(".claude/.credentials.json");
+        let s = from(&format!(
+            "[agent]\nkind = \"acp\"\nprogram = \"{}\"\nargs = \"--acp --profile work\"\nlogin_file = \"{}\"\n\
+             egress = \"llm.example.com:443\"\nkinds = \"other\"\n\n\
+             [accounts.other]\nkind = \"acp\"\nprogram = \"{}\"\n",
+            base.display(),
+            login.display(),
+            other.display(),
+        ))
+        .unwrap();
+        let every = |n: &str| key_of_env(n).and_then(|k| s.file_value(k));
+        let accounts = accounts_of(&s, Some(&me), &data, &[]).unwrap();
+        let (choices, _) =
+            agents_to_choose(Some(&me), &data, &every, &s, &accounts, &|_| true).unwrap();
+        let account = &choices[&(String::new(), "other".to_string())];
+        assert_eq!(account.program, std::fs::canonicalize(&other).unwrap());
+        assert!(account.args.is_empty(), "{:?}", account.args);
+        assert_eq!(account.login_file, None, "not the ACP agent's sign-in");
+        assert!(account.egress.is_empty(), "{:?}", account.egress);
     }
 
     #[test]

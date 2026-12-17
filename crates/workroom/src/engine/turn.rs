@@ -115,10 +115,11 @@ impl Engine {
         let read_only = self.step_reads(&task)?;
         // Before every turn: the settings' folder is bound by its path each time the program starts.
         write_wall(&self.home).map_err(|e| no(500, e))?;
-        let agent = self.agent_of_task(task_id)?.clone();
+        let agent = self.task_agent(task_id)?;
         agent.check_tools(&self.home).map_err(|e| no(409, e))?;
-        // The person's budgets, before anything is made for the turn: one that is used up refuses it here.
-        self.budget_gate(&task, &agent, by)?;
+        // The person's budgets, before anything is made for the turn: one that is used up refuses it here. What
+        // lets it through is used and said only once the turn is there, below.
+        let budget = self.budget_gate(&task, &agent, by)?;
         // An account resting after its usage limit refuses the turn too, saying until when.
         self.rest_gate(task_id, &agent.id)?;
         // A turn that starts on the item takes over from one its account's limit cut, which then does not start again.
@@ -129,8 +130,9 @@ impl Engine {
         let login = self.home.join("login").join(format!("s{sid}"));
         self.keep_login_link(&login, &agent);
         self.drop_agent_settings(&login, &agent, task_id, sid);
-        // The commit the turn starts on. What the turn says at its end is about the work from here on.
-        let head = super::actions::head_of_task(&task);
+        // The commit the turn starts on: the one its work copy holds, which is what the agent sees. What the turn
+        // says at its end is about the work from here on.
+        let head = lock(&live.handed_from).clone();
         // The turn, its session running, the task working and the waiting message it sends out of the line: one step,
         // so that nothing reading the task between them sees a turn running in an idle task, or the message nowhere.
         let begun = self.db(|c| {
@@ -142,28 +144,26 @@ impl Engine {
                     return Ok(None);
                 }
             }
+            let allowed = budget.take_allowed(c)?;
             let id = db::insert(
                 c,
-                "INSERT INTO turns (session_id, prompt, state, started_ts, head_start) VALUES (?1, ?2, 'running', ?3, ?4)",
-                params![sid, text, now(), head],
+                "INSERT INTO turns (session_id, prompt, state, started_ts, head_start, read_only) VALUES (?1, ?2, 'running', ?3, ?4, ?5)",
+                params![sid, text, now(), head, read_only],
             )?;
             db::exec(c, "UPDATE sessions SET state = 'running' WHERE id = ?1", params![sid])?;
             super::task_state(c, task_id, "working", "")?;
             let n = db::one(c, "SELECT COUNT(*) AS n FROM turns WHERE session_id = ?1", params![sid])?;
-            Ok(Some((id, n.map_or(1, |n| n["n"].as_i64().unwrap_or(1)))))
+            Ok(Some((id, n.map_or(1, |n| n["n"].as_i64().unwrap_or(1)), allowed)))
         })?;
-        let Some((turn_id, turn_no)) = begun else {
+        let Some((turn_id, turn_no, allowed)) = begun else {
             return Err(no(404, "that message is not waiting any more"));
         };
+        self.budget_passed(&budget);
         self.meter_begin(turn_id, &task, &agent, by);
-        // Messages from other agents that wait for this item are told before what started the turn.
-        if let Some(told) = self.messages_at_turn_start(task_id, turn_id) {
-            extra.messages = if extra.messages.is_empty() {
-                told
-            } else {
-                format!("{}\n\n{told}", extra.messages)
-            };
-        }
+        // Messages from other agents: those a wake took for this turn, and those that wait for the item, told before
+        // what started the turn. They are the turn's, with their chain, before it can run; that they were given is
+        // recorded once it has started, and they wait again if it does not.
+        let handed = self.messages_for_turn(task_id, turn_id, &mut extra);
         extra.mentions =
             composer::mentions_in(text, Path::new(task["worktree"].as_str().unwrap_or("")));
         let ctx = TurnCtx {
@@ -201,6 +201,7 @@ impl Engine {
             head: head.clone(),
             worktree: PathBuf::from(task["worktree"].as_str().unwrap_or("")),
             extra,
+            allowed,
         };
         let attached = ctx.extra.shown();
         self.emit(
@@ -257,9 +258,11 @@ impl Engine {
                 }
             });
         if let Err(e) = started {
+            self.messages_back(turn_id, &handed);
             self.abandon_turn(&live2, &ctx2, "the turn's thread could not be started");
             return Err(no(500, format!("the turn could not be started: {e}")));
         }
+        self.messages_told(task_id, turn_id, &handed);
         Ok(turn_id)
     }
 
@@ -400,11 +403,11 @@ impl Engine {
     pub(super) fn drive(&self, live: &Arc<Live>, ctx: &TurnCtx) -> TurnEnd {
         let mut end = TurnEnd::default();
         // The project's agent: a project can run another program than the rest.
-        let agent = match self.agent_of_task(ctx.task_id) {
-            Ok(agent) => agent.clone(),
+        let agent = match self.task_agent(ctx.task_id) {
+            Ok(agent) => agent,
             Err(e) => {
                 end.error = Some(format!(
-                    "the project's settings could not be read: {}",
+                    "the task's agent cannot be started as its settings say: {}",
                     e.text
                 ));
                 return end;
@@ -448,8 +451,8 @@ impl Engine {
         } else if ctx.mode == "plan" {
             add(&["--permission-mode", "plan"]);
         }
-        if !ctx.model.is_empty() {
-            add(&["--model", &ctx.model]);
+        if let Some(model) = model_flag(agent.server.as_ref(), &ctx.model) {
+            add(&["--model", model]);
         }
         if !ctx.effort.is_empty() {
             add(&["--effort", &ctx.effort]);
@@ -503,36 +506,14 @@ impl Engine {
         })
     }
 
-    /// The instructions of the named agent the task was started as, as they were when the task was made, for its
-    /// author. They are the person's words, so they come before the project's file.
     /// What the agent is told before its next prompt when its last turn's files were put back for holding something
-    /// shaped like a sign-in token: which ones, and that they are as they were. Without it the agent goes on as if
-    /// its change were there (it saw the token's text replaced wherever it printed it, so it cannot see the cause).
+    /// shaped like a sign-in token ([`tokens_note_of`]).
     fn tokens_note(&self, sid: i64) -> Option<String> {
-        let last = self
-            .db(|c| {
-                db::one(
-                    c,
-                    "SELECT state, outcome FROM turns WHERE session_id = ?1 ORDER BY id DESC LIMIT 1",
-                    params![sid],
-                )
-            })
-            .ok()??;
-        if last["state"] != "failed" {
-            return None;
-        }
-        let outcome = last["outcome"].as_str().unwrap_or("");
-        let files = outcome.split(TOKENS_NOT_KEPT).nth(1)?;
-        let files = files.trim_start_matches(':').split(';').next()?.trim();
-        Some(format!(
-            "Your last turn's changes to these files were not kept: {files}. Each held text shaped like a sign-in \
-             token (a key or token the program would sign in with), which Workroom never keeps or shows: where you \
-             printed it you saw it replaced. The files are back as they were before that turn, and the rest of that \
-             turn's work is kept. Make the change to them again without such text; a test that needs a token-shaped \
-             value can build it at run time from pieces that are not one on any line."
-        ))
+        self.db(|c| tokens_note_of(c, sid)).ok().flatten()
     }
 
+    /// The instructions of the named agent the task was started as, as they were when the task was made, for its
+    /// author. They are the person's words, so they come before the project's file.
     pub(super) fn named_agent_note(&self, ctx: &TurnCtx) -> Option<String> {
         let task = self.row("tasks", ctx.task_id).ok()?;
         let name = task["agent_name"].as_str().unwrap_or("").trim();
@@ -1445,6 +1426,17 @@ impl Engine {
             }
         }
         let head_end = worktree::head(&ctx.worktree).unwrap_or_default();
+        // The work copy now holds what the turn left the branch at, when the branch moved by nothing but this turn's
+        // own commit. Otherwise it is not taken to hold any commit, and the next turn gets a new sandbox.
+        if !ctx.read_only {
+            let own = crate::workflows::commit_of_turn(
+                &ctx.head,
+                &head_end,
+                &commit,
+                worktree::parent(&ctx.worktree, &head_end).as_deref(),
+            );
+            *lock(&live.handed_from) = own.unwrap_or_default();
+        }
         if !head_end.is_empty() {
             let _ = self.db(|c| {
                 db::exec(
@@ -1517,6 +1509,9 @@ impl Engine {
             },
             &reported,
         );
+        if never_started {
+            self.budget_give_back(task_id, ctx.turn_id, &ctx.allowed);
+        }
         if state == "failed" && problem.is_none() {
             self.emit(
                 task_id,
@@ -1568,7 +1563,7 @@ impl Engine {
             );
             self.set_task(task_id, "merged", "merged");
             self.drop_live(sid, true);
-            self.drop_check_copy(&format!("t{task_id}"));
+            self.drop_task_copies(task_id);
             return None;
         }
         self.set_task(task_id, "idle", &clip_ends(&outcome, 300));
@@ -1897,9 +1892,130 @@ fn bridge_named(said: &str, server_url: &str) -> Option<String> {
     })
 }
 
+/// What the agent is told before its next prompt when its last turn's files were put back for holding something
+/// shaped like a sign-in token: which ones, and that they are as they were. Without it the agent goes on as if its
+/// change were there (it saw the token's text replaced wherever it printed it, so it cannot see the cause). It is
+/// read from the outcome of the session's last turn, however that turn ended: one a person stopped has its files
+/// put back too. A turn whose program never started (the meter's `not_started`) is passed over: its agent was
+/// never told, so the note waits for the next turn that runs.
+fn tokens_note_of(c: &Connection, sid: i64) -> Result<Option<String>, String> {
+    let last = db::one(
+        c,
+        &format!(
+            "SELECT t.outcome FROM turns t LEFT JOIN meter m ON m.turn_id = t.id WHERE t.session_id = ?1 \
+             AND COALESCE(m.state, '') != '{}' ORDER BY t.id DESC LIMIT 1",
+            crate::budgets::NOT_STARTED
+        ),
+        params![sid],
+    )?;
+    let outcome = last
+        .as_ref()
+        .and_then(|l| l["outcome"].as_str())
+        .unwrap_or("");
+    let Some(files) = outcome.split(TOKENS_NOT_KEPT).nth(1) else {
+        return Ok(None);
+    };
+    let files = files
+        .trim_start_matches(':')
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim();
+    Ok(Some(format!(
+        "Your last turn's changes to these files were not kept: {files}. Each held text shaped like a sign-in \
+         token (a key or token the program would sign in with), which Workroom never keeps or shows: where you \
+         printed it you saw it replaced. The files are back as they were before that turn, and the rest of that \
+         turn's work is kept. Make the change to them again without such text; a test that needs a token-shaped \
+         value can build it at run time from pieces that are not one on any line."
+    )))
+}
+
+/// The model Claude Code is told with `--model`, if any: the task's, unless the account's server is asked for its
+/// one model. Such an account names that model in `ANTHROPIC_MODEL` and every name Claude Code maps its own model
+/// words to (`agent::server::ModelServer::env`), and `--model` would win over them all: a full model name, or a
+/// word with no such variable, would be sent to the server as it is.
+fn model_flag<'a>(server: Option<&agent::server::ModelServer>, model: &'a str) -> Option<&'a str> {
+    let one_model = server.is_some_and(|s| !s.model.is_empty());
+    (!model.is_empty() && !one_model).then_some(model)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{bridge_named, commit_message, takeback_lines, turn_cost};
+    use super::{bridge_named, commit_message, model_flag, takeback_lines, turn_cost};
+    use super::{tokens_note_of, TOKENS_NOT_KEPT};
+
+    /// A database with one session's turns, each `(state, outcome)`, oldest first.
+    fn turns_of(turns: &[(&str, &str)]) -> rusqlite::Connection {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch(crate::db::SCHEMA).unwrap();
+        crate::db::migrate(&c).unwrap();
+        for (state, outcome) in turns {
+            c.execute(
+                "INSERT INTO turns (session_id, prompt, state, outcome, started_ts) VALUES (1, 'p', ?1, ?2, 1)",
+                rusqlite::params![state, outcome],
+            )
+            .unwrap();
+        }
+        c
+    }
+
+    #[test]
+    fn the_agent_is_told_of_files_put_back_for_a_token_however_its_turn_ended() {
+        let put_back = format!("{TOKENS_NOT_KEPT}: leak.txt, b.txt; more");
+        // A turn that failed for it, and one a person stopped while it ran: both had the files put back.
+        for outcome in [put_back.clone(), format!("stopped by a person; {put_back}")] {
+            let state = if outcome.starts_with("stopped") {
+                "stopped"
+            } else {
+                "failed"
+            };
+            let note = tokens_note_of(&turns_of(&[("done", "finished"), (state, &outcome)]), 1)
+                .unwrap()
+                .unwrap_or_default();
+            assert!(
+                note.starts_with(
+                    "Your last turn's changes to these files were not kept: leak.txt, b.txt."
+                ),
+                "{state}: {note:?}"
+            );
+        }
+        // Said once: the turn after it has its own outcome.
+        let after = turns_of(&[("failed", &put_back), ("done", "finished")]);
+        assert_eq!(tokens_note_of(&after, 1).unwrap(), None);
+        // Unless that turn's program never started: its agent heard nothing, so the note waits for one that runs.
+        let refused = turns_of(&[
+            ("failed", &put_back),
+            ("failed", "the sandbox did not start the agent: refused"),
+        ]);
+        refused
+            .execute(
+                "INSERT INTO meter (turn_id, started_ts, state, task_id) VALUES (2, 1, ?1, 1)",
+                [crate::budgets::NOT_STARTED],
+            )
+            .unwrap();
+        assert!(tokens_note_of(&refused, 1)
+            .unwrap()
+            .is_some_and(|n| n.contains("not kept: leak.txt, b.txt.")));
+        assert_eq!(tokens_note_of(&turns_of(&[]), 1).unwrap(), None);
+    }
+
+    #[test]
+    fn a_server_that_is_asked_for_its_one_model_is_not_told_another() {
+        use agent::server::ModelServer;
+        let local = ModelServer::parse("http://127.0.0.1:8010", "qwen3-coder").unwrap();
+        // Whatever the task or its named agent says, the server's own model is asked for.
+        for chosen in ["claude-sonnet-4-5", "fable", "opus", ""] {
+            assert_eq!(model_flag(Some(&local), chosen), None, "{chosen}");
+        }
+        // A key account that names its model is the same; one that names none leaves the choice to the task.
+        let keyed = ModelServer::keyed("anthropic", "", "", "claude-sonnet-4-5").unwrap();
+        assert_eq!(model_flag(Some(&keyed), "opus"), None);
+        let open = ModelServer::keyed("anthropic", "", "", "").unwrap();
+        assert_eq!(model_flag(Some(&open), "opus"), Some("opus"));
+        // With a sign-in, the task's model as before.
+        assert_eq!(model_flag(None, "opus"), Some("opus"));
+        assert_eq!(model_flag(None, ""), None);
+    }
 
     #[test]
     fn a_failed_turn_that_names_the_bridge_is_told_the_real_server() {

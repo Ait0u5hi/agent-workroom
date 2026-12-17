@@ -195,7 +195,7 @@ A step's keys:
 | `name` | needed | free text, one line: the column's title |
 | `category` | needed | one of `backlog`, `active`, `waiting`, `done`, `stopped`. It decides where the column stands on the board and what the step means: `done` and `stopped` are final |
 | `agent` | | a named agent of the same organization, by its file's name. It must be there |
-| `prompt` | | a `.md` or `.txt` file inside the organization's folder, written from that folder (`prompts/build.md`). No absolute path, no `..`, no hidden file, and no link that leads out of the folder |
+| `prompt` | | a `.md` or `.txt` file inside the organization's folder, written from that folder (`prompts/build.md`). No absolute path, no `..`, no hidden file, and no link that leads out of the folder. In the built-in organization, whose folder holds `orgs/`, nothing under `orgs/`, by its name or through a link |
 | `access` | | `read` or `write`: what an agent that starts while an item is in this step may do with the item's work. `write` when not said. See [A step that only reads](#a-step-that-only-reads) |
 | `show` | | a list of `diff`, `last_message` and `command_output`, each at most once: what is added to what the step's agent is told. Nothing when not said. See [What a step shows its agent](#what-a-step-shows-its-agent) |
 | `max_visits` | | how often one item may come into this step: 1 to 50, 3 when not said |
@@ -249,8 +249,8 @@ through it by hand. The built-in `simple` has no `on` anywhere, so a task on it 
 |---|---|
 | `enter` | the item comes into the step: you moved it, an action moved it, you chose an outcome, or it was made into the workflow's first step |
 | `turn_end` | a turn of the item's agent ended in this step, whoever started the turn. A turn that failed or that you stopped sets nothing off: the item waits for you, with the reason |
-| `comment` | you wrote to the item while it is in this step. The step's list is what happens with your message, and only that; a step with no `comment` list passes your message to the step's agent as a follow-up ([Who gets your message](#who-gets-your-message)). A message written while a turn runs waits and goes when the turn ends, by the same rule |
-| `children_done` | the items this one made have all ended: each is in a final step, or was merged or discarded |
+| `comment` | you wrote to the item while it is in this step. The step's list is what happens with your message, and only that; a step with no `comment` list passes your message to the step's agent as a follow-up ([Who gets your message](#who-gets-your-message)). A message written while a turn runs waits and goes when the turn ends, by the same rule, or when the workflow's actions that follow the turn have ended. It does not go by itself into an item that then waits for you (a `wait_for_person`, or a stop): it stays in the line, shown, until you send it |
+| `children_done` | the items this one made have all ended: each is in a final step, or was merged or discarded. While a turn of the item's agent runs, the list waits, and runs when that turn has ended. An item that comes into the step after its items have all ended runs the list then |
 
 The actions of a list run in the order written, one list at a time for an item. While a list runs, the item is
 not moved, merged or discarded by hand (the answer is 409); stopping the item stops what runs.
@@ -268,7 +268,9 @@ not moved, merged or discarded by hand (the answer is 409); stopping the item st
   what an agent was told even after the file changed. A step with no `agent` runs as the agent the item was made
   to run as: its project's, unless you chose another when you made it. An agent other than the one that ran last
   starts a conversation of its own; the work is in the item's worktree either way. **If a turn is already running
-  in the item, no second one is started**: the action is refused and the item waits for you. `start_agent` ends
+  in the item, no second one is started**: the action is refused and the item waits for you. A start that fails
+  (the prompt file cannot be read, "Before you start" is not accepted, the turn is refused) leaves the item with
+  the agent, model and conversation it had. `start_agent` ends
   its list: what should follow the turn belongs under `turn_end`.
 - `use_outcome` takes the word that was reported and goes where the step's `outcomes` say it leads. See below.
 - `wait_for_person` marks the item as waiting for you and ends its list. The step's outcome words are your
@@ -339,6 +341,8 @@ starts while the item is in the step gets the item's work to read and nothing to
   tool or command tries. The folder is a copy of the item's worktree as it was when the turn started.
 - Nothing comes back. When the turn ends, no file is copied out of the sandbox and nothing is committed, so the
   item's branch is where it was; the sandbox and its copy are removed. The step after it starts from the branch.
+  The same when Workroom is stopped while the turn runs: at the next start its copy is removed, and nothing of it
+  is brought back.
 - A request to change a file is refused, and so is a command that does more than read (listing, reading,
   searching); a command that only reads, and every other tool, is decided by your rules as in any turn. A named
   agent whose mode accepts edits accepts none here.
@@ -367,8 +371,10 @@ word can only choose among the step's `outcomes`; an agent cannot name a step, a
 Workroom an outcome is a word and where it came from, so a tool call of the agent's can report it later in place
 of the last line.)
 
-**An outcome is about one commit.** Workroom keeps the commit the item's branch was at when a turn started and
-the one it was at when the turn had ended: the same commit, or the turn's own commit on it. The word the turn
+**An outcome is about one commit.** Workroom keeps the commit a turn started on, which is the one its agent's
+work copy holds, and the one the branch was at when the turn had ended: the same commit, or the turn's own commit
+on it. A work copy kept from the agent's last turn is used again only while the branch is where that turn left
+it; after a commit by hand the turn gets a new copy, of that commit. The word the turn
 reports is about that last commit, and it is followed only while the branch is still there when the word is
 read. A branch that is somewhere else (you committed on it by hand, updated it from the base branch, or
 something moved it while the agent worked) is work the agent did not look at: the word is not followed, the item
@@ -622,8 +628,9 @@ as if the task had just come into it. It is the way to run a step once more whos
 server failed, say) or whose command failed. A message to the task does not do that: it goes to the step's agent
 as a message, and sets off neither the step's prompt nor its `enter` list. Running it again is a move like any
 other in the record (`task.move` with `"again": true`, the same step as `from` and `to`), adds a visit, and is
-refused while a turn is running and out of a final step of a merged or discarded task. It is allowed in a step
-with `manual: false`, which the task reached by itself. `again` with another step than the task's is refused.
+refused while a turn is running, out of a final step of a merged or discarded task, and for an item from outside
+that waits to be let in (Let it in runs its step). It is allowed in a step with `manual: false`, which the task
+reached by itself. `again` with another step than the task's is refused.
 
 Merging and discarding stay the buttons they are: no step does either.
 
@@ -683,10 +690,10 @@ out by the page. A step it names that the workflow does not have is passed over.
 | `POST /api/orgs/ORG/workflows/ID/remove` | remove the file and its layout. Refused while a project names it |
 | `GET /api/orgs/ORG/prompts` | the organization's prompts: each file under `prompts/` and each path a step names, with `used_by` (the workflow and step of each), its `sha`, and `problem` when a step could not read it |
 | `GET /api/orgs/ORG/prompts?path=P` | one prompt's `text`, `sha` and `used_by`, as a step that names it would read it now; 404 when there is no such file |
-| `POST /api/orgs/ORG/prompts` | `{"path": "prompts/NAME.md", "text": "..."}` writes one whole. With `"base_sha"`, refused when the file is not that version any more; with `"new": true`, refused when there is a file there |
-| `POST /api/orgs/ORG/prompts/remove` | `{"path": "prompts/NAME.md"}`. Refused while a step of the organization's workflows names it |
+| `POST /api/orgs/ORG/prompts` | `{"path": "prompts/NAME.md", "text": "..."}` writes one whole. A file that is there is changed only with `"base_sha"`, the `sha` it was read at, and refused when the file is not that version any more; with `"new": true`, refused when there is a file there |
+| `POST /api/orgs/ORG/prompts/remove` | `{"path": "prompts/NAME.md"}`. Refused while a step of the organization's workflows names it, and while an open item follows a version of a workflow whose step names it |
 | `GET /api/workflow-examples` | the examples a workflow can start from, each with the named agents and prompt files it names |
-| `POST /api/orgs/ORG/workflow-examples/EXAMPLE` | `{"id": "ID", "name": "NAME", "account": "LOGIN"}` (all optional): writes the example's named agents and prompt files where the organization has none of that name, then the workflow under that id and name. `account` is what the agents it makes run as: a kind's word for that kind's own login, or an account's id, and only one a task may choose now (the agent every project runs, or one `agent.kinds` offers); left out, they are Claude Code on its own login, as their files say. New workflow asks it, with the first ready login chosen. The answer lists each agent and prompt with `made` true or false. Refused when a workflow of that id is there, or the login is not offered |
+| `POST /api/orgs/ORG/workflow-examples/EXAMPLE` | `{"id": "ID", "name": "NAME", "account": "LOGIN"}` (all optional): writes the example's named agents and prompt files where the organization has none of that name, then the workflow under that id and name. `account` is what the agents it makes run as: a kind's word for that kind's own login, or an account's id, and only one a task may choose now (the agent every project runs, or one `agent.kinds` offers); left out, they are Claude Code on its own login, as their files say. New workflow asks it, with the first ready login chosen. The answer lists each agent and prompt with `made` true or false. Refused when a workflow of that id is there, the login is not offered, the name is not one line, or the organization has an agent or a prompt of the example's name that a step could not use; written whole or not at all, so the files of one refused part way are taken back |
 | `POST /api/projects/N/workflow` | `{"workflow": "ID"}`, or `""` for the organization's default |
 | `POST /api/tasks/N/move` | `{"step": "ID"}`; `{"step": "ID", "again": true}` runs the step the task is in once more |
 | `POST /api/tasks/N/outcome` | `{"word": "WORD"}`: one of the words of the step the task is in |

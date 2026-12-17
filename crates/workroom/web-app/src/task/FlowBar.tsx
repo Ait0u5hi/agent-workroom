@@ -35,7 +35,8 @@ export function FlowBar({ id, task, flow }: { id: number; task: any; flow: any }
   const open = !["merged", "discarded"].includes(task.state);
   const working = task.state === "working";
   const idle = open && !flow.busy && !working;
-  const offered: { word: string; to: string }[] = open && !flow.busy ? flow.offered ?? [] : [];
+  // An outcome is chosen while nothing runs on the item: the program refuses one while a turn runs, whoever began it.
+  const offered: { word: string; to: string }[] = idle ? flow.offered ?? [] : [];
   const moveTo = steps.filter((s) => s.manual && s.id !== flow.step?.id);
   const asked = flow.waiting && !flow.needs_person && !flow.held;
   // An item not started yet starts by moving to a step: the first one in the file that a person may move it to and

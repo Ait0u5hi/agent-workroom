@@ -249,10 +249,46 @@ impl Engine {
                     .unwrap_or(false);
                 // Workroom's own message tools are a remote server too: an agent that takes none is not given them.
                 let messages = self.messaging_for(task_id);
-                let (servers, left_out) = self
-                    .agent_of_task(task_id)
-                    .map(|a| agent::mcp::acp_servers(&a.mcp, takes_http, messages))
-                    .unwrap_or_default();
+                // As the turn's start resolved them. When that cannot be done again now (a tool taken out of the
+                // settings since), the turn ends here: a conversation is not opened with fewer tools, or none.
+                let entry = match self.task_agent(task_id) {
+                    Ok(entry) => entry,
+                    Err(e) => {
+                        return fail(
+                            end,
+                            format!(
+                                "the task's tools could not be given to the agent: {}",
+                                e.text
+                            ),
+                        )
+                    }
+                };
+                let (servers, left_out) = agent::mcp::acp_servers(&entry.mcp, takes_http, messages);
+                // The remote tools' places were held back from the sandbox's proxy until now: opened for an agent
+                // that takes them, and never for one that does not, which is not given the tools.
+                let held = entry.held_places();
+                if takes_http && !held.is_empty() {
+                    let Some(proxy) = live.egress.as_ref() else {
+                        return fail(
+                            end,
+                            "the sandbox has no way to the network for the task's remote tools"
+                                .into(),
+                        );
+                    };
+                    proxy.allow_also(&held);
+                    let places: Vec<String> =
+                        held.iter().map(|(h, p)| format!("{h}:{p}")).collect();
+                    self.emit(
+                        task_id,
+                        sid,
+                        "note",
+                        json!({"text": format!(
+                        "{name} takes remote tools, so {} {} opened for them in this sandbox.",
+                        places.join(", "), if places.len() == 1 { "is" } else { "are" })}),
+                    );
+                    self.note(task_id, "workroom", "session.network_opened", json!({"session": sid, "places": places,
+                        "why": "the task's remote tools, which the agent program said it takes (mcpCapabilities.http)"}));
+                }
                 if messages && !takes_http {
                     self.emit(task_id, sid, "note", json!({"text": format!(
                         "{name} does not take remote tools (MCP servers over HTTP), so it is not given Workroom's message tools in this task."

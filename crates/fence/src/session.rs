@@ -81,6 +81,8 @@ pub struct Start {
     pub relay: bool,
     /// Start the `socat` bridge inside the fence (needs `relay`).
     pub socat_bridge: bool,
+    /// With the bridge, its second port too (`bwrap::SANDBOX_WORKROOM_URL`), for Workroom's own tools.
+    pub workroom_port: bool,
     /// More read-only binds, each (source, destination).
     pub ro_binds: Vec<(String, String)>,
     /// Variables set for the program, after the fixed ones. Never a secret: behind bubblewrap these values are
@@ -111,6 +113,7 @@ impl Start {
             work_read_only: false,
             relay: false,
             socat_bridge: false,
+            workroom_port: false,
             ro_binds: Vec::new(),
             env: BTreeMap::new(),
             scope: None,
@@ -263,6 +266,9 @@ impl Session {
                 if start.socat_bridge && !start.relay {
                     return refused("the bridge needs a relay");
                 }
+                if start.workroom_port && !start.socat_bridge {
+                    return refused("the bridge's second port needs the bridge");
+                }
                 let program = start
                     .bwrap
                     .clone()
@@ -336,6 +342,7 @@ impl Session {
             extra_ro_binds: start.ro_binds,
             env: start.env,
             socat_bridge: start.socat_bridge,
+            workroom_port: start.workroom_port,
             scope: start.scope,
             node_bin: start.node_bin,
             bwrap: start.bwrap,

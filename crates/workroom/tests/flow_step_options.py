@@ -1,7 +1,7 @@
 """The flow check's `step_options` part, in a Workroom of its own: `flow.py WORKROOM --only step_options` runs it alone.
 What the parts share is in flowlib.py."""
 import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
-from flowlib import check, git, new_repo, rested, says, step_yaml, workflow_yaml, Workroom
+from flowlib import check, git, idle, new_repo, rested, says, step_yaml, workflow_yaml, Workroom
 
 
 def step_options(base, others):
@@ -192,6 +192,29 @@ def step_options(base, others):
         check(ran6["head"] == ran6["head_after"] == u6["about"] == v["task"]["base_sha"] and u6["result"] == "followed",
               "left alone, the command's word is followed, and its outcome names the commit the command ran on", json.dumps(u6)[:300])
 
+        # A sandbox kept between an item's turns holds the work as it was handed in, and as the agent's own turns
+        # left it. When the branch moves by hand between turns, the next turn gets a new one: the commit it is said
+        # to start on is one its agent sees, so an outcome tied to that commit is about work the agent had.
+        kt = h.ok("POST", "/api/tasks", {"project_id": pa, "title": "Kept sandbox", "prompt": "writenow kept.txt one", "mode": "accept-edits"})["id"]
+        h.ok("POST", f"/api/tasks/{kt}/start")
+        v = h.wait(kt, idle, secs=60)
+        wtk = pathlib.Path(v["task"]["worktree"])
+        (wtk / "by-hand.txt").write_text("committed by hand\n")
+        git(wtk, "add", "by-hand.txt"); git(wtk, "commit", "-q", "-m", "by hand, between turns")
+        hand = head(wtk)
+        h.ok("POST", f"/api/tasks/{kt}/prompt", {"text": "read by-hand.txt"})
+        v = h.wait(kt, lambda v: idle(v) and len(v["turns"]) == 2, secs=60)
+        read = [e["data"]["text"] for e in v["events"] if e["kind"] == "tool_result"]
+        check(v["turns"][1]["head_start"] == hand and read and "committed by hand" in read[-1]
+              and [e["detail"]["work"] for e in entries(kt, "session.sandbox")] == ["writable", "writable"],
+              "a turn after the branch moved by hand starts in a sandbox made anew, holding the commit it is said to start on",
+              json.dumps({"head_start": v["turns"][1]["head_start"], "hand": hand, "read": read[-1:],
+                          "sandboxes": [e["detail"]["work"] for e in entries(kt, "session.sandbox")]})[:600])
+        h.ok("POST", f"/api/tasks/{kt}/prompt", {"text": "writenow kept.txt two"})
+        v = h.wait(kt, lambda v: idle(v) and len(v["turns"]) == 3, secs=60)
+        check(v["turns"][2]["head_start"] == v["turns"][1]["head_end"] and len(entries(kt, "session.sandbox")) == 2,
+              "a turn after the agent's own keeps its sandbox, and starts on the commit the turn before left", str(v["turns"][1:])[:600])
+
         # --- show: what a step has added to what its agent is told, and the note that carries one agent's last
         # message to the next. Two agents and a command, twice round; no file in the work passes anything on.
         prompt("make.md", "writenow made.txt first\nmd I made made.txt.\\nIt holds one line.\noutcome done\n")
@@ -249,6 +272,35 @@ def step_options(base, others):
               and [(n["step"], n["turn"], n["chars"]) for n in notes] == [("make", turns[0]["id"], 35), ("judge", turns[1]["id"], 30), ("remake", turns[2]["id"], 19), ("rejudge", turns[3]["id"], 21)]
               and all(len(n["text_sha256"]) == 64 for n in notes) and "Nothing left to find." not in h.task(sh)["task"]["flow"] and "The command `" not in h.task(sh)["task"]["flow"],
               "the item's note is the last message of its last finished turn, with the step, the agent, the turn and the commit; the record has each note's hash, and the task's own row, which every list of tasks carries, does not hold the note or the command's output", json.dumps({"note": note, "notes": notes})[:700])
+
+        # --- A turn that only reads, cut off by a stop of Workroom: the next start brings nothing of it back and
+        # commits nothing, as its end would not have. Here a file a person left in the worktree meanwhile, which
+        # bringing work back would have committed in the agent's name, stays where it is, not committed.
+        prompt("peek.md", "say peeking\nsleep 120\noutcome done\n")
+        add(workflow_yaml("peeks", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("peek", "Peeking", "active", agent="reader", prompt="prompts/peek.md", access="read",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "end"}),
+            step_yaml("end", "End", "done")))
+        pk = new("Peeked at", "peeks")
+        move(pk, "peek")
+        v = h.wait(pk, lambda v: any(t["state"] == "running" for t in v["turns"]) and "peeking" in says(v), secs=60)
+        wt = pathlib.Path(v["task"]["worktree"])
+        sid = v["turns"][0]["session_id"]
+        before = head(wt)
+        (wt / "by-the-person.txt").write_text("not for the agent to commit\n")
+        h.kill()
+        h.start()
+        v = h.wait(pk, lambda v: v["turns"][0]["state"] != "running" and rested(v), secs=60)
+        recovered = entries(pk, "workroom.recover")
+        work = h.home / "sessions" / f"s{sid}" / "work"
+        check(v["turns"][0]["state"] == "interrupted" and v["turns"][0]["commit_sha"] == "" and head(wt) == before
+              and git(wt, "status", "--porcelain").strip() == "?? by-the-person.txt"
+              and len(recovered) == 1 and recovered[0]["detail"]["read_only"] is True and recovered[0]["detail"]["recovered_commit"] == ""
+              and not (work.exists() and any(work.iterdir())),
+              "a turn that only reads and was cut off by a stop of Workroom brings nothing back at the next start and commits nothing: its copy is removed",
+              json.dumps({"turn": v["turns"][0], "head": [before, head(wt)], "status": git(wt, "status", "--porcelain"),
+                          "recover": [e["detail"] for e in recovered]})[:700])
         h.kill(signal.SIGTERM)
     except Exception as e:
         import traceback
