@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An agent that starts by planning (Claude Code's plan mode) can write its plan again: the wall lets its file tools
+  write `plans/NAME.md` in the session's settings folder, and still nothing else there. Until now the plan was refused
+  ("1 failed") and the request to start work came with no plan.
 - The page's setup has an account step, "Your accounts", after the machine's checks: it lists the logins, API keys and
   model servers agents can run as, says whether each can run a turn now, adds one with the Accounts page's own form, and
   picks what new work runs as (offering the account first when it is not offered). `workroom setup` says what new work

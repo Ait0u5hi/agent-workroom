@@ -29,6 +29,18 @@ fn the_check_named_in_the_settings_refuses_the_sign_in_and_passes_the_work() {
         assert_eq!(run.code, 2, "{closed} passed");
         assert!(run.stderr.contains("closed"), "{}", run.stderr);
     }
+    // Plan mode's plan file is written in the session's settings folder; nothing else there is.
+    let write = |path: &str| {
+        let request = serde_json::json!({"tool_name": "Write", "tool_input": {"file_path": path, "content": "x"}, "cwd": "/work"});
+        workroom(&words, &request.to_string())
+    };
+    let plan = write(&format!("{home}/login/s1/plans/a-plan.md"));
+    assert_eq!((plan.code, plan.stderr.as_str()), (0, ""));
+    for refused in ["settings.json", "CLAUDE.md", "plans/a/b.md"] {
+        let run = write(&format!("{home}/login/s1/{refused}"));
+        assert_eq!(run.code, 2, "{refused} passed");
+        assert!(run.stderr.contains("settings"), "{}", run.stderr);
+    }
     assert_eq!(workroom(&words, "not a request").code, 2);
     assert_eq!(workroom(&["wall-hook"], "{}").code, 2);
 }
