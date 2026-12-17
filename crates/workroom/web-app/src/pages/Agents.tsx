@@ -46,19 +46,25 @@ const draftOf = (a: Agent): Draft => ({ id: a.id, name: a.name, about: a.about ?
   effort: a.effort ?? "", mode: a.mode ?? "", tools: a.tools ?? [], instructions: a.instructions ?? "", messages: a.messages === "both" ? "" : a.messages ?? "" });
 const same = (a: Draft, b: Draft) => JSON.stringify({ ...a, tools: [...a.tools].sort() }) === JSON.stringify({ ...b, tools: [...b.tools].sort() });
 
-const MODES: PickOption[] = [
-  { value: "", label: "Asks first", description: "Each change and command waits for your answer, as your rules say" },
-  { value: "accept-edits", label: "Edits without asking", description: "Changes files in its own copy without asking; commands still ask" },
-  { value: "plan", label: "Plans first", description: "Says what it would do before it changes anything" },
-];
+// The words a choice of a named agent may take come from Workroom (GET /api/agents: modes, messages, efforts); the page
+// only says them. A word it has no label for is shown as it is.
+type Said = Omit<PickOption, "value">;
+const MODE_WORDS: Record<string, Said> = {
+  ask: { label: "Asks first", description: "Each change and command waits for your answer, as your rules say" },
+  "accept-edits": { label: "Edits without asking", description: "Changes files in its own copy without asking; commands still ask" },
+  plan: { label: "Plans first", description: "Says what it would do before it changes anything" },
+};
 // What an agent may do with messages between agents; it only narrows what Settings allows every agent.
-const MESSAGES: PickOption[] = [
-  { value: "", label: "Sends and is messaged", description: "It may message other items’ agents, and they may message it" },
-  { value: "send", label: "Sends only", description: "It may message others; no agent messages it, and it cannot ask for an answer" },
-  { value: "receive", label: "Is messaged only", description: "Other agents may message it; it sends none" },
-  { value: "off", label: "No messages", description: "It is given no message tools" },
-];
-const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const MESSAGE_WORDS: Record<string, Said> = {
+  both: { label: "Sends and is messaged", description: "It may message other items’ agents, and they may message it" },
+  send: { label: "Sends only", description: "It may message others; no agent messages it, and it cannot ask for an answer" },
+  receive: { label: "Is messaged only", description: "Other agents may message it; it sends none" },
+  off: { label: "No messages", description: "It is given no message tools" },
+};
+// The first word is what an agent does when its file names none: the menu's empty choice.
+const optionsOf = (words: string[], said: Record<string, Said>): PickOption[] =>
+  words.map((w, i) => ({ value: i === 0 ? "" : w, ...(said[w] ?? { label: w }) }));
+type Choices = { modes: string[]; messages: string[]; efforts: string[] };
 
 // ------------------------------------------------------------------ what the page reads
 
@@ -180,8 +186,8 @@ function fileOf(name: string, taken: string[]): string {
   return `${id}.md`;
 }
 
-function AgentPanel({ org, orgName, start, kinds, messagesKnown, onClose, onSaved }: {
-  org: string; orgName: string; start: Agent | null; kinds: any[]; messagesKnown: boolean; onClose: () => void; onSaved: (id: string) => void;
+function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClose, onSaved }: {
+  org: string; orgName: string; start: Agent | null; kinds: any[]; choices: Choices; messagesKnown: boolean; onClose: () => void; onSaved: (id: string) => void;
 }) {
   const st = useAppState();
   const programs: any[] = useAgentPrograms({ staleTime: 60_000 }).data?.agents ?? [];
@@ -244,7 +250,7 @@ function AgentPanel({ org, orgName, start, kinds, messagesKnown, onClose, onSave
   const modelOptions: PickOption[] = [{ value: "", label: "The program’s default", description: "Whatever the program picks when no model is named" },
     ...models.filter((m) => m.value !== "").map((m) => ({ value: m.value, label: m.name, description: m.name !== m.value ? m.value : undefined }))];
   if (d.model && !modelOptions.some((o) => o.value === d.model)) modelOptions.push({ value: d.model, label: d.model, description: "As its file names it" });
-  const efforts: string[] = prog?.efforts?.length ? prog.efforts : EFFORTS;
+  const efforts: string[] = prog?.efforts?.length ? prog.efforts : choices.efforts;
   const effortOptions: PickOption[] = [{ value: "", label: "The program’s default", description: "No thinking level is named" }, ...efforts.map((e) => ({ value: e, label: e }))];
   if (d.effort && !effortOptions.some((o) => o.value === d.effort)) effortOptions.push({ value: d.effort, label: d.effort, description: "As its file names it" });
 
@@ -351,11 +357,11 @@ function AgentPanel({ org, orgName, start, kinds, messagesKnown, onClose, onSave
 
       <Section id="ag-own" title="How it works on its own" icon={RotateCw} hint="How a task started as it begins, and what it is told every time. Your rules still decide what it may do; nothing here widens them.">
         <Row label="Starts by">
-          <div id="ag-mode"><Picker name="agent-mode" className="max-w-none" label="Starts by" options={MODES} value={d.mode === "ask" ? "" : d.mode} onChange={(v) => set("mode", v)} /></div>
+          <div id="ag-mode"><Picker name="agent-mode" className="max-w-none" label="Starts by" options={optionsOf(choices.modes, MODE_WORDS)} value={d.mode === choices.modes[0] ? "" : d.mode} onChange={(v) => set("mode", v)} /></div>
         </Row>
         {messagesKnown ? (
           <Row label="Messages" help={"With the agents of other items, as Settings allows every agent. Every message is in the record."}>
-            <div id="ag-messages"><Picker name="agent-messages" className="max-w-none" label="Messages" options={MESSAGES} value={d.messages ?? ""} onChange={(v) => set("messages", v)} /></div>
+            <div id="ag-messages"><Picker name="agent-messages" className="max-w-none" label="Messages" options={optionsOf(choices.messages, MESSAGE_WORDS)} value={d.messages ?? ""} onChange={(v) => set("messages", v)} /></div>
           </Row>
         ) : null}
         <Row label="Standing instructions" htmlFor="ag-instructions" help="Given to it with every task it starts, after its organization’s notes and before the project’s own.">
@@ -493,6 +499,7 @@ export default function AgentsPage() {
   // The messages choice shows only where Workroom's agents carry the key.
   const messagesKnown = agents.some((a) => a.ok && "messages" in a);
   const kinds: any[] = q.data?.kinds ?? [];
+  const choices: Choices = { modes: q.data?.modes ?? [], messages: q.data?.messages ?? [], efforts: q.data?.efforts ?? [] };
   const shown = open === null ? null : open === "" ? null : agents.find((a) => a.id === open) ?? null;
   const panelOpen = open !== null && (open === "" || !!shown);
   const show = (id: string | null) => { logAction("agent.open", { id }); setOpen(id); setN((x) => x + 1); };
@@ -504,7 +511,7 @@ export default function AgentsPage() {
   const panel = panelOpen ? (
     // Keyed by the organization too: two organizations can each have an agent of the same id, and the panel's draft
     // of one must never be saved into the other.
-    <AgentPanel key={`${org}/${open}-${n}`} org={org} orgName={orgName} start={shown} kinds={kinds} messagesKnown={shown ? shown.ok && "messages" in shown : messagesKnown} onClose={() => setOpen(null)} onSaved={(id) => show(id)} />
+    <AgentPanel key={`${org}/${open}-${n}`} org={org} orgName={orgName} start={shown} kinds={kinds} choices={choices} messagesKnown={shown ? shown.ok && "messages" in shown : messagesKnown} onClose={() => setOpen(null)} onSaved={(id) => show(id)} />
   ) : null;
 
   return (

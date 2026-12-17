@@ -11,6 +11,7 @@ import { hide, show } from "../lib/overlay";
 import { FolderGit2, ShieldCheck } from "lucide-react";
 import { Choose, type Option } from "../lib/Choose";
 import { go } from "../lib/route";
+import type { Check } from "../lib/queries";
 import { CHOICE_WORDS, RULE_WORDS } from "../lib/settingWords";
 import { toast } from "../shell/toast";
 import { ChecksTable, Picker } from "./AddProject";
@@ -46,16 +47,16 @@ function Checks() {
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const run = async () => { setD(null); setD(await api("GET", "/api/doctor").catch((e) => ({ error: e.message }))); };
   useEffect(() => { void run(); }, []);
-  const mark: Record<string, [string, string]> = { ok: ["✓", "ok"], warn: ["!", "warn"], fail: ["✕", "bad"] };
+  const mark: Record<Check["status"], [string, string]> = { pass: ["✓", "ok"], warn: ["!", "warn"], fail: ["✕", "bad"] };
   return (
     <div id="su-checks" className="box su-checks">
       {!d ? <div className="dim">Checking…</div> : d.error ? <div className="banner bad">{d.error}</div> : <>
-        {d.checks.map((c: any) => {
-          const [sign, cls] = mark[c.level] ?? ["?", ""];
+        {d.checks.map((c: Check) => {
+          const [sign, cls] = mark[c.status] ?? ["?", ""];
           return (
             <div className="su-check" data-check={c.name} key={c.name}><span className={`sign ${cls}`}>{sign}</span>
-              <div className="grow"><div><b>{c.name}</b></div><div className="dim small">{c.said}</div>{c.fix.length ? <pre className="pc-fix" hidden={!open[c.name]}>{c.fix.join("\n")}</pre> : null}</div>
-              {c.fix.length ? <button type="button" onClick={() => setOpen((o) => ({ ...o, [c.name]: !o[c.name] }))}>How to fix</button> : null}</div>
+              <div className="grow"><div><b>{c.name}</b></div><div className="dim small">{c.words}</div>{c.fix ? <pre className="pc-fix" hidden={!open[c.name]}>{c.fix.join("\n")}</pre> : null}</div>
+              {c.fix ? <button type="button" onClick={() => setOpen((o) => ({ ...o, [c.name]: !o[c.name] }))}>How to fix</button> : null}</div>
           );
         })}
         <div className="row spaced"><span className={`pill ${d.ok ? "ok" : "bad"}`}>{d.ok ? "nothing blocks agents" : "something blocks agents: see the fixes"}</span>

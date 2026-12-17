@@ -179,9 +179,9 @@ try {
     // An item keeps the organization it was made in: its step links there after its project moved to another.
     org2 = (await post("/api/orgs", { name: "Letters desk" })).org?.id ?? "letters-desk";
     await post(`/api/orgs/${org2}/workflows`, { text: head("letters", "Letters") + STEPS });
-    await post(`/api/projects/${pid}/org`, { org: org2 });
+    await post(`/api/projects/${pid}/settings`, { key: "org", value: org2 });
     const task = await post("/api/tasks", { project_id: pid, title: "Answer the March letters", prompt: "say hello", workflow: "letters" });
-    await post(`/api/projects/${pid}/org`, { org: "default" });
+    await post(`/api/projects/${pid}/settings`, { key: "org", value: "default" });
     await b.goto(`${w.url}#task-${task.id}`);
     await b.wait("#t-flow-step", 20000);
     const href = await b.evaluate("document.querySelector('#t-flow-step').getAttribute('href')");
@@ -225,11 +225,11 @@ try {
     await b.click("#ag-new");
     await b.wait("#ag-form", 5000);
     await b.type("#ag-name", "Saved meanwhile");
-    await slow(`(u, m) => m === 'POST' && u.endsWith('/api/agents')`, 1500);
+    await slow(`(u, m) => m === 'POST' && u.endsWith('/api/orgs/default/agents')`, 1500);
     await b.click("#ag-save");
     await b.evaluate("location.hash = 'board'");
     await sleep(2500);
-    ok((await hash()) === "#board" && (await get("/api/agents")).agents.some((a) => a.id === "saved-meanwhile"),
+    ok((await hash()) === "#board" && (await get("/api/orgs/default/agents")).agents.some((a) => a.id === "saved-meanwhile"),
       "an agent saved while the person went to another page is saved, and the page stays where they went", await hash());
   });
 } catch (e) { await w.done(e); }

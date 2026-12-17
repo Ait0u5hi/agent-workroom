@@ -120,7 +120,7 @@ try {
   await b.viewport();
   await b.click("#ag-save");
   await until("/Added Text Writer/.test(document.querySelector('#toast-text')?.textContent ?? '') && !document.querySelector('#toast').hidden", "the note that it was added");
-  ok(fs.existsSync(`${w.base}/settings.toml`) && (await get("/api/agents")).agents.some((a) => a.id === "text-writer-v2"), "the agent is made in the file the form named");
+  ok(fs.existsSync(`${w.base}/settings.toml`) && (await get("/api/orgs/default/agents")).agents.some((a) => a.id === "text-writer-v2"), "the agent is made in the file the form named");
   // Held by the pointer, then the person goes to another page: the note stays behind.
   await b.evaluate("document.querySelector('#toast').dispatchEvent(new PointerEvent('pointerenter'))");
   await sleep(2000);
@@ -162,7 +162,7 @@ try {
   // ---------------------------------------------------------------------------------------------- organizations
   // The project, its agent and its workflow are in Text Tools; a browser that chose no organization opens there.
   await post("/api/orgs", { name: "Text Tools" });
-  try { await post(`/api/projects/${w.project.id}/org`, { org: "text-tools" }); } catch { await post(`/api/projects/${w.project.id}/settings`, { org: "text-tools" }); }
+  await post(`/api/projects/${w.project.id}/settings`, { key: "org", value: "text-tools" });
   await post("/api/orgs/text-tools/agents", { name: "Editor", kind: "claude" });
   await post("/api/orgs/text-tools/workflows", { text: "schema: 1\nid: tidy\nname: Tidy\nstart: todo\nsteps:\n  - id: todo\n    name: To do\n    category: backlog\n  - id: done\n    name: Done\n    category: done\n" });
   const recent = await post("/api/tasks", { project_id: w.project.id, title: "Recent work", prompt: "say done" });

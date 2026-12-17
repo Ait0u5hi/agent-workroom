@@ -7,17 +7,18 @@ import { rel } from "../lib/time";
 import { Icon } from "../lib/icons";
 import { byId, hide, show } from "../lib/overlay";
 import { seconds } from "../lib/words";
+import type { Check } from "../lib/queries";
 import { toast } from "../shell/toast";
 
-const LEVEL_WORDS: Record<string, [string, string]> = { ok: ["ok", "ok"], warn: ["look at this", "warn"], fail: ["cannot be added", "bad"] };
+const STATUS_WORDS: Record<Check["status"], [string, string]> = { pass: ["ok", "ok"], warn: ["look at this", "warn"], fail: ["cannot be added", "bad"] };
 export function ChecksTable({ v }: { v: any }) {
   return (
-    <table className="pc-checks"><tbody>{v.checks.map((c: any) => {
-      const [word, cls] = LEVEL_WORDS[c.level] ?? [c.level, ""];
+    <table className="pc-checks"><tbody>{v.checks.map((c: Check) => {
+      const [word, cls] = STATUS_WORDS[c.status] ?? [c.status, ""];
       return (
         <tr data-check={c.name} key={c.name}>
           <th scope="row">{c.name}</th>
-          <td>{c.said}{c.fix.length ? <pre className="pc-fix">{c.fix.join("\n")}</pre> : null}</td>
+          <td>{c.words}{c.fix ? <pre className="pc-fix">{c.fix.join("\n")}</pre> : null}</td>
           <td className="pc-level"><span className={`pill ${cls}`}>{word}</span></td>
         </tr>
       );

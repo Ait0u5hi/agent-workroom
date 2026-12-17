@@ -5,7 +5,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
-import { seconds, short } from "../lib/words";
+import { local, seconds, short } from "../lib/words";
+import { actionWords, useRecordActions } from "../lib/recordWords";
 import { CheckPill } from "./pills";
 import { Markdown } from "../lib/Markdown";
 import { useVerified } from "../shell/record";
@@ -51,6 +52,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
   show: Record<string, boolean>; words: Record<string, string>; actions: Record<string, () => unknown>; looked: string | null;
 }) {
   const [file, setFile] = useState<string | null>(null);
+  useRecordActions();
   const rec = useQuery({ queryKey: ["task", id, "record6"], queryFn: () => api("GET", `/api/record?task=${id}&limit=6`).catch(() => null) });
   // What the person reads is what Finish takes.
   useEffect(() => { if (diff) setLooked(diff.head || null); }, [diff, setLooked]);
@@ -120,7 +122,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
           </>}
           <h4 className="rv-h spaced" id="rv-record-title">Record for this task</h4>
           <div id="rv-record" className="mono small">
-            {((rec.data as any)?.entries ?? []).map((e: any) => <div key={e.seq}>{`#${e.seq} ${e.action}`}</div>)}
+            {((rec.data as any)?.entries ?? []).map((e: any) => <div key={e.seq} data-action={e.action}>{`#${e.seq} ${local(actionWords(e))}`}</div>)}
             <div className={`spaced ${verified?.ok ? "add" : "del"}`}>{verified ? (verified.ok ? "chain checks out" : "the record does NOT check out") : ""}</div>
           </div>
         </div>

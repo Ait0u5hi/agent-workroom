@@ -202,17 +202,17 @@ def messages(base, others):
 
     # The agent file says what each agent may do: send, be messaged, both (the default) or neither.
     for name, word in (("Teller", "send"), ("Listener", "receive"), ("Quiet", "off")):
-        h.ok("POST", "/api/agents", {"name": name, "kind": "claude", "messages": word})
-    agents_files = {a["id"]: a for a in h.ok("GET", "/api/agents")["agents"]}
+        h.ok("POST", "/api/orgs/default/agents", {"name": name, "kind": "claude", "messages": word})
+    agents_files = {a["id"]: a for a in h.ok("GET", "/api/orgs/default/agents")["agents"]}
     check(agents_files["teller"]["messages"] == "send", "an agent file keeps what its agent may do with messages", str(agents_files.get("teller"))[:300])
-    h.ok("POST", "/api/agents/quiet", {"name": "Quiet", "kind": "claude", "about": "changed by a page that does not know the key"})
-    check({a["id"]: a for a in h.ok("GET", "/api/agents")["agents"]}["quiet"]["messages"] == "off",
+    h.ok("POST", "/api/orgs/default/agents/quiet", {"name": "Quiet", "kind": "claude", "about": "changed by a page that does not know the key"})
+    check({a["id"]: a for a in h.ok("GET", "/api/orgs/default/agents")["agents"]}["quiet"]["messages"] == "off",
           "a change that does not send the key keeps the agent's word: nothing is widened by leaving it out", "")
-    h.ok("POST", "/api/agents/quiet", {"name": "Quiet", "kind": "claude", "about": "sent as null", "messages": None})
-    status, said = h.call("POST", "/api/agents/quiet", {"name": "Quiet", "kind": "claude", "messages": 3})
-    check({a["id"]: a for a in h.ok("GET", "/api/agents")["agents"]}["quiet"]["messages"] == "off" and status == 400,
+    h.ok("POST", "/api/orgs/default/agents/quiet", {"name": "Quiet", "kind": "claude", "about": "sent as null", "messages": None})
+    status, said = h.call("POST", "/api/orgs/default/agents/quiet", {"name": "Quiet", "kind": "claude", "messages": 3})
+    check({a["id"]: a for a in h.ok("GET", "/api/orgs/default/agents")["agents"]}["quiet"]["messages"] == "off" and status == 400,
           "a change that sends the key as null keeps the agent's word, and one that sends no word is refused: neither widens it", str(said))
-    status, said = h.call("POST", "/api/agents", {"name": "Odd", "kind": "claude", "messages": "sometimes"})
+    status, said = h.call("POST", "/api/orgs/default/agents", {"name": "Odd", "kind": "claude", "messages": "sometimes"})
     check(status == 400 and "messages is one of" in said.get("error", ""), "a word that is not one of the four is refused", str(said))
     made = {}
     for name, agent_id in (("Teller", "teller"), ("Listener", "listener"), ("Quiet", "quiet")):

@@ -117,6 +117,28 @@ impl AgentKind {
         self == AgentKind::Hermes
     }
 
+    /// How an account of this kind reaches its model, in the words the API and the page use: `signin`, a login the
+    /// program keeps itself; `key`, an API key Workroom keeps ([`crate::server::APIS`], or a gateway of the person's
+    /// own); `server`, a model server of the person's own (`base_url`). A kind's default login is a `signin`.
+    pub fn ways(self) -> &'static [&'static str] {
+        match self {
+            AgentKind::Claude => &["signin", "key", "server"],
+            AgentKind::Antigravity | AgentKind::Copilot | AgentKind::Acp => &["signin"],
+            AgentKind::Hermes => &["server"],
+        }
+    }
+
+    /// Can an account of it reach its model this way (one of [`AgentKind::ways`])?
+    pub fn takes(self, way: &str) -> bool {
+        self.ways().contains(&way)
+    }
+
+    /// Can a second login of it be kept in a folder of its own (`login_dir`)? Only where the program has a variable
+    /// that moves its folder ([`AgentKind::login_dir_var`]).
+    pub fn movable_login(self) -> bool {
+        self.login_dir_var().is_some()
+    }
+
     /// The words that start the program in its ACP mode, after the program itself. `agent.args` replaces them.
     pub fn acp_args(self) -> &'static [&'static str] {
         match self {
@@ -412,6 +434,65 @@ mod tests {
             }
         }
         assert_eq!(AgentKind::Antigravity.login_dir_var(), None);
+    }
+
+    #[test]
+    fn the_ways_to_a_model_follow_what_each_program_needs() {
+        for kind in AgentKind::ALL {
+            // A kind with a login of its own is one that does not need a model server of the person's own.
+            assert_eq!(kind.takes("signin"), !kind.needs_model_server(), "{kind:?}");
+            if kind.needs_model_server() {
+                assert!(kind.takes("server"), "{kind:?}");
+            }
+            // A key is for the program that speaks a provider's API, or Claude Code before a gateway of one's own.
+            let speaks_an_api = crate::server::APIS.iter().any(|a| a.kind == kind);
+            assert_eq!(
+                kind.takes("key"),
+                speaks_an_api || kind == AgentKind::Claude,
+                "{kind:?}"
+            );
+            assert!(kind
+                .ways()
+                .iter()
+                .all(|w| ["signin", "key", "server"].contains(w)));
+            assert_eq!(kind.movable_login(), kind.login_dir_file().is_some());
+        }
+    }
+
+    /// The tables of docs/agents.md say which kinds take a login folder and a model server: they are this file's.
+    #[test]
+    fn the_docs_name_the_kinds_this_file_names() {
+        let docs =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/agents.md"))
+                .unwrap();
+        let row = |key: &str| {
+            docs.lines()
+                .find(|l| l.starts_with(&format!("| `{key}` |")))
+                .unwrap_or_else(|| panic!("docs/agents.md has no row for {key}"))
+                .to_string()
+        };
+        // Each row names its kinds by their words, and no other kind's word.
+        let names_only = |key: &str, pick: &dyn Fn(AgentKind) -> bool| {
+            let line = row(key);
+            for k in AgentKind::ALL {
+                assert_eq!(
+                    line.contains(&format!("`{}`", k.word())),
+                    pick(k),
+                    "{line}: {}",
+                    k.word()
+                );
+            }
+        };
+        names_only("login_dir", &|k| k.movable_login());
+        names_only("base_url", &|k| k.takes("server"));
+        let kind = row("kind");
+        for k in AgentKind::ALL {
+            assert!(
+                kind.contains(&format!("`{}`", k.word())),
+                "{kind} should name {}",
+                k.word()
+            );
+        }
     }
 
     #[test]

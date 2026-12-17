@@ -152,7 +152,7 @@ function UseFor({ workflow, projects, onClose }: { workflow: Listed | null; proj
   // Named for this project, or none: the organization's default again.
   const use = async (id: string) => {
     if (!p) return;
-    const { r } = await send(`/api/projects/${p.id}/workflow`, { workflow: id }, WORKFLOW_KEYS);
+    const { r } = await send(`/api/projects/${p.id}/settings`, id ? { key: "workflow", value: id } : { key: "workflow", unset: true }, WORKFLOW_KEYS);
     if (r) onClose();
   };
   return (

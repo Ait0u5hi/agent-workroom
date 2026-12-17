@@ -29,6 +29,7 @@ use serde_json::{json, Value};
 use store::Store;
 
 use crate::db;
+use crate::task_state::TaskState;
 use agent::entry::{self, AgentEntry};
 use agent::guards::{has_token, names_sign_in, redact};
 use agent::kinds::{AgentKind, Protocol};
@@ -133,12 +134,43 @@ pub fn no(status: u16, text: impl Into<String>) -> Refusal {
     }
 }
 
+// The statuses of a refusal, by what is wrong (docs/architecture.md, "The HTTP API's answers"):
+// - 400 (`bad_input`): the request itself is wrong: its body, its query, an id in its path that is not a number, or
+//   a thing its body or query names that is not there.
+// - 404 (`not_found`): the thing its path names is not there, or the path is no request of the API.
+// - 409 (`conflict`): the request is right, but cannot be done as things are now: a name taken, a thing in use, a
+//   file that cannot be used.
+
+/// The thing a request's path names is not there: "there is no KIND ID", with a text id in quotes.
+pub fn not_found(kind: &str, id: impl std::fmt::Debug) -> Refusal {
+    no(404, format!("there is no {kind} {id:?}"))
+}
+
+/// The request is wrong as it was sent: its body, its query, or a thing either names that is not there.
+pub fn bad_input(text: impl Into<String>) -> Refusal {
+    no(400, text)
+}
+
+/// The request cannot be done as things are now.
+pub fn conflict(text: impl Into<String>) -> Refusal {
+    no(409, text)
+}
+
+/// A refusal of a thing that the request's body or query named, not its path: not there is a wrong request (400),
+/// not a missing address (404). Every other refusal is as it was.
+pub fn named_in_body(r: Refusal) -> Refusal {
+    match r.status {
+        404 => Refusal { status: 400, ..r },
+        _ => r,
+    }
+}
+
 /// A task's state and note, written: the step a task on the built-in workflow is in follows its state.
-fn task_state(c: &Connection, task_id: i64, state: &str, note: &str) -> Result<(), String> {
+fn task_state(c: &Connection, task_id: i64, state: TaskState, note: &str) -> Result<(), String> {
     db::exec(
         c,
         "UPDATE tasks SET state = ?1, note = ?2 WHERE id = ?3",
-        params![state, note, task_id],
+        params![state.as_str(), note, task_id],
     )?;
     workflows::follow_builtin(c, task_id, state)
 }
@@ -715,14 +747,19 @@ impl Engine {
                 params![id],
             )
         })?
-        .ok_or_else(|| no(404, format!("no such entry in {table}: {id}")))
+        .ok_or_else(|| not_found(table.strip_suffix('s').unwrap_or(table), id))
     }
 
-    fn set_task(&self, task_id: i64, state: &str, note: &str) {
+    fn set_task(&self, task_id: i64, state: TaskState, note: &str) {
         let _ = self.db(|c| task_state(c, task_id, state, note));
-        self.emit(task_id, 0, "state", json!({"state": state, "note": note}));
+        self.emit(
+            task_id,
+            0,
+            "state",
+            json!({"state": state.as_str(), "note": note}),
+        );
         // An item that another made has ended: the one that made it may be waiting for that.
-        if ["merged", "discarded"].contains(&state) {
+        if state.closed() {
             self.child_ended(task_id);
             self.messages_to_ended(task_id);
         }
@@ -777,6 +814,10 @@ impl Engine {
         subject: &str,
         detail: LMap,
     ) -> Result<u64, String> {
+        debug_assert!(
+            crate::record_actions::find(action).is_some(),
+            "{action} is not in the list of the record's actions (record_actions.rs)"
+        );
         // An entry about a task or a project says which organization it happened in, unless its writer said so.
         let mut detail = detail;
         // An entry written while a workflow's list of actions runs says who or what set that run off.
@@ -1393,7 +1434,7 @@ impl Engine {
                 composer::queued_in(c, task_id)?,
             ))
         })?;
-        let mut task = task.ok_or_else(|| no(404, format!("no such entry in tasks: {task_id}")))?;
+        let mut task = task.ok_or_else(|| not_found("task", task_id))?;
         // A turn its account's usage limit cut starts again by itself at this time; the page says so, not "failed".
         task["resumes_at"] = self
             .db(|c| {
@@ -1608,7 +1649,7 @@ impl Engine {
     /// is given again (`checked_ts` says when the check ran). Otherwise the check goes on from the last one that
     /// found the record intact, when every byte it read and every anchor up to there are still the same: only the
     /// entries added since are worked out (`whole` is false), and the answer is the one a check of everything gives.
-    /// `fresh` checks every entry again, whatever.
+    /// `fresh` checks every entry again, whatever. `check` is the record's check as `GET /api/health` lists it.
     pub fn verify(&self, fresh: bool) -> R<Value> {
         let file = crate::paths::record_file(&self.home);
         let db = crate::paths::db_file(&self.home);
@@ -1635,7 +1676,7 @@ impl Engine {
             .map_err(|e| no(500, e))?;
         *lock(&self.record_checked) = checked.checked;
         let r = checked.report;
-        let answer = json!({
+        let mut answer = json!({
             "whole": checked.whole,
             "ok": r.ok,
             "entries": r.entries,
@@ -1645,6 +1686,8 @@ impl Engine {
             "command": self.verify_command(),
             "checked_ts": now(),
         });
+        // The same check, in the same words, as `GET /api/health` gives.
+        answer["check"] = health::record_check(Ok(&answer)).json();
         *cached = Some((seen, answer.clone()));
         Ok(answer)
     }
@@ -1731,6 +1774,28 @@ fn names_the_page(host: &str, port: u16, started: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refusals_say_what_is_missing_one_way_and_by_where_it_was_named() {
+        let task = not_found("task", 5);
+        assert_eq!(
+            (task.status, task.text.as_str()),
+            (404, "there is no task 5")
+        );
+        let org = not_found("organization", "news");
+        assert_eq!(
+            (org.status, org.text.as_str()),
+            (404, "there is no organization \"news\"")
+        );
+        // Named in the body, not the path: a wrong request.
+        let in_body = named_in_body(not_found("project", 9));
+        assert_eq!(
+            (in_body.status, in_body.text.as_str()),
+            (400, "there is no project 9")
+        );
+        assert_eq!(named_in_body(conflict("in use")).status, 409);
+        assert_eq!(bad_input("x").status, 400);
+    }
 
     #[test]
     fn the_walls_settings_are_private_and_written_beside_their_folder() {

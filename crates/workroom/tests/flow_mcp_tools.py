@@ -94,18 +94,18 @@ def mcp_tools(base, others):
         h.ok("POST", "/api/consent", {"hash": c["hash"]})
 
         # Named agents name tools by their ids. One that names a tool this machine does not have is left out.
-        status, said = h.call("POST", "/api/agents", {"name": "Ghost", "kind": "claude", "tools": ["ghost"]})
+        status, said = h.call("POST", "/api/orgs/default/agents", {"name": "Ghost", "kind": "claude", "tools": ["ghost"]})
         check(status == 400 and "[mcp.ghost]" in said.get("error", ""), "a named agent that names an unknown tool is not made", str(said))
-        status, said = h.call("POST", "/api/agents", {"name": "Own", "kind": "claude", "tools": [str(server)]})
+        status, said = h.call("POST", "/api/orgs/default/agents", {"name": "Own", "kind": "claude", "tools": [str(server)]})
         check(status == 400 and "not a tool's id" in said.get("error", ""), "a named agent cannot bring a program of its own as a tool", str(said))
-        with_tools = h.ok("POST", "/api/agents", {"name": "With tools", "kind": "claude", "tools": ["echo", "far"]})["agent"]
-        h.ok("POST", "/api/agents", {"name": "Plain", "kind": "claude"})
+        with_tools = h.ok("POST", "/api/orgs/default/agents", {"name": "With tools", "kind": "claude", "tools": ["echo", "far"]})["agent"]
+        h.ok("POST", "/api/orgs/default/agents", {"name": "Plain", "kind": "claude"})
         agents_dir = cfg.parent / "agents"
         check("tools: [echo, far]\n" in (agents_dir / "with-tools.md").read_text() and "tools" not in (agents_dir / "plain.md").read_text()
               and with_tools["tools"] == ["echo", "far"], "the agent's file names its tools by their ids, and nothing else of them",
               (agents_dir / "with-tools.md").read_text())
         (agents_dir / "ghost.md").write_text("---\nname: Ghost\nkind: claude\ntools: [echo, ghost]\n---\n")
-        listed = {a["id"]: a for a in h.ok("GET", "/api/agents")["agents"]}
+        listed = {a["id"]: a for a in h.ok("GET", "/api/orgs/default/agents")["agents"]}
         view = h.ok("GET", "/api/mcp")
         tools = {x["id"]: x for x in view["tools"]}
         check(listed["ghost"]["ok"] is False and "[mcp.ghost]" in listed["ghost"]["problem"] and listed["with-tools"]["ok"] is True
@@ -223,7 +223,7 @@ def mcp_tools(base, others):
         before = len(h.task(t1["id"])["turns"])
         status, said = h.call("POST", f"/api/tasks/{t1['id']}/prompt", {"text": "mcp"})
         time.sleep(0.5)
-        listed = {a["id"]: a for a in h.ok("GET", "/api/agents")["agents"]}
+        listed = {a["id"]: a for a in h.ok("GET", "/api/orgs/default/agents")["agents"]}
         check(status == 409 and "[mcp.far]" in said.get("error", "") and "fewer tools" in said.get("error", "") and len(h.task(t1["id"])["turns"]) == before
               and listed["with-tools"]["ok"] is False,
               "a task whose tool is gone from the settings does not run with fewer tools, and its agent is left out", str(said))

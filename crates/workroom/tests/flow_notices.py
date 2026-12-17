@@ -65,7 +65,7 @@ def notices(base, others):
 
     # A team chat tells of its round, not of each of its agents' chats.
     for name in ("Ann", "Bo"):
-        h.ok("POST", "/api/agents", {"name": name, "kind": "claude"})
+        h.ok("POST", "/api/orgs/default/agents", {"name": name, "kind": "claude"})
     room = h.ok("POST", "/api/rooms", {"agents": ["ann", "bo"], "name": "Plans"})
     rid = room["room"]["id"]
     h.ok("POST", f"/api/rooms/{rid}/say", {"text": "say ok"})
