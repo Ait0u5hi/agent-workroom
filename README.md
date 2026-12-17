@@ -128,6 +128,7 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `agent.egress` | `WORKROOM_AGENT_EGRESS` | Where an agent may connect, `host:port,...` (default `api.anthropic.com:443`) |
 | `agent.tools` | `WORKROOM_AGENT_TOOLS` | Folders of tools an agent may use, `DIR:DIR`, shown read-only |
 | `agent.extra_ro` | `WORKROOM_AGENT_EXTRA_RO` | More read-only folders, `SRC=DST,...` |
+| `agent.quiet_minutes` | `WORKROOM_AGENT_QUIET_MINUTES` | How many minutes an agent's turn may go without a word from its program before Workroom ends it; time it waits for your answer does not count (default 30; `0`: never) |
 | `rules.edits` | `WORKROOM_RULES_EDITS` | When an agent asks to change a file: `allow`, `ask` or `deny` (default `ask`) |
 | `rules.commands` | `WORKROOM_RULES_COMMANDS` | When it asks to run a command: `allow`, `ask` or `deny` (default `ask`) |
 | `rules.read_commands` | `WORKROOM_RULES_READ_COMMANDS` | A command that only lists, reads or searches files (`ls`, `cat`, `grep`, `sed -n`, `find` without `-exec`...): `allow`, or `ask` to treat it as any other command (default `allow`) |
