@@ -1969,6 +1969,29 @@ def accounts(base, others):
         check(status == 409 and f"item {tb['id']}" in said.get("error", "") and "kind" in said.get("error", "") and cfg.read_text() == kept,
               "an account's kind is not changed while an item runs as it, and the file is left as it was", str(said))
 
+        # What an account's program offers (its models and modes) is asked again when the account becomes another
+        # program, and forgotten when it is removed: never the old program's menus under the new one.
+        def report_of(word, want, secs=30):
+            end = time.time() + secs
+            while time.time() < end:
+                got = h.ok("GET", "/api/state")["agent_reports"].get(word)
+                if want(got):
+                    return got
+                time.sleep(0.2)
+            return h.ok("GET", "/api/state")["agent_reports"].get(word)
+        h.ok("POST", "/api/accounts", {"id": "y", "kind": "claude", "login_dir": "~/logins/y"})
+        h.ok("POST", "/api/settings", {"key": "agent.kinds", "value": "b,y"})
+        h.ok("POST", "/api/accounts/y", {"label": "Why"})
+        first = report_of("y", lambda r: r is not None)
+        h.ok("POST", "/api/accounts/y", {"kind": "acp", "program": FAKE_ACP, "login_dir": ""})
+        then = report_of("y", lambda r: r is not None and r.get("protocol") == "acp")
+        h.ok("POST", "/api/accounts/y/remove")
+        gone = report_of("y", lambda r: r is None, secs=5)
+        check(first is not None and first.get("protocol") != "acp" and (then or {}).get("protocol") == "acp" and gone is None,
+              "an account made another program is asked again what it offers, and a removed one's offer is forgotten",
+              str(first)[:200] + str(then)[:200] + str(gone)[:200])
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+
         # Changed, then removed: the task made for it does not run, with the default login or any other.
         changed = h.ok("POST", "/api/accounts/b", {"label": "Team plan"})
         check(changed["account"]["label"] == "Team plan" and changed["account"]["login_dir"] == "~/logins/b" and 'label = "Team plan"' in cfg.read_text(),
@@ -1977,7 +2000,7 @@ def accounts(base, others):
         check(status == 400 and "default login" in said.get("error", ""), "a kind's own default login is not removed", str(said))
         h.ok("POST", "/api/accounts/b/remove")
         text = cfg.read_text()
-        actions = [e["action"] for e in h.ok("GET", "/api/record")["entries"] if e["action"].startswith("settings.account.")]
+        actions = [e["action"] for e in h.ok("GET", "/api/record")["entries"] if e["action"].startswith("settings.account.") and e["detail"].get("id") == "b"]
         check("accounts" not in text and 'kinds = "b"' not in text and sorted(actions) == ["settings.account.add", "settings.account.change", "settings.account.remove"]
               and second.read_text() == "sign-in of b\n",
               "removing the account takes it out of the file and of agent.kinds, is in the record, and leaves its login folder alone", text)

@@ -288,13 +288,15 @@ impl Engine {
     }
 
     /// Write the settings file as `after` says, when every account in it may be had and the program would start with
-    /// it, and write the change to the record. A change the record could not take is taken back.
+    /// it, and write the change to the record. A change the record could not take is taken back. `changed` names an
+    /// account that is now another program, or gone.
     fn save_accounts(
         self: &Arc<Self>,
         before: &Settings,
         after: &Settings,
         action: &str,
         mut detail: Value,
+        changed: Option<&str>,
     ) -> R<PathBuf> {
         let home = user_home();
         settings::accounts_of(after, home.as_deref(), &self.home, &self.project_folders())
@@ -319,7 +321,12 @@ impl Engine {
                 ),
             ));
         }
-        // An account's program is asked what it offers (models, modes), as at a start.
+        // An account's program is asked what it offers (models, modes), as at a start. With `changed`, the account
+        // became another program or is gone: what its old program offered is forgotten first, as the asking skips
+        // an id it has an answer for.
+        if let Some(id) = changed {
+            lock(&self.offers).remove(id);
+        }
         self.probe_agents();
         Ok(file)
     }
@@ -358,7 +365,8 @@ impl Engine {
         after.put_account(&id, Some(&text));
         let (account, text) = self.account_in(&after, &id)?;
         let shown = static_json(&account, &text);
-        let file = self.save_accounts(&before, &after, "settings.account.add", shown.clone())?;
+        let file =
+            self.save_accounts(&before, &after, "settings.account.add", shown.clone(), None)?;
         let mut said = vec![format!("Account {id} saved to {}.", file.display())];
         if let Some(command) = account.sign_in_command() {
             said.push(format!(
@@ -418,7 +426,14 @@ impl Engine {
         after.put_account(id, Some(&text));
         let (account, text) = self.account_in(&after, id)?;
         let shown = static_json(&account, &text);
-        let file = self.save_accounts(&before, &after, "settings.account.change", shown.clone())?;
+        let other_program = (was.kind != text.kind || was.program != text.program).then_some(id);
+        let file = self.save_accounts(
+            &before,
+            &after,
+            "settings.account.change",
+            shown.clone(),
+            other_program,
+        )?;
         let mut said = vec![format!("Account {id} saved to {}.", file.display())];
         if was.base_url != text.base_url
             || was.model != text.model
@@ -476,7 +491,8 @@ impl Engine {
             "base_url": was.base_url, "model": was.model, "api": was.api, "key_header": was.key_header,
             "context_tokens": was.context_tokens,
         });
-        let file = self.save_accounts(&before, &after, "settings.account.remove", detail)?;
+        let file =
+            self.save_accounts(&before, &after, "settings.account.remove", detail, Some(id))?;
         // A key goes with its account: one left behind would be given to an account of the same name made later.
         let key_said = match keys::remove(&self.home, id) {
             Ok(true) => {
