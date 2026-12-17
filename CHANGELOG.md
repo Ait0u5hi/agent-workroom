@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A held message between agents tells you why in your words ("so this one is held for you: let it go or drop it"),
+  not in the words sent to the agent.
 - An account with a program of its own is signed in with that program: "Sign it in" names it, not the usual one.
 - Accounts says when a limit resets as a date and time, not as raw ISO text.
 - Turning schedules or webhooks on names them as what changed in "Before you start", and Settings says when such a

@@ -474,6 +474,33 @@ impl Watch for ReplyWatch<'_> {
     }
 }
 
+/// Why a message is held, if it is: in the words of the agent that sent it, and in the person's. `hops` is a chain of
+/// agents starting each other that reached its length, `pair` an item that sent another one too many in the window.
+fn held_words(hops: bool, pair: bool, from: i64, to: i64) -> Option<(String, String)> {
+    let minutes = PAIR_WINDOW / 60;
+    if hops {
+        Some((
+            format!(
+                "held: {MAX_HOPS} messages in a row went from agent to agent, each started by the one before; the person lets it go or drops it"
+            ),
+            format!(
+                "{MAX_HOPS} messages in a row went from agent to agent, each started by the one before, so this one is held for you: let it go or drop it."
+            ),
+        ))
+    } else if pair {
+        Some((
+            format!(
+                "held: your item sent item {to} {PAIR_LIMIT} messages in the last {minutes} minutes; the person lets it go or drops it"
+            ),
+            format!(
+                "Item {from} sent item {to} {PAIR_LIMIT} messages in the last {minutes} minutes, so this one is held for you: let it go or drop it."
+            ),
+        ))
+    } else {
+        None
+    }
+}
+
 impl Engine {
     /// Does an agent at work on this task get the message tools? Only when `messages.reach` is not `off`, and never
     /// in a quick chat.
@@ -916,18 +943,13 @@ impl Engine {
                 format!("item {to} has {MAX_UNREAD} messages waiting already"),
             ));
         }
-        let held_why = if hop >= MAX_HOPS {
-            Some(format!(
-                "held: {MAX_HOPS} messages in a row went from agent to agent, each started by the one before; the person lets it go or drops it"
-            ))
-        } else if pair >= PAIR_LIMIT {
-            Some(format!(
-                "held: your item sent item {to} {PAIR_LIMIT} messages in the last {} minutes; the person lets it go or drops it",
-                PAIR_WINDOW / 60
-            ))
-        } else {
-            None
-        };
+        // Why it is held, twice: in the sending agent's words (its answer), and in the person's, which the message
+        // keeps and the page and the bell show.
+        let (told, held_why) =
+            match held_words(hop >= MAX_HOPS, pair >= PAIR_LIMIT, caller.task_id, to) {
+                Some((agent, person)) => (Some(agent), Some(person)),
+                None => (None, None),
+            };
         let state = if held_why.is_some() {
             "held"
         } else {
@@ -986,10 +1008,10 @@ impl Engine {
                     "A message from {} to “{to_title}” is held for you",
                     caller.name
                 ),
-                body: why.trim_start_matches("held: ").to_string(),
+                body: why,
             });
             return Ok((
-                json!({"id": id, "state": "held", "said": why}).to_string(),
+                json!({"id": id, "state": "held", "said": told.unwrap_or_default()}).to_string(),
                 None,
             ));
         }
@@ -1675,6 +1697,26 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_message_is_explained_to_the_person_in_their_words_and_to_the_agent_in_its_own() {
+        let (agent, person) = held_words(false, true, 8, 7).unwrap();
+        assert!(
+            agent.starts_with("held: your item sent item 7 8 messages"),
+            "{agent}"
+        );
+        assert_eq!(
+            person,
+            "Item 8 sent item 7 8 messages in the last 30 minutes, so this one is held for you: let it go or drop it."
+        );
+        assert!(!person.contains("your item") && !person.contains("the person"));
+        let (agent, person) = held_words(true, true, 8, 7).unwrap();
+        assert!(
+            agent.contains("the person lets it go")
+                && person.ends_with("held for you: let it go or drop it.")
+        );
+        assert!(held_words(false, false, 8, 7).is_none());
+    }
 
     #[test]
     fn a_message_is_told_as_another_agents_words_with_how_to_answer_it() {
