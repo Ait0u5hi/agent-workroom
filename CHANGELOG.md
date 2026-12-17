@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Team chats: talk with two to six agents of an organization in one conversation. A message goes to the agents it
+  @mentions, or to all of them in turn; each answers in a quick chat of its own, told what was said since it last
+  spoke, and can ask a teammate by @mentioning it. A round ends when nobody else was asked, when you press Stop,
+  or after 12 answers. On the page under Team chats in the left column; API `/api/rooms` (docs/team-chats.md).
 - A card on the board opens beside the board instead of leaving it: its step, its agent, what the agent said last and
   what happened to it, a box to message the agent (while it works the message waits, and Send now gives it to the
   running agent), and a move to another step with a note. The note is told to the next agent the workflow starts on
