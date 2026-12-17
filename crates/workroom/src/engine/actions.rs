@@ -2333,7 +2333,7 @@ impl Engine {
             .and_then(|p| p["steps"].as_array().cloned())
             .unwrap_or_default()
             .iter()
-            .map(|s| json!({"id": s["id"], "name": s["name"], "category": s["category"], "manual": s["manual"], "final": s["final"]}))
+            .map(|s| json!({"id": s["id"], "name": s["name"], "category": s["category"], "manual": s["manual"], "final": s["final"], "agent": s["agent"]}))
             .collect();
         // The person may run the step the item is in once more (`POST /api/tasks/N/move` with `again`): on a
         // workflow of their own, an open item, a step that is not final, nothing running.

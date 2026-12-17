@@ -10,7 +10,7 @@ import { queryClient } from "../lib/query";
 import { go } from "../lib/route";
 // A row or card that opens its task: a link to the pointer and to the keyboard (Enter), as the task's own link would be.
 const opens = (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
-import { ago, failWords, local, stageOf, when } from "../lib/words";
+import { ago, failWords, flowOf, local, stageOf, when } from "../lib/words";
 import { actionWords, whoWords } from "../lib/recordWords";
 import { AskNew, AskWrites, COMMAND_TOOLS, useAnswer } from "../task/Asks";
 import { taskAgentName } from "../task/chatView";
@@ -26,8 +26,8 @@ import { ProjectTable } from "./Projects";
 import { openSetup } from "./Setup";
 
 type Task = any;
-const NEED_STAGES = ["asks", "failed", "yours"];
-const ORDER: Record<string, number> = { asks: 0, failed: 1, yours: 2 };
+const NEED_STAGES = ["asks", "held", "failed", "yours"];
+const ORDER: Record<string, number> = { asks: 0, held: 1, failed: 2, yours: 3 };
 const projectNameOf = placeName;
 // A task is called by its title; a discarded one is not in the list any more.
 const taskTitleOf = (st: any, id: number) => st?.tasks?.find((t: any) => t.id === id)?.title ?? "";
@@ -88,6 +88,14 @@ function NeedCard({ t, st, perms }: { t: Task; st: any; perms?: any[] }) {
     const p = perms?.[0];
     if (!p) return <div className="need" data-task={t.id}>{head("asks you")}<h3 className="text-balance">{t.title}</h3><div className="row">{open("Answer")}</div></div>;
     return <AskCard t={t} p={p} head={head} open={open} />;
+  }
+  if (stage === "held") {
+    return (
+      <div className="need" data-task={t.id}>{head("let it in?")}<h3 className="text-balance">{t.title}</h3>
+        <div className="what">{flowOf(t).why || "It came from outside. Nothing of it runs until you have read it and let it in."}</div>
+        <div className="row">{open("Read it")}</div>
+      </div>
+    );
   }
   if (stage === "failed") {
     return (

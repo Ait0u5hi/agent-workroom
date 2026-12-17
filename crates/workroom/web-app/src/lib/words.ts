@@ -35,8 +35,16 @@ export const agentName = (role?: string) => (role === "reviewer" ? "Reviewer" : 
 export const CHAT_IDLE: [string, string] = ["answered", ""];
 export const STATE_WORDS: Record<string, [string, string]> = { new: ["not started", ""], working: ["agent working", "info"], idle: ["ready for you", "warn"], merged: ["finished", "ok"], discarded: ["discarded", ""] };
 export const turnFailed = (t: any) => t.state === "idle" && t.last_turn?.state === "failed";
+// What a task's own workflow says of it now (the `flow` column, as the state sends it): empty on the built-in one.
+export function flowOf(t: any): { waiting?: string; why?: string } {
+  if (t?.flow && typeof t.flow === "object") return t.flow;
+  try { return typeof t?.flow === "string" && t.flow ? JSON.parse(t.flow) ?? {} : {}; } catch { return {}; }
+}
+// An item that came from outside and waits to be let in: nothing of it runs until the person has read it.
+export const isHeld = (t: any) => t.state === "new" && flowOf(t).waiting === "held";
 export function stageOf(t: any) {
   if (t.pending > 0) return "asks";
+  if (isHeld(t)) return "held";
   if (t.state === "new") return "new";
   if (t.state === "working") return "running";
   if (turnFailed(t)) return "failed";

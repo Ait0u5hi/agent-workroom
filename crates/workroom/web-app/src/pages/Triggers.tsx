@@ -210,7 +210,7 @@ export default function TriggersPage() {
           )}
       </ListCard>
 
-      {editing && <HookDialog hook={editing.hook} projects={projects} org={org} orgName={orgName} onClose={() => setEditing(null)} />}
+      {editing && <HookDialog hook={editing.hook} projects={projects} org={org} orgName={orgName} onClose={() => setEditing(null)} onElsewhere={() => setAll(true)} />}
       <SecretDialog shown={secret} onClose={() => setSecret(null)} />
       {dialog}
     </Page>
@@ -500,8 +500,9 @@ function HowToSend() {
 
 type Form = { id: string; project: string; workflow: string; title: string };
 
-function HookDialog({ hook, projects, org, orgName, onClose }: {
-  hook: Hook | null; projects: Project[]; org: string; orgName: (id: string) => string; onClose: () => void;
+// A webhook made for a project of another organization than the one shown is shown too: the page shows every one.
+function HookDialog({ hook, projects, org, orgName, onClose, onElsewhere }: {
+  hook: Hook | null; projects: Project[]; org: string; orgName: (id: string) => string; onClose: () => void; onElsewhere: () => void;
 }) {
   const editing = hook !== null;
   const first = hook?.project_id ?? projects.find((p) => p.org === org)?.id ?? projects[0]?.id;
@@ -538,6 +539,7 @@ function HookDialog({ hook, projects, org, orgName, onClose }: {
       ? await send(`/api/hooks/${enc(hook.id)}`, body, KEYS, `Saved ${hook.id}.`)
       : await send("/api/hooks", { id: f.id.trim(), ...body }, KEYS, `Made ${f.id.trim()}. It takes nothing until it has a key.`);
     setBusy(false);
+    if (r && project && (project.org || "default") !== org) onElsewhere();
     if (r) onClose(); else setRefused(error);
   };
 

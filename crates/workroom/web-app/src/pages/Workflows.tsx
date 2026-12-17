@@ -197,6 +197,13 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
   const have = new Set((agentsQ.data?.agents ?? []).map((a) => a.id));
   const newAgents = example ? example.agents.filter((a) => !have.has(a.id)) : [];
   const keptAgents = example ? example.agents.filter((a) => have.has(a.id)) : [];
+  // An example names the workflow it makes, unless a name of the person's own is written already: one click makes it.
+  const exampleNames = new Set(examples.map((x) => x.name));
+  const pick = (to: string) => {
+    setSource(to);
+    const x = examples.find((e) => `example:${e.id}` === to);
+    if (!name.trim() || exampleNames.has(name.trim())) { setName(x ? x.name : exampleNames.has(name.trim()) ? "" : name); setWhy(""); }
+  };
   const make = async () => {
     const n = name.trim().replace(/\s+/g, " ");
     if (!n) { setWhy("Give it a name."); return; }
@@ -235,7 +242,7 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
           </div>
           <div className="grid gap-1.5">
             <Label>Start from</Label>
-            <Picker name="wf-new-from" label="Start from" value={source} onChange={setSource} options={options} />
+            <Picker name="wf-new-from" label="Start from" value={source} onChange={pick} options={options} />
             {example && (
               <p id="wf-new-example" className="text-xs text-muted-foreground">
                 {newAgents.length ? `Adds the agents ${newAgents.map((a) => a.name).join(" and ")}` : "Uses your agents"}

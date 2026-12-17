@@ -8,7 +8,7 @@ import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { live, type LiveEvent } from "../live";
 import { queryClient } from "../lib/query";
-import { agentName, CHAT_IDLE, CHECK_WORDS, failWords, money, short, seconds, stageOf, STATE_WORDS, turnFailed } from "../lib/words";
+import { agentName, CHAT_IDLE, CHECK_WORDS, failWords, isHeld, money, short, seconds, stageOf, STATE_WORDS, turnFailed } from "../lib/words";
 import { PermissionCard, QuestionCard } from "./Asks";
 import { chatView, reportOf, steersIn } from "./chatView";
 import { BlockView } from "./Conversation";
@@ -29,6 +29,7 @@ export type Tab = "session" | "changes" | "record" | "messages";
 export function StatePill({ task, id }: { task: any; id?: string }) {
   if (task.pending > 0) return <span id={id} className="pill bad">needs your answer</span>;
   if (turnFailed(task)) return <span id={id} className="pill bad" title={task.last_turn.outcome ?? ""}>turn failed</span>;
+  if (isHeld(task)) return <span id={id} className="pill warn">waits to be let in</span>;
   const [word, cls] = task.chat && task.state === "idle" ? CHAT_IDLE : STATE_WORDS[task.state] ?? [task.state, ""];
   return <span id={id} className={`pill ${cls} ${task.state === "working" ? "live" : ""}`}>{word}</span>;
 }
@@ -133,8 +134,12 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const check = v.check;
   // A quick chat: no project of the person's, so nothing to check, update or finish; it can become a task.
   const chat = !!v.chat;
+  // An item on a workflow of the person's own starts by moving it to a step (the bar above says how): its plain start
+  // runs the agent on the item's text where it is, outside the workflow's steps, so it is offered as that and no more.
+  // A held item starts nothing until it is let in.
+  const own = !!v.workflow && !v.workflow.builtin;
   const show = {
-    start: task.state === "new", stop: running, retry: failed,
+    start: task.state === "new" && !own, here: task.state === "new" && own && !v.workflow.held, stop: running, retry: failed,
     merge: !chat && ready && !unchanged,
     check: !chat && !!project.check_command && !!task.worktree && !["merged", "discarded"].includes(task.state) && check?.state !== "running",
     update: !chat && ready, discard: !running && !["merged", "discarded"].includes(task.state),
@@ -155,6 +160,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   };
   const actions = {
     start: () => taskAct("start", {}, "The agent is starting in its sandbox."),
+    here: () => taskAct("start", {}, "The agent is starting in its sandbox, outside the workflow's steps."),
     stop: () => taskAct("stop", {}, "Stopped."),
     retry, merge,
     check: () => taskAct("check", {}, "The check runs."),
@@ -226,7 +232,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
       <div className="task-main">
         <div className="task-head">
           <div className="crumbs"><button className="link" data-view="cockpit" type="button" aria-label="Cockpit" onClick={() => go("cockpit")}><span className="l-wide">Cockpit</span><span className="l-phone" aria-hidden="true">‹</span></button><span className="l-wide"> / </span><span id="t-key" data-id={task.id}>{projectName}</span></div>
-          <h2 className="text-balance" id="t-title">{task.title}</h2>
+          <h2 className="text-balance max-sm:text-nowrap" id="t-title">{task.title}</h2>
           <StatePill id="t-state" task={{ ...task, pending: permissions.length }} />
           {heldN ? <button id="t-held" className="pill warn" type="button" title="A message between agents waits for you: release or drop it" onClick={() => setTab("messages")}>{heldN === 1 ? "message held" : `${heldN} messages held`}</button> : null}
           <button id="t-info" className="phone-only" type="button" aria-controls="details" aria-expanded={info} onClick={() => setInfo(!info)}><Icon name="info" />Info</button>
@@ -254,6 +260,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
       </div>
       <Details v={v} st={st} files={files} diffPending={diff.isPending} fileCount={diff.data?.files?.length ?? 0} onClose={() => setInfo(false)}>
         {button("start", "primary", "Start the agent")}
+        {button("here", "", "Run the agent here", "Run the agent on the item's own text in the step it is in: the workflow's prompts, agents and outcomes are not used. To start the workflow's work, move the item to a step.")}
         {button("merge", "primary", words.merge)}
         {button("retry", "primary", "Retry the turn", "Send the failed turn's prompt again: the agent resumes its conversation")}
         {button("stop", "", "Stop")}
@@ -335,7 +342,10 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
     <section id="pane-session" className="pane-chat" hidden={hidden}>
       <div id="stream" className="chat" aria-live="polite" ref={box}>
         {v.events_cut ? <div className="cutnote">Earlier output of this task is not shown here. The Record tab has every step.</div> : null}
-        {!any ? <div className="chat-empty"><p>{v.chat ? "The chat has not started. Start the agent, and it gets a scratch folder of its own in a sandbox. It will be asked:" : "The agent has not started. Start the agent, and it gets its own branch, a copy of the project and a sandbox. It will be asked:"}</p>
+        {!any || task.state === "new" ? <div className="chat-empty"><p>{v.chat ? "The chat has not started. Start the agent, and it gets a scratch folder of its own in a sandbox. It will be asked:"
+          : v.workflow?.held ? "It came from outside and waits for you to let it in. Nothing of it runs until you do. Read what it brought first:"
+          : v.workflow && !v.workflow.builtin ? `It waits in ${v.workflow.step?.name || "its first step"}. Move it to a step of its workflow, and that step's prompt and agent take it from there. Its text:`
+          : "The agent has not started. Start the agent, and it gets its own branch, a copy of the project and a sandbox. It will be asked:"}</p>
           <div className="say prompt-preview">{task.prompt ?? ""}</div></div> : null}
         {blocks.map((b) => <BlockView key={b.key} b={b} />)}
       </div>
