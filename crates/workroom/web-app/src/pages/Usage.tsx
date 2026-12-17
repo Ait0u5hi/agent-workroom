@@ -3,12 +3,13 @@ import { useQuery } from "@tanstack/react-query";
 import { BarChart3, CircleAlert, CircleCheck, Gauge, Pencil, Plus, Trash2, Unlock, OctagonX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DataTable, EmptyState, ErrorState, LoadingRows, Picker, StatGrid, useConfirm, type Column, type PickOption } from "@/components/workbench";
-import { api } from "@/lib/api";
+import { api, send } from "@/lib/api";
 import { useOrgs } from "@/lib/org";
 import { useAccounts, useBudgets, type Budget, type BudgetStatus as Status } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
-import { compact, dollars, Field, FormDialog, ListCard, Pill, ProblemNote, Refusal, RowMenu, Segmented, TextInput, send, whole } from "./accounts-shared";
+import { compact, dollars, ListCard, Pill, ProblemNote, RowMenu, whole } from "./accounts-shared";
+import { Field, FormDialog, Refusal, Segmented, TextInput } from "@/components/app/form";
 
 // Usage and budgets: what the meter holds, added up (GET /api/usage), and the limits checked before each turn
 // (GET /api/budgets). Figures are what the agent programs reported: a turn that reported nothing is counted beside the

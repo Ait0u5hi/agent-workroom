@@ -8,9 +8,9 @@ import { useAccounts, useAgentPrograms, useAgentsOf, type NamedAgent as Named, t
 import type { Account, Quota } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
-import {
-  Command, ConsentNote, Field, FormDialog, ListCard, Pill, ProblemNote, Refusal, RowMenu, Segmented, TextInput, restEnds, send, when, whole,
-} from "./accounts-shared";
+import { Command, ConsentNote, ListCard, Pill, ProblemNote, RowMenu, restEnds, when, whole } from "./accounts-shared";
+import { Field, FormDialog, Refusal, Segmented, TextInput } from "@/components/app/form";
+import { send } from "@/lib/api";
 
 // Accounts: the logins, API keys and model servers agents run as (GET /api/accounts). A sign-in is the person's own, in
 // their own terminal: the page shows the command and never asks for a password. A key goes to /key and is never shown

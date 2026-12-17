@@ -7,7 +7,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState, ErrorState, LoadingRows, Picker, useConfirm, type PickOption } from "@/components/workbench";
-import { act, api } from "@/lib/api";
+import { act, api, send } from "@/lib/api";
 import { queryClient } from "@/lib/query";
 import { useAppState } from "@/lib/appState";
 import { isChatProject } from "@/lib/chats";
@@ -18,7 +18,8 @@ import { useWorkflows, useWorkflowsLive, workflowPlace } from "@/lib/workflows";
 import { toast } from "@/shell/toast";
 import { openSettings } from "@/views/Settings";
 import { Page } from "./Page";
-import { Command, Field, FormDialog, ListCard, Pill, Refusal, RowMenu, TextInput, send, when, whole } from "./accounts-shared";
+import { Command, ListCard, Pill, RowMenu, when, whole } from "./accounts-shared";
+import { Field, FormDialog, Refusal, TextInput } from "@/components/app/form";
 
 // Schedules and webhooks: what makes an item with nobody at the page (GET /api/schedules, GET /api/hooks). A schedule
 // is written in a workflow file and only shown here, with "Run now"; whether any fires is a setting of the machine.

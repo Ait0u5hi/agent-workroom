@@ -6,7 +6,9 @@ import { AgentAvatar, EmptyState, ErrorState, LoadingRows, useConfirm } from "@/
 import { loadConsent } from "@/lib/consent";
 import { useTools, type Tool } from "@/lib/queries";
 import { Page } from "./Page";
-import { ConsentNote, Field, FormDialog, ListCard, Pill, ProblemNote, Refusal, RowMenu, Segmented, TextInput, send } from "./accounts-shared";
+import { ConsentNote, ListCard, Pill, ProblemNote, RowMenu } from "./accounts-shared";
+import { Field, FormDialog, Refusal, Segmented, TextInput } from "@/components/app/form";
+import { send } from "@/lib/api";
 
 // Tools: the MCP servers of this machine (GET /api/mcp). A named agent's file lists the ids it uses; a task is given
 // exactly those. A tool has no place for a key, and a value that looks like one is refused by the server.
