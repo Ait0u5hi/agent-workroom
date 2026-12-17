@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Workflows: Save is over the version your change was made from. When someone else saved the file while you were
+  changing it, and the page had read their version, Save wrote over theirs; it is now refused, as the prompt
+  editor's is.
 - Workflows: New workflow no longer writes `default.yaml` when the name is Default (it becomes `default-2.yaml`, and
   the dialog says why). That file is what every project naming no workflow gets, so making it from the dialog
   switched all of them without a word.

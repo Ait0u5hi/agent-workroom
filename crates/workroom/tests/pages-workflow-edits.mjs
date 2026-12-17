@@ -143,5 +143,24 @@ try {
     ok(list.default === "simple" && list.workflows.some((x) => x.id === "default-2") && !list.workflows.some((x) => x.id === "default"),
       "a workflow named Default is written as default-2.yaml, and new tasks still get the one they got", JSON.stringify([list.default, list.workflows.map((x) => x.id)]));
   });
+  await part("a save over another", async () => {
+    // Save is over the version the change was made from: when someone else saves while it is open, and the page reads
+    // their version live, Save is refused instead of writing over it.
+    await fresh("save-over");
+    await b.evaluate(`document.querySelector(${JSON.stringify(node("draft"))}).click()`);
+    await b.wait("#wf-step-name");
+    await fill("#wf-step-name", "Drafting");
+    await b.evaluate(`(() => { const f = window.fetch; window.__reads = 0; window.fetch = (u, o) => { if (String(u).endsWith('/workflows/save-over') && (o?.method ?? 'GET') === 'GET') window.__reads++; return f(u, o); }; })()`);
+    const theirs = await view("save-over");
+    await post("/api/orgs/default/workflows/save-over", { text: theirs.text.replace("name: save-over", "name: Theirs"), base_sha: theirs.sha });
+    await b.until("window.__reads > 0", "the page to read their version");
+    await sleep(300);
+    await b.click("#wf-save");
+    await sleep(1000);
+    const after = await view("save-over");
+    ok(after.name === "Theirs" && after.workflow.steps.find((s) => s.id === "draft").name === "Draft",
+      "a change made from an older version is refused, not written over a save made meanwhile", after.text);
+    ok(/changed|since/i.test(await toast()), "and the page says why", await toast());
+  });
 } catch (e) { await w.done(e); }
 await w.done();

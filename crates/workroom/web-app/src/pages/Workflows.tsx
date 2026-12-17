@@ -296,7 +296,10 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
   const agentsQ = useOrgAgents(org);
   const mobile = useIsMobile();
   const [dialog, confirm] = useConfirm();
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraftText] = useState<string | null>(null);
+  // The version of the file the draft was made from: Save is refused (409) when the file is not that one any more,
+  // also after the page read someone else's save live.
+  const [from, setFrom] = useState<string | null>(null);
   const [checked, setChecked] = useState<Checked | null>(null);
   const [positions, setPositions] = useState<Positions>({});
   // The step picked and the tab are the address's (`?step=`, `?view=text`): each change is written there.
@@ -312,6 +315,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
   const [details, setDetails] = useState(false);
   const [saving, setSaving] = useState(false);
   const v = q.data;
+  const setDraft = (t: string | null) => { setDraftText(t); setFrom(t === null ? null : (f) => f ?? v?.sha ?? null); };
   const text = draft ?? v?.text ?? "";
   const dirty = draft !== null && draft !== v?.text;
   // The steps as last read: the program's reading of the file, each change made here applied at once, and the
@@ -365,7 +369,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
     if (!v) return;
     setSaving(true);
     try {
-      const r = await api("POST", `/api/orgs/${enc(org)}/workflows/${enc(id)}`, { text, base_sha: v.sha });
+      const r = await api("POST", `/api/orgs/${enc(org)}/workflows/${enc(id)}`, { text, base_sha: from ?? v.sha });
       await saveLayout(positions).catch(() => {});
       await queryClient.refetchQueries({ queryKey: ["workflow", org, id] });
       setDraft(null); setOwn(null);
