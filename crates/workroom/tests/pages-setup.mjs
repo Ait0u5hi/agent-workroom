@@ -104,12 +104,13 @@ try {
   ok(!/Agents reach now/.test(reach) && /Claude Code, in a task you choose it for, reaches nothing\./.test(reach) && /An account on a model server reaches only that server/.test(reach),
     "the network step says new work reaches its own server only, and the program's own login its list", reach);
 
-  // "Before you start" says the same: new work runs on the server, connecting to it and nowhere else.
+  // "Before you start" says the same: new work runs on the server, connecting to it and nowhere else, the account
+  // named as the person named it.
   await b.click("#su-next"); await b.wait("#su-consent", 5000);
   await b.until("/for new work/.test(document.querySelector('#su-consent').innerText)", "the consent text", 10000);
   const consent = (await b.text("#su-consent")).replace(/\s+/g, " ");
-  ok(new RegExp(`Run Claude Code, account spare for new work, which is any task, quick chat or item that names no other agent: on a model server of your own, with no sign-in and no key, connecting to ${esc(other)} and nowhere else`).test(consent)
-    && !/account spare instead/.test(consent),
+  ok(new RegExp(`Run Spare server \\(Claude Code\\) for new work, which is any task, quick chat or item that names no other agent: on a model server of your own, with no sign-in and no key, connecting to ${esc(other)} and nowhere else`).test(consent)
+    && !/Spare server \(Claude Code\) instead/.test(consent) && !/account spare/.test(consent),
     "\"Before you start\" says new work runs on the server, reaching it and nowhere else", consent.slice(0, 900));
   await b.click("#su-agree"); await b.click("#su-next");
   await b.wait("#setup [data-step=project]:not([hidden])", 10000);
