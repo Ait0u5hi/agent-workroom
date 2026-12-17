@@ -420,7 +420,7 @@ starts. A Workroom that starts and finds an item mid-turn or mid-command leaves 
 and says so. What never ran is not held back: an item whose items all ended while Workroom was stopped, or just
 before it stopped, gets its `children_done` at the start.
 
-**In the record.** Everything a workflow does is there under the actor `workflow:ORG/ID`, with the person or the
+**In the record** (every action it can hold is listed in [record.md](record.md)). Everything a workflow does is there under the actor `workflow:ORG/ID`, with the person or the
 event that set it off as `principal` (`person`, `turn:N`, `item:N`, `children`, and for an item that was not made
 by hand `schedule:ORG/WORKFLOW/ID` or `hook:ID`). Every entry a run of actions writes names it, the ones written
 on the way too: the start of the task (`task.start`), the prompt sent (`prompt.send`), a prompt file kept
@@ -479,7 +479,8 @@ workroom config project /srv/work/letter set intake letters   # this project car
 `intake.schedules` is a setting of the machine (`WORKROOM_INTAKE_SCHEDULES`), off by default: an organization's
 folder that you copy from somewhere starts nothing by being there. Turning it on is named in "Before you start",
 which asks you again. The word is one more key of the project's table in the settings file (`intake = "letters"`),
-set on the command line or in a text editor; exactly one project of the workflow's organization must carry it, or
+set on the command line, in a text editor, or over the API (`POST /api/projects/N/settings` with
+`{"key": "intake", "value": "letters"}`, recorded as `project.intake`); exactly one project of the workflow's organization must carry it, or
 the schedule makes nothing and says why. With schedules off no schedule makes an item, at its time or by your
 hand.
 
@@ -591,7 +592,8 @@ No file may be named `simple.yaml`. To start from it, copy the text above into a
 
 1. The one named when the task is made (`"workflow": "ID"` in `POST /api/tasks`).
 2. Else the project's own: `workflow = "ID"` in the project's table of the settings file, beside `org`
-   (`workroom config project DIR set workflow ID`, or `POST /api/projects/N/workflow`).
+   (`workroom config project DIR set workflow ID`, or `POST /api/projects/N/settings` with
+   `{"key": "workflow", "value": "ID"}`).
 3. Else the organization's `default.yaml`, when it is there.
 4. Else `simple`.
 
@@ -729,7 +731,7 @@ out by the page. A step it names that the workflow does not have is passed over.
 | `POST /api/orgs/ORG/prompts/remove` | `{"path": "prompts/NAME.md"}`. Refused while a step of the organization's workflows names it, and while an open item follows a version of a workflow whose step names it |
 | `GET /api/workflow-examples` | the examples a workflow can start from, each with the named agents and prompt files it names |
 | `POST /api/orgs/ORG/workflow-examples/EXAMPLE` | `{"id": "ID", "name": "NAME", "account": "LOGIN"}` (all optional): writes the example's named agents and prompt files where the organization has none of that name, then the workflow under that id and name. `account` is what the agents it makes run as: a kind's word for that kind's own login, or an account's id, and only one a task may choose now (the agent every project runs, or one `agent.kinds` offers); left out, they are Claude Code on its own login, as their files say. New workflow asks it, with the first ready login chosen. The answer lists each agent and prompt with `made` true or false. Refused when a workflow of that id is there, the login is not offered, the name is not one line, or the organization has an agent or a prompt of the example's name that a step could not use; written whole or not at all, so the files of one refused part way are taken back |
-| `POST /api/projects/N/workflow` | `{"workflow": "ID"}`, or `""` for the organization's default |
+| `POST /api/projects/N/settings` | `{"key": "workflow", "value": "ID"}`, or `{"key": "workflow", "unset": true}` for the organization's default; recorded as `project.workflow`. `GET /api/projects/N/settings` gives it as `workflow`, and the one new tasks get as `workflow_now` |
 | `POST /api/tasks/N/move` | `{"step": "ID"}`; `{"step": "ID", "again": true}` runs the step the task is in once more; `"message"` adds a note the next agent is told |
 | `POST /api/tasks/N/outcome` | `{"word": "WORD"}`: one of the words of the step the task is in |
 | `POST /api/tasks/N/stop` | stops the task's running turn, or the command its workflow runs |

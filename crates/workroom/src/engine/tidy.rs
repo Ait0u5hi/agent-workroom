@@ -123,7 +123,7 @@ impl Engine {
             };
             let worktree = task["worktree"].as_str().unwrap_or("");
             let branch = task["branch"].as_str().unwrap_or("");
-            if task["state"] != "merged"
+            if task["state"] != TaskState::Merged
                 || !matches!(self.running_session(task_id), Ok(None))
                 || ((worktree.is_empty() || !Path::new(worktree).is_dir())
                     && (branch.is_empty() || !worktree::branch_exists(&repo, branch)))

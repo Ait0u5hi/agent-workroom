@@ -234,11 +234,13 @@ folders. Agents can read everything in such a folder.
 - Nothing is pushed for you, and the commits are not signed.
 
 `target/release/workroom record verify` checks the record of every step and names each line that was changed, removed or
-added by hand.
+added by hand. [docs/record.md](docs/record.md) lists every action an entry can name.
 
 `GET /api/health` says whether Workroom can go on with its work: the database answers, the record checks out, there is
 room to write, the clock thread is looking, "Before you start" is accepted, and a backup was made in the last two days. Its `status` is `pass`, `warn` or
-`fail`, with each check beside it, in the shape of the IETF health-check draft; a `fail` comes with HTTP 503. Like the
+`fail`, with each check beside it, in the shape of the IETF health-check draft; a `fail` comes with HTTP 503. Each check
+is the same item that `workroom doctor --json` and `GET /api/record/verify` give: its `name`, `status`, `words` and, when
+there is something to do, `fix`. Like the
 rest of `/api/`, it answers only you on this machine, or a browser signed in with the password, so a monitor runs here
 as you: `curl -fsS http://127.0.0.1:7480/api/health`.
 
@@ -253,6 +255,7 @@ as you: `curl -fsS http://127.0.0.1:7480/api/health`.
 - [docs/team-chats.md](docs/team-chats.md): you and several agents in one conversation
 - [docs/notices.md](docs/notices.md): the notifications behind the bell, and What's new
 - [docs/budgets.md](docs/budgets.md): what agents use, and the limits you set on it
+- [docs/record.md](docs/record.md): every action the record can hold, and what the page says for each
 - [docs/roadmap.md](docs/roadmap.md): what is here, what is next, and what the first version leaves out
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to set up a clone and propose a change
 - [docs/publishing.md](docs/publishing.md): how a change becomes public, and how a release is made

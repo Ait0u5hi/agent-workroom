@@ -35,7 +35,18 @@ export type Account = {
   /** Until when it rests after reaching its usage limit (Unix seconds), and the limit's window; null when it does not. */
   resting_until?: number | null; resting_kind?: string | null;
 };
-export type Accounts = { accounts: Account[]; consent_needed: boolean; problem: string | null; kinds: { kind: string; name: string; login_dir_variable: string | null }[] };
+export type Accounts = { accounts: Account[]; consent_needed: boolean; problem: string | null; kinds: KindFacts[] };
+
+/** What Workroom knows of an agent program's kind, as GET /api/accounts and GET /api/agent-programs give it: the ways
+ *  an account of it reaches its model, whether a second login of it has a folder of its own (with that folder's
+ *  variable and usual place), whether it runs only on a model server of the person's own, and its program's usual
+ *  name (null for "any ACP agent", whose program must be given). */
+export type KindFacts = {
+  kind: string; name: string; ways: Way[]; movable_login: boolean; login_dir_variable: string | null; login_dir: string | null;
+  needs_model_server: boolean; program: string | null;
+};
+/** The kinds an account can reach its model by this way, in Workroom's order. */
+export const kindsFor = (kinds: KindFacts[], way: Way) => kinds.filter((k) => k.ways.includes(way));
 
 // ------------------------------------------------------------------ how an account stands
 

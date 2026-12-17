@@ -81,7 +81,7 @@ try {
   await b.type("#t-flow-reason", "Reads well.");
   await b.click("#t-flow-choose");
   await waitFor(async () => (await flowOf(id)).step.id === "finished", "the outcome");
-  const chosen = (await get(`/api/record?task=${id}`)).entries.filter((e) => e.action === "task.outcome" || e.action === "workflow.outcome");
+  const chosen = (await moves(id)).filter((e) => e.detail?.by === "outcome");
   ok((await flowOf(id)).step.id === "finished", "choosing an outcome moves the item where it leads", JSON.stringify(chosen).slice(0, 300));
   await b.until("document.querySelector('#t-flow-step')?.innerText === 'Finished'", "the page to show the last step");
   ok(!(await b.evaluate("!!document.querySelector('#t-flow-again') || !!document.querySelector('#t-flow [data-outcome]')")), "a final step offers nothing to run or choose");

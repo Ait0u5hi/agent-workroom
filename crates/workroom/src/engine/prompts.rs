@@ -175,12 +175,15 @@ impl Engine {
         usable(org)?;
         let folder = orgs::folder_of(&root, org);
         let file = workflows::prompt_in(&folder, org, path).map_err(|why| {
-            let status = if why.contains("there is no such file") {
-                404
+            // A path a prompt may have, with no file there: what the address names is not there. Any other: the
+            // path is wrong, or names what is not read.
+            if workflows::prompt_path_ok(path).is_ok()
+                && std::fs::canonicalize(folder.join(path)).is_err()
+            {
+                not_found("prompt", path)
             } else {
-                400
-            };
-            no(status, why)
+                bad_input(why)
+            }
         })?;
         let text = std::fs::read_to_string(&file)
             .map_err(|e| no(500, format!("prompt {path:?} cannot be read: {e}")))?;
@@ -345,8 +348,8 @@ impl Engine {
         usable(org)?;
         no_links(&folder, path)?;
         let file = folder.join(path);
-        let text = std::fs::read_to_string(&file)
-            .map_err(|_| no(404, format!("there is no prompt {path:?}")))?;
+        let text =
+            std::fs::read_to_string(&file).map_err(|_| named_in_body(not_found("prompt", path)))?;
         let uses = uses_of(&used_by(&root, org), path);
         if !uses.is_empty() {
             let named: Vec<String> = uses

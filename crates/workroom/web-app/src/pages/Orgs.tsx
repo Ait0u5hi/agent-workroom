@@ -151,7 +151,7 @@ function ProjectsIn({ orgs }: { orgs: OrgRow[] }) {
   const move = async (id: number, org: string) => {
     if (org === orgOf(id)) return;
     const name = orgs.find((o) => o.id === org)?.name ?? org;
-    if (await act(() => api("POST", `/api/projects/${id}/org`, { org }), `Its next tasks are made in ${name}.`)) again();
+    if (await act(() => api("POST", `/api/projects/${id}/settings`, { key: "org", value: org }), `Its next tasks are made in ${name}.`)) again();
   };
   return (
     <section id="org-projects" className="flex flex-col gap-3">

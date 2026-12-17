@@ -141,6 +141,10 @@ try {
   await b.click("#record-pop .rec-open"); await b.wait("#verify-all-banner", 10000);
   ok(/checks out/.test(await b.text("#verify-all-banner")) && /Added a project/.test(await b.text("#record-all-body")) && /Set commands to Deny/.test(await b.text("#record-all-body")) && /^You$/m.test(await b.text("#record-all-body .r-who")),
     "the record is read as sentences: who, and what they did", await b.text("#record-all-body"));
+  // The server's list of actions comes once; until then an entry the page has no sentence of its own for reads as its name.
+  const bare = "[...document.querySelectorAll('#record-all-body tr[data-action]')].filter((r) => r.querySelector('summary').firstChild.textContent.toLowerCase() === r.dataset.action.replace(/[._]/g, ' ')).map((r) => r.dataset.action)";
+  await b.until(`${bare}.length === 0`, "every entry to be said in words", 5000).catch(() => {});
+  ok((await b.evaluate(bare)).length === 0, "every entry is said in words, none by its bare name", JSON.stringify(await b.evaluate(bare)));
   await b.evaluate("document.querySelector('#record-all-body tr[data-action=\"project.add\"] summary').click()");
   ok(/project\.add/.test(await b.text("#record-all-body tr[data-action=\"project.add\"] .r-raw")), "each entry folds out to show what was written, as written", await b.text("#record-all-body tr[data-action=\"project.add\"]"));
 
@@ -726,7 +730,7 @@ try {
     "Discard task discards it, opens the Overview, and the toast that says so is read out", await b.text("#toast-say"));
   await shot("toast.png");
   // A named agent from the Agents page starts a task: the form takes its program, model and mode, and the task says so.
-  await b.evaluate(`fetch("/api/agents", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Planner", kind: "claude", model: "opus", mode: "plan", instructions: "Plan, then wait." }) }).then((r) => r.status)`);
+  await b.evaluate(`fetch("/api/orgs/default/agents", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Planner", kind: "claude", model: "opus", mode: "plan", instructions: "Plan, then wait." }) }).then((r) => r.status)`);
   await b.evaluate("location.hash = 'agents'"); await b.wait('[data-agent="planner"] .ag-task:not([disabled])', 10000);
   await b.click('[data-agent="planner"] .ag-task'); await b.wait("#task-dialog:not([hidden])", 5000);
   await b.until("document.querySelector('#task-named')?.dataset.value === 'planner' && document.querySelector('#task-model').dataset.value === 'opus' && document.querySelector('#task-mode').dataset.value === 'plan'", "the form to take the named agent's choices");

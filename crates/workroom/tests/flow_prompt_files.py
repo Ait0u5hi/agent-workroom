@@ -70,7 +70,7 @@ def prompt_files(base, others):
     one = h.ok("GET", "/api/orgs/default/prompts?path=prompts%2Fmake.md")
     check(one["text"] == "Make it.\n" and one["sha"] == sha("Make it.\n") and one["used_by"][0]["step"] == "make",
           "one prompt is read by its path, with its text and hash", json.dumps(one)[:300])
-    check(h.call("GET", "/api/orgs/default/prompts?path=prompts%2Fnone.md")[0] == 404
+    check(h.call("GET", "/api/orgs/default/prompts?path=prompts%2Fnone.md") == (404, {"error": 'there is no prompt "prompts/none.md"'})
           and h.call("GET", "/api/orgs/default/prompts?path=config.toml")[0] == 400
           and h.call("GET", "/api/orgs/default/prompts?path=..%2Fx.md")[0] == 400
           and h.call("GET", "/api/orgs/nobody/prompts")[0] == 404,
@@ -102,8 +102,8 @@ def prompt_files(base, others):
     check(got == 409 and "Making (pf)" in said.get("error", "") and (root / "prompts" / "make.md").exists(),
           "a prompt a step names is not removed, and the answer names the step", str(said))
     check(h.call("POST", "/api/orgs/default/prompts/remove", {"path": "agents/writer.md"})[0] == 400
-          and h.call("POST", "/api/orgs/default/prompts/remove", {"path": "prompts/none.md"})[0] == 404,
-          "only an existing file under prompts/ is removed")
+          and h.call("POST", "/api/orgs/default/prompts/remove", {"path": "prompts/none.md"}) == (400, {"error": 'there is no prompt "prompts/none.md"'}),
+          "only an existing file under prompts/ is removed; one the body names that is not there is a wrong request (400)")
     gone = h.ok("POST", "/api/orgs/default/prompts/remove", {"path": "prompts/notes.txt"})
     removed = h.entries("prompt.remove")
     check(gone["ok"] and not (root / "prompts" / "notes.txt").exists() and [(e["subject"], e["detail"]["text"]) for e in removed]

@@ -5,6 +5,7 @@ mod api;
 mod ask;
 mod backup;
 mod budgets;
+mod checks;
 mod consent;
 mod cron;
 mod db;
@@ -20,8 +21,10 @@ mod orgs;
 mod password;
 mod paths;
 mod record;
+mod record_actions;
 mod settings;
 mod setup;
+mod task_state;
 #[cfg(test)]
 mod test_script;
 mod workflows;

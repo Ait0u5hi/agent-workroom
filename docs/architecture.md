@@ -46,7 +46,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    The same daily look forgets the raw lines to and from agents' programs (`frames`) older than 30 days; the
    events a task's conversation is read from stay.
 
-Each step goes into the record.
+Each step goes into the record. [record.md](record.md) lists every action an entry can name, with what the page says
+for it.
 
 A quick chat is a task with no project of the person's. Workroom keeps one repository of its own for them, `chats` in
 its data folder, made on the first chat with one empty commit, and not listed among the projects. Each chat is a task
@@ -73,6 +74,23 @@ what was said since it last spoke. It gives no agent anything a quick chat does 
 | `crates/workroom` | The command line, and `workroom start`: tasks, sessions, workflows, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config`, and the page password, `password` |
 
 The top of each source file says what it promises and what it does not.
+
+### The HTTP API's answers
+
+The page's HTTP API (`crates/workroom/src/api.rs`, which hands each request to the engine) answers JSON. A request
+that is carried out answers 200; a change answers `ok: true` beside what it changed (the settings requests, with the
+whole settings view). A refusal answers `{"error": WORDS}`, words for a person, sometimes with `api` beside them for
+a program, and its status says what was wrong (`engine::not_found`, `bad_input`, `conflict`):
+
+| Status | When |
+|---|---|
+| 400 | The request is wrong as sent: a body that cannot be read, an id in the path that is not a number, a value that is refused, or a thing the body names that is not there (`there is no project 9`) |
+| 403 | It is not taken from where it came: another site, or a setting the page does not change |
+| 404 | The path is no request of the API, or the thing the path names is not there: `there is no task 5`, `there is no organization "news"` (a text id in quotes). A read that names its thing in the query, as `GET /api/orgs/ORG/prompts?path=P` does, counts it as the path |
+| 409 | The request is right but cannot be done as things are now: an id taken, a thing in use, a file that cannot be used |
+
+Named agents are the one thing made with an id that is not refused when taken: their id is made from their name, so
+a second agent of one name gets `-2` ([agents.md](agents.md#named-agents)).
 
 The record (`crates/ledger`, `crates/store`) is written one entry at a time under a lock: the entry is put down in the
 database as intended, with its whole line; the line is written to the file and flushed to disk; then its hash is copied

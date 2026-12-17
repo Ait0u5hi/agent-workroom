@@ -19,6 +19,13 @@ def health(base, others):
               and c["clock:looked"]["status"] == "pass" and c["clock:looked"]["observedValue"] < 30 and c["disk:free"]["observedUnit"] == "bytes"
               and v["version"] and v["uptime_s"] >= 0 and v["running_turns"] == 0,
               "the health answer names each check, what it saw and its status", str(v)[:600])
+        check(all(x["name"] == k and x["words"] and x["status"] in ("pass", "warn", "fail") for k, x in c.items())
+              and all(("output" in x) == (x["status"] != "pass") for x in c.values()),
+              "each check is the one item every list of checks gives (name, status, words), with the draft's output where it is not pass", str(c)[:600])
+        verified = h.ok("GET", "/api/record/verify")
+        item = {k: c["record:intact"][k] for k in ("name", "status", "words")}
+        check(verified["check"] == item and "entries" in item["words"],
+              "the record's own check gives the record's item in the same words as the health answer", str(verified.get("check")) + str(item))
         check(c["consent:accepted"]["status"] == "warn" and "Before you start" in c["consent:accepted"]["output"] and v["status"] in ("warn", "fail"),
               "while \"Before you start\" is not accepted, it warns that no agent starts", str(c["consent:accepted"]))
         h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
@@ -34,6 +41,10 @@ def health(base, others):
         check(status == 503 and v["status"] == "fail" and v["checks"]["record:intact"][0]["status"] == "fail"
               and "record verify" in v["checks"]["record:intact"][0]["output"],
               "a record that does not check out makes the answer fail, with 503, and says where to look", str(v)[:400])
+        verified = h.ok("GET", "/api/record/verify")
+        check(verified["check"]["status"] == "fail" and verified["check"]["words"] == v["checks"]["record:intact"][0]["words"]
+              and verified["check"]["fix"] == [verified["command"]],
+              "and the record's own check says the same, with the command that names the problems as its fix", str(verified.get("check")))
         ledger.write_text(text)
         status, _ = h.call("GET", "/api/health")
         check(status == 200, "put back, it answers 200 again")

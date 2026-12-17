@@ -665,7 +665,7 @@ impl Engine {
         let waiting = self.queued(task_id)?;
         // While the item's account rests after its usage limit, and no account of `agent.fallback` can take the
         // item, a message waits for the reset, as it waits for a running turn, and goes by itself then (`rest.rs`).
-        let resting = task["state"] != "new"
+        let resting = task["state"] != TaskState::New
             && self.resting(&self.agent_id(task_id)).is_some()
             && self.fallback_to(task_id).is_none();
         if resting || self.running_session(task_id)?.is_some() {
@@ -709,7 +709,7 @@ impl Engine {
             return self.task_view(task_id);
         }
         self.not_while_flowing(task_id)?;
-        if task["state"] == "new" {
+        if task["state"] == TaskState::New {
             return Err(no(409, "start the agent first"));
         }
         let s = self.author_session(task_id)?;
@@ -870,7 +870,7 @@ impl Engine {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };
-        if task["state"] != "idle" || !matches!(self.running_session(task_id), Ok(None)) {
+        if task["state"] != TaskState::Idle || !matches!(self.running_session(task_id), Ok(None)) {
             return;
         }
         if self.not_while_flowing(task_id).is_err() {

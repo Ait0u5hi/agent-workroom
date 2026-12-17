@@ -44,16 +44,35 @@ def orgs(base, others):
               "its named agents are files of its own folder; an organization that is not there takes none")
 
         # A project belongs to one organization, by the settings file.
-        status, said = h.call("POST", f"/api/projects/{pb}/org", {"org": "nobody"})
-        check(status == 404 and "no organization" in said.get("error", "") and not cfg.exists(), "a project is not put in an organization that is not there", str(said))
-        v = h.ok("POST", f"/api/projects/{pb}/org", {"org": "newsroom"})
+        status, said = h.call("POST", f"/api/projects/{pb}/settings", {"key": "org", "value": "nobody"})
+        check(status == 400 and said.get("error") == 'there is no organization "nobody"' and not cfg.exists(),
+              "a project is not put in an organization that is not there: one named in the body is a wrong request (400)", str(said))
+        v = h.ok("POST", f"/api/projects/{pb}/settings", {"key": "org", "value": "newsroom"})
         state = {p["id"]: p for p in h.ok("GET", "/api/state")["projects"]}
         check(v["org"] == "newsroom" and 'org = "newsroom"' in cfg.read_text() and state[pb]["org"] == "newsroom" and state[pa]["org"] == "default"
               and state[pb]["own_settings"] == [],
               "a project is put in an organization with one key of its table in the settings file, and has no settings of its own for it", cfg.read_text())
-        offered = lambda project: [a["id"] for a in h.ok("GET", f"/api/agents?project={project}")["agents"]]
-        check(offered(pb) == ["editor"] and offered(pa) == ["writer"] and [a["id"] for a in h.ok("GET", "/api/agents")["agents"]] == ["writer"],
+        offered = lambda project: [a["id"] for a in h.ok("GET", f"/api/projects/{project}/agents")["agents"]]
+        check(offered(pb) == ["editor"] and offered(pa) == ["writer"] and [a["id"] for a in h.ok("GET", "/api/orgs/default/agents")["agents"]] == ["writer"],
               "a project offers the named agents of its own organization and not another's", f"{offered(pa)} {offered(pb)}")
+        check(h.call("GET", "/api/agents")[0] == 404 and h.call("GET", f"/api/agents?project={pa}")[0] == 404
+              and h.call("POST", "/api/agents", {"name": "Stray", "kind": "claude"})[0] == 404,
+              "named agents are read and written only under their organization's path; the old /api/agents alias is gone")
+        check(h.call("POST", f"/api/projects/{pb}/org", {"org": "newsroom"})[0] == 404 and h.call("POST", f"/api/projects/{pb}/workflow", {"workflow": ""})[0] == 404
+              and h.ok("GET", f"/api/projects/{pb}/settings")["org"] == "newsroom",
+              "a project's organization and workflow are keys of POST /api/projects/N/settings, which has no routes of their own beside it")
+        # One envelope, one wording, one status rule: 404 for what the path names, 400 for what the body names.
+        answers = [h.call("GET", "/api/tasks/999999"), h.call("GET", "/api/tasks/nine"), h.call("GET", "/api/projects/nine/agents"),
+                   h.call("POST", "/api/tasks", {"project_id": 999999, "title": "x", "prompt": "x"}), h.call("GET", "/api/orgs/nobody/agents"),
+                   h.call("POST", "/api/projects/999999/settings", {"key": "org", "value": "default"})]
+        check([(s, d) for s, d in answers] == [(404, {"error": "there is no task 999999"}), (400, {"error": 'not an id: "nine"'}), (400, {"error": 'not an id: "nine"'}),
+                                               (400, {"error": "there is no project 999999"}), (404, {"error": 'there is no organization "nobody"'}),
+                                               (404, {"error": "there is no project 999999"})],
+              "a refusal is {\"error\": WORDS}: a thing the path names that is not there is 404 \"there is no KIND ID\", an id that is not a number 400, a thing the body names 400", str(answers))
+        check(h.ok("POST", f"/api/projects/{pb}/settings", {"key": "org", "value": "newsroom"})["ok"] is True
+              and h.ok("POST", f"/api/projects/{pb}/settings", {"key": "agent.egress", "unset": True})["ok"] is True
+              and h.ok("POST", "/api/settings", {"key": "agent.egress", "unset": True})["ok"] is True,
+              "a settings change answers ok: true with the settings view, also when nothing needed writing")
         s1, d1 = h.call("POST", "/api/tasks", {"project_id": pb, "title": "x", "prompt": "x", "agent": "writer"})
         s2, d2 = h.call("POST", "/api/tasks", {"project_id": pa, "title": "x", "prompt": "x", "agent": "editor"})
         check(s1 == 400 and "no named agent" in d1.get("error", "") and "newsroom" in d1.get("error", "") and s2 == 400 and "no named agent" in d2.get("error", ""),
@@ -125,14 +144,14 @@ def orgs(base, others):
         check(by["research"]["ok"] is False and "rules.commands" in by["research"]["problem"] and by["research"]["problems"][0]["file"] == "orgs/research/org.md"
               and by["later"]["ok"] is False and "schema_version" in by["later"]["problem"],
               "an org.md with a key that could widen the rules, or of a version this program does not read, is said and the organization is not used", json.dumps([by["research"], by["later"]])[:500])
-        s1, d1 = h.call("POST", f"/api/projects/{pa}/org", {"org": "research"})
+        s1, d1 = h.call("POST", f"/api/projects/{pa}/settings", {"key": "org", "value": "research"})
         s2, d2 = h.call("GET", "/api/orgs/research/agents")
         check(s1 == 409 and "cannot be used" in d1.get("error", "") and s2 == 409 and 'org = "research"' not in cfg.read_text(),
               "no project is put in it and it offers no agents", f"{d1} {d2}")
         good = (folder / "org.md").read_text()
         (folder / "org.md").write_text(good.replace("name: Newsroom\n", "name: Newsroom\ntools: /opt/tools\n"))
         s1, d1 = h.call("POST", "/api/tasks", {"project_id": pb, "title": "x", "prompt": "x"})
-        s2, _ = h.call("GET", f"/api/agents?project={pb}")
+        s2, _ = h.call("GET", f"/api/projects/{pb}/agents")
         check(s1 == 400 and "cannot be used" in d1.get("error", "") and "tools" in d1.get("error", "") and s2 == 409
               and h.call("POST", "/api/tasks", {"project_id": pa, "title": "x", "prompt": "x"})[0] == 200,
               "while an organization's org.md is wrong no task is made in it, with or without a named agent; other organizations go on", str(d1))
@@ -158,7 +177,7 @@ def orgs(base, others):
         status, said = h.call("POST", "/api/orgs/newsroom/remove")
         check(status == 409 and "repo-org-b" in said.get("error", "") and (folder / "org.md").exists(), "an organization is not removed while a project is in it", str(said))
         check(h.call("POST", "/api/orgs/default/remove")[0] == 409 and h.call("POST", "/api/orgs/nobody/remove")[0] == 404, "nor is the built-in one, or one that is not there")
-        h.ok("POST", f"/api/projects/{pb}/org", {"org": "default"})
+        h.ok("POST", f"/api/projects/{pb}/settings", {"key": "org", "value": "default"})
         (folder / "workflows" / "mine.md").write_text("a person's own file\n")
         gone = h.ok("POST", "/api/orgs/newsroom/remove")
         check(gone["left"] is True and not (folder / "org.md").exists() and not (folder / "agents").exists() and (folder / "workflows" / "mine.md").exists(),

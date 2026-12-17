@@ -2382,10 +2382,16 @@ fn account_server(
             Ok(None)
         };
     }
-    if kind != AgentKind::Claude && kind != AgentKind::Hermes {
+    if !kind.takes("server") {
+        let served: Vec<String> = AgentKind::ALL
+            .into_iter()
+            .filter(|k| k.takes("server"))
+            .map(|k| format!("{} (kind = \"{}\")", k.name(), k.word()))
+            .collect();
         return Err(format!(
-            "base_url is for an account of Claude Code (kind = \"claude\") or Hermes Agent (kind = \"hermes\"), \
-             the programs Workroom points at a model server of your own for now; {} is not",
+            "base_url is for an account of {}, the programs Workroom points at a model server of your own for now; \
+             {} is not",
+            served.join(" or "),
             kind.name()
         ));
     }
