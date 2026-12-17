@@ -4025,6 +4025,44 @@ mod tests {
     }
 
     #[test]
+    fn an_account_named_hermes_of_another_kind_is_read_as_before() {
+        let me = accounts_home("named-hermes");
+        let data = me.join("data");
+        let program = me.join("bin/agent");
+        std::fs::write(&program, "\x7fELF").unwrap();
+        // A file written before Workroom knew Hermes Agent: `hermes` was a free name, and is one still, since
+        // Hermes Agent has no default login of its own that the name would stand for.
+        let s = from(&format!(
+            "[agent]\nkinds = \"hermes\"\n\n[accounts.hermes]\nkind = \"acp\"\nprogram = \"{}\"\n",
+            program.display()
+        ))
+        .unwrap();
+        let accounts = accounts_of(&s, Some(&me), &data, &[]).unwrap();
+        assert_eq!(
+            accounts
+                .iter()
+                .map(|a| (a.id.as_str(), a.kind))
+                .collect::<Vec<_>>(),
+            [("hermes", AgentKind::Acp)]
+        );
+        let every = |n: &str| key_of_env(n).and_then(|k| s.file_value(k));
+        let (choices, _) =
+            agents_to_choose(Some(&me), &data, &every, &s, &accounts, &|_| true).unwrap();
+        assert_eq!(
+            choices[&(String::new(), "hermes".to_string())].kind,
+            AgentKind::Acp
+        );
+        // The words of the programs that have a default login are no account's still.
+        assert!(
+            from("[accounts.claude]\nkind = \"acp\"\nprogram = \"/x\"\n")
+                .and_then(|s| accounts_of(&s, Some(&me), &data, &[]))
+                .unwrap_err()
+                .contains("default login")
+        );
+        std::fs::remove_dir_all(me).unwrap();
+    }
+
+    #[test]
     fn a_hermes_install_that_cannot_be_used_leaves_out_its_account_and_no_other() {
         let me = accounts_home("hermes-broken");
         let data = me.join("data");

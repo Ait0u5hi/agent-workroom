@@ -58,7 +58,8 @@ each task which one it runs as.
 
 Each kind's own default login is an account without being written anywhere, named by the kind's word: `claude` is
 Claude Code signed in at `~/.claude`, as before there were accounts. Settings and tasks from before keep working
-unchanged. A second login is a table in the settings file, named by a short id (lower-case letters, digits and dashes):
+unchanged. So no account has the id of such a kind (`claude`, `antigravity`, `copilot`, `acp`); `hermes` has no
+default login (Hermes Agent runs only as an account), so an account may be named `hermes`. A second login is a table in the settings file, named by a short id (lower-case letters, digits and dashes):
 
 ```
 [accounts.work]

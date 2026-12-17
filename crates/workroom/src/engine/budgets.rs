@@ -514,7 +514,7 @@ impl Engine {
                     .find(|a| a.id == *id);
                 let known = agent.is_some()
                     || agents.account(id).is_some()
-                    || AgentKind::ALL.iter().any(|k| k.word() == id);
+                    || AgentKind::of_default_login(id).is_some();
                 if !known {
                     v["problem"] = json!(format!(
                         "there is no account {id}: this budget counts nothing"

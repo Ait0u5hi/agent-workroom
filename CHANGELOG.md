@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A settings file with an account named `hermes` of another kind is read again. Since Workroom knew Hermes Agent, the
+  whole file was refused, saying `hermes` was Hermes Agent's own default login, which it does not have.
 - Hermes Agent's install folders are checked for key files, and its Python for being there, before every turn. They
   were checked only when the settings were read, so a `.env` written into a shown folder later was shown to every
   turn after it.
