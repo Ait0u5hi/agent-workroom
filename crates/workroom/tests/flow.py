@@ -3616,6 +3616,29 @@ def step_options(base, others):
         check(ran6["head"] == ran6["head_after"] == u6["about"] == v["task"]["base_sha"] and u6["result"] == "followed",
               "left alone, the command's word is followed, and its outcome names the commit the command ran on", json.dumps(u6)[:300])
 
+        # A sandbox kept between an item's turns holds the work as it was handed in, and as the agent's own turns
+        # left it. When the branch moves by hand between turns, the next turn gets a new one: the commit it is said
+        # to start on is one its agent sees, so an outcome tied to that commit is about work the agent had.
+        kt = h.ok("POST", "/api/tasks", {"project_id": pa, "title": "Kept sandbox", "prompt": "writenow kept.txt one", "mode": "accept-edits"})["id"]
+        h.ok("POST", f"/api/tasks/{kt}/start")
+        v = h.wait(kt, idle, secs=60)
+        wtk = pathlib.Path(v["task"]["worktree"])
+        (wtk / "by-hand.txt").write_text("committed by hand\n")
+        git(wtk, "add", "by-hand.txt"); git(wtk, "commit", "-q", "-m", "by hand, between turns")
+        hand = head(wtk)
+        h.ok("POST", f"/api/tasks/{kt}/prompt", {"text": "read by-hand.txt"})
+        v = h.wait(kt, lambda v: idle(v) and len(v["turns"]) == 2, secs=60)
+        read = [e["data"]["text"] for e in v["events"] if e["kind"] == "tool_result"]
+        check(v["turns"][1]["head_start"] == hand and read and "committed by hand" in read[-1]
+              and [e["detail"]["work"] for e in entries(kt, "session.sandbox")] == ["writable", "writable"],
+              "a turn after the branch moved by hand starts in a sandbox made anew, holding the commit it is said to start on",
+              json.dumps({"head_start": v["turns"][1]["head_start"], "hand": hand, "read": read[-1:],
+                          "sandboxes": [e["detail"]["work"] for e in entries(kt, "session.sandbox")]})[:600])
+        h.ok("POST", f"/api/tasks/{kt}/prompt", {"text": "writenow kept.txt two"})
+        v = h.wait(kt, lambda v: idle(v) and len(v["turns"]) == 3, secs=60)
+        check(v["turns"][2]["head_start"] == v["turns"][1]["head_end"] and len(entries(kt, "session.sandbox")) == 2,
+              "a turn after the agent's own keeps its sandbox, and starts on the commit the turn before left", str(v["turns"][1:])[:600])
+
         # --- show: what a step has added to what its agent is told, and the note that carries one agent's last
         # message to the next. Two agents and a command, twice round; no file in the work passes anything on.
         prompt("make.md", "writenow made.txt first\nmd I made made.txt.\\nIt holds one line.\noutcome done\n")

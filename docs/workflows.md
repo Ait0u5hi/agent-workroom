@@ -371,8 +371,10 @@ word can only choose among the step's `outcomes`; an agent cannot name a step, a
 Workroom an outcome is a word and where it came from, so a tool call of the agent's can report it later in place
 of the last line.)
 
-**An outcome is about one commit.** Workroom keeps the commit the item's branch was at when a turn started and
-the one it was at when the turn had ended: the same commit, or the turn's own commit on it. The word the turn
+**An outcome is about one commit.** Workroom keeps the commit a turn started on, which is the one its agent's
+work copy holds, and the one the branch was at when the turn had ended: the same commit, or the turn's own commit
+on it. A work copy kept from the agent's last turn is used again only while the branch is where that turn left
+it; after a commit by hand the turn gets a new copy, of that commit. The word the turn
 reports is about that last commit, and it is followed only while the branch is still there when the word is
 read. A branch that is somewhere else (you committed on it by hand, updated it from the base branch, or
 something moved it while the agent worked) is work the agent did not look at: the word is not followed, the item

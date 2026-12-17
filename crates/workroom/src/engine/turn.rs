@@ -126,8 +126,9 @@ impl Engine {
         let login = self.home.join("login").join(format!("s{sid}"));
         self.keep_login_link(&login, &agent);
         self.drop_agent_settings(&login, &agent, task_id, sid);
-        // The commit the turn starts on. What the turn says at its end is about the work from here on.
-        let head = super::actions::head_of_task(&task);
+        // The commit the turn starts on: the one its work copy holds, which is what the agent sees. What the turn
+        // says at its end is about the work from here on.
+        let head = lock(&live.handed_from).clone();
         // The turn, its session running, the task working and the waiting message it sends out of the line: one step,
         // so that nothing reading the task between them sees a turn running in an idle task, or the message nowhere.
         let begun = self.db(|c| {
@@ -1422,6 +1423,17 @@ impl Engine {
             }
         }
         let head_end = worktree::head(&ctx.worktree).unwrap_or_default();
+        // The work copy now holds what the turn left the branch at, when the branch moved by nothing but this turn's
+        // own commit. Otherwise it is not taken to hold any commit, and the next turn gets a new sandbox.
+        if !ctx.read_only {
+            let own = crate::workflows::commit_of_turn(
+                &ctx.head,
+                &head_end,
+                &commit,
+                worktree::parent(&ctx.worktree, &head_end).as_deref(),
+            );
+            *lock(&live.handed_from) = own.unwrap_or_default();
+        }
         if !head_end.is_empty() {
             let _ = self.db(|c| {
                 db::exec(

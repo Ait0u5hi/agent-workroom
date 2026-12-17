@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A turn after a commit you made by hand in an item's worktree now gets a new sandbox with that commit in it. It had
+  gone on in the sandbox of the agent's last turn, which did not have the commit, while the turn was said to start
+  on it, so an outcome was followed for work the agent never saw.
 - A turn that only reads the work (`access: read`) and was cut off by a stop of Workroom no longer has anything
   brought back and committed at the next start. Before, the start's recovery copied out its work copy and committed
   whatever was uncommitted in the worktree, in the agent's name.

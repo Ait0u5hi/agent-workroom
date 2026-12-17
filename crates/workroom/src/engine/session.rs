@@ -225,11 +225,17 @@ impl Engine {
         }
         let kept = lock(&self.live).get(&sid).cloned();
         if let Some(live) = kept {
-            if live.built_for == built_for && !read_only {
+            let at = task["worktree"]
+                .as_str()
+                .filter(|w| !w.is_empty())
+                .and_then(|w| worktree::head(Path::new(w)).ok())
+                .unwrap_or_default();
+            if live.built_for == built_for && !read_only && *lock(&live.handed_from) == at {
                 return Ok(live);
             }
             // The settings changed what this sandbox is made of since it was made (the program, its network, its
-            // folders): it ends between turns, as a restart would end it, and the new one is made below. A turn
+            // folders), or the task's branch moved to a commit its work copy does not hold (a commit by hand in the
+            // worktree): it ends between turns, as a restart would end it, and the new one is made below. A turn
             // never runs here (the caller starts no turn in a session that has one), so nothing is cut off.
             let pending = self.row("sessions", sid)?["work_pending"] != "";
             self.drop_live(sid, !pending);
@@ -549,14 +555,16 @@ impl Engine {
         start.now = now();
         let mut fence = Session::start(start)
             .map_err(|e| fail("the sandbox could not be made", e.to_string()))?;
-        let handed = fence
-            .hand_in(Path::new(task["worktree"].as_str().unwrap_or("")))
-            .map_err(|e| {
-                fail(
-                    "the worktree could not be handed to the sandbox",
-                    e.to_string(),
-                )
-            })?;
+        // The commit the copy is made of, read before it is made: a commit made by hand while it is made is not
+        // one the agent is said to start from.
+        let worktree_dir = Path::new(task["worktree"].as_str().unwrap_or(""));
+        let handed_from = worktree::head(worktree_dir).unwrap_or_default();
+        let handed = fence.hand_in(worktree_dir).map_err(|e| {
+            fail(
+                "the worktree could not be handed to the sandbox",
+                e.to_string(),
+            )
+        })?;
         let egress = if net {
             let sock = fence
                 .sock_dir()
@@ -682,6 +690,7 @@ impl Engine {
             steerable: Mutex::new(None),
             sign_in,
             built_for,
+            handed_from: Mutex::new(handed_from),
         });
         lock(&self.live).insert(sid, live.clone());
         Ok(live)

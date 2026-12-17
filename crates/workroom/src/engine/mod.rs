@@ -466,6 +466,11 @@ pub struct Live {
     /// What the sandbox was made of (`session::fence_of`). A session whose agent's settings changed since gets a new
     /// sandbox before its next turn.
     built_for: String,
+    /// The commit the work copy holds: the one the task's worktree was at when it was handed in, then the one each
+    /// turn that brought its work back left the branch at, when that is the turn's own commit on it. A turn starts
+    /// on this commit (`turns.head_start`): what its agent sees. A sandbox whose worktree has moved to another one
+    /// since is made anew before the next turn.
+    handed_from: Mutex<String>,
 }
 
 #[derive(Clone)]
@@ -496,7 +501,8 @@ struct TurnCtx {
     /// sandbox shows the work copy read-only, nothing is brought back or committed, and tools that change files
     /// are refused.
     read_only: bool,
-    /// The commit the task's branch was at when the turn started; empty when it could not be read.
+    /// The commit the turn started on: the one its work copy holds (`Live::handed_from`); empty when it could not
+    /// be read.
     head: String,
     worktree: PathBuf,
     /// Files and images that go with the prompt, and files of the work copy it points at.
