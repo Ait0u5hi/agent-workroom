@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use agent::accounts::{self, Account};
 
-use super::agents_page::{from_home, sign_in_status, version};
+use super::agents_page::{from_home, kind_logins, probe, program_of, SignIn};
 use super::settings_page::{unusable, SAVING_SETTINGS};
 use super::*;
 use crate::keys;
@@ -79,6 +79,8 @@ struct Row {
     always: bool,
     /// The person's own model server, for a local-model account: it has no sign-in to ask about.
     server: Option<agent::server::ModelServer>,
+    /// How its program is asked about its sign-in.
+    sign_in: SignIn,
 }
 
 use crate::paths::user_home;
@@ -142,37 +144,30 @@ impl Engine {
                 .find(|a| a.id == id)
         };
         let mut rows: Vec<Row> = Vec::new();
-        for kind in AgentKind::ALL {
-            let agent = used(kind.word());
-            // A program "any ACP agent" stands for is only known once the settings name one.
-            if kind == AgentKind::Acp && agent.is_none() {
+        for login in kind_logins(&now, home.as_deref()) {
+            let kind = login.kind;
+            // "Any ACP agent" has a login of its own only when the settings run one as it; one that runs only on a
+            // model server of the person's own has none: its accounts are its rows.
+            if (kind == AgentKind::Acp && login.agent.is_none()) || kind.needs_model_server() {
                 continue;
             }
-            // Nor has an agent that runs only on a model server of the person's own a login of its own: its accounts
-            // are its rows.
-            if kind.needs_model_server() {
-                continue;
-            }
-            let login_file = agent
-                .and_then(|a| a.login_file.clone())
-                .or_else(|| kind.sign_in().zip(home.as_ref()).map(|(f, h)| h.join(f)));
             rows.push(Row {
                 id: kind.word().into(),
                 label: kind.name().into(),
                 kind,
                 default: true,
-                program: agent
-                    .map(|a| a.program_named.clone())
-                    .or_else(|| kind.program().and_then(entry::program_as_named)),
-                login_dir: login_file
+                program: login.program,
+                login_dir: login
+                    .login_file
                     .as_ref()
                     .and_then(|f| f.parent().map(Path::to_path_buf)),
-                login_file,
+                login_file: login.login_file,
                 env: vec![],
                 sign_in_command: accounts::sign_in_command(kind, None),
                 offered: offered(kind.word()),
                 always: now.every.id == kind.word(),
                 server: None,
+                sign_in: login.sign_in,
             });
         }
         for a in &now.accounts {
@@ -194,9 +189,7 @@ impl Engine {
                     .map(|x| x.program_named.clone())
                     .or_else(|| match &a.program {
                         Some(named) => entry::program_as_named(named).filter(|p| p.is_file()),
-                        None => used(a.kind.word())
-                            .map(|x| x.program_named.clone())
-                            .or_else(|| a.kind.program().and_then(entry::program_as_named)),
+                        None => program_of(&now, a.kind),
                     }),
                 login_dir: a.login_dir.clone().or_else(|| {
                     login_file
@@ -209,6 +202,13 @@ impl Engine {
                 offered: offered(&a.id),
                 always: now.every.id == a.id,
                 server: a.server.clone(),
+                // A local-model account has no sign-in: its program is not asked about one, which would be the
+                // default login's.
+                sign_in: if a.server.is_some() {
+                    SignIn::NoneToAsk
+                } else {
+                    SignIn::Ask
+                },
             });
         }
         // What new work runs as when nobody chooses: `agent.default`, else what every project runs.
@@ -216,33 +216,16 @@ impl Engine {
             w if w.is_empty() => now.every.id.clone(),
             w => w,
         };
-        // Agents are given no sign-in of the agent every project runs (`agent.login_file = none`): its program on this
-        // machine may be signed in, but a task of it is not, and the list says so rather than what the program says.
-        let hidden = |row: &Row| row.default && now.sign_in_none && row.id == now.every.id;
         let mut out = Vec::new();
         std::thread::scope(|scope| {
             let asked: Vec<_> = rows
                 .iter()
                 .map(|row| {
                     let home = home.clone();
-                    let hidden = hidden(row);
+                    let hidden = row.sign_in == SignIn::NoneGiven;
                     let new_work = new_work == row.id;
                     scope.spawn(move || {
-                        let (said, status) = match &row.program {
-                            // A local-model account has no sign-in: the program is not asked about one, which
-                            // would be the default login's.
-                            Some(p) if row.server.is_some() => (version(p), json!({"known": false})),
-                            Some(p) if hidden => (
-                                version(p),
-                                json!({"known": true, "signed_in": false,
-                                    "why": "the settings give agents no sign-in (agent.login_file is none), so a task that runs as this login is not signed in"}),
-                            ),
-                            Some(p) => (version(p), sign_in_status(row.kind, p, &row.env)),
-                            None => (
-                                Err("not found on PATH".to_string()),
-                                json!({"known": false}),
-                            ),
-                        };
+                        let (said, status) = probe(row.kind, row.program.as_deref(), &row.env, row.sign_in);
                         // What the account says of its own use (`usage.rs`): asked of the program or of the
                         // person's own server, never read from a sign-in.
                         // What is told of a key account's key: never the key.

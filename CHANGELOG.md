@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The Agents page and Accounts work out each kind's own login once (`agents_page::kind_logins`, `probe`): the same
+  program, sign-in file and sign-in question, in the same words. On the Agents page a program's sign-in file is now
+  its own login's, not that of an account that happens to run it, and "the settings give agents no sign-in" is said
+  of the login every project runs, as Accounts says it; Accounts finds an account's program as the Agents page does
+  (`agent.program` for its kind before the one on PATH).
 - API change: `GET /api/agents` (and an organization's agents) names the words each choice of a named agent may take,
   `messages` and `efforts` beside `modes`, and the Agents page builds its menus from them instead of lists of its own.
   Saving a named agent now checks its `effort`, which Workroom took as any text until now: one of `low`, `medium`,
