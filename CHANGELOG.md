@@ -4,6 +4,14 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- API change: every list of checks gives each check as one item, `{"name", "status", "words", "fix"}`, with `status`
+  `pass`, `warn` or `fail` and `fix` only when there is something to do. `GET /api/doctor`, `workroom doctor --json`
+  and `POST /api/projects/check` gave `{"name", "level", "said", "fix"}` with `level` `ok`, `warn` or `fail`; they now
+  give the new item, and the list also has its worst `status` beside `ok`. `GET /api/health` keeps the IETF draft's
+  shape (its `observedValue`, `observedUnit`, `time`, and `output` where it is not `pass`), and each of its checks now
+  also carries the same `name`, `words` and `fix`, `words` on a passing check too. `GET /api/record/verify` adds
+  `check`, the record's check in the same words as the health answer's `record:intact`. The terminal output of
+  `workroom doctor` is unchanged.
 - Contributors: the engine takes its locks through `engine::lock` everywhere, and the turn's clock is the record's.
 - Contributors: the ids of accounts, tools, named agents, organizations, workflows, hooks and budgets are checked by
   one function, `agent::slug::slug_ok`, with each kind's rule as before.

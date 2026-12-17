@@ -523,8 +523,8 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         env = Workroom(base / "h20").env
         r = subprocess.run([WORKROOM, "doctor", "--json", "--home", str(base / "h20")], env=env, capture_output=True, text=True, timeout=120)
         d = json.loads(r.stdout or "{}")
-        names = {c["name"]: c["level"] for c in d.get("checks", [])}
-        check(r.returncode == 0 and d.get("ok") is True and names.get("sandbox") == "ok", "`workroom doctor` passes here and has started a sandboxed program", r.stdout[-400:] + r.stderr[-200:])
+        names = {c["name"]: c["status"] for c in d.get("checks", [])}
+        check(r.returncode == 0 and d.get("ok") is True and names.get("sandbox") == "pass", "`workroom doctor` passes here and has started a sandboxed program", r.stdout[-400:] + r.stderr[-200:])
         r = subprocess.run([WORKROOM, "doctor", "--home", str(base / "h20")], env=dict(env, WORKROOM_AGENT_PROGRAM="/nonexistent/claude"), capture_output=True, text=True, timeout=120)
         check(r.returncode != 0 and "FAIL  agent program" in r.stdout and "install.sh" in r.stdout, "a missing agent program is a failure with the way to install it", r.stdout[-400:])
         r = subprocess.run([WORKROOM, "doctor", "--home", str(base / "h20"), "--port", "80800"], env=env, capture_output=True, text=True, timeout=120)
@@ -568,8 +568,9 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         w = Workroom(home21, {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(w)
         d = w.ok("GET", "/api/doctor")
         names = [c["name"] for c in d["checks"]]
-        check("bubblewrap" in names and "agent program" in names and "port" not in names and all(c["level"] in ("ok", "warn", "fail") for c in d["checks"]),
-              "the page's setup gets the machine's checks, without the port this program listens on", json.dumps(d)[:400])
+        check("bubblewrap" in names and "agent program" in names and "port" not in names and all(c["status"] in ("pass", "warn", "fail") and c["words"] for c in d["checks"])
+              and d["status"] == max((c["status"] for c in d["checks"]), key=("pass", "warn", "fail").index),
+              "the page's setup gets the machine's checks, each in the one shape of a check, without the port this program listens on", json.dumps(d)[:400])
         v = w.ok("GET", "/api/settings")
         rows = {r["key"]: r for r in v["settings"]}
         check(v["file"] == str(cfg) and len(rows) == 22 and "agent.default" in rows and "agent.quiet_minutes" in rows and "agent.fallback" in rows and "backup.keep" in rows and "rules.finish_unreviewed" not in rows and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])

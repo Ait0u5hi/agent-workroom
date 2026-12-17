@@ -1480,7 +1480,7 @@ fn start(words: &[String]) -> Result<(), String> {
     if doctor::blocking(&machine) > 0 {
         let failed: Vec<doctor::Check> = machine
             .into_iter()
-            .filter(|c| c.level == doctor::Level::Fail)
+            .filter(|c| c.status == doctor::Status::Fail)
             .collect();
         return Err(format!(
             "this machine is not ready for agents:\n{}Run `workroom doctor` for every check.",

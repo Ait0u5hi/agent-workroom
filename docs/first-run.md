@@ -73,7 +73,11 @@ What is checked, in this order, and why each is blocking or not:
 | Data folder | Can be made and written; free space | Yes if it cannot be written |
 | Port | Free on 127.0.0.1 | Yes for `start`, with the flag to pick another |
 
-`workroom doctor --json` prints the same as data, for the page and for scripts. The exit code is 0 when nothing blocks.
+`workroom doctor --json` prints the same as data, for the page and for scripts: `ok` (nothing fails), `status` (the
+worst of `pass`, `warn` and `fail`; the terminal writes `pass` as `ok`) and `checks`, each `{"name", "status", "words",
+"fix"}`, with `fix` (the lines shown under it) only when there is something to do. `GET /api/health`, the page's checks
+of a folder before it is a project, and `GET /api/record/verify` (its `check`) give checks in the same shape. The exit
+code is 0 when nothing blocks.
 
 ## 2. Before you start
 

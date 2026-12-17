@@ -10,6 +10,14 @@ import type { Accounts } from "./accounts";
 type Eager = { enabled?: boolean; refetchOnMount?: boolean | "always"; staleTime?: number };
 const enc = encodeURIComponent;
 
+// ------------------------------------------------------------------ checks
+
+/** One check, as every list of checks gives it: the machine's (/api/doctor), a folder's before it is a project, the
+ *  record's, and each of /api/health's. `fix` is there only when there is something to do. */
+export type Check = { name: string; status: "pass" | "warn" | "fail"; words: string; fix?: string[] };
+/** A list of checks: `ok` while none fails, and the worst `status`. */
+export type Checks = { ok: boolean; status: Check["status"]; checks: Check[] };
+
 // ------------------------------------------------------------------ named agents of an organization
 
 /** A named agent as its organization's list gives it: a Markdown file with a short header in the `agents/` folder. */

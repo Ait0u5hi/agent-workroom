@@ -8,7 +8,7 @@ def flow(h, home, repo):
     status, _ = h.call("POST", "/api/projects", {"path": str(home)})
     check(status == 400, "a folder that is no git repository is refused as a project")
     seen = h.ok("POST", "/api/projects/check", {"path": str(home)})
-    check(not seen["ok"] and seen["checks"][0]["name"] == "repository" and seen["checks"][0]["level"] == "fail",
+    check(not seen["ok"] and seen["checks"][0]["name"] == "repository" and seen["checks"][0]["status"] == "fail",
           "the first-project check says why a folder cannot be a project", seen)
     seen = h.ok("POST", "/api/projects/check", {"path": str(repo)})
     check(seen["ok"] and not seen["already"] and seen["path"] == str(repo.resolve())

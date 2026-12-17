@@ -11,8 +11,9 @@ use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+use crate::checks::Status;
 use crate::consent;
-use crate::doctor::{self, Level};
+use crate::doctor;
 use crate::settings::{self, Settings, Source};
 
 fn ask(question: &str) -> Option<String> {
@@ -130,7 +131,7 @@ fn run(args: &[String]) -> Result<bool, String> {
     }
     if checks
         .iter()
-        .any(|c| c.name == "sign-in" && c.level == Level::Warn)
+        .any(|c| c.name == "sign-in" && c.status == Status::Warn)
         && talk
     {
         let program = consent::facts_here(home.clone())

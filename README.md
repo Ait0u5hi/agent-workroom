@@ -238,7 +238,9 @@ added by hand.
 
 `GET /api/health` says whether Workroom can go on with its work: the database answers, the record checks out, there is
 room to write, the clock thread is looking, "Before you start" is accepted, and a backup was made in the last two days. Its `status` is `pass`, `warn` or
-`fail`, with each check beside it, in the shape of the IETF health-check draft; a `fail` comes with HTTP 503. Like the
+`fail`, with each check beside it, in the shape of the IETF health-check draft; a `fail` comes with HTTP 503. Each check
+is the same item that `workroom doctor --json` and `GET /api/record/verify` give: its `name`, `status`, `words` and, when
+there is something to do, `fix`. Like the
 rest of `/api/`, it answers only you on this machine, or a browser signed in with the password, so a monitor runs here
 as you: `curl -fsS http://127.0.0.1:7480/api/health`.
 

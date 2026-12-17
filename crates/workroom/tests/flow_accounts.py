@@ -53,7 +53,7 @@ def accounts(base, others):
         seen = h.ok("POST", "/api/projects/check", {"path": str(me / "logins")})
         check(status == 400 and "login folder" in said.get("error", "") and not (me / "logins" / ".git").exists()
               and status2 == 400 and "login folder" in said2.get("error", "")
-              and seen["checks"][0]["name"] == "login" and seen["checks"][0]["level"] == "fail",
+              and seen["checks"][0]["name"] == "login" and seen["checks"][0]["status"] == "fail",
               "a folder that holds an account's login folder, or lies in one, is not made a project, nor a repository",
               str(said) + str(said2) + str(seen["checks"][:1]))
         shutil.rmtree(under)

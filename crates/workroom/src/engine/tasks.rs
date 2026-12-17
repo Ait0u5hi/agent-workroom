@@ -39,13 +39,13 @@ impl Engine {
         if let Err(why) = self.login_in(&real) {
             checks.insert(
                 0,
-                crate::doctor::check("login", crate::doctor::Level::Fail, why, vec![]),
+                crate::checks::check("login", crate::checks::Status::Fail, why, vec![]),
             );
         }
         let shown = real.to_string_lossy().into_owned();
         let already =
             self.db(|c| db::one(c, "SELECT id FROM projects WHERE path = ?1", params![shown]))?;
-        let mut out = crate::doctor::as_json(&checks);
+        let mut out = crate::checks::list_json(&checks);
         out["path"] = json!(shown);
         out["name"] = json!(real
             .file_name()
