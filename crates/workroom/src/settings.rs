@@ -4069,10 +4069,14 @@ mod tests {
         // Not a launcher of Hermes Agent 1.0 or later: a broken or half-updated install, as `hermes::find` sees it.
         let launcher = me.join("bin/hermes");
         std::fs::write(&launcher, "#!/bin/sh\necho old\n").unwrap();
+        // Claude Code named by its path, so the check does not hang on what this machine's PATH holds.
+        let claude = me.join("bin/claude");
+        std::fs::write(&claude, "\x7fELF").unwrap();
         let s = from(&format!(
             "[agent]\nkinds = \"work, local\"\n\n\
-             [accounts.work]\nkind = \"claude\"\nlogin_dir = \"~/logins/work\"\n\n\
+             [accounts.work]\nkind = \"claude\"\nlogin_dir = \"~/logins/work\"\nprogram = \"{}\"\n\n\
              [accounts.local]\nkind = \"hermes\"\nbase_url = \"http://127.0.0.1:8080\"\nmodel = \"m\"\nprogram = \"{}\"\n",
+            claude.display(),
             launcher.display(),
         ))
         .unwrap();
