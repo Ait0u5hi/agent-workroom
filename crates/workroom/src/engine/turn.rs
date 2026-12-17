@@ -1,6 +1,7 @@
 //! A turn: one run of the agent program, from the prompt to the commit of what it wrote.
 
 use super::*;
+use std::sync::atomic::AtomicU64;
 
 /// In plan mode the author changes no file, whatever the rules and grants say: the request is refused before them.
 pub(super) fn plan_refuses(ctx: &TurnCtx, tool: &str) -> Option<&'static str> {
@@ -11,6 +12,15 @@ pub(super) fn plan_refuses(ctx: &TurnCtx, tool: &str) -> Option<&'static str> {
 
 /// In a turn that may only read the work (`access: read` on the task's step) a request to change a file, or to run
 /// a command that does more than read, is refused before the rules and grants, whatever they say.
+/// How often a running turn is looked at for `agent.quiet_minutes`.
+const QUIET_LOOK_MS: u64 = 2000;
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
 pub(super) fn reading_refuses(
     ctx: &TurnCtx,
     tool: &str,
@@ -668,6 +678,38 @@ impl Engine {
                 }
             })
         });
+        // A program that sends nothing for `agent.quiet_minutes`, while no request of its waits for the person, is
+        // ended: a turn that hangs (a model server that stopped answering, a program stuck on its own) would otherwise
+        // hold its sandbox and its item for good, and a schedule that skips while its last item runs would never
+        // fire again. Looked at every few seconds.
+        let quiet = self.agents().quiet_secs;
+        let heard = Arc::new(AtomicU64::new(now_secs()));
+        let quieted = Arc::new(AtomicBool::new(false));
+        let quiet_watch = (quiet > 0).then(|| {
+            let (live, child, watching, heard, quieted) = (
+                live.clone(),
+                child.clone(),
+                watching.clone(),
+                heard.clone(),
+                quieted.clone(),
+            );
+            std::thread::spawn(move || {
+                while watching.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(QUIET_LOOK_MS));
+                    let waits_for_person = lock(&live.turn)
+                        .as_ref()
+                        .is_some_and(|t| !t.pending.is_empty());
+                    let at = now_secs();
+                    if waits_for_person {
+                        heard.store(at, Ordering::SeqCst);
+                    } else if at.saturating_sub(heard.load(Ordering::SeqCst)) >= quiet {
+                        quieted.store(true, Ordering::SeqCst);
+                        end_program(&child);
+                        break;
+                    }
+                }
+            })
+        });
         let first = if acp {
             vec![self.acp_first()]
         } else {
@@ -709,6 +751,7 @@ impl Engine {
                         break;
                     }
                     Ok(_) => {
+                        heard.store(now_secs(), Ordering::SeqCst);
                         let line = String::from_utf8_lossy(&buf);
                         let line = line.trim_end_matches(['\n', '\r']);
                         if acp {
@@ -731,6 +774,25 @@ impl Engine {
         watching.store(false, Ordering::SeqCst);
         if let Some(watcher) = watcher {
             let _ = watcher.join();
+        }
+        if let Some(watch) = quiet_watch {
+            let _ = watch.join();
+        }
+        if quieted.load(Ordering::SeqCst) {
+            let minutes = quiet / 60;
+            let said = format!(
+                "the agent sent nothing for {} and waited for no answer of yours, so Workroom ended the turn \
+                 (agent.quiet_minutes). Its work so far is kept. Send a message to go on.",
+                if quiet.is_multiple_of(60) {
+                    format!("{minutes} minute{}", if minutes == 1 { "" } else { "s" })
+                } else {
+                    format!("{quiet} seconds")
+                }
+            );
+            end.error = Some(match end.error.take() {
+                Some(other) => format!("{said} ({other})"),
+                None => said,
+            });
         }
         let times = renewed.load(Ordering::SeqCst);
         if times > 0 {

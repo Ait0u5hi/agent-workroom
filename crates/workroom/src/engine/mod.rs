@@ -674,6 +674,7 @@ impl Engine {
         engine.drop_base_check_leftovers();
         engine.recover();
         engine.flow_recover();
+        engine.flow_recover_waiting();
         engine.probe_agents();
         engine.start_schedules();
         Ok(engine)

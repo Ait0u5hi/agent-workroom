@@ -413,7 +413,8 @@ merged or discarded. A workflow never merges: finishing a task is still your but
 
 **After a restart nothing runs again.** What a workflow is doing on an item is written to the item before it
 starts. A Workroom that starts and finds an item mid-turn or mid-command leaves it in its step, waiting for you,
-and says so.
+and says so. What never ran is not held back: an item whose items all ended while Workroom was stopped, or just
+before it stopped, gets its `children_done` at the start.
 
 **In the record.** Everything a workflow does is there under the actor `workflow:ORG/ID`, with the person or the
 event that set it off as `principal` (`person`, `turn:N`, `item:N`, `children`, and for an item that was not made
@@ -687,7 +688,7 @@ out by the page. A step it names that the workflow does not have is passed over.
 | `POST /api/orgs/ORG/prompts` | `{"path": "prompts/NAME.md", "text": "..."}` writes one whole. With `"base_sha"`, refused when the file is not that version any more; with `"new": true`, refused when there is a file there |
 | `POST /api/orgs/ORG/prompts/remove` | `{"path": "prompts/NAME.md"}`. Refused while a step of the organization's workflows names it |
 | `GET /api/workflow-examples` | the examples a workflow can start from, each with the named agents and prompt files it names |
-| `POST /api/orgs/ORG/workflow-examples/EXAMPLE` | `{"id": "ID", "name": "NAME"}` (both optional): writes the example's named agents and prompt files where the organization has none of that name, then the workflow under that id and name. The answer lists each agent and prompt with `made` true or false. Refused when a workflow of that id is there |
+| `POST /api/orgs/ORG/workflow-examples/EXAMPLE` | `{"id": "ID", "name": "NAME", "account": "LOGIN"}` (all optional): writes the example's named agents and prompt files where the organization has none of that name, then the workflow under that id and name. `account` is what the agents it makes run as: a kind's word for that kind's own login, or an account's id, and only one a task may choose now (the agent every project runs, or one `agent.kinds` offers); left out, they are Claude Code on its own login, as their files say. New workflow asks it, with the first ready login chosen. The answer lists each agent and prompt with `made` true or false. Refused when a workflow of that id is there, or the login is not offered |
 | `POST /api/projects/N/workflow` | `{"workflow": "ID"}`, or `""` for the organization's default |
 | `POST /api/tasks/N/move` | `{"step": "ID"}`; `{"step": "ID", "again": true}` runs the step the task is in once more |
 | `POST /api/tasks/N/outcome` | `{"word": "WORD"}`: one of the words of the step the task is in |
