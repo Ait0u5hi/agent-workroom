@@ -250,6 +250,13 @@ fn kin(me: i64, my_parent: i64, other: i64, its_parent: i64) -> Option<&'static 
     }
 }
 
+/// What the sender of an answer is told when the recipient waits for it in a call.
+fn awaited_words(to: i64) -> String {
+    format!(
+        "item {to}'s agent waits in a call for this answer: the call takes it, or, if the call ends first, the agent is given it as any message"
+    )
+}
+
 /// A message as an agent is given it, between marker lines of its own: the end line carries a word drawn for this one
 /// telling, so the sender, who writes the text, cannot end the message early and go on in words that read as the
 /// person's or as Workroom's.
@@ -957,6 +964,9 @@ impl Engine {
         } else {
             "waiting"
         };
+        // Whether the recipient waits in a call for this answer, asked before the answer is kept: once it is, the
+        // call can take it, and stop waiting, at once.
+        let for_a_call = reply_to != 0 && lock(&self.awaiting).awaits(to, reply_to);
         let id = self.db(|c| {
             let id = db::insert(
                 c,
@@ -1017,7 +1027,7 @@ impl Engine {
                 None,
             ));
         }
-        let said = self.deliver(id);
+        let said = self.deliver_answer(id, for_a_call);
         let state = self
             .row("messages", id)
             .map(|m| m["state"].clone())
@@ -1105,9 +1115,19 @@ impl Engine {
     /// or by starting the recipient's agent when it is idle and the message wakes it. Otherwise it waits. Says what
     /// happened, in words for the sender.
     pub(super) fn deliver(self: &Arc<Self>, id: i64) -> String {
+        self.deliver_answer(id, false)
+    }
+
+    /// [`Engine::deliver`], for a message that answers one its recipient waited for in a call when it was sent
+    /// (`for_a_call`). That call can take it before it is given here, as soon as it is kept: then the sender is told
+    /// what it is told when the call still waits, not that it was given already.
+    fn deliver_answer(self: &Arc<Self>, id: i64, for_a_call: bool) -> String {
         let Ok(m) = self.row("messages", id) else {
             return "the message is gone".into();
         };
+        if for_a_call && m["state"] == "delivered" {
+            return awaited_words(m["to_task"].as_i64().unwrap_or(0));
+        }
         if m["state"] != "waiting" {
             return format!("the message is {}", m["state"].as_str().unwrap_or(""));
         }
@@ -1127,9 +1147,7 @@ impl Engine {
             // The others that wait go into the turn as ever; an answer a call waits for is left to that call.
             let steered = live.map_or(0, |live| self.steer_messages(&live));
             if awaited {
-                return format!(
-                    "item {to}'s agent waits in a call for this answer: the call takes it, or, if the call ends first, the agent is given it as any message"
-                );
+                return awaited_words(to);
             }
             if steered > 0
                 && self

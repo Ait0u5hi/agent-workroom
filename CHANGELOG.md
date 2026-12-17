@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An agent that answers a message the asker waits for in a call is always told the call takes it. When the call took
+  the answer first, it was told "the message is delivered".
 - `workroom record verify` with no database beside the record says it checked the chain alone (`RESULT: INTACT, BY
   THE CHAIN ALONE`), not that the entries match an anchor copy it never read; its JSON adds `anchor_copy`.
 - "Always allow" no longer offers a program alone when an option comes before its subcommand (`git -c ...`,
