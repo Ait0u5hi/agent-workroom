@@ -744,6 +744,11 @@ impl Engine {
     pub fn emit(&self, task_id: i64, session_id: i64, kind: &str, data: Value) -> i64 {
         let ts = now();
         let text = data.to_string();
+        // The event is numbered and sent to the pages under one lock, so they get events in the order of their
+        // numbers. A page's stream drops an event numbered at or below the last it sent (it was sent from the store
+        // already), so an event that one thread numbered first and another overtook on the way would be lost to every
+        // page that is open, until it reads the task again.
+        let mut hub = lock(&self.hub);
         let id = self
             .db(|c| {
                 db::insert(
@@ -756,7 +761,7 @@ impl Engine {
         let line = json!({"id": id, "ts": ts, "task_id": task_id, "session_id": session_id, "kind": kind, "data": data})
             .to_string();
         // A page that has fallen this far behind is let go: it connects again and is sent what it missed.
-        lock(&self.hub).retain(|tx| tx.try_send(line.clone()).is_ok());
+        hub.retain(|tx| tx.try_send(line.clone()).is_ok());
         id
     }
 

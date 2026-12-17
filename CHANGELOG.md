@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The live stream no longer loses events while several turns run at once. An event could be sent after a later one,
+  and the stream dropped it as already sent, so an open task page could miss its agent's steps or a request until it
+  was read again.
 - An agent that starts by planning (Claude Code's plan mode) can write its plan again: the wall lets its file tools
   write `plans/NAME.md` in the session's settings folder, and still nothing else there. Until now the plan was refused
   ("1 failed") and the request to start work came with no plan.
