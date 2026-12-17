@@ -59,6 +59,15 @@ impl Extra {
         })
     }
 
+    /// The attachments of a waiting message's row, as its `extra` column keeps them.
+    pub(super) fn stored_in(row: &Value) -> Extra {
+        row["extra"]
+            .as_str()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .map(|v| Extra::from_stored(&v))
+            .unwrap_or_default()
+    }
+
     pub(super) fn from_stored(v: &Value) -> Extra {
         let s = |x: &Value, k: &str| x[k].as_str().unwrap_or("").to_string();
         Extra {
@@ -895,11 +904,7 @@ impl Engine {
             return;
         }
         let id = next["id"].as_i64().unwrap_or(0);
-        let mut extra = next["extra"]
-            .as_str()
-            .and_then(|s| serde_json::from_str::<Value>(s).ok())
-            .map(|v| Extra::from_stored(&v))
-            .unwrap_or_default();
+        let mut extra = Extra::stored_in(&next);
         let text = next["text"].as_str().unwrap_or("").to_string();
         if self.takes_comment(&task).unwrap_or(false) {
             // The step's list is what happens with the message. The item is held for it before the message leaves
@@ -907,15 +912,12 @@ impl Engine {
             let Ok(claim) = self.flow_claim(task_id) else {
                 return;
             };
-            let taken = self
-                .db(|c| {
-                    c.execute("DELETE FROM queued WHERE id = ?1", params![id])
-                        .map_err(|e| e.to_string())
-                })
-                .unwrap_or(0);
-            if taken == 0 {
+            // What goes is the message as it is when it leaves the line, with any change the person made till then.
+            let Ok(Some(taken)) = self.db(|c| take_queued(c, id)) else {
                 return;
-            }
+            };
+            let text = taken["text"].as_str().unwrap_or("").to_string();
+            let extra = Extra::stored_in(&taken);
             if let Err(e) = self.flow_comment_held(claim, &task, &text, &extra) {
                 self.emit(task_id, 0, "note", json!({"text": format!("A waiting message could not be sent: {}. It is back in the box.", e.text), "error": true, "text_back": text}));
             }
@@ -930,14 +932,9 @@ impl Engine {
             self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "person", extra)
         });
         if let Err(e) = started {
-            // Given back to the person, unless another turn took it or the person dropped it meanwhile.
-            let taken = self
-                .db(|c| {
-                    c.execute("DELETE FROM queued WHERE id = ?1", params![id])
-                        .map_err(|e| e.to_string())
-                })
-                .unwrap_or(0);
-            if taken > 0 {
+            // Given back to the person, as it is now, unless another turn took it or the person dropped it meanwhile.
+            if let Ok(Some(taken)) = self.db(|c| take_queued(c, id)) {
+                let text = taken["text"].as_str().unwrap_or("");
                 self.emit(task_id, 0, "note", json!({"text": format!("A waiting message could not be sent: {}. It is back in the box.", e.text), "error": true, "text_back": text}));
             }
         }
@@ -945,6 +942,16 @@ impl Engine {
             self.emit(task_id, 0, "queue", json!({"queued": q}));
         }
     }
+}
+
+/// Take a waiting message out of the line, and give its row as it was then: `None` when it is not waiting any more.
+/// What is sent is what this gives, so that a change the person made until it left the line is what goes.
+pub(super) fn take_queued(c: &Connection, id: i64) -> Result<Option<Value>, String> {
+    db::one(
+        c,
+        "DELETE FROM queued WHERE id = ?1 RETURNING *",
+        params![id],
+    )
 }
 
 /// The messages that wait in a task, oldest first, without their attachments' contents.

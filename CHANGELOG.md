@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A waiting message you edit just as it is picked to go now goes with your edit. It had gone with the words it had
+  before, while the edit was answered as made and written to the record.
 - A turn's start is now written to the database in one transaction. A failure part-way through had left the session
   running with no turn behind it, so every later message to the item was refused as if a turn ran.
 - A turn you allowed past a budget's stop is given back when the turn's program never starts (its sandbox refused

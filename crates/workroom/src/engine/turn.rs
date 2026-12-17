@@ -54,11 +54,13 @@ pub(super) struct TurnRow<'a> {
     pub queued: Option<i64>,
 }
 
-/// A turn that was written: its id, its number in its session, and the turns allowed past a budget that it used.
+/// A turn that was written: its id, its number in its session, the turns allowed past a budget that it used, and
+/// the waiting message it sends as it was when it left the line.
 pub(super) struct Begun {
     pub turn_id: i64,
     pub turn_no: i64,
     pub allowed: Vec<i64>,
+    pub taken: Option<Value>,
 }
 
 /// Write a turn's start: the waiting message it sends taken out of the line, the turns it uses of those allowed past
@@ -73,16 +75,24 @@ pub(super) fn begin_in_db(
     let tx = c
         .unchecked_transaction()
         .map_err(|e| format!("database: {e}"))?;
-    if let Some(q) = row.queued {
-        if db::exec(&tx, "DELETE FROM queued WHERE id = ?1", params![q])? == 0 {
-            return Ok(None);
-        }
-    }
+    // The waiting message is sent with its words and attachments as they are when it leaves the line: an edit made
+    // after it was picked to go is what goes, not lost.
+    let taken = match row.queued {
+        Some(q) => match composer::take_queued(&tx, q)? {
+            None => return Ok(None),
+            taken => taken,
+        },
+        None => None,
+    };
+    let prompt = taken
+        .as_ref()
+        .and_then(|t| t["text"].as_str())
+        .unwrap_or(row.prompt);
     let allowed = take_allowed(&tx)?;
     let turn_id = db::insert(
         &tx,
         "INSERT INTO turns (session_id, prompt, state, started_ts, head_start, read_only) VALUES (?1, ?2, 'running', ?3, ?4, ?5)",
-        params![row.sid, row.prompt, now(), row.head, row.read_only],
+        params![row.sid, prompt, now(), row.head, row.read_only],
     )?;
     db::exec(
         &tx,
@@ -100,6 +110,7 @@ pub(super) fn begin_in_db(
         turn_id,
         turn_no: n.map_or(1, |n| n["n"].as_i64().unwrap_or(1)),
         allowed,
+        taken,
     }))
 }
 
@@ -208,10 +219,22 @@ impl Engine {
             turn_id,
             turn_no,
             allowed,
+            taken,
         }) = begun
         else {
             return Err(no(404, "that message is not waiting any more"));
         };
+        // A waiting message goes as it was when it left the line, with what the person changed in it until then.
+        let text = match &taken {
+            Some(row) => {
+                let stored = composer::Extra::stored_in(row);
+                extra.images = stored.images;
+                extra.files = stored.files;
+                row["text"].as_str().unwrap_or(text).to_string()
+            }
+            None => text.to_string(),
+        };
+        let text = text.as_str();
         self.budget_passed(&budget);
         self.meter_begin(turn_id, &task, &agent, by);
         // Messages from other agents: those a wake took for this turn, and those that wait for the item, told before
@@ -381,21 +404,15 @@ impl Engine {
             })
             .unwrap_or_default();
         let mut sent = 0;
-        for row in rows {
-            let id = row["id"].as_i64().unwrap_or(0);
-            // Taken out of the line first: a message is given to the agent once, whichever asks first.
-            let taken = self
-                .db(|c| db::exec(c, "DELETE FROM queued WHERE id = ?1", params![id]))
-                .unwrap_or(0);
-            if taken != 1 {
+        for listed in rows {
+            let id = listed["id"].as_i64().unwrap_or(0);
+            // Taken out of the line first: a message is given to the agent once, whichever asks first. It goes as
+            // it is when it leaves the line.
+            let Ok(Some(row)) = self.db(|c| composer::take_queued(c, id)) else {
                 continue;
-            }
+            };
             let text = row["text"].as_str().unwrap_or("").to_string();
-            let mut extra = row["extra"]
-                .as_str()
-                .and_then(|s| serde_json::from_str::<Value>(s).ok())
-                .map(|v| composer::Extra::from_stored(&v))
-                .unwrap_or_default();
+            let mut extra = composer::Extra::stored_in(&row);
             extra.mentions = composer::mentions_in(&text, &ctx.worktree);
             let mut content = vec![json!({"type": "text", "text": extra.text_after(&text)})];
             content.extend(extra.images.iter().map(|(kind, data, _)| {
@@ -2026,6 +2043,29 @@ mod tests {
             read_only: false,
             queued,
         }
+    }
+
+    #[test]
+    fn a_waiting_message_goes_as_it_is_when_its_turn_is_written() {
+        let c = one_task_waiting();
+        // The person changes the message after it was picked to go, before its turn is written.
+        c.execute_batch(
+            "UPDATE queued SET text = 'as changed', extra = '{\"files\": [{\"name\": \"a.txt\", \"text\": \"x\"}]}' WHERE id = 7;",
+        )
+        .unwrap();
+        let begun = begin_in_db(&c, &waiting_row(Some(7)), |_| Ok(Vec::new()))
+            .unwrap()
+            .unwrap();
+        let taken = begun.taken.unwrap();
+        assert_eq!(taken["text"], "as changed");
+        assert_eq!(
+            crate::engine::composer::Extra::stored_in(&taken).files,
+            vec![("a.txt".to_string(), "x".to_string())]
+        );
+        let prompt: String = c
+            .query_row("SELECT prompt FROM turns", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(prompt, "as changed");
     }
 
     #[test]
