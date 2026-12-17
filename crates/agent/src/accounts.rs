@@ -128,12 +128,14 @@ pub fn sign_in_command(kind: AgentKind, login_dir: Option<&Path>) -> Option<Stri
     }
 }
 
-/// A word as a shell takes it whole: as it is when it is plain, else in single quotes.
+/// A word as a shell takes it whole, to show a command a person can paste: as it is when it is plain, else in single
+/// quotes. Plain is letters, digits and `/ . _ - + @ = , : %`, none of which a POSIX shell reads as anything but
+/// itself in a word.
 pub fn shell_word(text: &str) -> String {
     let plain = !text.is_empty()
         && text
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "/._-+@=,:".contains(c));
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+@=,:%".contains(c));
     if plain {
         text.to_string()
     } else {
@@ -400,5 +402,30 @@ mod tests {
         assert_eq!(plain.sign_in_command().unwrap(), "agy login --no-browser");
         assert_eq!(shell_word("it's"), "'it'\\''s'");
         assert_eq!(shell_word(""), "''");
+    }
+
+    #[test]
+    fn a_word_is_quoted_only_when_a_shell_would_read_more_into_it() {
+        for plain in [
+            "/a/b-1.0/workroom",
+            "a:b",
+            "50%",
+            "k=v,w",
+            "me@host",
+            "x+y_z.md",
+        ] {
+            assert_eq!(shell_word(plain), plain);
+        }
+        for (word, quoted) in [
+            ("/a b/h", "'/a b/h'"),
+            ("/it's", "'/it'\\''s'"),
+            ("$HOME", "'$HOME'"),
+            ("a;b", "'a;b'"),
+            ("~/x", "'~/x'"),
+            ("*", "'*'"),
+            ("a\nb", "'a\nb'"),
+        ] {
+            assert_eq!(shell_word(word), quoted, "{word:?}");
+        }
     }
 }

@@ -1880,7 +1880,7 @@ impl Engine {
             .clamp(1, crate::workflows::MAX_TIMEOUT);
         let shown = run
             .iter()
-            .map(|w| for_a_shell(w))
+            .map(|w| agent::accounts::shell_word(w))
             .collect::<Vec<_>>()
             .join(" ");
         let refused = |why: String| {

@@ -348,19 +348,6 @@ fn has_conflict_markers(path: &Path) -> bool {
         && text.lines().any(|l| l.starts_with(">>>>>>> "))
 }
 
-/// A word of a command as a person can paste it into a shell.
-fn for_a_shell(word: &str) -> String {
-    if !word.is_empty()
-        && word
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "/._-+=,@%".contains(c))
-    {
-        word.to_string()
-    } else {
-        format!("'{}'", word.replace('\'', "'\\''"))
-    }
-}
-
 fn subject(task_id: i64) -> String {
     format!("task/{task_id}")
 }
@@ -1633,8 +1620,8 @@ impl Engine {
     pub fn verify_command(&self) -> String {
         format!(
             "{} record verify --home {}",
-            for_a_shell(&self.cfg.program_bin.to_string_lossy()),
-            for_a_shell(&self.home.to_string_lossy())
+            agent::accounts::shell_word(&self.cfg.program_bin.to_string_lossy()),
+            agent::accounts::shell_word(&self.home.to_string_lossy())
         )
     }
 }
@@ -1782,14 +1769,6 @@ mod tests {
             subject_line("A verylongwordthatgoeson", 12),
             "A verylongwo…"
         );
-    }
-
-    #[test]
-    fn a_command_that_is_shown_can_be_pasted() {
-        assert_eq!(for_a_shell("/a/b-1.0/workroom"), "/a/b-1.0/workroom");
-        assert_eq!(for_a_shell("/a b/h"), "'/a b/h'");
-        assert_eq!(for_a_shell("/it's"), "'/it'\\''s'");
-        assert_eq!(for_a_shell(""), "''");
     }
 
     #[test]
