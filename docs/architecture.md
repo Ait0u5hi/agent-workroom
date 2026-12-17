@@ -84,7 +84,7 @@ record intact (`report::verify_since`): when every byte that check read is still
 read again each time) and the anchor copy holds the same entries up to there, only the entries added since are worked
 out, from where the chain stood. Anything else, and every entry is worked out again. Either way the answer is the one
 `workroom record verify` gives, so an edit anywhere, of any size, is still named at the next check; what is saved is
-working every earlier entry out again (about a second for 100,000 entries, against a twentieth of that to read them).
+working every earlier entry out again (about a second for 100,000 entries, 45 MB, against some 60 ms to read and hash their bytes).
 "Check it all again" on the page, and the command, always work out every entry.
 
 The Agents page (`engine/agents_page.rs`) runs each agent program on the host, outside the sandbox, when the page asks:
