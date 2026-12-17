@@ -341,6 +341,9 @@ impl Engine {
         let net = !agent.egress.is_empty() || agent.server.is_some() || messages;
         start.relay = net;
         start.socat_bridge = net;
+        // The bridge's second port only for the message tools, which are reached on it: without them a program of
+        // the agent's own may listen on 127.0.0.1:8081.
+        start.workroom_port = messages;
         start.ro_binds.extend(agent.program_binds());
         // The sign-in is shown through a folder of Workroom's (`entry::SignInShown`). An agent other than Claude Code
         // has no wall of its own, so for it the file is there only until its conversation is open. Claude Code's stays

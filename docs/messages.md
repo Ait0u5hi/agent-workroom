@@ -27,6 +27,10 @@ An agent that speaks the Agent Client Protocol (Antigravity CLI, Copilot CLI, He
 only when it says it takes servers over HTTP, and its calls go by its rules like any tool's: ACP names a tool
 call by its kind, not its server, so Workroom cannot yet tell them apart.
 
+The tools are at `http://127.0.0.1:8081/.workroom/mcp` inside the sandbox, so with messages on that port is taken
+there: a program the agent runs cannot listen on it. With messages off (`off`, or an agent whose file says `off`)
+the port is free.
+
 An agent with no name of its own (no named agent) is called by its item and its program, such as
 `Agent on “QA pass” (Qwen 4 on this machine)`, so two agents of the same program are told apart.
 
