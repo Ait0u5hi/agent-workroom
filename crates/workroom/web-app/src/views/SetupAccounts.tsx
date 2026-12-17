@@ -4,7 +4,7 @@
 // "Check again" asks each program for its sign-in and each server for its models, as Accounts does.
 // Setup is one of page.css's islands (`.legacy`), so the kit's reset does not reach inside it: lists and borders say
 // their margins and colours here themselves.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, CircleAlert, CircleCheck, Plus, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, LoadingRows } from "@/components/workbench";
@@ -43,6 +43,16 @@ export function AccountsStep({ onSaved }: { onSaved?: () => void }) {
     setBusy(null);
   };
   const again = () => { void q.refetch(); void programs.refetch(); };
+  // Each new reading of the accounts (an account added or changed, also while its dialog is still open) reads the
+  // settings file again for setup's side panel, which shows the file as it is now.
+  const seen = useRef(0);
+  const saved = useRef(onSaved);
+  saved.current = onSaved;
+  useEffect(() => {
+    if (!q.dataUpdatedAt) return;
+    if (seen.current && q.dataUpdatedAt !== seen.current) saved.current?.();
+    seen.current = q.dataUpdatedAt;
+  }, [q.dataUpdatedAt]);
 
   if (q.isError) return <div className="kit"><ErrorState name="accounts" body={(q.error as Error).message} onRetry={again} /></div>;
   if (q.isPending) return <div className="kit"><LoadingRows label="Asking each program for its sign-in" /></div>;

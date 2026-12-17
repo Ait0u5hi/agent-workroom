@@ -1365,6 +1365,15 @@ impl Settings {
         item_at(&self.doc, key).and_then(plain)
     }
 
+    /// A value of the file as it is written there: a number plain (`7595`), a string in its quotes (`"none"`), and
+    /// without the spaces and comment around it. None when the file does not set it.
+    pub fn file_text(&self, key: &str) -> Option<String> {
+        item_at(&self.doc, key).and_then(plain)?;
+        let mut value = item_at(&self.doc, key)?.as_value()?.clone();
+        value.decor_mut().clear();
+        Some(value.to_string())
+    }
+
     /// A value and where it came from: the environment first, then the file. An environment variable that is
     /// set and empty counts as set where empty means none (no network, no sign-in file, no folders), and as unset
     /// where empty would only mean the default (`home`, `port`, `agent.program`), so the file's value is used.
@@ -3720,6 +3729,17 @@ mod tests {
         assert_eq!(s.file_value("agent.egress").as_deref(), Some(""));
         assert_eq!(s.file_value("agent.tools").as_deref(), Some("/opt/node"));
         assert_eq!(s.file_value("agent.program"), None);
+    }
+
+    /// Setup's side panel shows the file's lines as the file has them: a number with no quotes, a string in them.
+    #[test]
+    fn a_value_is_shown_as_the_file_writes_it() {
+        let s =
+            from("port = 7595 # the page\n[agent]\negress = \"\"\ndefault = \"local\"\n").unwrap();
+        assert_eq!(s.file_text("port").as_deref(), Some("7595"));
+        assert_eq!(s.file_text("agent.egress").as_deref(), Some("\"\""));
+        assert_eq!(s.file_text("agent.default").as_deref(), Some("\"local\""));
+        assert_eq!(s.file_text("agent.program"), None);
     }
 
     #[test]

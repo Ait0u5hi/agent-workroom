@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Setup's side panel shows the settings file as it is while the add-account dialog is open, and a number as the file
+  writes it (`port = 7480`, not `port = "7480"`).
 - The page's setup has an account step, "Your accounts", after the machine's checks: it lists the logins, API keys and
   model servers agents can run as, says whether each can run a turn now, adds one with the Accounts page's own form, and
   picks what new work runs as (offering the account first when it is not offered). `workroom setup` says what new work

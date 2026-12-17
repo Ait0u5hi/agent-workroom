@@ -1,6 +1,7 @@
 // Setup's account step: it lists what agents can run as and says whether each can run a turn now, adds a model server
 // with Accounts' own form and makes new work run as it, gives new work back to the program's own login, offers an
-// account that was not offered when it is picked, and fits a phone.
+// account that was not offered when it is picked, and fits a phone. Setup's side panel shows the settings file as it
+// is, also while the add-account dialog is open, with a number as the file writes it.
 //   node pages-setup.mjs WORKROOM [PICTURE-FOLDER]
 import http from "node:http";
 import fs from "node:fs";
@@ -44,6 +45,9 @@ try {
     "the form offers to make it what new work runs as, already on", await dialogText());
   await b.click("#account-form-save");
   await b.until("/Account added/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the account to be added");
+  // The side panel shows the file as it is now while the dialog still says the account was added.
+  await b.until("/agent\\.default = \"qwen-here\"/.test(document.querySelector('#su-file').textContent)", "the side panel to show the new default while the dialog is open", 10000);
+  ok(await b.evaluate("!!document.querySelector('[data-slot=dialog-content]')"), "the side panel follows the file while the add-account dialog is still open", await b.text("#su-file"));
   await press("Done"); await noDialog();
   await b.until(runsAs("qwen-here"), "the new account to be what new work runs as");
   await b.until("/Server answers/.test(document.querySelector(\"#su-accounts li[data-account='qwen-here']\")?.innerText ?? '')", "its server to answer");
@@ -52,6 +56,12 @@ try {
   ok(/default = "qwen-here"/.test(file()), "the choice is saved to the settings file", file());
   await b.until("/agent\\.default = \"qwen-here\"/.test(document.querySelector('#su-file').textContent)", "the side panel to show the setting");
   ok(await b.evaluate("[...document.querySelectorAll('#su-file .mark')].some((e) => /agent\\.default/.test(e.textContent))"), "the side panel marks agent.default as this step's setting", await b.text("#su-file"));
+  // A number in the file is shown as the file has it, with no quotes.
+  const port = new URL(w.url).port;
+  await post("/api/settings", { key: "port", value: port });
+  await b.click("#su-accounts-again");
+  await b.until(`/^port = ${port}$/m.test(document.querySelector('#su-file').innerText)`, "the side panel to show the port", 10000);
+  ok(!/port = "/.test(await b.text("#su-file")) && new RegExp(`port = ${port}\\n`).test(file()), "the side panel shows the port as the file writes it, a number with no quotes", await b.text("#su-file"));
   await w.shot("setup-accounts-server.png");
 
   // New work given back to the program's own login: agent.default is taken out of the file, not set to it.

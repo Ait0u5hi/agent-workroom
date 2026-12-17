@@ -293,7 +293,7 @@ export function Setup() {
         <aside className="box su-file">
           <div className="row"><b id="su-file-name" className="mono small">{v ? v.file ?? "no settings file" : ""}</b><span className="grow"></span><span className="dim small">live</span></div>
           <pre id="su-file" className="mono small">
-            {fileRows.length ? fileRows.map((r: any) => <div key={r.key} className={marked(r.key) ? "mark" : undefined}>{`${r.key} = ${JSON.stringify(r.file_value)}`}</div>)
+            {fileRows.length ? fileRows.map((r: any) => <div key={r.key} className={marked(r.key) ? "mark" : undefined}>{`${r.key} = ${r.file_text ?? JSON.stringify(r.file_value)}`}</div>)
               : <div className="dim"># nothing set yet: every setting has its default</div>}
             {mark && !fileRows.some((r: any) => marked(r.key)) ? <div className="mark dim">{`# ${mark.replace(/\.$/, ".*")}: not in the file, the defaults`}</div> : null}
           </pre>

@@ -175,6 +175,8 @@ impl Engine {
                         "value": r.value,
                         "by": r.by,
                         "file_value": s.file_value(key),
+                        // As the file writes it, for a page that shows the file's lines.
+                        "file_text": s.file_text(key),
                         "widening": one.widening,
                         "page_can_change": !one.terminal_only,
                         "restart": one.at_start && started.is_some_and(|x| x.value != r.value),
