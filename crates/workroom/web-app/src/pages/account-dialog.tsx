@@ -6,8 +6,8 @@ import { KeyRound, LogIn, Server } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Picker, type PickOption } from "@/components/workbench";
 import { choiceLabel, settingWords, useSettingWords } from "@/lib/settingWords";
-import { type Program } from "@/lib/queries";
-import { programOption, signedIn, wayOf, type Account, type Way } from "@/lib/accounts";
+import { useAccounts, type Program } from "@/lib/queries";
+import { kindsFor, programOption, signedIn, wayOf, type Account, type KindFacts, type Way } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { dateTime } from "@/lib/time";
 import { CopyText } from "@/components/app/copy";
@@ -41,9 +41,9 @@ function formOf(a: Account): Form {
 }
 
 /** The settings an account's form says, every key named (empty when it does not apply), as POST /api/accounts takes them. */
-function bodyOf(f: Form): Record<string, string | number> {
-  const kind = f.way === "key" ? "claude" : f.kind;
-  const folder = f.way === "signin" && (kind === "claude" || kind === "copilot");
+function bodyOf(f: Form, kinds: KindFacts[]): Record<string, string | number> {
+  const kind = f.way === "key" ? kindsFor(kinds, "key")[0]?.kind ?? f.kind : f.kind;
+  const folder = f.way === "signin" && !!kinds.find((k) => k.kind === kind)?.movable_login;
   return {
     kind, label: f.label.trim(),
     login_dir: folder ? f.login_dir.trim() : "",
@@ -57,10 +57,11 @@ function bodyOf(f: Form): Record<string, string | number> {
 }
 
 /** What is missing before the server is asked, in words; the server still checks the rest and says what it refuses. */
-function missingIn(f: Form): Partial<Record<keyof Form, string>> {
+function missingIn(f: Form, kinds: KindFacts[]): Partial<Record<keyof Form, string>> {
   const out: Partial<Record<keyof Form, string>> = {};
   if (!f.label.trim() && !f.id.trim()) out.label = NAME_FIRST;
-  if (f.way === "signin" && f.kind === "acp" && !f.program.trim()) out.program = "Say which program: an ACP agent has no usual name.";
+  const k = kinds.find((x) => x.kind === f.kind);
+  if (f.way === "signin" && k && !k.program && !f.program.trim()) out.program = `Say which program: ${k.name} has no usual name.`;
   if (f.way === "server" || (f.way === "key" && f.keyMode === "gateway")) {
     if (!f.base_url.trim()) out.base_url = "Give the server’s address, such as http://127.0.0.1:8010.";
   }
@@ -75,13 +76,17 @@ const acpKind = (): PickOption => {
   const [label, help] = choiceLabel(settingWords("agent.kind"), "acp");
   return { value: "acp", label, description: help || undefined };
 };
-const signinKinds = (programs: Program[]): PickOption[] => [
-  ...["claude", "copilot", "antigravity"].map((k) => { const p = programs.find((x) => x.kind === k); return programOption(k, p?.name ?? k, p); }),
-  acpKind(),
-];
+// The programs an account with a sign-in can be of; one with no usual program (any ACP agent) is named as Settings names it.
+const signinKinds = (kinds: KindFacts[], programs: Program[]): PickOption[] => kindsFor(kinds, "signin").map((k) => {
+  if (!k.program) return acpKind();
+  const p = programs.find((x) => x.kind === k.kind);
+  return programOption(k.kind, p?.name ?? k.name, p);
+});
 
 export function AccountDialog({ account, programs, current, onClose }: { account: Account | null; programs: Program[]; current?: Account; onClose: () => void }) {
   useSettingWords();
+  // What Workroom knows of each kind: which take a sign-in, a login folder of their own, a key or a model server.
+  const kinds: KindFacts[] = useAccounts({ staleTime: 10_000 }).data?.kinds ?? [];
   const editing = account !== null;
   const start = useMemo(() => (account ? formOf(account) : blank), [account]);
   const [f, setF] = useState<Form>(start);
@@ -96,16 +101,18 @@ export function AccountDialog({ account, programs, current, onClose }: { account
   const currentReady = !!current && signedIn(current);
   const [useIt, setUseIt] = useState(!currentReady);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((s) => ({ ...s, [k]: v }));
-  const missing = tried ? missingIn(f) : {};
+  const missing = tried ? missingIn(f, kinds) : {};
+  // What Workroom knows of the program the form names now.
+  const kind = kinds.find((k) => k.kind === f.kind);
 
   const save = async () => {
     setTried(true); setRefused(null);
-    if (Object.keys(missingIn(f)).length) return;
+    if (Object.keys(missingIn(f, kinds)).length) return;
     setBusy(true);
-    const body = bodyOf(f);
+    const body = bodyOf(f, kinds);
     let r: { said?: string; account?: { id: string; sign_in_command: string | null } } | null, error: string | null;
     if (editing) {
-      const before = bodyOf(start);
+      const before = bodyOf(start, kinds);
       const changed = Object.fromEntries(Object.entries(body).filter(([k, v]) => v !== before[k]));
       if (!Object.keys(changed).length) { setBusy(false); onClose(); return; }
       ({ r, error } = await send(`/api/accounts/${encodeURIComponent(account.id)}`, changed, KEYS));
@@ -162,7 +169,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
             const I = WAY[w].icon;
             return (
               <button key={w} type="button" role="radio" aria-checked={f.way === w} data-slot="choice" data-way={w}
-                onClick={() => setF((s) => ({ ...s, way: w, kind: w === "signin" ? (["claude", "copilot", "antigravity", "acp"].includes(s.kind) ? s.kind : "claude") : w === "server" ? (s.kind === "hermes" ? "hermes" : "claude") : "claude" }))}
+                onClick={() => setF((s) => ({ ...s, way: w, kind: kindsFor(kinds, w).some((k) => k.kind === s.kind) ? s.kind : kindsFor(kinds, w)[0]?.kind ?? s.kind }))}
                 className={cn("wb-press flex items-start gap-3 rounded-xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-col sm:gap-1.5",
                   f.way === w ? "border-primary bg-primary/5" : "bg-transparent hover:bg-muted")}>
                 <I className={cn("mt-0.5 size-4 shrink-0 sm:mt-0", f.way === w ? "text-primary" : "text-muted-foreground")} />
@@ -187,14 +194,14 @@ export function AccountDialog({ account, programs, current, onClose }: { account
         <>
           <div className="grid gap-1.5">
             <span className="text-sm font-semibold">Program</span>
-            <Picker name="account-kind" label="Program" options={signinKinds(programs)} value={f.kind} onChange={(v) => set("kind", v)} className="h-10 max-w-none" />
+            <Picker name="account-kind" label="Program" options={signinKinds(kinds, programs)} value={f.kind} onChange={(v) => set("kind", v)} className="h-10 max-w-none" />
           </div>
-          {(f.kind === "claude" || f.kind === "copilot") && field("login_dir", {
-            label: "Login folder", optional: true, mono: true, placeholder: f.kind === "copilot" ? "~/.copilot-work" : "~/.claude-work",
+          {kind?.movable_login && field("login_dir", {
+            label: "Login folder", optional: true, mono: true, placeholder: kind.login_dir ? `${kind.login_dir}-work` : "",
             hint: "A folder of its own for this login, in your home folder. Left empty, it is the program’s usual login.",
           })}
-          {f.kind === "antigravity" && <p className="text-xs text-muted-foreground">Antigravity CLI keeps one login on this machine, so it has no login folder.</p>}
-          {field("program", { label: "Program path", optional: f.kind !== "acp", mono: true, placeholder: f.kind === "acp" ? "/usr/local/bin/my-agent" : "", hint: "Only when it is not the program’s usual one on PATH." })}
+          {kind && kind.program && !kind.movable_login && <p className="text-xs text-muted-foreground">{kind.name} keeps one login on this machine, so it has no login folder.</p>}
+          {field("program", { label: "Program path", optional: !!kind?.program, mono: true, placeholder: kind && !kind.program ? "/usr/local/bin/my-agent" : "", hint: "Only when it is not the program’s usual one on PATH." })}
           <p className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">You sign it in yourself, in a terminal: once it is added, the page shows the command. No password is asked for here or kept.</p>
         </>
       )}
@@ -223,7 +230,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
           <div className="grid gap-1.5">
             <span className="text-sm font-semibold">Program</span>
             <Segmented name="server-kind" label="Program" value={f.kind} onChange={(v) => set("kind", v)}
-              options={[{ value: "claude", label: "Claude Code" }, { value: "hermes", label: "Hermes Agent" }]} />
+              options={kindsFor(kinds, "server").map((k) => ({ value: k.kind, label: k.name }))} />
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             {field("base_url", { label: "Server address", mono: true, placeholder: "http://127.0.0.1:8010", hint: "http:// or https://, a host and a port, no path." })}

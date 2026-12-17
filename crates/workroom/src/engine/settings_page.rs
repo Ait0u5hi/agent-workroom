@@ -154,7 +154,7 @@ impl Engine {
                 .into_iter()
                 .filter(|c| c.name != "port"),
         );
-        Ok(crate::doctor::as_json(&checks))
+        Ok(crate::checks::list_json(&checks))
     }
 
     pub fn settings_view(&self) -> R<Value> {

@@ -107,6 +107,133 @@ pub(super) fn from_home(path: &Path, home: Option<&Path>) -> String {
     }
 }
 
+/// What Workroom knows of a kind, for the pages, from `AgentKind` alone: the ways an account of it reaches its model
+/// (`signin`, `key`, `server`), whether a second login of it can have a folder of its own (and the variable and usual
+/// folder of that), whether it runs only on a model server of the person's own, and its program's usual name (none
+/// for "any ACP agent", whose program must be given). `GET /api/agent-programs` and `GET /api/accounts` give it.
+pub(super) fn kind_facts(kind: AgentKind) -> Value {
+    json!({
+        "kind": kind.word(),
+        "name": kind.name(),
+        "ways": kind.ways(),
+        "movable_login": kind.movable_login(),
+        "login_dir_variable": kind.login_dir_var(),
+        "login_dir": kind.login_dir_file().map(|(dir, _)| format!("~/{dir}")),
+        "needs_model_server": kind.needs_model_server(),
+        "program": kind.program(),
+    })
+}
+
+/// Every kind's facts ([`kind_facts`]), in [`AgentKind::ALL`]'s order.
+pub(super) fn kinds_facts() -> Vec<Value> {
+    AgentKind::ALL.into_iter().map(kind_facts).collect()
+}
+
+/// Why a login is said to be signed out when the settings give agents no sign-in of it, on Agents and Accounts.
+pub(super) const NO_SIGN_IN_GIVEN: &str =
+    "the settings give agents no sign-in (agent.login_file is none), so a task that runs as this login is not signed in";
+
+/// How a program is asked about its sign-in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SignIn {
+    /// Asked, with `env` naming an account's own folder, or nothing for the kind's own login.
+    Ask,
+    /// Not asked: the settings give agents no sign-in of this login ([`NO_SIGN_IN_GIVEN`]).
+    NoneGiven,
+    /// Not asked: an account on a model server of the person's own has no sign-in.
+    NoneToAsk,
+}
+
+/// A program's version and what it says of its sign-in, as Agents and Accounts show them both.
+pub(super) fn probe(
+    kind: AgentKind,
+    program: Option<&Path>,
+    env: &[(&str, String)],
+    sign_in: SignIn,
+) -> (Result<String, String>, Value) {
+    let Some(p) = program else {
+        return (
+            Err("not found on PATH".to_string()),
+            json!({"known": false}),
+        );
+    };
+    let status = match sign_in {
+        SignIn::Ask => sign_in_status(kind, p, env),
+        SignIn::NoneGiven => {
+            json!({"known": true, "signed_in": false, "method": null, "why": NO_SIGN_IN_GIVEN})
+        }
+        SignIn::NoneToAsk => json!({"known": false}),
+    };
+    (version(p), status)
+}
+
+/// The settings' agents: what every project runs, each project's own, then those a task may choose.
+fn entries(now: &crate::settings::Agents) -> impl Iterator<Item = &AgentEntry> + Clone {
+    std::iter::once(&now.every)
+        .chain(now.projects.values())
+        .chain(now.choices.values())
+}
+
+/// The program a task of a kind gets when nothing else names one: the settings' agent of the kind's own login,
+/// else one of the kind that runs as an account without a program of its own (both run what `agent.program` names
+/// for the kind), else the kind's program on PATH, else the program of any agent of the kind (an ACP agent has no
+/// program of its own to look for).
+pub(super) fn program_of(now: &crate::settings::Agents, kind: AgentKind) -> Option<PathBuf> {
+    let own_program = |id: &str| {
+        now.accounts
+            .iter()
+            .any(|a| a.id == id && a.program.is_some())
+    };
+    let all = entries(now).filter(|a| a.kind == kind);
+    all.clone()
+        .find(|a| a.id == kind.word())
+        .or_else(|| all.clone().find(|a| !own_program(&a.id)))
+        .map(|a| a.program_named.clone())
+        .or_else(|| kind.program().and_then(entry::program_as_named))
+        .or_else(|| all.clone().next().map(|a| a.program_named.clone()))
+}
+
+/// A kind's own login, as Agents and Accounts both list it.
+pub(super) struct KindLogin {
+    pub kind: AgentKind,
+    /// The settings' agent that runs as this login, when one does.
+    pub agent: Option<AgentEntry>,
+    pub program: Option<PathBuf>,
+    /// Its sign-in file: the one the settings give it, else the kind's own place in the home folder.
+    pub login_file: Option<PathBuf>,
+    pub sign_in: SignIn,
+}
+
+/// Every kind's own login, in [`AgentKind::ALL`]'s order. "Any ACP agent" is left out until the settings name an
+/// agent of it: until then there is no program it stands for.
+pub(super) fn kind_logins(now: &crate::settings::Agents, home: Option<&Path>) -> Vec<KindLogin> {
+    AgentKind::ALL
+        .into_iter()
+        .filter(|k| *k != AgentKind::Acp || entries(now).any(|a| a.kind == *k))
+        .map(|kind| {
+            let agent = entries(now).find(|a| a.id == kind.word()).cloned();
+            let login_file = agent
+                .as_ref()
+                .and_then(|a| a.login_file.clone())
+                .or_else(|| kind.sign_in().zip(home).map(|(f, h)| h.join(f)));
+            // Agents are given no sign-in of the login every project runs (`agent.login_file = none`): its program
+            // may be signed in on this machine, but a task of it is not.
+            let none_given = now.sign_in_none && now.every.id == kind.word();
+            KindLogin {
+                kind,
+                program: program_of(now, kind),
+                agent,
+                login_file,
+                sign_in: if none_given {
+                    SignIn::NoneGiven
+                } else {
+                    SignIn::Ask
+                },
+            }
+        })
+        .collect()
+}
+
 impl Engine {
     /// Every agent program Workroom knows, as the Agents page shows it. Each program is asked its version and, where
     /// it can say, whether it is signed in; the programs are asked at the same time.
@@ -120,54 +247,24 @@ impl Engine {
         let mut rows = Vec::new();
         std::thread::scope(|scope| {
             let mut asked = Vec::new();
-            for kind in AgentKind::ALL {
-                // The settings' own agents of this kind: the one every project gets, and each project's own.
-                let mut used: Vec<&AgentEntry> = Vec::new();
+            for login in kind_logins(&now, user_home.as_deref()) {
+                let kind = login.kind;
                 let default = now.every.kind == kind;
-                if default {
-                    used.push(&now.every);
-                }
-                let mut in_projects = Vec::new();
-                for (dir, a) in &now.projects {
-                    if a.kind == kind {
-                        used.push(a);
-                        if let Some(p) = projects.iter().find(|p| p["path"].as_str() == Some(dir)) {
-                            in_projects.push(p["name"].clone());
-                        }
-                    }
-                }
-                // A program "any ACP agent" stands for is only known once the settings name one.
-                if kind == AgentKind::Acp && used.is_empty() {
-                    continue;
-                }
-                let program: Option<PathBuf> = used
-                    .first()
-                    .map(|a| a.program_named.clone())
-                    .or_else(|| kind.program().and_then(entry::program_as_named));
-                let login_file: Option<PathBuf> =
-                    used.first().and_then(|a| a.login_file.clone()).or_else(|| {
-                        kind.sign_in()
-                            .zip(user_home.as_ref())
-                            .map(|(f, h)| h.join(f))
-                    });
+                // The projects whose own agent is of this kind.
+                let in_projects: Vec<Value> = now
+                    .projects
+                    .iter()
+                    .filter(|(_, a)| a.kind == kind)
+                    .filter_map(|(dir, _)| {
+                        projects.iter().find(|p| p["path"].as_str() == Some(dir))
+                    })
+                    .map(|p| p["name"].clone())
+                    .collect();
                 let home = user_home.clone();
                 let report = reports.get(kind.word()).cloned().unwrap_or(Value::Null);
-                // The settings give agents no sign-in of it (`agent.login_file = none`): what its program says of
-                // this machine's sign-in is not what a task of it gets.
-                let hidden = default && now.sign_in_none;
                 asked.push(scope.spawn(move || {
-                    let (version, sign_in) = match &program {
-                        Some(p) if hidden => (
-                            version(p),
-                            json!({"known": true, "signed_in": false, "method": null,
-                                "why": "the settings give agents no sign-in (agent.login_file is none)"}),
-                        ),
-                        Some(p) => (
-                            version(p),
-                            sign_in_status(kind, p, &[]),
-                        ),
-                        None => (Err("not found on PATH".to_string()), json!({"known": false})),
-                    };
+                    let KindLogin { program, login_file, sign_in, .. } = login;
+                    let (version, sign_in) = probe(kind, program.as_deref(), &[], sign_in);
                     // Each model as the program names it, and the value a task sends for it.
                     let models: Vec<Value> = report["models"]
                         .as_array()
@@ -209,8 +306,36 @@ impl Engine {
                 }
             }
         });
-        Ok(json!({"agents": rows}))
+        Ok(json!({"agents": rows, "kinds": kinds_facts()}))
     }
+}
+
+/// The thinking levels a program has said it offers, from what it reported when a task last started it: an ACP
+/// agent's `thought_level` choices, and each Claude Code model's levels.
+fn offered_efforts(report: &Value) -> Vec<String> {
+    let word = |x: &Value| {
+        x.as_str()
+            .or_else(|| x["value"].as_str())
+            .map(str::to_string)
+    };
+    let mut out: Vec<String> = report["efforts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(word)
+        .collect();
+    for m in report["models"].as_array().into_iter().flatten() {
+        out.extend(
+            m["efforts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(word),
+        );
+    }
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// One change to the folder of named agents at a time: two at once could each pick the same new file name.
@@ -283,8 +408,18 @@ impl Engine {
             "folder": dir.display().to_string(),
             "agents": agents,
             "kinds": AgentKind::ALL.iter().map(|k| json!({"kind": k.word(), "name": k.name()})).collect::<Vec<_>>(),
+            // The words each choice may take, for the page's menus; a program that says which thinking levels it
+            // offers adds its own (`efforts` of GET /api/agent-programs).
             "modes": agent_files::MODES,
+            "messages": agent_files::MESSAGES,
+            "efforts": agent_files::EFFORTS,
         }))
+    }
+
+    /// A named agent's thinking level, against what its program offers (`NamedAgent::check_effort`).
+    fn check_effort(&self, a: &agent_files::NamedAgent, kept: Option<&str>) -> R<()> {
+        let offered = offered_efforts(&self.reports_by_agent()[a.kind.as_str()]);
+        a.check_effort(&offered, kept).map_err(|why| no(400, why))
     }
 
     /// A new named agent, in a file named after it. The record gets all of it; a file the record could not take is
@@ -311,6 +446,7 @@ impl Engine {
         }
         let a = agent_files::NamedAgent::from_json(&id, body);
         a.check().map_err(|why| no(400, why))?;
+        self.check_effort(&a, None)?;
         a.check_here(&self.agents()).map_err(|why| no(400, why))?;
         let file = agent_files::save(&dir, &a).map_err(|why| no(500, why))?;
         let mut detail = a.json();
@@ -346,9 +482,13 @@ impl Engine {
             ));
         }
         let mut a = agent_files::NamedAgent::from_json(id, body);
+        let mut kept_effort = None;
         // A page that does not know accounts sends none: the file's account stays, when the kind stays.
         // The same for its tools, whatever its kind: a page that does not know tools takes none away.
         if let Ok(was) = agent_files::NamedAgent::parse(id, &before) {
+            if was.kind == a.kind {
+                kept_effort = Some(was.effort.clone());
+            }
             if body.get("account").is_none() && was.kind == a.kind {
                 a.account = was.account;
             }
@@ -362,6 +502,7 @@ impl Engine {
             }
         }
         a.check().map_err(|why| no(400, why))?;
+        self.check_effort(&a, kept_effort.as_deref())?;
         a.check_here(&self.agents()).map_err(|why| no(400, why))?;
         if before == a.render() {
             return Ok(json!({"ok": true, "agent": a.json(), "same": true}));
@@ -493,6 +634,77 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(ask(&p, &[], Duration::from_millis(300), &[]).is_err());
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    /// The settings of a scratch home folder, as `Agents::of` reads them.
+    fn settings_in(me: &Path, text: &str) -> crate::settings::Agents {
+        let file = me.join("config.toml");
+        std::fs::write(&file, text).unwrap();
+        let s = crate::settings::Settings::load_from(Some(file)).unwrap();
+        crate::settings::Agents::of(&s, Some(me), &me.join("data")).unwrap()
+    }
+
+    #[test]
+    fn each_kind_s_own_login_is_worked_out_once_for_agents_and_accounts() {
+        let me = std::env::temp_dir().join(format!("workroom-kind-logins-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&me);
+        for d in ["data", "bin", "logins/work"] {
+            std::fs::create_dir_all(me.join(d)).unwrap();
+        }
+        let program = me.join("bin/agent");
+        crate::test_script::script(&program, "echo 'agent 1.0'");
+        let now = settings_in(
+            &me,
+            &format!(
+                "[agent]\nprogram = \"{}\"\nlogin_file = \"none\"\n\n[accounts.work]\nkind = \"claude\"\nlogin_dir = \"~/logins/work\"\n",
+                program.display()
+            ),
+        );
+        let logins = kind_logins(&now, Some(&me));
+        let kinds: Vec<AgentKind> = logins.iter().map(|l| l.kind).collect();
+        assert!(
+            !kinds.contains(&AgentKind::Acp),
+            "no ACP agent is named: {kinds:?}"
+        );
+        let claude = logins.iter().find(|l| l.kind == AgentKind::Claude).unwrap();
+        assert_eq!(claude.program.as_deref(), Some(program.as_path()));
+        assert!(claude.sign_in == SignIn::NoneGiven);
+        let copilot = logins
+            .iter()
+            .find(|l| l.kind == AgentKind::Copilot)
+            .unwrap();
+        assert!(copilot.sign_in == SignIn::Ask);
+        assert_eq!(
+            copilot.login_file,
+            AgentKind::Copilot.sign_in().map(|f| me.join(f))
+        );
+        // An account with no program of its own runs what the settings give its kind.
+        assert_eq!(
+            program_of(&now, AgentKind::Claude).as_deref(),
+            Some(program.as_path())
+        );
+        // Both pages say the login that gives agents no sign-in in the same words.
+        let (said, status) = probe(
+            AgentKind::Claude,
+            claude.program.as_deref(),
+            &[],
+            claude.sign_in,
+        );
+        assert_eq!(said.as_deref(), Ok("agent 1.0"));
+        assert_eq!(status["signed_in"], false);
+        assert_eq!(status["why"], NO_SIGN_IN_GIVEN);
+        let (said, status) = probe(AgentKind::Claude, None, &[], SignIn::Ask);
+        assert!(said.is_err() && status["known"] == false);
+        let _ = std::fs::remove_dir_all(&me);
+    }
+
+    #[test]
+    fn the_levels_a_program_offers_are_read_from_its_report() {
+        let acp = json!({"efforts": [{"value": "minimal", "name": "Minimal"}, {"value": "high"}]});
+        assert_eq!(offered_efforts(&acp), ["high", "minimal"]);
+        let claude = json!({"models": [{"value": "opus", "efforts": ["low", "max"]}, {"value": "haiku", "efforts": null}]});
+        assert_eq!(offered_efforts(&claude), ["low", "max"]);
+        assert!(offered_efforts(&Value::Null).is_empty());
     }
 
     #[test]

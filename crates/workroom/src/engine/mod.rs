@@ -1615,7 +1615,7 @@ impl Engine {
     /// is given again (`checked_ts` says when the check ran). Otherwise the check goes on from the last one that
     /// found the record intact, when every byte it read and every anchor up to there are still the same: only the
     /// entries added since are worked out (`whole` is false), and the answer is the one a check of everything gives.
-    /// `fresh` checks every entry again, whatever.
+    /// `fresh` checks every entry again, whatever. `check` is the record's check as `GET /api/health` lists it.
     pub fn verify(&self, fresh: bool) -> R<Value> {
         let file = crate::paths::record_file(&self.home);
         let db = crate::paths::db_file(&self.home);
@@ -1642,7 +1642,7 @@ impl Engine {
             .map_err(|e| no(500, e))?;
         *lock(&self.record_checked) = checked.checked;
         let r = checked.report;
-        let answer = json!({
+        let mut answer = json!({
             "whole": checked.whole,
             "ok": r.ok,
             "entries": r.entries,
@@ -1652,6 +1652,8 @@ impl Engine {
             "command": self.verify_command(),
             "checked_ts": now(),
         });
+        // The same check, in the same words, as `GET /api/health` gives.
+        answer["check"] = health::record_check(Ok(&answer)).json();
         *cached = Some((seen, answer.clone()));
         Ok(answer)
     }

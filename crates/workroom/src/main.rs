@@ -5,6 +5,7 @@ mod api;
 mod ask;
 mod backup;
 mod budgets;
+mod checks;
 mod consent;
 mod cron;
 mod db;

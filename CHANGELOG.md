@@ -19,6 +19,31 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   (new). A test fails when the program writes an action that is not in the list, when the list has one that nothing
   writes (unless kept for the entries of earlier versions), or when a document names one that is not there; a debug
   build also stops on an unlisted action at the moment it is written.
+- API change: `GET /api/agent-programs` gives `kinds`, and the `kinds` of `GET /api/accounts` (which had `kind`, `name`
+  and `login_dir_variable`) carry the same facts of each kind from `AgentKind` alone: `ways` an account of it reaches
+  its model (`signin`, `key`, `server`), `movable_login`, its usual `login_dir`, `needs_model_server` and its usual
+  `program`. The Accounts page reads them for which programs take a sign-in, a login folder or a model server, in
+  place of lists of its own; its Program menu now lists them in Workroom's order (Claude Code, Antigravity CLI,
+  Copilot CLI, then any ACP agent). Contributors: `AgentKind::ways`, `takes` and `movable_login`, and a test that the
+  account table of docs/agents.md names the same kinds.
+- The Agents page and Accounts work out each kind's own login once (`agents_page::kind_logins`, `probe`): the same
+  program, sign-in file and sign-in question, in the same words. On the Agents page a program's sign-in file is now
+  its own login's, not that of an account that happens to run it, and "the settings give agents no sign-in" is said
+  of the login every project runs, as Accounts says it; Accounts finds an account's program as the Agents page does
+  (`agent.program` for its kind before the one on PATH).
+- API change: `GET /api/agents` (and an organization's agents) names the words each choice of a named agent may take,
+  `messages` and `efforts` beside `modes`, and the Agents page builds its menus from them instead of lists of its own.
+  Saving a named agent now checks its `effort`, which Workroom took as any text until now: one of `low`, `medium`,
+  `high`, `xhigh`, `max`, a level its program has said it offers, or the level its file already names; another is
+  refused with 400. A file is still read with whatever level it names.
+- API change: every list of checks gives each check as one item, `{"name", "status", "words", "fix"}`, with `status`
+  `pass`, `warn` or `fail` and `fix` only when there is something to do. `GET /api/doctor`, `workroom doctor --json`
+  and `POST /api/projects/check` gave `{"name", "level", "said", "fix"}` with `level` `ok`, `warn` or `fail`; they now
+  give the new item, and the list also has its worst `status` beside `ok`. `GET /api/health` keeps the IETF draft's
+  shape (its `observedValue`, `observedUnit`, `time`, and `output` where it is not `pass`), and each of its checks now
+  also carries the same `name`, `words` and `fix`, `words` on a passing check too. `GET /api/record/verify` adds
+  `check`, the record's check in the same words as the health answer's `record:intact`. The terminal output of
+  `workroom doctor` is unchanged.
 - The page's setup has an account step, "Your accounts", after the machine's checks: it lists the logins, API keys and
   model servers agents can run as, says whether each can run a turn now, adds one with the Accounts page's own form, and
   picks what new work runs as (offering the account first when it is not offered). `workroom setup` says what new work

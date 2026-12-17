@@ -5,10 +5,18 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { queryClient } from "./query";
-import type { Accounts } from "./accounts";
+import type { Accounts, KindFacts } from "./accounts";
 
 type Eager = { enabled?: boolean; refetchOnMount?: boolean | "always"; staleTime?: number };
 const enc = encodeURIComponent;
+
+// ------------------------------------------------------------------ checks
+
+/** One check, as every list of checks gives it: the machine's (/api/doctor), a folder's before it is a project, the
+ *  record's, and each of /api/health's. `fix` is there only when there is something to do. */
+export type Check = { name: string; status: "pass" | "warn" | "fail"; words: string; fix?: string[] };
+/** A list of checks: `ok` while none fails, and the worst `status`. */
+export type Checks = { ok: boolean; status: Check["status"]; checks: Check[] };
 
 // ------------------------------------------------------------------ named agents of an organization
 
@@ -19,7 +27,10 @@ export type NamedAgent = {
   // What it may do with messages between agents (docs/messages.md); "" is both. Absent where Workroom has no such key yet.
   messages?: string;
 };
-type OrgAgents = { agents: NamedAgent[]; kinds: { kind: string; name: string }[] };
+/** An organization's named agents, and the words each choice of one may take: `modes` (the first, `ask`, is what an
+ *  agent does when its file names none), `messages` (the first, `both`, likewise) and `efforts`, the thinking levels
+ *  any program takes (a program that says which it offers adds its own: `efforts` of /api/agent-programs). */
+type OrgAgents = { agents: NamedAgent[]; kinds: { kind: string; name: string }[]; modes: string[]; messages: string[]; efforts: string[] };
 
 /** Where an organization's agents are read and written. */
 export const agentsPath = (org: string) => `/api/orgs/${enc(org)}/agents`;
@@ -48,7 +59,7 @@ export const useAccounts = (eager: Eager = {}) =>
 /** An agent program of this machine, as GET /api/agent-programs reports it. */
 export type Program = { kind: string; name: string; found: boolean; version: string | null; default?: boolean; [more: string]: any };
 export const useAgentPrograms = (eager: Eager = {}) =>
-  useQuery<{ agents: Program[] }>({ queryKey: ["agent-programs"], queryFn: () => api("GET", "/api/agent-programs"), ...eager });
+  useQuery<{ agents: Program[]; kinds: KindFacts[] }>({ queryKey: ["agent-programs"], queryFn: () => api("GET", "/api/agent-programs"), ...eager });
 
 export type Tool = {
   id: string; kind: "stdio" | "http"; command?: string; args?: string[]; env?: Record<string, string>; url?: string; place?: string;
