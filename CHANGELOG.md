@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Security: a listed name whose DNS answer is one of this machine's own addresses on its network (not only
+  127.0.0.1), Alibaba Cloud's metadata address, or an inner address in the old IPv4-compatible IPv6 form is no
+  longer joined, as the architecture promised. A place on this machine is listed by its address or `localhost`.
 - Security: the page's server lets go of a request that does not arrive in time (408), so slow senders cannot hold
   all its connections; page-password sign-ins are counted before they are checked and checked one at a time, so many
   at once cannot pass the limits or take the machine's memory; and a request of the API that another site's page sent

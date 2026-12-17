@@ -427,6 +427,15 @@ pub fn is_inner(ip: IpAddr) -> bool {
                 || a.is_multicast()
                 || a.is_broadcast()
                 || a.octets()[0] == 0
+                // Alibaba Cloud's metadata service, in the shared address space rather than link-local.
+                || a.octets() == [100, 100, 100, 200]
+        }
+        // An IPv4 address written in the old "compatible" form (::a.b.c.d), as the IPv4 address it names.
+        IpAddr::V6(a) if a.segments()[..6] == [0; 6] && !a.is_loopback() && !a.is_unspecified() => {
+            let [.., hi, lo] = a.segments();
+            is_inner(IpAddr::V4(std::net::Ipv4Addr::from(
+                (u32::from(hi) << 16) | u32::from(lo),
+            )))
         }
         IpAddr::V6(a) => {
             a.is_loopback()
@@ -437,6 +446,13 @@ pub fn is_inner(ip: IpAddr) -> bool {
                 || a.segments() == [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254]
         }
     }
+}
+
+/// Whether an address is one of this machine's own, on any of its interfaces (its address on the local network, a
+/// container bridge's): the kernel lets a socket be bound only to an address of its own. A service of this machine
+/// that listens on every address is reached on those as on 127.0.0.1.
+pub fn is_this_machine(ip: IpAddr) -> bool {
+    std::net::UdpSocket::bind(SocketAddr::new(ip, 0)).is_ok()
 }
 
 /// Whether a listed host says by itself that it is this machine: an address, or `localhost` and its subdomains. Only
@@ -467,7 +483,7 @@ fn usable(host: &str, port: u16, addrs: &[SocketAddr]) -> Result<Vec<SocketAddr>
     let kept: Vec<SocketAddr> = addrs
         .iter()
         .copied()
-        .filter(|a| open || !is_inner(a.ip()))
+        .filter(|a| open || !(is_inner(a.ip()) || is_this_machine(a.ip())))
         .collect();
     match addrs.first() {
         Some(first) if kept.is_empty() => Err(format!(
@@ -1516,6 +1532,24 @@ mod tests {
             .unwrap(),
             vec![at("93.184.216.34")]
         );
+        // Alibaba Cloud's metadata address, and an inner address written as an "IPv4-compatible" IPv6 one.
+        for inner in ["100.100.100.200", "[::127.0.0.1]", "[::169.254.169.254]"] {
+            assert!(
+                usable("api.example.com", 443, &[at(inner)]).is_err(),
+                "{inner}"
+            );
+        }
+        // This machine's own address on its network is this machine, however DNS names it.
+        let probe = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+        if probe.connect("192.0.2.1:9").is_ok() {
+            let own = probe.local_addr().unwrap().ip();
+            if !own.is_unspecified() {
+                assert!(is_this_machine(own));
+                let why = usable("api.example.com", 443, &[SocketAddr::new(own, 443)]).unwrap_err();
+                assert!(why.starts_with("refused"), "{own}: {why}");
+            }
+        }
+        assert!(!is_this_machine("93.184.216.34".parse().unwrap()));
         // A private address on the person's own network is not inner: a server there may be listed by name.
         // (Made at run time: the public-text check refuses a private address written out.)
         let lan = at(&[192, 168, 1, 20].map(|b: u8| b.to_string()).join("."));
