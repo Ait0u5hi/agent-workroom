@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Bringing main into a branch stops on fewer conflicts. `CHANGELOG.md` merges by union (`.gitattributes`), so two
+  pull requests' new lines are both kept, and `scripts/merge_main.sh` builds the page's `ui.js`, `ui.css` and
+  `ui-licences.txt` again from the merged source when they are all that conflicts. GitHub folds those built files in
+  a pull request's diff. GitHub's own merge buttons do not read `.gitattributes`; the union applies to merges made
+  with git.
 - CI takes about half as long. Its one job is split in four that run at once (lint and unit tests, the flow check,
   the page checks, the phone checks), and the `checks` job the branch rules ask for passes when all four did. The flow
   check runs its later parts side by side, each with a Workroom of its own (`make test-flow FLOW_JOBS=4`, the default;
