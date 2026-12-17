@@ -723,7 +723,10 @@ pub fn text(f: &Facts) -> Value {
     let mut cannot = vec!["See your home folder, your keys or your other projects".to_string()];
     // New work runs as another account than the program's own (`agent.default`): it is said first, with the place it
     // reaches, and what the program's own account does is said as what a task gets when it is chosen for it.
-    let new_work = f.new_work.as_deref().map(|line| (choice_name(line, &f.names), line));
+    let new_work = f
+        .new_work
+        .as_deref()
+        .map(|line| (choice_name(line, &f.names), line));
     if let Some((who, line)) = &new_work {
         can.push(new_work_line(who, line));
     }

@@ -234,7 +234,7 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
         }
         out.push(check(
             "build output",
-            Level::Warn,
+            Status::Warn,
             format!(
                 "{} {} committed already ({files} {}). A task commits its changes to {} like any other file's, so they come with its Finish, and a Finish is refused while your own runs have changed the same files here",
                 list(&folders),
@@ -455,13 +455,13 @@ mod tests {
         git(&t.0, &["commit", "-q", "-m", "with pyc"]);
         let checks = checks(&t.0, &Ok(()));
         let out = find(&checks, "build output").unwrap();
-        assert_eq!(out.level, Level::Warn);
+        assert_eq!(out.status, Status::Warn);
         assert!(
-            out.said.starts_with("__pycache__/ and tests/__pycache__/ are committed already (3 files). A task commits its changes to them like any other file's"),
+            out.words.starts_with("__pycache__/ and tests/__pycache__/ are committed already (3 files). A task commits its changes to them like any other file's"),
             "{}",
-            out.said
+            out.words
         );
-        assert!(!out.said.contains("anyway"), "{}", out.said);
+        assert!(!out.words.contains("anyway"), "{}", out.words);
         assert_eq!(
             out.fix,
             vec![
@@ -476,7 +476,7 @@ mod tests {
         std::fs::write(t.0.join(".gitignore"), "__pycache__/\n").unwrap();
         let checks = super::checks(&t.0, &Ok(()));
         let out = find(&checks, "build output").unwrap();
-        assert_eq!(out.level, Level::Warn, "{}", out.said);
+        assert_eq!(out.status, Status::Warn, "{}", out.words);
         assert_eq!(out.fix.last().unwrap(), "Then commit.");
         // Taken out as it says, the check passes.
         git(
@@ -493,7 +493,7 @@ mod tests {
         git(&t.0, &["add", ".gitignore"]);
         git(&t.0, &["commit", "-q", "-m", "no pyc"]);
         let checks = super::checks(&t.0, &Ok(()));
-        assert_eq!(find(&checks, "build output").unwrap().level, Level::Ok);
+        assert_eq!(find(&checks, "build output").unwrap().status, Status::Pass);
     }
 
     #[test]
@@ -502,7 +502,7 @@ mod tests {
         let t = repo("py-promise", &[("app.py", "print(1)\n")]);
         let said = find(&checks(&t.0, &Ok(())), "build output")
             .unwrap()
-            .said
+            .words
             .clone();
         assert!(
             said.contains("A task leaves it out of its commits while nothing in it is committed"),

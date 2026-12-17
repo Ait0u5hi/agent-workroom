@@ -401,7 +401,7 @@ fn sign_in_check(
         None => match no_sign_in_needed {
             Some(id) => check(
                 "sign-in",
-                Status::Ok,
+                Status::Pass,
                 format!(
                     "no sign-in file for the agent program was found, and none is needed: new work runs as the \
                      account {id}, on a model server of your own or with an API key"
@@ -909,11 +909,11 @@ mod tests {
         );
         let local = sign_in_check(None, None, Some("local"));
         assert!(
-            local.status == Status::Ok
-                && local.said.contains("new work runs as the account local")
+            local.status == Status::Pass
+                && local.words.contains("new work runs as the account local")
                 && local.fix.is_empty(),
             "{}",
-            local.said
+            local.words
         );
     }
 
