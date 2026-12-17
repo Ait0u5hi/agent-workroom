@@ -11,6 +11,8 @@ This repository is public from the first push, and it is being filled piece by p
 - `make setup` once in a clone: it turns the git hooks on.
 - `make ci` before every push. CI runs the same command.
 - `make pr TEXT=FILE` opens a draft pull request after checking its text (first line: title; rest: body).
+- `scripts/merge_main.sh` brings the newest `main` into your branch (the rules for `main` want branches up to date). The
+  changelog merges by union, and the page's built files are built again instead of merged by hand.
 
 ## Rules
 

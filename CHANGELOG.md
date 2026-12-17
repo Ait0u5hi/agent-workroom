@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Bringing main into a branch stops on fewer conflicts. `CHANGELOG.md` merges by union (`.gitattributes`), so two
+  pull requests' new lines are both kept, and `scripts/merge_main.sh` builds the page's `ui.js`, `ui.css` and
+  `ui-licences.txt` again from the merged source when they are all that conflicts. GitHub folds those built files in
+  a pull request's diff. GitHub's own merge buttons do not read `.gitattributes`; the union applies to merges made
+  with git.
 - New workflow can start from an example. "Example: Build and review" (one agent builds, a second reads the change
   and approves or sends it back, then you decide) writes the workflow under the name you give it, with the named
   agents Builder and Reviewer and the prompt files `prompts/build.md` and `prompts/review.md` it names, the same files
