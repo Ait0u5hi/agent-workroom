@@ -129,5 +129,19 @@ try {
     ok(rt.ok && rt.workflow.steps.length === 3 && tidy && !Object.keys(tidy.on ?? {}).length && !/^\s*(on|turn_end):/m.test(rt.text),
       "removing a step takes the move_to into it, and the trigger and on: it leaves empty, so the file saves", rt.text);
   });
+  await part("a workflow named Default", async () => {
+    // A new workflow named Default is not default.yaml, which every project naming no workflow would get.
+    await w.open("workflows");
+    await b.click("#wf-new");
+    await b.wait("#wf-new-name");
+    await b.type("#wf-new-name", "Default");
+    await b.wait("#wf-new-default", 3000).catch(() => {});
+    ok(/default-2\.yaml/.test(await b.text("[role=dialog]")) && await b.visible("#wf-new-default"), "the dialog says it is not default.yaml, and why", await b.text("[role=dialog]"));
+    await b.click("#wf-new-make");
+    await b.wait("#wf-graph .react-flow__node", 10000);
+    const list = await get("/api/orgs/default/workflows");
+    ok(list.default === "simple" && list.workflows.some((x) => x.id === "default-2") && !list.workflows.some((x) => x.id === "default"),
+      "a workflow named Default is written as default-2.yaml, and new tasks still get the one they got", JSON.stringify([list.default, list.workflows.map((x) => x.id)]));
+  });
 } catch (e) { await w.done(e); }
 await w.done();

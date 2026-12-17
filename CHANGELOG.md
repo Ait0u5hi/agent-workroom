@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Workflows: New workflow no longer writes `default.yaml` when the name is Default (it becomes `default-2.yaml`, and
+  the dialog says why). That file is what every project naming no workflow gets, so making it from the dialog
+  switched all of them without a word.
 - Workflows: removing a step that another step's only `turn_end` (or other trigger) action moved to takes the
   trigger away with the action, and `on:` when nothing is left under it. The trigger was left empty, which the
   program refuses, so the workflow could not be saved.

@@ -591,6 +591,10 @@ No file may be named `simple.yaml`. To start from it, copy the text above into a
 3. Else the organization's `default.yaml`, when it is there.
 4. Else `simple`.
 
+New workflow on the page never writes `default.yaml`: a workflow named Default there becomes `default-2.yaml`, so
+making one does not change what every project that names no workflow gets. To make a workflow the default, name
+its file `default.yaml` in the organization's `workflows` folder.
+
 A workflow is always one of the task's organization. One that is not there, or cannot be used, refuses the task with
 the reason: a task is never quietly made on another workflow than the one that was meant. Quick chats are always on
 `simple`.

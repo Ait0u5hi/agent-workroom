@@ -26,7 +26,7 @@ import {
   workflowPlace, type Checked, type Listed, type ProjectWorkflow, type WorkflowTab,
 } from "../lib/workflows";
 import {
-  apply, blankText, copyText, edgesOf, edit, FlowForm, freeWord, newId, workflowId, type Model, type Op, type Step,
+  apply, blankText, copyText, DEFAULT_ID, edgesOf, edit, FlowForm, freeWord, newId, workflowId, type Model, type Op, type Step,
 } from "../lib/workflowText";
 import { Page } from "./Page";
 import { GAP_X, GAP_Y, Graph, placeMissing, type Positions } from "./workflows/Graph";
@@ -253,6 +253,9 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
             <Label htmlFor="wf-new-name">Name</Label>
             <Input id="wf-new-name" className="h-9" value={name} autoFocus onChange={(e) => { setName(e.target.value); setWhy(""); }} placeholder="Draft and check" />
             {name.trim() && <p className="font-mono text-xs text-muted-foreground">{workflowId(name.trim(), ids)}.yaml</p>}
+            {name.trim() && newId(name.trim(), []) === DEFAULT_ID && (
+              <p id="wf-new-default" className="text-xs text-muted-foreground">Not default.yaml: that file is what every new task of this organization gets, in each project that names no workflow. To make a workflow the default, name its file default.yaml in the workflows folder.</p>
+            )}
           </div>
           <div className="grid gap-1.5">
             <Label>Start from</Label>

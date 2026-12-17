@@ -364,7 +364,10 @@ export function copyText(text: string, id: string, name: string): string {
   return edit(edit(text, { op: "top", key: "id", value: id }), { op: "top", key: "name", value: name });
 }
 
-// A workflow id from a name, as the format takes it.
+// A workflow id from a name, as the format takes it. `default` is never given: default.yaml is what every new task of
+// the organization gets, in each project that names no workflow, so a workflow named Default made here would change
+// what all of them get without a word. It becomes default-2; the default is made by naming the file so.
+export const DEFAULT_ID = "default";
 export function workflowId(name: string, taken: string[]): string {
-  return newId(name, [...taken, "simple"]);
+  return newId(name, [...taken, "simple", DEFAULT_ID]);
 }
