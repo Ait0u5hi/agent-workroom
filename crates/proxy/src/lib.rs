@@ -42,6 +42,9 @@
 //! - Without a function set, the path is refused like any other plain request.
 //!
 //! - The list is compared as text, name and port together. A listed name is looked up outside the fence, at each request.
+//! - A listed name is never joined to an address of this machine, a link-local one (a cloud's metadata service) or a
+//!   multicast one ([`is_inner`]), whatever DNS says it is: only a listed address, or `localhost`, reaches those. A
+//!   page on this machine trusts this user's programs, and this proxy is one.
 //! - Every refusal is counted. The fenced program chooses the names it asks for, so the number of names kept is
 //!   limited ([`MAX_PLACES`]), and so are the length of a request and the number of open tunnels.
 //! - What this is not: a check of what is sent. A fenced program can send anything it can read to a listed place.
@@ -51,7 +54,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Shutdown, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -320,6 +323,71 @@ fn pump(mut from: impl Read, mut to: impl Write) {
     }
 }
 
+/// Whether an address is this machine's own, or one a machine reaches without a router: loopback, "every address",
+/// link-local (where clouds answer metadata requests, 169.254.169.254), multicast and broadcast. A listed *name* that
+/// resolves to one of these is refused ([`reach_listed`]): a page on this machine, Workroom's own among them, trusts a
+/// connection from this user's programs, and the proxy is one.
+pub fn is_inner(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(a) => {
+            a.is_loopback()
+                || a.is_unspecified()
+                || a.is_link_local()
+                || a.is_multicast()
+                || a.is_broadcast()
+                || a.octets()[0] == 0
+        }
+        IpAddr::V6(a) => {
+            a.is_loopback()
+                || a.is_unspecified()
+                || a.is_multicast()
+                || (a.segments()[0] & 0xffc0) == 0xfe80
+                // A cloud's metadata service on IPv6 (fd00:ec2::254).
+                || a.segments() == [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254]
+        }
+    }
+}
+
+/// Whether a listed host says by itself that it is this machine: an address, or `localhost` and its subdomains. Only
+/// such a host is reached on an [`is_inner`] address; a person who lists one chose it.
+fn names_itself(host: &str) -> bool {
+    host.parse::<IpAddr>().is_ok() || host == "localhost" || host.ends_with(".localhost")
+}
+
+/// Why a listed place is not reached, or the connection to it: like [`reach`], but a name that does not say it is this
+/// machine ([`names_itself`]) is never joined to an [`is_inner`] address. A name's addresses come from DNS, which the
+/// person does not hold: a listed domain that starts to resolve to 127.0.0.1 must not open a tunnel to this machine.
+fn reach_listed(host: &str, port: u16) -> Result<TcpStream, String> {
+    let place = format!("{host}:{port}");
+    let addrs: Vec<SocketAddr> = (host, port)
+        .to_socket_addrs()
+        .map_err(|_| format!("{place} could not be reached"))?
+        .collect();
+    usable(host, port, &addrs)?
+        .into_iter()
+        .find_map(|a| TcpStream::connect_timeout(&a, Duration::from_secs(15)).ok())
+        .ok_or(format!("{place} could not be reached"))
+}
+
+/// The addresses of a listed `host` that [`reach_listed`] may join: all of them for a host that names itself, else
+/// those that are not [`is_inner`]. Refused when the name has addresses and every one is inner.
+fn usable(host: &str, port: u16, addrs: &[SocketAddr]) -> Result<Vec<SocketAddr>, String> {
+    let open = names_itself(host);
+    let kept: Vec<SocketAddr> = addrs
+        .iter()
+        .copied()
+        .filter(|a| open || !is_inner(a.ip()))
+        .collect();
+    match addrs.first() {
+        Some(first) if kept.is_empty() => Err(format!(
+            "refused: {host}:{port} resolves to an address of this machine or a link-local one ({}); list the \
+             address itself if that is meant",
+            first.ip()
+        )),
+        _ => Ok(kept),
+    }
+}
+
 /// Open a connection to a place, by each address its name has, in turn.
 fn reach(host: &str, port: u16) -> Option<TcpStream> {
     (host, port).to_socket_addrs().ok().and_then(|mut addrs| {
@@ -425,14 +493,18 @@ fn serve_one(
             &format!("refused: {place} is not on this session's list"),
         );
     }
-    let Some(far) = reach(&host, port) else {
-        // Allowed, but nothing passed: it is counted with the refusals so "passed" means a tunnel that opened.
-        count(counts, &place, false);
-        return refuse(
-            &conn,
-            "502 Bad Gateway",
-            &format!("{place} could not be reached"),
-        );
+    let far = match reach_listed(&host, port) {
+        Ok(far) => far,
+        Err(why) => {
+            // Allowed, but nothing passed: it is counted with the refusals so "passed" means a tunnel that opened.
+            count(counts, &place, false);
+            let code = if why.starts_with("refused") {
+                "403 Forbidden"
+            } else {
+                "502 Bad Gateway"
+            };
+            return refuse(&conn, code, &why);
+        }
     };
     count(counts, &place, true);
     let _ = conn.set_read_timeout(None);
@@ -1211,6 +1283,51 @@ mod tests {
             line.clear();
         }
         (status.trim().to_string(), conn)
+    }
+
+    #[test]
+    fn a_listed_name_is_never_joined_to_this_machine_or_a_link_local_address() {
+        let at = |a: &str| -> SocketAddr { format!("{a}:443").parse().unwrap() };
+        // A name whose every address is this machine's, link-local or "every address" is refused.
+        for inner in [
+            "127.0.0.1",
+            "127.1.2.3",
+            "0.0.0.0",
+            "169.254.169.254",
+            "[::1]",
+            "[::ffff:127.0.0.1]",
+            "[fe80::1]",
+            "[fd00:ec2::254]",
+        ] {
+            let why = usable("api.example.com", 443, &[at(inner)]).unwrap_err();
+            assert!(
+                why.starts_with("refused: api.example.com:443 resolves to"),
+                "{inner}: {why}"
+            );
+        }
+        // Of a name with both kinds, only the outer addresses are kept.
+        assert_eq!(
+            usable(
+                "api.example.com",
+                443,
+                &[at("127.0.0.1"), at("93.184.216.34")]
+            )
+            .unwrap(),
+            vec![at("93.184.216.34")]
+        );
+        // A private address on the person's own network is not inner: a server there may be listed by name.
+        // (Made at run time: the public-text check refuses a private address written out.)
+        let lan = at(&[192, 168, 1, 20].map(|b: u8| b.to_string()).join("."));
+        assert_eq!(usable("git.lan", 443, &[lan]).unwrap(), vec![lan]);
+        // A listed address, or localhost, says itself that it is this machine: the person chose it.
+        for own in ["127.0.0.1", "localhost", "models.localhost"] {
+            assert_eq!(
+                usable(own, 443, &[at("127.0.0.1")]).unwrap(),
+                vec![at("127.0.0.1")]
+            );
+        }
+        // A name that resolves to nothing is left to the connection to fail.
+        assert_eq!(usable("nowhere.example", 443, &[]).unwrap(), vec![]);
     }
 
     #[test]

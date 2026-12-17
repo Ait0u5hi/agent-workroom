@@ -14,7 +14,11 @@ copy of your files. What it wrote comes back through one checked path, and you r
    itself, such as Antigravity CLI, Copilot CLI or Hermes Agent ([agents.md](agents.md)).
 4. Its network is one socket. A proxy on the other side passes connections to listed places and refuses the rest:
    the list of the agent the task runs. An agent chosen for one task (`agent.kinds`) gets its own list, never the
-   project's list for another agent. A task chosen to run as an account, a second login of the same program
+   project's list for another agent. A listed name is never joined to an address of this machine, a link-local one
+   (where a cloud answers metadata requests) or a multicast one, whatever DNS says the name is: only an address
+   written in the list, or `localhost`, reaches those. A list that names this page's own port is refused when the
+   session would start (409), as a model server on it is (below). Both have a test (`crates/proxy`, `tests/flow.py`).
+   A task chosen to run as an account, a second login of the same program
    ([agents.md](agents.md#accounts)), is shown that account's sign-in file and no other. A task that runs as a
    local-model account ([agents.md](agents.md#local-models)) reaches the person's own model server and no other
    place, and is shown no sign-in. A task that runs as an account with an API key
