@@ -1476,7 +1476,7 @@ impl Engine {
             );
             self.set_task(task_id, "merged", "merged");
             self.drop_live(sid, true);
-            self.drop_check_copy(&format!("t{task_id}"));
+            self.drop_task_copies(task_id);
             return None;
         }
         self.set_task(task_id, "idle", &clip_ends(&outcome, 300));

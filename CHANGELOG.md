@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A merged task no longer leaves behind the copy of its files its workflow's commands ran on. Only a discarded
+  task's was removed; a merged one's stayed in the data folder.
 - A step's agent that cannot start (its prompt file is gone, "Before you start" is not accepted, the turn is
   refused) no longer stays on the item. Before, the item named that agent, with its model and mode, and its own
   agent's conversation was dropped, though no turn had run.

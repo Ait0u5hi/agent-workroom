@@ -5497,6 +5497,21 @@ def workflow_edges(base, others):
               and v["sessions"][0]["agent_session"] == before["sessions"][0]["agent_session"] and len(v["turns"]) == 1,
               "a step's agent whose prompt cannot be read is not started, and the item keeps the agent, model and conversation it had",
               json.dumps([v["workflow"]["why"], {k: v["task"][k] for k in keys}])[:600])
+
+        # A task that ends by a merge leaves no copy behind: not its check's, and not the one its commands ran on.
+        add(workflow_yaml("cmd", "run",
+            step_yaml("run", "Running", "active", on={"enter": ["start_agent"], "turn_end": ['run_command: { run: ["test", "-f", "a.txt"], timeout: 30 }']},
+                      outcomes={"ok": "ready", "failed": "ready"}),
+            step_yaml("ready", "Ready", "waiting", on={"enter": ["wait_for_person"]}),
+            step_yaml("end", "End", "done")))
+        m = new("Merged after a command", "cmd", "writenow a.txt hi")
+        v = h.wait(m, at("ready"), secs=60)
+        copy = pathlib.Path(h.home) / "check-copies" / f"w{m}"
+        had = copy.is_dir() and [e["detail"]["result"] for e in acted(m, "run_command")] == ["ok"]
+        h.ok("POST", f"/api/tasks/{m}/merge")
+        v = h.task(m)
+        check(had and v["task"]["state"] == "merged" and not copy.exists() and not (pathlib.Path(h.home) / "check-copies" / f"w{m}.index").exists(),
+              "a merged task's command copy is removed with it, as a discarded one's is", f"had={had} state={v['task']['state']} left={copy.exists()}")
     except Exception as e:
         import traceback
         check(False, "the workflow edge checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")
