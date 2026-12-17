@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Contributors: `workroom config account ID key` and the Accounts page set and remove a key through the same two
+  functions (`keys_cli::set_recorded`, `keys_cli::remove_recorded`).
 - Removing a named agent is written to the record before its file goes, as every other removal is: when the record
   cannot take it, nothing is removed. A change the record could not take is put back whole. Record format: the
   `file` of `named_agent.add`, `.change` and `.remove` entries is now the file's place in the settings folder

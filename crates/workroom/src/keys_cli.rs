@@ -55,20 +55,19 @@ pub fn detail(id: &str, bound: &Bound, last4: &str, via: &str) -> Value {
     })
 }
 
-fn set(data: &Path, id: &str, bound: &Bound) -> Result<String, String> {
-    let key = crate::password::read_secret(&format!(
-        "Key for the account {id} ({}), not shown: ",
-        bound.words()
-    ))?;
-    let key = key.trim();
-    keys::acceptable(key)?;
+/// Keep `key` as the account's key and write that to the record with `record` (given the entry's detail). A key the
+/// record could not take is not kept: the one from before is put back.
+pub fn set_recorded(
+    data: &Path,
+    id: &str,
+    key: &str,
+    bound: &Bound,
+    via: &str,
+    record: impl FnOnce(Value) -> Result<(), String>,
+) -> Result<keys::Held, String> {
     let was = keys::kept_bytes(data, id);
     let held = keys::set(data, id, key, bound, crate::engine::now())?;
-    if let Err(e) = append(
-        data,
-        "account.key.set",
-        detail(id, bound, &held.last4, "terminal"),
-    ) {
+    if let Err(e) = record(detail(id, bound, &held.last4, via)) {
         let back = keys::put_back(data, id, was.as_deref()).is_ok();
         return Err(format!(
             "the change could not be written to the record ({e}), so the key {}",
@@ -79,6 +78,41 @@ fn set(data: &Path, id: &str, bound: &Bound) -> Result<String, String> {
             }
         ));
     }
+    Ok(held)
+}
+
+/// Remove the account's key and write that to the record with `record`, given the detail `detail` makes of the
+/// key's last four characters. False: it had none, and nothing is written.
+pub fn remove_recorded(
+    data: &Path,
+    id: &str,
+    detail: impl FnOnce(&str) -> Value,
+    record: impl FnOnce(Value) -> Result<(), String>,
+) -> Result<bool, String> {
+    let last4 = keys::status(data, id)
+        .ok()
+        .flatten()
+        .map(|h| h.last4)
+        .unwrap_or_default();
+    if !keys::remove(data, id)? {
+        return Ok(false);
+    }
+    record(detail(&last4)).map_err(|e| {
+        format!("the key is removed, but that could not be written to the record: {e}")
+    })?;
+    Ok(true)
+}
+
+fn set(data: &Path, id: &str, bound: &Bound) -> Result<String, String> {
+    let key = crate::password::read_secret(&format!(
+        "Key for the account {id} ({}), not shown: ",
+        bound.words()
+    ))?;
+    let key = key.trim();
+    keys::acceptable(key)?;
+    let held = set_recorded(data, id, key, bound, "terminal", |detail| {
+        append(data, "account.key.set", detail)
+    })?;
     Ok(format!(
         "key kept for the account {id}{}, in {} (readable by you alone). It is sent only to {}, by Workroom's \
          proxy; no agent's sandbox holds it. A running Workroom uses it from the next connection.",
@@ -93,20 +127,15 @@ fn set(data: &Path, id: &str, bound: &Bound) -> Result<String, String> {
 }
 
 fn remove(data: &Path, id: &str, bound: &Bound) -> Result<String, String> {
-    let last4 = keys::status(data, id)
-        .ok()
-        .flatten()
-        .map(|h| h.last4)
-        .unwrap_or_default();
-    if !keys::remove(data, id)? {
+    let removed = remove_recorded(
+        data,
+        id,
+        |last4| detail(id, bound, last4, "terminal"),
+        |detail| append(data, "account.key.remove", detail),
+    )?;
+    if !removed {
         return Ok(format!("the account {id} had no key"));
     }
-    append(
-        data,
-        "account.key.remove",
-        detail(id, bound, &last4, "terminal"),
-    )
-    .map_err(|e| format!("the key is removed, but that could not be written to the record: {e}"))?;
     Ok(format!(
         "key of the account {id} removed. A running Workroom sends it nowhere from the next connection on. To \
          end the key itself, revoke it where it was made."

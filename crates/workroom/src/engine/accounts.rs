@@ -681,23 +681,10 @@ impl Engine {
             .map(str::trim)
             .ok_or_else(|| no(400, "give the key as {\"key\": \"...\"}"))?;
         keys::acceptable(key).map_err(|why| no(400, why))?;
-        let was = keys::kept_bytes(&self.home, id);
-        let held = keys::set(&self.home, id, key, &bound, now()).map_err(|why| no(500, why))?;
-        let detail = keys_cli::detail(id, &bound, &held.last4, "page");
-        if let Err(e) = self.rec("person", "account.key.set", keys_cli::SUBJECT, detail) {
-            let back = keys::put_back(&self.home, id, was.as_deref()).is_ok();
-            return Err(no(
-                500,
-                format!(
-                    "the change could not be written to the record ({e}), so the key {}",
-                    if back {
-                        "was not kept"
-                    } else {
-                        "is kept but NOT in the record"
-                    }
-                ),
-            ));
-        }
+        let held = keys_cli::set_recorded(&self.home, id, key, &bound, "page", |detail| {
+            self.rec("person", "account.key.set", keys_cli::SUBJECT, detail)
+        })
+        .map_err(|why| no(500, why))?;
         let mut told = held.to_json();
         told["usable"] = json!(true);
         Ok(json!({
@@ -722,28 +709,22 @@ impl Engine {
                 Err(_) => None,
             },
         };
-        let last4 = keys::status(&self.home, id)
-            .ok()
-            .flatten()
-            .map(|h| h.last4)
-            .unwrap_or_default();
-        if !keys::remove(&self.home, id).map_err(|why| no(500, why))? {
+        let removed = keys_cli::remove_recorded(
+            &self.home,
+            id,
+            |last4| match &bound {
+                Some(bound) => keys_cli::detail(id, bound, last4, "page"),
+                None => json!({"account": id, "via": "page"}),
+            },
+            |detail| self.rec("person", "account.key.remove", keys_cli::SUBJECT, detail),
+        )
+        .map_err(|why| no(500, why))?;
+        if !removed {
             return Ok(
                 json!({"ok": true, "same": true, "key": {"set": false, "usable": false},
                 "said": format!("The account {id} had no key.")}),
             );
         }
-        let detail = match &bound {
-            Some(bound) => keys_cli::detail(id, bound, &last4, "page"),
-            None => json!({"account": id, "via": "page"}),
-        };
-        self.rec("person", "account.key.remove", keys_cli::SUBJECT, detail)
-            .map_err(|e| {
-                no(
-                    500,
-                    format!("the key is removed, but that could not be written to the record: {e}"),
-                )
-            })?;
         Ok(json!({
             "ok": true, "key": {"set": false, "usable": false},
             "said": format!(
