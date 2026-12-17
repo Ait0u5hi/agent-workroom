@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An account of an open ACP agent (`kind = "acp"`) no longer runs its program with the words, sign-in file and
+  network list set for `agent.kind = "acp"`, which belong to another program. It gets none of them until an
+  account can name its own.
 - A folder that holds an account's login folder, or lies in one, is no longer added as a project or started with
   git: its first commit would have taken the account's sign-in, and tasks' work copies would have shown it to agents.
   The folder check on the page says why. An account written by hand into a project Workroom knows leaves the settings

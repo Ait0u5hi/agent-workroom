@@ -72,7 +72,7 @@ login_dir = "~/.claude-work"
 | `kind` | `claude`, `copilot`, `antigravity`, `acp` or `hermes` |
 | `label` | What you call it, shown where a task chooses its agent. Without one: the program's name and the id |
 | `login_dir` | The program's own folder for this login. Claude Code and Copilot CLI only |
-| `program` | The program, when it is not the kind's own as found on `PATH`. An `acp` account needs it |
+| `program` | The program, when it is not the kind's own as found on `PATH`. An `acp` account needs it, and runs it with no words after it, no sign-in file and no network: what `agent.args`, `agent.login_file` and `agent.egress` say for `agent.kind = "acp"` is that other program's, and an account has no keys of its own for them yet |
 | `base_url` | For a [local-model account](#local-models): the address of your own model server. Claude Code and Hermes Agent (which needs it) only, and never with `login_dir` |
 | `model` | For a local-model account: the model's name as its server knows it |
 | `context_tokens` | For a local-model account: how many tokens the model takes, as a number (`context_tokens = 131072`). Optional; from 1024 to 10000000 |
