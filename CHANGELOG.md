@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A team chat shows what an agent waits on you for (a request to use a tool, or a question) with the same answers as
+  its own chat, and says the agent waits for you, not that it is answering. The room also follows a new request as it
+  comes: it listened for an event name Workroom does not send.
 - On a phone, an open team chat fills the screen above the tab bar as a task does: what was said scrolls on its own and
   the message box is docked under it. Until now the box sat under the tab bar, out of reach.
 - Overview's Running now: a row no longer puts the title in a column 30 pixels wide, which cut it to its first letter

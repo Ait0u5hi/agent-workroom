@@ -23,7 +23,9 @@ Only one agent of a team chat answers at a time, so each one reads what the one 
 
 Each agent of a team chat speaks in a quick chat of its own, which belongs to the team chat and is not listed with
 the quick chats. So it runs as every quick chat does: in the same sandbox, behind the same proxy, under the same
-rules, and its asks for permission come to Needs you. The team chat's page links to each agent's own chat. You can
+rules, and its asks for permission come to Needs you. They show in the team chat too, with the same answers as in
+the agent's own chat: while one waits, the team chat says that agent waits for you, not that it is answering. The
+team chat's page links to each agent's own chat. You can
 write to that chat directly; that is a conversation with that agent alone and adds nothing to the team chat. While
 the agent is busy there, the team chat waits for it.
 

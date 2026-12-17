@@ -103,6 +103,27 @@ try {
   ok(stopped.next.length === 0 && !(await b.evaluate(`!!document.querySelector('#room-stop')`)) && /Stopped by you/.test(await b.text("#room-lines")),
     "Stop ends the round: nobody else is asked, and the room says so", await b.text("#room-status"));
 
+  // ------------------------------------------------------------------------------- an agent that waits on the person
+  // An agent whose turn waits on a request (here, to run a command) waits for the person: the room says so, not that it
+  // answers, and shows the request with the agent's own chat's answers, so it is answered without leaving the room.
+  await b.type("#room-text", "@planner\nbash touch asked-and-allowed.txt");
+  await b.click("#room-send");
+  await waitFor(async () => (await room(id)).agents.find((a) => a.id === "planner")?.waits_for_person, "the planner to ask");
+  await b.until(`!!document.querySelector('#room-asks [data-asks=planner] .perm-allow')`, "the request in the room", 15000).catch(() => {});
+  const status = await b.text("#room-status");
+  ok(/Planner waits for you/.test(status) && !/is answering/.test(status), "an agent that waits on a request waits for you; the room does not say it is answering", status);
+  const asks = await b.evaluate(`document.querySelector('#room-asks')?.innerText ?? ''`);
+  ok(/Planner waits for you/.test(asks) && /wants to run a command/.test(asks) && /touch asked-and-allowed.txt/.test(asks),
+    "the request is in the room, with what would run", asks);
+  ok(await b.evaluate(`(() => { const a = document.querySelector('#room-asks [data-asks=planner] .perm-allow')?.getBoundingClientRect(), l = document.querySelector('#room-lines').getBoundingClientRect(); return !!a && a.top >= l.top && a.bottom <= l.bottom + 1; })()`),
+    "the room scrolls the request into view");
+  await w.shot?.("team-asks.png");
+  await b.click("#room-asks [data-asks=planner] .perm-allow");
+  const allowed = await waitFor(async () => { const v = await room(id); return settled(v) && v.lines.some((l) => l.who === "agent" && /ran: touch asked-and-allowed.txt/.test(l.text)) ? v : null; }, "the planner to answer after Allow");
+  await b.until(`!document.querySelector('#room-asks') && /Nobody is answering/.test(document.querySelector('#room-status').innerText)`, "the request to go", 15000).catch(() => {});
+  ok(!allowed.agents.some((a) => a.waits_for_person) && !(await b.evaluate(`!!document.querySelector('#room-asks')`)) && /Nobody is answering/.test(await b.text("#room-status")),
+    "Allow in the room answers the request: the agent goes on, and the request leaves the room", await b.text("#room-status"));
+
   // ----------------------------------------------------------------------------- the agents' chats are the room's
   const st = await get("/api/state");
   const chats = st.tasks.filter((t) => t.room === String(id)).map((t) => t.id);
