@@ -12,7 +12,8 @@ export type LiveStatus = "connecting" | "live" | "offline";
 type LiveHandlers = {
   event?: (e: LiveEvent) => void;
   status?: (s: LiveStatus) => void;
-  // After the connection drops: catch up on what was missed (the page asks for the state again) before reconnecting.
+  // After the connection drops, or an event did not come: catch up on what was missed (the page asks for the state
+  // again), before reconnecting.
   gap?: () => Promise<unknown>;
 };
 
@@ -40,6 +41,14 @@ class Live {
     this.open();
   }
 
+  private catching = false;
+  /** After a skipped number: read again what the page shows (each listener's `gap`), one catch-up at a time. */
+  private async catchUp() {
+    if (this.catching) return;
+    this.catching = true;
+    try { await Promise.all([...this.listeners].map((h) => h.gap?.().catch(() => {}))); } finally { this.catching = false; }
+  }
+
   private setStatus(s: LiveStatus) {
     this.status = s;
     for (const h of this.listeners) h.status?.(s);
@@ -52,10 +61,14 @@ class Live {
     es.onmessage = (m) => {
       let e: LiveEvent;
       try { e = JSON.parse(m.data); } catch { return; } // not ours
+      // Every event comes to every page, numbered one after another: one that skips a number means an event did not
+      // come. What it was about is read again, as after a lost connection.
+      const skipped = typeof e.id === "number" && this.last > 0 && e.id > this.last + 1;
       if (typeof e.id === "number") this.last = Math.max(this.last, e.id);
       for (const h of this.listeners) {
         try { h.event?.(e); } catch (err) { console.error(err); }
       }
+      if (skipped) void this.catchUp();
     };
     es.onerror = () => {
       es.close();

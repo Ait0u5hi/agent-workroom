@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The page reads again what it shows when an event does not come (the next one skips a number), as it does after a lost
+  connection; and an event the task's conversation cannot show leaves the rest of it as it is.
 - The live stream no longer loses events while several turns run at once. An event could be sent after a later one,
   and the stream dropped it as already sent, so an open task page could miss its agent's steps or a request until it
   was read again.
