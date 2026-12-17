@@ -3807,7 +3807,9 @@ def local_models(base, others):
                 f"plain http://127.0.0.1:{other.port}/v1/models", f"plain http://127.0.0.1:{server.port}/v1/models"]
         prompt = "\n".join(["model hello"] + [f"env {n}" for n in envs] + ["signinwait 1 sign-in"] + ways)
         del server.asked[:]
-        tl = h.ok("POST", "/api/tasks", {"project_id": project, "title": "On the local model", "prompt": prompt, "kind": "local"})["id"]
+        # A model of the task's own (a menu's, or a named agent's) is not sent over the server's one model.
+        tl = h.ok("POST", "/api/tasks", {"project_id": project, "title": "On the local model", "prompt": prompt + "\nargv", "kind": "local",
+                                         "model": "claude-sonnet-4-5"})["id"]
         td = h.ok("POST", "/api/tasks", {"project_id": project, "title": "On the default", "prompt": prompt})["id"]
         for t in (tl, td):
             h.ok("POST", f"/api/tasks/{t}/start")
@@ -3818,6 +3820,9 @@ def local_models(base, others):
         check(len(posts) == 1 and posts[0]["path"] == "/v1/messages?beta=true" and posts[0]["model"] == "stand-in-qwen"
               and posts[0]["headers"].get("authorization") == "Bearer workroom-local-model-no-key" and "x-api-key" not in posts[0]["headers"],
               "the server is asked for the account's model, with a placeholder for a token and no key", str(server.asked)[:600])
+        args = [x for x in said if x.startswith("args: ")]
+        check(len(args) == 1 and "--model" not in args[0] and "claude-sonnet-4-5" not in args[0],
+              "the program is not told the task's model, which would be sent over the server's one model", str(args)[:600])
         check("ANTHROPIC_BASE_URL=http://127.0.0.1:8080" in said and "ANTHROPIC_MODEL=stand-in-qwen" in said and "ANTHROPIC_DEFAULT_HAIKU_MODEL=stand-in-qwen" in said
               and "ANTHROPIC_API_KEY is not set" in said and "CLAUDE_CODE_OAUTH_TOKEN is not set" in said and not any(str(server.port) in x for x in said if x.startswith("ANTHROPIC")),
               "the program is told the sandbox's own address for the server, the model, and no key", str(said)[:600])

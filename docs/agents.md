@@ -143,7 +143,8 @@ context_tokens = 131072
   `ANTHROPIC_AUTH_TOKEN` (`workroom-local-model-no-key`, which is no secret), and your model in `ANTHROPIC_MODEL`
   and in the names it maps its own model words to (`ANTHROPIC_DEFAULT_OPUS_MODEL`, `..._SONNET_MODEL`,
   `..._HAIKU_MODEL`, and `ANTHROPIC_SMALL_FAST_MODEL`), so whatever the Model menu says, the server is asked for the
-  one model. None of these is set for an account with a sign-in.
+  one model: a model a task or its named agent chooses is not passed to Claude Code (`--model`) on such an account.
+  None of these is set for an account with a sign-in.
 - `context_tokens` says how many tokens your model takes, and is worth setting: Claude Code does not ask a server
   for that, and for a model it does not know it assumes a size of its own. Claude Code 2.1.346 assumed 1,000,000
   tokens for a model on a llama.cpp server that allowed 131,072, so it would send a long conversation whole, and

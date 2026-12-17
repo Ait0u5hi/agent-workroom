@@ -14,6 +14,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   check runs its later parts side by side, each with a Workroom of its own (`make test-flow FLOW_JOBS=4`, the default;
   `FLOW_JOBS=1` for one after another), and the page checks run three at a time (`PAGE_JOBS`). A pull request's title
   and body are checked first, so a refused word is said in seconds. Only main writes the Rust cache.
+- A task on a local-model account (or a key account that names its model) is no longer started with the task's or
+  its named agent's model as `--model`. Claude Code puts that over the account's model, so a full model name, or a
+  word it has no variable for, was sent to your server as it was, though the docs say the server is asked for its
+  one model whatever the Model menu says.
 - An account's `base_url` with a comma in its host (`http://a:1,127.0.0.1:8010`) is refused. It was read as a list
   of places and the first was kept, so the address named more than the one place it was taken for.
 - A webhook request that says it is larger than a hook takes no longer uses up the hook's thirty requests a minute.
