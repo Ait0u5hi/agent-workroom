@@ -467,8 +467,8 @@ fn names_itself(host: &str, ip: IpAddr) -> bool {
     (host == "localhost" || host.ends_with(".localhost")) && ip.to_canonical().is_loopback()
 }
 
-/// Why a listed place is not reached, or the connection to it: like [`reach`], but a name that does not say it is this
-/// machine ([`names_itself`]) is never joined to an [`is_inner`] address. A name's addresses come from DNS, which the
+/// Why a listed place is not reached, or the connection to it, by each address its name has in turn: a name that
+/// does not say it is this machine ([`names_itself`]) is never joined to an [`is_inner`] address. A name's addresses come from DNS, which the
 /// person does not hold: a listed domain that starts to resolve to 127.0.0.1 must not open a tunnel to this machine.
 fn reach_listed(host: &str, port: u16) -> Result<TcpStream, String> {
     let place = format!("{host}:{port}");
@@ -488,9 +488,7 @@ fn usable(host: &str, port: u16, addrs: &[SocketAddr]) -> Result<Vec<SocketAddr>
     let kept: Vec<SocketAddr> = addrs
         .iter()
         .copied()
-        .filter(|a| {
-            names_itself(host, a.ip()) || !(is_inner(a.ip()) || is_this_machine(a.ip()))
-        })
+        .filter(|a| names_itself(host, a.ip()) || !(is_inner(a.ip()) || is_this_machine(a.ip())))
         .collect();
     match addrs.first() {
         Some(first) if kept.is_empty() => Err(format!(
@@ -500,13 +498,6 @@ fn usable(host: &str, port: u16, addrs: &[SocketAddr]) -> Result<Vec<SocketAddr>
         )),
         _ => Ok(kept),
     }
-}
-
-/// Open a connection to a place, by each address its name has, in turn.
-fn reach(host: &str, port: u16) -> Option<TcpStream> {
-    (host, port).to_socket_addrs().ok().and_then(|mut addrs| {
-        addrs.find_map(|a| TcpStream::connect_timeout(&a, Duration::from_secs(15)).ok())
-    })
 }
 
 /// Pass bytes both ways between the fenced side and the far side until one of them closes.
@@ -1245,8 +1236,12 @@ fn serve_keyed(conn: UnixStream, head: &[u8], keyed: &Keyed, counts: &Counts) {
             return refuse(&conn, "400 Bad Request", &format!("refused: {why}"));
         }
     };
-    let Some(tcp) = reach(&keyed.host, keyed.port) else {
-        return fail("502 Bad Gateway", &format!("{place} could not be reached"));
+    // The same rule as a listed place: a name is never joined to an address of this machine, so the key is never
+    // sent to whatever answers there when the name's DNS answer turns to 127.0.0.1 or a metadata address.
+    let tcp = match reach_listed(&keyed.host, keyed.port) {
+        Ok(tcp) => tcp,
+        Err(why) if why.starts_with("refused") => return fail("403 Forbidden", &why),
+        Err(_) => return fail("502 Bad Gateway", &format!("{place} could not be reached")),
     };
     let far = match Far::open(tcp, keyed) {
         Ok(far) => far,
@@ -2068,6 +2063,23 @@ mod tests {
         let (_, got) = exchange(&mut conn, b"GET /v1/models HTTP/1.1\r\n\r\n");
         assert!(got.starts_with("GET /v1/models HTTP/1.1\r\n") && got.contains(KEY));
         assert_eq!(proxy.summary()[&format!("127.0.0.1:{port}")], (1, 0));
+    }
+
+    /// The keyed place is reached as a listed name is: a name whose DNS answer is this machine (`127.1` is one: the
+    /// resolver takes it for 127.0.0.1, though it is no address as written) is refused, and the key is not sent.
+    #[test]
+    fn a_keyed_name_that_resolves_to_this_machine_is_refused() {
+        let port = mirror();
+        let place = Place::new("keyed-inner");
+        let sock = place.0.join("relay.sock");
+        let mut to_self = keyed(port, None);
+        to_self.host = "127.1".into();
+        let proxy = Proxy::start_keyed(&sock, Vec::new(), to_self).unwrap();
+        let mut conn = BufReader::new(UnixStream::connect(&sock).unwrap());
+        let (status, body) = exchange(&mut conn, b"GET /v1/models HTTP/1.1\r\n\r\n");
+        assert_eq!(status, "HTTP/1.1 403 Forbidden", "{body}");
+        assert!(body.contains("refused") && !body.contains(KEY), "{body}");
+        assert_eq!(proxy.summary()[&format!("127.1:{port}")], (0, 1));
     }
 
     #[test]

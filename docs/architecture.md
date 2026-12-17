@@ -472,7 +472,9 @@ is added. This is the one place where the proxy reads what passes and adds to it
 - **The key goes to one place, in one header.** The file holds the host, the port and the header the key was set
   for, and the key is given out only for those: an account changed to name another place or header has no key
   until the person sets it again. The proxy has that one place for the session; the session has no tunnel, the
-  place itself included, and a plain request that names a place is refused as before.
+  place itself included, and a plain request that names a place is refused as before. The place's name is joined
+  as a listed name is (step 4 above): a name whose DNS answer is an address of this machine or a link-local one is
+  refused (403), so the key is not sent there. A test in `crates/proxy` holds it.
 - **Only to a server whose certificate is checked.** The proxy speaks TLS 1.2 or 1.3 itself (rustls) and checks
   the certificate against the machine's certificate authorities and the place's name before a byte of a request
   is sent. Nothing switches that off. `WORKROOM_EXTRA_ROOTS` names a file of more authorities to trust; it only
