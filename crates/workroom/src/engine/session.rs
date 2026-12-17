@@ -520,19 +520,12 @@ impl Engine {
                 }
             }
         }
-        // The message tools are reached on the bridge itself, never through a proxy: a program that would send `http://`
-        // to one is told not to for the bridge's address.
+        // The message tools are reached on the bridge's second port itself, never through a proxy: a program that
+        // would send `http://` there through one is told not to, for that one address.
         if messages {
             for name in ["NO_PROXY", "no_proxy"] {
                 let have = env.get(name).cloned().unwrap_or_default();
-                if !have.split(',').any(|h| h == "127.0.0.1") {
-                    let both = if have.is_empty() {
-                        "127.0.0.1,localhost".to_string()
-                    } else {
-                        format!("{have},127.0.0.1")
-                    };
-                    env.insert(name.to_string(), both);
-                }
+                env.insert(name.to_string(), no_proxy_with_messages(&have));
             }
         }
         start.env = env;
@@ -810,6 +803,21 @@ fn ptrace_scope() -> Option<String> {
     std::fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope").ok()
 }
 
+/// A `NO_PROXY` list with Workroom's own address in it (`proxy::LOCAL_AUTHORITY`, the bridge's second port), so the
+/// message tools are reached on their own connection. Only that address: a bare `127.0.0.1` or `localhost` would send
+/// a program straight to every place of this machine on the network list (a model server on `localhost:11434`),
+/// where nothing listens inside the sandbox, instead of through the proxy that reaches it.
+pub(super) fn no_proxy_with_messages(have: &str) -> String {
+    let own = proxy::LOCAL_AUTHORITY;
+    if have.split(',').any(|h| h == own || h == "127.0.0.1") {
+        have.to_string()
+    } else if have.is_empty() {
+        own.to_string()
+    } else {
+        format!("{have},{own}")
+    }
+}
+
 /// What a session's sandbox is made of, from the agent's settings: everything but its rules, which are asked at each
 /// request and need no new sandbox.
 pub(super) fn fence_of(agent: &AgentEntry) -> String {
@@ -820,9 +828,27 @@ pub(super) fn fence_of(agent: &AgentEntry) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{acp_wall_lines, fence_of};
+    use super::{acp_wall_lines, fence_of, no_proxy_with_messages};
     use agent::kinds::AgentKind;
     use agent::rules::{Answer, Rules};
+
+    /// The message tools' address goes past the proxy, and nothing else of this machine does: a place on the network
+    /// list at `localhost` or `127.0.0.1` is reached through the proxy, as it was before messages.
+    #[test]
+    fn only_the_message_address_goes_past_the_proxy() {
+        assert_eq!(no_proxy_with_messages(""), "127.0.0.1:8081");
+        assert_eq!(
+            no_proxy_with_messages("models.example"),
+            "models.example,127.0.0.1:8081"
+        );
+        // A model server behind the bridge already names the bridge's address: nothing is added.
+        assert_eq!(
+            no_proxy_with_messages("127.0.0.1,localhost"),
+            "127.0.0.1,localhost"
+        );
+        assert_eq!(no_proxy_with_messages("127.0.0.1:8081"), "127.0.0.1:8081");
+        assert_eq!(proxy::LOCAL_AUTHORITY, "127.0.0.1:8081");
+    }
 
     #[test]
     fn a_rule_needs_no_new_sandbox_and_a_place_on_the_network_does() {

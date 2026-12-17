@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- With messages between agents on (the default), a place of this machine on the network list (a model server at
+  `localhost:11434`, say) is reached again through the proxy. The sandbox's `NO_PROXY` had `127.0.0.1` and
+  `localhost` added, so programs went straight to such a place, where nothing listens inside the sandbox, and got
+  "connection refused". Now only the message tools' own address, `127.0.0.1:8081`, is named there.
 - Messages from other agents that a turn was to be given wait again when its thread cannot be started, as a wake's
   already did, and `message.deliver` is written only once the turn has started. Before, they were marked given, and
   recorded as given, to a turn that never ran.

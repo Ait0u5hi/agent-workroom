@@ -287,7 +287,9 @@ MCP server named `workroom`, to the agent of every item while `messages.reach` i
   for another path on the same connection is refused. The function knows the session, so a message is stamped with
   its item, turn and agent; a call with no turn running is refused. A session with messages off has no function,
   and the path is refused (404). A test in `crates/proxy` holds that the path reaches neither a listed place nor the
-  model server; `crates/fence/tests/network.rs` holds the second port.
+  model server; `crates/fence/tests/network.rs` holds the second port. Inside the sandbox `NO_PROXY` names that one
+  address (`127.0.0.1:8081`) and nothing else of this machine, so a place on `localhost` or `127.0.0.1` that the
+  network list names is still reached through the proxy, not straight, where nothing listens.
 - **A message moves nothing.** It is given to the recipient's agent as words marked as another agent's, not the
   person's: in a running Claude Code turn between steps, at the next turn, or, when it asks for an answer and the
   recipient is idle, as a turn of its own started through the one path every turn takes (`begin_turn_with`), with

@@ -5124,6 +5124,12 @@ def messages(base, others):
     check(sandbox["messages"] is True and any(line.startswith("messages: ") for line in sandbox["fence"]),
           "the record says the session has the message tools", str(sandbox.get("fence"))[:500])
 
+    # Only the message tools' own address goes past the proxy: a place of this machine on a network list (a model
+    # server at localhost) is still reached through it, not straight, where nothing listens in the sandbox.
+    v = turn(sec, "env NO_PROXY\nenv no_proxy")
+    check("NO_PROXY=127.0.0.1:8081" in says(v) and "no_proxy=127.0.0.1:8081" in says(v),
+          "the sandbox's NO_PROXY names the message tools' address and nothing else of this machine", str(says(v)[-2:]))
+
     # Peers: the open items of the same project, not this one and not another project's.
     v = turn(sec, "wr list_peers {}")
     peers = said_json(v).get("peers", [])
