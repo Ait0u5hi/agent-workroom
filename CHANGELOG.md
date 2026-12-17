@@ -4,6 +4,15 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- API: a project's organization, workflow and intake word are keys of `POST /api/projects/N/settings`, which takes
+  `{"key", "value"}` or `{"key", "unset": true}` as for every project setting: `POST /api/projects/N/org` `{"org"}` is
+  now `{"key": "org", "value": ...}`, and `POST /api/projects/N/workflow` `{"workflow"}` is now
+  `{"key": "workflow", "value": ...}` (or `"unset": true` for the organization's default). Both old routes are gone;
+  this reverses the earlier choice of a route of their own for each, which wrote the same table of the settings file.
+  `intake` had no request at all and is new; its change is recorded as `project.intake`, the others keep
+  `project.org` and `project.workflow`. `GET /api/projects/N/settings` gives `intake` beside `org` and `workflow`.
+  `POST /api/settings` and the project's request read their body with one function, so both refuse a wrong body
+  with the same words.
 - API: named agents are read and written only under their organization, `/api/orgs/ORG/agents...` (`default` for the
   built-in one). The alias `/api/agents`, `/api/agents/ID` and `/api/agents/ID/remove` is gone, and
   `GET /api/agents?project=N` is now `GET /api/projects/N/agents`. This reverses the earlier choice of a short path

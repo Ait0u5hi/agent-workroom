@@ -495,6 +495,21 @@ fn id_of(text: &str) -> R<i64> {
         .map_err(|_| no(404, format!("not an id: {text}")))
 }
 
+/// The body of a change to one setting, the machine's (`POST /api/settings`) or a project's
+/// (`POST /api/projects/N/settings`): `{"key": K, "value": "..."}` sets it, `{"key": K, "unset": true}` takes it out
+/// of the file (for a project: it then has what every project has).
+fn setting_change(body: &Value) -> R<(&str, Option<&str>)> {
+    let key = body["key"].as_str().unwrap_or("");
+    match (&body["value"], body["unset"].as_bool().unwrap_or(false)) {
+        (Value::String(v), false) => Ok((key, Some(v.as_str()))),
+        (Value::Null, true) => Ok((key, None)),
+        _ => Err(no(
+            400,
+            "send {\"key\": K, \"value\": \"...\"} to set it, or {\"key\": K, \"unset\": true} to take it out of the file",
+        )),
+    }
+}
+
 fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
     let body: Value = if req.method == "POST" && !req.body.is_empty() {
         serde_json::from_slice(&req.body)
@@ -590,11 +605,8 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "orgs", org, "agents", id, "remove"]) => {
             engine.remove_named_agent(org, id)
         }
-        ("POST", ["api", "projects", id, "org"]) => {
-            engine.set_project_org(id_of(id)?, body["org"].as_str().unwrap_or(""))
-        }
-        // Workflows: files of an organization, the workflow a project's new tasks get, a person's move of a
-        // task, and a project's board.
+        // Workflows: files of an organization, a person's move of a task, and a project's board. The workflow a
+        // project's new tasks get is a key of its settings.
         ("GET", ["api", "orgs", org, "workflows"]) => engine.workflows_view(org),
         // Examples to start a workflow from: the workflow with the named agents and prompt files it names.
         ("GET", ["api", "workflow-examples"]) => engine.workflow_examples(),
@@ -618,9 +630,6 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         },
         ("POST", ["api", "orgs", org, "prompts"]) => engine.write_prompt(org, &body),
         ("POST", ["api", "orgs", org, "prompts", "remove"]) => engine.remove_prompt(org, &body),
-        ("POST", ["api", "projects", id, "workflow"]) => {
-            engine.set_project_workflow(id_of(id)?, body["workflow"].as_str().unwrap_or(""))
-        }
         ("POST", ["api", "tasks", id, "move"]) => engine.move_task(id_of(id)?, &body),
         ("POST", ["api", "tasks", id, "outcome"]) => engine.pick_outcome(id_of(id)?, &body),
         ("POST", ["api", "tasks", id, "release"]) => engine.release_task(id_of(id)?),
@@ -668,27 +677,14 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "accounts", id, "key"]) => engine.set_account_key(id, &body),
         ("POST", ["api", "accounts", id, "key", "remove"]) => engine.remove_account_key(id),
         ("POST", ["api", "settings"]) => {
-            let key = body["key"].as_str().unwrap_or("");
-            match (&body["value"], body["unset"].as_bool().unwrap_or(false)) {
-                (Value::String(v), false) => engine.change_setting(key, Some(v)),
-                (Value::Null, true) => engine.change_setting(key, None),
-                _ => Err(no(
-                    400,
-                    "send {\"key\": K, \"value\": \"...\"} to set a setting, or {\"key\": K, \"unset\": true} to take it out of the file",
-                )),
-            }
+            let (key, value) = setting_change(&body)?;
+            engine.change_setting(key, value)
         }
         ("GET", ["api", "projects", id, "settings"]) => engine.project_settings_view(id_of(id)?),
+        // A project's settings, and the keys of its table that are not settings: `org`, `workflow`, `intake`.
         ("POST", ["api", "projects", id, "settings"]) => {
-            let key = body["key"].as_str().unwrap_or("");
-            match (&body["value"], body["unset"].as_bool().unwrap_or(false)) {
-                (Value::String(v), false) => engine.change_project_setting(id_of(id)?, key, Some(v)),
-                (Value::Null, true) => engine.change_project_setting(id_of(id)?, key, None),
-                _ => Err(no(
-                    400,
-                    "send {\"key\": K, \"value\": \"...\"} to give the project its own value, or {\"key\": K, \"unset\": true} to use the one every project has",
-                )),
-            }
+            let (key, value) = setting_change(&body)?;
+            engine.change_project_setting(id_of(id)?, key, value)
         }
         _ => Err(no(
             404,
@@ -1633,6 +1629,21 @@ mod tests {
         }
         assert_eq!(owner_in(table, (lo, 40002), (lo, 7480)), None);
         assert_eq!(owner_in(table, (lo, 40000), (lo, 7481)), None);
+    }
+
+    #[test]
+    fn a_setting_change_is_read_one_way_for_the_machine_and_a_project() {
+        let set = json!({"key": "workflow", "value": "build"});
+        assert_eq!(setting_change(&set).unwrap(), ("workflow", Some("build")));
+        let unset = json!({"key": "org", "unset": true});
+        assert_eq!(setting_change(&unset).unwrap(), ("org", None));
+        for wrong in [
+            json!({"key": "org"}),
+            json!({"key": "org", "value": 3}),
+            json!({"key": "org", "value": "x", "unset": true}),
+        ] {
+            assert_eq!(setting_change(&wrong).unwrap_err().status, 400, "{wrong}");
+        }
     }
 
     #[test]

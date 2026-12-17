@@ -44,9 +44,9 @@ def orgs(base, others):
               "its named agents are files of its own folder; an organization that is not there takes none")
 
         # A project belongs to one organization, by the settings file.
-        status, said = h.call("POST", f"/api/projects/{pb}/org", {"org": "nobody"})
+        status, said = h.call("POST", f"/api/projects/{pb}/settings", {"key": "org", "value": "nobody"})
         check(status == 404 and "no organization" in said.get("error", "") and not cfg.exists(), "a project is not put in an organization that is not there", str(said))
-        v = h.ok("POST", f"/api/projects/{pb}/org", {"org": "newsroom"})
+        v = h.ok("POST", f"/api/projects/{pb}/settings", {"key": "org", "value": "newsroom"})
         state = {p["id"]: p for p in h.ok("GET", "/api/state")["projects"]}
         check(v["org"] == "newsroom" and 'org = "newsroom"' in cfg.read_text() and state[pb]["org"] == "newsroom" and state[pa]["org"] == "default"
               and state[pb]["own_settings"] == [],
@@ -57,6 +57,9 @@ def orgs(base, others):
         check(h.call("GET", "/api/agents")[0] == 404 and h.call("GET", f"/api/agents?project={pa}")[0] == 404
               and h.call("POST", "/api/agents", {"name": "Stray", "kind": "claude"})[0] == 404,
               "named agents are read and written only under their organization's path; the old /api/agents alias is gone")
+        check(h.call("POST", f"/api/projects/{pb}/org", {"org": "newsroom"})[0] == 404 and h.call("POST", f"/api/projects/{pb}/workflow", {"workflow": ""})[0] == 404
+              and h.ok("GET", f"/api/projects/{pb}/settings")["org"] == "newsroom",
+              "a project's organization and workflow are keys of POST /api/projects/N/settings, which has no routes of their own beside it")
         s1, d1 = h.call("POST", "/api/tasks", {"project_id": pb, "title": "x", "prompt": "x", "agent": "writer"})
         s2, d2 = h.call("POST", "/api/tasks", {"project_id": pa, "title": "x", "prompt": "x", "agent": "editor"})
         check(s1 == 400 and "no named agent" in d1.get("error", "") and "newsroom" in d1.get("error", "") and s2 == 400 and "no named agent" in d2.get("error", ""),
@@ -128,7 +131,7 @@ def orgs(base, others):
         check(by["research"]["ok"] is False and "rules.commands" in by["research"]["problem"] and by["research"]["problems"][0]["file"] == "orgs/research/org.md"
               and by["later"]["ok"] is False and "schema_version" in by["later"]["problem"],
               "an org.md with a key that could widen the rules, or of a version this program does not read, is said and the organization is not used", json.dumps([by["research"], by["later"]])[:500])
-        s1, d1 = h.call("POST", f"/api/projects/{pa}/org", {"org": "research"})
+        s1, d1 = h.call("POST", f"/api/projects/{pa}/settings", {"key": "org", "value": "research"})
         s2, d2 = h.call("GET", "/api/orgs/research/agents")
         check(s1 == 409 and "cannot be used" in d1.get("error", "") and s2 == 409 and 'org = "research"' not in cfg.read_text(),
               "no project is put in it and it offers no agents", f"{d1} {d2}")
@@ -161,7 +164,7 @@ def orgs(base, others):
         status, said = h.call("POST", "/api/orgs/newsroom/remove")
         check(status == 409 and "repo-org-b" in said.get("error", "") and (folder / "org.md").exists(), "an organization is not removed while a project is in it", str(said))
         check(h.call("POST", "/api/orgs/default/remove")[0] == 409 and h.call("POST", "/api/orgs/nobody/remove")[0] == 404, "nor is the built-in one, or one that is not there")
-        h.ok("POST", f"/api/projects/{pb}/org", {"org": "default"})
+        h.ok("POST", f"/api/projects/{pb}/settings", {"key": "org", "value": "default"})
         (folder / "workflows" / "mine.md").write_text("a person's own file\n")
         gone = h.ok("POST", "/api/orgs/newsroom/remove")
         check(gone["left"] is True and not (folder / "org.md").exists() and not (folder / "agents").exists() and (folder / "workflows" / "mine.md").exists(),

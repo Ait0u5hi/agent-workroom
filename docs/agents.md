@@ -500,7 +500,7 @@ Over the API, each change in the record, by the person:
 | `POST /api/orgs/ID/remove` | Remove its `org.md` and its named agents' files; the record keeps what each said. Refused while a project is in it, and for `default`. Other files you keep in the folder are left, and the folder with them; `POST /api/orgs` with the same id makes the organization there again, with them |
 | `GET /api/orgs/ID/agents`, `POST /api/orgs/ID/agents`, `POST /api/orgs/ID/agents/AGENT`, `POST /api/orgs/ID/agents/AGENT/remove` | The organization's named agents: the [requests below](#named-agents) |
 | `GET /api/projects/N/agents` | The named agents a task on project N can be started as: those of its organization |
-| `POST /api/projects/N/org` | Put project N in an organization: `{"org": "newsroom"}`, or `default`. Refused (409) when the project names a workflow that organization does not have or cannot use |
+| `POST /api/projects/N/settings` | Put project N in an organization: `{"key": "org", "value": "newsroom"}`, or `default` (or `"unset": true`); recorded as `project.org`. Refused (409) when the project names a workflow that organization does not have or cannot use. `GET /api/projects/N/settings` gives it as `org` |
 
 `workroom config` writes only which organization a project is in; to make or change an organization without the API,
 make the folder and write the files. A change made in a text editor is not in the record; what a task was made with

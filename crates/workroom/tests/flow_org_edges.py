@@ -18,9 +18,9 @@ def org_edges(base, others):
         triage = workflow_yaml("triage", "open", step_yaml("open", "Open", "backlog"), step_yaml("closed", "Closed", "done"))
         h.ok("POST", "/api/orgs/default/workflows", {"text": triage})
         h.ok("POST", "/api/orgs", {"id": "desk", "name": "Desk"})
-        h.ok("POST", f"/api/projects/{pa}/workflow", {"workflow": "triage"})
+        h.ok("POST", f"/api/projects/{pa}/settings", {"key": "workflow", "value": "triage"})
         settings_before = cfg.read_text()
-        status, said = h.call("POST", f"/api/projects/{pa}/org", {"org": "desk"})
+        status, said = h.call("POST", f"/api/projects/{pa}/settings", {"key": "org", "value": "desk"})
         by_hand = config("set", "org", "desk")
         check(status == 409 and 'names the workflow "triage"' in said.get("error", "") and by_hand.returncode != 0
               and 'names the workflow "triage"' in by_hand.stderr and cfg.read_text() == settings_before
@@ -28,7 +28,7 @@ def org_edges(base, others):
               "a project that names a workflow is not put in an organization that has none of that id, from the page or the command line",
               f"{status} {said} {by_hand.stderr}")
         h.ok("POST", "/api/orgs/desk/workflows", {"text": triage})
-        h.ok("POST", f"/api/projects/{pa}/org", {"org": "desk"})
+        h.ok("POST", f"/api/projects/{pa}/settings", {"key": "org", "value": "desk"})
         t = h.ok("POST", "/api/tasks", {"project_id": pa, "title": "Moved", "prompt": "x"})
         h.ok("POST", "/api/orgs/default/workflows/triage/remove")
         back = config("unset", "org")
