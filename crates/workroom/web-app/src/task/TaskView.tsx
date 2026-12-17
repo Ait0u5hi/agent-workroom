@@ -253,7 +253,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
       </div>
       <Details v={v} st={st} files={files} diffPending={diff.isPending} fileCount={diff.data?.files?.length ?? 0} onClose={() => setInfo(false)}>
         {button("start", "primary", "Start the agent")}
-        {button("here", "", "Run the agent here", "Run the agent on the item's own text in the step it is in: the workflow's prompts, agents and outcomes are not used. To start the workflow's work, move the item to a step.")}
+        {button("here", "", "Run the agent here", "Run the agent of the step the item is in on the item's own text, where it is: the step's prompt is not given. To start the workflow's work, move the item to a step that starts its agent.")}
         {button("merge", "primary", words.merge)}
         {button("retry", "primary", "Retry the turn", "Send the failed turn's prompt again: the agent resumes its conversation")}
         {button("stop", "", "Stop")}
@@ -268,6 +268,24 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
 
 
 // The Conversation tab: the conversation, what the agent does now, what it waits on, and the reply box.
+// Why an item on a workflow of the person's own has not started, as its workflow says: only a step that starts its agent
+// when an item comes in (`starts`, a start_agent under on: enter) starts anything.
+type FlowStepSeen = { id: string; name?: string; agent?: string | null; starts?: boolean; manual?: boolean; final?: boolean };
+function waitsWords(flow: any): string {
+  const step: FlowStepSeen = flow.step ?? { id: "" };
+  const here = step.name || step.id || "its first step";
+  const who = flow.reply_to?.name || step.agent || "";
+  if (step.starts) return flow.busy ? `It is in ${here}, and its agent is starting.` : `It waits in ${here}, and its agent has not started: run the step again, or move it.`;
+  if (step.agent) {
+    return `It waits in ${here}. That step names ${who}, but its workflow does not start ${who} when an item comes in, so nothing runs here by itself. `
+      + `Turn on “Start ${who} when an item comes in” for the step in the workflow, or run the agent here.`;
+  }
+  const next = ((flow.steps ?? []) as FlowStepSeen[]).find((s) => s.starts && s.manual && !s.final && s.id !== step.id);
+  return next
+    ? `It waits in ${here}, which starts nothing by itself. Move it to a step that starts its agent, such as ${next.name || next.id}, and that step's prompt and agent take it from there.`
+    : `It waits in ${here}. No step of its workflow starts an agent by itself: move it by hand, or run the agent here.`;
+}
+
 function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, bridge, onStop }: {
   hidden: boolean; v: any; st: any; events: Ev[]; blocks: ReturnType<typeof buildConversation>; doing: ReturnType<typeof nowDoing>; projectName: string;
   view: View; bridge: Bridge; onStop: () => void;
@@ -337,7 +355,7 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
         {v.events_cut ? <div className="cutnote">Earlier output of this task is not shown here. The Record tab has every step.</div> : null}
         {!any || task.state === "new" ? <div className="chat-empty"><p>{v.chat ? "The chat has not started. Start the agent, and it gets a scratch folder of its own in a sandbox. It will be asked:"
           : v.workflow?.held ? "It came from outside and waits for you to let it in. Nothing of it runs until you do. Read what it brought first:"
-          : v.workflow && !v.workflow.builtin ? `It waits in ${v.workflow.step?.name || "its first step"}. Move it to a step of its workflow, and that step's prompt and agent take it from there. Its text:`
+          : v.workflow && !v.workflow.builtin ? `${waitsWords(v.workflow)} Its text:`
           : "The agent has not started. Start the agent, and it gets its own branch, a copy of the project and a sandbox. It will be asked:"}</p>
           <div className="say prompt-preview">{task.prompt ?? ""}</div></div> : null}
         {blocks.map((b) => <BlockView key={b.key} b={b} />)}

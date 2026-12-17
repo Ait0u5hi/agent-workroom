@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An item waiting in a step that starts no agent says why (the step names an agent its workflow does not start, or
+  the step starts nothing), instead of telling you to move it to the step it is in; Start offers only a step that
+  starts its agent.
 - A workflow step that is not final, names an agent or a prompt and has no `start_agent` in any list is a warning of
   its file: an item that comes into it waits there until you write to it. An item's view says, for its step and each
   step, whether it starts its agent when an item comes in (`starts`).

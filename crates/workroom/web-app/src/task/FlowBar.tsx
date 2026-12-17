@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 import { act, api } from "../lib/api";
 import { CATEGORY_DOT, workflowPlace } from "../lib/workflows";
 
-type FlowStep = { id: string; name: string; category: string; manual: boolean; final: boolean; agent?: string | null };
+type FlowStep = { id: string; name: string; category: string; manual: boolean; final: boolean; agent?: string | null; starts?: boolean };
 
 const RUNNING_WORDS: Record<string, string> = {
   start_agent: "its agent is working", run_command: "it runs a command", actions: "it carries out the step's actions",
@@ -39,8 +39,9 @@ export function FlowBar({ id, task, flow }: { id: number; task: any; flow: any }
   const moveTo = steps.filter((s) => s.manual && s.id !== flow.step?.id);
   const asked = flow.waiting && !flow.needs_person && !flow.held;
   // An item not started yet starts by moving to a step: the first one in the file that a person may move it to and
-  // that has an agent of its own is offered as the start. The others stay in Move to.
-  const first = task.state === "new" && idle && !flow.held ? moveTo.find((s) => !!s.agent && !s.final) : undefined;
+  // that starts its agent when an item comes in is offered as the start. A step with an agent that nothing starts is
+  // not: moving there would start nothing. The others stay in Move to.
+  const first = task.state === "new" && idle && !flow.held ? moveTo.find((s) => !!s.starts && !s.final) : undefined;
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     setBusyHere(true);
     try { return await act(fn, ok); } finally { setBusyHere(false); }

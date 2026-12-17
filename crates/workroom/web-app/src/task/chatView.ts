@@ -81,7 +81,7 @@ export function chatView(st: any, v: any, textBack: View["textBack"]): View {
   return {
     taskId: task.id,
     disabled: closed || task.state === "new", plusDisabled: closed || task.state === "new", closed, running, steers,
-    placeholder: task.state === "new" ? (v.workflow?.held ? "Let it in first" : v.workflow && !v.workflow.builtin ? "Move it to a step first" : "Start the agent first") : task.state === "merged" ? `Finished. Write to keep going from ${base}`
+    placeholder: task.state === "new" ? (v.workflow?.held ? "Let it in first" : v.workflow && !v.workflow.builtin ? (v.workflow.step?.starts ? "Its agent has not started: see above" : "This step starts no agent by itself: see above") : "Start the agent first") : task.state === "merged" ? `Finished. Write to keep going from ${base}`
       : task.state === "discarded" ? (closed ? "This task was discarded before it started" : "Discarded. A message brings it back, with its work")
       : steers ? "Write now: it goes in when the agent's current step ends" : running ? "Write now: it waits, and goes when this turn ends" : `Reply to ${toWords}, / for commands, @ for files`,
     sendTitle: steers ? "It goes in when the agent's current step ends" : running ? "Queue: it goes when this turn ends" : "Send",
