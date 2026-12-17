@@ -129,7 +129,9 @@ that account's sign-in file, read-only, in the place where the default login's w
 login. What holds for the default sign-in holds for it: the wall and the rule that refuses a request naming the
 sign-in, taking it out before the prompt for a program without a wall. No tool folder (`agent.tools`) and no
 read-only bind (`agent.extra_ro`) may hold or lie in any account's login folder or sign-in file, whichever account an
-agent runs as. An account whose sign-in file is not there runs
+agent runs as. A read-only bind may not hold or lie in any kind's default sign-in either (a Copilot agent is shown
+nothing of `~/.claude`), nor in the home folder's places that hold keys (`~/.ssh`, `~/.config` and the like) or
+Workroom's data folder; each bind is looked at again before every turn, so a link pointed elsewhere later is refused. An account whose sign-in file is not there runs
 with no sign-in, and the program says so; it is never given the default login in its stead. Workroom moves a task
 from one account to another in one case only, the one you set up: an account of `agent.fallback` that reached its
 usage limit (below). It never does for a budget or any other reason, and spreads no work across accounts otherwise. A task made for an account that is no longer in the settings, or no longer named in

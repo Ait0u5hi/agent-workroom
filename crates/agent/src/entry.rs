@@ -394,6 +394,18 @@ impl AgentEntry {
         if let Some(why) = self.hermes.as_ref().and_then(|h| h.problem_now()) {
             return Err(why);
         }
+        for (src, _) in &self.extra_ro {
+            bind_place(
+                src,
+                self.user_home.as_deref(),
+                data,
+                self.login_file.as_deref(),
+                &self.kept,
+            )
+            .map_err(|e| {
+                format!("{e}. Put the folder right, or start the program again with other binds.")
+            })?;
+        }
         for dir in &self.tools {
             let now = tool_folder(
                 &dir.to_string_lossy(),
@@ -749,6 +761,60 @@ fn tool_folder(
     Ok(real)
 }
 
+/// May the source of a read-only bind (`WORKROOM_AGENT_EXTRA_RO`) be shown? As for a tool folder, by its name and by
+/// where it leads: no bind is, holds or lies in a sign-in, the agent's own or any account's (`kept`), the default
+/// sign-in of any kind (whichever kind this agent is: a Copilot agent is shown nothing of Claude Code's), a well-known
+/// folder of the home folder that can hold keys, or this program's data folder. Asked when the program starts and
+/// again before each turn ([`AgentEntry::check_tools`]): a bind is made by its path, and a link on it can be pointed
+/// elsewhere later.
+fn bind_place(
+    src: &str,
+    user_home: Option<&Path>,
+    data: &Path,
+    login_file: Option<&Path>,
+    kept: &[PathBuf],
+) -> Result<(), String> {
+    use crate::accounts::folders_meet;
+    let bad = |why: String| Err(format!("WORKROOM_AGENT_EXTRA_RO: {src} {why}"));
+    let named = Path::new(src);
+    if let Some(place) = login_file
+        .into_iter()
+        .chain(kept.iter().map(PathBuf::as_path))
+        .find(|place| folders_meet(named, place))
+    {
+        return bad(format!(
+            "holds or lies in {}, the sign-in of one of your accounts; an agent is shown nothing of a sign-in",
+            place.display()
+        ));
+    }
+    let Some(home) = user_home else {
+        return bad(
+            "cannot be checked: HOME is not set, so the private folders are not known".into(),
+        );
+    };
+    if let Some(file) = AgentKind::ALL
+        .iter()
+        .filter_map(|k| k.sign_in())
+        .find(|f| folders_meet(named, &home.join(f)))
+    {
+        return bad(format!(
+            "holds or lies in ~/{file}, a sign-in of an agent program; an agent is shown nothing of a sign-in"
+        ));
+    }
+    if let Some(name) = PRIVATE_FOLDERS
+        .iter()
+        .find(|n| folders_meet(named, &home.join(n)))
+    {
+        return bad(format!(
+            "holds or lies in ~/{name}, and agents are shown nothing of that: it can hold keys or sign-ins"
+        ));
+    }
+    if folders_meet(named, data) {
+        return bad("meets the data folder of this program".into());
+    }
+    Ok(())
+}
+
 /// May the program of an MCP server lie here? It is shown to the agent that uses it, so the rules on a tool folder
 /// hold for the one file: not in a place with private files (the well-known folders of the home folder, this
 /// program's data folder), and not the sign-in file or in the login folder of any account (`kept`). It goes by the
@@ -902,19 +968,8 @@ pub fn agent_from_lookup(
         ))?;
         extra_ro.push((src.to_string(), dst.to_string()));
     }
-    // As for a tool folder: no bind shows a sign-in, the agent's own or any account's, or a folder that holds one.
     for (src, _) in &extra_ro {
-        if let Some(place) = login_file
-            .iter()
-            .chain(kept)
-            .find(|place| crate::accounts::folders_meet(Path::new(src), place))
-        {
-            return Err(format!(
-                "WORKROOM_AGENT_EXTRA_RO: {src} holds or lies in {}, the sign-in of one of your accounts; an \
-                 agent is shown nothing of a sign-in",
-                place.display()
-            ));
-        }
+        bind_place(src, home_dir, data, login_file.as_deref(), kept)?;
     }
     let hermes = if kind == AgentKind::Hermes {
         if var(MODEL_SERVER_VAR).is_none() {
@@ -1460,6 +1515,58 @@ mod tests {
                 "{src:?}: {err}"
             );
         }
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_bind_never_shows_another_kinds_sign_in_or_a_private_folder() {
+        let base = people_home();
+        let me = base.join("me");
+        let data = me.join(".local/share/workroom");
+        for d in [".claude", ".copilot", ".gemini/antigravity-cli"] {
+            std::fs::create_dir_all(me.join(d)).unwrap();
+        }
+        std::fs::write(me.join(".claude/.credentials.json"), "{}").unwrap();
+        std::os::unix::fs::symlink(me.join("plain"), me.join("handy")).unwrap();
+        let with = |kind: &str, binds: &str| {
+            let (kind, binds) = (kind.to_string(), binds.to_string());
+            agent_from_lookup(
+                Some(&me),
+                &data,
+                &move |name| match name {
+                    "WORKROOM_AGENT_KIND" => Some(kind.clone()),
+                    "WORKROOM_AGENT_PROGRAM" => Some("/bin/sh".into()),
+                    "WORKROOM_AGENT_LOGIN_FILE" => Some("none".into()),
+                    "WORKROOM_AGENT_EXTRA_RO" => Some(binds.clone()),
+                    _ => None,
+                },
+                &[],
+            )
+        };
+        let bind = |p: &str| format!("{}=/opt/x", me.join(p).display());
+        assert!(with("copilot", &bind("node")).is_ok());
+        // A Copilot agent is shown nothing of Claude Code's sign-in, nor of any folder that holds keys.
+        for (src, why) in [
+            (".claude", "~/.claude"),
+            (".claude/.credentials.json", "~/.claude"),
+            (".gemini/antigravity-cli", "~/.gemini"),
+            (".ssh", "~/.ssh"),
+            ("link-to-keys", "~/.ssh"),
+            (".local/share/workroom", "data folder"),
+            ("", "~/."),
+        ] {
+            let err = with("copilot", &bind(src)).unwrap_err();
+            assert!(err.contains(why), "{src}: {err}");
+        }
+        assert!(with("claude", &bind(".copilot")).is_err());
+        // Before each turn the binds are looked at again: a link pointed elsewhere since is refused.
+        let mut agent = with("copilot", &bind("handy")).unwrap();
+        agent.kind = AgentKind::Copilot;
+        assert_eq!(agent.check_tools(&data), Ok(()));
+        std::fs::remove_file(me.join("handy")).unwrap();
+        std::os::unix::fs::symlink(me.join(".claude"), me.join("handy")).unwrap();
+        let later = agent.check_tools(&data).unwrap_err();
+        assert!(later.contains("~/.claude"), "{later}");
         std::fs::remove_dir_all(base).unwrap();
     }
 
