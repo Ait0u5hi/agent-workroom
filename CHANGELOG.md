@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Adding a project says when build output (`__pycache__`, `node_modules` and the like) is committed already, and how to
+  take it out of git (`git rm -r --cached FOLDER` and a `.gitignore` line); the check no longer promises that a task
+  leaves such output out of its commits, which is true only while nothing in the folder is committed.
 - Finish refused because the project folder has edits in no commit to files the merge would change now says which
   files, and what to do (`git restore --staged --worktree -- FILES` there, or commit them), in place of git's own
   words. It is still refused (409), before anything is tried.

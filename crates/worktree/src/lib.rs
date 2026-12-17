@@ -521,6 +521,21 @@ fn build_folder(path: &str, rust: bool) -> Option<String> {
     None
 }
 
+/// The build-output folders (see [`BUILD_OUTPUT`]) the last commit of `dir` already holds files in, each with how
+/// many. A task does not leave such a folder out of its commits: it is the project's own, and a change there is
+/// committed like any other.
+pub fn tracked_build_output(dir: &Path) -> Result<Vec<(String, usize)>, String> {
+    let rust = dir.join("Cargo.toml").is_file();
+    let listed = git(dir, &["ls-tree", "-r", "--name-only", "-z", "HEAD"])?;
+    let mut found: std::collections::BTreeMap<String, usize> = Default::default();
+    for path in listed.split('\0').filter(|p| !p.is_empty()) {
+        if let Some(folder) = build_folder(path, rust) {
+            *found.entry(folder).or_default() += 1;
+        }
+    }
+    Ok(found.into_iter().collect())
+}
+
 /// The build-output folder that [`commit_work`] leaves `path` out of a commit as, or None when the path would be
 /// committed with the rest. Asks git once per folder; `seen` keeps the answers.
 pub fn build_output_of(

@@ -189,11 +189,62 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
         ),
         Err(e) => check("uncommitted", Level::Warn, e, vec![]),
     });
+    // Build output the last commit already holds: a task commits its changes there like any other file's, so they
+    // come to the base branch with its Finish, and clash with the same files changed by the person's own runs.
+    let tracked = worktree::tracked_build_output(dir).unwrap_or_default();
     let wanted: Vec<(&str, &str)> = kinds
         .iter()
         .flat_map(|k| k.output.iter().map(move |o| (k.name, *o)))
         .collect();
-    if !wanted.is_empty() {
+    if !tracked.is_empty() {
+        let folders: Vec<String> = tracked.iter().map(|(f, _)| format!("{f}/")).collect();
+        let files: usize = tracked.iter().map(|(_, n)| n).sum();
+        let mut lines: Vec<String> = tracked
+            .iter()
+            .map(|(f, _)| {
+                let name = f.rsplit('/').next().unwrap_or(f);
+                if name == "target" {
+                    "/target/".to_string()
+                } else {
+                    format!("{name}/")
+                }
+            })
+            .collect();
+        lines.sort();
+        lines.dedup();
+        // Only the lines the ignore rules do not have yet.
+        lines.retain(|l| {
+            !tracked.iter().any(|(f, _)| {
+                f.rsplit('/').next() == Some(l.trim_matches('/'))
+                    && worktree::ignores(dir, &format!("{f}/x"))
+            })
+        });
+        let mut fix =
+            vec!["Take them out of git, keeping the files on disk, in this folder:".to_string()];
+        fix.extend(
+            tracked
+                .iter()
+                .map(|(f, _)| format!("git rm -r --cached {}", shell_word(f))),
+        );
+        if lines.is_empty() {
+            fix.push("Then commit.".to_string());
+        } else {
+            fix.push("Add these lines to .gitignore, then commit both:".to_string());
+            fix.extend(lines);
+        }
+        out.push(check(
+            "build output",
+            Level::Warn,
+            format!(
+                "{} {} committed already ({files} {}). A task commits its changes to {} like any other file's, so they come with its Finish, and a Finish is refused while your own runs have changed the same files here",
+                list(&folders),
+                if folders.len() == 1 { "is" } else { "are" },
+                if files == 1 { "file" } else { "files" },
+                if files == 1 { "it" } else { "them" },
+            ),
+            fix,
+        ));
+    } else if !wanted.is_empty() {
         let missing: Vec<&str> = wanted
             .iter()
             .filter(|(_, o)| !worktree::ignores(dir, &format!("{o}x")))
@@ -215,7 +266,7 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
                 "build output",
                 Level::Warn,
                 format!(
-                    "The ignore rules do not leave out {}. A task leaves it out of its commits anyway, but your own commits and tools do not",
+                    "The ignore rules do not leave out {}. A task leaves it out of its commits while nothing in it is committed, but your own commits and tools do not",
                     shown(&missing)
                 ),
                 fix,
@@ -261,6 +312,19 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
         (None, false) => {}
     }
     out
+}
+
+/// A path as it is typed after a command in a shell: as it is when it needs no quoting, else in single quotes.
+fn shell_word(path: &str) -> String {
+    if !path.is_empty()
+        && path
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-/+=:@,".contains(&b))
+    {
+        path.to_string()
+    } else {
+        format!("'{}'", path.replace('\'', r"'\''"))
+    }
 }
 
 fn size(bytes: u64) -> String {
@@ -377,6 +441,78 @@ mod tests {
             "{}",
             unc.said
         );
+    }
+
+    #[test]
+    fn build_output_that_is_committed_already_is_said_with_how_to_take_it_out() {
+        let t = repo("py-tracked", &[("app.py", "print(1)\n")]);
+        for d in ["__pycache__", "tests/__pycache__"] {
+            std::fs::create_dir_all(t.0.join(d)).unwrap();
+            std::fs::write(t.0.join(d).join("app.cpython-312.pyc"), "x").unwrap();
+        }
+        std::fs::write(t.0.join("tests/__pycache__/more.pyc"), "x").unwrap();
+        git(&t.0, &["add", "-A"]);
+        git(&t.0, &["commit", "-q", "-m", "with pyc"]);
+        let checks = checks(&t.0, &Ok(()));
+        let out = find(&checks, "build output").unwrap();
+        assert_eq!(out.level, Level::Warn);
+        assert!(
+            out.said.starts_with("__pycache__/ and tests/__pycache__/ are committed already (3 files). A task commits its changes to them like any other file's"),
+            "{}",
+            out.said
+        );
+        assert!(!out.said.contains("anyway"), "{}", out.said);
+        assert_eq!(
+            out.fix,
+            vec![
+                "Take them out of git, keeping the files on disk, in this folder:",
+                "git rm -r --cached __pycache__",
+                "git rm -r --cached tests/__pycache__",
+                "Add these lines to .gitignore, then commit both:",
+                "__pycache__/",
+            ]
+        );
+        // With the ignore rules already leaving them out, only the commit is left to do.
+        std::fs::write(t.0.join(".gitignore"), "__pycache__/\n").unwrap();
+        let checks = super::checks(&t.0, &Ok(()));
+        let out = find(&checks, "build output").unwrap();
+        assert_eq!(out.level, Level::Warn, "{}", out.said);
+        assert_eq!(out.fix.last().unwrap(), "Then commit.");
+        // Taken out as it says, the check passes.
+        git(
+            &t.0,
+            &[
+                "rm",
+                "-r",
+                "-q",
+                "--cached",
+                "__pycache__",
+                "tests/__pycache__",
+            ],
+        );
+        git(&t.0, &["add", ".gitignore"]);
+        git(&t.0, &["commit", "-q", "-m", "no pyc"]);
+        let checks = super::checks(&t.0, &Ok(()));
+        assert_eq!(find(&checks, "build output").unwrap().level, Level::Ok);
+    }
+
+    #[test]
+    fn the_promise_about_build_output_is_what_a_task_commit_does() {
+        // Not ignored and not committed: a task's commit leaves it out, as the check says.
+        let t = repo("py-promise", &[("app.py", "print(1)\n")]);
+        let said = find(&checks(&t.0, &Ok(())), "build output")
+            .unwrap()
+            .said
+            .clone();
+        assert!(
+            said.contains("A task leaves it out of its commits while nothing in it is committed"),
+            "{said}"
+        );
+        std::fs::create_dir(t.0.join("__pycache__")).unwrap();
+        std::fs::write(t.0.join("__pycache__/app.pyc"), "x").unwrap();
+        std::fs::write(t.0.join("app.py"), "print(2)\n").unwrap();
+        let done = worktree::commit_work(&t.0, "work", "agent").unwrap();
+        assert_eq!(done.left_out, vec!["__pycache__".to_string()]);
     }
 
     #[test]
