@@ -79,6 +79,14 @@ intended is never taken in or cut, so damage anywhere else, a line added by hand
 write-ahead logs, etcd, Kafka, Redis, immudb), with the bytes kept as etcd keeps them. It does not guard against
 someone who can change both the file and the database: the anchor copy never did.
 
+The page checks the record every 20 seconds while it is open. That check goes on from the last one that found the
+record intact (`report::verify_since`): when every byte that check read is still there unchanged (a SHA-256 of them,
+read again each time) and the anchor copy holds the same entries up to there, only the entries added since are worked
+out, from where the chain stood. Anything else, and every entry is worked out again. Either way the answer is the one
+`workroom record verify` gives, so an edit anywhere, of any size, is still named at the next check; what is saved is
+working every earlier entry out again (about a second for 100,000 entries, 45 MB, against some 60 ms to read and hash their bytes).
+"Check it all again" on the page, and the command, always work out every entry.
+
 The Agents page (`engine/agents_page.rs`) runs each agent program on the host, outside the sandbox, when the page asks:
 its `--version`, and its own question "am I signed in?" where it has one (`claude auth status`, `agy login --status`).
 Each runs with the person's own home folder, as the program would in their terminal, in the system's temporary folder,
