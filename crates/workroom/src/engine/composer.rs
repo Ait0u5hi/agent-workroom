@@ -663,9 +663,11 @@ impl Engine {
         let task = self.row("tasks", task_id)?;
         // Messages held back after a turn that failed stay held: one written now, with nothing running, goes now.
         let waiting = self.queued(task_id)?;
-        // While the item's account rests after its usage limit, a message waits for the reset, as it waits for a
-        // running turn, and goes by itself then (`rest.rs`).
-        let resting = task["state"] != "new" && self.resting(&self.agent_id(task_id)).is_some();
+        // While the item's account rests after its usage limit, and no account of `agent.fallback` can take the
+        // item, a message waits for the reset, as it waits for a running turn, and goes by itself then (`rest.rs`).
+        let resting = task["state"] != "new"
+            && self.resting(&self.agent_id(task_id)).is_some()
+            && self.fallback_to(task_id).is_none();
         if resting || self.running_session(task_id)?.is_some() {
             if waiting.len() >= MAX_QUEUED {
                 return Err(no(
@@ -875,7 +877,7 @@ impl Engine {
             return;
         }
         // Its account rests: the message waits for the reset, when `resume_tick` sends it.
-        if self.resting(&self.agent_id(task_id)).is_some() {
+        if self.resting(&self.agent_id(task_id)).is_some() && self.fallback_to(task_id).is_none() {
             return;
         }
         let Ok(Some(next)) = self.db(|c| {

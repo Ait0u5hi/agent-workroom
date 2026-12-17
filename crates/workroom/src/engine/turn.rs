@@ -204,6 +204,19 @@ impl Engine {
         } else {
             (s, task)
         };
+        // The item's account rests after its usage limit: where the person listed accounts to go on with
+        // (`agent.fallback`), the item moves to the next one free, in a new conversation.
+        let (s, task) = match self.fall_back(task_id, sid)? {
+            Some(told) => {
+                extra.preface = if extra.preface.is_empty() {
+                    told
+                } else {
+                    format!("{told}\n\n{}", extra.preface)
+                };
+                (self.row("sessions", sid)?, self.row("tasks", task_id)?)
+            }
+            None => (s, task),
+        };
         // The agent's last turn had files put back for a token: it is told first, whoever starts this turn.
         if let Some(note) = self.tokens_note(sid) {
             extra.preface = if extra.preface.is_empty() {
@@ -1678,6 +1691,14 @@ impl Engine {
         }
         if let Some(limit) = &limit {
             let said = self.rest_after(task_id, sid, &self.agent_id(task_id), limit, &ctx.prompt);
+            // Another account of `agent.fallback` is free: the cut turn starts again now, on it, not at the reset.
+            if self.fallback_to(task_id).is_some() {
+                self.drop_resume(task_id);
+                return Some(format!(
+                    "Your last turn was cut off because the account reached its usage limit. Nothing of the work is lost: go on from where it is. The request was:\n\n{}",
+                    ctx.prompt
+                ));
+            }
             self.emit(task_id, sid, "note", json!({"text": said, "error": true}));
             self.set_task(task_id, "idle", &clip_ends(&said, 300));
             return None;

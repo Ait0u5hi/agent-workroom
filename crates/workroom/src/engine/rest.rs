@@ -13,8 +13,12 @@
 //!   runs for the cut one: no check, no workflow outcome, no queued or waiting message. A person who starts a turn
 //!   on the item meanwhile (on another account), or finishes it, takes that over.
 //!
-//! When the program gives no time, the account rests for an hour. Workroom never moves work to another account
-//! because one is resting: that is the person's choice.
+//! When the program gives no time, the account rests for an hour.
+//!
+//! Work moves to another account only where the person said so: `agent.fallback` lists accounts in order, and an
+//! item on one of them whose account rests goes on with the next that does not rest and that the settings offer
+//! (`fall_back`, before each turn), in a new conversation in the same work; the cut turn then starts again at once
+//! instead of at the reset. With no list, or no account free, the item waits for its own account's reset.
 
 use super::*;
 
@@ -93,6 +97,64 @@ impl Engine {
                 r["kind"].as_str().unwrap_or("").to_string(),
             )
         })
+    }
+
+    /// Where an item whose account rests goes on, by `agent.fallback`: the next account of the list after its own
+    /// (going round) that does not rest and that the settings offer for the item's project. None when its account
+    /// does not rest, is not in the list, or no other account can take it.
+    pub(super) fn fallback_to(&self, task_id: i64) -> Option<(String, String, i64)> {
+        let from = self.agent_id(task_id);
+        let (until, _) = self.resting(&from)?;
+        let order = self.agents().fallback.clone();
+        let at = order.iter().position(|a| *a == from)?;
+        let task = self.row("tasks", task_id).ok()?;
+        let project = self
+            .row("projects", task["project_id"].as_i64().unwrap_or(0))
+            .ok()?;
+        let path = project["path"].as_str().unwrap_or("");
+        let to = order[at + 1..]
+            .iter()
+            .chain(order[..at].iter())
+            .find(|a| self.resting(a).is_none() && self.agent_of_kind(path, a).is_some())?;
+        Some((from, to.clone(), until))
+    }
+
+    /// Before a turn: an item whose account rests moves to the account `fallback_to` names, in a new conversation
+    /// in the same work, and the record says so (`task.account_fallback`). Returns what its agent is told first.
+    pub(super) fn fall_back(&self, task_id: i64, sid: i64) -> R<Option<String>> {
+        let Some((from, to, until)) = self.fallback_to(task_id) else {
+            return Ok(None);
+        };
+        self.rec(
+            "workroom",
+            "task.account_fallback",
+            &subject(task_id),
+            json!({"from": from, "to": to, "from_rests_until": until, "session": sid}),
+        )
+        .map_err(|e| no(500, format!("the move to another account could not be written to the record ({e}), so it was not made")))?;
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE tasks SET kind = ?1 WHERE id = ?2",
+                params![to, task_id],
+            )?;
+            // The conversation is kept by the account it was had with: the other account starts a new one.
+            db::exec(
+                c,
+                "UPDATE sessions SET agent_session = '', agent_cost = '' WHERE id = ?1",
+                params![sid],
+            )
+        })?;
+        self.emit(
+            task_id,
+            sid,
+            "note",
+            json!({"text": format!("The account {from} rests until {} after its usage limit, so this item goes on as {to} (agent.fallback), in a new conversation in the same work.", when(until)),
+                "fallback": {"from": from, "to": to}}),
+        );
+        Ok(Some(format!(
+            "This item was moved from the account {from}, which reached its usage limit, to {to}. The conversation so far stayed with {from}: this is a new one, in the same work. Look at what is there before you go on."
+        )))
     }
 
     /// Whether a session's last turn was cut by its account's usage limit and waits to start again.

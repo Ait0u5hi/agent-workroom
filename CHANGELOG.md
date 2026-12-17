@@ -12,6 +12,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - The raw lines that went to and came from agents' programs (the `frames` table, read by nothing in Workroom) are
   kept for 30 days, then forgotten by the same daily look; the database no longer grows with every turn forever.
   What each turn said, its events, stays.
+- `agent.fallback` lists accounts in order. An item whose account reaches its usage limit goes on at once with the
+  next account of the list that does not rest, in a new conversation in the same work, and the record and the item
+  say so. Off by default, when an item waits for its account's reset. This reverses "Workroom never moves work
+  between accounts" for that one case, which you set up.
 - Workflows and Agents: a workflow made or removed, or an agent saved or removed, after you went to another page
   while it was being done, no longer takes you back to it, nor writes over the address you went to.
 - A link to a workflow or agent of another organization keeps it open when the organization this browser had chosen
