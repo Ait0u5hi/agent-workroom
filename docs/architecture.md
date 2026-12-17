@@ -258,10 +258,15 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   "Before you start" names each tool and asks again when one is added or changed.
 - **A program is fenced as the agent is.** It is started by the agent program inside the session's sandbox: the same
   files, and no network but the task's list. Its one file is shown read-only when the sandbox does not show it
-  already, and a path among private files or at any account's sign-in is refused, as for a tool folder.
-- **A remote server widens one task's list by one place.** Its host and port are added to the network list of the
-  entry built for a task whose agent names it (`AgentEntry::with_mcp`), never to the settings' own entries: another
-  agent, or the same project's task without that tool, is refused the place by the proxy. A tool's address that is
+  already, and a path among private files or at any account's sign-in is refused, as for a tool folder. One the
+  sandbox could not run (a name on PATH that links out of what the sandbox shows, a script whose runner it does not
+  show) is refused when the task starts, as the agent program is.
+- **A remote server widens one task's list by one place, and only when its agent is given it.** Its host and port
+  are added to the network list of the entry built for a task whose agent names it (`AgentEntry::with_mcp`), never
+  to the settings' own entries: another agent, or the same project's task without that tool, is refused the place
+  by the proxy. For an ACP agent the place is held back when the sandbox is made, and the session's proxy opens it
+  (`Proxy::allow_also`) only once the program has said at `initialize` that it takes remote servers, before any
+  prompt is sent; a program that does not is not given the tool and is refused its place. A tool's address that is
   this page is refused, as a model server's is.
 - **No key is held.** A table has no key for a header or a secret, and a value shaped like one is refused before it
   is written or recorded. The proxy still adds nothing.

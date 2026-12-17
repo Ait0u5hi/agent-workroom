@@ -211,7 +211,7 @@ impl Engine {
     pub(super) fn live_for(&self, sid: i64, task: &Value, read_only: bool) -> R<Arc<Live>> {
         // The agent chosen for the task, with the project's own network list, tool folders and folders shown, when it
         // has them.
-        let agent = self.agent_of_task(task["id"].as_i64().unwrap_or(0))?;
+        let agent = self.task_agent(task["id"].as_i64().unwrap_or(0))?;
         // Workroom's message tools (`messages.rs`): reached through the sandbox's proxy, so the sandbox has the proxy
         // when they are on, with no place on its list if the agent has none.
         let messages = self.messaging_for(task["id"].as_i64().unwrap_or(0));
@@ -337,8 +337,12 @@ impl Engine {
         let mut start = Start::new(Backend::Bwrap, &agent.id, &dir, &self.cfg.fence_bin);
         start.login_dir = Some(login.clone());
         start.work_read_only = read_only;
-        // A way out is needed for a place on the network list, and for a local-model account's own server.
-        let net = !agent.egress.is_empty() || agent.server.is_some() || messages;
+        // A way out is needed for a place on the network list, and for a local-model account's own server. An ACP
+        // agent's remote tools need one too: their places are held back from the list until the program says at
+        // `initialize` that it takes remote servers (`acp.rs`), and opened on this proxy only then.
+        let held = agent.held_places();
+        let net =
+            !agent.egress.is_empty() || agent.server.is_some() || messages || !held.is_empty();
         start.relay = net;
         start.socat_bridge = net;
         // The bridge's second port only for the message tools, which are reached on it: without them a program of
@@ -494,7 +498,7 @@ impl Engine {
         if let Some(path) = agent.fenced_path() {
             env.insert("PATH".into(), path);
         }
-        if !agent.egress.is_empty() {
+        if !agent.egress.is_empty() || !held.is_empty() {
             for name in ["HTTPS_PROXY", "https_proxy"] {
                 env.insert(
                     name.to_string(),
@@ -581,6 +585,15 @@ impl Engine {
             .mcp
             .iter()
             .map(|m| match (&m.server.transport, &m.bind) {
+                (agent::mcp::Transport::Http { url, host, port }, _)
+                    if held.contains(&(host.clone(), *port)) =>
+                {
+                    format!(
+                        "tool (MCP server) {}: the remote server {url}; {host}:{port} is opened for it only once the \
+                         agent program says it takes remote tools",
+                        m.server.id
+                    )
+                }
                 (agent::mcp::Transport::Http { url, host, port }, _) => format!(
                     "tool (MCP server) {}: the remote server {url}; {host}:{port} is on this task's network list for it",
                     m.server.id

@@ -120,6 +120,26 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   items that ended while the item's agent was at work set the list off at once: its `start_agent` was refused over
   the running turn and the item was left waiting for you, its command ran while the agent wrote, and the list never
   came again.
+- An ACP agent that does not take remote tools (MCP servers over HTTPS) no longer reaches their places. Before,
+  the place of every remote tool its named agent lists was on its sandbox's network list although the tool was not
+  given to it, so its commands could reach that host. The place is now opened only once the program says at
+  `initialize` that it takes remote tools, the conversation says so, and the record has `session.network_opened`.
+- A turn of an ACP agent whose tools cannot be given to it when its conversation opens (a tool taken out of the
+  settings just then) ends with the reason. Before, the conversation was opened with no tools at all.
+- A task whose tool (MCP server) is gone from the settings, or whose tool's program is missing, no longer loses
+  who its agent is: its mode can still be changed, checks run, and the record and commits name its own agent, not
+  the default one. Only its turns stay refused until the tool is back.
+- A tool (MCP server) the sandbox could not run stops its task with the reason, as the agent program does: a
+  bare name whose file is a link into a home folder (an npm or nvm install linked into `/usr/local/bin`), or a script
+  whose runner (`#!/usr/bin/env node`) is in neither `/usr` nor a tool folder. Before, the task started and the tool
+  failed inside the sandbox without a word. The agent program's own check follows links the same way.
+- "Before you start" writes a tool's word or variable in quotes when it holds a space, a comma or another sign, so
+  a change that only moved words between arguments, or between variables, asks again instead of reading the same.
+- Changing or removing a tool (MCP server) takes out every "Always allow" answer for its tools, in tasks and
+  projects: such an answer was given for what the tool was, and held for a new program or address under the same id.
+  The record of the change says how many were taken out.
+- A tool (MCP server) changed from a program to a remote one in Settings is saved. The page sends the program's
+  field empty with the address, and the change was refused because the program's words and variables were kept.
 - The network proxy no longer joins a listed name to an address of this machine, a link-local address (a cloud's
   metadata service) or a multicast one. Before, a listed domain whose DNS answer became 127.0.0.1 opened a tunnel to
   this machine, Workroom's own page included, which trusts this user's programs without a password. An address

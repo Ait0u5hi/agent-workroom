@@ -62,7 +62,7 @@ use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 const MAX_HEAD: usize = 8192;
@@ -244,6 +244,9 @@ pub struct Proxy {
     /// at the path is then that proxy's, and this one leaves it.
     made: Option<(u64, u64)>,
     counts: Counts,
+    /// The places a tunnel may go to. It only grows ([`Proxy::allow_also`]); each connection reads it once, when
+    /// it is taken.
+    allow: Arc<RwLock<Vec<(String, u16)>>>,
 }
 
 /// The device and inode of the file at `path`, without following a link.
@@ -1255,7 +1258,8 @@ impl Proxy {
         let stop = Arc::new(AtomicBool::new(false));
         let counts: Counts = Arc::new(Mutex::new(BTreeMap::new()));
         let (stop2, counts2) = (stop.clone(), counts.clone());
-        let allow = Arc::new(allow);
+        let allow = Arc::new(RwLock::new(allow));
+        let allowed = allow.clone();
         let server = Arc::new(server);
         let local = Arc::new(local);
         let open = Arc::new(AtomicUsize::new(0));
@@ -1273,7 +1277,8 @@ impl Proxy {
                             );
                             continue;
                         }
-                        let (allow, counts, open) = (allow.clone(), counts2.clone(), open.clone());
+                        let allow = allow.read().unwrap_or_else(|e| e.into_inner()).clone();
+                        let (counts, open) = (counts2.clone(), open.clone());
                         let (server, local) = (server.clone(), local.clone());
                         open.fetch_add(1, Ordering::Relaxed);
                         std::thread::spawn(move || {
@@ -1298,7 +1303,20 @@ impl Proxy {
             path: sock.to_path_buf(),
             made,
             counts,
+            allow: allowed,
         })
+    }
+
+    /// More places a tunnel may go to, from the next connection on: a place that is known only once the program
+    /// in the sandbox has said what it takes (a remote tool of an agent that speaks ACP). Nothing is ever taken
+    /// off the list here; a narrower list is a new proxy.
+    pub fn allow_also(&self, places: &[(String, u16)]) {
+        let mut allow = self.allow.write().unwrap_or_else(|e| e.into_inner());
+        for place in places {
+            if !allow.contains(place) {
+                allow.push(place.clone());
+            }
+        }
     }
 
     /// The counts so far: for each place, how many requests passed and how many were refused.
@@ -1474,6 +1492,33 @@ mod tests {
         assert!(
             !sock.exists(),
             "the socket file is removed when the proxy ends"
+        );
+    }
+
+    /// A place known only once the program in the sandbox has said what it takes is refused until it is allowed,
+    /// and reached from then on.
+    #[test]
+    fn a_place_allowed_later_is_refused_until_then() {
+        let far = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = far.local_addr().unwrap().port();
+        std::thread::spawn(move || for _ in far.incoming() {});
+        let place = Place::new("later");
+        let sock = place.0.join("relay.sock");
+        let proxy = Proxy::start(&sock, vec![("example.com".into(), 443)]).unwrap();
+        let connect = format!("CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\n");
+        assert_eq!(ask(&sock, &connect).0, "HTTP/1.1 403 Forbidden");
+        proxy.allow_also(&[("127.0.0.1".into(), port), ("127.0.0.1".into(), port)]);
+        assert_eq!(
+            ask(&sock, &connect).0,
+            "HTTP/1.1 200 Connection established"
+        );
+        assert_eq!(
+            *proxy.allow.read().unwrap(),
+            vec![
+                ("example.com".to_string(), 443),
+                ("127.0.0.1".to_string(), port)
+            ],
+            "a place is listed once"
         );
     }
 
