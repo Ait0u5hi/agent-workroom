@@ -2016,6 +2016,17 @@ def accounts(base, others):
         h.ok("POST", f"/api/tasks/{t2}/start")
         check("sign-in read: default sign-in" in says(h.wait(t2, idle)), "the default login still runs")
         h.kill(signal.SIGTERM)
+
+        # agent.kinds in the environment wins over the file's: an account it names is not removed, with why.
+        cfg.write_text(cfg.read_text() + '\n[accounts.z]\nkind = "claude"\nlogin_dir = "~/logins/z"\n')
+        kept = cfg.read_text()
+        he = Workroom(base / "h-acct-env", {"WORKROOM_CONFIG": str(cfg), "HOME": str(me), "WORKROOM_AGENT_KINDS": "z"})
+        he.env.pop("WORKROOM_AGENT_LOGIN_FILE")
+        he.start(); others.append(he)
+        status, said = he.call("POST", "/api/accounts/z/remove")
+        check(status == 409 and "WORKROOM_AGENT_KINDS" in said.get("error", "") and cfg.read_text() == kept,
+              "an account that agent.kinds names in the environment is not removed, and the answer says where it is named", str(said))
+        he.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the account checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")
 

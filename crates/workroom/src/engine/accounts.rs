@@ -473,6 +473,21 @@ impl Engine {
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
         let before = Settings::load().map_err(unusable)?;
         let was = self.written(&before, id)?;
+        // agent.kinds as the program reads it: a list in its environment wins over the file's, and Workroom does not
+        // change its own environment. Taken out of the file alone, the account would still be named, and the
+        // settings refused.
+        if let Some((named, settings::Source::Environment)) = before.get("agent.kinds") {
+            if named.split(',').map(str::trim).any(|w| w == id) {
+                return Err(no(
+                    409,
+                    format!(
+                        "the account {id} is named in agent.kinds by the environment variable WORKROOM_AGENT_KINDS, \
+                         which Workroom does not change: take {id} out of it and start Workroom again, then remove \
+                         the account"
+                    ),
+                ));
+            }
+        }
         let mut after = before.clone();
         after.put_account(id, None);
         if let Some(named) = before.file_value("agent.kinds") {

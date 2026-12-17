@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Removing an account that `WORKROOM_AGENT_KINDS` in Workroom's environment names says so, instead of failing with
+  "agent.kinds: ... (got ID)": the environment wins over the file, and Workroom does not change it.
 - An account changed to another program shows that program's models and modes in the reply box, not the old one's,
   and a removed account's menus are forgotten.
 - An account's kind, or an ACP account's program, is no longer changed while an item runs as it or a named agent names
