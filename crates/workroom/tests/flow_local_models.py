@@ -297,6 +297,19 @@ def local_models(base, others):
         h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
         check(h.ok("GET", "/api/state")["consent_needed"] is False, "once read, the state says nothing waits")
 
+        # A budget in dollars for an account on a model server of one's own could never count a turn: refused, and the
+        # form is told so for each account before it asks. One in turns is taken.
+        s_usd, usd = h.call("POST", "/api/budgets", {"id": "local-usd", "scope": "account:local", "measure": "usd", "limit": "5", "period": "month"})
+        took = h.ok("POST", "/api/budgets", {"id": "local-turns", "scope": "account:local", "measure": "turns", "limit": "50", "period": "day"})
+        s_chg, chg = h.call("POST", "/api/budgets/local-turns", {"measure": "usd"})
+        cannot = h.ok("GET", "/api/budgets")["cannot"]
+        check(s_usd == 400 and "could never count a turn" in usd.get("error", "") and "Local Qwen" in usd["error"] and "turns" in usd["error"]
+              and took["ok"] and s_chg == 400 and "could never count" in chg.get("error", "") and "local-usd" not in cfg.read_text()
+              and cannot["local"]["usd_refused"] is True and "model server of your own" in cannot["local"]["usd"] and cannot["local"]["tokens"] is None,
+              "a dollar budget for a model-server account is refused, made or changed, with the measure that counts; the budgets view says so for each account",
+              f"{s_usd} {usd} {s_chg} {chg} {json.dumps(cannot)[:300]}")
+        h.ok("POST", "/api/budgets/local-turns/remove", {})
+
         # A server that is gone: the turn says so, and the request is counted as one that did not pass.
         server.close()
         h.ok("POST", f"/api/tasks/{tl}/prompt", {"text": "model again"})

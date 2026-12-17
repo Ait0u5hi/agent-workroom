@@ -59,8 +59,8 @@ pub const KEYS: [&str; 7] = [
     "schedules",
 ];
 /// What a schedule may say.
-pub const SCHEDULE_KEYS: [&str; 8] = [
-    "id", "cron", "tz", "title", "prompt", "project", "agent", "overlap",
+pub const SCHEDULE_KEYS: [&str; 9] = [
+    "id", "cron", "tz", "title", "prompt", "project", "agent", "overlap", "step",
 ];
 /// What a schedule does when the item it made last has not ended: `skip` this time, or `allow` a second one.
 pub const OVERLAPS: [&str; 2] = ["skip", "allow"];
@@ -295,6 +295,8 @@ pub struct Schedule {
     pub agent: String,
     /// `skip` or `allow`.
     pub overlap: String,
+    /// The step its items are made in, whose `enter` list then runs; empty: the workflow's `start`.
+    pub step: String,
     pub line: usize,
 }
 
@@ -302,7 +304,7 @@ impl Schedule {
     pub fn json(&self) -> Value {
         json!({"id": self.id, "cron": self.cron, "tz": if self.tz.is_empty() { "UTC" } else { &self.tz },
             "title": self.title, "prompt": self.prompt, "project": self.project, "agent": self.agent,
-            "overlap": self.overlap, "line": self.line})
+            "overlap": self.overlap, "step": if self.step.is_empty() { Value::Null } else { json!(self.step) }, "line": self.line})
     }
 }
 
@@ -1032,6 +1034,7 @@ impl Reader {
                         }
                     }),
                 "agent" => self.word(v, "agent").map(|t| s.agent = t),
+                "step" => self.word(v, "a schedule's step").map(|t| s.step = t),
                 "overlap" => self.text(v, "overlap").and_then(|t| {
                     if OVERLAPS.contains(&t.as_str()) {
                         s.overlap = t;
@@ -1374,6 +1377,29 @@ pub fn parse(stem: &str, text: &str) -> Result<Parsed, Vec<Said>> {
             start.map_or(0, |e| e.value.line),
             format!("start names the step {:?}, which is not there", w.start),
         );
+    }
+    // A schedule's step is one a person could move an item into: there, not final, and not one only a move of the
+    // workflow's own leads to.
+    for sc in &w.schedules {
+        if sc.step.is_empty() {
+            continue;
+        }
+        match w.steps.iter().find(|s| s.id == sc.step) {
+            None => r.no(
+                sc.line,
+                format!("the schedule {:?} names the step {:?}, which is not there", sc.id, sc.step),
+            ),
+            Some(s) if !s.manual || s.is_final() => r.no(
+                sc.line,
+                format!(
+                    "the schedule {:?} makes its items in {:?}, a step {}: name a step an item may be moved into",
+                    sc.id,
+                    sc.step,
+                    if s.manual { "that ends the work" } else { "only the workflow's own moves lead to (manual: false)" }
+                ),
+            ),
+            Some(_) => {}
+        }
     }
     for s in &w.steps {
         let mut missing = |what: String, to: &str| {
@@ -2061,6 +2087,37 @@ steps:
                 .map(Said::line_text)
                 .collect::<Vec<_>>()
                 .join(" | "),
+        }
+    }
+
+    #[test]
+    fn a_schedule_may_name_the_step_its_items_are_made_in() {
+        let head = "schema: 1\nid: daily\nname: Daily\nstart: todo\nsteps:\n  - id: todo\n    name: To do\n    category: backlog\n  \
+                    - id: work\n    name: Working\n    category: active\n  - id: check\n    name: Checking\n    category: active\n    \
+                    manual: false\n  - id: done\n    name: Done\n    category: done\n";
+        let with = |step: &str| {
+            format!("{head}schedules:\n  - id: s\n    cron: \"0 9 * * *\"\n    title: T\n    project: p\n    step: {step}\n")
+        };
+        let w = parse("daily", &with("work")).unwrap().workflow;
+        assert_eq!(w.schedules[0].step, "work");
+        assert_eq!(w.json()["schedules"][0]["step"], "work");
+        let plain = parse("daily", &with("todo").replace("    step: todo\n", ""))
+            .unwrap()
+            .workflow;
+        assert!(
+            plain.schedules[0].step.is_empty() && plain.json()["schedules"][0]["step"].is_null()
+        );
+        for (step, said) in [
+            ("nowhere", "names the step \"nowhere\", which is not there"),
+            (
+                "check",
+                "only the workflow's own moves lead to (manual: false)",
+            ),
+            ("done", "a step that ends the work"),
+            ("Not A Word", "must be"),
+        ] {
+            let got = refusal("daily", &with(step));
+            assert!(got.contains(said), "{step}: {got}");
         }
     }
 

@@ -307,6 +307,11 @@ impl Engine {
                 .map(str::trim)
                 .filter(|s| !s.is_empty()),
             chat,
+            // The step it is made in, when its maker names one (a schedule's `step:`, or `"step"` here).
+            body["step"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !chat),
         )?;
         let id = self.db(|c| {
             db::insert(

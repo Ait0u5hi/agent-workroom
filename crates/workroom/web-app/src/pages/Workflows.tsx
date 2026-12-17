@@ -173,10 +173,14 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
   const [source, setSource] = useState("");
   const [why, setWhy] = useState("");
   const [busy, setBusy] = useState(false);
+  // The command that tests the work, for an example that takes one: what this organization's projects already check
+  // with, until the person writes another (null: not touched).
+  const [check, setCheck] = useState<string | null>(null);
+  const st = useAppState();
   const examples = useWorkflowExamples().data?.examples ?? [];
   const agentsQ = useOrgAgents(org);
   // Read the agents afresh each time: what the example would add depends on them, and one may be made elsewhere.
-  useEffect(() => { if (open) { setName(""); setSource(from ?? ""); setWhy(""); setRunsAs(""); void agentsQ.refetch(); } }, [open, from]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open) { setName(""); setSource(from ?? ""); setWhy(""); setRunsAs(""); setCheck(null); void agentsQ.refetch(); } }, [open, from]); // eslint-disable-line react-hooks/exhaustive-deps
   const ids = (q.data?.workflows ?? []).map((w) => w.id);
   const options: PickOption[] = [
     { value: "", label: "Blank", description: "one step, nothing else" },
@@ -189,6 +193,9 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
   const sourceQ = useQuery<WorkflowView>({ queryKey: ["workflow", org, source], enabled: open && copying,
     queryFn: () => api("GET", `/api/orgs/${enc(org)}/workflows/${enc(source)}`) });
   const schedules = copying ? sourceQ.data?.workflow?.schedules?.length ?? 0 : 0;
+  const projectCheck = ((st?.projects ?? []) as { org?: string; check_command?: string }[])
+    .find((p) => (p.org || "default") === org && (p.check_command ?? "").trim())?.check_command?.trim() ?? "";
+  const checkText = check ?? projectCheck;
   // What choosing the example adds besides the workflow: the agents and prompt files the organization has not got.
   const have = new Set((agentsQ.data?.agents ?? []).map((a) => a.id));
   const newAgents = example ? example.agents.filter((a) => !have.has(a.id)) : [];
@@ -218,7 +225,8 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
     let text = blankText(id, n);
     try {
       if (example) {
-        const r = await api("POST", `/api/orgs/${enc(org)}/workflow-examples/${enc(example.id)}`, { id, name: n, ...(chosen && newAgents.length ? { account: chosen.id } : {}) });
+        const r = await api("POST", `/api/orgs/${enc(org)}/workflow-examples/${enc(example.id)}`, { id, name: n, ...(chosen && newAgents.length ? { account: chosen.id } : {}),
+          ...(example.takes_check && checkText.trim() ? { check: checkText.trim() } : {}) });
         const made = [...(r.agents ?? []).filter((a: { made: boolean }) => a.made).map((a: { id: string }) => `agent ${a.id}`),
           ...(r.prompts ?? []).filter((p: { made: boolean }) => p.made).map((p: { path: string }) => p.path)];
         toast(made.length ? `Made ${n}, with ${made.join(", ")}.` : `Made ${n}.`);
@@ -258,6 +266,14 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
           </p>
         )}
       </div>
+      {example?.takes_check && (
+        <Field id="wf-new-check" label="Command that tests the work" optional
+          hint={checkText.trim()
+            ? "A step of its own runs it after each build. If it passes, the reviewer is shown its output; if it fails, the work goes back to the builder with what it printed."
+            : "Optional, and you can add it later. Without one, nothing runs the tests, and the reviewer, which only reads, is shown no test results."}>
+          {(p) => <TextInput {...p} name="check" mono value={checkText} placeholder="make test" onChange={(e) => { setCheck(e.target.value); setWhy(""); }} />}
+        </Field>
+      )}
       {schedules > 0 && (
         <p id="wf-new-schedules" className="text-xs text-muted-foreground">
           {`Its ${schedules === 1 ? "schedule is" : `${schedules} schedules are`} copied as comments, off: each would fire from both files. Take the # off in the copy to fire ${schedules === 1 ? "it" : "them"} from there instead.`}

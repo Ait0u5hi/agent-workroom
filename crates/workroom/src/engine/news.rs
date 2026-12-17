@@ -104,6 +104,12 @@ mod tests {
             assert!(
                 !e["title"].as_str().unwrap().is_empty() && !e["body"].as_str().unwrap().is_empty()
             );
+            // The entry is told as a notice, whose words are cut past this length.
+            assert!(
+                e["body"].as_str().unwrap().len() <= crate::engine::notices::MAX_BODY,
+                "{} is longer than a notice shows whole",
+                e["id"]
+            );
             assert!(e["moved"].as_array().is_some_and(|m| m
                 .iter()
                 .all(|x| x["was"].is_string() && x["now"].is_string())));

@@ -83,6 +83,11 @@ A turn belongs to the period it started in. A file with a budget that cannot be 
 number, a scope that is none of the four) is refused as a whole, as with any other setting: a typo is not read as
 no limit. A running Workroom that finds its file in that state keeps the budgets it had and says so.
 
+A budget in `usd` for an account that runs Claude Code on a model server of your own is refused when it is added or
+changed, on the page and over the API: such a server has no price, so no cost is kept for its turns and the budget
+could never count one. Count its `turns` or `tokens` instead. (An ACP program's cost is optional, so a budget in
+`usd` for one is saved, and says when it cannot count.) The page's form starts on turns for such an account.
+
 ## What happens before a turn
 
 Every turn of an agent starts in one place, whoever asks for it: your message, a workflow's `start_agent`, or
@@ -131,7 +136,7 @@ Only you lift a stop:
 
 | Request | What it does |
 |---|---|
-| `GET /api/budgets` | Each budget with `spent`, `limit`, `percent`, `state` (`ok`, `warn`, `stopped`, or `allowed` when turns you allowed are left), `turns`, `period_start` and `period_end` (seconds since 1970, and as text), `allowed_turns_left`, and `unmeasured`: the turns it counts that reported nothing of its measure, by account, with why. `spent` and `percent` are `null` when nothing at all was reported. `cannot_measure` is there when the budget is for an account whose program is not expected to report its measure. An `item` budget has `items` instead, each item with its own numbers |
+| `GET /api/budgets` | Each budget with `spent`, `limit`, `percent`, `state` (`ok`, `warn`, `stopped`, or `allowed` when turns you allowed are left), `turns`, `period_start` and `period_end` (seconds since 1970, and as text), `allowed_turns_left`, and `unmeasured`: the turns it counts that reported nothing of its measure, by account, with why. `spent` and `percent` are `null` when nothing at all was reported. `cannot_measure` is there when the budget is for an account whose program is not expected to report its measure. An `item` budget has `items` instead, each item with its own numbers. Beside the list, `cannot` says for each account offered for tasks why `usd` or `tokens` cannot count its turns (`null` when they can), and `usd_refused` when a budget in dollars for it is refused |
 | `POST /api/budgets` | Add one: `{"id", "scope", "measure", "limit", "period", "tz", "warn_at"}` |
 | `POST /api/budgets/ID` | Change one; a key left out stays as it is |
 | `POST /api/budgets/ID/remove` | Take one out of the file. The meter keeps what it counted |

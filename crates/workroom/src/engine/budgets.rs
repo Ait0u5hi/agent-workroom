@@ -52,6 +52,27 @@ fn expected_missing(agent: &AgentEntry, measure: Measure) -> Option<String> {
     }
 }
 
+/// Why a budget in `measure` for this agent's account could never count a turn, when that is certain before any
+/// turn: Claude Code on a model server of the person's own never keeps a cost. (An ACP program's cost is optional:
+/// it may report one, so such a budget is saved and says when it cannot count.)
+fn refused_measure(agent: &AgentEntry, measure: Measure) -> Option<String> {
+    match (measure, agent.kind.protocol()) {
+        (Measure::Usd, Protocol::Acp) => None,
+        (Measure::Usd, _) => agent.server.as_ref().map(|_| {
+            "it runs on a model server of your own, which has no price: no cost is kept for its turns".to_string()
+        }),
+        _ => None,
+    }
+}
+
+/// The agent an account id names, among those offered for tasks now.
+fn agent_of_account<'a>(agents: &'a crate::settings::Agents, id: &str) -> Option<&'a AgentEntry> {
+    std::iter::once(&agents.every)
+        .chain(agents.projects.values())
+        .chain(agents.choices.values())
+        .find(|a| a.id == id)
+}
+
 fn no_acp_tokens(name: &str) -> String {
     format!(
         "{name} reports no tokens for a turn: the Agent Client Protocol's settled part says how full the \
@@ -522,10 +543,7 @@ impl Engine {
             let mut v = self.db(|c| budgets::view(c, b, now))?;
             // An account's budget whose program is not expected to report its measure says so before any turn.
             if let budgets::Scope::Account(id) = &b.scope {
-                let agent = std::iter::once(&agents.every)
-                    .chain(agents.projects.values())
-                    .chain(agents.choices.values())
-                    .find(|a| a.id == *id);
+                let agent = agent_of_account(&agents, id);
                 let known = agent.is_some()
                     || agents.account(id).is_some()
                     || AgentKind::of_default_login(id).is_some();
@@ -550,8 +568,23 @@ impl Engine {
             }
             out.push(v);
         }
+        // For the form: which measure each account offered for tasks cannot be counted, and why, before any turn.
+        let mut cannot = serde_json::Map::new();
+        for a in std::iter::once(&agents.every)
+            .chain(agents.projects.values())
+            .chain(agents.choices.values())
+        {
+            let why = |m: Measure| expected_missing(a, m).map_or(Value::Null, |w| json!(w));
+            let refused = |m: Measure| json!(refused_measure(a, m).is_some());
+            cannot.insert(
+                a.id.clone(),
+                json!({"usd": why(Measure::Usd), "tokens": why(Measure::Tokens),
+                    "usd_refused": refused(Measure::Usd), "tokens_refused": refused(Measure::Tokens)}),
+            );
+        }
         Ok(json!({
             "budgets": out,
+            "cannot": cannot,
             "file": settings::file_path().map(|p| p.display().to_string()),
             "keys": BUDGET_KEYS,
             "problem": self.agents_problem(),
@@ -585,6 +618,29 @@ impl Engine {
             "note": "Sums are of what the agent programs reported. A turn that reported no cost or no tokens is counted beside them, not as 0."}))
     }
 
+    /// An account's budget in a measure its program never reports could never count a turn: refused, with the
+    /// measure that can. Only where that is certain before any turn (`refused_measure`); a measure a program may
+    /// or may not report is saved, and the budget's row says when it cannot count.
+    fn measurable(&self, b: &Budget) -> R<()> {
+        let budgets::Scope::Account(id) = &b.scope else {
+            return Ok(());
+        };
+        let agents = self.agents();
+        let Some(agent) = agent_of_account(&agents, id) else {
+            return Ok(());
+        };
+        match refused_measure(agent, b.measure) {
+            Some(why) => Err(no(
+                400,
+                format!(
+                    "not saved: a budget in dollars for {} could never count a turn: {why}. Count its turns or tokens instead",
+                    agents.name_of(agent)
+                ),
+            )),
+            None => Ok(()),
+        }
+    }
+
     fn save_budgets(
         self: &Arc<Self>,
         before: &Settings,
@@ -611,6 +667,7 @@ impl Engine {
         let text = text_of(body, None);
         let budget =
             Budget::parse(&id, &text).map_err(|why| no(400, format!("not saved: {why}")))?;
+        self.measurable(&budget)?;
         let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         if before.budget_text(&id).is_some() {
@@ -639,6 +696,7 @@ impl Engine {
         if Budget::parse(id, &was).is_ok_and(|w| w == budget) {
             return Ok(json!({"ok": true, "same": true, "budget": budget.json()}));
         }
+        self.measurable(&budget)?;
         let mut after = before.clone();
         after.put_budget(id, Some(&text));
         let mut detail = budget.json();

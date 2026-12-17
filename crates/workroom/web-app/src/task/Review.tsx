@@ -75,6 +75,9 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
   const said = [...v.events].reverse().find((e: any) => e.kind === "say" && author.includes(e.session_id));
   const spent = (v.turns ?? []).reduce((n: number, t: any) => n + Math.max(0, (t.ended_ts || t.started_ts) - t.started_ts), 0);
   const c = v.check;
+  // The last command a step of its workflow ran on the item (the tests, say), when one did.
+  const ran: Ran | null = v.workflow?.command ?? null;
+  const stepName = (id: string) => (v.workflow?.steps ?? []).find((x: any) => x.id === id)?.name ?? id;
   const verified = useVerified().data;
   const head = short(looked ?? "").slice(0, 7);
   const bar = (key: string, cls: string, label: string) => <button id={`fin-${key === "merge" ? "merge" : key}`} className={cls || undefined} type="button" hidden={!show[key]} onClick={() => void actions[key]()}>{label}</button>;
@@ -121,7 +124,8 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
           {chat ? null : <>
           <h4 className="rv-h">How it was tested</h4>
           <div id="rv-tested" className="small">
-            {!project.check_command ? <div className="dim">No check command for this project. Set one in Tasks, under Projects, and Workroom runs it on the work after each turn.</div>
+            {ran && <WorkflowCommand ran={ran} step={stepName(ran.step)} current={ran.head === diff?.head} />}
+            {!project.check_command ? (ran ? null : <div className="dim">No command tested this work: its workflow ran none, and this project has no check command. Set one in Tasks, under Projects, and Workroom runs it on the work after each turn.</div>)
               : !c ? <><div className="dim">Check </div><span className="mono">{project.check_command}</span><span className="dim">: not run yet.</span></>
               : <><div><CheckPill c={{ ...c, current: c.head === diff?.head }} /></div><div className="mono dim">{`$ ${c.command}`}</div>
                 <div className="dim">{`${c.head === diff?.head ? "on the commit you read" : `on ${short(c.head).slice(0, 7)}, not the commit you read`}${c.state === "running" ? "" : ` · ${seconds(c.duration_ms)}`}${c.why ? ` · ${c.why}` : ""}`}</div>
@@ -136,5 +140,22 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
         </div>
       </div>
     </section>
+  );
+}
+
+type Ran = { step: string; head: string; result: string; run: string[]; exit_code: number | null; duration_ms: number; why: string; output: string; ts: number };
+const RAN_WORDS: Record<string, string> = { ok: "passed", failed: "failed", stopped: "stopped", "not run": "could not run" };
+
+/** What a step of the item's workflow ran on it, as "How it was tested" says it: the command, its result, on which
+ *  commit, and the end of its output when it did not pass. */
+function WorkflowCommand({ ran, step, current }: { ran: Ran; step: string; current: boolean }) {
+  const shown = ran.run.length >= 3 && ran.run[0] === "sh" && ran.run[1] === "-c" ? ran.run.slice(2).join(" ") : ran.run.join(" ");
+  return (
+    <div id="rv-workflow-command" data-result={ran.result} className="grid gap-1">
+      <div>{`The step ${step} ran a command: ${RAN_WORDS[ran.result] ?? ran.result}${ran.why ? ` (${ran.why})` : ""}`}</div>
+      <div className="mono dim">{`$ ${shown}`}</div>
+      <div className="dim">{`${current ? "on the commit you read" : `on ${short(ran.head).slice(0, 7)}, not the commit you read`} · ${seconds(ran.duration_ms)}`}</div>
+      {ran.output && ran.result !== "ok" ? <pre className="step-out">{ran.output.split("\n").slice(-12).join("\n")}</pre> : null}
+    </div>
   );
 }

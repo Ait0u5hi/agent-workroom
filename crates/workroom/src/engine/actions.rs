@@ -2003,7 +2003,9 @@ impl Engine {
         self.flow_keep(
             task_id,
             "command",
-            &json!({"step": at.step_id(), "head": head, "result": result, "told": told, "told_all": all, "ts": now()}),
+            &json!({"step": at.step_id(), "head": head, "result": result, "told": told, "told_all": all, "ts": now(),
+                "run": run, "exit_code": exit_code, "duration_ms": ms, "why": clip(&why, 600),
+                "output": tail(&output, MAX_COMMAND_OUTPUT_TOLD)}),
         );
         chain.command = Some(match chain.command.take() {
             Some(earlier) => format!("{earlier}\n\n{told}"),
@@ -2540,6 +2542,15 @@ impl Engine {
         v["reply_to"] = self.reply_to(task);
         // What the agent of the last finished turn said, without its outcome line.
         v["note"] = self.flow_kept(task_id, "note");
+        // The last command a step of its workflow ran on it (the tests, say): what Review & finish shows under
+        // "How it was tested", beside or instead of the project's own check. What the agent was told stays out.
+        v["command"] = match self.flow_kept(task_id, "command") {
+            c if c.is_object() && c["run"].is_array() => {
+                json!({"step": c["step"], "head": c["head"], "result": c["result"], "run": c["run"], "exit_code": c["exit_code"],
+                    "duration_ms": c["duration_ms"], "why": c["why"], "output": c["output"], "ts": c["ts"]})
+            }
+            _ => Value::Null,
+        };
         // The reason the person gave with an outcome they chose or a move they made, until an agent has been told it.
         v["choice"] = match self.flow_kept(task_id, "choice") {
             c if c["message"].as_str().is_some_and(|m| !m.is_empty()) => c,
