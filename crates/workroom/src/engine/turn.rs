@@ -1,6 +1,7 @@
 //! A turn: one run of the agent program, from the prompt to the commit of what it wrote.
 
 use super::*;
+use std::sync::atomic::AtomicU64;
 
 /// In plan mode the author changes no file, whatever the rules and grants say: the request is refused before them.
 pub(super) fn plan_refuses(ctx: &TurnCtx, tool: &str) -> Option<&'static str> {
@@ -11,6 +12,15 @@ pub(super) fn plan_refuses(ctx: &TurnCtx, tool: &str) -> Option<&'static str> {
 
 /// In a turn that may only read the work (`access: read` on the task's step) a request to change a file, or to run
 /// a command that does more than read, is refused before the rules and grants, whatever they say.
+/// How often a running turn is looked at for `agent.quiet_minutes`.
+const QUIET_LOOK_MS: u64 = 2000;
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
 pub(super) fn reading_refuses(
     ctx: &TurnCtx,
     tool: &str,
@@ -109,6 +119,10 @@ impl Engine {
         agent.check_tools(&self.home).map_err(|e| no(409, e))?;
         // The person's budgets, before anything is made for the turn: one that is used up refuses it here.
         self.budget_gate(&task, &agent, by)?;
+        // An account resting after its usage limit refuses the turn too, saying until when.
+        self.rest_gate(task_id, &agent.id)?;
+        // A turn that starts on the item takes over from one its account's limit cut, which then does not start again.
+        self.drop_resume(task_id);
         let live = self.live_for(sid, &task, read_only)?;
         live.stop_asked.store(false, Ordering::SeqCst);
         live.lingered.store(false, Ordering::SeqCst);
@@ -223,6 +237,10 @@ impl Engine {
                             me.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("The turn could not be started again: {}", e.text), "error": true}));
                             me.set_task(ctx.task_id, "idle", &e.text);
                         }
+                    } else if me.waits_for_reset(ctx.sid) {
+                        // Cut by the account's usage limit: the turn starts again once the limit resets, and what
+                        // follows a turn (the check, the workflow, waiting messages) follows that one.
+                        return;
                     } else {
                         // The project's check, on what this turn committed.
                         me.check_after_turn(ctx.task_id);
@@ -667,6 +685,38 @@ impl Engine {
                 }
             })
         });
+        // A program that sends nothing for `agent.quiet_minutes`, while no request of its waits for the person, is
+        // ended: a turn that hangs (a model server that stopped answering, a program stuck on its own) would otherwise
+        // hold its sandbox and its item for good, and a schedule that skips while its last item runs would never
+        // fire again. Looked at every few seconds.
+        let quiet = self.agents().quiet_secs;
+        let heard = Arc::new(AtomicU64::new(now_secs()));
+        let quieted = Arc::new(AtomicBool::new(false));
+        let quiet_watch = (quiet > 0).then(|| {
+            let (live, child, watching, heard, quieted) = (
+                live.clone(),
+                child.clone(),
+                watching.clone(),
+                heard.clone(),
+                quieted.clone(),
+            );
+            std::thread::spawn(move || {
+                while watching.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(QUIET_LOOK_MS));
+                    let waits_for_person = lock(&live.turn)
+                        .as_ref()
+                        .is_some_and(|t| !t.pending.is_empty());
+                    let at = now_secs();
+                    if waits_for_person {
+                        heard.store(at, Ordering::SeqCst);
+                    } else if at.saturating_sub(heard.load(Ordering::SeqCst)) >= quiet {
+                        quieted.store(true, Ordering::SeqCst);
+                        end_program(&child);
+                        break;
+                    }
+                }
+            })
+        });
         let first = if acp {
             vec![self.acp_first()]
         } else {
@@ -708,6 +758,7 @@ impl Engine {
                         break;
                     }
                     Ok(_) => {
+                        heard.store(now_secs(), Ordering::SeqCst);
                         let line = String::from_utf8_lossy(&buf);
                         let line = line.trim_end_matches(['\n', '\r']);
                         if acp {
@@ -730,6 +781,25 @@ impl Engine {
         watching.store(false, Ordering::SeqCst);
         if let Some(watcher) = watcher {
             let _ = watcher.join();
+        }
+        if let Some(watch) = quiet_watch {
+            let _ = watch.join();
+        }
+        if quieted.load(Ordering::SeqCst) {
+            let minutes = quiet / 60;
+            let said = format!(
+                "the agent sent nothing for {} and waited for no answer of yours, so Workroom ended the turn \
+                 (agent.quiet_minutes). Its work so far is kept. Send a message to go on.",
+                if quiet.is_multiple_of(60) {
+                    format!("{minutes} minute{}", if minutes == 1 { "" } else { "s" })
+                } else {
+                    format!("{quiet} seconds")
+                }
+            );
+            end.error = Some(match end.error.take() {
+                Some(other) => format!("{said} ({other})"),
+                None => said,
+            });
         }
         let times = renewed.load(Ordering::SeqCst);
         if times > 0 {
@@ -793,6 +863,11 @@ impl Engine {
                     json!({"text": format!("Agent started: {} {}, model {}, {how}.", self.agent_id(task_id),
                         v["claude_code_version"].as_str().unwrap_or(""), v["model"].as_str().unwrap_or("?"))}),
                 );
+            }
+            "rate_limit_event" => {
+                if let Some(limit) = super::rest::limit_of(&v) {
+                    end.limit = Some(limit);
+                }
             }
             "assistant" => {
                 // A subagent's answers have a context of their own.
@@ -1137,6 +1212,17 @@ impl Engine {
         // The sign-in was lost in this turn: once, Workroom starts the turn again by itself.
         let sign_in_lost = state == "failed" && SIGN_IN_LOST.iter().any(|w| outcome.contains(w));
         let retry = sign_in_lost && lock(&self.retried).insert(sid);
+        // The account's usage limit refused the turn: said by an event, else in the program's last words.
+        let limit = if state == "failed" && !stopped && !sign_in_lost {
+            end.limit.clone().or_else(|| {
+                super::rest::limit_in_words(&outcome).then(|| super::rest::Limit {
+                    kind: String::new(),
+                    until: None,
+                })
+            })
+        } else {
+            None
+        };
         if !retry {
             lock(&self.retried).remove(&sid);
         }
@@ -1462,6 +1548,12 @@ impl Engine {
                 "Your last turn was cut off when the sign-in was renewed. Nothing is lost: go on from where you were. The request was:\n\n{}",
                 ctx.prompt
             ));
+        }
+        if let Some(limit) = &limit {
+            let said = self.rest_after(task_id, sid, &self.agent_id(task_id), limit, &ctx.prompt);
+            self.emit(task_id, sid, "note", json!({"text": said, "error": true}));
+            self.set_task(task_id, "idle", &clip_ends(&said, 300));
+            return None;
         }
         if sign_in_lost {
             self.emit(task_id, sid, "note", json!({"text": "The agent could not sign in, twice. Run `claude` yourself once in a terminal to renew the sign-in, then send a follow-up.", "error": true}));

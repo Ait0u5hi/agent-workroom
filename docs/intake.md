@@ -144,8 +144,8 @@ In the order they are applied:
 4. **Rate.** Each hook takes at most 30 signed requests a minute; more get 429. Requests without the hook's key
    are refused before this and only counted, so however many come they never keep the real sender out.
 5. **Once.** The `webhook-id` of each request taken is kept, in the database so that a restart keeps it, for as
-   long as a request of that time would still be taken. The same id again makes nothing and is told it was taken,
-   so a sender that did not hear the first answer stops sending.
+   three days: a sender that did not hear an answer sends the same id again, signed at a new time, for more than a
+   day. The same id again makes nothing and is told it was taken, so the sender stops sending.
 
 **A refused request leaves a count and nothing else.** Nothing is written to the record or the database for a
 request that fails the first four, so someone without the key cannot fill either. `GET /api/hooks` shows the

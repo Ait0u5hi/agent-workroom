@@ -142,6 +142,8 @@ impl Engine {
                     return;
                 };
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    // A turn that its account's usage limit cut starts again once the limit has reset.
+                    engine.resume_tick(now());
                     engine.schedules_tick(now());
                 }));
                 if ran.is_err() {
@@ -787,12 +789,13 @@ impl Engine {
                 return unplaced(if refused.status >= 500 { 500 } else { 409 }, refused.text)
             }
         };
-        // Kept for as long as a request of this time would be taken again.
+        // Kept for as long as the sender may send it again, each time signed at a new time: not only for as long as a
+        // request of this time would be taken.
         let _ = self.db(|c| {
             db::exec(
                 c,
                 "INSERT OR REPLACE INTO hook_seen (hook, msg_id, expires, task_id) VALUES (?1, ?2, ?3, ?4)",
-                params![id, msg_id, sent.max(at) + hooks::TOLERANCE + 1, task["id"].as_i64().unwrap_or(0)],
+                params![id, msg_id, sent.max(at) + hooks::SEEN_SECS, task["id"].as_i64().unwrap_or(0)],
             )
         });
         if let Err(e) = self.rec(

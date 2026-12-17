@@ -23,6 +23,8 @@ use serde_json::{json, Map, Value};
 /// its text, whether it asks for an answer, the chain of wakes it is part of and how far along it, and what became
 /// of it (`waiting`, `delivered`, `held`, `dropped`). `message_turns` holds, for a turn that was given a message,
 /// the chain and the furthest hop it was given, so that a message the turn sends goes one hop further.
+/// `account_rest` holds each account that reached its usage limit and until when it rests; `resume_after_limit` the
+/// turn that limit cut, to start again once it resets (`engine::rest`).
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, from_task INTEGER NOT NULL, from_turn INTEGER NOT NULL,
   from_actor TEXT NOT NULL, from_name TEXT NOT NULL, to_task INTEGER NOT NULL, text TEXT NOT NULL,
@@ -84,6 +86,10 @@ CREATE TABLE IF NOT EXISTS budget_marks (budget TEXT NOT NULL, period_start INTE
   key TEXT NOT NULL DEFAULT '', ts INTEGER NOT NULL, PRIMARY KEY (budget, period_start, kind, key));
 CREATE TABLE IF NOT EXISTS budget_allowed (id INTEGER PRIMARY KEY, budget TEXT NOT NULL, period_start INTEGER NOT NULL,
   item INTEGER NOT NULL DEFAULT 0, turns INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS account_rest (account TEXT PRIMARY KEY, until INTEGER NOT NULL, kind TEXT NOT NULL,
+  since INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS resume_after_limit (session_id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL,
+  at INTEGER NOT NULL, since INTEGER NOT NULL, prompt TEXT NOT NULL);
 ";
 
 /// Rows of `turns` or `sessions` as a reader gets them: a cost that was never reported is `null`, not 0. The
