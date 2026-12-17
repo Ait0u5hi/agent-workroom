@@ -6,6 +6,7 @@ use std::path::Path;
 
 use crate::chain::{self, entry_hash, GENESIS};
 use crate::json::{self, Value};
+use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Problem {
@@ -56,6 +57,64 @@ fn show_seq(s: Option<i64>) -> String {
 /// is an empty record; a file that cannot be read is an error, never an empty record. Bytes that are not UTF-8 are
 /// read as U+FFFD, so the line that holds them fails its hash and is named.
 pub fn verify(file: &Path, anchors: Option<&BTreeMap<i64, String>>) -> Result<Report, String> {
+    verify_since(file, anchors, None).map(|s| s.report)
+}
+
+/// What a check that found the record intact keeps, so that the next check need not work every entry out again: how
+/// long the file was, a SHA-256 of those bytes, and of the anchor copy's entries up to there, and where the chain
+/// stood.
+#[derive(Clone)]
+pub struct Checked {
+    len: usize,
+    bytes: [u8; 32],
+    entries: usize,
+    head: String,
+    anchors: Option<[u8; 32]>,
+}
+
+impl Checked {
+    /// How many entries the record had when it was found intact.
+    pub fn entries(&self) -> usize {
+        self.entries
+    }
+}
+
+/// A check, and what the next one can go on from.
+pub struct Since {
+    pub report: Report,
+    /// Kept only when the record was intact and ended with a whole line.
+    pub checked: Option<Checked>,
+    /// Whether every entry was worked out again (`false`: only those added after `since`).
+    pub whole: bool,
+}
+
+fn finish(h: &Sha256) -> [u8; 32] {
+    h.clone().finalize().into()
+}
+
+/// The anchor copy's entries from `from` to `to`, fed to a hasher in order, each as its number and its hash.
+fn feed_anchors(h: &mut Sha256, anchors: &BTreeMap<i64, String>, from: i64, to: i64) {
+    if from > to {
+        return;
+    }
+    for (seq, hash) in anchors.range(from..=to) {
+        h.update(seq.to_string().as_bytes());
+        h.update(b":");
+        h.update(hash.as_bytes());
+        h.update(b"\n");
+    }
+}
+
+/// [`verify`], going on from an earlier check that found the record intact. That check's work stands for the
+/// bytes it read only if they are all still there, byte for byte (a SHA-256 of them, read again), and the anchor
+/// copy still holds the same entries up to there: then only the lines after them are worked out, from where the
+/// chain stood. Anything else (a byte changed, the file shorter, an anchor changed or added below) and every entry
+/// is worked out again, so the report is the one `verify` gives, in every case.
+pub fn verify_since(
+    file: &Path,
+    anchors: Option<&BTreeMap<i64, String>>,
+    since: Option<&Checked>,
+) -> Result<Since, String> {
     let bytes = match std::fs::read(file) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
@@ -66,17 +125,111 @@ pub fn verify(file: &Path, anchors: Option<&BTreeMap<i64, String>>) -> Result<Re
             ))
         }
     };
-    let text = String::from_utf8_lossy(&bytes);
+    let went_on = since.and_then(|c| {
+        if bytes.len() < c.len || c.anchors.is_some() != anchors.is_some() {
+            return None;
+        }
+        let mut h = Sha256::new();
+        h.update(&bytes[..c.len]);
+        if finish(&h) != c.bytes {
+            return None;
+        }
+        let a = match (anchors, &c.anchors) {
+            (Some(anchors), Some(digest)) => {
+                let mut a = Sha256::new();
+                feed_anchors(&mut a, anchors, 1, c.entries as i64);
+                if finish(&a) != *digest {
+                    return None;
+                }
+                Some(a)
+            }
+            _ => None,
+        };
+        Some((c, h, a))
+    });
+    let whole = went_on.is_none();
+    let (from, prev, seq, mut bytes_hash, anchors_hash) = match went_on {
+        Some((c, h, a)) => (c.len, c.head.clone(), c.entries as i64 + 1, h, a),
+        None => (
+            0,
+            GENESIS.to_string(),
+            1,
+            Sha256::new(),
+            anchors.map(|_| Sha256::new()),
+        ),
+    };
+    let before = from.min(bytes.len());
+    let earlier = if whole {
+        0
+    } else {
+        since.map_or(0, |c| c.entries)
+    };
+    let text = String::from_utf8_lossy(&bytes[before..]);
     let mut lines: Vec<&str> = text.split('\n').collect();
     if lines.last() == Some(&"") {
         lines.pop();
     }
     let mut problems = Vec::new();
-    let mut prev = GENESIS.to_string();
-    let mut expect_seq: i64 = 1;
-    let mut head = GENESIS.to_string();
+    let head = check_lines(&lines, earlier, prev, seq, anchors, &mut problems);
+    let entries = earlier + lines.len();
+    let mut anchored = 0;
+    if let Some(anchors) = anchors {
+        anchored = anchors.len();
+        let max_anchor = anchors.keys().next_back().copied().unwrap_or(0).max(0);
+        if max_anchor > entries as i64 {
+            let n = entries;
+            problems.push(Problem {
+                line: n + 1,
+                seq: Some(n as i64 + 1),
+                problem: format!("the file ends after {n} entries but {max_anchor} were written: entries were cut from the end"),
+            });
+        }
+    }
+    let report = Report {
+        ok: problems.is_empty(),
+        file: std::path::absolute(file)
+            .unwrap_or_else(|_| file.to_path_buf())
+            .display()
+            .to_string(),
+        entries,
+        anchored,
+        head,
+        problems,
+    };
+    let checked = (report.ok && bytes.last().is_none_or(|b| *b == b'\n')).then(|| {
+        bytes_hash.update(&bytes[before..]);
+        let anchors = anchors.zip(anchors_hash).map(|(anchors, mut a)| {
+            feed_anchors(&mut a, anchors, earlier as i64 + 1, entries as i64);
+            finish(&a)
+        });
+        Checked {
+            len: bytes.len(),
+            bytes: finish(&bytes_hash),
+            entries,
+            head: report.head.clone(),
+            anchors,
+        }
+    });
+    Ok(Since {
+        report,
+        checked,
+        whole,
+    })
+}
+
+/// Work out the lines in order, from the chain's state before the first of them (`earlier` lines come before it in
+/// the file). Every problem is added to `problems`; the hash the chain ends at is returned.
+fn check_lines(
+    lines: &[&str],
+    earlier: usize,
+    mut prev: String,
+    mut expect_seq: i64,
+    anchors: Option<&BTreeMap<i64, String>>,
+    problems: &mut Vec<Problem>,
+) -> String {
+    let mut head = prev.clone();
     for (i, line) in lines.iter().enumerate() {
-        let line_no = i + 1;
+        let line_no = earlier + i + 1;
         let e = match json::parse(line) {
             Ok(Value::Object(m)) => m,
             _ => {
@@ -162,30 +315,7 @@ pub fn verify(file: &Path, anchors: Option<&BTreeMap<i64, String>>) -> Result<Re
         head = prev.clone();
         expect_seq = seq.unwrap_or(expect_seq).saturating_add(1);
     }
-    let mut anchored = 0;
-    if let Some(anchors) = anchors {
-        anchored = anchors.len();
-        let max_anchor = anchors.keys().next_back().copied().unwrap_or(0).max(0);
-        if max_anchor > lines.len() as i64 {
-            let n = lines.len();
-            problems.push(Problem {
-                line: n + 1,
-                seq: Some(n as i64 + 1),
-                problem: format!("the file ends after {n} entries but {max_anchor} were written: entries were cut from the end"),
-            });
-        }
-    }
-    Ok(Report {
-        ok: problems.is_empty(),
-        file: std::path::absolute(file)
-            .unwrap_or_else(|_| file.to_path_buf())
-            .display()
-            .to_string(),
-        entries: lines.len(),
-        anchored,
-        head,
-        problems,
-    })
+    head
 }
 
 /// The report as text.

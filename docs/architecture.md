@@ -37,6 +37,13 @@ copy of your files. What it wrote comes back through one checked path, and you r
 7. You read the diff, and merge it or discard it. Workroom runs no review of its own: an agent that reviews is a step
    of a workflow the person writes ([workflows.md](workflows.md)), an agent like any other, with no boundary of its
    own.
+   After a merge the task's worktree is removed, and its branch deleted only when the base branch holds its last
+   commit and no worktree has it out (`engine/tidy.rs`); a worktree with anything not committed in it stays. Tasks
+   merged earlier are looked at the same way after a start and once a day (`workroom.tidy`). The diff of a task
+   whose worktree is gone is read in the project folder; a message to it makes worktree and branch again from the
+   base branch. A discarded task's worktree is removed and its branch kept, since its work is nowhere else.
+   The same daily look forgets the raw lines to and from agents' programs (`frames`) older than 30 days; the
+   events a task's conversation is read from stay.
 
 Each step goes into the record.
 
@@ -78,6 +85,14 @@ intended is never taken in or cut, so damage anywhere else, a line added by hand
 `verify` to name. This is what databases and other logs do with a record cut short at the end (SQLite and PostgreSQL
 write-ahead logs, etcd, Kafka, Redis, immudb), with the bytes kept as etcd keeps them. It does not guard against
 someone who can change both the file and the database: the anchor copy never did.
+
+The page checks the record every 20 seconds while it is open. That check goes on from the last one that found the
+record intact (`report::verify_since`): when every byte that check read is still there unchanged (a SHA-256 of them,
+read again each time) and the anchor copy holds the same entries up to there, only the entries added since are worked
+out, from where the chain stood. Anything else, and every entry is worked out again. Either way the answer is the one
+`workroom record verify` gives, so an edit anywhere, of any size, is still named at the next check; what is saved is
+working every earlier entry out again (about a second for 100,000 entries, 45 MB, against some 60 ms to read and hash their bytes).
+"Check it all again" on the page, and the command, always work out every entry.
 
 The Agents page (`engine/agents_page.rs`) runs each agent program on the host, outside the sandbox, when the page asks:
 its `--version`, and its own question "am I signed in?" where it has one (`claude auth status`, `agy login --status`).

@@ -102,8 +102,9 @@ def flow(h, home, repo):
     assert status == 200, data
     merges = [e["detail"] for e in h.ok("GET", f"/api/record?task={t1}")["entries"] if e["action"] == "task.merge"]
     check((repo / "hello.txt").exists() and (repo / "fixed.txt").exists() and len(merges) == 1
-          and {k for k in merges[0] if k != "org"} == {"branch", "into", "merge_commit", "head"} and merges[0]["merge_commit"] == data["merge_commit"],
-          "the record's entry of a merge says what was merged into what, and names no review; a page of an earlier version that still sends `anyway` is answered the same",
+          and {k for k in merges[0] if k != "org"} == {"branch", "into", "merge_commit", "head", "worktree_removed", "branch_removed"}
+          and merges[0]["merge_commit"] == data["merge_commit"] and merges[0]["worktree_removed"] and merges[0]["branch_removed"],
+          "the record's entry of a merge says what was merged into what and what was cleared away after it, and names no review; a page of an earlier version that still sends `anyway` is answered the same",
           str(merges))
 
     # 4b. a finished task takes more work: a question leaves it finished, a change reopens it from the base branch
@@ -262,6 +263,11 @@ def flow(h, home, repo):
     fresh = h.ok("GET", "/api/record/verify?fresh=1")
     check(again["checked_ts"] == first["checked_ts"] and fresh["checked_ts"] > first["checked_ts"] and fresh["ok"],
           "the page's repeated record check is answered from the last one while nothing changed, and `fresh` checks again", f"{first} {again} {fresh}")
+    h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "One more entry", "prompt": "say hi"})
+    added = h.ok("GET", "/api/record/verify")
+    check(fresh["whole"] and added["ok"] and not added["whole"] and added["entries"] == fresh["entries"] + 1 == added["anchored"],
+          "after an entry is added the next check works out only that entry, going on from the last intact one", f"{fresh} {added}")
+    text = ledger.read_text()
     st = ledger.stat()
     ledger.write_text(text.replace('"decision":"deny"', '"decision":"DENY"', 1))
     os.utime(ledger, ns=(st.st_atime_ns, st.st_mtime_ns))

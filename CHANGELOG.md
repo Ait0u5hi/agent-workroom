@@ -7,6 +7,17 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - `GET /api/health`: whether Workroom can go on with its work (database, record, free space, the clock thread,
   "Before you start"), as `pass`, `warn` or `fail` with each check, and HTTP 503 on `fail`, for a deploy script or a
   monitor on the machine. It is answered to the same callers as the rest of the API.
+- A merged task no longer keeps its worktree and branch on disk. At the merge the worktree is removed, with whatever
+  build output the agent made in it, and the branch is deleted when the base branch holds its last commit; a
+  worktree with something in it that is not committed stays, and the task says why. Tasks merged before are cleared
+  the same way after the next start, and once a day (`workroom.tidy` in the record). The merged change is still
+  shown, read in the project folder, and a message to the task makes its worktree and branch again, as before.
+- The raw lines that went to and came from agents' programs (the `frames` table, read by nothing in Workroom) are
+  kept for 30 days, then forgotten by the same daily look; the database no longer grows with every turn forever.
+  What each turn said, its events, stays.
+- The page's record check, every 20 seconds, works out only the entries added since the last check that found the
+  record intact, when every earlier byte and anchor is unchanged; otherwise it checks everything, as before. Its answer
+  is the same either way. At 100,000 entries a check took about a second and held writes back meanwhile.
 - `agent.fallback` lists accounts in order. An item whose account reaches its usage limit goes on at once with the
   next account of the list that does not rest, in a new conversation in the same work, and the record and the item
   say so. Off by default, when an item waits for its account's reset. This reverses "Workroom never moves work

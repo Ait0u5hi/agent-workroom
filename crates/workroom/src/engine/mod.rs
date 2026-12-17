@@ -62,6 +62,7 @@ mod rooms;
 mod session;
 mod settings_page;
 mod tasks;
+mod tidy;
 mod turn;
 mod usage;
 mod workflows;
@@ -554,6 +555,8 @@ pub struct Engine {
     retried: Mutex<HashSet<i64>>,
     /// The last check of the whole record, and the record and its anchor copy's database as they were when it ran.
     verified: Mutex<Option<((Seen, Seen), Value)>>,
+    /// Where the last check that found the record intact stood, for the next to go on from (`report::verify_since`).
+    record_checked: Mutex<Option<ledger::report::Checked>>,
     /// The record's last word about consent, and the record file as it was when it was read.
     consent_word: Mutex<Option<(Seen, Option<crate::consent::Last>)>>,
     /// Tasks whose check runs now, each with who asked for another meanwhile (the person, or Workroom), if anyone.
@@ -576,10 +579,15 @@ pub struct Engine {
     /// The calls of `send_message` that wait for the answer to their message (`messages.rs`): the answer goes to the
     /// waiting call, not into the turn.
     awaiting: Mutex<messages::Awaiting>,
+<<<<<<< HEAD
     /// When the clock thread last looked (`intake.rs`); 0 before its first look. `health` reads it.
     ticked: AtomicI64,
     /// When this engine started.
     started_ts: i64,
+=======
+    /// When merged tasks' worktrees and branches were last looked at (`tidy.rs`); 0 before the first look.
+    tidied: Mutex<i64>,
+>>>>>>> origin/main
 }
 
 /// What a set of files looked like: which file each is, its size and its modification and status-change times.
@@ -670,6 +678,7 @@ impl Engine {
             starting: Mutex::new(()),
             retried: Mutex::new(HashSet::new()),
             verified: Mutex::new(None),
+            record_checked: Mutex::new(None),
             consent_word: Mutex::new(None),
             checking: Mutex::new(HashMap::new()),
             offers: Mutex::new(HashMap::new()),
@@ -680,8 +689,12 @@ impl Engine {
             firing: Mutex::new(()),
             me: std::sync::OnceLock::new(),
             awaiting: Mutex::new(messages::Awaiting::default()),
+<<<<<<< HEAD
             ticked: AtomicI64::new(0),
             started_ts: now(),
+=======
+            tidied: Mutex::new(0),
+>>>>>>> origin/main
         });
         let _ = engine.me.set(Arc::downgrade(&engine));
         engine.rec(
@@ -1436,10 +1449,31 @@ impl Engine {
             );
         }
         let wt = Path::new(worktree);
-        let d = worktree::diff(wt, base, MAX_PATCH).map_err(|e| no(500, e))?;
+        let (d, head) = if wt.is_dir() {
+            let d = worktree::diff(wt, base, MAX_PATCH).map_err(|e| no(500, e))?;
+            (d, worktree::head(wt).unwrap_or_default())
+        } else {
+            // A merged task's worktree is removed (`tidy.rs`), a discarded one's too: the change is read in the
+            // project folder, to the branch's tip while it is there, else to the last commit the task kept.
+            let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+            let repo = Path::new(project["path"].as_str().unwrap_or(""));
+            let branch = task["branch"].as_str().unwrap_or("");
+            let head = if !branch.is_empty() && worktree::branch_exists(repo, branch) {
+                worktree::head_of(repo, branch).unwrap_or_default()
+            } else {
+                task["head_sha"].as_str().unwrap_or("").to_string()
+            };
+            if head.is_empty() || base.is_empty() {
+                return Ok(
+                    json!({"base": base, "head": head, "branch": task["branch"], "stat": "", "files": [], "patch": "", "cut": false}),
+                );
+            }
+            let d = worktree::diff_to(repo, base, &head, MAX_PATCH).map_err(|e| no(500, e))?;
+            (d, head)
+        };
         Ok(json!({
             "base": base,
-            "head": worktree::head(wt).unwrap_or_default(),
+            "head": head,
             "branch": task["branch"],
             "stat": d.stat,
             "files": d.files.iter().map(|(s, f)| json!({"status": s, "path": f})).collect::<Vec<_>>(),
@@ -1548,7 +1582,10 @@ impl Engine {
 
     /// The same check as `workroom record verify`: the chain against itself and against the anchor copy. The page
     /// asks often; while neither the record nor the database that holds its anchor copy has changed, the last answer
-    /// is given again (`checked_ts` says when the check ran). `fresh` runs the check whatever.
+    /// is given again (`checked_ts` says when the check ran). Otherwise the check goes on from the last one that
+    /// found the record intact, when every byte it read and every anchor up to there are still the same: only the
+    /// entries added since are worked out (`whole` is false), and the answer is the one a check of everything gives.
+    /// `fresh` checks every entry again, whatever.
     pub fn verify(&self, fresh: bool) -> R<Value> {
         let file = self.record_file();
         let db = self.home.join("workroom.db");
@@ -1566,8 +1603,17 @@ impl Engine {
         let anchors = Store::open_read_only(&db)
             .and_then(|s| s.anchors())
             .map_err(|e| no(500, e))?;
-        let r = ledger::report::verify(&file, Some(&anchors)).map_err(|e| no(500, e))?;
+        let since = if fresh {
+            None
+        } else {
+            lock(&self.record_checked).clone()
+        };
+        let checked = ledger::report::verify_since(&file, Some(&anchors), since.as_ref())
+            .map_err(|e| no(500, e))?;
+        *lock(&self.record_checked) = checked.checked;
+        let r = checked.report;
         let answer = json!({
+            "whole": checked.whole,
             "ok": r.ok,
             "entries": r.entries,
             "anchored": r.anchored,
