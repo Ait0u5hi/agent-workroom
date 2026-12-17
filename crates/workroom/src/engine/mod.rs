@@ -579,15 +579,12 @@ pub struct Engine {
     /// The calls of `send_message` that wait for the answer to their message (`messages.rs`): the answer goes to the
     /// waiting call, not into the turn.
     awaiting: Mutex<messages::Awaiting>,
-<<<<<<< HEAD
     /// When the clock thread last looked (`intake.rs`); 0 before its first look. `health` reads it.
     ticked: AtomicI64,
     /// When this engine started.
     started_ts: i64,
-=======
     /// When merged tasks' worktrees and branches were last looked at (`tidy.rs`); 0 before the first look.
     tidied: Mutex<i64>,
->>>>>>> origin/main
 }
 
 /// What a set of files looked like: which file each is, its size and its modification and status-change times.
@@ -689,12 +686,9 @@ impl Engine {
             firing: Mutex::new(()),
             me: std::sync::OnceLock::new(),
             awaiting: Mutex::new(messages::Awaiting::default()),
-<<<<<<< HEAD
             ticked: AtomicI64::new(0),
             started_ts: now(),
-=======
             tidied: Mutex::new(0),
->>>>>>> origin/main
         });
         let _ = engine.me.set(Arc::downgrade(&engine));
         engine.rec(
