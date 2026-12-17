@@ -14,6 +14,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - Wrong page passwords are counted for each address, so one address guessing no longer locks every browser out (300
   an hour from all addresses together still stops a wide guess). A browser that has not signed in may send at most 16
   KB, checked before the body is read, and the page serves at most 256 connections at once.
+- A webhook's `webhook-id` is remembered for three days, not five minutes. A sender that tried again after five
+  minutes or more (Standard Webhooks senders do, for over a day) made a second item.
 - New workflow can start from an example. "Example: Build and review" (one agent builds, a second reads the change
   and approves or sends it back, then you decide) writes the workflow under the name you give it, with the named
   agents Builder and Reviewer and the prompt files `prompts/build.md` and `prompts/review.md` it names, the same files
