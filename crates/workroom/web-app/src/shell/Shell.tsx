@@ -30,7 +30,7 @@ import { openNews, WhatsNew } from "./WhatsNew";
 import { useNoticeWaiting } from "./notify";
 import { checkRecord, recordSoon, useVerified } from "./record";
 import { Toast } from "./toast";
-import { Cockpit, NeedsView, TasksView } from "../views/Cockpit";
+import { Overview, NeedsView, TasksView } from "../views/Overview";
 import { RecordView, SandboxFacts, SandboxView } from "../views/Record";
 import { AddProjectDialog, openProjectDialog, ProjectCheckDialog } from "../views/AddProject";
 import { ConsentBanner, ConsentDialog } from "../views/Consent";
@@ -76,7 +76,7 @@ export function Shell() {
   const st = useAppState();
   const route = useRoute();
   const isReady = useReady();
-  const [cockpit, cockpitRef] = usePlace();
+  const [overview, overviewRef] = usePlace();
   const [task, taskRef] = usePlace();
   const [toast, toastRef] = usePlace();
   const [banner, bannerRef] = usePlace();
@@ -112,8 +112,8 @@ export function Shell() {
     return () => document.removeEventListener("keydown", keys);
   }, []);
 
-  // One view at a time: the address says which. Until the state is read the first time, the Cockpit's place shows.
-  const shows = (v: View) => (isReady ? route.view === v : v === "cockpit");
+  // One view at a time: the address says which. Until the state is read the first time, the Overview's place shows.
+  const shows = (v: View) => (isReady ? route.view === v : v === "overview");
   const taskWant = want && route.view === "task" && route.task === want.id ? want : undefined;
   return (
     <SidebarProvider className="min-h-0 flex-1">
@@ -122,7 +122,7 @@ export function Shell() {
         <Top st={st} projectName={projectName} />
         <div id="consent-banner" ref={bannerRef} className="banner bad legacy" hidden></div>
         <main id="main" className={cn(route.view === "task" && isReady && "full")}>
-          <section id="view-cockpit" ref={cockpitRef} className="view legacy wb-enter fill-mode-backwards" hidden={!shows("cockpit")}>{cockpit && <Cockpit el={cockpit} />}</section>
+          <section id="view-overview" ref={overviewRef} className="view legacy wb-enter fill-mode-backwards" hidden={!shows("overview")}>{overview && <Overview el={overview} />}</section>
           <section id="view-needs" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("needs")}><NeedsView /></section>
           <section id="view-tasks" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("tasks")}><TasksView /></section>
           {/* These read afresh each time they are opened, so each opening draws them anew. */}
@@ -273,7 +273,7 @@ function commands(st: any): Cmd[] { // eslint-disable-line @typescript-eslint/no
     [Plus, "New task", "A prompt and a project", () => newTask(), () => !!st?.projects?.length],
     [MessageSquare, "New quick chat", "Ask an agent anything, with no project", () => newTask(CHAT)],
     [FolderPlus, "Add a project", "A folder agents work in", () => openProjectDialog()],
-    [LayoutDashboard, "Cockpit", "What runs, what waits, what just happened", () => go("cockpit")],
+    [LayoutDashboard, "Overview", "What runs, what waits, what just happened", () => go("overview")],
     [Inbox, "Needs you", "Every agent that waits on you", () => go("needs")],
     [ListChecks, "Tasks", "Every task, and the projects' check commands", () => go("tasks")],
     [Bot, "Agents", "Your named agents, and each agent program's sign-in", () => go("agents")],
@@ -452,7 +452,7 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
           <SidebarGroup>
             <SidebarGroupLabel className="font-mono text-[11px]">Work</SidebarGroupLabel>
             <SidebarMenu className="nav">
-              <NavItem view="cockpit" now={view} icon={LayoutDashboard} words="Cockpit" />
+              <NavItem view="overview" now={view} icon={LayoutDashboard} words="Overview" />
               <NavItem view="needs" now={view} icon={Inbox} words="Needs you" count={needs} countId="needs-count" warn />
               <NavItem view="tasks" now={view} icon={ListChecks} words="Tasks" count={st ? tasks.length : ""} countId="tasks-count" />
               <NavItem view="board" now={view} icon={Columns3} words="Board" />
@@ -608,7 +608,7 @@ function Logo() {
   );
 }
 
-// A phone's tab bar: what needs you, the cockpit, a new task, the tasks, and More, which opens the side column.
+// A phone's tab bar: what needs you, the Overview, a new task, the tasks, and More, which opens the side column.
 function TabBar({ st, view }: { st: any; view: View }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const { setOpenMobile, openMobile } = useSidebar();
   const needs = needsOf(st);
@@ -617,10 +617,10 @@ function TabBar({ st, view }: { st: any; view: View }) { // eslint-disable-line 
   return (
     <nav id="tabbar" className="legacy" aria-label="Workroom on a phone">
       {tab("needs", Inbox, "Needs you", <span id="tab-needs-n" className="count warn" hidden={!needs}>{String(needs)}</span>)}
-      {tab("cockpit", LayoutDashboard, "Cockpit")}
+      {tab("overview", LayoutDashboard, "Overview")}
       <button id="tab-new" className="tab-new" type="button" onClick={() => newTask()}><Plus className="size-5" />New task</button>
       {tab("tasks", ListChecks, "Tasks")}
-      <button id="tab-more" className={!["needs", "cockpit", "tasks", "task"].includes(view) || openMobile ? "on" : ""} type="button" aria-haspopup="dialog"
+      <button id="tab-more" className={!["needs", "overview", "tasks", "task"].includes(view) || openMobile ? "on" : ""} type="button" aria-haspopup="dialog"
         onClick={() => { logAction("tab.more"); setOpenMobile(true); }}><MoreHorizontal className="size-5" />More</button>
     </nav>
   );

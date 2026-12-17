@@ -31,7 +31,7 @@ const CONTRAST = (sel) => `(() => {
 })()`;
 
 try {
-  await w.open("cockpit");
+  await w.open("overview");
   await b.wait("#bell", 15000);
   ok((await unreadShown()) === "0" && /Notifications/.test(await b.text("#bell")), "the bell is in the left column, with no count when nothing is new");
   await b.click("#bell");
@@ -40,7 +40,7 @@ try {
   await b.key("Escape");
   await sleep(300);
 
-  // Three things happen while the page is on the cockpit.
+  // Three things happen while the page is on the Overview.
   const letter = (await post("/api/tasks", { project_id: pid, title: "Write the spring letter", prompt: "say The letter is drafted." })).id;
   await post(`/api/tasks/${letter}/start`);
   await waitFor(async () => (await view(letter)).task.state === "idle", "the letter's turn");
@@ -115,7 +115,7 @@ try {
     for (const theme of ["light", "dark"]) {
       if (size === "phone") await b.viewport(wd, ht); else await b.viewport();
       await b.evaluate(`localStorage.setItem('workroom.theme', '${theme}')`);
-      await b.goto(`${w.url}#cockpit`);
+      await b.goto(`${w.url}#overview`);
       await b.reload();
       await sleep(800);
       if (size === "phone") {

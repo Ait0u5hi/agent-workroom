@@ -173,7 +173,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         title: chat ? "Discard this chat?" : "Discard this task?",
         body: chat ? "Its scratch folder is removed." : "Its worktree is removed. Its branch stays in the project, so the work can still be found there." });
       if (!yes) return;
-      if (await taskAct("discard", {}, chat ? "Chat discarded." : "Task discarded.")) go("cockpit");
+      if (await taskAct("discard", {}, chat ? "Chat discarded." : "Task discarded.")) go("overview");
     },
     carry: () => carryChat(id),
   };
@@ -235,7 +235,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
       {confirmDialog}
       <div className="task-main">
         <div className="task-head">
-          <div className="crumbs"><button className="link" data-view="cockpit" type="button" aria-label="Cockpit" onClick={() => go("cockpit")}><span className="l-wide">Cockpit</span><span className="l-phone" aria-hidden="true">‹</span></button><span className="l-wide"> / </span><span id="t-key" data-id={task.id}>{projectName}</span></div>
+          <div className="crumbs"><button className="link" data-view="overview" type="button" aria-label="Overview" onClick={() => go("overview")}><span className="l-wide">Overview</span><span className="l-phone" aria-hidden="true">‹</span></button><span className="l-wide"> / </span><span id="t-key" data-id={task.id}>{projectName}</span></div>
           <h2 className="text-balance max-sm:text-nowrap" id="t-title">{task.title}</h2>
           <StatePill id="t-state" task={{ ...task, pending: permissions.length }} />
           {heldN ? <button id="t-held" className="pill warn" type="button" title="A message between agents waits for you: release or drop it" onClick={() => setTab("messages")}>{heldN === 1 ? "message held" : `${heldN} messages held`}</button> : null}

@@ -1114,7 +1114,7 @@ impl Engine {
                 db::rows(c, "SELECT * FROM project_rules ORDER BY id", [])?,
             ))
         })?;
-        // For the Cockpit: when each task came to its state, and the last thing its agent did, cut short. One look back
+        // For the Overview: when each task came to its state, and the last thing its agent did, cut short. One look back
         // along each task's events, newest first, so a long task costs no more than a short one.
         let ids: Vec<i64> = tasks
             .iter()

@@ -33,7 +33,7 @@ const CONTRAST = `(() => {
 })()`;
 
 try {
-  await w.open("cockpit");
+  await w.open("overview");
   await b.wait("#bell", 15000);
   ok((await newsNotices()).length === 0, "a new install is told nothing as news");
 
@@ -85,7 +85,7 @@ try {
     for (const theme of ["light", "dark"]) {
       if (size === "phone") await b.viewport(wd, ht); else await b.viewport();
       await b.evaluate(`localStorage.setItem('workroom.theme', '${theme}')`);
-      await b.goto(`${w.url}#cockpit`);
+      await b.goto(`${w.url}#overview`);
       await b.reload();
       await sleep(800);
       await openFromMenu(size === "phone");
