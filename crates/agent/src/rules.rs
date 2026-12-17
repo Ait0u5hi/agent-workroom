@@ -34,6 +34,10 @@ pub const QUESTION_TOOL: &str = "AskUserQuestion";
 /// The tool Claude Code asks with, in plan mode, to start work on its plan. Its input carries the plan (`plan`, the
 /// text of the plan file, and `planFilePath`). Like a question it is the person's to answer: no rule or grant does.
 pub const PLAN_TOOL: &str = "ExitPlanMode";
+/// An ACP agent's request to change its mode (`acp_tool` of the kind `switch_mode`): leaving plan mode, or going to a
+/// mode that may act without asking, after which Workroom's rules no longer see what it does. No rule or grant
+/// allows it: the person answers each one, unless their rules refuse other tools, which refuses it too.
+pub const MODE_TOOL: &str = "acp:switch_mode";
 
 /// What a rule of the person's says about a kind of request: let it through, ask the person, or refuse it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -485,6 +489,12 @@ pub fn decide(tool: &str, command: Option<&str>, grants: &[Grant], rules: &Rules
     if tool == QUESTION_TOOL || tool == PLAN_TOOL {
         return Decision::Ask;
     }
+    if tool == MODE_TOOL {
+        return match rules.get(Kind::OtherTools) {
+            Answer::Deny => Decision::Deny("The person's rules do not let an agent use this tool."),
+            _ => Decision::Ask,
+        };
+    }
     // Workroom's own message tools are not asked about one call at a time: what a message may do is held by
     // Workroom where it answers them (who the agent may reach, how many, how far a chain of them goes), and is
     // turned off as a whole with `messages.reach = off`, which gives the tools to no agent.
@@ -647,6 +657,30 @@ mod tests {
                 Decision::Ask
             );
         }
+        // An ACP agent's change of mode too: a rule or a grant that allows other tools does not allow it, and a
+        // rule that refuses them still refuses it.
+        let other_allowed = Rules {
+            other_tools: Answer::Allow,
+            ..Rules::default()
+        };
+        for grants in [
+            &[][..],
+            &[Grant::task(MODE_TOOL)][..],
+            &[Grant {
+                project: true,
+                ..Grant::task(MODE_TOOL)
+            }][..],
+        ] {
+            assert_eq!(
+                decide(MODE_TOOL, None, grants, &other_allowed),
+                Decision::Ask
+            );
+        }
+        assert!(matches!(
+            decide(MODE_TOOL, None, &[], &refuse_all),
+            Decision::Deny(_)
+        ));
+        assert_eq!(acp_tool(Some("switch_mode")), MODE_TOOL);
     }
 
     #[test]

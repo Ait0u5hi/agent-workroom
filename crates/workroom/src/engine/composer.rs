@@ -451,8 +451,8 @@ pub(super) fn commands_of(list: &Value, hint: impl Fn(&Value) -> Value) -> Value
 }
 
 /// The ACP requests that make the agent's conversation use the task's choices, each once, before the prompt. Only a
-/// model or thinking level the agent itself offered is asked for, and of its modes only plan and back: another mode
-/// could let the agent act without asking, which is how Workroom's rules see what it does.
+/// model or thinking level the agent itself offered is asked for, and of its modes only plan and `default`: another
+/// mode could let the agent act without asking, which is how Workroom's rules see what it does.
 pub(super) fn acp_choices(
     offer: &Value,
     model: &str,
@@ -483,9 +483,10 @@ pub(super) fn acp_choices(
     if !effort.is_empty() && offer["effort_now"] != effort && offers("efforts", effort) {
         out.push(config(&offer["effort_option"], effort));
     }
+    // Any other mode the conversation is in (one the agent chose for itself, or the person approved during an
+    // earlier turn) is left for the task's own, so no turn starts in a mode that acts without asking.
     let want = if mode == "plan" { "plan" } else { "default" };
-    let now_plan = offer["mode_now"] == "plan";
-    if (mode == "plan") != now_plan && offers("modes", want) {
+    if offer["mode_now"].as_str().is_some_and(|now| now != want) && offers("modes", want) {
         out.push(if offer["mode_option"].is_string() {
             config(&offer["mode_option"], want)
         } else {
@@ -1202,6 +1203,16 @@ mod tests {
         // What the agent did not offer is not asked for, and no mode but plan and its default is ever chosen.
         assert!(acp_choices(&o, "other", "", "ask").is_empty());
         assert!(acp_choices(&o, "", "", "accept-edits").is_empty());
+        // A conversation left in a mode that does not ask (the agent's own choice in an earlier turn) is put back.
+        let mut left = o.clone();
+        left["mode_now"] = json!("yolo");
+        assert_eq!(
+            acp_choices(&left, "", "", "ask"),
+            vec![(
+                "session/set_config_option".to_string(),
+                json!({"configId": "mode", "value": "default"})
+            )]
+        );
         let older = json!({"models": {"currentModelId": "a", "availableModels": [{"modelId": "a", "name": "A"}, {"modelId": "b", "name": "B"}]},
             "modes": {"currentModeId": "default", "availableModes": [{"id": "default", "name": "Default"}, {"id": "plan", "name": "Plan"}]}});
         let o = acp_offer(&older);

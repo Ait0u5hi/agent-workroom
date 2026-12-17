@@ -188,6 +188,10 @@ pub const ACTIONS: &[Action] = &[
         "started {agent} over the Agent Client Protocol",
     ),
     a(
+        "agent.mode_refused",
+        "stopped the turn: the agent changed its own mode to {mode}",
+    ),
+    a(
         "agent.reply_error",
         "the agent's reply was an error: {text}",
     ),

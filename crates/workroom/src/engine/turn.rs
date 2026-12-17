@@ -2006,6 +2006,20 @@ fn turn_input(live: &Live) -> Option<TurnInput> {
         .map(|h| (h.stdin.clone(), h.child.clone(), h.unit.clone()))
 }
 
+/// End the running turn's program now, as a stop does, without waiting for it to finish what it is doing. From a
+/// thread of its own, so that no lock the caller holds is waited on.
+pub(super) fn end_at_once(live: &Arc<Live>) {
+    let Some((_, child, unit)) = turn_input(live) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        end_program(&child);
+        if let Some(unit) = &unit {
+            kill_unit(unit);
+        }
+    });
+}
+
 /// Close one turn's program input. Given the turn's own handles, so that a late close never reaches the next turn.
 fn close_turn_input(live: &Arc<Live>, (stdin, child, unit): TurnInput) {
     match stdin.try_lock() {

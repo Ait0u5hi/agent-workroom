@@ -808,7 +808,11 @@ Each turn is one run of the program behind the session's fence, as with Claude C
    thinking level (`session/set_config_option` on the option of category `model` or `thought_level`, or the older
    `session/set_model`), and plan mode (the option of category `mode`, or `session/set_mode`, to `plan` and back to
    `default`). No other mode of the agent's is ever chosen: one that acts without asking would take Workroom's rules
-   out of the turn. A choice the agent refuses or does not offer is said in the task.
+   out of the turn. A conversation found in any other mode (one the agent chose for itself) is put back the same way
+   before the prompt. A choice the agent refuses or does not offer is said in the task.
+   The agent's own request to change its mode (`acp:switch_mode`) is the person's to answer each time, as a plan is:
+   no rule or "always allow" lets it through, and a rule that refuses other tools refuses it. An agent that changes its
+   mode by itself during a turn, to one Workroom does not choose, is stopped at once (`agent.mode_refused`).
 4. One `session/prompt`. The first prompt of a conversation is led by Workroom's note and the project's `CLAUDE.md`,
    which Claude Code gets as its system prompt. Files attached as text follow the person's words; images go as image
    parts when the agent says it takes them (`promptCapabilities.image`), and a file pointed at with `@` as a

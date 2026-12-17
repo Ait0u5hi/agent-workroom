@@ -86,6 +86,7 @@ prints it as it is. Another document that names an action names one of these.
 | `session.network_opened` | opened {places} for the agent's remote tools | Workroom |
 | `wall.unsure` | the wall may be weaker: the account's own settings outrank it | Workroom |
 | `agent.acp` | started {agent} over the Agent Client Protocol | Workroom |
+| `agent.mode_refused` | stopped the turn: the agent changed its own mode to {mode} | Workroom |
 | `agent.reply_error` | the agent's reply was an error: {text} | Workroom |
 | `agent.no_reply` | the agent ended its turn without a reply | Workroom |
 | `agent.sign_in_out` | took the agent's sign-in out of the sandbox before the prompt | Workroom |

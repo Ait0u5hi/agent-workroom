@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Security: an ACP agent's request to change its mode is yours to answer each time (no rule or "always allow"
+  passes it), a conversation left in a mode Workroom does not choose is put back before the next prompt, and an agent
+  that switches itself to such a mode during a turn is stopped at once (`agent.mode_refused` in the record).
 - Security: `sort` with a shortened long option (`--co=sh`, which GNU sort reads as `--compress-program`) or `-T`
   is no longer taken as a command that only reads, so it is asked about under your rules for commands.
 - Security: a link an agent leaves in its own folder (its home folder in the sandbox) is removed before the next
