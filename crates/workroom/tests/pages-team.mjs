@@ -19,6 +19,9 @@ const CONTRAST = `(() => {
   return Math.round(((a + 0.05) / (z + 0.05)) * 10) / 10;
 })()`;
 
+// The ids used more than once on the page: a test, a label's for= and a link's # find only the first.
+const TWICE = `JSON.stringify((() => { const n = {}; for (const e of document.querySelectorAll('[id]')) n[e.id] = (n[e.id] ?? 0) + 1; return Object.keys(n).filter((k) => n[k] > 1); })())`;
+
 try {
   for (const [name, about] of [["Planner", "Breaks a goal into steps"], ["Writer", "Drafts the words"], ["Checker", "Reads for mistakes"]]) {
     await post("/api/agents", { name, kind: "claude", about, instructions: `${name.toLowerCase()}-rule` });
@@ -29,6 +32,13 @@ try {
   ok(/Team chats/.test(await b.text("#view-team")) && /No team chat yet/.test(await b.text("#view-team")),
     "the page opens with its title, and says how to start when there is no team chat", (await b.text("#view-team")).slice(0, 300));
   ok(/Talk with several agents/.test(await b.text("#team-chats")), "the left column offers team chats");
+  ok(await b.evaluate(TWICE) === "[]" && await b.evaluate(`!!document.querySelector('#team-new') && !!document.querySelector('#team-new-empty')`),
+    "the head's and the empty page's New team chat each have an id of their own, and no id is used twice", await b.evaluate(TWICE));
+  await b.click("#team-new-empty");
+  await b.wait("#team-form", 10000);
+  await b.key("Escape");
+  await b.gone("#team-form", 5000);
+  ok(true, "the empty page's New team chat opens the form, and Escape closes it");
 
   // ------------------------------------------------------------------------------------- a new one, from the column
   await b.click("#team-new-side");
@@ -124,6 +134,7 @@ try {
       ok(await b.evaluate(`[...document.querySelectorAll('#room *')].every((e) => e.getBoundingClientRect().right <= innerWidth + 1)`),
         `${size} ${theme}: nothing in the room is pushed out sideways`);
       ok(await b.evaluate(`document.scrollingElement.scrollWidth <= innerWidth + 1`), `${size} ${theme}: the page does not scroll sideways`);
+      ok(await b.evaluate(TWICE) === "[]", `${size} ${theme}: no id is used twice on the page`, await b.evaluate(TWICE));
       const listShown = await b.evaluate(`!!document.querySelector('#rooms-list')`);
       ok(size === "phone" ? !listShown : listShown, size === "phone" ? "phone: the open room takes the whole width, without the list beside it" : "desktop: the list of team chats stands beside the room");
       if (size === "phone") ok(await b.evaluate(`document.querySelector('#room-back')?.getAttribute('href') === '#team'`), "phone: the room has a way back to all team chats");

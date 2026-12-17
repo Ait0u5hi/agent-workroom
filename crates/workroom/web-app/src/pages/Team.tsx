@@ -65,13 +65,14 @@ export default function TeamPage() {
   const rooms = useRooms();
   const list = rooms.data?.rooms ?? [];
   const showList = !phone || open === null;
-  const newButton = (
-    <Button id="team-new" className="wb-glow wb-press h-9 rounded-full" onClick={() => { logAction("team.new", {}); setMaking(true); }}>
+  // The page's head offers it, and so does the empty page: two buttons, so two ids.
+  const newButton = (id: string) => (
+    <Button id={id} className="wb-glow wb-press h-9 rounded-full" onClick={() => { logAction("team.new", {}); setMaking(true); }}>
       <Plus />New team chat
     </Button>
   );
   return (
-    <Page title="Team chats" actions={newButton}
+    <Page title="Team chats" actions={newButton("team-new")}
       purpose="Talk with several agents at once. @mention one to ask it, or write to all of them; they answer one at a time, and an agent can ask a teammate by @mentioning it.">
       <div className={cn("grid min-h-0 gap-4", !phone && "grid-cols-[15rem_minmax(0,1fr)]")}>
         {showList && (
@@ -110,7 +111,7 @@ export default function TeamPage() {
           <div className="rounded-2xl bg-card wb-lift">
             <EmptyState icon={<MessagesSquare className="size-5" />} title={list.length ? "Open a team chat" : "No team chat yet"}
               body={list.length ? "Pick one on the left, or make a new one." : "Pick two to six agents of this organization. Each answers in a quick chat of its own, and you read them all here."}
-              action={list.length ? undefined : newButton} />
+              action={list.length ? undefined : newButton("team-new-empty")} />
           </div>
         ) : null}
       </div>
