@@ -692,8 +692,10 @@ column of the same id; when its step is not in the file any more, it is listed u
 from its own version.
 
 On the page, a card opens beside the board: its step, its agent, what the agent said last and what happened to it,
-a box to message the agent (while a turn runs the message waits, and Send now gives it to the running agent), and
-a move with a note. Its address keeps where the board is: `#board?project=N&workflow=ID&card=N`.
+a box to message the agent (while a turn runs the message waits, and Send now gives it to the running agent), the
+offered words of the step it is in as buttons (each asks for an optional reason, as on the item's page), a move with
+a note (its picker starts at the step the item is in), and Finish once its workflow has ended in a `done` step with
+work to merge. Its address keeps where the board is: `#board?project=N&workflow=ID&card=N`.
 
 ## The layout side file
 

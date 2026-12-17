@@ -14,21 +14,22 @@ import { useAppState } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
 import { queryClient } from "../lib/query";
 import { go, place, replace, useRoute } from "../lib/route";
-import { turnFailed } from "../lib/words";
+import { doneNothingLeft, finishLeft, turnFailed } from "../lib/words";
 import { useOrgAgents } from "../lib/queries";
 import { useNow } from "../lib/time";
 import { CATEGORY_DOT, useWorkflows, useWorkflowsLive, workflowPlace } from "../lib/workflows";
 import { toast } from "../shell/toast";
 import { openProjectDialog } from "../views/AddProject";
 import { newTask } from "../views/NewTask";
-import { CardPanel } from "./CardPanel";
+import { CardPanel, type CardState } from "./CardPanel";
+import { FinishBadge } from "../task/finish";
 import { Page } from "./Page";
 
 type Card = {
   id: number; title: string; state: string; step: string; current: boolean; created_ts: number; agent_name: string; named_agent: string;
   agent_on?: { name?: string } | null; step_name?: string;
   status: {
-    step: { id: string; name: string }; waiting: boolean; needs_person: boolean; held: boolean; why: string | null; busy: boolean;
+    step: { id: string; name: string; category?: string; final?: boolean }; waiting: boolean; needs_person: boolean; held: boolean; why: string | null; busy: boolean;
     running: { action: string; since: number } | null; offered: { word: string; to: string }[];
   };
 };
@@ -307,12 +308,15 @@ function Lanes({ board, queryKey, tasks, projectId, onShow, opened, openCard }: 
   );
 }
 
-function stateOf(card: Card, app: any): RunState | "discarded" | null { // eslint-disable-line @typescript-eslint/no-explicit-any
+function stateOf(card: Card, app: any): CardState | null { // eslint-disable-line @typescript-eslint/no-explicit-any
   const state = app?.state ?? card.state;
   if (state === "discarded") return "discarded";
   if (state === "merged") return "done";
   if (card.status.busy || state === "working") return "running";
   if (app && turnFailed(app)) return "failed";
+  // Its workflow ended in a final step of the done kind with work on its branch: Finish is left. With none, it is done.
+  if (app && !(app.pending > 0) && finishLeft(app)) return "finish";
+  if (app && !(app.pending > 0) && doneNothingLeft(app)) return "done";
   if (app?.pending > 0 || card.status.waiting || card.status.needs_person || state === "idle") return "review";
   if (state === "new") return "queued";
   return null;
@@ -351,6 +355,7 @@ function CardView({ card, app, now, lanes, dragging, open, onDown, onOpen, onMov
         {agent && <AgentAvatar name={agent} className="size-6 text-[10px]" />}
         {s === "discarded"
           ? <span className="text-xs text-muted-foreground">Discarded</span>
+          : s === "finish" ? <FinishBadge />
           : s && <StateBadge state={s} className="px-2 py-0.5" />}
         {app?.messages_held ? <a href={`#task-${card.id}`} data-no-drag data-held-messages={app.messages_held} title="Messages between agents held for you: open the item's Messages"
           className="wb-num rounded-full bg-wb-s-amber-bg px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-wb-s-amber focus-visible:outline-2 focus-visible:outline-ring">{app.messages_held === 1 ? "message held" : `${app.messages_held} messages held`}</a> : null}

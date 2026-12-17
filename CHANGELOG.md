@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A board card's panel offers the choices of a step that waits for you as buttons, starts its move picker at the
+  step the item is in (it showed the first other step, so a Move went there), and offers Finish, asked first, once
+  the item's workflow has ended in a `done` step. A merged item's panel says "Merged into BRANCH" instead of a second
+  "Done" beside its step.
 - Finish asks first, wherever it is offered, naming the branch, the commit, the base branch and how many commits and
   files it brings (`GET /api/tasks/N/diff` has `commits`). An item whose workflow ended in a `done` step with work
   not merged reads "done: finish to merge" in its head and the task list, is listed in Needs you as done in its
