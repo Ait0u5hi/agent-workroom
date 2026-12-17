@@ -2699,6 +2699,11 @@ def intake(base, others):
         other_body = post("/hooks/inbox", b"{}", signed(secret, b"{}", "msg_1"))
         check(again == (200, {"ok": True, "duplicate": True, "task": t1}) and other_body == again and len(tasks()) == 1 and len(entries("hook.receive")) == 1,
               "the same webhook-id again makes no second item, whatever it carries: the sender is told the first was taken", f"{again} {other_body}")
+        con = sqlite3.connect(f"file:{h.home / 'workroom.db'}?mode=ro", uri=True)
+        kept = con.execute("SELECT expires FROM hook_seen WHERE hook = 'inbox' AND msg_id = 'msg_1'").fetchone()
+        con.close()
+        check(kept is not None and kept[0] - time.time() > 2 * 24 * 3600,
+              "a taken webhook-id is remembered for days, past the sender's last try again, not only for the 5 minutes a time is taken", str(kept))
 
         # From elsewhere: the hook needs no page password, and everything else does.
         away = "workroom.example.test"
