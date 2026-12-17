@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- What would have followed while Workroom was stopped now follows when it starts: an item whose items all ended gets
+  its `children_done`, and an idle item with a waiting question from another agent is started on it. Before, the
+  first waited forever and the second until the item's next turn.
 - New workflow can start from an example. "Example: Build and review" (one agent builds, a second reads the change
   and approves or sends it back, then you decide) writes the workflow under the name you give it, with the named
   agents Builder and Reviewer and the prompt files `prompts/build.md` and `prompts/review.md` it names, the same files

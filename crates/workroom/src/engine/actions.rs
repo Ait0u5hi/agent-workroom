@@ -2264,6 +2264,48 @@ impl Engine {
         }
     }
 
+    /// At a start, after [`Self::flow_recover`]: what would have followed while Workroom was stopped, or as it
+    /// stopped, and never did. A task that waits for its items, whose items have all ended (the last one ended just
+    /// before the stop, before its maker was looked at), gets its `children_done`. An idle item with a message that
+    /// wakes it (one that asks for an answer, or answers its own question) is started on it. Each is what the
+    /// workflow or the message says should happen once; none of it was run before, so none of it is run again.
+    pub(super) fn flow_recover_waiting(&self) {
+        let Some(me) = self.me() else {
+            return;
+        };
+        let parents = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT id FROM tasks WHERE flow LIKE '%\"kids\":\"waiting\"%' AND state NOT IN ('merged', 'discarded')",
+                    [],
+                )
+            })
+            .unwrap_or_default();
+        for p in parents {
+            let id = p["id"].as_i64().unwrap_or(0);
+            if me.children_due(id) {
+                let me = me.clone();
+                let _ = std::thread::Builder::new()
+                    .name(format!("flow-{id}"))
+                    .spawn(move || me.children_check(id));
+            }
+        }
+        let woken = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT DISTINCT to_task FROM messages WHERE state = 'waiting'",
+                    [],
+                )
+            })
+            .unwrap_or_default();
+        for m in woken {
+            let id = m["to_task"].as_i64().unwrap_or(0);
+            me.messages_after_turn(id);
+        }
+    }
+
     /// Where a task stands in its workflow, for a card: whether it waits for the person and why, the words its
     /// step offers, and what the workflow is doing on it or did last.
     pub(super) fn flow_status(&self, task: &Value) -> Value {
