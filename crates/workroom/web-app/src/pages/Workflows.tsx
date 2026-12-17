@@ -27,7 +27,7 @@ import {
   workflowPlace, type Checked, type Listed, type ProjectWorkflow, type WorkflowTab, type WorkflowView,
 } from "../lib/workflows";
 import {
-  apply, blankText, copyText, DEFAULT_ID, edgesOf, edit, FlowForm, freeWord, newId, workflowId, type Model, type Op, type Step,
+  apply, blankText, copyText, DEFAULT_ID, edgesOf, edit, FlowForm, freeWord, newId, renamable, workflowId, type Model, type Op, type Step,
 } from "../lib/workflowText";
 import { Page } from "./Page";
 import { GAP_X, GAP_Y, Graph, placeMissing, type Positions } from "./workflows/Graph";
@@ -346,10 +346,13 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
     }, 400);
   };
 
-  const change = (o: Op) => {
-    if (readOnly || !model) return;
-    try { setDraft(edit(text, o)); setOwn(apply(model, o)); }
-    catch (e) { toast(e instanceof FlowForm ? `Not changed here: ${e.message}.` : (e as Error).message, true); }
+  // One change, or several made as one (a new step's name and the id it gives, an agent and the actions that start
+  // it): all of them or none.
+  const change = (o: Op | Op[]) => {
+    if (readOnly || !model) return false;
+    const ops = Array.isArray(o) ? o : [o];
+    try { setDraft(ops.reduce((t, x) => edit(t, x), text)); setOwn(ops.reduce((m, x) => apply(m, x), model)); return true; }
+    catch (e) { toast(e instanceof FlowForm ? `Not changed here: ${e.message}.` : (e as Error).message, true); return false; }
   };
   const save = async () => {
     if (!v) return;
@@ -415,11 +418,22 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
     setSel(null);
   };
 
+  // A name given to a step the file was not saved with gives it its id too (Add step's new-step becomes planning).
+  const saved = (v.workflow?.steps ?? []).map((s) => s.id);
+  const named = (s: Step, n: string) => {
+    if (!renamable(s, s.name, saved)) { change({ op: "key", step: s.id, key: "name", value: n }); return; }
+    const to = newId(n, steps.filter((x) => x.id !== s.id).map((x) => x.id));
+    if (to === s.id) { change({ op: "key", step: s.id, key: "name", value: n }); return; }
+    if (!change([{ op: "key", step: s.id, key: "name", value: n }, { op: "rename-step", step: s.id, to }])) return;
+    if (positions[s.id]) { const { [s.id]: at, ...rest } = positions; setPositions({ ...rest, [to]: at }); }
+    setSel(to);
+  };
+
   const panel = step ? (
     <StepPanel
       org={org} workflow={id} step={step} steps={steps} start={start} agents={agents} readOnly={readOnly}
       problems={problems.filter((p) => p.step === step.id)}
-      onName={(n) => n && change({ op: "key", step: step.id, key: "name", value: n })}
+      onName={(n) => n && named(step, n)}
       onKey={(k, val) => change({ op: "key", step: step.id, key: k, value: val as string | boolean | undefined })}
       onStart={() => change({ op: "top", key: "start", value: step.id })}
       onOutcome={(w, to) => change({ op: "outcome", step: step.id, word: w, to })}

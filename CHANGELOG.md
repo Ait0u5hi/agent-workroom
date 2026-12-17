@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- In the workflow graph, a new step takes its id from the name you give it (Planning is `planning`, not `new-step`)
+  until the workflow is saved; a saved step keeps its id when it is renamed.
 - An item waiting in a step that starts no agent says why (the step names an agent its workflow does not start, or
   the step starts nothing), instead of telling you to move it to the step it is in; Start offers only a step that
   starts its agent.

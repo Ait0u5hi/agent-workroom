@@ -22,7 +22,8 @@ export type Op =
   | { op: "remove"; step: string }
   | { op: "outcome"; step: string; word: string; to: string }
   | { op: "drop-outcome"; step: string; word: string }
-  | { op: "rename-outcome"; step: string; word: string; to: string };
+  | { op: "rename-outcome"; step: string; word: string; to: string }
+  | { op: "rename-step"; step: string; to: string };
 
 export class FlowForm extends Error {}
 
@@ -72,6 +73,21 @@ export function apply(m: Model, o: Op): Model {
       const s = at(o.step);
       if (s?.outcomes) s.outcomes = Object.fromEntries(Object.entries(s.outcomes).map(([w, t]) => [w === o.word ? o.to : w, t]));
       break;
+    }
+    case "rename-step": {
+      const was = o.step, to = (v: string) => (v === was ? o.to : v);
+      for (const s of steps) {
+        if (s.id === was) s.id = o.to;
+        if (s.outcomes) s.outcomes = Object.fromEntries(Object.entries(s.outcomes).map(([w, t]) => [w, to(String(t))]));
+        if (s.on_cap) s.on_cap = to(s.on_cap);
+        if (s.on) {
+          s.on = Object.fromEntries(Object.entries(s.on).map(([t, list]) => [t, Array.isArray(list) ? list.map((a) => {
+            const mv = a && typeof a === "object" ? (a as Record<string, unknown>).move_to : undefined;
+            return typeof mv === "string" ? { ...(a as object), move_to: to(mv) } : a;
+          }) : list]));
+        }
+      }
+      return { ...m, steps, start: to(m.start) };
     }
   }
   return { ...m, steps };
@@ -261,6 +277,34 @@ function dropAction(lines: string[], i: number) {
   }
 }
 
+// A step's id changed, and every place the file names it: `start`, outcomes, `on_cap` and `move_to`. Only for a step the
+// file has not been saved with (the editor asks `renamable`): a saved id is what tasks, the record and the layout name.
+function renameStep(lines: string[], was: string, to: string) {
+  const it = item(lines, was);
+  const id = it.keys.get("id")!;
+  setValue(lines, id, scalar(to));
+  const word = `["']?${esc(was)}["']?`;
+  const moveFlow = new RegExp(`(\\{\\s*move_to:\\s*)${word}(\\s*\\})`, "g");
+  const moveBlock = new RegExp(`^(\\s*-\\s*move_to:\\s*)${word}(\\s*(#.*)?)$`);
+  for (const x of stepsOf(lines)?.items ?? []) {
+    const cap = x.keys.get("on_cap");
+    if (cap && unquote(cap.kv.value) === was) setValue(lines, cap, scalar(to));
+    const outs = x.keys.get("outcomes");
+    if (outs && !outs.kv.value) {
+      for (const k of children(lines, outs).list) {
+        if (unquote(k.kv.value) === was) setValue(lines, { key: k.key, line: k.line, end: k.line + 1, kv: k.kv }, scalar(to));
+      }
+    } else if (outs && outs.kv.value !== "{}" && new RegExp(`:\\s*${word}\\s*[,}]`).test(outs.kv.value)) {
+      throw new FlowForm("outcomes written on one line are changed in the Text tab");
+    }
+    for (let i = x.start; i < x.end; i++) {
+      lines[i] = lines[i].replace(moveFlow, `$1${scalar(to)}$2`).replace(moveBlock, `$1${scalar(to)}$2`);
+    }
+  }
+  const start = lines.findIndex((l) => l.startsWith("start:"));
+  if (start >= 0 && unquote(kv(lines[start], 0)?.value ?? "") === was) setTopLine(lines, "start", to);
+}
+
 function textOp(lines: string[], o: Op) {
   switch (o.op) {
     case "top": setTopLine(lines, o.key, o.value); return;
@@ -321,6 +365,7 @@ function textOp(lines: string[], o: Op) {
       if (c.list.length === 1) lines.splice(e.line, e.end - e.line); else lines.splice(hit.line, 1);
       return;
     }
+    case "rename-step": renameStep(lines, o.step, o.to); return;
     case "rename-outcome": {
       const e = item(lines, o.step).keys.get("outcomes");
       const hit = e && children(lines, e).list.find((k) => k.key === o.word);
@@ -337,6 +382,15 @@ export function edit(text: string, o: Op): string {
   const lines = text.split("\n");
   textOp(lines, o);
   return lines.join("\n");
+}
+
+// A step's id follows its name while the file has not been saved with it and the id is still the one its old name
+// gave (`new-step`, `new-step-2`): Add step names a box "New step", and the person names it after. Once saved, an id
+// stays: tasks, the record, the layout and the address name a step by it.
+export function renamable(step: Step, oldName: string, saved: string[]): boolean {
+  if (saved.includes(step.id)) return false;
+  const base = newId(oldName, []);
+  return step.id === base || new RegExp(`^${esc(base)}-\\d+$`).test(step.id);
 }
 
 // An id for a new step from its name: lower-case letters, digits and dashes, starting with a letter, not taken.

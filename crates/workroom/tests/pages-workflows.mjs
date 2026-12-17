@@ -31,10 +31,14 @@ try {
   await b.wait(node("new-step"));
   await fill("#wf-step-name", "Drafting");
   await b.click("#wf-add-step");
-  await b.wait(node("new-step-2"));
+  await b.wait(node("new-step")); // the id is free again: the step added before is drafting now
   await fill("#wf-step-name", "Checking");
-  await b.until(`document.querySelector(${JSON.stringify(node("new-step-2"))})?.innerText.includes("Checking")`, "the box to take its name");
-  await b.drag(`${node("new-step")} .react-flow__handle-bottom.source:not(.wf-handle-quiet)`, `${node("new-step-2")} .react-flow__handle-top`);
+  // A step that is new takes its id from the name it is given, and the address follows it.
+  await b.wait(node("checking"));
+  ok(await b.visible(node("drafting")) && !(await b.visible(node("new-step"))) && (await b.evaluate("location.hash")).endsWith("?step=checking"),
+    "a new step named in the panel takes its id from its name", await b.evaluate("location.hash"));
+  await b.until(`document.querySelector(${JSON.stringify(node("checking"))})?.innerText.includes("Checking")`, "the box to take its name");
+  await b.drag(`${node("drafting")} .react-flow__handle-bottom.source:not(.wf-handle-quiet)`, `${node("checking")} .react-flow__handle-top`);
   await b.until(`!!document.querySelector('[data-outcome="next"]')`, "the outcome made by the drag", 5000).catch(() => {});
   ok(await b.evaluate(`!!document.querySelector('[data-outcome="next"]')`), "dragging from one box to another adds an outcome");
   ok(await b.evaluate(`document.querySelector('#wf-save').innerText.includes('Save') && !document.querySelector('#wf-save').disabled`), "the change waits for Save");
@@ -42,8 +46,8 @@ try {
   await b.until(`document.querySelector('#wf-save')?.innerText.includes('Saved')`, "the save");
   const saved = await view("draft-and-check");
   const step = (id) => saved.workflow.steps.find((s) => s.id === id);
-  ok(step("new-step")?.name === "Drafting" && step("new-step-2")?.name === "Checking", "Save writes both steps with their names", JSON.stringify(saved.workflow.steps));
-  ok(step("new-step")?.outcomes?.next === "new-step-2", "the outcome leads from Drafting to Checking", JSON.stringify(step("new-step")));
+  ok(step("drafting")?.name === "Drafting" && step("checking")?.name === "Checking", "Save writes both steps with their names", JSON.stringify(saved.workflow.steps));
+  ok(step("drafting")?.outcomes?.next === "checking", "the outcome leads from Drafting to Checking", JSON.stringify(step("drafting")));
   ok(saved.text.startsWith(made.text.split("\nsteps:")[0]), "the lines the editor did not change are as they were", saved.text);
 
   // A box dragged: its place is kept in the layout side file.
@@ -53,7 +57,7 @@ try {
   ok(after[0] - before[0] > 100, "the box follows the mouse", JSON.stringify({ before, after }));
   let layout = {};
   for (let i = 0; i < 30 && !layout.todo; i++) { await sleep(200); layout = (await view("draft-and-check")).layout.positions; }
-  ok(layout.todo && Number.isFinite(layout.todo.x) && layout["new-step"], "the boxes' places are saved to the layout file after the drag", JSON.stringify(layout));
+  ok(layout.todo && Number.isFinite(layout.todo.x) && layout["drafting"], "the boxes' places are saved to the layout file after the drag", JSON.stringify(layout));
   await b.drag(node("todo"), { dx: 80, dy: 0 });
   let moved = layout;
   for (let i = 0; i < 30 && moved.todo.x === layout.todo.x; i++) { await sleep(200); moved = (await view("draft-and-check")).layout.positions; }
@@ -69,41 +73,41 @@ try {
 
   // A step's prompt written from its panel: the file is written at once, the step names it when the workflow is saved,
   // and an edit changes the file.
-  await b.evaluate(`document.querySelector(${JSON.stringify(node("new-step"))}).click()`);
+  await b.evaluate(`document.querySelector(${JSON.stringify(node("drafting"))}).click()`);
   await b.wait("#wf-panel [data-part=step-prompt]");
   await b.click("#wf-prompt-new");
   await b.wait("#wf-prompt-text");
-  ok((await b.evaluate("document.querySelector('#wf-prompt-path').value")) === "prompts/new-step.md", "New prompt offers a file named for the step");
+  ok((await b.evaluate("document.querySelector('#wf-prompt-path').value")) === "prompts/drafting.md", "New prompt offers a file named for the step");
   await b.type("#wf-prompt-text", "Draft the letter in plain words.\n");
   await b.click("#wf-prompt-save");
   await b.gone("#wf-prompt-text");
-  const written = await get("/api/orgs/default/prompts?path=prompts%2Fnew-step.md");
+  const written = await get("/api/orgs/default/prompts?path=prompts%2Fdrafting.md");
   ok(written.text === "Draft the letter in plain words.\n", "Write it writes the file at once", JSON.stringify(written));
   ok(await b.evaluate(`!document.querySelector('#wf-save').disabled && document.querySelector('#wf-save').innerText.includes('Save')`), "naming it in the step waits for Save");
   await b.until(`document.querySelector('#wf-prompt-look')?.innerText.includes('Draft the letter')`, "the prompt's first lines in the panel");
   await w.shot?.("workflows-step-prompt.png");
   await b.click("#wf-save");
   await b.until(`document.querySelector('#wf-save')?.innerText.includes('Saved')`, "the save");
-  ok((await view("draft-and-check")).workflow.steps.find((s) => s.id === "new-step")?.prompt === "prompts/new-step.md", "Save names the prompt in the step");
+  ok((await view("draft-and-check")).workflow.steps.find((s) => s.id === "drafting")?.prompt === "prompts/drafting.md", "Save names the prompt in the step");
   await b.click("#wf-prompt-edit");
   await b.until(`document.querySelector('#wf-prompt-text')?.value.includes('Draft the letter')`, "the file's text in the editor");
   await w.shot?.("workflows-prompt-editor.png");
   await b.type("#wf-prompt-text", "Draft the letter in plain words. Name a source for every figure.\n");
   await b.click("#wf-prompt-save");
   await b.gone("#wf-prompt-text");
-  ok((await get("/api/orgs/default/prompts?path=prompts%2Fnew-step.md")).text.includes("Name a source"), "Edit prompt changes the file");
+  ok((await get("/api/orgs/default/prompts?path=prompts%2Fdrafting.md")).text.includes("Name a source"), "Edit prompt changes the file");
 
   // A change is saved over the version it was read from. When someone else saves the file while the editor is open,
   // and the page reads it again live, Save is refused instead of writing over their text.
   await b.click("#wf-prompt-edit");
   await b.until(`document.querySelector('#wf-prompt-text')?.value.includes('Name a source')`, "the file's text in the editor");
-  const read = await get("/api/orgs/default/prompts?path=prompts%2Fnew-step.md");
-  await post("/api/orgs/default/prompts", { path: "prompts/new-step.md", text: "Changed elsewhere.\n", base_sha: read.sha });
+  const read = await get("/api/orgs/default/prompts?path=prompts%2Fdrafting.md");
+  await post("/api/orgs/default/prompts", { path: "prompts/drafting.md", text: "Changed elsewhere.\n", base_sha: read.sha });
   await b.until(`document.querySelector('#wf-prompt-look')?.innerText.includes('Changed elsewhere')`, "the page to read the file again");
   await b.type("#wf-prompt-text", "Mine, from the old reading.\n");
   await b.click("#wf-prompt-save");
   await b.until(`[...document.querySelectorAll('[role=dialog] [role=alert]')].some((e) => e.innerText.includes('changed since you read it'))`, "the refusal");
-  ok((await get("/api/orgs/default/prompts?path=prompts%2Fnew-step.md")).text === "Changed elsewhere.\n",
+  ok((await get("/api/orgs/default/prompts?path=prompts%2Fdrafting.md")).text === "Changed elsewhere.\n",
     "an edit made from an older reading is refused, not written over a change saved meanwhile");
   await b.evaluate(`[...document.querySelector('#wf-prompt-text').closest('[role=dialog]').querySelectorAll('button')].find((e) => e.innerText.trim() === 'Cancel').click()`);
   await b.gone("#wf-prompt-text");
@@ -111,17 +115,18 @@ try {
   // A prompt the saved workflow names whose file is gone (removed by hand while the workflow is being changed):
   // the program lists it, as a step names it, and "Write it" writes it there.
   await fill("#wf-step-name", "Drafting it");
-  fs.rmSync(`${w.base}/prompts/new-step.md`);
+  ok(await b.visible(node("drafting")) && (await b.evaluate("location.hash")).endsWith("?step=drafting"), "a saved step keeps its id when it is renamed", await b.evaluate("location.hash"));
+  fs.rmSync(`${w.base}/prompts/drafting.md`);
   await post("/api/orgs/default/prompts", { path: "prompts/elsewhere.md", text: "Another file.\n", new: true });
   await b.until(`document.querySelector('#wf-prompt-look')?.innerText.includes('There is no file')`, "the panel to say the file is not there");
-  ok((await get("/api/orgs/default/prompts")).prompts.some((p) => p.path === "prompts/new-step.md" && p.problem) && (await b.text("#wf-prompt-edit")).includes("Write it"),
+  ok((await get("/api/orgs/default/prompts")).prompts.some((p) => p.path === "prompts/drafting.md" && p.problem) && (await b.text("#wf-prompt-edit")).includes("Write it"),
     "a prompt the saved workflow names and that is not there is listed, and offered to be written", await b.text("#wf-prompt-edit"));
   await b.click("#wf-prompt-edit");
   await b.wait("#wf-prompt-text");
   await b.type("#wf-prompt-text", "Written again.\n");
   await b.click("#wf-prompt-save");
   await b.gone("#wf-prompt-text").catch(async (e) => { throw new Error(`${e.message}: ${await b.evaluate("[...document.querySelectorAll('[role=dialog] [role=alert]')].map((e) => e.innerText).join(' | ')")}`); });
-  ok((await get("/api/orgs/default/prompts?path=prompts%2Fnew-step.md")).text === "Written again.\n", "Write it writes the missing file the step names");
+  ok((await get("/api/orgs/default/prompts?path=prompts%2Fdrafting.md")).text === "Written again.\n", "Write it writes the missing file the step names");
   // The step's name as it was: the workflow is as saved again.
   await fill("#wf-step-name", "Drafting");
   await b.until(`document.querySelector('#wf-save')?.innerText.includes('Saved')`, "the workflow as saved");
@@ -131,29 +136,29 @@ try {
   const here = "#workflows/default/draft-and-check";
   const hash = () => b.evaluate("location.hash");
   const depth = await b.evaluate("history.length");
-  await b.evaluate(`document.querySelector(${JSON.stringify(node("new-step-2"))}).click()`);
-  await b.until(`location.hash === ${JSON.stringify(`${here}?step=new-step-2`)}`, "the step picked in the address").catch(() => {});
-  ok((await hash()) === `${here}?step=new-step-2`, "picking a step puts it in the address", await hash());
+  await b.evaluate(`document.querySelector(${JSON.stringify(node("checking"))}).click()`);
+  await b.until(`location.hash === ${JSON.stringify(`${here}?step=checking`)}`, "the step picked in the address").catch(() => {});
+  ok((await hash()) === `${here}?step=checking`, "picking a step puts it in the address", await hash());
   await b.tap("#wf-tab-text");
   await b.wait("#wf-text");
-  ok((await hash()) === `${here}?step=new-step-2&view=text`, "the Text tab is in the address", await hash());
+  ok((await hash()) === `${here}?step=checking&view=text`, "the Text tab is in the address", await hash());
   ok((await b.evaluate("history.length")) === depth, "picks inside the page add nothing to Back", `${depth} ${await b.evaluate("history.length")}`);
   await b.reload();
   await b.wait("#wf-text", 20000);
-  ok((await hash()) === `${here}?step=new-step-2&view=text` && (await b.evaluate("document.querySelector('#wf-text').value")) === (await view("draft-and-check")).text,
+  ok((await hash()) === `${here}?step=checking&view=text` && (await b.evaluate("document.querySelector('#wf-text').value")) === (await view("draft-and-check")).text,
     "a reload comes back to the same workflow, in the Text tab", await hash());
   await b.tap("#wf-tab-graph");
   await b.until(`document.querySelector('#wf-step-name')?.value === 'Checking'`, "the step kept through the reload", 10000).catch(() => {});
-  ok((await b.evaluate("document.querySelector('#wf-step-name')?.value")) === "Checking" && (await hash()) === `${here}?step=new-step-2`,
+  ok((await b.evaluate("document.querySelector('#wf-step-name')?.value")) === "Checking" && (await hash()) === `${here}?step=checking`,
     "after the reload the step picked is still the one shown", await hash());
   // A link to a step, opened from elsewhere in the page and freshly loaded.
   await w.open("overview");
-  await b.evaluate(`location.hash = ${JSON.stringify(`${here.slice(1)}?step=new-step`)}`);
+  await b.evaluate(`location.hash = ${JSON.stringify(`${here.slice(1)}?step=drafting`)}`);
   await b.until(`document.querySelector('#wf-step-name')?.value === 'Drafting'`, "the linked step", 10000).catch(() => {});
   ok(await b.visible("#view-workflows") && (await b.evaluate("document.querySelector('#wf-step-name')?.value")) === "Drafting",
     "a link to a workflow's step opens that workflow at that step", await hash());
   await b.goto(`${w.url}${here}`);
-  await b.wait(node("new-step-2"), 20000);
+  await b.wait(node("checking"), 20000);
   ok(await b.evaluate("!document.querySelector('#wf-step-name') && !!document.querySelector('#wf-panel')"), "a link to the workflow alone opens it with no step picked");
   await b.goto(`${w.url}#workflows/default/no-such-workflow`);
   await b.until(`document.querySelector('#view-workflows')?.innerText.includes('didn’t load')`, "the missing workflow's words", 20000).catch(() => {});
@@ -182,15 +187,15 @@ try {
   await w.open("board");
   await b.wait(`[data-lane=todo] [data-card="${task.id}"]`, 10000);
   const lanes = await b.evaluate(`[...document.querySelectorAll('#board-lanes [data-lane]')].map((e) => e.dataset.lane).join(',')`);
-  ok(lanes === "todo,new-step,new-step-2", "the board's columns are the workflow's steps", lanes);
-  ok(await b.evaluate(`document.querySelector('[data-lane=new-step-2]').getBoundingClientRect().width < 60`), "an empty column is folded to a thin strip");
-  await b.drag(`[data-card="${task.id}"]`, `[data-lane="new-step"]`);
-  await b.wait(`[data-lane="new-step"] [data-card="${task.id}"]`, 5000);
+  ok(lanes === "todo,drafting,checking", "the board's columns are the workflow's steps", lanes);
+  ok(await b.evaluate(`document.querySelector('[data-lane=checking]').getBoundingClientRect().width < 60`), "an empty column is folded to a thin strip");
+  await b.drag(`[data-card="${task.id}"]`, `[data-lane="drafting"]`);
+  await b.wait(`[data-lane="drafting"] [data-card="${task.id}"]`, 5000);
   let there = "";
-  for (let i = 0; i < 20 && there !== "new-step"; i++) { there = (await get(`/api/tasks/${task.id}`)).workflow?.step?.id; if (there !== "new-step") await sleep(150); }
-  ok(there === "new-step", "dragging a card to a column moves the task there", there);
+  for (let i = 0; i < 20 && there !== "drafting"; i++) { there = (await get(`/api/tasks/${task.id}`)).workflow?.step?.id; if (there !== "drafting") await sleep(150); }
+  ok(there === "drafting", "dragging a card to a column moves the task there", there);
   await w.shot?.("board.png");
-  ok((await b.evaluate(`document.querySelector('[data-step-link=new-step]')?.getAttribute('href')`)) === "#workflows/default/draft-and-check?step=new-step",
+  ok((await b.evaluate(`document.querySelector('[data-step-link=drafting]')?.getAttribute('href')`)) === "#workflows/default/draft-and-check?step=drafting",
     "a column's step name links to the step in its workflow");
 
   // A move the program refuses is put back, with its words.
@@ -208,7 +213,7 @@ try {
   // The item's page says the step it is in, a link to it.
   await b.goto(`${w.url}#task-${task.id}`);
   await b.wait("#t-flow-step", 20000);
-  ok((await b.evaluate("document.querySelector('#t-flow-step').getAttribute('href')")) === "#workflows/default/draft-and-check?step=new-step",
+  ok((await b.evaluate("document.querySelector('#t-flow-step').getAttribute('href')")) === "#workflows/default/draft-and-check?step=drafting",
     "the item's step links to the step in its workflow");
   await b.click("#t-flow-step");
   await b.until(`document.querySelector('#wf-step-name')?.value === 'Drafting'`, "the step from the item's link", 10000).catch(() => {});
@@ -223,17 +228,17 @@ try {
   await press("Copy", "[role=menuitem]");
   await b.type("#wf-new-name", "Scratch copy");
   await b.click("#wf-new-make");
-  await b.wait(node("new-step-2"), 10000);
+  await b.wait(node("checking"), 10000);
   const copy = await view("scratch-copy");
   ok(copy.workflow.steps.length === 3 && copy.name === "Scratch copy", "Copy makes a new file with the same steps", JSON.stringify(copy.workflow.steps.map((s) => s.id)));
-  await b.evaluate(`document.querySelector(${JSON.stringify(node("new-step-2"))}).click()`);
+  await b.evaluate(`document.querySelector(${JSON.stringify(node("checking"))}).click()`);
   await press("Remove step", "#wf-panel button");
   await press("Remove", "[role=alertdialog] button");
-  await b.gone(node("new-step-2"));
+  await b.gone(node("checking"));
   await b.click("#wf-save");
   await b.until(`document.querySelector('#wf-save')?.innerText.includes('Saved')`, "the save");
   const less = await view("scratch-copy");
-  ok(less.workflow.steps.length === 2 && !less.workflow.steps.find((s) => s.id === "new-step").outcomes?.next, "removing a step takes its arrows with it", less.text);
+  ok(less.workflow.steps.length === 2 && !less.workflow.steps.find((s) => s.id === "drafting").outcomes?.next, "removing a step takes its arrows with it", less.text);
   await b.tap("[aria-label='More for this workflow']");
   await press("Remove", "[role=menuitem]");
   await press("Remove", "[role=alertdialog] button");
@@ -318,7 +323,7 @@ try {
   await b.click("#wf-list [data-workflow=draft-and-check] button");
   await b.wait(node("todo"), 10000);
   ok(await b.evaluate("document.querySelector('#wf-graph .react-flow').getBoundingClientRect().height > 200"), "the graph is drawn on a phone");
-  await b.evaluate(`document.querySelector(${JSON.stringify(node("new-step"))}).click()`);
+  await b.evaluate(`document.querySelector(${JSON.stringify(node("drafting"))}).click()`);
   await b.wait("[data-slot=sheet-content] [data-panel=step]", 5000);
   ok(true, "on a phone a step opens in a sheet");
   ok(await b.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"), "the editor on a phone has no sideways scroll");
