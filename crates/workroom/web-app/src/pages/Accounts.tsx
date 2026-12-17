@@ -9,7 +9,7 @@ import type { Account, Quota } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
 import { Command, ConsentNote, ListCard, Pill, ProblemNote, RowMenu, restEnds, when, whole } from "./accounts-shared";
-import { Field, FormDialog, Refusal, Segmented, TextInput } from "@/components/app/form";
+import { Field, FormDialog, NAME_FIRST, Refusal, Segmented, TextInput } from "@/components/app/form";
 import { send } from "@/lib/api";
 
 // Accounts: the logins, API keys and model servers agents run as (GET /api/accounts). A sign-in is the person's own, in
@@ -323,7 +323,7 @@ function bodyOf(f: Form): Record<string, string | number> {
 /** What is missing before the server is asked, in words; the server still checks the rest and says what it refuses. */
 function missingIn(f: Form): Partial<Record<keyof Form, string>> {
   const out: Partial<Record<keyof Form, string>> = {};
-  if (!f.label.trim() && !f.id.trim()) out.label = "Give it a name.";
+  if (!f.label.trim() && !f.id.trim()) out.label = NAME_FIRST;
   if (f.way === "signin" && f.kind === "acp" && !f.program.trim()) out.program = "Say which program: an ACP agent has no usual name.";
   if (f.way === "server" || (f.way === "key" && f.keyMode === "gateway")) {
     if (!f.base_url.trim()) out.base_url = "Give the server’s address, such as http://127.0.0.1:8010.";

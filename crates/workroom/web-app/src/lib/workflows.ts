@@ -46,8 +46,10 @@ export const useProjectWorkflows = (org: string, projects: { id: number; name: s
     })),
   });
 
+// What shows a workflow, read again after one is changed.
+export const WORKFLOW_KEYS = [["workflows"], ["workflow"], ["project-workflows"], ["board"]];
 export const againWorkflows = () => {
-  for (const key of ["workflows", "workflow", "project-workflows", "board"]) void queryClient.invalidateQueries({ queryKey: [key] });
+  for (const queryKey of WORKFLOW_KEYS) void queryClient.invalidateQueries({ queryKey });
 };
 
 // A change the program announces (a file written, a task moved, a project's workflow named) reads these again: at

@@ -5,9 +5,6 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ArrowRight, Bot, Building2, FolderGit2, FolderPlus, Pencil, Plus, Trash2, Workflow } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { EmptyState } from "@/components/workbench/empty-state";
 import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
@@ -15,6 +12,7 @@ import { Picker } from "@/components/workbench/picker";
 import { useConfirm } from "@/components/workbench/confirm";
 import { logAction } from "@/components/workbench/log";
 import { cn } from "@/lib/utils";
+import { Field, FormDialog, NAME_FIRST, TextInput } from "@/components/app/form";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { setOrg, useOrg, useOrgs, type Org } from "../lib/org";
@@ -123,39 +121,23 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
     if (r) { again(); onClose(); }
   };
   return (
-    <Dialog open={draft !== null} onOpenChange={(open: boolean) => { if (!open) onClose(); }}>
-      <DialogContent className="kit sm:max-w-lg">
-        <form id="org-form" className="grid gap-4" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-          <DialogHeader>
-            <DialogTitle className="font-display text-xl font-bold tracking-tight">{d.id ? `Edit ${draft?.name || d.id}` : "New organization"}</DialogTitle>
-            <DialogDescription>
-              A folder for a set of agents and the notes they all work by: a studio, a newsroom, a research desk. You decide
-              how its work goes; it starts with no workflow of its own.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-1.5">
-            <Label htmlFor="org-name">Name</Label>
-            <Input id="org-name" value={d.name} maxLength={60} autoComplete="off" placeholder="e.g. Newsroom" aria-invalid={missing || undefined}
-              onChange={(e) => { setD({ ...d, name: e.target.value }); setMissing(false); }} />
-            {missing ? <p className="text-xs text-destructive">Give it a name first.</p> : null}
-          </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="org-about">What it is for</Label>
-            <Input id="org-about" value={d.about} maxLength={300} autoComplete="off" placeholder="One line, e.g. Drafts and checks the weekly letter"
-              onChange={(e) => setD({ ...d, about: e.target.value })} />
-          </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="org-notes">Standing notes</Label>
-            <Textarea id="org-notes" rows={5} value={d.notes} onChange={(e) => setD({ ...d, notes: e.target.value })}
-              placeholder="Told to every agent at work in it, before its own instructions. Your rules still decide what any agent may do." />
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" className="h-9 rounded-full" onClick={onClose}>Cancel</Button>
-            <Button id="org-save" type="submit" className="wb-glow wb-press h-9 rounded-full px-4">{busy ? "Saving…" : d.id ? "Save" : "Make it"}</Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <FormDialog id="org-form" submitId="org-save" open={draft !== null} onOpenChange={(open) => { if (!open) onClose(); }} busy={busy} onSubmit={() => void save()}
+      title={d.id ? `Edit ${draft?.name || d.id}` : "New organization"} submit={d.id ? "Save" : "Make it"}
+      description={<>A folder for a set of agents and the notes they all work by: a studio, a newsroom, a research desk. You decide
+        how its work goes; it starts with no workflow of its own.</>}>
+      <Field id="org-name" label="Name" error={missing ? NAME_FIRST : null}>
+        {(p) => <TextInput {...p} value={d.name} maxLength={60} autoComplete="off" placeholder="e.g. Newsroom"
+          onChange={(e) => { setD({ ...d, name: e.target.value }); setMissing(false); }} />}
+      </Field>
+      <Field id="org-about" label="What it is for">
+        {(p) => <TextInput {...p} value={d.about} maxLength={300} autoComplete="off" placeholder="One line, e.g. Drafts and checks the weekly letter"
+          onChange={(e) => setD({ ...d, about: e.target.value })} />}
+      </Field>
+      <Field id="org-notes" label="Standing notes">
+        {(p) => <Textarea {...p} rows={5} value={d.notes} onChange={(e) => setD({ ...d, notes: e.target.value })}
+          placeholder="Told to every agent at work in it, before its own instructions. Your rules still decide what any agent may do." />}
+      </Field>
+    </FormDialog>
   );
 }
 

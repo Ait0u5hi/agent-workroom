@@ -22,6 +22,7 @@ import { logAction } from "@/components/workbench/log";
 import { Picker, type PickOption } from "@/components/workbench/picker";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
+import { NAME_FIRST } from "@/components/app/form";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { useOrgPlace } from "../lib/org";
@@ -286,7 +287,7 @@ function AgentPanel({ org, orgName, start, kinds, messagesKnown, onClose, onSave
         <Row label="Name" htmlFor="ag-name">
           <Input id="ag-name" value={d.name} maxLength={60} autoComplete="off" placeholder="e.g. Careful reviewer" aria-invalid={missing || undefined}
             onChange={(e) => { set("name", e.target.value); setMissing(false); }} />
-          {missing ? <p className="text-xs text-destructive">Give it a name first.</p> : null}
+          {missing ? <p role="alert" className="text-xs font-medium text-destructive">{NAME_FIRST}</p> : null}
         </Row>
         <Row label="What it is for" htmlFor="ag-about">
           <Input id="ag-about" value={d.about} maxLength={300} autoComplete="off" placeholder="One line: when to pick this agent" onChange={(e) => set("about", e.target.value)} />

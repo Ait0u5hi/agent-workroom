@@ -2,10 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Copy, FolderGit2, MoreHorizontal, Plus, Save, Settings2, Trash2, Undo2, Workflow as WorkflowIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -14,7 +11,8 @@ import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
 import { Picker, type PickOption } from "@/components/workbench/picker";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
-import { act, api } from "../lib/api";
+import { api, send } from "../lib/api";
+import { Field, FormDialog, NAME_FIRST, Refusal, TextInput } from "@/components/app/form";
 import { useAppState } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
 import { useOrgPlace } from "../lib/org";
@@ -24,7 +22,7 @@ import type { Account } from "../lib/accounts";
 import { getRoute, replace, useRoute } from "../lib/route";
 import { toast } from "../shell/toast";
 import {
-  againWorkflows, useWorkflowExamples, saidLine, useProjectWorkflows, useWorkflow, useWorkflows, useWorkflowsLive,
+  againWorkflows, WORKFLOW_KEYS, useWorkflowExamples, saidLine, useProjectWorkflows, useWorkflow, useWorkflows, useWorkflowsLive,
   workflowPlace, type Checked, type Listed, type ProjectWorkflow, type WorkflowTab, type WorkflowView,
 } from "../lib/workflows";
 import {
@@ -81,9 +79,7 @@ function List({ org, orgName, onOpen, onNew }: { org: string; orgName: string; o
       body: "Its file and where you put its boxes are removed; the record keeps the text. Tasks made on it keep the version they were made with.",
     });
     if (!yes) return;
-    const r = await act(() => api("POST", `/api/orgs/${enc(org)}/workflows/${enc(w.id)}/remove`), null);
-    if (r) toast(r.said || `Removed ${w.name ?? w.id}.`);
-    againWorkflows();
+    await send(`/api/orgs/${enc(org)}/workflows/${enc(w.id)}/remove`, {}, WORKFLOW_KEYS, `Removed ${w.name ?? w.id}.`);
   };
   return (
     <Page
@@ -140,44 +136,29 @@ function List({ org, orgName, onOpen, onNew }: { org: string; orgName: string; o
           </p>
         )}
       </section>
-      <UseFor org={org} workflow={using} projects={uses.data ?? []} onClose={() => setUsing(null)} />
+      <UseFor workflow={using} projects={uses.data ?? []} onClose={() => setUsing(null)} />
     </Page>
   );
 }
 
-function UseFor({ org, workflow, projects, onClose }: { org: string; workflow: Listed | null; projects: ProjectWorkflow[]; onClose: () => void }) {
+function UseFor({ workflow, projects, onClose }: { workflow: Listed | null; projects: ProjectWorkflow[]; onClose: () => void }) {
   const [pick, setPick] = useState("");
   useEffect(() => setPick(projects[0] ? String(projects[0].id) : ""), [workflow, projects]);
   const p = projects.find((x) => String(x.id) === pick);
-  const go = async () => {
-    if (!workflow || !p) return;
-    const r = await act(() => api("POST", `/api/projects/${p.id}/workflow`, { workflow: workflow.id }), null);
-    if (r) { toast(r.said ?? "Saved."); onClose(); }
-    void queryClient.invalidateQueries({ queryKey: ["project-workflows", org] });
-    againWorkflows();
-  };
-  const reset = async () => {
+  // Named for this project, or none: the organization's default again.
+  const use = async (id: string) => {
     if (!p) return;
-    const r = await act(() => api("POST", `/api/projects/${p.id}/workflow`, { workflow: "" }), null);
-    if (r) { toast(r.said ?? "Saved."); onClose(); }
-    againWorkflows();
+    const { r } = await send(`/api/projects/${p.id}/workflow`, { workflow: id }, WORKFLOW_KEYS);
+    if (r) onClose();
   };
   return (
-    <Dialog open={workflow !== null} onOpenChange={(o: boolean) => !o && onClose()}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Use {workflow?.name ?? workflow?.id} for a project</DialogTitle>
-          <DialogDescription>New tasks of the project get it. Tasks made before keep the one they were made with.</DialogDescription>
-        </DialogHeader>
-        <Picker name="wf-use-project" label="Project" value={pick} onChange={setPick}
-          options={projects.map((x) => ({ value: String(x.id), label: x.name, description: x.workflow ? `now: ${x.now}` : `now: ${x.now} (the organization's default)` }))} />
-        <DialogFooter className="gap-2">
-          {p?.workflow && <Button variant="ghost" className="mr-auto" onClick={() => void reset()}>Back to the default</Button>}
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button id="wf-use-go" onClick={() => void go()}>Use it</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <FormDialog id="wf-use" submitId="wf-use-go" open={workflow !== null} onOpenChange={(o) => !o && onClose()} onSubmit={() => { if (workflow) void use(workflow.id); }}
+      title={`Use ${workflow?.name ?? workflow?.id} for a project`} submit="Use it"
+      description="New tasks of the project get it. Tasks made before keep the one they were made with."
+      extra={p?.workflow ? <Button type="button" variant="ghost" className="mr-auto h-10 rounded-full px-4" onClick={() => void use("")}>Back to the default</Button> : null}>
+      <Picker name="wf-use-project" label="Project" value={pick} onChange={setPick}
+        options={projects.map((x) => ({ value: String(x.id), label: x.name, description: x.workflow ? `now: ${x.now}` : `now: ${x.now} (the organization's default)` }))} />
+    </FormDialog>
   );
 }
 
@@ -187,6 +168,7 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
   const [name, setName] = useState("");
   const [source, setSource] = useState("");
   const [why, setWhy] = useState("");
+  const [busy, setBusy] = useState(false);
   const examples = useWorkflowExamples().data?.examples ?? [];
   const agentsQ = useOrgAgents(org);
   // Read the agents afresh each time: what the example would add depends on them, and one may be made elsewhere.
@@ -225,9 +207,10 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
     const x = examples.find((e) => `example:${e.id}` === to);
     if (!name.trim() || exampleNames.has(name.trim())) { setName(x ? x.name : exampleNames.has(name.trim()) ? "" : name); setWhy(""); }
   };
-  const make = async () => {
+  const make = async () => { setBusy(true); try { await makeIt(); } finally { setBusy(false); } };
+  const makeIt = async () => {
     const n = name.trim().replace(/\s+/g, " ");
-    if (!n) { setWhy("Give it a name."); return; }
+    if (!n) { setWhy(NAME_FIRST); return; }
     const id = workflowId(n, ids);
     let text = blankText(id, n);
     try {
@@ -249,54 +232,45 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
     onMade(id);
   };
   return (
-    <Dialog open={open} onOpenChange={(o: boolean) => !o && onClose()}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>New workflow</DialogTitle>
-          <DialogDescription>A file of its own in this organization’s workflows folder. Nothing is added to it but what you start from.</DialogDescription>
-        </DialogHeader>
-        <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); void make(); }}>
-          <div className="grid gap-1.5">
-            <Label htmlFor="wf-new-name">Name</Label>
-            <Input id="wf-new-name" className="h-9" value={name} autoFocus onChange={(e) => { setName(e.target.value); setWhy(""); }} placeholder="Draft and check" />
-            {name.trim() && <p className="font-mono text-xs text-muted-foreground">{workflowId(name.trim(), ids)}.yaml</p>}
-            {name.trim() && newId(name.trim(), []) === DEFAULT_ID && (
-              <p id="wf-new-default" className="text-xs text-muted-foreground">Not default.yaml: that file is what every new task of this organization gets, in each project that names no workflow. To make a workflow the default, name its file default.yaml in the workflows folder.</p>
-            )}
-          </div>
-          <div className="grid gap-1.5">
-            <Label>Start from</Label>
-            <Picker name="wf-new-from" label="Start from" value={source} onChange={pick} options={options} />
-            {example && (
-              <p id="wf-new-example" className="text-xs text-muted-foreground">
-                {newAgents.length ? `Adds the agents ${newAgents.map((a) => a.name).join(" and ")}` : "Uses your agents"}
-                {newAgents.length && keptAgents.length ? `, and uses your ${keptAgents.map((a) => a.name).join(" and ")}` : ""}
-                {`. Adds its prompt files where this organization has none of that name (${example.prompts.join(", ")}). All are files you can change afterwards.`}
-              </p>
-            )}
-          </div>
-          {schedules > 0 && (
-            <p id="wf-new-schedules" className="text-xs text-muted-foreground">
-              {`Its ${schedules === 1 ? "schedule is" : `${schedules} schedules are`} copied as comments, off: each would fire from both files. Take the # off in the copy to fire ${schedules === 1 ? "it" : "them"} from there instead.`}
-            </p>
+    <FormDialog id="wf-new-form" submitId="wf-new-make" open={open} onOpenChange={(o) => !o && onClose()} busy={busy} busyText="Making…" onSubmit={() => void make()}
+      title="New workflow" submit="Make it"
+      description="A file of its own in this organization’s workflows folder. Nothing is added to it but what you start from.">
+      <Field id="wf-new-name" label="Name">
+        {(p) => <>
+          <TextInput {...p} value={name} autoFocus onChange={(e) => { setName(e.target.value); setWhy(""); }} placeholder="Draft and check" />
+          {name.trim() && <p className="font-mono text-xs text-muted-foreground">{workflowId(name.trim(), ids)}.yaml</p>}
+          {name.trim() && newId(name.trim(), []) === DEFAULT_ID && (
+            <p id="wf-new-default" className="text-xs text-muted-foreground">Not default.yaml: that file is what every new task of this organization gets, in each project that names no workflow. To make a workflow the default, name its file default.yaml in the workflows folder.</p>
           )}
-          {example && newAgents.length > 0 && (
-            <div className="grid gap-1.5">
-              <Label>Its agents run as</Label>
-              {accountsQ.isPending ? <p className="text-xs text-muted-foreground">Asking your accounts…</p>
-                : logins.length ? <Picker name="wf-new-account" label="Its agents run as" value={chosen?.id ?? ""} onChange={setRunsAs} options={loginOptions} />
-                : <p className="text-xs text-muted-foreground">No account is offered for tasks yet: its agents use Claude Code’s own login until you change them.</p>}
-              {chosen && !ready(chosen) && <p className="text-xs text-muted-foreground">{chosen.label} is not signed in yet. Sign it in on the Accounts page before its first task.</p>}
-            </div>
-          )}
-          {why && <p role="alert" className="text-sm text-destructive">{why}</p>}
-          <DialogFooter className="gap-2">
-            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-            <Button id="wf-new-make" type="submit">Make it</Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        </>}
+      </Field>
+      <div className="grid gap-1.5">
+        <span className="text-sm font-semibold">Start from</span>
+        <Picker name="wf-new-from" label="Start from" value={source} onChange={pick} options={options} />
+        {example && (
+          <p id="wf-new-example" className="text-xs text-muted-foreground">
+            {newAgents.length ? `Adds the agents ${newAgents.map((a) => a.name).join(" and ")}` : "Uses your agents"}
+            {newAgents.length && keptAgents.length ? `, and uses your ${keptAgents.map((a) => a.name).join(" and ")}` : ""}
+            {`. Adds its prompt files where this organization has none of that name (${example.prompts.join(", ")}). All are files you can change afterwards.`}
+          </p>
+        )}
+      </div>
+      {schedules > 0 && (
+        <p id="wf-new-schedules" className="text-xs text-muted-foreground">
+          {`Its ${schedules === 1 ? "schedule is" : `${schedules} schedules are`} copied as comments, off: each would fire from both files. Take the # off in the copy to fire ${schedules === 1 ? "it" : "them"} from there instead.`}
+        </p>
+      )}
+      {example && newAgents.length > 0 && (
+        <div className="grid gap-1.5">
+          <span className="text-sm font-semibold">Its agents run as</span>
+          {accountsQ.isPending ? <p className="text-xs text-muted-foreground">Asking your accounts…</p>
+            : logins.length ? <Picker name="wf-new-account" label="Its agents run as" value={chosen?.id ?? ""} onChange={setRunsAs} options={loginOptions} />
+            : <p className="text-xs text-muted-foreground">No account is offered for tasks yet: its agents use Claude Code’s own login until you change them.</p>}
+          {chosen && !ready(chosen) && <p className="text-xs text-muted-foreground">{chosen.label} is not signed in yet. Sign it in on the Accounts page before its first task.</p>}
+        </div>
+      )}
+      <Refusal text={why} />
+    </FormDialog>
   );
 }
 
@@ -380,15 +354,13 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
   const save = async () => {
     if (!v) return;
     setSaving(true);
-    try {
-      const r = await api("POST", `/api/orgs/${enc(org)}/workflows/${enc(id)}`, { text, base_sha: from ?? v.sha });
+    const { r } = await send(`/api/orgs/${enc(org)}/workflows/${enc(id)}`, { text, base_sha: from ?? v.sha }, WORKFLOW_KEYS);
+    if (r) {
       await saveLayout(positions).catch(() => {});
       await queryClient.refetchQueries({ queryKey: ["workflow", org, id] });
       setDraft(null); setOwn(null);
-      toast(r.said ?? "Saved.");
-      againWorkflows();
-    } catch (e) { toast((e as Error).message, true); }
-    finally { setSaving(false); }
+    }
+    setSaving(false);
   };
   const back = async () => {
     if (dirty && !(await confirm({ name: "workflow-leave", title: "Leave without saving?", body: "What you changed here is not in the file yet.", yes: "Leave", danger: true }))) return;
@@ -397,8 +369,8 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
   const removeWorkflow = async () => {
     if (!(await confirm({ name: "workflow-remove", danger: true, yes: "Remove", title: `Remove ${v?.name ?? id}?`,
       body: "Its file and where you put its boxes are removed; the record keeps the text. Tasks made on it keep the version they were made with." }))) return;
-    const r = await act(() => api("POST", `/api/orgs/${enc(org)}/workflows/${enc(id)}/remove`), null);
-    if (r) { toast(r.said || "Removed."); againWorkflows(); onBack(); }
+    const { r } = await send(`/api/orgs/${enc(org)}/workflows/${enc(id)}/remove`, {}, WORKFLOW_KEYS, "Removed.");
+    if (r) onBack();
   };
 
   if (q.isLoading) return <Page title="Workflow" purpose="Reading the file…"><div className="rounded-2xl border bg-card"><LoadingRows rows={4} label="Reading the workflow" /></div></Page>;

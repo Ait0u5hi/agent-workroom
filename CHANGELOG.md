@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The dialogs for a new organization, a new team chat, a new workflow, using a workflow for a project and a step's
+  prompt are drawn like the Accounts and Tools dialogs: the same field labels, the same Cancel, and a refusal said
+  inside the dialog as well as in a toast. A missing name reads "Give it a name first." everywhere.
 - An agent added, changed or removed on Agents shows at once in a workflow step's choice of agent and on the board,
   with no reload: the page read the built-in organization's agents under two names and refreshed only one of them.
 - `agent.default` says what new work runs as when nobody chooses: a task, a quick chat, a webhook's, a schedule's or

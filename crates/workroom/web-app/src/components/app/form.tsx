@@ -20,14 +20,14 @@ export function Refusal({ text, id }: { text: string | null | undefined; id?: st
 
 /** A dialog that holds one form: its title, a line of what it does, the fields, then Cancel and the one action. `extra`
  *  is a second, quieter action, at the start of the row. */
-export function FormDialog({ open, onOpenChange, title, description, children, submit, busy, busyText = "Saving…", onSubmit, id, submitId, wide, extra }: {
+export function FormDialog({ open, onOpenChange, title, description, children, submit, busy, busyText = "Saving…", onSubmit, id, submitId, wide, extra, className }: {
   open: boolean; onOpenChange: (open: boolean) => void; title: ReactNode; description?: ReactNode; children: ReactNode;
-  submit: string; busy?: boolean; busyText?: string; onSubmit: () => void; id: string; submitId?: string; wide?: boolean; extra?: ReactNode;
+  submit: string; busy?: boolean; busyText?: string; onSubmit: () => void; id: string; submitId?: string; wide?: boolean; extra?: ReactNode; className?: string;
 }) {
   const go = (e: FormEvent) => { e.preventDefault(); if (!busy) onSubmit(); };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={cn("kit max-h-[calc(100dvh-2rem)] gap-5 [&_h2]:m-0 [&_p]:m-0 overflow-y-auto rounded-2xl p-5", wide ? "sm:max-w-xl" : "sm:max-w-lg")}>
+      <DialogContent className={cn("kit max-h-[calc(100dvh-2rem)] gap-5 [&_h2]:m-0 [&_p]:m-0 overflow-y-auto rounded-2xl p-5", wide ? "sm:max-w-xl" : "sm:max-w-lg", className)}>
         <form id={id} noValidate onSubmit={go} className="grid gap-5">
           <DialogHeader>
             <DialogTitle className="text-balance font-display text-xl font-bold tracking-tight">{title}</DialogTitle>
