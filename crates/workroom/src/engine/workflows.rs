@@ -280,6 +280,7 @@ impl Engine {
         org: &str,
         named: Option<&str>,
         chat: bool,
+        step: Option<&str>,
     ) -> R<Placed> {
         let id = match named {
             _ if chat => BUILTIN.to_string(),
@@ -308,7 +309,25 @@ impl Engine {
                 format!("the workflow {id:?} cannot be used: {why}. {how}"),
             )
         })?;
-        let step = w.start.clone();
+        // The step it is made in: the workflow's start, or one the maker names that an item may be moved into.
+        let step = match step {
+            None => w.start.clone(),
+            Some(to) => match w.steps.iter().find(|s| s.id == to) {
+                Some(s) if s.manual && !s.is_final() => to.to_string(),
+                Some(_) => {
+                    return Err(no(
+                        400,
+                        format!("an item cannot be made in the step {to:?} of {id:?}: it ends the work or only the workflow's own moves lead to it"),
+                    ))
+                }
+                None => {
+                    return Err(no(
+                        400,
+                        format!("the workflow {id:?} has no step {to:?}"),
+                    ))
+                }
+            },
+        };
         self.keep_version(&l)?;
         Ok(Placed {
             id,

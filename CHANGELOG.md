@@ -4,6 +4,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A schedule can be finished on the page: a schedule whose word no project of its organization carries offers to
+  give the word to one of its projects (Schedules page), and a project's settings show and change its word under
+  Schedules. Each schedule's row says where its items are made and whether that step starts on them, waits for you,
+  or does nothing (so the item waits there). A schedule may name the step its items are made in (`step:`), whose
+  `enter` list then runs; `POST /api/tasks` takes `"step"` too. A step that ends the work or that only the
+  workflow's own moves lead to is refused. `GET /api/schedules` adds `lands` and `needs_project`.
 - Contributors: a task's states are one type, `TaskState` (`crates/workroom/src/task_state.rs`: `as_str`, `parse`,
   `closed`, `step`), in place of the words written out in a dozen files; `workflows::builtin_step` is gone
   (`TaskState::step`), and the database's move of tasks from before workflows is tested against it for every state.

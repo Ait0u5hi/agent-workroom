@@ -452,6 +452,7 @@ schedules:
     project: letters               # a word, never a folder: see below
     agent: builder                 # a named agent of this organization; the project's own when not said
     overlap: skip                  # or allow
+    step: build                    # the step its items are made in; the workflow's start when not said
 ```
 
 | Key | | |
@@ -464,9 +465,13 @@ schedules:
 | `project` | needed | the word a project carries in the settings of the machine |
 | `agent` | | a named agent of the same organization the item is made to run as |
 | `overlap` | | `skip` (when not said): nothing is made while the item this schedule made last has not ended. `allow`: an item each time |
+| `step` | | the step each item is made in, whose `enter` list then runs: a step an item may be moved into by hand (not `manual: false`, not a `done` or `stopped` step). The workflow's `start` when not said |
 
-**Each firing makes a new item**, in this workflow as its file is then, in the workflow's first step, whose
-`enter` list runs as for an item you make. An item that was made before is never run again by a schedule.
+**Each firing makes a new item**, in this workflow as its file is then, in the workflow's first step (or the
+schedule's `step`), whose `enter` list runs as for an item you make. An item that was made before is never run
+again by a schedule. A first step with no `enter` list (a `To do` column, say) starts nothing, so the items wait
+there until someone moves them: the Schedules page says so on the schedule's row. To have a schedule's items start
+at once, name the step that does the work with `step:`. Workroom decides neither for you.
 
 **Nothing fires until this machine says so.** A workflow file holds nothing of the machine, so two things that are
 not in it decide whether a schedule fires here:
@@ -479,8 +484,9 @@ workroom config project /srv/work/letter set intake letters   # this project car
 `intake.schedules` is a setting of the machine (`WORKROOM_INTAKE_SCHEDULES`), off by default: an organization's
 folder that you copy from somewhere starts nothing by being there. Turning it on is named in "Before you start",
 which asks you again. The word is one more key of the project's table in the settings file (`intake = "letters"`),
-set on the command line, in a text editor, or over the API (`POST /api/projects/N/settings` with
-`{"key": "intake", "value": "letters"}`, recorded as `project.intake`); exactly one project of the workflow's organization must carry it, or
+set on the page (the Schedules page offers it beside a schedule whose word no project carries, and a project's
+settings show it under Schedules), on the command line, in a text editor, or over the API
+(`POST /api/projects/N/settings` with `{"key": "intake", "value": "letters"}`, recorded as `project.intake`); exactly one project of the workflow's organization must carry it, or
 the schedule makes nothing and says why. With schedules off no schedule makes an item, at its time or by your
 hand.
 
@@ -507,7 +513,7 @@ that name as its `source`. `principal` is the schedule itself for the clock and 
 
 | | |
 |---|---|
-| `GET /api/schedules` | every schedule as the files are now: whether schedules are on, when each fires next (UTC), the project it would make its item in, why it would make none, and the item it made last |
+| `GET /api/schedules` | every schedule as the files are now: whether schedules are on, when each fires next (UTC), the project it would make its item in (`needs_project` when none of its organization carries the word), why it would make none, the item it made last, and where its items are made (`lands`: the step, and `then`: `starts`, `asks` when the step only waits for you, or `nothing`) |
 | `POST /api/schedules/ORG/WORKFLOW/ID/fire` | fire it now: the same as at its time, with you as the principal. Refused while schedules are off |
 | `workroom config schedules` | the same list in a terminal; ends with 1 when one would make nothing |
 

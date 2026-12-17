@@ -158,6 +158,15 @@ try {
   const file = fs.readFileSync(`${base}/settings.toml`, "utf8");
   ok(file.includes(`[projects."${repo}"]`) && /rules\.commands = "allow"/.test(file) && /commands = "deny"/.test(file) && /this project's own/.test(await b.text("#ps-body")),
     "a project's own rule is saved under the project, beside the rule every project has", file);
+  // The word a workflow's schedule names the project by is set here too, and taken away.
+  ok(/No schedule makes items in this project/.test(await b.text("#ps-intake")), "a project's settings say no schedule makes items in it yet", await b.text("#ps-intake"));
+  await b.type("#ps-intake-word", "nightly");
+  await b.click("#ps-intake-save");
+  await b.until("/names the word nightly/.test(document.querySelector('#ps-intake')?.innerText ?? '')", "the word to be saved");
+  ok(/intake = "nightly"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "the word is saved under the project, as the terminal command saves it");
+  await b.click("#ps-intake-clear");
+  await b.until("/No schedule makes items/.test(document.querySelector('#ps-intake')?.innerText ?? '')", "the word to be taken away");
+  ok(!/intake =/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "Take it away takes the word out of the settings file");
   await shot("project-settings.png");
   await b.click("#ps-close");
   // The Sandbox page says what agents can and can't do in the words of "Before you start", with where to change each
