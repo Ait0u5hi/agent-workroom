@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use agent::accounts::{self, Account};
 
-use super::agents_page::{from_home, sign_in_status, version};
+use super::agents_page::{from_home, sign_in_status, version, NotStarted};
 use super::settings_page::{unusable, SAVING_SETTINGS};
 use super::*;
 use crate::keys;
@@ -231,17 +231,14 @@ impl Engine {
                         let (said, status) = match &row.program {
                             // A local-model account has no sign-in: the program is not asked about one, which
                             // would be the default login's.
-                            Some(p) if row.server.is_some() => (version(p), json!({"known": false})),
+                            Some(p) if row.server.is_some() => (version(p, row.kind.name()), json!({"known": false})),
                             Some(p) if hidden => (
-                                version(p),
+                                version(p, row.kind.name()),
                                 json!({"known": true, "signed_in": false,
                                     "why": "the settings give agents no sign-in (agent.login_file is none), so a task that runs as this login is not signed in"}),
                             ),
-                            Some(p) => (version(p), sign_in_status(row.kind, p, &row.env)),
-                            None => (
-                                Err("not found on PATH".to_string()),
-                                json!({"known": false}),
-                            ),
+                            Some(p) => (version(p, row.kind.name()), sign_in_status(row.kind, p, &row.env)),
+                            None => (Err(NotStarted::not_found()), json!({"known": false})),
                         };
                         // What the account says of its own use (`usage.rs`): asked of the program or of the
                         // person's own server, never read from a sign-in.
@@ -270,7 +267,7 @@ impl Engine {
                             (None, AgentKind::Claude, _) => usage::claude_usage(&status),
                             // Antigravity CLI has the one login of this machine, whichever account names it.
                             (None, AgentKind::Antigravity, Some(p)) => {
-                                usage::agy_usage(p, said.as_deref().ok())
+                                usage::agy_usage(p, said.as_ref().ok().map(String::as_str))
                             }
                             (None, _, None) => json!({"known": false, "why": "its program was not found"}),
                             (None, kind, _) => json!({
@@ -288,7 +285,8 @@ impl Engine {
                             "program": row.program.as_ref().map(|p| p.display().to_string()),
                             "found": row.program.is_some(),
                             "version": said.as_ref().ok(),
-                            "version_error": said.as_ref().err(),
+                            "version_error": said.as_ref().err().map(|e| e.headline.clone()),
+                            "version_output": said.as_ref().err().map(|e| e.output_from(home.as_deref())).filter(|o| !o.is_empty()),
                             "login_dir": at(&row.login_dir),
                             "sign_in_file": at(&row.login_file),
                             // Whether the file is there: a look at its folder; the file itself is not opened.

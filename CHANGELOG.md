@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An agent program that cannot start shows a short reason on Agents ("Hermes Agent could not start: a file it needs is
+  missing"), with what it printed folded away under "What it printed" and the home folder written as `~`. It showed the
+  program's raw first line of errors, home path and all. `GET /api/agent-programs` and `GET /api/accounts` have
+  `version_output` beside `version_error`.
 - Review & finish shows the base branch where it is now, which is where a finish merges the work, and the commit the
   task started from when the branch has moved on since (`→ main @ 6f50652, where it is now (the task started from
   2af0499)`). It showed only the commit the task started from. `GET /api/tasks/N/diff` has `base_tip` for an open

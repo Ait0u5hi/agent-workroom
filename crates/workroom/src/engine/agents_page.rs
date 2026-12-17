@@ -53,16 +53,77 @@ fn first_line(text: &str) -> String {
         .collect()
 }
 
-/// The program's version, as the first line it prints for `--version`.
-pub(super) fn version(program: &Path) -> Result<String, String> {
-    let a = ask(program, &["--version"], ASK_TIME, &[])?;
+/// Why a program could not say its version: a short reason in plain words, with the program's name, for the
+/// headline; and what it printed, for whoever wants to look closer, folded away on the page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct NotStarted {
+    pub(super) headline: String,
+    pub(super) output: String,
+}
+
+impl NotStarted {
+    /// Not on this machine at all: said as before, with nothing printed.
+    pub(super) fn not_found() -> NotStarted {
+        NotStarted {
+            headline: "not found on PATH".to_string(),
+            output: String::new(),
+        }
+    }
+
+    /// What it printed, with the person's home folder written as `~`.
+    pub(super) fn output_from(&self, home: Option<&Path>) -> String {
+        match home
+            .map(|h| h.display().to_string())
+            .filter(|h| h.len() > 1)
+        {
+            Some(h) => self.output.replace(&h, "~"),
+            None => self.output.clone(),
+        }
+    }
+}
+
+/// Why a program that was started ended badly, in a few plain words, from how it ended and what it printed. The raw
+/// lines name paths and the program's own words, which say little to a person who did not write it.
+fn plain_reason(code: Option<i32>, printed: &str) -> String {
+    let p = printed.to_lowercase();
+    if p.contains("no such file or directory") || code == Some(127) {
+        "a file it needs is missing".into()
+    } else if p.contains("permission denied") || code == Some(126) {
+        "it is not allowed to run a file it needs".into()
+    } else if p.contains("modulenotfounderror") || p.contains("cannot find module") {
+        "a part it needs is not installed".into()
+    } else {
+        match code {
+            Some(c) => format!("it stopped with exit code {c}"),
+            None => "it was stopped by a signal".into(),
+        }
+    }
+}
+
+/// The program's version, as the first line it prints for `--version`. When it cannot say it, `name` (the program's
+/// name for a person, "Hermes Agent") heads a short reason, and what it printed is kept apart.
+pub(super) fn version(program: &Path, name: &str) -> Result<String, NotStarted> {
+    let failed = |why: String, output: String| NotStarted {
+        headline: format!("{name} could not start: {why}"),
+        output: output.trim().chars().take(4000).collect(),
+    };
+    let a = match ask(program, &["--version"], ASK_TIME, &[]) {
+        Ok(a) => a,
+        // It could not be started at all (a script whose interpreter is gone, say), or it did not answer in time.
+        Err(e) => {
+            let why = if e.contains("did not answer") {
+                e.clone()
+            } else {
+                plain_reason(None, &e)
+            };
+            return Err(failed(why, e));
+        }
+    };
     let line = first_line(&a.out);
     if a.status.success() {
         Ok(line)
-    } else if line.is_empty() {
-        Err(format!("--version ended with {}", a.status))
     } else {
-        Err(line)
+        Err(failed(plain_reason(a.status.code(), &a.out), a.out))
     }
 }
 
@@ -158,15 +219,15 @@ impl Engine {
                 asked.push(scope.spawn(move || {
                     let (version, sign_in) = match &program {
                         Some(p) if hidden => (
-                            version(p),
+                            version(p, kind.name()),
                             json!({"known": true, "signed_in": false, "method": null,
                                 "why": "the settings give agents no sign-in (agent.login_file is none)"}),
                         ),
                         Some(p) => (
-                            version(p),
+                            version(p, kind.name()),
                             sign_in_status(kind, p, &[]),
                         ),
-                        None => (Err("not found on PATH".to_string()), json!({"known": false})),
+                        None => (Err(NotStarted::not_found()), json!({"known": false})),
                     };
                     // Each model as the program names it, and the value a task sends for it.
                     let models: Vec<Value> = report["models"]
@@ -186,7 +247,9 @@ impl Engine {
                         "program": program.as_ref().map(|p| p.display().to_string()),
                         "found": program.is_some(),
                         "version": version.as_ref().ok(),
-                        "version_error": version.as_ref().err(),
+                        "version_error": version.as_ref().err().map(|e| e.headline.clone()),
+                        // What it printed when it could not say its version, for whoever looks closer.
+                        "version_output": version.as_ref().err().map(|e| e.output_from(home.as_deref())).filter(|o| !o.is_empty()),
                         "sign_in": sign_in,
                         "sign_in_file": login_file.as_ref().map(|f| from_home(f, home.as_deref())),
                         // Whether the file is there: a look at its folder; the file itself is not opened.
@@ -415,6 +478,72 @@ mod tests {
         let path = dir.join("prog");
         crate::test_script::script(&path, body);
         path
+    }
+
+    #[test]
+    fn a_program_that_cannot_start_says_why_in_plain_words_and_keeps_what_it_printed_apart() {
+        // As a Hermes install whose own Python is gone: its launcher script fails on the first line it runs.
+        let home =
+            std::env::temp_dir().join(format!("workroom-agents-test-{}-home", std::process::id()));
+        let missing = home.join(".hermes/venv/bin/python");
+        let p = script(
+            "broken",
+            &format!(
+                "echo \"$0: line 4: {}: No such file or directory\" >&2; exit 127",
+                missing.display()
+            ),
+        );
+        let e = version(&p, "Hermes Agent").unwrap_err();
+        assert_eq!(
+            e.headline,
+            "Hermes Agent could not start: a file it needs is missing"
+        );
+        assert!(
+            e.output.contains("No such file or directory")
+                && e.output.contains(&missing.display().to_string()),
+            "{e:?}"
+        );
+        // Shown with the home folder written as ~, never a path of the machine in the headline.
+        let shown = e.output_from(Some(&home));
+        assert!(
+            shown.contains("~/.hermes/venv/bin/python")
+                && !shown.contains(&home.display().to_string()),
+            "{shown}"
+        );
+        let p = script(
+            "denied",
+            "echo 'cannot open: Permission denied' >&2; exit 126",
+        );
+        assert_eq!(
+            version(&p, "Hermes Agent").unwrap_err().headline,
+            "Hermes Agent could not start: it is not allowed to run a file it needs"
+        );
+        let p = script("other", "echo 'something odd' >&2; exit 3");
+        assert_eq!(
+            version(&p, "Copilot CLI").unwrap_err().headline,
+            "Copilot CLI could not start: it stopped with exit code 3"
+        );
+        // A program whose interpreter is gone is not started at all.
+        let gone = script("nointerp", "true").with_file_name("gone");
+        // Written by a child, as `script` writes, so no thread of these tests holds it open for writing.
+        let made = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                "printf '#!/nonexistent/interpreter\\n' > \"$1\" && chmod 755 \"$1\"",
+                "sh",
+            ])
+            .arg(&gone)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        assert_eq!(
+            version(&gone, "Hermes Agent").unwrap_err().headline,
+            "Hermes Agent could not start: a file it needs is missing"
+        );
+        assert_eq!(
+            version(&script("fine", "echo 1.2.3"), "X"),
+            Ok("1.2.3".to_string())
+        );
     }
 
     #[test]

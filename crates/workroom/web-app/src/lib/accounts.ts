@@ -14,7 +14,7 @@ type AccountUsage = {
 };
 export type Account = {
   id: string; label: string; kind: string; kind_name: string; default: boolean; program: string | null; found: boolean;
-  version: string | null; version_error: string | null; login_dir: string | null; sign_in_file: string | null;
+  version: string | null; version_error: string | null; version_output?: string | null; login_dir: string | null; sign_in_file: string | null;
   signed_in: "yes" | "no" | "unknown" | "none"; base_url: string | null; model: string | null; api: string | null;
   key_header: string | null; context_tokens: number | null; key: Key | null; usage: AccountUsage; sign_in_method: string | null;
   expires: string | null; sign_in_unknown_why: string | null; sign_in_command: string | null; offered: boolean;

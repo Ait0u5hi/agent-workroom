@@ -170,6 +170,29 @@ try {
   await b.evaluate("[...document.querySelectorAll('#ag-form button')].find((x) => x.innerText.trim() === 'Cancel').click()");
   await b.gone("#ag-form", 5000);
 
+  // A program that cannot start says why in a few plain words, and what it printed is folded away under them.
+  await b.goto(w.url);
+  await b.evaluate(`(() => {
+    const real = window.fetch;
+    window.fetch = async (url, init) => {
+      const r = await real(url, init);
+      if (!String(url).startsWith('/api/agent-programs')) return r;
+      const v = await r.json();
+      const p = v.agents.find((x) => x.found);
+      Object.assign(p, { version: null, version_error: 'Hermes Agent could not start: a file it needs is missing',
+        version_output: '~/.local/bin/hermes: line 4: ~/.hermes/venv/bin/python: No such file or directory' });
+      window.__broken = p.kind;
+      return new Response(JSON.stringify(v), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+  })()`);
+  await b.evaluate(`location.hash = '#agents/${ORG}'`);
+  await b.wait("#agent-programs .ag-start-error", 10000);
+  const broken = await b.evaluate("window.__broken");
+  const card = `#agent-programs [data-program="${broken}"]`;
+  ok((await b.text(`${card} .ag-start-error`)) === "Hermes Agent could not start: a file it needs is missing"
+    && await b.evaluate(`!document.querySelector('${card} .ag-start-output').open && /No such file or directory/.test(document.querySelector('${card} .ag-start-output pre').textContent)`),
+    "a program that cannot start shows a short plain reason, with what it printed folded away", await b.text(card));
+
   // Removing the organization while the project is in it is refused in words; once the project is back, it goes.
   await w.open("orgs"); await b.wait(`[data-org=${ORG}] .org-remove`, 10000);
   await b.click(`[data-org=${ORG}] .org-remove`);

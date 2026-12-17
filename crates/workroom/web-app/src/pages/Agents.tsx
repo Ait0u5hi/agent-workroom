@@ -441,7 +441,15 @@ function Programs() {
                     <span className="min-w-0 flex-1 truncate font-semibold">{p.name}</span>
                     <ReadyChip r={s} />
                   </div>
-                  <p className="truncate font-mono text-xs text-muted-foreground" title={p.version ?? p.version_error ?? ""}>{p.found ? (p.version ?? p.version_error ?? "") : "Not found on this machine’s PATH"}</p>
+                  {p.found && !p.version && p.version_error
+                    ? <p className="ag-start-error text-xs text-destructive">{p.version_error}</p>
+                    : <p className="truncate font-mono text-xs text-muted-foreground" title={p.version ?? ""}>{p.found ? (p.version ?? "") : "Not found on this machine’s PATH"}</p>}
+                  {p.found && p.version_output ? (
+                    <details className="ag-start-output text-xs text-muted-foreground">
+                      <summary className="cursor-pointer select-none">What it printed</summary>
+                      <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-2 font-mono text-[11px]">{p.version_output}</pre>
+                    </details>
+                  ) : null}
                   {!p.found ? (p.install ?? []).filter((x: string) => /^(curl|npm|or:)/.test(x)).slice(0, 1).map((x: string) => <CopyText key={x} className="py-0.5" text={x.replace(/^or: /, "")} />) : null}
                   {!p.found && !(p.install ?? []).some((x: string) => /^(curl|npm|or:)/.test(x)) && p.docs ? <a className="text-xs text-primary underline-offset-4 hover:underline" href={p.docs} target="_blank" rel="noreferrer">How to install it</a> : null}
                   {signIn ? <><p className="text-xs text-muted-foreground">Sign in: run this in a terminal on this machine, then check again.</p><CopyText className="py-0.5" text={p.sign_in_command} /></> : null}
