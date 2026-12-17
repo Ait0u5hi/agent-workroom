@@ -85,6 +85,21 @@ try {
   ok(await b.evaluate(`document.querySelector('#cp-said strong')?.innerText === 'second'`), "a message from the panel goes to the agent, and its answer shows, as Markdown", await b.text("#cp-said"));
   ok(await b.evaluate(`document.querySelector('#cp-text').value === ''`), "the message box is emptied after sending");
 
+  // ---------------------------------------------------------------- the note of a move stays with the board it was said on
+  // Moved from the panel, then the person goes on to another view at once: the note about the move is put away there,
+  // not carried along to the next page.
+  await b.evaluate("document.querySelector('#cp-move').scrollIntoView({ block: 'center' })");
+  await b.tap("[aria-label=To]"); await choose("To do");
+  await b.tap("#cp-move-go");
+  await b.until("/Moved to To do/.test(document.querySelector('#toast-text')?.textContent ?? '') && !document.querySelector('#toast').hidden", "the note of the move", 10000);
+  await b.key("Escape");
+  await b.tap("[data-view=overview]");
+  await b.wait("#view-overview:not([hidden])", 10000);
+  await sleep(300);
+  ok(await b.evaluate("document.querySelector('#toast').hidden"), "the note of a move made on the board is put away when the person goes to another view, however soon",
+    await b.text("#toast"));
+  await b.goto(`${w.url}#board?workflow=letters`);
+
   // --------------------------------------------------------------------------- a message while the agent is working
   await post(`/api/tasks/${long}/move`, { step: "drafting" });
   await waitFor(async () => (await view(long)).task.state === "working", "the long turn to start");

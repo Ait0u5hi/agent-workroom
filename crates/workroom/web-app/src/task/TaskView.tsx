@@ -23,7 +23,7 @@ import { parsePatch, ReviewPane } from "./Review";
 import { RecordPane } from "./RecordPane";
 import { MessagesPane, useMessages } from "./Messages";
 import { Icon } from "../lib/icons";
-import { progress, settle, toast } from "../shell/toast";
+import { carry, progress, settle, toast } from "../shell/toast";
 import { go } from "../lib/route";
 import { CHAT_WORDS, carryChat } from "../lib/chats";
 import { useConfirm } from "@/components/workbench/confirm";
@@ -182,7 +182,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         title: chat ? "Discard this chat?" : "Discard this task?",
         body: chat ? "Its scratch folder is removed." : "Its worktree is removed. Its branch stays in the project, so the work can still be found there." });
       if (!yes) return;
-      if (await taskAct("discard", {}, chat ? "Chat discarded." : "Task discarded.")) go("overview");
+      if (await taskAct("discard", {}, chat ? "Chat discarded." : "Task discarded.")) { carry(); go("overview"); }
     },
     carry: () => carryChat(id),
   };

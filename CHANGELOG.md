@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A note is about the view it was said in: going to another view puts it away however soon you go, so "Moved to
+  Planning." no longer follows you to the next page. Only an action that moves the page itself keeps its note there
+  (Discard, then the Overview).
 - A refusal said while a sheet or dialog is open (a Finish refused from a board card's panel) is read above it, not
   under its blurred backdrop: sheets and dialogs end where the note strip begins, the strip is cut out of their
   backdrops, and its × puts it away without closing the panel. The room kept for the strip had not been measured

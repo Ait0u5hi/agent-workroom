@@ -13,7 +13,7 @@ import { Choose, type Option } from "../lib/Choose";
 import { go } from "../lib/route";
 import type { Check } from "../lib/queries";
 import { CHOICE_WORDS, RULE_WORDS } from "../lib/settingWords";
-import { toast } from "../shell/toast";
+import { carry, toast } from "../shell/toast";
 import { ChecksTable, Picker } from "./AddProject";
 import { ConsentBody } from "./Consent";
 import { AgentModel, agentModelBody, editsOptions } from "./NewTask";
@@ -237,6 +237,7 @@ export function Setup() {
       if (t) {
         await act(() => api("POST", `/api/tasks/${t.id}/start`, {}), "Task created, and the agent is starting in its sandbox.");
         await loadState().catch(() => {});
+        carry();
         go(`task-${t.id}`);
       }
       return;
