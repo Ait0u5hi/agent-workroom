@@ -69,7 +69,7 @@ try {
   let a = (await agentsOf()).find((x) => x.id === "weekly-writer");
   ok(a?.model === "sonnet" && a.mode === "plan" && a.about === "Turns the visit notes into a letter" && a.instructions === "Keep it under a page." && JSON.stringify(a.tools) === '["notes"]',
     "the agent made on the page is in its organization's agents, with its model, mode, tool and instructions", JSON.stringify(a));
-  ok(!(await get("/api/agents")).agents.some((x) => x.id === "weekly-writer"), "and not in the built-in organization's");
+  ok(!(await get("/api/orgs/default/agents")).agents.some((x) => x.id === "weekly-writer"), "and not in the built-in organization's");
   await b.wait('[data-agent="weekly-writer"]', 5000);
   ok(/Weekly writer/.test(await b.text('[data-agent="weekly-writer"]')) && /sonnet/.test(await b.text('[data-agent="weekly-writer"]')), "its card shows its name and what it runs on", await b.text('[data-agent="weekly-writer"]'));
   await w.shot("orgs-agent.png");
@@ -92,7 +92,7 @@ try {
   // The built-in organization has an agent of the same id. Opened by its address while this one has a change not
   // saved, the panel is that agent's own, not this one's draft over it (which Save would have written into it).
   // Both lists are read once first, so neither is loading when the address changes.
-  await post("/api/agents", { name: "Weekly writer", about: "The built-in organization's own", kind: "claude" });
+  await post("/api/orgs/default/agents", { name: "Weekly writer", about: "The built-in organization's own", kind: "claude" });
   await b.evaluate("location.hash = '#agents/default'");
   await b.until("/built-in organization's own/.test(document.querySelector('#view-agents [data-agent=\"weekly-writer\"]')?.innerText ?? '')", "the built-in organization's list");
   await b.evaluate(`location.hash = '#agents/${ORG}/weekly-writer'`);
@@ -103,7 +103,7 @@ try {
   await b.until(builtIn, "the built-in organization's agent in the panel").catch(() => {});
   ok(await b.evaluate(builtIn), "an agent of the same id in another organization opens with its own values, not the draft of the one before",
     await b.evaluate("document.querySelector('#ag-form #ag-about')?.value"));
-  await post("/api/agents/weekly-writer/remove");
+  await post("/api/orgs/default/agents/weekly-writer/remove");
   // A new agent's draft closes when another organization is picked in the side column.
   await b.evaluate(`location.hash = '#agents/${ORG}'`);
   await b.click("#ag-new", 10000); await b.wait("#ag-form #ag-name", 5000);

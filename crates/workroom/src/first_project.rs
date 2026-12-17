@@ -11,7 +11,7 @@
 
 use std::path::Path;
 
-use crate::doctor::{check, Check, Level};
+use crate::checks::{check, Check, Status};
 
 /// What a task's copy starts from, seen from a kind of project: the files that say it is one, the build output a task
 /// would commit unless it is ignored, and where its packages are installed.
@@ -111,11 +111,11 @@ fn untracked(dir: &Path, why: String, track: &Result<(), String>) -> Vec<Check> 
                 "Workroom does not start tracking this folder: {not}."
             )]
         };
-        return vec![check("repository", Level::Fail, why, fix)];
+        return vec![check("repository", Status::Fail, why, fix)];
     }
     let mut out = vec![check(
         "repository",
-        Level::Warn,
+        Status::Warn,
         "not tracked with git yet. Workroom makes each task's copy with git, so adding this folder starts tracking it: git init here and a first commit of the files as they are. Nothing leaves this machine",
         vec![],
     )];
@@ -130,9 +130,9 @@ fn untracked(dir: &Path, why: String, track: &Result<(), String>) -> Vec<Check> 
     out.push(check(
         "files",
         if c.bytes > LARGE || c.cut {
-            Level::Warn
+            Status::Warn
         } else {
-            Level::Ok
+            Status::Pass
         },
         format!("{counted} go into the first commit, and each task copies them once. Build output such as node_modules/ is left out"),
         vec![],
@@ -145,7 +145,7 @@ fn untracked(dir: &Path, why: String, track: &Result<(), String>) -> Vec<Check> 
         fix.extend(c.secrets.iter().cloned());
         out.push(check(
             "secrets",
-            Level::Warn,
+            Status::Warn,
             "these names usually hold a password, key or token. The first commit would take them, and every task's copy would have them",
             fix,
         ));
@@ -158,11 +158,11 @@ fn untracked(dir: &Path, why: String, track: &Result<(), String>) -> Vec<Check> 
 fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
     let repo = match worktree::inspect(dir) {
         Ok(r) => r,
-        Err(e) => return vec![check("repository", Level::Fail, e, vec![])],
+        Err(e) => return vec![check("repository", Status::Fail, e, vec![])],
     };
     let mut out = vec![check(
         "repository",
-        Level::Ok,
+        Status::Pass,
         format!(
             "git, branch {} at {}. Each task gets a branch and a copy of its own from here",
             repo.branch,
@@ -173,13 +173,13 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
     out.push(match worktree::uncommitted(dir) {
         Ok(0) => check(
             "uncommitted",
-            Level::Ok,
+            Status::Pass,
             "nothing: a task's copy is the folder as it is",
             vec![],
         ),
         Ok(n) => check(
             "uncommitted",
-            Level::Warn,
+            Status::Warn,
             format!(
                 "{n} {} not committed. Tasks start from your last commit, so {} not in a task's copy",
                 if n == 1 { "change is" } else { "changes are" },
@@ -187,7 +187,7 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
             ),
             vec!["Commit what the agent should see before you start a task.".into()],
         ),
-        Err(e) => check("uncommitted", Level::Warn, e, vec![]),
+        Err(e) => check("uncommitted", Status::Warn, e, vec![]),
     });
     let wanted: Vec<(&str, &str)> = kinds
         .iter()
@@ -204,7 +204,7 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
             let all: Vec<&str> = wanted.iter().map(|(_, o)| *o).collect();
             check(
                 "build output",
-                Level::Ok,
+                Status::Pass,
                 format!("{} left out by the ignore rules", shown(&all)),
                 vec![],
             )
@@ -213,7 +213,7 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
             fix.extend(missing.iter().map(|s| s.to_string()));
             check(
                 "build output",
-                Level::Warn,
+                Status::Warn,
                 format!(
                     "The ignore rules do not leave out {}. A task leaves it out of its commits anyway, but your own commits and tools do not",
                     shown(&missing)
@@ -226,9 +226,9 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
         Ok((files, bytes)) => check(
             "size",
             if bytes > LARGE {
-                Level::Warn
+                Status::Warn
             } else {
-                Level::Ok
+                Status::Pass
             },
             format!(
                 "{files} {}, {}. Each task copies them once",
@@ -237,7 +237,7 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
             ),
             vec![],
         ),
-        Err(e) => check("size", Level::Warn, e, vec![]),
+        Err(e) => check("size", Status::Warn, e, vec![]),
     });
     // Claude Code reads CLAUDE.md in the folder it starts in: the copy, so only a committed one.
     let committed = worktree::file_at(dir, "HEAD", "CLAUDE.md", 1 << 20);
@@ -245,7 +245,7 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
     match (committed, here) {
         (Some(text), _) => out.push(check(
             "CLAUDE.md",
-            Level::Ok,
+            Status::Pass,
             format!(
                 "{} lines, committed: it is in the copy, and the agent reads it",
                 text.lines().count()
@@ -254,7 +254,7 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
         )),
         (None, true) => out.push(check(
             "CLAUDE.md",
-            Level::Warn,
+            Status::Warn,
             "there is one, but it is not committed, so it is not in the copy",
             vec!["Commit it if the agent should read it.".into()],
         )),
@@ -289,7 +289,7 @@ fn check_packages(kinds: &[&Kind]) -> Vec<Check> {
         .collect();
     vec![check(
         "check packages",
-        Level::Ok,
+        Status::Pass,
         format!(
             "A task's check gets the files of its commit only, with no network. If it needs the {} packages an agent installs, name {} as folders the check carries in, beside the check command",
             list(&names),
@@ -355,27 +355,27 @@ mod tests {
         let t = repo("py", &[("app.py", "print(1)\n")]);
         let checks = checks(&t.0, &Ok(()));
         let out = find(&checks, "build output").expect("a Python project gets the check");
-        assert_eq!(out.level, Level::Warn);
-        assert!(out.said.contains("__pycache__/"), "{}", out.said);
+        assert_eq!(out.status, Status::Warn);
+        assert!(out.words.contains("__pycache__/"), "{}", out.words);
         assert!(out.fix.iter().any(|l| l == "__pycache__/"));
         // Packages an agent installs are not in a check unless the project names their folder.
         let pk = find(&checks, "check packages").expect("a Python project is told about its check");
         assert!(
-            pk.said.contains(".venv") && pk.said.contains("carries in"),
+            pk.words.contains(".venv") && pk.words.contains("carries in"),
             "{}",
-            pk.said
+            pk.words
         );
         // Ignored, it passes.
         std::fs::write(t.0.join(".gitignore"), "__pycache__/\n").unwrap();
         let checks = super::checks(&t.0, &Ok(()));
-        assert_eq!(find(&checks, "build output").unwrap().level, Level::Ok);
+        assert_eq!(find(&checks, "build output").unwrap().status, Status::Pass);
         // The new .gitignore is not committed yet, and that is said too.
         let unc = find(&checks, "uncommitted").unwrap();
-        assert_eq!(unc.level, Level::Warn);
+        assert_eq!(unc.status, Status::Warn);
         assert!(
-            unc.said.starts_with("1 change is not committed"),
+            unc.words.starts_with("1 change is not committed"),
             "{}",
-            unc.said
+            unc.words
         );
     }
 
@@ -392,10 +392,10 @@ mod tests {
         std::fs::write(t.0.join(".env"), "KEY=1\n").unwrap();
         let checks = checks(&t.0, &Ok(()));
         let repo = find(&checks, "repository").unwrap();
-        assert_eq!(repo.level, Level::Warn);
-        assert!(repo.said.contains("starts tracking"), "{}", repo.said);
+        assert_eq!(repo.status, Status::Warn);
+        assert!(repo.words.contains("starts tracking"), "{}", repo.words);
         let files = find(&checks, "files").unwrap();
-        assert!(files.said.starts_with("2 files"), "{}", files.said);
+        assert!(files.words.starts_with("2 files"), "{}", files.words);
         assert_eq!(find(&checks, "secrets").unwrap().fix[1], ".env");
         // Nothing of git is asked of it yet.
         assert!(find(&checks, "uncommitted").is_none());
@@ -404,7 +404,7 @@ mod tests {
         // Where Workroom will not start tracking, it cannot be added, and the reason is the fix.
         let refused = super::checks(&t.0, &Err("it is your home folder".into()));
         let repo = find(&refused, "repository").unwrap();
-        assert_eq!(repo.level, Level::Fail);
+        assert_eq!(repo.status, Status::Fail);
         assert!(repo.fix[0].contains("home folder"), "{:?}", repo.fix);
         assert!(find(&refused, "files").is_none());
     }
@@ -417,10 +417,10 @@ mod tests {
         );
         let checks = checks(&t.0, &Ok(()));
         let size = find(&checks, "size").unwrap();
-        assert!(size.said.starts_with("2 files, 1 KB"), "{}", size.said);
+        assert!(size.words.starts_with("2 files, 1 KB"), "{}", size.words);
         let md = find(&checks, "CLAUDE.md").unwrap();
-        assert_eq!(md.level, Level::Ok);
-        assert!(md.said.starts_with("2 lines"), "{}", md.said);
+        assert_eq!(md.status, Status::Pass);
+        assert!(md.words.starts_with("2 lines"), "{}", md.words);
         // No language seen: no build output row.
         assert!(find(&checks, "build output").is_none());
     }

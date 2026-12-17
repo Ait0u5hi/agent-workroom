@@ -52,7 +52,7 @@ fn example_of(id: &str) -> R<&'static Example> {
     EXAMPLES
         .iter()
         .find(|e| e.id == id)
-        .ok_or_else(|| no(404, format!("there is no example workflow {id:?}")))
+        .ok_or_else(|| not_found("example workflow", id))
 }
 
 fn agent_of(id: &str, text: &str) -> NamedAgent {
@@ -301,7 +301,7 @@ impl Engine {
             .into_iter()
             .find(|k| k.word() == word)
             .map(|k| (k.word().to_string(), String::new()))
-            .ok_or_else(|| no(400, format!("there is no account {word}")))
+            .ok_or_else(|| named_in_body(not_found("account", word)))
     }
 }
 

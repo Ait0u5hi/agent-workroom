@@ -81,7 +81,11 @@ impl Engine {
                 json!({"session": sid, "turn": turn, "unit": unit, "unit_was_running": unit_stopped, "recovered_commit": commit,
                     "read_only": read_only}),
             );
-            self.set_task(task_id, "idle", "interrupted by a restart of Workroom");
+            self.set_task(
+                task_id,
+                TaskState::Idle,
+                "interrupted by a restart of Workroom",
+            );
         }
         // Their rows of the meter: nothing was reported, and they say so.
         let _ = self.db(|c| crate::budgets::meter_recover(c, now()));

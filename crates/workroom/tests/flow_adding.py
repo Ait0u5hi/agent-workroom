@@ -27,7 +27,7 @@ def adding(h, base, home, repo):
     (plain / "node_modules").mkdir()
     (plain / "node_modules" / "big.js").write_text("x\n")
     seen = h.ok("POST", "/api/projects/check", {"path": str(plain)})
-    check(seen["ok"] and seen["track"] and seen["checks"][0]["level"] == "warn" and not (plain / ".git").exists(),
+    check(seen["ok"] and seen["track"] and seen["checks"][0]["status"] == "warn" and not (plain / ".git").exists(),
           "a folder git does not track passes the check, offered tracking, and checking changes nothing", seen)
     status, d = h.call("POST", "/api/projects", {"path": str(plain)})
     check(status == 400 and not (plain / ".git").exists(), "without start_tracking, such a folder is refused and left alone", d)

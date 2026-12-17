@@ -178,7 +178,7 @@ impl Org {
 }
 
 /// One organization as its files are now, or why it cannot be used. `Ok(None)`: there is no such organization.
-fn read(root: &Path, id: &str) -> Result<Option<Org>, String> {
+pub fn read(root: &Path, id: &str) -> Result<Option<Org>, String> {
     if !id_ok(id) {
         return Ok(None);
     }
@@ -209,8 +209,13 @@ pub fn load(root: &Path, id: &str) -> Result<Org, String> {
             "there is no organization {id:?} ({} has no such folder with an org.md)",
             root.join("orgs").display()
         )),
-        Err(why) => Err(format!("the organization {id:?} cannot be used: {why}")),
+        Err(why) => Err(cannot_use(id, &why)),
     }
+}
+
+/// Why an organization that is there cannot be used, in words.
+pub fn cannot_use(id: &str, why: &str) -> String {
+    format!("the organization {id:?} cannot be used: {why}")
 }
 
 /// One organization of the folder: what its `org.md` says, or why it is not used, and each file of its `agents/`.

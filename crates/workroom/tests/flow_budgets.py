@@ -232,8 +232,8 @@ def budgets(base, others):
               "before any turn, a budget in dollars on such an account says it cannot be measured and why; its spent is unknown, not 0", str(b))
         r = subprocess.run([WORKROOM, "doctor", "--json", "--home", str(home)], env=h.env, capture_output=True, text=True, timeout=120)
         lines = [c for c in json.loads(r.stdout or "{}").get("checks", []) if c["name"] == "budget"]
-        check([c["level"] for c in lines] == ["ok", "warn"] and lines[0]["said"].startswith("org-usd: $50.00 this month for org:default")
-              and "other-usd" in lines[1]["said"] and "stops nothing" in lines[1]["said"] and "turns" in lines[1]["fix"][0],
+        check([c["status"] for c in lines] == ["pass", "warn"] and lines[0]["words"].startswith("org-usd: $50.00 this month for org:default")
+              and "fix" not in lines[0] and "other-usd" in lines[1]["words"] and "stops nothing" in lines[1]["words"] and "turns" in lines[1]["fix"][0],
               "`workroom doctor` lists the budgets and warns of the one that may not be measurable", str(lines))
         o = h.ok("POST", "/api/tasks", {"project_id": project, "title": "On ACP", "prompt": "say hi", "kind": "other"})["id"]
         h.ok("POST", f"/api/tasks/{o}/start")

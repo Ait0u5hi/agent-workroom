@@ -40,7 +40,7 @@ fn workflow_id(id: &str) -> R<&str> {
     if workflows::word_ok(id) {
         Ok(id)
     } else {
-        Err(no(404, format!("there is no workflow {id:?}")))
+        Err(not_found("workflow", id))
     }
 }
 
@@ -92,7 +92,7 @@ pub(super) fn visits_of(task: &Value) -> Value {
 
 /// Keep a task on the built-in workflow in the step its state gives it. Called with every change of a task's
 /// state; a task on a workflow of the person's own is left where it is.
-pub(super) fn follow_builtin(c: &Connection, task_id: i64, state: &str) -> Result<(), String> {
+pub(super) fn follow_builtin(c: &Connection, task_id: i64, state: TaskState) -> Result<(), String> {
     let Some(task) = db::one(
         c,
         "SELECT workflow, step, visits FROM tasks WHERE id = ?1",
@@ -101,7 +101,7 @@ pub(super) fn follow_builtin(c: &Connection, task_id: i64, state: &str) -> Resul
     else {
         return Ok(());
     };
-    let to = workflows::builtin_step(state);
+    let to = state.step();
     if task["workflow"] != BUILTIN || task["step"] == to {
         return Ok(());
     }
@@ -364,8 +364,7 @@ impl Engine {
         let root = root()?;
         usable(org)?;
         let id = workflow_id(id)?;
-        let l = workflows::load(&root, org, id)
-            .ok_or_else(|| no(404, format!("there is no workflow {id:?}")))?;
+        let l = workflows::load(&root, org, id).ok_or_else(|| not_found("workflow", id))?;
         self.file_seen(&root, org, &l);
         let mut v = listed_json(&l);
         v["org"] = json!(org);
@@ -492,8 +491,7 @@ impl Engine {
         // Looked at again under the lock an organization is removed under.
         usable(org)?;
         let file = workflows::file_of(&root, org, id);
-        let before = std::fs::read_to_string(&file)
-            .map_err(|_| no(404, format!("there is no workflow {id:?}")))?;
+        let before = std::fs::read_to_string(&file).map_err(|_| not_found("workflow", id))?;
         let was = ledger::hex::sha256_hex(&before);
         if body["base_sha"].as_str().is_some_and(|base| base != was) {
             return Err(no(
@@ -530,8 +528,7 @@ impl Engine {
         let root = root()?;
         usable(org)?;
         let id = workflow_id(id)?;
-        let l = workflows::load(&root, org, id)
-            .ok_or_else(|| no(404, format!("there is no workflow {id:?}")))?;
+        let l = workflows::load(&root, org, id).ok_or_else(|| not_found("workflow", id))?;
         let w = l.usable().map_err(|why| {
             no(
                 409,
@@ -578,8 +575,7 @@ impl Engine {
         usable(org)?;
         let file = workflows::file_of(&root, org, id);
         // One whose text is wrong can still be removed: only a file that is not there is not found.
-        let text = std::fs::read_to_string(&file)
-            .map_err(|_| no(404, format!("there is no workflow {id:?}")))?;
+        let text = std::fs::read_to_string(&file).map_err(|_| not_found("workflow", id))?;
         let using = self.projects_naming(org, id)?;
         if !using.is_empty() {
             let names: Vec<&str> = using
@@ -646,10 +642,7 @@ impl Engine {
                 .load_workflow(&org, id)
                 .filter(|_| workflows::word_ok(id))
                 .ok_or_else(|| {
-                    no(
-                        404,
-                        format!("the organization {org:?} has no workflow {id:?}"),
-                    )
+                    bad_input(format!("the organization {org:?} has no workflow {id:?}"))
                 })?;
             l.usable()
                 .map_err(|why| no(409, format!("the workflow {id:?} cannot be used: {why}")))?;
@@ -796,7 +789,7 @@ impl Engine {
             ));
         }
         let leaves_final = step_of(&parsed, &from).is_some_and(|s| s["final"] == json!(true));
-        if leaves_final && ["merged", "discarded"].contains(&state.as_str()) {
+        if leaves_final && TaskState::parse(&state).is_some_and(TaskState::closed) {
             return Err(no(
                 409,
                 format!(

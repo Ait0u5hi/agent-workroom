@@ -277,7 +277,7 @@ impl Engine {
             });
             let state = r["task_state"].as_str().unwrap_or("");
             let gone_on = r["since"].as_i64().unwrap_or(0) > 0;
-            if state != "idle"
+            if state != TaskState::Idle
                 || gone_on
                 || lock(&self.live)
                     .get(&sid)

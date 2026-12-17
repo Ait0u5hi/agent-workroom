@@ -165,7 +165,7 @@ could not be placed (409) is in the record as `hook.refuse`: its sender holds th
   it is held (409): a start would give its text to an agent without its being let in, and on the item's own text
   rather than its step's prompt.
   On the built-in workflow `simple` nothing runs by itself anyway.
-- **In the record:** `hook.receive` by the actor `hook:ID`, with the item, the request's id and time, and the
+- **In the record** (every action, in [record.md](record.md)): `hook.receive` by the actor `hook:ID`, with the item, the request's id and time, and the
   size and SHA-256 of the body (the body itself is in the item); `task.create` by the same actor, with
   `source: hook:ID`; and `task.release` by you.
 

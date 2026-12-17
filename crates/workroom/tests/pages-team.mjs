@@ -21,7 +21,7 @@ const CONTRAST = `(() => {
 
 try {
   for (const [name, about] of [["Planner", "Breaks a goal into steps"], ["Writer", "Drafts the words"], ["Checker", "Reads for mistakes"]]) {
-    await post("/api/agents", { name, kind: "claude", about, instructions: `${name.toLowerCase()}-rule` });
+    await post("/api/orgs/default/agents", { name, kind: "claude", about, instructions: `${name.toLowerCase()}-rule` });
   }
 
   // ----------------------------------------------------------------------------------------------- the empty page

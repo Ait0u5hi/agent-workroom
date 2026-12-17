@@ -135,14 +135,14 @@ try {
   const setting = await b.text('#settings .setting[data-key="messages.reach"]');
   ok(/Messages between agents/.test(setting) && /consent/.test(setting), "Settings names messages.reach in words, and says widening it asks again", setting);
   await b.click("#settings-close");
-  await post("/api/agents", { name: "Careful reviewer", kind: "claude" });
-  const listed = (await get("/api/agents")).agents.find((a) => a.id === "careful-reviewer");
+  await post("/api/orgs/default/agents", { name: "Careful reviewer", kind: "claude" });
+  const listed = (await get("/api/orgs/default/agents")).agents.find((a) => a.id === "careful-reviewer");
   await w.open("agents");
   await b.click('[data-agent="careful-reviewer"] .ag-open'); await b.wait("#ag-form #ag-own", 5000);
   ok(listed && "messages" in listed, "the API gives each agent its messages word");
   await pick("#ag-messages", "Is messaged only");
   await b.click("#ag-save");
-  await waitFor(async () => (await get("/api/agents")).agents.find((a) => a.id === "careful-reviewer")?.messages === "receive", "the agent's messages to be saved");
+  await waitFor(async () => (await get("/api/orgs/default/agents")).agents.find((a) => a.id === "careful-reviewer")?.messages === "receive", "the agent's messages to be saved");
   ok(true, "the agent's messages choice is saved through the API");
 
   // ---------------------------------------------------------------------------------------------- a phone

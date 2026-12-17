@@ -93,7 +93,7 @@ pub(super) fn begin_in_db(
         "UPDATE sessions SET state = 'running' WHERE id = ?1",
         params![row.sid],
     )?;
-    super::task_state(&tx, row.task_id, "working", "")?;
+    super::task_state(&tx, row.task_id, TaskState::Working, "")?;
     let n = db::one(
         &tx,
         "SELECT COUNT(*) AS n FROM turns WHERE session_id = ?1",
@@ -129,7 +129,7 @@ impl Engine {
         let task = self.row("tasks", task_id)?;
         // Decided here, under the lock: two requests that arrive together cannot both start a turn in one task,
         // and no turn starts in a task that was merged or discarded meanwhile.
-        if ["merged", "discarded"].contains(&task["state"].as_str().unwrap_or("")) {
+        if TaskState::is_closed(&task) {
             return Err(no(
                 409,
                 format!(
@@ -346,7 +346,12 @@ impl Engine {
                 "attachments": attached, "mentions": ctx.extra.mentions, "model": ctx.model, "effort": ctx.effort, "mode": ctx.mode}),
         );
         // The task was set working with the turn, above; pages hear it here, after the prompt.
-        self.emit(task_id, 0, "state", json!({"state": "working", "note": ""}));
+        self.emit(
+            task_id,
+            0,
+            "state",
+            json!({"state": TaskState::Working.as_str(), "note": ""}),
+        );
         let me = self.clone();
         let (live2, ctx2) = (live.clone(), ctx.clone());
         let started = std::thread::Builder::new()
@@ -373,7 +378,7 @@ impl Engine {
                         }
                         if let Err(e) = me.begin_turn_with(ctx.sid, &again, "workroom", extra) {
                             me.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("The turn could not be started again: {}", e.text), "error": true}));
-                            me.set_task(ctx.task_id, "idle", &e.text);
+                            me.set_task(ctx.task_id, TaskState::Idle, &e.text);
                         }
                     } else if me.waits_for_reset(ctx.sid) {
                         // Cut by the account's usage limit: the turn starts again once the limit resets, and what
@@ -459,7 +464,7 @@ impl Engine {
             json!({"session": ctx.sid, "turn": ctx.turn_id, "role": ctx.role, "state": "failed", "outcome": why,
                 "usage": reported.json()}),
         );
-        self.set_task(ctx.task_id, "idle", why);
+        self.set_task(ctx.task_id, TaskState::Idle, why);
     }
 
     /// Give the running Claude Code turn the person's waiting messages (or only the one `only` names), in their
@@ -1694,7 +1699,7 @@ impl Engine {
                 ));
             }
             self.emit(task_id, sid, "note", json!({"text": said, "error": true}));
-            self.set_task(task_id, "idle", &clip_ends(&said, 300));
+            self.set_task(task_id, TaskState::Idle, &clip_ends(&said, 300));
             return None;
         }
         if sign_in_lost {
@@ -1708,12 +1713,12 @@ impl Engine {
                 "note",
                 json!({"text": "Nothing changed in this turn, so the task stays finished. Ask for a change and it reopens again."}),
             );
-            self.set_task(task_id, "merged", "merged");
+            self.set_task(task_id, TaskState::Merged, "merged");
             self.drop_live(sid, true);
             self.drop_task_copies(task_id);
             return None;
         }
-        self.set_task(task_id, "idle", &clip_ends(&outcome, 300));
+        self.set_task(task_id, TaskState::Idle, &clip_ends(&outcome, 300));
         None
     }
 

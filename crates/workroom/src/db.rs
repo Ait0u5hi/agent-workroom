@@ -257,7 +257,7 @@ fn retired_states(conn: &Connection) -> Result<(), String> {
 }
 
 /// The built-in workflow is kept as a version like any other, and a task from before workflows is on it, in the
-/// step its state gives it (`workflows::builtin_step`), with one visit to each step it has been in for certain.
+/// step its state gives it (`TaskState::step`), with one visit to each step it has been in for certain.
 fn workflows(conn: &Connection) -> Result<(), String> {
     use crate::workflows::{builtin, BUILTIN, BUILTIN_TEXT};
     let sha = ledger::hex::sha256_hex(BUILTIN_TEXT);
@@ -362,15 +362,17 @@ mod tests {
 
     #[test]
     fn a_task_from_before_workflows_is_on_the_built_in_one_in_the_step_of_its_state() {
-        use crate::workflows::{builtin, builtin_step, BUILTIN_TEXT};
+        use crate::task_state::TaskState;
+        use crate::workflows::{builtin, BUILTIN_TEXT};
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(SCHEMA).unwrap();
-        let states = ["new", "working", "idle", "merged", "discarded"];
+        // The move's SQL names the states itself: it is held here to TaskState::step, for every state there is.
+        let states = TaskState::ALL;
         for state in states {
             exec(
                 &conn,
                 "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (1, 't', 'p', ?1, 1)",
-                params![state],
+                params![state.as_str()],
             )
             .unwrap();
         }
@@ -378,12 +380,12 @@ mod tests {
         let sha = ledger::hex::sha256_hex(BUILTIN_TEXT);
         let tasks = rows(&conn, "SELECT * FROM tasks ORDER BY id", []).unwrap();
         for (task, state) in tasks.iter().zip(states) {
-            let step = builtin_step(state);
-            assert_eq!(task["workflow"], "simple", "{state}");
+            let step = state.step();
+            assert_eq!(task["workflow"], "simple", "{state:?}");
             assert_eq!(task["workflow_sha"], sha.as_str());
-            assert_eq!(task["step"], step, "{state}");
+            assert_eq!(task["step"], step, "{state:?}");
             let visits: Value = serde_json::from_str(task["visits"].as_str().unwrap()).unwrap();
-            assert_eq!(visits[step], 1, "{state}: {visits}");
+            assert_eq!(visits[step], 1, "{state:?}: {visits}");
             assert_eq!(visits["todo"], 1);
         }
         // The version they follow is kept, once, and reads as the built-in workflow.
