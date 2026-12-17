@@ -186,7 +186,23 @@ def mcp_tools(base, others):
         h.ok("POST", "/api/settings", {"key": "rules.other_tools", "unset": True})
 
         # Changed and removed: a change asks again; a tool an agent names is not removed; one that is gone stops its tasks.
+        # An "always allow" for one of its tools was given for what the tool was, so it goes with the change; one for
+        # another tool, or for no tool of a server, stays.
+        db = sqlite3.connect(home / "workroom.db")
+        db.execute("INSERT INTO rules (task_id, tool, prefix, created_ts) VALUES (?, 'mcp__echo-two__t', '', 0), (?, 'Bash', 'ls', 0)",
+                   (t1["id"], t1["id"]))
+        db.execute("INSERT INTO project_rules (project_id, tool, prefix, created_ts) VALUES (?, 'mcp__echo__echo', '', 0)", (project,))
+        db.commit()
+        grants = lambda: sorted(r[0] for r in db.execute("SELECT tool FROM rules UNION ALL SELECT tool FROM project_rules"))
+        before = grants()
         changed = h.ok("POST", "/api/mcp/echo", {"args": ["--as", "echo2"]})
+        after = grants()
+        db.close()
+        change = [e for e in h.ok("GET", "/api/record")["entries"] if e["action"] == "settings.mcp.change"]
+        check(before.count("mcp__echo__echo") == 2 and after == sorted(["mcp__echo-two__t", "Bash"])
+              and change and change[-1]["detail"]["grants_dropped"] == 2,
+              "a changed tool's \"always allow\" answers, of its tasks and its project, are taken out, and the record says how many",
+              str(before) + str(after) + str(change)[:300])
         check(changed["consent_needed"] is True and changed["tool"]["env"] == {"FAKE_MCP_GREETING": "hello"} and 'args = ["--as", "echo2"]' in cfg.read_text(),
               "a change keeps what it does not name, and asks \"Before you start\" again", str(changed)[:300])
         status, said = h.call("POST", f"/api/tasks/{t1['id']}/prompt", {"text": "mcp"})
@@ -211,6 +227,10 @@ def mcp_tools(base, others):
         check(status == 409 and "[mcp.far]" in said.get("error", "") and "fewer tools" in said.get("error", "") and len(h.task(t1["id"])["turns"]) == before
               and listed["with-tools"]["ok"] is False,
               "a task whose tool is gone from the settings does not run with fewer tools, and its agent is left out", str(said))
+        # Who the agent is, and its rules, do not hang on its tools: the task's choices can still be changed.
+        status, said = h.call("POST", f"/api/tasks/{t1['id']}/config", {"mode": "plan"})
+        check(status == 200 and h.task(t1["id"])["task"]["mode"] == "plan",
+              "a task whose tool is gone still takes a change of its mode for its next turn", str(said))
         cfg.write_text(kept)
         time.sleep(0.2)
         h.kill(signal.SIGTERM)
@@ -224,7 +244,7 @@ def mcp_tools(base, others):
             pa = ha.ok("POST", "/api/projects", {"path": str(repo)})["id"]
             seen = {}
             for title, agent in (("Tools", "acp-tools"), ("None", None)):
-                body = {"project_id": pa, "title": title, "prompt": "mcp"}
+                body = {"project_id": pa, "title": title, "prompt": f"mcp\nnet 127.0.0.1 {port}"}
                 if agent:
                     body["agent"] = agent
                 t = ha.ok("POST", "/api/tasks", body)["id"]
@@ -239,7 +259,38 @@ def mcp_tools(base, others):
             left_out = [n for n in notes if "does not take remote tools" in n and "far is not offered" in n]
             check((left_out == []) == http and bool(record_of(ha, seen["Tools"]["task"]["id"], "agent.tools_not_offered")) != http,
                   f"{'nothing is' if http else 'the remote tool is'} said to be left out for that program", str(notes))
+            # The remote tool's place is opened only for a program that takes the tool: one that is not given it does
+            # not reach the place either. A task without the tool never does.
+            lines = "\n".join(said).splitlines()
+            reached = "proxy said: HTTP/1.1 200 Connection established" in lines
+            sandbox = record_of(ha, seen["Tools"]["task"]["id"], "session.sandbox")[0]
+            opened = record_of(ha, seen["Tools"]["task"]["id"], "session.network_opened")
+            check(reached == http and ("proxy said: HTTP/1.1 403 Forbidden" in lines) != http and sandbox["network"] == ["example.com:443"]
+                  and [o["places"] for o in opened] == ([[f"127.0.0.1:{port}"]] if http else [])
+                  and "proxy said: HTTP/1.1 403 Forbidden" in "\n".join(says(seen["None"])).splitlines(),
+                  f"the remote tool's place is {'opened once the program says it takes it' if http else 'not reached by a program that is not given the tool'}",
+                  str(said) + str(sandbox["network"]) + str(opened))
             ha.kill(signal.SIGTERM)
+
+        # A tool taken out while a turn starts (after its sandbox, before the conversation opens): the conversation is
+        # not opened with no tools instead, the turn ends with the reason.
+        hs = Workroom(base / "h-mcp-acp-slow", {"WORKROOM_CONFIG": str(cfg), "HOME": str(me), "WORKROOM_AGENT_KIND": "acp",
+                                                "WORKROOM_AGENT_PROGRAM": FAKE_ACP, "WORKROOM_AGENT_ARGS": "acp --mcp-http --slow-init",
+                                                "WORKROOM_AGENT_EGRESS": "example.com:443"})
+        hs.start(); others.append(hs)
+        ps = hs.ok("POST", "/api/projects", {"path": str(repo)})["id"]
+        t = hs.ok("POST", "/api/tasks", {"project_id": ps, "title": "Slow", "prompt": "mcp", "agent": "acp-tools"})["id"]
+        hs.ok("POST", f"/api/tasks/{t}/start")
+        hs.wait(t, lambda v: any("Sandbox ready" in e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"))
+        cfg.write_text(kept.replace(f'[mcp.far]\nurl = "{url}"\n', ""))
+        v = hs.wait(t, lambda v: v["task"]["state"] != "working")
+        cfg.write_text(kept)
+        shown = json.dumps(v)
+        check(not any(x.startswith("mcp servers:") for x in says(v)) and "the task's tools could not be given to the agent" in shown
+              and "[mcp.far]" in shown and v["turns"][-1]["state"] == "failed",
+              "a tool gone between the sandbox and the conversation ends the turn, and no conversation opens without it",
+              str(says(v)) + str(v["turns"][-1:]) + v["task"]["note"])
+        hs.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the tool checks could not run to their end", f"{type(e).__name__}: {str(e)[:400]}")
     finally:

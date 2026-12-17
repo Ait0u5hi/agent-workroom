@@ -159,7 +159,8 @@ impl Engine {
     }
 
     /// A new organization: a folder with an `org.md`, and the places for its agents and workflows. Its id is
-    /// given, or made from its name.
+    /// given, or made from its name. A folder of that name with no `org.md` (what a removal leaves when other
+    /// files are kept there) becomes the organization, with what it holds.
     pub fn add_org(&self, body: &Value) -> R<Value> {
         let root = root()?;
         let text = |k: &str| body[k].as_str().unwrap_or("").trim().to_string();
@@ -176,13 +177,17 @@ impl Engine {
         org.check().map_err(|why| no(400, why))?;
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
         let dir = orgs::folder_of(&root, &id);
-        if id == DEFAULT || dir.exists() {
+        // A folder with an org.md is an organization. One without is what a removal leaves when the person keeps
+        // other files there (or a folder made by hand): the new organization is made in it, with those files.
+        if id == DEFAULT || dir.join("org.md").symlink_metadata().is_ok() {
             return Err(no(409, format!("there is an organization {id:?} already")));
         }
+        let reused = dir.exists();
         let file = orgs::save(&root, &org).map_err(|why| no(500, why))?;
         let mut detail = org.json();
         detail["org"] = json!(id);
         detail["file"] = json!(inside(&root, &file));
+        detail["reused"] = json!(reused);
         if let Err(e) = self.rec("person", "org.add", &format!("org/{id}"), detail) {
             let _ = std::fs::remove_file(&file);
             for d in ["agents", "workflows", ""] {
@@ -195,7 +200,16 @@ impl Engine {
                 ),
             ));
         }
-        Ok(json!({"ok": true, "org": org.json()}))
+        Ok(json!({
+            "ok": true,
+            "org": org.json(),
+            "reused": reused,
+            "said": if reused {
+                format!("{} was there already, with files of its own; they are this organization's now.", dir.display())
+            } else {
+                String::new()
+            },
+        }))
     }
 
     /// An organization's name, one line about it, or standing notes changed: its `org.md` is written again. A key
@@ -313,7 +327,7 @@ impl Engine {
             "ok": true,
             "left": left,
             "said": if left {
-                format!("Its org.md and its named agents are removed. {} holds other files, which are left as they are.", dir.display())
+                format!("Its org.md and its named agents are removed. {} holds other files, which are left as they are; an organization added again with the id {id:?} has them.", dir.display())
             } else {
                 String::new()
             },
@@ -333,14 +347,20 @@ impl Engine {
         } else {
             org.trim()
         };
+        // The organization's files first, then the settings file, as every change that needs both takes them: the
+        // organization is not removed between the look below and the save.
+        let files = SAVING.lock().unwrap_or_else(|e| e.into_inner());
         usable(org)?;
-        let _one = settings_page::SAVING
+        let one = settings_page::SAVING
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let before = crate::settings::Settings::load().map_err(settings_page::unusable)?;
         if before.project_org(&dir) == org {
+            drop((one, files));
             return self.project_settings_view(project_id);
         }
+        // The workflow it names for its new tasks goes with it, or no task of it could be made there.
+        crate::settings::workflow_goes_with(&before, &dir, org).map_err(|why| no(409, why))?;
         let mut after = before.clone();
         after.put_project_org(&dir, Some(org).filter(|o| *o != DEFAULT));
         crate::settings::check_all(&after, None)
@@ -364,6 +384,7 @@ impl Engine {
                 ),
             ));
         }
+        drop((one, files));
         self.emit(0, 0, "state", json!({"project": project_id}));
         let mut view = self.project_settings_view(project_id)?;
         view["said"] = json!(format!(
