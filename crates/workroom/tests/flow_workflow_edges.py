@@ -94,7 +94,7 @@ def workflow_edges(base, others):
         n = new("Keeps its agent", "gone", "say mine")
         (root / "prompts" / "gone.md").unlink()
         h.ok("POST", f"/api/tasks/{n}/start")
-        before = h.wait(n, lambda v: idle(v) and v["turns"] and v["sessions"][0]["agent_session"])
+        before = h.wait(n, lambda v: idle(v) and rested(v) and v["turns"] and v["sessions"][0]["agent_session"])
         move(n, "review")
         v = h.wait(n, lambda v: rested(v) and v["workflow"]["needs_person"])
         keys = ("kind", "named_agent", "agent_name", "agent_notes", "model", "effort", "mode", "agent_on")
