@@ -127,6 +127,18 @@ try {
   ok(r.status === 200 && made.held === true, "a request signed with the shown key is taken and held", JSON.stringify(made));
   await b.wait(`#held-list li[data-held="${made.task}"]`, 10000);
   ok(/Login broken/.test(await b.text("#held-list")), "the held item is listed under Waiting for you");
+  // It waits on the person, so it is in Needs you, and its own page shows what it brought, with no Start to go round
+  // the hold.
+  await w.open("cockpit");
+  await b.wait(`.need[data-task="${made.task}"]`, 10000);
+  ok(/let it in/.test(await b.text(`.need[data-task="${made.task}"]`)), "the held item is in the Cockpit's Needs you", await b.text(`.need[data-task="${made.task}"]`));
+  await b.goto(`${w.url}#task-${made.task}`);
+  await b.wait("#t-flow-release", 20000);
+  ok(/Login broken/.test(await b.text("#stream .prompt-preview")) && /waits for you to let it in/.test(await b.text("#stream .chat-empty")),
+    "the held item's page shows the request's data to read before letting it in", await b.text("#stream"));
+  ok(await b.evaluate("document.querySelector('#act-start').hidden && document.querySelector('#act-here').hidden"), "and offers no start while it is held");
+  await w.open("triggers");
+  await b.wait(`#held-list li[data-held="${made.task}"]`, 10000);
   await b.click(`[data-release="${made.task}"]`);
   await b.wait("[data-slot=alert-dialog-content]");
   await press("Let it go", "[data-slot=alert-dialog-content]");

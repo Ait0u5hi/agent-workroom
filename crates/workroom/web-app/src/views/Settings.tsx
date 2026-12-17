@@ -20,7 +20,7 @@ import { notifyOn, turnNotifyOff, turnNotifyOn } from "../shell/notify";
 import { toast } from "../shell/toast";
 
 // The lists a setting can be: how its items are joined in the file, and what an item looks like.
-const LISTS: Record<string, [string, string]> = { "agent.kinds": [",", "claude, antigravity or copilot"], "agent.egress": [",", "host:port, e.g. registry.npmjs.org:443"], "agent.tools": [":", "a folder, e.g. /opt/tools/bin"], "agent.extra_ro": [",", "SOURCE=WHERE, e.g. /srv/data=/data"] };
+const LISTS: Record<string, [string, string]> = { "agent.kinds": [",", "an agent program (copilot, say) or an account's id"], "agent.egress": [",", "host:port, e.g. registry.npmjs.org:443"], "agent.tools": [":", "a folder, e.g. /opt/tools/bin"], "agent.extra_ro": [",", "SOURCE=WHERE, e.g. /srv/data=/data"] };
 // The default, as the setting's own description gives it: "(default ask)", "(default: `claude` found on PATH)".
 export function defaultOf(r: any): string | null {
   const m = /\(default:? ([^);]*)/.exec(r.what ?? "");
@@ -130,7 +130,9 @@ function SettingRow({ r, scope, marks }: { r: any; scope: Scope; marks: Marks })
     const [sep, hint] = LISTS[r.key];
     // Nothing set anywhere: the network list in force is the agent kind's own, which the description only names in
     // words ("the kind's, ..."), so the running list stands in for it. Adding to it then keeps the model's own host.
-    const listed = own === null && r.key === "agent.egress" && (shown === null || shown === defaultOf(r)) ? (getAppState()?.agent?.network ?? []).join(sep) : shown;
+    // A default the description gives as a word ("none") is no item of the list: adding to it starts an empty one.
+    const listed = own === null && r.key === "agent.egress" && (shown === null || shown === defaultOf(r)) ? (getAppState()?.agent?.network ?? []).join(sep)
+      : own === null && shown !== null && shown === defaultOf(r) && /^(none|nothing)$/i.test(shown) ? "" : shown;
     const items = (listed ?? "").split(sep).map((x: string) => x.trim()).filter(Boolean);
     control = <ListControl r={r} label={label} items={items} sep={sep} hint={hint} fid={fid} save={scope.save} />;
   } else {

@@ -1,0 +1,10 @@
+# Every pull request adds its lines at the top of the changelog's Unreleased list, so two of them always touch the same
+# place. A union merge keeps both sides' lines instead of stopping on a conflict. git honours this for merges made
+# with git (scripts/merge_main.sh, `git merge`); GitHub's own merge and "Update branch" buttons do not read it.
+CHANGELOG.md merge=union
+
+# Built from crates/workroom/web-app by `make web` and committed so a build needs no Node. Never merged by hand:
+# scripts/merge_main.sh builds them again from the merged source. Marked as generated, GitHub folds their diffs.
+crates/workroom/web/ui.js linguist-generated=true
+crates/workroom/web/ui.css linguist-generated=true
+crates/workroom/web/ui-licences.txt linguist-generated=true

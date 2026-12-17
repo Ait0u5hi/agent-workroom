@@ -252,7 +252,8 @@ impl Engine {
         let _ = self.start_check(task_id, "workroom");
     }
 
-    /// Start a check in its own thread. A check asked for while one runs in the task runs when that one ends.
+    /// Start a check in its own thread. A check asked for while one runs in the task runs when that one ends, as
+    /// the check of whoever asked for it: the person's ask is not shown as Workroom's own after-turn check.
     fn start_check(self: &Arc<Self>, task_id: i64, by: &str) -> R<()> {
         let task = self.row("tasks", task_id)?;
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
@@ -276,20 +277,23 @@ impl Engine {
         {
             let mut checking = lock(&self.checking);
             if let Some(again) = checking.get_mut(&task_id) {
-                *again = true;
+                // The person's ask outranks Workroom's: one check is run next either way.
+                if again.as_deref() != Some("person") {
+                    *again = Some(by.to_string());
+                }
                 return Ok(());
             }
-            checking.insert(task_id, false);
+            checking.insert(task_id, None);
         }
         let me = self.clone();
-        let by = by.to_string();
+        let mut by = by.to_string();
         let started = std::thread::Builder::new()
             .name(format!("check-{task_id}"))
             .spawn(move || loop {
                 me.check_once(task_id, &by);
                 let mut checking = lock(&me.checking);
-                if checking.get(&task_id) == Some(&true) {
-                    checking.insert(task_id, false);
+                if let Some(Some(next)) = checking.insert(task_id, None) {
+                    by = next;
                     continue;
                 }
                 checking.remove(&task_id);
