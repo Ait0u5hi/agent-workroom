@@ -127,6 +127,13 @@ try {
     ok((await b.text("#usage-breakdown")).includes(today), `in ${zone}, the turn is counted on the browser's own day`, `${today}: ${await b.text("#usage-breakdown")}`);
   }
   await b.timezone(); await b.reload(); await w.open("usage");
+  // By model is by the model of each turn's last answer, and says so: a turn is not split between models.
+  await b.click("#usage-breakdown button[aria-label=Group]");
+  await b.until("[...document.querySelectorAll('[data-slot=command-item]')].some((e) => e.innerText.split('\\n')[0].trim() === 'By last model')", "By last model in the menu");
+  await b.evaluate("[...document.querySelectorAll('[data-slot=command-item]')].find((e) => e.innerText.split('\\n')[0].trim() === 'By last model').click()");
+  await b.until("/Last model/.test(document.querySelector('#usage-breakdown').innerText)", "the grouping by last model").catch(() => {});
+  ok(/Last model/.test(await b.text("#usage-breakdown")) && /model of its last answer/.test(await b.text("#usage-breakdown")),
+    "the grouping by model is named the last model, and says a turn is not split", await b.text("#usage-breakdown"));
   await b.click("#budget-add"); await b.wait("#budget-form");
   await b.type("#budget-form input[name=id]", "default-day");
   await b.click("[data-name=scope][data-value=org]");

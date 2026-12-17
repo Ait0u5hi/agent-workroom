@@ -36,10 +36,11 @@ type Period = "today" | "7" | "30";
 type By = "account" | "org" | "model" | "item" | "day";
 const PERIODS: { value: Period; label: string }[] = [{ value: "today", label: "Today" }, { value: "7", label: "7 days" }, { value: "30", label: "30 days" }];
 const BY: PickOption[] = [
-  { value: "account", label: "By account" }, { value: "org", label: "By organization" }, { value: "model", label: "By model" },
+  { value: "account", label: "By account" }, { value: "org", label: "By organization" },
+  { value: "model", label: "By last model", description: "Each turn under the model of its last answer" },
   { value: "item", label: "By work item" }, { value: "day", label: "By day" },
 ];
-const BY_HEAD: Record<By, string> = { account: "Account", org: "Organization", model: "Model", item: "Work item", day: "Day" };
+const BY_HEAD: Record<By, string> = { account: "Account", org: "Organization", model: "Last model", item: "Work item", day: "Day" };
 const KEYS = [["budgets"], ["usage"]];
 
 // The browser's time zone: the server counts the days in it too, so "today" and each day's bar are the person's own
@@ -175,7 +176,10 @@ function Breakdown({ by, setBy, q, periodWords }: { by: By; setBy: (b: By) => vo
       {!q.isPending && !q.isError && rows.length === 0 && (
         <p className="px-1 text-sm text-muted-foreground">No agent has run a turn {periodWords}, so there is nothing to add up yet.</p>
       )}
-      <p className="px-1 text-xs text-muted-foreground">{q.data?.note}</p>
+      <p className="px-1 text-xs text-muted-foreground">
+        {q.data?.note}
+        {by === "model" && " Each turn is counted whole under the model of its last answer: a turn whose answers used more than one model (a fallback, a subagent’s) is not split between them."}
+      </p>
     </div>
   );
 }

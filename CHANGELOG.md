@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Usage and budgets: the grouping by model is called "by last model" on the page and in `workroom usage --by model`,
+  which says under its table what it is. Each turn is counted whole under the model of its last answer; a turn whose
+  answers used more than one model is not split between them, as the label "by model" had let one think.
 - Usage and budgets: the days of the page are counted in the browser's time zone, by the server too. The page drew
   its days from the browser's calendar while the server counted the machine's, so "today" and each day's bar could
   hold another day's turns. `GET /api/usage` takes `tz=ZONE` for this; without it, the machine's zone as before.
