@@ -41,6 +41,9 @@ pub(super) struct Extra {
     /// Messages from other agents that are given with this turn (`messages.rs`), as the agent is told them. They
     /// come first, and are not shown as the person's.
     pub messages: String,
+    /// The messages from other agents a wake took for this turn (`messages.rs`), as their rows. The turn takes their
+    /// chain on before it can run, so a message it sends at once is one hop further along it.
+    pub woken: Vec<Value>,
     /// The waiting message this turn sends, by its id in `queued`. It leaves the line in the same step that writes
     /// the turn and makes the task working, so that no one reading the task sees the message in neither place, or a
     /// turn running in a task that says it is idle.
@@ -74,6 +77,7 @@ impl Extra {
             mentions: Vec::new(),
             preface: String::new(),
             messages: String::new(),
+            woken: Vec::new(),
             queued: None,
         }
     }

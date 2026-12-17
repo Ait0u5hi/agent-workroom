@@ -803,8 +803,9 @@ impl Engine {
     }
 
     /// Start a turn of the recipient's agent with every message that waits for it, when one of them wakes it and
-    /// nothing holds the item. The messages are marked given before the turn starts, so the turn's own start does
-    /// not give them twice, and put back when it does not start.
+    /// nothing holds the item. The messages are taken before the turn starts, so the turn's own start does not give
+    /// them twice; the turn takes them, and their chain, as it is made ([`composer::Extra::woken`]); they are put
+    /// back when it does not start.
     fn wake(self: &Arc<Self>, task_id: i64) -> Result<(), String> {
         let task = self.row("tasks", task_id).map_err(|e| e.text)?;
         if task["state"] == "new" {
@@ -846,8 +847,11 @@ impl Engine {
         if given.is_empty() {
             return Err("its messages were given meanwhile".into());
         }
+        // The turn takes the messages' chain on as it is made, before it can run: a message its agent sends at once
+        // must find it, or it would start a new chain and the hop limit would never hold.
         let extra = composer::Extra {
             messages: self.told_all(&given),
+            woken: given.iter().map(|m| (*m).clone()).collect(),
             ..Default::default()
         };
         let first = given[0]["id"].as_i64().unwrap_or(0);
@@ -876,10 +880,7 @@ impl Engine {
             })
         });
         match started {
-            Ok(turn_id) => {
-                self.given(task_id, turn_id, &given, "wake");
-                Ok(())
-            }
+            Ok(_) => Ok(()),
             Err(e) => {
                 for id in &taken {
                     let _ = self.db(|c| {
@@ -926,7 +927,7 @@ impl Engine {
     }
 
     /// Messages were given to a turn: they are marked so, in the record, and the turn takes their chain on.
-    fn given(&self, task_id: i64, turn_id: i64, messages: &[&Value], how: &str) {
+    pub(super) fn given(&self, task_id: i64, turn_id: i64, messages: &[&Value], how: &str) {
         for m in messages {
             let id = m["id"].as_i64().unwrap_or(0);
             let (chain, hop) = (

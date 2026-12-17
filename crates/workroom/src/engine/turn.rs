@@ -145,6 +145,11 @@ impl Engine {
         };
         self.budget_passed(&budget);
         self.meter_begin(turn_id, &task, &agent, by);
+        // The messages a wake took for this turn are its own before it can run, and so is their chain.
+        if !extra.woken.is_empty() {
+            let woken: Vec<&Value> = extra.woken.iter().collect();
+            self.given(task_id, turn_id, &woken, "wake");
+        }
         // Messages from other agents that wait for this item are told before what started the turn.
         if let Some(told) = self.messages_at_turn_start(task_id, turn_id) {
             extra.messages = if extra.messages.is_empty() {

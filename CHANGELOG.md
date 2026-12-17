@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A turn a message started takes that message's chain on before its agent can act. Before, it was written only
+  after the turn had started, so an agent that answered at once started a new chain at its first hop, and a chain of
+  agents starting each other could go past the four messages after which the next is held for you.
 - `messages.reach = family` reaches what it says: the item that made the agent's item, the items it made, and the
   items made beside it. Before, every item under the same first item counted, so an agent could message a
   grandparent, an aunt or a cousin item, and five or more levels down an item and the one that made it could not
