@@ -5449,6 +5449,35 @@ def workflow_edges(base, others):
         check(still == "split" and (last["from"], last["to"], last["by"]) == ("gather", "end", "children_done"),
               "an item moved into a step that listens for children_done after its items all ended runs that list then, not never",
               json.dumps(last)[:400])
+
+        # A message written while the workflow's agent is at work waits, then goes by the workflow's rules.
+        add(workflow_yaml("chat", "work",
+            step_yaml("work", "Working", "active", on={"enter": ["start_agent"], "comment": ["start_agent"]}),
+            step_yaml("end", "End", "done")))
+        c = new("Talks later", "chat", "sleep 3\nsay working")
+        h.wait(c, lambda v: v["task"]["state"] == "working")
+        queued = h.ok("POST", f"/api/tasks/{c}/prompt", {"text": "say queued hello"})
+        v = h.wait(c, lambda v: rested(v) and len(v["turns"]) == 2 and not v["queued"], secs=60)
+        told = [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"]
+        check(queued.get("queued_now") and [(e["actor"], e["detail"]["text"]) for e in entries(c, "task.comment")] == [("person", "say queued hello")]
+              and [e["detail"]["by"] for e in acted(c, "start_agent")] == ["create", "comment"] and "The person wrote:\n\nsay queued hello" in told[-1],
+              "a message that waited for the workflow's turn goes through the step's comment list when the turn ends, as one written then would",
+              json.dumps([told, [e["detail"] for e in acted(c, "start_agent")]])[:700])
+        add(workflow_yaml("ask", "work",
+            step_yaml("work", "Working", "active", on={"enter": ["start_agent"], "turn_end": ["wait_for_person"]}, outcomes={"ok": "end"}),
+            step_yaml("end", "End", "done")))
+        k = new("Asks me", "ask", "sleep 3\nsay asking")
+        h.wait(k, lambda v: v["task"]["state"] == "working")
+        late = h.ok("POST", f"/api/tasks/{k}/prompt", {"text": "say late note"})["queued_now"]
+        v = h.wait(k, lambda v: rested(v) and v["workflow"]["waiting"], secs=60)
+        time.sleep(1)
+        v = h.task(k)
+        kept = (len(v["turns"]), [q["text"] for q in v["queued"]], v["workflow"]["waiting"])
+        h.ok("POST", f"/api/tasks/{k}/queued/{late}/now")
+        v = h.wait(k, lambda v: rested(v) and len(v["turns"]) == 2 and not v["queued"], secs=60)
+        check(kept == (1, ["say late note"], True) and any("late note" in t for t in says(v)),
+              "a message that waited is not sent by itself into an item whose step waits for the person: it stays in the line, and goes when the person sends it",
+              str(kept))
     except Exception as e:
         import traceback
         check(False, "the workflow edge checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")

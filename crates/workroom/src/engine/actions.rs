@@ -408,11 +408,13 @@ impl Engine {
         }
     }
 
-    /// A run has ended: let the task go, and see whether the items it made have all ended meanwhile.
+    /// A run has ended: let the task go, and see whether the items it made have all ended meanwhile, and whether
+    /// a message the person wrote while it ran can go now.
     fn flow_done(self: &Arc<Self>, claim: Claim) {
         let task_id = claim.task_id;
         drop(claim);
         self.children_check(task_id);
+        self.send_queued(task_id);
     }
 
     // ------------------------------------------------------------------ the task's row
@@ -1547,6 +1549,20 @@ impl Engine {
 
     // ------------------------------------------------------------------ a person's message and choice
 
+    /// Whether the step a task is in says what a person's message sets off (`on: comment`).
+    pub(super) fn takes_comment(&self, task: &Value) -> R<bool> {
+        if !Self::on_own_workflow(task) {
+            return Ok(false);
+        }
+        let parsed = self.version(task["workflow_sha"].as_str().unwrap_or(""))?;
+        Ok(
+            step_of(&parsed, task["step"].as_str().unwrap_or("")).is_some_and(|s| {
+                s["final"] != json!(true)
+                    && s["on"]["comment"].as_array().is_some_and(|a| !a.is_empty())
+            }),
+        )
+    }
+
     /// A person wrote to a task whose step says what a message sets off: run that, with the message. Returns
     /// whether the step took it; a step with no `comment` list leaves the message to go to the agent as before.
     pub(super) fn flow_comment(
@@ -1556,18 +1572,23 @@ impl Engine {
         extra: &composer::Extra,
     ) -> R<bool> {
         let task = self.row("tasks", task_id)?;
-        if !Self::on_own_workflow(&task) {
-            return Ok(false);
-        }
-        let parsed = self.version(task["workflow_sha"].as_str().unwrap_or(""))?;
-        let listens = step_of(&parsed, task["step"].as_str().unwrap_or("")).is_some_and(|s| {
-            s["final"] != json!(true)
-                && s["on"]["comment"].as_array().is_some_and(|a| !a.is_empty())
-        });
-        if !listens {
+        if !self.takes_comment(&task)? {
             return Ok(false);
         }
         let claim = self.flow_claim(task_id)?;
+        self.flow_comment_held(claim, &task, text, extra)?;
+        Ok(true)
+    }
+
+    /// The same, with the task held already and its step known to take a message.
+    pub(super) fn flow_comment_held(
+        &self,
+        claim: Claim,
+        task: &Value,
+        text: &str,
+        extra: &composer::Extra,
+    ) -> R<()> {
+        let task_id = claim.task_id;
         self.rec(
             "person",
             "task.comment",
@@ -1584,7 +1605,7 @@ impl Engine {
         let mut chain = Chain::new(Cause::person("comment"));
         chain.comment = Some((text.to_string(), extra.clone()));
         self.flow_go_with(claim, "comment", chain);
-        Ok(true)
+        Ok(())
     }
 
     /// A person chooses one of the words the task's step offers, as the agent or a command would report it. The

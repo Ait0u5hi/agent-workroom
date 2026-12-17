@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A message you write while a workflow's agent is at work goes, when the turn ends, the way one written then would:
+  through the step's `comment` list where it has one, not while the workflow's actions still run, and not by itself
+  into an item that waits for you, where it stays in the line until you send it. Before, it always started a plain
+  turn of the item's agent, in a step that waited for you too, and that turn's end set the step's `turn_end` off
+  again.
 - An item moved into a step whose `children_done` list waits for the items it made runs that list when those items
   have all ended already. Before, a step with no `enter` list let the item go without looking, and it waited there
   for ever.
