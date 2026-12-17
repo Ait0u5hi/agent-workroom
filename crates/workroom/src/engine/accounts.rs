@@ -757,7 +757,7 @@ impl Engine {
     }
 
     fn written(&self, s: &Settings, id: &str) -> R<AccountText> {
-        if let Some(kind) = AgentKind::ALL.into_iter().find(|k| k.word() == id) {
+        if let Some(kind) = AgentKind::of_default_login(id) {
             return Err(no(
                 400,
                 format!(

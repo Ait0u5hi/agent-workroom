@@ -639,13 +639,13 @@ fn budget_checks(settings: &Settings, user_home: Option<&Path>, data: &Path) -> 
             let account = accounts.iter().find(|a| a.id == *id);
             let kind = account
                 .map(|a| a.kind)
-                .or_else(|| AgentKind::ALL.into_iter().find(|k| k.word() == id));
+                .or_else(|| AgentKind::of_default_login(id));
             let Some(kind) = kind else {
                 return check(
                     name,
                     Level::Warn,
                     format!("{words}: there is no account {id}, so it counts nothing"),
-                    vec![format!("Name an account of the settings file, or a program's own login: {}", AgentKind::ALL.map(|k| k.word()).join(", "))],
+                    vec![format!("Name an account of the settings file, or a program's own login: {}", AgentKind::ALL.into_iter().filter_map(|k| AgentKind::of_default_login(k.word())).map(|k| k.word()).collect::<Vec<_>>().join(", "))],
                 );
             };
             let own_server = account.is_some_and(|a| a.server.is_some());

@@ -8,6 +8,32 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   @mentions, or to all of them in turn; each answers in a quick chat of its own, told what was said since it last
   spoke, and can ask a teammate by @mentioning it. A round ends when nobody else was asked, when you press Stop,
   or after 12 answers. On the page under Team chats in the left column; API `/api/rooms` (docs/team-chats.md).
+- "Before you start" names the folders of Hermes Agent's install that a Hermes account shows to its agent, and asks
+  again when they change (after `hermes update` made another environment, say). It named only the launcher.
+- A settings file with an account named `hermes` of another kind is read again. Since Workroom knew Hermes Agent, the
+  whole file was refused, saying `hermes` was Hermes Agent's own default login, which it does not have.
+- Hermes Agent's install folders are checked for key files, and its Python for being there, before every turn. They
+  were checked only when the settings were read, so a `.env` written into a shown folder later was shown to every
+  turn after it.
+- Hermes Agent's install folders are now looked through whole for a `.env` or an `auth.json` before they are shown
+  to the agent (down to 40 folders and through 300,000 entries; a folder past that is refused). Only the top of
+  each folder was looked at, while the whole folder was shown.
+- A Hermes Agent install that cannot be used (gone, half updated, or with a key file among its folders) now leaves
+  out its account alone, with why. It had refused the whole settings, so no agent's settings could be read.
+- An agent that a step puts on an item at its first start by hand is no longer told that another agent worked on
+  the item before it, and an agent that takes an item over is no longer given the item's prompt twice when the
+  message is that prompt.
+- A message that a budget or a resting account refuses no longer puts the step's agent on the item. That agent had
+  been put on it, its conversation cleared and "takes this turn" said before the refusal, so the turn that did start
+  later was not told what it took over. The switch is now made good only when the turn starts; a retry after a lost
+  sign-in that starts a new conversation is told again. A waiting message you took back meanwhile changes nothing,
+  and a turn cut by its account's limit is given up only once the turn that takes over from it is there.
+- A waiting message whose turn could not be started (its thread could not be made) is given back to you, as other
+  failed starts give it back. It was lost.
+- A waiting message you edit just as it is picked to go now goes with your edit. It had gone with the words it had
+  before, while the edit was answered as made and written to the record.
+- A turn's start is now written to the database in one transaction. A failure part-way through had left the session
+  running with no turn behind it, so every later message to the item was refused as if a turn ran.
 - A card on the board opens beside the board instead of leaving it: its step, its agent, what the agent said last and
   what happened to it, a box to message the agent (while it works the message waits, and Send now gives it to the
   running agent), and a move to another step with a note. The note is told to the next agent the workflow starts on

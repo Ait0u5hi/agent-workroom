@@ -512,6 +512,9 @@ struct TurnCtx {
     /// The rows of `budget_allowed` whose turns a person allowed past a stop this turn used: given back when its
     /// program never starts.
     allowed: Vec<i64>,
+    /// What the turn's agent was told for taking the item over from another agent (`agent_for_turn`), empty when
+    /// it took nothing over: told again by a retry that starts a new conversation.
+    switch_told: String,
 }
 
 #[derive(Default)]

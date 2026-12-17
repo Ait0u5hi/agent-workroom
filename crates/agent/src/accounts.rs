@@ -62,7 +62,7 @@ pub fn id_ok(id: &str) -> Result<(), String> {
             "an account is named with at most {MAX_ID} lower-case letters, digits and dashes (got {id:?})"
         ));
     }
-    if let Some(kind) = AgentKind::ALL.into_iter().find(|k| k.word() == id) {
+    if let Some(kind) = AgentKind::of_default_login(id) {
         return Err(format!(
             "{id} is the name of {}'s own default login, which is there without being written; give the account \
              another name",
@@ -267,6 +267,11 @@ mod tests {
             assert!(id_ok(id).is_err(), "{id}");
         }
         for kind in AgentKind::ALL {
+            if kind.needs_model_server() {
+                // No default login of its own: an account of another kind may have been named so before.
+                assert_eq!(id_ok(kind.word()), Ok(()), "{}", kind.word());
+                continue;
+            }
             let said = id_ok(kind.word()).unwrap_err();
             assert!(said.contains("default login"), "{said}");
         }
