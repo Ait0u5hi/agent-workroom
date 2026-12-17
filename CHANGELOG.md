@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The words on a workflow graph's arrows no longer lie over one another: each is put at the first place along its own
+  arrow, from the middle out, where it covers no other word and no box, and arrows back to an earlier step each run a
+  little further out than the one before instead of along one line.
 - Adding a model-server account (or changing its server or model) asks the server's `/v1/models` whether it lists the
   model typed. When it does not, the account is saved with a warning that names the models the server offers, and its
   row on Accounts says "Model not listed". Until now only the answer's status was read, and a mistyped model name
