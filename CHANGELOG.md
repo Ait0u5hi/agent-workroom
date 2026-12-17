@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A task is named after what it runs as: a turn on a model server of your own is "Qwen 4 on this machine", not
+  "Claude", in the conversation, the reply box, the permission cards and the record; "Before you start" and the
+  usage-limit note name an account by its label, not its id; a turn that waits for its model server to answer says so.
 - The page's setup has an account step, "Your accounts", after the machine's checks: it lists the logins, API keys and
   model servers agents can run as, says whether each can run a turn now, adds one with the Accounts page's own form, and
   picks what new work runs as (offering the account first when it is not offered). `workroom setup` says what new work

@@ -81,9 +81,9 @@ def local_models(base, others):
         check(c["accepted"] is False and "account local" in text and f"your own model server {url}" in text and "no sign-in file" in text,
               "offering the account asks \"Before you start\" again, which names its server and that it has no sign-in", text[:700])
         can = " | ".join(c["text"]["can"])
-        check("account local or Claude Code, account page instead, in a task you choose it for, on a model server of your own: with no sign-in and no key" in can
+        check("Run Local Qwen (Claude Code) or Claude Code, account page instead, in a task you choose it for, on a model server of your own: with no sign-in and no key" in can
               and "instead, in a task you choose it for: with your sign-in" not in can,
-              "\"Before you start\" says of a local-model account that it runs on your own server with no sign-in, not \"with your sign-in\"", can[:900])
+              "\"Before you start\" says of a local-model account that it runs on your own server with no sign-in, not \"with your sign-in\", and names an account by its label", can[:900])
         h.ok("POST", "/api/consent", {"hash": c["hash"]})
 
         # An account whose server is this page: the page answers an agent's requests, so its task does not start.
@@ -117,6 +117,15 @@ def local_models(base, others):
             h.ok("POST", f"/api/tasks/{t}/start")
         vl, vd = h.wait(tl, idle), h.wait(td, idle)
         said = says(vl)
+        # Its turn speaks as the account the person named, not as "Claude" or the account's id, and while the program
+        # has started and its model has not answered, it is said to wait for that server.
+        prompts = [e["data"] for e in vl["events"] if e["kind"] == "prompt"]
+        started = [e["data"] for e in vl["events"] if e["kind"] == "note" and e["data"].get("text", "").startswith("Agent started")]
+        check(vl["task"]["speaker"] == "Local Qwen" and vl["task"]["runs_as_name"] == "Local Qwen" and prompts and prompts[0].get("agent") == "Local Qwen"
+              and started and started[0]["text"].startswith("Agent started: Local Qwen (Claude Code") and started[0].get("waiting") == "server"
+              and vd["task"]["speaker"] == "Claude Code" and [e["data"].get("waiting") for e in vd["events"] if e["kind"] == "note" and e["data"].get("waiting")] == ["model"],
+              "a turn on a named account speaks as its label, and its start says it waits for that account's server",
+              json.dumps([vl["task"].get("speaker"), prompts[:1], started[:1], vd["task"].get("speaker")])[:700])
         check("model said: pong from stand-in-qwen" in said, "a task on the local-model account reaches its server and gets its answer", str(said)[:500])
         posts = [a for a in server.asked if a["method"] == "POST"]
         check(len(posts) == 1 and posts[0]["path"] == "/v1/messages?beta=true" and posts[0]["model"] == "stand-in-qwen"

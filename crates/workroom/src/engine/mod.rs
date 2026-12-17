@@ -1018,6 +1018,37 @@ impl Engine {
             .unwrap_or_else(|_| self.agents().every.id.clone())
     }
 
+    /// An account or an agent program by the word a task or the record names it with, as a person reads it: the
+    /// account's label, else the program's name. The word itself only when it is neither.
+    pub(crate) fn account_name(&self, id: &str) -> String {
+        let agents = self.agents();
+        if let Some(a) = agents.account(id) {
+            return a.name();
+        }
+        if agents.every.id == id {
+            return agents.name_of(&agents.every);
+        }
+        match AgentKind::ALL.iter().find(|k| k.word() == id) {
+            Some(k) => k.name().to_string(),
+            None => id.to_string(),
+        }
+    }
+
+    /// Who speaks in a task, as a person reads it: the named agent on it now, else what it runs as (its account's
+    /// label or its program's name). Never a name of Workroom's choosing: a turn on a local model is not "Claude".
+    pub(crate) fn speaker(&self, task_id: i64) -> String {
+        let named = self
+            .row("tasks", task_id)
+            .ok()
+            .and_then(|t| t["agent_name"].as_str().map(|n| n.trim().to_string()))
+            .unwrap_or_default();
+        if named.is_empty() {
+            self.account_name(&self.agent_id(task_id))
+        } else {
+            named
+        }
+    }
+
     /// What a person allowed for every task of a project, in answer to a request.
     pub(super) fn project_allowed(&self, project_id: i64) -> R<Value> {
         Ok(allowed_rows(self.db(|c| {
@@ -1403,6 +1434,9 @@ impl Engine {
         // Where the task stands in its workflow: its step, whether it waits for the person and why, the words
         // offered, and what the workflow last did.
         let workflow = self.flow_view(&task);
+        // Who speaks in it now, and what it runs as, in the person's words (an account's label, not its id).
+        task["speaker"] = json!(self.speaker(task_id));
+        task["runs_as_name"] = json!(self.account_name(&self.agent_id(task_id)));
         // The item's agent is the one it was made to run as; the one a step put on it is beside it (`agent_on`).
         actions::show_own_agent(&mut task);
         Ok(json!({

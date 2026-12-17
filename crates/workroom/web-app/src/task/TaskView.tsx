@@ -90,7 +90,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const diff = useDiff(id, task?.head_sha, !!task);
   const files = useMemo(() => (diff.data ? parsePatch(diff.data.patch) : []), [diff.data]);
   const roles = useMemo(() => Object.fromEntries((v?.sessions ?? []).map((s: any) => [s.id, s.role])), [v?.sessions]);
-  const blocks = useMemo(() => buildConversation(events, roles), [events, roles]);
+  const blocks = useMemo(() => buildConversation(events, roles, v?.task?.speaker), [events, roles, v?.task?.speaker]);
   const doing = useMemo(() => nowDoing(events), [events]);
   // Messages between agents: a quick chat's agent is given none. The count shows on the tab, a held one in the head too.
   const box = useMessages(id, !!task && !v?.chat).data;
@@ -328,7 +328,7 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
   const turn = [...(v.turns ?? [])].reverse().find((t: any) => t.state === "running");
   const since = turn?.started_ts ?? task.state_ts ?? Date.now() / 1000;
   const s = Math.max(0, Math.floor(Date.now() / 1000 - since));
-  const who = agentName("author");
+  const who = agentName("author", task.speaker);
   const what = doing?.words === "check" ? "Workroom is running the project's check" : `${who} is ${doing?.words ?? "working"}`;
   void st;
   return (
@@ -347,7 +347,7 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
         <span className="w-time mono">{s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`}</span>
         <button id="working-stop" type="button" onClick={onStop}>Stop</button>
       </div>
-      <div id="asks" ref={asks}>{perms.map((p) => (p.tool === "AskUserQuestion" ? <QuestionCard key={p.id} p={p} /> : <PermissionCard key={p.id} p={p} projectName={projectName} />))}</div>
+      <div id="asks" ref={asks}>{perms.map((p) => (p.tool === "AskUserQuestion" ? <QuestionCard key={p.id} p={p} /> : <PermissionCard key={p.id} p={p} projectName={projectName} speaker={task.speaker} />))}</div>
       <div className="composer" id="composer"><ChatBox key={task.id} view={view} bridge={bridge} /></div>
       <div className="cm-hint dim small"><span><kbd>Enter</kbd> send</span><span><kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span><span><kbd>/</kbd> commands</span><span><kbd>@</kbd> files</span>
         <span id="cm-hint-run">{task.state === "working" ? <><kbd>Esc</kbd> stop</> : null}</span></div>

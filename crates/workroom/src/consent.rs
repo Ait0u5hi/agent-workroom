@@ -55,6 +55,10 @@ pub struct Facts {
     /// What starts with nobody at the page (`intake.schedules`, `intake.hooks_start`), in words. Empty: nothing
     /// does, and the text says nothing of it.
     pub intake: Vec<String>,
+    /// What the person calls each account, by its id, for the sentences that name one ("Run Qwen 4 on this machine
+    /// instead"). Not a fact of what agents can do: a new name asks nothing again, and it is not kept with an
+    /// acceptance.
+    pub names: BTreeMap<String, String>,
 }
 
 /// What the text says when the schedules of workflow files are on.
@@ -90,6 +94,7 @@ impl Facts {
             .with_intake(agents.schedules_on, agents.hooks_run)
             .with_messages(agents.messages_reach)
             .with_mcp(&agents.mcp)
+            .with_names(&agents.accounts)
     }
 
     pub fn of(agent: &AgentEntry, data: &Path) -> Facts {
@@ -127,7 +132,18 @@ impl Facts {
             mcp: vec![],
             each_project: BTreeMap::new(),
             intake: vec![],
+            names: BTreeMap::new(),
         }
+    }
+
+    /// With what the person calls each account that has a name of its own.
+    pub fn with_names(mut self, accounts: &[agent::accounts::Account]) -> Facts {
+        self.names = accounts
+            .iter()
+            .filter(|a| !a.label.trim().is_empty())
+            .map(|a| (a.id.clone(), a.label.trim().to_string()))
+            .collect();
+        self
     }
 
     /// With what starts by itself, as the settings say.
@@ -682,10 +698,16 @@ pub fn text(f: &Facts) -> Value {
         let mut names: Vec<String> = Vec::new();
         for line in f.choices.iter().filter(|line| Way::of(line) == way) {
             let who = line.split_once(": ").map_or(line.as_str(), |(who, _)| who);
-            let name = who
-                .split_once(" in /")
-                .map_or(who, |(name, _)| name)
-                .to_string();
+            let name = who.split_once(" in /").map_or(who, |(name, _)| name);
+            // "Claude Code, account qwen-local" is said as the person named the account: "Qwen on this machine
+            // (Claude Code)". The id stays in the details, which are the facts as accepted.
+            let name = match name.split_once(", account ") {
+                Some((program, id)) => f
+                    .names
+                    .get(id)
+                    .map_or(name.to_string(), |label| format!("{label} ({program})")),
+                None => name.to_string(),
+            };
             if !names.contains(&name) {
                 names.push(name);
             }
@@ -1231,6 +1253,7 @@ mod tests {
             mcp: vec![],
             each_project: BTreeMap::new(),
             intake: vec![],
+            names: BTreeMap::new(),
         }
     }
 
@@ -1787,6 +1810,34 @@ mod tests {
                 && text.contains("Run Claude Code, account local instead, in a task you choose it for, on a model server of your own")
                 && text.contains("Run Claude Code, account gate instead, in a task you choose it for, with an API key you stored: their work is billed to that key's account"),
             "{text}"
+        );
+        // An account the person named is said by its name, with its program; the details keep its id, and the name
+        // is no fact of what agents can do: an acceptance of the text without it still holds.
+        let named = all.clone().with_names(&[agent::accounts::Account {
+            id: "local".into(),
+            kind: AgentKind::Claude,
+            label: "Qwen 4 on this machine".into(),
+            login_dir: None,
+            program: None,
+            server: None,
+        }]);
+        let text = one_line(&named);
+        assert!(
+            text.contains("Run Qwen 4 on this machine (Claude Code) instead, in a task you choose it for, on a model server of your own")
+                && !text.contains("Run Claude Code, account local instead")
+                && text.contains("Claude Code, account local: "),
+            "{text}"
+        );
+        let last = Last {
+            action: "consent.accept".into(),
+            version: VERSION,
+            hash: hash(&all),
+            facts: all.to_json(),
+            ts: 1,
+        };
+        assert!(
+            accepts(Some(&last), &named),
+            "a new name for an account asks nothing again"
         );
         std::fs::remove_dir_all(dir).unwrap();
     }

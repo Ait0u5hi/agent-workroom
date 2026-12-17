@@ -336,7 +336,9 @@ impl Engine {
             task_id,
             sid,
             "prompt",
-            json!({"text": text, "by": by, "role": role, "turn": turn_id, "attachments": attached, "mentions": ctx.extra.mentions}),
+            // Who answers it, as the person reads it: the conversation names the turn's words after it.
+            json!({"text": text, "by": by, "role": role, "turn": turn_id, "attachments": attached, "mentions": ctx.extra.mentions,
+                "agent": self.speaker(task_id)}),
         );
         self.note(
             task_id,
@@ -506,7 +508,7 @@ impl Engine {
                 ctx.sid,
                 "prompt",
                 json!({"text": text, "by": "person", "role": ctx.role, "turn": ctx.turn_id, "attachments": attached,
-                    "mentions": extra.mentions, "steered": true}),
+                    "mentions": extra.mentions, "steered": true, "agent": self.speaker(ctx.task_id)}),
             );
             self.note(
                 ctx.task_id,
@@ -975,12 +977,27 @@ impl Engine {
                 } else {
                     "its conversation resumed"
                 };
+                // Named as the person named it ("Qwen 4 on this machine"), with the program that runs it.
+                let who = self.account_name(&self.agent_id(task_id));
+                let program = format!(
+                    "{} {}",
+                    AgentKind::Claude.name(),
+                    v["claude_code_version"].as_str().unwrap_or("")
+                );
+                let program = program.trim_end();
+                let who = if who == AgentKind::Claude.name() {
+                    program.to_string()
+                } else {
+                    format!("{who} ({program})")
+                };
                 self.emit(
                     task_id,
                     sid,
                     "note",
-                    json!({"text": format!("Agent started: {} {}, model {}, {how}.", self.agent_id(task_id),
-                        v["claude_code_version"].as_str().unwrap_or(""), v["model"].as_str().unwrap_or("?"))}),
+                    // The program has started and asks its model next: until a word of the model's comes, the turn
+                    // waits for the model (on a server of the person's own, that server), which is all Workroom knows.
+                    json!({"text": format!("Agent started: {who}, model {}, {how}.", v["model"].as_str().unwrap_or("?")),
+                        "waiting": if self.agent_of_task(task_id).is_ok_and(|a| a.server.as_ref().is_some_and(|s| s.key.is_none())) { "server" } else { "model" }}),
                 );
             }
             "rate_limit_event" => {
