@@ -485,13 +485,12 @@ pub fn save(dir: &Path, a: &NamedAgent) -> Result<PathBuf, String> {
     a.check()?;
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     let path = dir.join(format!("{}.md", a.id));
-    let new = dir.join(format!(".{}.md.{}.new", a.id, std::process::id()));
-    std::fs::write(&new, a.render())
-        .and_then(|_| std::fs::rename(&new, &path))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&new);
-            format!("cannot write {}: {e}", path.display())
-        })?;
+    crate::fsutil::write_atomic(
+        &path,
+        a.render().as_bytes(),
+        crate::fsutil::WriteOpts::PLAIN,
+    )
+    .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok(path)
 }
 

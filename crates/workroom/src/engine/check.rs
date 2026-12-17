@@ -424,7 +424,7 @@ impl Engine {
             why,
         };
         let dir = self.home.join("checks").join(format!("c{cid}"));
-        if let Err(e) = make_private_dir(&dir) {
+        if let Err(e) = crate::fsutil::private_dir(&dir) {
             return failed(e);
         }
         let mut start = Start::new(Backend::Bwrap, "check", &dir, &self.cfg.fence_bin);
@@ -710,12 +710,12 @@ impl Engine {
             return Err("the worktree has no commit".into());
         }
         let (copy, index) = self.check_copy_paths(key);
-        make_private_dir(&copy)?;
+        crate::fsutil::private_dir(&copy)?;
         if worktree::check_copy(worktree, head, &copy, &index).is_ok() {
             return Ok(copy);
         }
         self.drop_check_copy(key);
-        make_private_dir(&copy)?;
+        crate::fsutil::private_dir(&copy)?;
         worktree::check_copy(worktree, head, &copy, &index)?;
         Ok(copy)
     }

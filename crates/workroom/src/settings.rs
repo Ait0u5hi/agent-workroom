@@ -1612,10 +1612,12 @@ impl Settings {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
         }
-        let new = path.with_extension(format!("toml.{}.new", std::process::id()));
-        std::fs::write(&new, self.doc.to_string())
-            .and_then(|_| std::fs::rename(&new, &path))
-            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        crate::fsutil::write_atomic(
+            &path,
+            self.doc.to_string().as_bytes(),
+            crate::fsutil::WriteOpts::PLAIN,
+        )
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
         Ok(path)
     }
 }

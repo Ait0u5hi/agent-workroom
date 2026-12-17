@@ -11,7 +11,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -380,16 +379,6 @@ fn slug(title: &str) -> String {
     out.trim_end_matches('-').to_string()
 }
 
-pub(crate) fn make_private_dir(dir: &Path) -> Result<(), String> {
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
-        .map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-        .map_err(|e| format!("cannot set {} to this user alone: {e}", dir.display()))
-}
-
 /// Write the settings that keep the sign-in from the agent's tools. The folder holds this one file and nothing else:
 /// the agent program merges whatever other settings it finds beside it.
 fn write_wall(home: &Path) -> Result<(), String> {
@@ -412,10 +401,13 @@ fn write_wall(home: &Path) -> Result<(), String> {
     {
         return Ok(());
     }
-    let new = home.join(".wall-settings.new");
-    std::fs::write(&new, text).map_err(fail)?;
-    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o600)).map_err(fail)?;
-    std::fs::rename(&new, &file).map_err(fail)
+    // Written beside the folder, not in it: the agent program reads every file it finds there.
+    let opts = crate::fsutil::WriteOpts {
+        private: true,
+        fsync: false,
+        temp_in: Some(home),
+    };
+    crate::fsutil::write_atomic(&file, text.as_bytes(), opts).map_err(fail)
 }
 
 /// What Workroom was started with.
@@ -646,7 +638,7 @@ impl Engine {
             "commands",
             "sign-in",
         ] {
-            make_private_dir(&home.join(sub))?;
+            crate::fsutil::private_dir(&home.join(sub))?;
         }
         // A second name of an agent's sign-in that the last run left behind (it ended mid-turn) goes first.
         if let Ok(folders) = std::fs::read_dir(home.join("sign-in")) {
@@ -1723,6 +1715,31 @@ fn names_the_page(host: &str, port: u16, started: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_walls_settings_are_private_and_written_beside_their_folder() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let home = std::env::temp_dir().join(format!("wr-wall-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("wall")).unwrap();
+        let file = home.join("wall").join("managed-settings.json");
+        // One that is wrong and open to others is replaced by one for this user alone.
+        std::fs::write(&file, "{}").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_wall(&home).unwrap();
+        assert_eq!(std::fs::metadata(&file).unwrap().mode() & 0o777, 0o600);
+        assert!(std::fs::read_to_string(&file).unwrap().contains("deny"));
+        // Nothing is left beside it, in its folder or in the data folder.
+        for dir in [home.join("wall"), home.clone()] {
+            let new: Vec<_> = std::fs::read_dir(&dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|n| n.ends_with(".new"))
+                .collect();
+            assert!(new.is_empty(), "{new:?}");
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
 
     #[test]
     fn a_name_whose_address_is_this_machine_is_the_page() {

@@ -16,7 +16,7 @@
 //! - What this is not: a keyring. The file is plain text on this machine's disk, as a program's own sign-in file
 //!   is; whoever can read this user's files can read it. The system's keyring is for later.
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -242,7 +242,7 @@ pub fn for_place(home: &Path, id: &str, want: &Bound) -> Result<String, String> 
 
 /// Write a file in the keys' folder in one step, for its owner alone.
 fn write(home: &Path, path: &Path, bytes: &[u8]) -> Result<(), String> {
-    crate::engine::make_private_dir(home)?;
+    crate::fsutil::private_dir(home)?;
     let dir = dir(home);
     if std::fs::symlink_metadata(&dir).is_ok_and(|m| !m.is_dir()) {
         return Err(format!(
@@ -251,22 +251,10 @@ fn write(home: &Path, path: &Path, bytes: &[u8]) -> Result<(), String> {
         ));
     }
     // A folder of ours that was opened up is closed again; one of another user's is refused below.
-    crate::engine::make_private_dir(&dir)?;
+    crate::fsutil::private_dir(&dir)?;
     check_dir(home)?;
-    let new = path.with_extension(format!("{}.new", std::process::id()));
-    let _ = std::fs::remove_file(&new);
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&new)
-        .and_then(|mut f| f.write_all(bytes).and_then(|_| f.sync_all()))
-        .and_then(|_| std::fs::rename(&new, path));
-    if let Err(e) = written {
-        let _ = std::fs::remove_file(&new);
-        return Err(format!("cannot write {}: {e}", path.display()));
-    }
-    Ok(())
+    crate::fsutil::write_atomic(path, bytes, crate::fsutil::WriteOpts::PRIVATE)
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
 /// Keep `key` as the account's key for `bound`, in place of any other. `now` is the time, in seconds since 1970.

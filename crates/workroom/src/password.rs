@@ -10,7 +10,6 @@
 //!   workroom password set | clear | status
 
 use std::io::{BufRead, IsTerminal, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -104,23 +103,12 @@ fn save(path: &Path, hash: &str) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     }
-    let new = path.with_extension(format!("{}.new", std::process::id()));
-    let _ = std::fs::remove_file(&new);
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&new)
-        .and_then(|mut f| {
-            f.write_all(format!("{hash}\n").as_bytes())
-                .and_then(|_| f.sync_all())
-        })
-        .and_then(|_| std::fs::rename(&new, path));
-    if let Err(e) = written {
-        let _ = std::fs::remove_file(&new);
-        return Err(format!("cannot write {}: {e}", path.display()));
-    }
-    Ok(())
+    crate::fsutil::write_atomic(
+        path,
+        format!("{hash}\n").as_bytes(),
+        crate::fsutil::WriteOpts::PRIVATE,
+    )
+    .map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
 /// Read one line from the terminal without showing it, or from standard input when that is not a terminal.

@@ -281,13 +281,12 @@ pub fn save(root: &Path, org: &Org) -> Result<PathBuf, String> {
         std::fs::create_dir_all(&d).map_err(|e| format!("cannot make {}: {e}", d.display()))?;
     }
     let path = dir.join("org.md");
-    let new = dir.join(format!(".org.md.{}.new", std::process::id()));
-    std::fs::write(&new, org.render())
-        .and_then(|_| std::fs::rename(&new, &path))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&new);
-            format!("cannot write {}: {e}", path.display())
-        })?;
+    crate::fsutil::write_atomic(
+        &path,
+        org.render().as_bytes(),
+        crate::fsutil::WriteOpts::PLAIN,
+    )
+    .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok(path)
 }
 

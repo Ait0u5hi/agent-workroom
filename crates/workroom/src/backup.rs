@@ -15,8 +15,10 @@
 //! another disk.
 
 use std::fs;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+
+use crate::fsutil::private_dir;
 
 /// The folder of the data folder the backups are in.
 pub const FOLDER: &str = "backups";
@@ -70,16 +72,6 @@ pub fn list(home: &Path) -> Vec<(i64, String)> {
         .collect();
     out.sort();
     out
-}
-
-fn private_dir(path: &Path) -> Result<(), String> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(path)
-        .map_err(|e| format!("{} could not be made: {e}", path.display()))?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
-        .map_err(|e| format!("{} could not be made private: {e}", path.display()))
 }
 
 /// Copy a folder's folders and plain files, readable by their owner only; no link is followed or copied, nothing

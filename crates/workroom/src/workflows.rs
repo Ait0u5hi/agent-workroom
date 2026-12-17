@@ -1699,17 +1699,8 @@ pub fn default_of(root: &Path, org: &str) -> &'static str {
 pub fn write_whole(path: &Path, text: &str) -> Result<(), String> {
     let dir = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let new = dir.join(format!(".{name}.{}.new", std::process::id()));
-    std::fs::write(&new, text)
-        .and_then(|_| std::fs::rename(&new, path))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&new);
-            format!("cannot write {}: {e}", path.display())
-        })
+    crate::fsutil::write_atomic(path, text.as_bytes(), crate::fsutil::WriteOpts::PLAIN)
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
 /// Write a workflow's file with exactly the text given. The text is read first as it will be read from the

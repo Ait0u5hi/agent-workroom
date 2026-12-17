@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The sandbox's settings file (`wall/managed-settings.json`) is made readable by its owner alone from the moment it is
+  written, not after; every file Workroom writes whole now goes through one function, and every private folder through
+  another.
 - `agent.default` says what new work runs as when nobody chooses: a task, a quick chat, a webhook's, a schedule's or
   another item's new item, a new named agent, an example workflow's agents. Until now every one of them ran as the
   program's own login, a paid plan on most machines, even after a model server of your own was added. The Accounts

@@ -11,6 +11,7 @@ mod doctor;
 mod engine;
 mod first_project;
 mod folders;
+mod fsutil;
 mod hooks;
 mod keys;
 mod keys_cli;

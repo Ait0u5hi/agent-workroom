@@ -1121,7 +1121,7 @@ pub const REFUSAL: &str =
 /// Append one entry, as the program does when it runs: under the record's lock, with its anchor copy.
 fn append(home: &Path, action: &str, detail: Value) -> Result<(), String> {
     for sub in ["", "record"] {
-        crate::engine::make_private_dir(&home.join(sub))?;
+        crate::fsutil::private_dir(&home.join(sub))?;
     }
     let detail: LMap = match crate::engine::to_ledger(&detail) {
         LValue::Object(m) => m,

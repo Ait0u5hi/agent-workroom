@@ -2061,7 +2061,7 @@ impl Engine {
         if let Ok(top) = fence::sys::open_dir_readable(&dir) {
             let _ = fence::remove::empty_dir(&top);
         }
-        if let Err(e) = make_private_dir(&dir) {
+        if let Err(e) = crate::fsutil::private_dir(&dir) {
             return failed(e);
         }
         let mut start = Start::new(Backend::Bwrap, "command", &dir, &self.cfg.fence_bin);
