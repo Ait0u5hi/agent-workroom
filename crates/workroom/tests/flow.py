@@ -2953,6 +2953,12 @@ def intake(base, others):
         check(s == 409 and "let it in" in said.get("error", "") and h.task(t2)["sessions"] == [] and h.task(t2)["workflow"]["held"] is True,
               "a held item is not started by Start: it waits to be let in, with no agent and no worktree", f"{s} {said}")
 
+        # Nor is Run this step again: its step has not run, and running it "again" would be its first run.
+        s, said = h.call("POST", f"/api/tasks/{t2}/move", {"step": h.task(t2)["task"]["step"], "again": True})
+        check(s == 409 and "let in" in said.get("error", "") and h.task(t2)["sessions"] == [] and h.task(t2)["workflow"]["held"] is True
+              and h.task(t2)["workflow"]["can_run_again"] is False and of_task(t2, "task.move") == [],
+              "a held item's step is not run again: it is not offered, and a move with again is refused, with no agent and no move", f"{s} {said}")
+
         # The person lets a held item go: its step runs now, as the person's act.
         s, said = h.call("POST", f"/api/tasks/{t2}/release")
         v = h.wait(t2, lambda v: idle(v) and rested(v), secs=60)

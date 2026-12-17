@@ -797,6 +797,14 @@ impl Engine {
         if from == to && !again {
             return Ok(json!({"ok": true, "same": true, "step": to}));
         }
+        // An item that came from outside and was not let in has not run its step: running it "again" would run
+        // it for the first time, on a stranger's text, without the person's letting it in.
+        if again && actions::Flow::of(&task).waiting_for_person() == "held" {
+            return Err(no(
+                409,
+                "this item came from outside and waits to be let in: Let it in runs its step",
+            ));
+        }
         if workflow == BUILTIN {
             return Err(no(
                 409,

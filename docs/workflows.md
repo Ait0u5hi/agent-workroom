@@ -624,8 +624,9 @@ as if the task had just come into it. It is the way to run a step once more whos
 server failed, say) or whose command failed. A message to the task does not do that: it goes to the step's agent
 as a message, and sets off neither the step's prompt nor its `enter` list. Running it again is a move like any
 other in the record (`task.move` with `"again": true`, the same step as `from` and `to`), adds a visit, and is
-refused while a turn is running and out of a final step of a merged or discarded task. It is allowed in a step
-with `manual: false`, which the task reached by itself. `again` with another step than the task's is refused.
+refused while a turn is running, out of a final step of a merged or discarded task, and for an item from outside
+that waits to be let in (Let it in runs its step). It is allowed in a step with `manual: false`, which the task
+reached by itself. `again` with another step than the task's is refused.
 
 Merging and discarding stay the buttons they are: no step does either.
 

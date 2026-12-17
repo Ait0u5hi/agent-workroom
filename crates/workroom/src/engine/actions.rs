@@ -2459,11 +2459,13 @@ impl Engine {
             .map(|s| json!({"id": s["id"], "name": s["name"], "category": s["category"], "manual": s["manual"], "final": s["final"], "agent": s["agent"]}))
             .collect();
         // The person may run the step the item is in once more (`POST /api/tasks/N/move` with `again`): on a
-        // workflow of their own, an open item, a step that is not final, nothing running.
+        // workflow of their own, an open item, a step that is not final, nothing running, and not an item from
+        // outside that waits to be let in (its step has not run; Let it in runs it).
         let open = !["merged", "discarded"].contains(&task["state"].as_str().unwrap_or(""));
         v["can_run_again"] = json!(
             Self::on_own_workflow(task)
                 && open
+                && v["held"] != json!(true)
                 && v["step"]["final"] != json!(true)
                 && v["step"]["id"].is_string()
                 && v["busy"] != json!(true)

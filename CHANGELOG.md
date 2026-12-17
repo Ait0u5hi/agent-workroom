@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An item that came in by a webhook and waits to be let in can no longer be run with "Run this step again" (a move
+  with `"again": true`): that ran its step on the request's text without Let it in. Its page did not offer the button,
+  but the API took it.
 - A prompt file is not removed while an open item follows a version of a workflow that names it: the item reads the
   prompt again at each start of a step, and would have stopped there. The refusal names the items.
 - A prompt file that is there is no longer written over by a `POST /api/orgs/ORG/prompts` that names no version it was
