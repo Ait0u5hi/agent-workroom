@@ -109,6 +109,13 @@ A wait is at most 300 seconds for Claude Code, which Workroom tells to give the 
 a server over HTTP is 60 seconds otherwise). For a program that speaks the Agent Client Protocol it is at most 50
 seconds, since that program ends a request when it chooses.
 
+What was tried (December 2026), with a stand-in model server and a stand-in MCP server whose tool answered after 75
+seconds, each told with `--mcp-config` as Workroom tells Claude Code: Claude Code 2.1.351 ended the call at 60 seconds
+with no `timeout` on the server, waited the 75 seconds with `"timeout": 330000`, and ended it at 70 seconds with
+`"timeout": 70000`, so the key is its limit for that server (`MCP_TOOL_TIMEOUT` in its environment lifts the limit
+too, but for every server, so Workroom does not set it). An old release, 2.1.42, ended the call at 60 seconds
+whatever it was told. With such a version a wait longer than its limit ends early, and the answer comes as a message.
+
 A turn that a message started can still stop at a permission request with nobody at the page. Workroom does not
 answer it for you: `list_peers` and a waiting call say that the agent waits for you, and the request is in Needs you
 as any other.
