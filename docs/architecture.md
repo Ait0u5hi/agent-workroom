@@ -108,9 +108,10 @@ database as intended, with its whole line; the line is written to the file and f
 to the anchor table, which ends the intent. `workroom record verify` names every line that does not fit its hash, the
 one before it, or the anchor copy. Workroom repairs one thing only, the entry it was writing itself when it was
 stopped (a crash, a kill, the power going), and only on its next write, which is the `workroom.start` entry when it
-starts again: a whole line that is the intended one gets its anchor row, and a line cut short whose bytes are the
-start of the intended one (and perhaps zero bytes after) is cut from the file and kept beside it as
-`ledger.ndjson.cut-N`. Either way a `record.repair` entry says what was done. A line the database did not put down as
+starts again: a whole line that is the intended one gets its anchor row (zero bytes after it, which a power loss
+can leave where the file grew but its end did not reach the disk, are cut), and a line cut short whose bytes are the
+start of the intended one (and perhaps zero bytes after, or only zero bytes), right after the line the intended entry
+chains to, is cut from the file and kept beside it as `ledger.ndjson.cut-N`. Either way a `record.repair` entry says what was done. A line the database did not put down as
 intended is never taken in or cut, so damage anywhere else, a line added by hand at the end included, stays for
 `verify` to name. This is what databases and other logs do with a record cut short at the end (SQLite and PostgreSQL
 write-ahead logs, etcd, Kafka, Redis, immudb), with the bytes kept as etcd keeps them. It does not guard against

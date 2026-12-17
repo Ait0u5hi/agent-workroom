@@ -89,6 +89,11 @@ pub fn last_line(path: &Path) -> std::io::Result<(Option<Vec<u8>>, bool)> {
     let unterminated = last_byte[0] != b'\n';
     // The line ends before the final newline, if there is one.
     let end = if unterminated { len } else { len - 1 };
+    Ok((Some(line_ending_at(&mut f, end)?), unterminated))
+}
+
+/// The bytes from just after the last newline before `end` (or the start of the file) up to `end`.
+fn line_ending_at(f: &mut File, end: u64) -> std::io::Result<Vec<u8>> {
     let mut tail: Vec<u8> = Vec::new();
     let mut start = end;
     let mut block = 64 * 1024u64;
@@ -109,7 +114,15 @@ pub fn last_line(path: &Path) -> std::io::Result<(Option<Vec<u8>>, bool)> {
         start = from;
         block = block.saturating_mul(2);
     }
-    Ok((Some(tail), unterminated))
+    Ok(tail)
+}
+
+/// A field of a line that is a JSON object, if it is a string.
+fn field_of(line: &[u8], key: &str) -> Option<String> {
+    match json::parse(std::str::from_utf8(line).ok()?) {
+        Ok(Value::Object(m)) => m.get(key).and_then(Value::as_str).map(str::to_string),
+        _ => None,
+    }
 }
 
 impl Record {
@@ -218,10 +231,12 @@ impl Record {
 
     /// Finish or cut the line an append was writing when a stop cut it short. Its intent says which entry it was and
     /// what its line is, and only that is touched:
-    /// - the file ends with that whole line: it is anchored (its newline added if that was all that was missing);
-    /// - the file ends with a line cut short, whose bytes are the start of that line (perhaps followed by zero bytes,
-    ///   which some filesystems leave after a power loss): those bytes are copied to a file of their own beside the
-    ///   record and cut from it;
+    /// - the file ends with that whole line, perhaps followed by zero bytes (which some filesystems leave after a
+    ///   power loss, where the file grew but its last bytes did not reach the disk): it is anchored, the zero bytes
+    ///   are cut and its newline added if that was missing;
+    /// - the file ends with a line cut short, whose bytes are the start of that line (perhaps only zero bytes), and
+    ///   the line before it is the one the intended entry chains to: those bytes are copied to a file of their own
+    ///   beside the record and cut from it;
     /// - the file ends where the anchor copy ends (the line never reached it): the intent is ended.
     ///
     /// In any other case nothing is changed, and `verify` names what it finds. What was done is returned, as the
@@ -248,87 +263,146 @@ impl Record {
         let mut detail = Map::new();
         detail.insert("entry".into(), Value::Int(intent.seq.to_string()));
         detail.insert("hash".into(), Value::Str(intent.hash.clone()));
+        let whole = "the entry was written whole but Workroom stopped before its hash was copied to the anchor; the copy is made now";
         let last = last.unwrap_or_default();
         if last == intent.line.as_bytes() {
             if unterminated {
-                let mut f = OpenOptions::new()
-                    .append(true)
-                    .open(&self.path)
-                    .map_err(|e| failed("cannot open the record", e))?;
-                f.write_all(b"\n")
-                    .and_then(|_| f.sync_all())
-                    .map_err(|e| failed("cannot end the line", e))?;
+                self.end_line_at(len)?;
             }
             anchors.put(intent.seq, &intent.hash)?;
-            detail.insert(
-                "what".into(),
-                Value::Str("the entry was written whole but Workroom stopped before its hash was copied to the anchor; the copy is made now".into()),
-            );
+            detail.insert("what".into(), Value::Str(whole.into()));
             return Ok(Some(detail));
         }
-        let torn = {
-            let bytes = &last[..last.len() - last.iter().rev().take_while(|b| **b == 0).count()];
-            intent.line.as_bytes().starts_with(bytes)
-        };
-        if unterminated && torn {
+        if unterminated {
+            // Where the last line starts, its bytes before any zero bytes, and the line before it.
             let start = len - last.len() as u64;
-            let kept = self.path.with_file_name(format!(
-                "{}.cut-{}",
-                self.path.file_name().unwrap_or_default().to_string_lossy(),
-                intent.seq
-            ));
-            let mut k = OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(&kept)
-                .map_err(|e| failed("cannot keep the cut bytes", e))?;
-            k.write_all(&last)
-                .and_then(|_| k.sync_all())
-                .map_err(|e| failed("cannot keep the cut bytes", e))?;
-            let f = OpenOptions::new()
-                .write(true)
-                .open(&self.path)
-                .map_err(|e| failed("cannot open the record", e))?;
-            f.set_len(start)
-                .and_then(|_| f.sync_all())
-                .map_err(|e| failed("cannot cut the record", e))?;
-            anchors.forget_intent()?;
-            detail.insert("cut_bytes".into(), Value::Int(last.len().to_string()));
-            detail.insert(
-                "cut_sha256".into(),
-                Value::Str(crate::hex::sha256_hex(&last)),
-            );
-            detail.insert(
-                "kept_in".into(),
-                Value::Str(
-                    kept.file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned(),
-                ),
-            );
-            detail.insert(
-                "what".into(),
-                Value::Str("Workroom stopped while it wrote this entry; the part that reached the file was cut from it and kept beside it, and the entry was not made".into()),
-            );
-            return Ok(Some(detail));
+            let zeros = last.iter().rev().take_while(|b| **b == 0).count();
+            let bytes = &last[..last.len() - zeros];
+            let before = if start == 0 {
+                None
+            } else {
+                let mut f =
+                    File::open(&self.path).map_err(|e| failed("cannot read the record", e))?;
+                Some(
+                    line_ending_at(&mut f, start - 1)
+                        .map_err(|e| failed("cannot read the record", e))?,
+                )
+            };
+            let zeros_cut = |detail: &mut Map| {
+                detail.insert("zero_bytes_cut".into(), Value::Int(zeros.to_string()));
+                detail.insert(
+                    "what".into(),
+                    Value::Str(format!("{whole}; the zero bytes after it were cut")),
+                );
+            };
+            if bytes == intent.line.as_bytes() {
+                // The whole line, then zero bytes where its newline should be.
+                self.cut_at(start + bytes.len() as u64)?;
+                self.end_line_at(start + bytes.len() as u64)?;
+                anchors.put(intent.seq, &intent.hash)?;
+                zeros_cut(&mut detail);
+                return Ok(Some(detail));
+            }
+            if bytes.is_empty() && before.as_deref() == Some(intent.line.as_bytes()) {
+                // The whole line and its newline, then zero bytes.
+                self.cut_at(start)?;
+                anchors.put(intent.seq, &intent.hash)?;
+                zeros_cut(&mut detail);
+                return Ok(Some(detail));
+            }
+            // The line before is the one the intended entry chains to, so the file ended there when the intent was
+            // put down, and what follows is the intended line's own start.
+            let chained = match (&before, field_of(intent.line.as_bytes(), "prev_hash")) {
+                (None, _) => anchored_seq == 0,
+                (Some(b), Some(prev)) => field_of(b, "hash").as_deref() == Some(prev.as_str()),
+                (Some(_), None) => false,
+            };
+            if chained && intent.line.as_bytes().starts_with(bytes) {
+                return self
+                    .cut_torn(&intent, start, &last, detail, anchors)
+                    .map(Some);
+            }
+            return Ok(None);
         }
         // The line never reached the file: the file still ends with the last anchored entry (or is empty).
         let ends_anchored = if last.is_empty() {
             anchored_seq == 0
         } else {
-            !unterminated
-                && matches!(
-                    json::parse(&String::from_utf8_lossy(&last)),
-                    Ok(Value::Object(m)) if m.get("hash").and_then(Value::as_str) == Some(anchored_hash.as_str())
-                )
+            field_of(&last, "hash").as_deref() == Some(anchored_hash.as_str())
         };
         if ends_anchored {
             anchors.forget_intent()?;
         }
         Ok(None)
+    }
+
+    /// Cut the intended line's torn start from the end of the record, keeping its bytes in a file beside it.
+    fn cut_torn(
+        &self,
+        intent: &Intent,
+        start: u64,
+        last: &[u8],
+        mut detail: Map,
+        anchors: &mut dyn AnchorCopy,
+    ) -> Result<Map, String> {
+        let failed = |what: &str, e: std::io::Error| format!("repair failed: {what}: {e}");
+        let kept = self.path.with_file_name(format!(
+            "{}.cut-{}",
+            self.path.file_name().unwrap_or_default().to_string_lossy(),
+            intent.seq
+        ));
+        let mut k = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&kept)
+            .map_err(|e| failed("cannot keep the cut bytes", e))?;
+        k.write_all(last)
+            .and_then(|_| k.sync_all())
+            .map_err(|e| failed("cannot keep the cut bytes", e))?;
+        self.cut_at(start)?;
+        anchors.forget_intent()?;
+        detail.insert("cut_bytes".into(), Value::Int(last.len().to_string()));
+        detail.insert(
+            "cut_sha256".into(),
+            Value::Str(crate::hex::sha256_hex(last)),
+        );
+        detail.insert(
+            "kept_in".into(),
+            Value::Str(
+                kept.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+        );
+        detail.insert(
+            "what".into(),
+            Value::Str("Workroom stopped while it wrote this entry; the part that reached the file was cut from it and kept beside it, and the entry was not made".into()),
+        );
+        Ok(detail)
+    }
+
+    /// Cut the record to `len` bytes, and flush that to disk.
+    fn cut_at(&self, len: u64) -> Result<(), String> {
+        OpenOptions::new()
+            .write(true)
+            .open(&self.path)
+            .and_then(|f| f.set_len(len).and_then(|_| f.sync_all()))
+            .map_err(|e| format!("repair failed: cannot cut the record: {e}"))
+    }
+
+    /// Add the newline a record of `len` bytes ends without.
+    fn end_line_at(&self, len: u64) -> Result<(), String> {
+        let mut f = OpenOptions::new()
+            .write(true)
+            .open(&self.path)
+            .map_err(|e| format!("repair failed: cannot open the record: {e}"))?;
+        f.seek(SeekFrom::Start(len))
+            .and_then(|_| f.write_all(b"\n"))
+            .and_then(|_| f.sync_all())
+            .map_err(|e| format!("repair failed: cannot end the line: {e}"))
     }
 
     /// Write one entry: intent, line, `fsync`, anchor.
@@ -427,6 +501,185 @@ mod tests {
             );
         }
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// An anchor copy in memory, whose `put` can be made to fail.
+    #[derive(Default)]
+    struct Mem {
+        rows: std::collections::BTreeMap<u64, String>,
+        intent: Option<Intent>,
+        fail_put: bool,
+    }
+
+    impl AnchorCopy for Mem {
+        fn put(&mut self, seq: u64, hash: &str) -> Result<(), String> {
+            if self.fail_put {
+                return Err("the anchor copy is gone".into());
+            }
+            self.rows.insert(seq, hash.into());
+            if self.intent.as_ref().is_some_and(|i| i.seq <= seq) {
+                self.intent = None;
+            }
+            Ok(())
+        }
+        fn last(&self) -> Result<Option<(u64, String)>, String> {
+            Ok(self.rows.iter().next_back().map(|(s, h)| (*s, h.clone())))
+        }
+        fn intend(&mut self, intent: &Intent) -> Result<(), String> {
+            self.intent = Some(intent.clone());
+            Ok(())
+        }
+        fn intended(&self) -> Result<Option<Intent>, String> {
+            Ok(self.intent.clone())
+        }
+        fn forget_intent(&mut self) -> Result<(), String> {
+            self.intent = None;
+            Ok(())
+        }
+    }
+
+    struct Place(PathBuf);
+
+    impl Drop for Place {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl Place {
+        fn new(name: &str) -> Place {
+            let dir =
+                std::env::temp_dir().join(format!("ledger-record-{}-{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Place(dir)
+        }
+        fn file(&self) -> PathBuf {
+            self.0.join("ledger.ndjson")
+        }
+        fn record(&self) -> Record {
+            Record::new(self.file())
+        }
+    }
+
+    fn entry(action: &str) -> NewEntry<'_> {
+        NewEntry {
+            org: "local",
+            actor: "test",
+            action,
+            subject: "s",
+            detail: Map::new(),
+        }
+    }
+
+    /// Three entries written, then the database put back as it was while the third was being written.
+    fn stopped_while_writing_three(p: &Place) -> (Mem, Intent) {
+        let mut a = Mem::default();
+        for name in ["one", "two", "three"] {
+            p.record().append(entry(name), &mut a).unwrap();
+        }
+        let text = fs::read_to_string(p.file()).unwrap();
+        let line = text.lines().nth(2).unwrap().to_string();
+        let hash = a.rows.remove(&3).unwrap();
+        let i = Intent { seq: 3, hash, line };
+        a.intent = Some(i.clone());
+        (a, i)
+    }
+
+    fn actions(path: &Path) -> Vec<String> {
+        fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|l| match json::parse(l).unwrap() {
+                Value::Object(m) => m.get("action").and_then(Value::as_str).unwrap().to_string(),
+                _ => unreachable!(),
+            })
+            .collect()
+    }
+
+    fn check(p: &Place, a: &Mem) -> crate::report::Report {
+        let rows = a.rows.iter().map(|(s, h)| (*s as i64, h.clone())).collect();
+        crate::report::verify(&p.file(), Some(&rows)).unwrap()
+    }
+
+    #[test]
+    fn zero_bytes_after_the_whole_intended_line_are_cut_and_the_line_is_anchored() {
+        // A power loss can leave the file longer than what reached the disk: the whole line and its newline, then
+        // zero bytes. The line is the one intended, so it is anchored; only the zeros are cut.
+        for newline in [true, false] {
+            let p = Place::new(&format!("zeros-after-whole-{newline}"));
+            let (mut a, _) = stopped_while_writing_three(&p);
+            let mut bytes = fs::read(p.file()).unwrap();
+            if !newline {
+                bytes.pop();
+            }
+            bytes.extend_from_slice(&[0u8; 300]);
+            fs::write(p.file(), &bytes).unwrap();
+            p.record().append(entry("four"), &mut a).unwrap();
+            let r = check(&p, &a);
+            assert!(r.ok, "{:?}", r.problems);
+            assert_eq!(
+                actions(&p.file()),
+                ["one", "two", "three", "record.repair", "four"]
+            );
+            assert_eq!(a.intent, None);
+            assert!(!p.0.join("ledger.ndjson.cut-3").exists());
+        }
+    }
+
+    #[test]
+    fn zero_bytes_where_the_intended_line_would_have_gone_are_cut() {
+        let p = Place::new("zeros-only");
+        let (mut a, i) = stopped_while_writing_three(&p);
+        let bytes = fs::read(p.file()).unwrap();
+        let mut cut = bytes[..bytes.len() - i.line.len() - 1].to_vec();
+        cut.extend_from_slice(&[0u8; 100]);
+        fs::write(p.file(), &cut).unwrap();
+        p.record().append(entry("four"), &mut a).unwrap();
+        let r = check(&p, &a);
+        assert!(r.ok, "{:?}", r.problems);
+        assert_eq!(actions(&p.file()), ["one", "two", "record.repair", "four"]);
+        assert_eq!(
+            fs::read(p.0.join("ledger.ndjson.cut-3")).unwrap(),
+            vec![0u8; 100]
+        );
+    }
+
+    #[test]
+    fn a_torn_start_after_a_line_the_entry_does_not_chain_to_is_left() {
+        // The cut-short bytes are the start of the intended line, but the line before them is not the one it chains
+        // to: the file did not end there when the intent was put down, so the bytes are not taken as Workroom's.
+        let p = Place::new("torn-after-other");
+        let (mut a, i) = stopped_while_writing_three(&p);
+        let text = fs::read_to_string(p.file()).unwrap();
+        let two: String = text.lines().take(2).map(|l| format!("{l}\n")).collect();
+        let bytes = format!("{two}{{\"added\":1}}\n{}", &i.line[..i.line.len() / 2]);
+        fs::write(p.file(), &bytes).unwrap();
+        p.record().append(entry("four"), &mut a).unwrap();
+        assert!(fs::read_to_string(p.file()).unwrap().starts_with(&bytes));
+        assert!(!actions_raw(&p.file()).contains("record.repair"));
+        assert!(!p.0.join("ledger.ndjson.cut-3").exists());
+    }
+
+    #[test]
+    fn zero_bytes_after_a_line_that_is_neither_intended_nor_chained_to_are_left() {
+        // The line before the zeros is not the intended one and not the one it chains to: nothing is Workroom's to
+        // repair, so nothing is cut and no repair is written.
+        let p = Place::new("zeros-after-other");
+        let (mut a, _) = stopped_while_writing_three(&p);
+        let text = fs::read_to_string(p.file()).unwrap();
+        let two: String = text.lines().take(2).map(|l| format!("{l}\n")).collect();
+        let mut bytes = format!("{two}{{\"someone\":\"else\"}}\n").into_bytes();
+        bytes.extend_from_slice(&[0u8; 50]);
+        fs::write(p.file(), &bytes).unwrap();
+        p.record().append(entry("four"), &mut a).unwrap();
+        assert!(!actions_raw(&p.file()).contains("record.repair"));
+        assert!(fs::read(p.file()).unwrap().starts_with(&bytes));
+        assert!(!p.0.join("ledger.ndjson.cut-3").exists());
+    }
+
+    fn actions_raw(path: &Path) -> String {
+        String::from_utf8_lossy(&fs::read(path).unwrap()).into_owned()
     }
 
     #[test]
