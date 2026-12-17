@@ -5,7 +5,7 @@
 import { startWorkroom, sleep } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-accounts");
-const { b, ok, get } = w;
+const { b, ok, get, post } = w;
 // A button by the words on it, inside what `within` names (the open dialog by default).
 const press = async (words, within = "[data-slot=dialog-content], [data-slot=alert-dialog-content]") => {
   await b.until(`[...document.querySelectorAll(${JSON.stringify(within)})].some((d) => [...d.querySelectorAll('button')].some((x) => x.innerText.trim() === ${JSON.stringify(words)}))`, `a button "${words}"`);
@@ -20,6 +20,14 @@ try {
   await b.wait("#account-list li[data-account=claude]", 20000);
   ok((await b.text("#view-accounts")).startsWith("Accounts"), "the Accounts page opens with its title");
   ok(/Sign-in/i.test(await b.text("#account-list")), "each account says what it is in words (Sign-in)");
+
+  // A turn that the account's usage limit refuses: the account shows that it rests, and until when.
+  const cut = await post("/api/tasks", { project_id: w.project.id, title: "Cut by the limit", prompt: "limit 3600" });
+  await post(`/api/tasks/${cut.id}/start`);
+  for (let i = 0; i < 100 && !(await get("/api/accounts")).accounts.some((a) => a.resting_until); i++) await sleep(200);
+  await b.reload(); await w.open("accounts");
+  await b.until("/Resting until/.test(document.querySelector('#account-list li[data-account=claude]')?.innerText ?? '')", "the account to show it rests");
+  ok(/Resting until \d/.test(await b.text("#account-list li[data-account=claude]")), "an account that reached its usage limit shows until when it rests");
 
   // A model server on this machine, with a refusal first.
   await b.click("#account-add");

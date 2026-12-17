@@ -182,7 +182,7 @@ def main():
 
 
 # The parts after the first walk. Each starts a Workroom of its own, so each can also run alone (`--only NAME`).
-LATER = ["harder", "renewal", "quiet_turns", "accounts", "orgs", "workflows", "workflow_actions", "restart_sweeps", "intake", "step_options", "review_example",
+LATER = ["harder", "renewal", "account_limits", "quiet_turns", "accounts", "orgs", "workflows", "workflow_actions", "restart_sweeps", "intake", "step_options", "review_example",
          "local_models", "budgets", "mcp_tools", "api_keys", "acp_flow", "hermes_flow", "messages", "prompt_files"]
 # The slowest parts, started first when they run side by side: intake waits on the clock for whole minutes.
 SLOWEST = ["intake", "harder", "step_options", "messages"]
@@ -1893,6 +1893,42 @@ def renewal(base, others):
         h.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the sign-in renewal checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")
+
+
+def account_limits(base, others):
+    """An account that reached its usage limit rests until the limit resets: no turn starts on it meanwhile, and the
+    turn it cut starts again by itself afterwards."""
+    try:
+        home, repo = base / "h-limit", new_repo(base / "repo-limit")
+        h = Workroom(home).start(); others.append(h)
+        project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
+        t = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Cut by the limit", "prompt": "limit 12\nwritenow after.txt ok"})["id"]
+        h.ok("POST", f"/api/tasks/{t}/start")
+        v = h.wait(t, lambda v: idle(v) and v["turns"])
+        rest = record_of(h, t, "account.rest")
+        notes = [e["data"]["text"] for e in v["events"] if e["kind"] == "note"]
+        check(v["turns"][-1]["state"] == "failed" and len(rest) == 1 and rest[0]["kind"] == "five_hour"
+              and 5 <= rest[0]["until"] - int(time.time()) <= 13 and any("reached its usage limit" in n and "starts this turn again" in n for n in notes),
+              "a turn the account's usage limit refused says so, and the account rests until the time the program gave", str(rest) + str(notes[-2:]))
+        account = rest[0]["account"]
+        row = [a for a in h.ok("GET", "/api/accounts")["accounts"] if a["id"] == account]
+        check(row and row[0]["resting_until"] == rest[0]["until"] and row[0]["resting_kind"] == "five_hour",
+              "the account shows until when it rests", str(row[:1]))
+        t2 = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Waits", "prompt": "say hello"})["id"]
+        status, said = h.call("POST", f"/api/tasks/{t2}/start")
+        check(status == 409 and "rests until" in said.get("error", "") and not h.task(t2)["turns"],
+              "no other turn starts on the resting account, and the refusal says until when", str(said))
+        v = h.wait(t, lambda v: len(v["turns"]) == 2 and idle(v), secs=90)
+        check(v["turns"][-1]["state"] == "done" and "usage limit" in v["turns"][-1]["prompt"]
+              and [f["path"] for f in h.ok("GET", f"/api/tasks/{t}/diff")["files"]] == ["after.txt"],
+              "once the limit has reset, the cut turn starts again by itself and finishes the work", str([x["state"] for x in v["turns"]]))
+        h.ok("POST", f"/api/tasks/{t2}/start")
+        v2 = h.wait(t2, lambda v: idle(v) and v["turns"])
+        check(v2["turns"][-1]["state"] == "done" and not [a for a in h.ok("GET", "/api/accounts")["accounts"] if a["resting_until"]],
+              "after the reset the account takes turns again and no longer shows as resting")
+        h.kill(signal.SIGTERM)
+    except Exception as e:
+        check(False, "the usage limit checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")
 
 
 def quiet_turns(base, others):

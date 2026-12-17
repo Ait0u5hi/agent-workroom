@@ -142,6 +142,8 @@ impl Engine {
                     return;
                 };
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    // A turn that its account's usage limit cut starts again once the limit has reset.
+                    engine.resume_tick(now());
                     engine.schedules_tick(now());
                 }));
                 if ran.is_err() {

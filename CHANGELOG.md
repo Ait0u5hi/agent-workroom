@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An account that reaches its usage limit rests until the limit resets, instead of failing turn after turn. The turn
+  Claude Code's limit cut says so and when the limit resets; the account shows until when it rests; another turn on
+  it is refused with that time; and the cut turn starts again by itself after the reset, in the same conversation.
 - A stop while Workroom writes to the record (a crash, a kill, the power going) no longer leaves the record reading as
   tampered with for good. Each entry is put down in the database as intended before its line is written, and the next
   write finishes it (its hash copied to the anchor) or, when only part of the line reached the file, cuts that part

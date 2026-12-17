@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { KeyRound, LogIn, Pencil, Plus, Server, ShieldCheck, ShieldOff, Trash2, CircleHelp, CircleCheck, CircleAlert, CircleDashed } from "lucide-react";
+import { KeyRound, LogIn, Pencil, Plus, Server, ShieldCheck, ShieldOff, Trash2, CircleHelp, CircleCheck, CircleAlert, CircleDashed, Hourglass } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { AgentAvatar, EmptyState, ErrorState, LoadingRows, Picker, useConfirm, type PickOption } from "@/components/workbench";
@@ -9,7 +9,7 @@ import { useOrgs } from "@/lib/org";
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
 import {
-  Command, ConsentNote, Field, FormDialog, ListCard, Pill, ProblemNote, Refusal, RowMenu, Segmented, TextInput, send, when, whole,
+  Command, ConsentNote, Field, FormDialog, ListCard, Pill, ProblemNote, Refusal, RowMenu, Segmented, TextInput, restEnds, send, when, whole,
 } from "./accounts-shared";
 
 // Accounts: the logins, API keys and model servers agents run as (GET /api/accounts). A sign-in is the person's own, in
@@ -29,6 +29,8 @@ export type Account = {
   key_header: string | null; context_tokens: number | null; key: Key | null; usage: Usage; sign_in_method: string | null;
   expires: string | null; sign_in_unknown_why: string | null; sign_in_command: string | null; offered: boolean;
   always_offered: boolean;
+  /** Until when it rests after reaching its usage limit (Unix seconds), and the limit's window; null when it does not. */
+  resting_until?: number | null; resting_kind?: string | null;
 };
 type Accounts = { accounts: Account[]; consent_needed: boolean; problem: string | null; kinds: { kind: string; name: string; login_dir_variable: string | null }[] };
 type Program = { kind: string; name: string; found: boolean; version: string | null };
@@ -217,6 +219,7 @@ function Detail({ a, way }: { a: Account; way: Way }) {
 
 function StateBadge({ a, way }: { a: Account; way: Way }) {
   if (!a.found) return <Pill icon={CircleDashed} title={a.version_error ?? undefined}>Program not found</Pill>;
+  if (a.resting_until) return <Pill tone="amber" icon={Hourglass} title={`It reached its usage limit${a.resting_kind ? ` (${a.resting_kind})` : ""}. No turn starts on it until then, and a turn the limit cut starts again by itself.`}>Resting until {restEnds(a.resting_until)}</Pill>;
   if (way === "signin") {
     if (a.signed_in === "yes") return <Pill tone="green" icon={CircleCheck} title={a.sign_in_method ?? undefined}>Signed in</Pill>;
     if (a.signed_in === "no") return <Pill tone="amber" icon={CircleAlert}>Not signed in</Pill>;

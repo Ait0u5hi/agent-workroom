@@ -32,6 +32,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
   argv                     say the arguments this program was started with
   heard                    say the first line of the message it was sent (where Workroom puts a note of its own)
   authfail [always]        the first time (or always): end as the real program does when its sign-in was revoked
+  limit SECONDS            the first time in a conversation: end as the real program does when its account's usage
+                           limit refused the turn, saying it resets in SECONDS
   signinwait SECONDS TEXT  read the sign-in through the settings folder's link, as the real program does, until it
                            holds TEXT or the time is up, and say the first line it held last
   outcome WORD             end the last message with the line `OUTCOME: WORD`, wherever in the prompt this stands; a
@@ -510,6 +512,19 @@ for raw in prompt.split("\n"):
         if rest == "always" or not os.path.exists(marker):
             open(marker, "w").write("x")
             text = "Failed to authenticate: OAuth token revoked. Please log in again or contact your administrator."
+            say(text)
+            out({"type": "result", "subtype": "success", "is_error": True, "result": text, "session_id": sid, "total_cost_usd": 0.0,
+                 "num_turns": 1, "duration_ms": 1})
+            sys.exit(1)
+    elif verb == "limit":
+        # The first time in a conversation: as the real program ends a turn its account's usage limit refused, with
+        # the event that says until when (SECONDS from now) and its words at the end. Then as usual.
+        marker = os.path.join(store, "limit-" + sid)
+        if not os.path.exists(marker):
+            open(marker, "w").write("x")
+            out({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": int(time.time()) + int(rest or "10"),
+                 "rateLimitType": "five_hour", "overageStatus": "rejected", "isUsingOverage": False}, "session_id": sid})
+            text = "You've hit your limit · resets 3pm"
             say(text)
             out({"type": "result", "subtype": "success", "is_error": True, "result": text, "session_id": sid, "total_cost_usd": 0.0,
                  "num_turns": 1, "duration_ms": 1})
