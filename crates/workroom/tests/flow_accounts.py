@@ -1,7 +1,7 @@
 """The flow check's `accounts` part, in a Workroom of its own: `flow.py WORKROOM --only accounts` runs it alone.
 What the parts share is in flowlib.py."""
 import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
-from flowlib import check, FAKE_ACP, idle, new_repo, record_of, says, Workroom, WORKROOM
+from flowlib import check, FAKE_ACP, idle, new_repo, record_of, says, until, WORKROOM, Workroom
 
 
 def accounts(base, others):
@@ -160,13 +160,7 @@ def accounts(base, others):
         # What an account's program offers (its models and modes) is asked again when the account becomes another
         # program, and forgotten when it is removed: never the old program's menus under the new one.
         def report_of(word, want, secs=30):
-            end = time.time() + secs
-            while time.time() < end:
-                got = h.ok("GET", "/api/state")["agent_reports"].get(word)
-                if want(got):
-                    return got
-                time.sleep(0.2)
-            return h.ok("GET", "/api/state")["agent_reports"].get(word)
+            return until(lambda: [r for r in [h.ok("GET", "/api/state")["agent_reports"].get(word)] if want(r)], f"the report of {word}", secs)[0]
         h.ok("POST", "/api/accounts", {"id": "y", "kind": "claude", "login_dir": "~/logins/y"})
         h.ok("POST", "/api/settings", {"key": "agent.kinds", "value": "b,y"})
         h.ok("POST", "/api/accounts/y", {"label": "Why"})

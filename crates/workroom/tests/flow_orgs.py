@@ -1,7 +1,7 @@
 """The flow check's `orgs` part, in a Workroom of its own: `flow.py WORKROOM --only orgs` runs it alone.
 What the parts share is in flowlib.py."""
 import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
-from flowlib import answer_all, check, idle, new_repo, says, WORKROOM, Workroom
+from flowlib import answer_all, check, idle, new_repo, says, until, WORKROOM, Workroom
 
 
 def orgs(base, others):
@@ -149,9 +149,7 @@ def orgs(base, others):
         r3 = subprocess.run([WORKROOM, "config", "project", repo_a, "get", "org"], env=h.env, capture_output=True, text=True)
         check(r1.returncode != 0 and "cannot be used" in r1.stderr and r2.returncode == 0 and r3.stdout.strip() == "newsroom",
               "workroom config project DIR set org puts a project in an organization that can be used, and no other", r1.stderr + r2.stdout + r2.stderr + r3.stdout)
-        end = time.time() + 10
-        while time.time() < end and "editor" not in offered(pa):
-            time.sleep(0.1)
+        until(lambda: "editor" in offered(pa), "the running Workroom to follow the settings file", 10, 0.1)
         check("editor" in offered(pa) and "writer" not in offered(pa), "a running Workroom follows the settings file", str(offered(pa)))
         r4 = subprocess.run([WORKROOM, "config", "project", repo_a, "unset", "org"], env=h.env, capture_output=True, text=True)
         check(r4.returncode == 0 and repo_a not in cfg.read_text(), "and unset puts it back in the built-in one, leaving no empty table", cfg.read_text())

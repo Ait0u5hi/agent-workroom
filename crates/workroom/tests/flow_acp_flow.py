@@ -1,7 +1,8 @@
 """The flow check's `acp_flow` part, in a Workroom of its own: `flow.py WORKROOM --only acp_flow` runs it alone.
 What the parts share is in flowlib.py."""
 import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
-from flowlib import check, FAKE_ACP, git, idle, new_repo, record_of, rested, says, step_yaml, workflow_yaml, Workroom
+from flowlib import (check, FAKE_ACP, git, idle, new_repo, record_of, rested, says, step_yaml, until, workflow_yaml,
+    Workroom)
 
 
 def acp_flow(base, others):
@@ -254,9 +255,7 @@ def acp_flow(base, others):
         menus before any turn"""
         w = Workroom(base / "h-acp-asked", {"WORKROOM_AGENT_KIND": "acp", "WORKROOM_AGENT_PROGRAM": FAKE_ACP, "WORKROOM_AGENT_ARGS": "acp",
                                            "WORKROOM_AGENT_LOGIN_FILE": "none", "WORKROOM_AGENT_EGRESS": ""}).start(); others.append(w)
-        until = time.time() + 15
-        while not (r := w.ok("GET", "/api/state")["agent_reports"].get("acp", {})).get("probed") and time.time() < until:
-            time.sleep(0.2)
+        r = until(lambda: [r for r in [w.ok("GET", "/api/state")["agent_reports"].get("acp", {})] if r.get("probed")], "the ACP agent's report", 15)[0]
         check([m["value"] for m in r.get("models", [])] == ["fast", "smart"] and [e["value"] for e in r.get("efforts", [])] == ["low", "high"]
               and [c["name"] for c in r.get("commands", [])] == ["explain", "tidy"] and r.get("images") is True,
               "an ACP agent that needs no sign-in to open a conversation is asked what it offers when Workroom starts", str(r)[:400])

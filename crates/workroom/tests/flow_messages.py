@@ -1,7 +1,8 @@
 """The flow check's `messages` part, in a Workroom of its own: `flow.py WORKROOM --only messages` runs it alone.
 What the parts share is in flowlib.py."""
 import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
-from flowlib import answer_all, check, idle, new_repo, OWN_SERVER, record_of, says, step_yaml, workflow_yaml, Workroom
+from flowlib import (answer_all, check, idle, new_repo, OWN_SERVER, record_of, says, step_yaml, until, workflow_yaml,
+    Workroom)
 
 
 def messages(base, others):
@@ -107,10 +108,7 @@ def messages(base, others):
                 if m["state"] == "held" and m["to_task"] == tid:
                     return m
         return None
-    end = time.time() + 60
-    while time.time() < end and not held_one():
-        time.sleep(0.2)
-    held = held_one()
+    held = until(held_one, "a held message", 60)
     check(held is not None and held["hop"] == 4 and "held" in held["why"] and held["from_task"] == sec and held["to_task"] == qa,
           "a chain of agents starting each other is held at its fifth message", str(held))
     chain = [m for m in h.ok("GET", f"/api/tasks/{qa}/messages")["messages"] if held and m["chain"] == held["chain"]]
@@ -127,13 +125,7 @@ def messages(base, others):
 
     # The person lets it go: it is given, and the chain counts again from it, so it is held again four later.
     let_go = h.ok("POST", f"/api/messages/{held['id']}/release")
-    end = time.time() + 60
-    again = None
-    while time.time() < end:
-        again = held_one()
-        if again and again["id"] != held["id"]:
-            break
-        time.sleep(0.2)
+    again = until(lambda: [m for m in [held_one()] if m and m["id"] != held["id"]], "the chain held again", 60)[0]
     check(again is not None and again["id"] != held["id"] and again["hop"] == 4 and again["chain"] == held["id"],
           "a message the person lets go is given, and its chain is held again after four more", str(let_go) + str(again))
     h.wait(sec, idle); h.wait(qa, idle)

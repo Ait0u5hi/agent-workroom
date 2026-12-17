@@ -163,6 +163,19 @@ def record_of(h, task, action):
     return [e["detail"] for e in h.entries(action, task=task)]
 
 
+def until(fn, what, secs=40, every=0.2):
+    """Ask `fn()` until it gives something true, and return that; after `secs` seconds fail as Workroom.wait does,
+    naming `what` and the last answer."""
+    end = time.time() + secs
+    got = None
+    while time.time() < end:
+        got = fn()
+        if got:
+            return got
+        time.sleep(every)
+    raise AssertionError(f"timed out waiting for {what}: last {str(got)[:300]}")
+
+
 def answer_all(h, tid, decision="allow"):
     """Answer every request of a task until it is at rest; return the view."""
     end = time.time() + 60

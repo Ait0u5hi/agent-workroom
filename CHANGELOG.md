@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The flow check's parts wait with one helper, `flowlib.until`, which fails naming what it waited for, in place of
+  a dozen loops of their own. Some of those went on with their last answer when the time was up, so the check after
+  them failed far from the cause, or not at all.
 - The flow check reads the record of a task whole (`Workroom.entries`, `Workroom.acted`, `record_of`). Most of its
   reads asked for the API's default, the newest 500 entries, so an older entry a check looked for could be missed
   without a word.

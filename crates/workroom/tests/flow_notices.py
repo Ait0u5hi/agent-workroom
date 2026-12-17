@@ -1,7 +1,7 @@
 """The flow check's `notices` part, in a Workroom of its own: `flow.py WORKROOM --only notices` runs it alone.
 What the parts share is in flowlib.py."""
 import time
-from flowlib import check, idle, new_repo, Workroom
+from flowlib import check, idle, new_repo, until, Workroom
 
 
 def notices(base, others):
@@ -17,16 +17,7 @@ def notices(base, others):
         return h.ok("GET", "/api/notices")
 
     def wait_notice(pred, what, secs=40):
-        end = time.time() + secs
-        got = None
-        while time.time() < end:
-            got = listed()
-            hit = [n for n in got["notices"] if pred(n)]
-            if hit:
-                return hit[0]
-            time.sleep(0.2)
-        check(False, f"a notice came: {what}", str(got)[:500])
-        return {}
+        return until(lambda: [n for n in listed()["notices"] if pred(n)], f"a notice: {what}", secs)[0]
 
     def after_turn(tid, text):
         n = len(h.task(tid)["turns"])

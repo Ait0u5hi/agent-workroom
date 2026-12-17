@@ -1,7 +1,7 @@
 """The flow check's `team_chat` part, in a Workroom of its own: `flow.py WORKROOM --only team_chat` runs it alone.
 What the parts share is in flowlib.py."""
 import time
-from flowlib import check, idle, Workroom
+from flowlib import check, idle, until, Workroom
 
 
 def team_chat(base, others):
@@ -16,14 +16,7 @@ def team_chat(base, others):
         h.ok("POST", "/api/agents", {"name": name, "kind": "claude", "instructions": f"{name.lower()}-rule"})
 
     def room_wait(rid, want, secs=40):
-        end = time.time() + secs
-        v = None
-        while time.time() < end:
-            v = h.ok("GET", f"/api/rooms/{rid}")
-            if want(v):
-                return v
-            time.sleep(0.2)
-        return v
+        return until(lambda: [v for v in [h.ok("GET", f"/api/rooms/{rid}")] if want(v)], f"team chat {rid}", secs)[0]
 
     def said(v):
         return [(l["who"], l.get("name"), l["text"]) for l in v["lines"]]

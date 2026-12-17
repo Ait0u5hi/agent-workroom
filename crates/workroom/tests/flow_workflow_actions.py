@@ -1,7 +1,7 @@
 """The flow check's `workflow_actions` part, in a Workroom of its own: `flow.py WORKROOM --only workflow_actions` runs it alone.
 What the parts share is in flowlib.py."""
 import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
-from flowlib import check, idle, new_repo, processes_of, rested, says, step_yaml, workflow_yaml, Workroom
+from flowlib import check, idle, new_repo, processes_of, rested, says, step_yaml, until, workflow_yaml, Workroom
 
 
 def workflow_actions(base, others):
@@ -228,12 +228,12 @@ def workflow_actions(base, others):
         before = len(h.ok("GET", "/api/state")["tasks"])
         r = new("Deep", "deep")
         chain = [r]
-        end = time.time() + 30
-        while time.time() < end and len(chain) < 3:
+        def deeper():
             kids = h.task(chain[-1])["workflow"]["children"]
-            chain += [kids[0]["id"]] if kids else []
-            time.sleep(0.1)
-        v = h.wait(chain[-1], lambda v: v["workflow"]["needs_person"]) if len(chain) == 3 else h.task(chain[-1])
+            chain.extend([kids[0]["id"]] if kids else [])
+            return len(chain) >= 3
+        until(deeper, "an item's item's item", 30, 0.1)
+        v = h.wait(chain[-1], lambda v: v["workflow"]["needs_person"])
         refused = h.acted(chain[-1], "create_items")
         check(len(chain) == 3 and len(h.ok("GET", "/api/state")["tasks"]) == before + 3 and v["workflow"]["children"] == [] and "2 deep at most" in v["workflow"]["why"]
               and [(e["detail"]["result"], e["detail"]["made"], e["detail"]["depth"]) for e in refused] == [("refused", [], 2)]

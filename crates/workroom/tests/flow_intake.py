@@ -1,8 +1,8 @@
 """The flow check's `intake` part, in a Workroom of its own: `flow.py WORKROOM --only intake` runs it alone.
 What the parts share is in flowlib.py."""
 import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
-from flowlib import (answer_all, check, CONSENT, idle, new_repo, processes_of, rested, says, step_yaml, workflow_yaml,
-    WORKROOM, Workroom)
+from flowlib import (answer_all, check, CONSENT, idle, new_repo, processes_of, rested, says, step_yaml, until,
+    workflow_yaml, WORKROOM, Workroom)
 
 
 def intake(base, others):
@@ -306,11 +306,8 @@ def intake(base, others):
 
         # The clock: the every-minute schedule makes an item by itself.
         before_next_minute()
-        end = time.time() + 75
-        while time.time() < end and not by(tick):
-            time.sleep(0.5)
-        clock = by(tick)
-        c1 = clock[0]["id"] if clock else 0
+        clock = until(lambda: by(tick), "the every-minute schedule's item", 75, 0.5)
+        c1 = clock[0]["id"]
         fire = [e for e in h.entries("schedule.fire") if e["actor"] == tick]
         v = h.wait(c1, lambda v: v["workflow"]["waiting"] and rested(v))
         check(len(clock) == 1 and len(fire) == 1 and fire[0]["detail"]["principal"] == tick and fire[0]["detail"]["task"] == c1 and fire[0]["detail"]["due"] % 60 == 0
@@ -327,10 +324,7 @@ def intake(base, others):
         # Overlap: while that item has not ended, the schedule makes no other.
         clock_skips = lambda: [e for e in h.entries("schedule.skip") if e["actor"] == tick and e["detail"]["principal"] == tick]
         before_next_minute()
-        end = time.time() + 75
-        while time.time() < end and not clock_skips():
-            time.sleep(1)
-        skipped = clock_skips()
+        skipped = until(clock_skips, "the every-minute schedule's skip", 75, 1)
         check(len(skipped) == 1 and len(by(tick)) == 1 and skipped[0]["detail"]["due"] % 60 == 0 and skipped[0]["detail"]["task"] == c1
               and skipped[0]["detail"]["due"] > fire[0]["detail"]["due"],
               "at its next time the item it made last has not ended, so the schedule makes no other (overlap: skip), and says so in the record", json.dumps(skipped)[:300])

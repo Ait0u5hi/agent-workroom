@@ -1,7 +1,8 @@
 """The flow check's `harder` part, in a Workroom of its own: `flow.py WORKROOM --only harder` runs it alone.
 What the parts share is in flowlib.py."""
 import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
-from flowlib import answer_all, check, CONSENT, git, idle, new_repo, processes_of, record_of, says, WORKROOM, Workroom
+from flowlib import (answer_all, check, CONSENT, git, idle, new_repo, processes_of, record_of, says, until, WORKROOM,
+    Workroom)
 
 
 def harder(base, others):
@@ -1140,9 +1141,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         """the reply box: what the agent offers is kept, choices reach the next turn, files go with a message, and a
         message written while a turn runs waits for it"""
         t = new("Box", "blocks", mode="ask")
-        until = time.time() + 15
-        while not (asked := h.ok("GET", "/api/state")["agent_reports"].get("claude", {})).get("probed") and time.time() < until:
-            time.sleep(0.2)
+        asked = until(lambda: [r for r in [h.ok("GET", "/api/state")["agent_reports"].get("claude", {})] if r.get("probed")], "the agent's report", 15)[0]
         check(asked.get("probed") and [m["value"] for m in asked.get("models", [])] == ["default", "opus", "sonnet", "haiku"]
               and "example.invalid" not in json.dumps(asked) and not list(pathlib.Path(tempfile.gettempdir()).glob(f"workroom-probe-{h.proc.pid}-*")),
               "the agent was asked what it offers when Workroom started, before any turn, and its scratch folder is gone", str(asked)[:300])

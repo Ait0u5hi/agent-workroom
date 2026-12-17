@@ -1,6 +1,6 @@
 """The flow check's the first walk (`flow`), in the same Workroom. What the parts share is in flowlib.py."""
 import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
-from flowlib import check, git, idle, processes_of, record_of, says, WORKROOM, Workroom
+from flowlib import check, git, idle, processes_of, record_of, says, until, WORKROOM, Workroom
 
 
 def flow(h, home, repo):
@@ -193,9 +193,7 @@ def flow(h, home, repo):
     h.wait(k, lambda v: any(e["kind"] == "tool_result" for e in v["events"]))
     check(len(processes_of(home, h)) > 0, "before the kill the agent's processes are there")
     h.kill(signal.SIGKILL)
-    end = time.time() + 10
-    while time.time() < end and processes_of(home):
-        time.sleep(0.1)
+    until(lambda: not processes_of(home), "the killed Workroom's processes to end", 10, 0.1)
     check(processes_of(home) == [], "after Workroom is killed no process of its sessions is left", str(processes_of(home)))
     h2 = Workroom(home).start()
     h.proc, h.url = h2.proc, h2.url
