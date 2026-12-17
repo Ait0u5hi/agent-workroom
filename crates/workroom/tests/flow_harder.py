@@ -844,8 +844,8 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
             status, page, _ = raw("GET", "/", host=f"{other[0]}:{port}", addr=other[0])
             check(status == 200 and "Page password" in page and raw("GET", "/api/state", host=f"{other[0]}:{port}", addr=other[0])[0] == 401,
                   "a browser at this machine's other address is asked to sign in")
-        status, _, gone = raw("POST", "/api/signout", host=away, cookie=token, body={}, extra={"Origin": f"http://{away}"})
-        check(status == 200 and "Max-Age=0" in gone and raw("GET", "/api/state", host=away, cookie=token)[0] == 401, "signing out ends the session")
+        status, out, gone = raw("POST", "/api/signout", host=away, cookie=token, body={}, extra={"Origin": f"http://{away}"})
+        check(status == 200 and json.loads(out) == {"ok": True, "signed_in": False} and "Max-Age=0" in gone and raw("GET", "/api/state", host=away, cookie=token)[0] == 401, "signing out ends the session")
         _, _, cookie = raw("POST", "/api/signin", host=away, body={"password": pw})
         token = cookie.split(";")[0]
         r = run("password", "clear")

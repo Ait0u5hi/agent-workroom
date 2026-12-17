@@ -632,7 +632,7 @@ impl Engine {
         let before = Settings::load().map_err(unusable)?;
         let was = before
             .budget_text(id)
-            .ok_or_else(|| no(404, format!("there is no budget {id:?}")))?;
+            .ok_or_else(|| not_found("budget", id))?;
         let text = text_of(body, Some(&was));
         let budget =
             Budget::parse(id, &text).map_err(|why| no(400, format!("not saved: {why}")))?;
@@ -658,7 +658,7 @@ impl Engine {
         let before = Settings::load().map_err(unusable)?;
         let was = before
             .budget_text(id)
-            .ok_or_else(|| no(404, format!("there is no budget {id:?}")))?;
+            .ok_or_else(|| not_found("budget", id))?;
         let mut after = before.clone();
         after.put_budget(id, None);
         let detail = json!({"id": id, "scope": was.scope, "measure": was.measure, "limit": was.limit,
@@ -678,7 +678,7 @@ impl Engine {
             .budgets
             .iter()
             .find(|b| b.id == id)
-            .ok_or_else(|| no(404, format!("there is no budget {id:?}")))?;
+            .ok_or_else(|| not_found("budget", id))?;
         let turns = body["turns"]
             .as_i64()
             .filter(|n| (1..=1000).contains(n))
@@ -690,7 +690,7 @@ impl Engine {
             })?;
         let item = match (&b.scope, body["item"].as_i64()) {
             (budgets::Scope::Item, Some(n)) => {
-                self.row("tasks", n)?;
+                self.row("tasks", n).map_err(named_in_body)?;
                 n
             }
             (budgets::Scope::Item, None) => {

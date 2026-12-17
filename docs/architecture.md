@@ -73,6 +73,23 @@ what was said since it last spoke. It gives no agent anything a quick chat does 
 
 The top of each source file says what it promises and what it does not.
 
+### The HTTP API's answers
+
+The page's HTTP API (`crates/workroom/src/api.rs`, which hands each request to the engine) answers JSON. A request
+that is carried out answers 200; a change answers `ok: true` beside what it changed (the settings requests, with the
+whole settings view). A refusal answers `{"error": WORDS}`, words for a person, sometimes with `api` beside them for
+a program, and its status says what was wrong (`engine::not_found`, `bad_input`, `conflict`):
+
+| Status | When |
+|---|---|
+| 400 | The request is wrong as sent: a body that cannot be read, an id in the path that is not a number, a value that is refused, or a thing the body names that is not there (`there is no project 9`) |
+| 403 | It is not taken from where it came: another site, or a setting the page does not change |
+| 404 | The path is no request of the API, or the thing the path names is not there: `there is no task 5`, `there is no organization "news"` (a text id in quotes). A read that names its thing in the query, as `GET /api/orgs/ORG/prompts?path=P` does, counts it as the path |
+| 409 | The request is right but cannot be done as things are now: an id taken, a thing in use, a file that cannot be used |
+
+Named agents are the one thing made with an id that is not refused when taken: their id is made from their name, so
+a second agent of one name gets `-2` ([agents.md](agents.md#named-agents)).
+
 The record (`crates/ledger`, `crates/store`) is written one entry at a time under a lock: the entry is put down in the
 database as intended, with its whole line; the line is written to the file and flushed to disk; then its hash is copied
 to the anchor table, which ends the intent. `workroom record verify` names every line that does not fit its hash, the

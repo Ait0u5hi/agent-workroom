@@ -45,7 +45,8 @@ def orgs(base, others):
 
         # A project belongs to one organization, by the settings file.
         status, said = h.call("POST", f"/api/projects/{pb}/settings", {"key": "org", "value": "nobody"})
-        check(status == 404 and "no organization" in said.get("error", "") and not cfg.exists(), "a project is not put in an organization that is not there", str(said))
+        check(status == 400 and said.get("error") == 'there is no organization "nobody"' and not cfg.exists(),
+              "a project is not put in an organization that is not there: one named in the body is a wrong request (400)", str(said))
         v = h.ok("POST", f"/api/projects/{pb}/settings", {"key": "org", "value": "newsroom"})
         state = {p["id"]: p for p in h.ok("GET", "/api/state")["projects"]}
         check(v["org"] == "newsroom" and 'org = "newsroom"' in cfg.read_text() and state[pb]["org"] == "newsroom" and state[pa]["org"] == "default"
@@ -60,6 +61,18 @@ def orgs(base, others):
         check(h.call("POST", f"/api/projects/{pb}/org", {"org": "newsroom"})[0] == 404 and h.call("POST", f"/api/projects/{pb}/workflow", {"workflow": ""})[0] == 404
               and h.ok("GET", f"/api/projects/{pb}/settings")["org"] == "newsroom",
               "a project's organization and workflow are keys of POST /api/projects/N/settings, which has no routes of their own beside it")
+        # One envelope, one wording, one status rule: 404 for what the path names, 400 for what the body names.
+        answers = [h.call("GET", "/api/tasks/999999"), h.call("GET", "/api/tasks/nine"), h.call("GET", "/api/projects/nine/agents"),
+                   h.call("POST", "/api/tasks", {"project_id": 999999, "title": "x", "prompt": "x"}), h.call("GET", "/api/orgs/nobody/agents"),
+                   h.call("POST", "/api/projects/999999/settings", {"key": "org", "value": "default"})]
+        check([(s, d) for s, d in answers] == [(404, {"error": "there is no task 999999"}), (400, {"error": 'not an id: "nine"'}), (400, {"error": 'not an id: "nine"'}),
+                                               (400, {"error": "there is no project 999999"}), (404, {"error": 'there is no organization "nobody"'}),
+                                               (404, {"error": "there is no project 999999"})],
+              "a refusal is {\"error\": WORDS}: a thing the path names that is not there is 404 \"there is no KIND ID\", an id that is not a number 400, a thing the body names 400", str(answers))
+        check(h.ok("POST", f"/api/projects/{pb}/settings", {"key": "org", "value": "newsroom"})["ok"] is True
+              and h.ok("POST", f"/api/projects/{pb}/settings", {"key": "agent.egress", "unset": True})["ok"] is True
+              and h.ok("POST", "/api/settings", {"key": "agent.egress", "unset": True})["ok"] is True,
+              "a settings change answers ok: true with the settings view, also when nothing needed writing")
         s1, d1 = h.call("POST", "/api/tasks", {"project_id": pb, "title": "x", "prompt": "x", "agent": "writer"})
         s2, d2 = h.call("POST", "/api/tasks", {"project_id": pa, "title": "x", "prompt": "x", "agent": "editor"})
         check(s1 == 400 and "no named agent" in d1.get("error", "") and "newsroom" in d1.get("error", "") and s2 == 400 and "no named agent" in d2.get("error", ""),

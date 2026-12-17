@@ -176,7 +176,7 @@ def workflows(base, others):
 
         # Which workflow a task gets: the one it names, the project's, the organization's default.yaml, the built-in one.
         status, said = h.call("POST", f"/api/projects/{pb}/settings", {"key": "workflow", "value": "nobody"})
-        check(status == 404 and "no workflow" in said.get("error", "") and not cfg.exists(), "a project does not name a workflow that is not there", str(said))
+        check(status == 400 and "no workflow" in said.get("error", "") and not cfg.exists(), "a project does not name a workflow that is not there (named in the body: 400)", str(said))
         v = h.ok("POST", f"/api/projects/{pb}/settings", {"key": "workflow", "value": "build"})
         state = {p["id"]: p for p in h.ok("GET", "/api/state")["projects"]}
         check((v["workflow"], v["workflow_now"]) == ("build", "build") and 'workflow = "build"' in cfg.read_text() and state[pb]["own_settings"] == []

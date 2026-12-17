@@ -254,7 +254,7 @@ fn named_id(id: &str) -> R<&str> {
     if agent_files::id_ok(id) {
         Ok(id)
     } else {
-        Err(no(404, format!("there is no named agent {id:?}")))
+        Err(not_found("named agent", id))
     }
 }
 
@@ -293,6 +293,9 @@ impl Engine {
         // The lock first: the organization is not removed between the look at it and the write.
         let _one = lock(&SAVING_ORG_FILES);
         let (root, dir) = places(org)?;
+        // The id is made from the name, never sent: two agents may have one name, so a taken id gets `-2`, `-3`
+        // and so on (docs/agents.md). Everything else that is made with an id the request gives is refused with
+        // 409 when the id is taken; the page sends no id for an agent, so this one is not.
         let stem = agent_files::id_from(body["name"].as_str().unwrap_or(""));
         let mut id = stem.clone();
         let mut n = 2;
@@ -331,8 +334,7 @@ impl Engine {
         let _one = lock(&SAVING_ORG_FILES);
         let (root, dir) = places(org)?;
         let file = dir.join(format!("{id}.md"));
-        let before = std::fs::read_to_string(&file)
-            .map_err(|_| no(404, format!("there is no named agent {id:?}")))?;
+        let before = std::fs::read_to_string(&file).map_err(|_| not_found("named agent", id))?;
         // What it may do with messages is a word: anything else would be read as none, which is `both`, and widen it.
         if body
             .get("messages")
@@ -386,8 +388,7 @@ impl Engine {
         let _one = lock(&SAVING_ORG_FILES);
         let (root, dir) = places(org)?;
         let file = dir.join(format!("{id}.md"));
-        let before = std::fs::read_to_string(&file)
-            .map_err(|_| no(404, format!("there is no named agent {id:?}")))?;
+        let before = std::fs::read_to_string(&file).map_err(|_| not_found("named agent", id))?;
         let detail = json!({"id": id, "org": org, "file": inside(&root, &file), "text": before});
         self.remove_recorded(
             &[&file],

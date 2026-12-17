@@ -492,7 +492,7 @@ fn admit(req: &Request) -> Result<(), (u16, &'static str)> {
 
 fn id_of(text: &str) -> R<i64> {
     text.parse()
-        .map_err(|_| no(404, format!("not an id: {text}")))
+        .map_err(|_| no(400, format!("not an id: {text:?}")))
 }
 
 /// The body of a change to one setting, the machine's (`POST /api/settings`) or a project's
@@ -508,6 +508,18 @@ fn setting_change(body: &Value) -> R<(&str, Option<&str>)> {
             "send {\"key\": K, \"value\": \"...\"} to set it, or {\"key\": K, \"unset\": true} to take it out of the file",
         )),
     }
+}
+
+/// What a request that was carried out answers. A change (a POST) answers `ok: true` beside what its handler gives,
+/// whatever the handler: so every change of the API answers one way (docs/architecture.md, "The HTTP API's
+/// answers"). An answer that says `ok` itself, as a check of a folder does, keeps it.
+fn carried_out(method: &str, mut answer: Value) -> Value {
+    if method == "POST" {
+        if let Some(fields) = answer.as_object_mut() {
+            fields.entry("ok").or_insert(Value::Bool(true));
+        }
+    }
+    answer
 }
 
 fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
@@ -1136,7 +1148,7 @@ fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, port: u16
             &mut stream,
             200,
             "application/json; charset=utf-8",
-            b"{\"signed_in\":false}",
+            b"{\"ok\":true,\"signed_in\":false}",
             &session_cookie(&req, ""),
         );
     }
@@ -1152,7 +1164,7 @@ fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, port: u16
     }
     if req.path.starts_with("/api/") {
         return match route(&engine, &req) {
-            Ok(v) => respond_json(&mut stream, 200, &v),
+            Ok(v) => respond_json(&mut stream, 200, &carried_out(&req.method, v)),
             Err(Refusal { status, text, api }) => {
                 let mut answer = json!({"error": text});
                 if let Some(api) = api {
@@ -1231,7 +1243,7 @@ fn signed_out(
                         stream,
                         200,
                         "application/json; charset=utf-8",
-                        b"{\"signed_in\":true}",
+                        b"{\"ok\":true,\"signed_in\":true}",
                         &session_cookie(req, &token),
                     )
                 }
@@ -1294,7 +1306,7 @@ fn setting_up(
                     stream,
                     200,
                     "application/json; charset=utf-8",
-                    b"{\"signed_in\":true}",
+                    b"{\"ok\":true,\"signed_in\":true}",
                     &session_cookie(req, &token),
                 ),
                 Err((status, why)) => respond_json(stream, status, &json!({"error": why})),
@@ -1629,6 +1641,24 @@ mod tests {
         }
         assert_eq!(owner_in(table, (lo, 40002), (lo, 7480)), None);
         assert_eq!(owner_in(table, (lo, 40000), (lo, 7481)), None);
+    }
+
+    #[test]
+    fn every_change_answers_ok() {
+        let view = json!({"settings": [], "said": "saved"});
+        assert_eq!(carried_out("POST", view.clone())["ok"], json!(true));
+        assert_eq!(
+            carried_out("GET", view.clone()),
+            view,
+            "a read is answered as its handler gives it"
+        );
+        let check = json!({"ok": false, "checks": []});
+        assert_eq!(
+            carried_out("POST", check.clone()),
+            check,
+            "an answer's own ok is kept"
+        );
+        assert_eq!(carried_out("POST", json!([1, 2])), json!([1, 2]));
     }
 
     #[test]
