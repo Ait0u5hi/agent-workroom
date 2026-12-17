@@ -5432,6 +5432,23 @@ def workflow_edges(base, others):
               and entries(b, "workflow.flag") == [],
               "the items an item made end while its agent is at work: what follows waits for the turn to end and then runs, not refused over it",
               json.dumps([v["workflow"]["why"], [e["detail"] for e in late]])[:600])
+
+        # The items end before the item comes into the step that listens for that: the list runs when it comes.
+        add(workflow_yaml("later", "split",
+            step_yaml("split", "Splitting", "active", on={"enter": ["create_items: [{title: Early piece, workflow: piece}]"]}),
+            step_yaml("gather", "Gathering", "waiting", on={"children_done": ["move_to: end"]}),
+            step_yaml("end", "End", "done")))
+        g = new("Late gatherer", "later")
+        v = h.wait(g, lambda v: rested(v) and v["workflow"]["children"])
+        move(v["workflow"]["children"][0]["id"], "closed")
+        time.sleep(0.5)
+        still = h.task(g)["task"]["step"]
+        move(g, "gather")
+        v = h.wait(g, at("end"), secs=20)
+        last = entries(g, "task.move")[-1]["detail"]
+        check(still == "split" and (last["from"], last["to"], last["by"]) == ("gather", "end", "children_done"),
+              "an item moved into a step that listens for children_done after its items all ended runs that list then, not never",
+              json.dumps(last)[:400])
     except Exception as e:
         import traceback
         check(False, "the workflow edge checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")

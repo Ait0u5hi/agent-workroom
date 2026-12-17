@@ -353,7 +353,8 @@ impl Engine {
     }
 
     /// A task was put into a step: run the step's `enter` list. A step that has none starts no thread and holds
-    /// the task no longer; a final step runs nothing, and the item that made the task is told it ended.
+    /// the task no longer, but its `children_done` list runs when the items the task made have all ended already;
+    /// a final step runs nothing, and the item that made the task is told it ended.
     pub(super) fn flow_arrived(&self, claim: Claim, cause: Cause) {
         let task_id = claim.task_id;
         let step = self.row("tasks", task_id).ok().and_then(|t| {
@@ -372,6 +373,9 @@ impl Engine {
             .is_some_and(|a| !a.is_empty())
         {
             self.flow_go(claim, "enter", cause);
+        } else {
+            drop(claim);
+            self.children_soon(task_id);
         }
     }
 
@@ -2158,16 +2162,23 @@ impl Engine {
             .ok()
             .and_then(|t| t["parent_id"].as_i64())
             .unwrap_or(0);
-        let Some(me) = self.me().filter(|_| parent != 0) else {
+        if parent != 0 {
+            self.children_soon(parent);
+        }
+    }
+
+    /// When a task's `children_done` is due, carry it out in a thread of its own: whoever asks (the end of an
+    /// item, a move into the step) does not wait for the task's actions.
+    fn children_soon(&self, task_id: i64) {
+        let Some(me) = self.me() else {
             return;
         };
-        if !me.children_due(parent) {
+        if !me.children_due(task_id) {
             return;
         }
-        // In a thread of its own: the one that ended the item does not wait for its maker's actions.
         let _ = std::thread::Builder::new()
-            .name(format!("flow-{parent}"))
-            .spawn(move || me.children_check(parent));
+            .name(format!("flow-{task_id}"))
+            .spawn(move || me.children_check(task_id));
     }
 
     /// Whether a task waits for the items it made, they have all ended, and its step says what follows that.

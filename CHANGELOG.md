@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An item moved into a step whose `children_done` list waits for the items it made runs that list when those items
+  have all ended already. Before, a step with no `enter` list let the item go without looking, and it waited there
+  for ever.
 - A step's `children_done` list waits for a turn that runs in the item, and runs when the turn has ended. Before,
   items that ended while the item's agent was at work set the list off at once: its `start_agent` was refused over
   the running turn and the item was left waiting for you, its command ran while the agent wrote, and the list never
