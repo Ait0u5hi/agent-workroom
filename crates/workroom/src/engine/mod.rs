@@ -29,6 +29,7 @@ use serde_json::{json, Value};
 use store::Store;
 
 use crate::db;
+use crate::task_state::TaskState;
 use agent::entry::{self, AgentEntry};
 use agent::guards::{has_token, names_sign_in, redact};
 use agent::kinds::{AgentKind, Protocol};
@@ -134,11 +135,11 @@ pub fn no(status: u16, text: impl Into<String>) -> Refusal {
 }
 
 /// A task's state and note, written: the step a task on the built-in workflow is in follows its state.
-fn task_state(c: &Connection, task_id: i64, state: &str, note: &str) -> Result<(), String> {
+fn task_state(c: &Connection, task_id: i64, state: TaskState, note: &str) -> Result<(), String> {
     db::exec(
         c,
         "UPDATE tasks SET state = ?1, note = ?2 WHERE id = ?3",
-        params![state, note, task_id],
+        params![state.as_str(), note, task_id],
     )?;
     workflows::follow_builtin(c, task_id, state)
 }
@@ -718,11 +719,16 @@ impl Engine {
         .ok_or_else(|| no(404, format!("no such entry in {table}: {id}")))
     }
 
-    fn set_task(&self, task_id: i64, state: &str, note: &str) {
+    fn set_task(&self, task_id: i64, state: TaskState, note: &str) {
         let _ = self.db(|c| task_state(c, task_id, state, note));
-        self.emit(task_id, 0, "state", json!({"state": state, "note": note}));
+        self.emit(
+            task_id,
+            0,
+            "state",
+            json!({"state": state.as_str(), "note": note}),
+        );
         // An item that another made has ended: the one that made it may be waiting for that.
-        if ["merged", "discarded"].contains(&state) {
+        if state.closed() {
             self.child_ended(task_id);
             self.messages_to_ended(task_id);
         }

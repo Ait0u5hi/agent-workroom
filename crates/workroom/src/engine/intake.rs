@@ -327,7 +327,7 @@ impl Engine {
                 )
             })
             .ok()??;
-        let closed = ["merged", "discarded"].contains(&task["state"].as_str().unwrap_or(""));
+        let closed = TaskState::is_closed(&task);
         let in_final = self
             .version(task["workflow_sha"].as_str().unwrap_or(""))
             .ok()

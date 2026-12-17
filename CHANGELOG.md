@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Contributors: a task's states are one type, `TaskState` (`crates/workroom/src/task_state.rs`: `as_str`, `parse`,
+  `closed`, `step`), in place of the words written out in a dozen files; `workflows::builtin_step` is gone
+  (`TaskState::step`), and the database's move of tasks from before workflows is tested against it for every state.
+  The page names the states once (`TASK_STATES` in `lib/words.ts`, held to the type by a test), and its tab
+  notifications read the ready state from there. Stored and sent values do not change.
 - The page says every entry of the record in words, from the server's list of actions (`GET /api/record/actions`)
   where it has no sentence of its own: about 70 actions it showed as their bare names until now (budgets, hooks,
   schedules, workflows, team chats, queued messages, account keys, accounts, tools and more) read as sentences on the
