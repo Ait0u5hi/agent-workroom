@@ -12,6 +12,14 @@ export function restEnds(ts: number) {
   return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })} ${time}`;
 }
 
+/** A time a program gave, in seconds or as an ISO 8601 date ("2026-12-20T07:23:36Z"), as `dateTime` writes it; words
+ *  that are no time are kept as they came. */
+export function resetWords(at: number | string): string {
+  if (typeof at === "number") return dateTime(at);
+  const ms = /^\d{4}-\d{2}-\d{2}T/.test(at) ? Date.parse(at) : NaN;
+  return Number.isNaN(ms) ? at : dateTime(ms / 1000);
+}
+
 /** How far a time is from now, in short words: "in 3 h 20 min", "5 min ago", "just now". */
 export function rel(ts: number, now = Date.now() / 1000): string {
   const d = ts - now, a = Math.abs(d);

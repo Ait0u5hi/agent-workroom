@@ -31,8 +31,8 @@ def account_fallback(base, others):
               "the item whose account hit its limit goes on at once as the next account of agent.fallback, and does the work",
               str([x["state"] for x in v["turns"]]) + str(moved) + str(v["task"].get("kind")))
         notes = [e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"]
-        check(any("goes on as b" in n and "new conversation" in n for n in notes) and any("moved from the account claude" in x for x in says(v)),
-              "the item and its agent are told it moved to the other account, in a new conversation", str(notes[-4:]) + str(says(v)[-3:]))
+        check(any("goes on as Second plan" in n and "new conversation" in n for n in notes) and any("moved from the account claude" in x for x in says(v)),
+              "the item and its agent are told it moved to the other account (the person by its label), in a new conversation", str(notes[-4:]) + str(says(v)[-3:]))
         t2 = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Starts elsewhere", "prompt": "say hello"})["id"]
         h.ok("POST", f"/api/tasks/{t2}/start")
         v2 = h.wait(t2, lambda v: idle(v) and v["turns"])

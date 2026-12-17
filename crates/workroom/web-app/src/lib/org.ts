@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
+import { useAppState } from "./appState";
 import { getRoute, replace, useRoute, type View } from "./route";
 
 // Organizations: folders of agents and workflows that projects belong to (GET /api/orgs). The page shows one at a time
-// on its organization pages; which one is this browser's choice, kept here, and the built-in one until another is
-// picked.
+// on its organization pages; which one is this browser's choice, kept here. A browser that has made none (another
+// device, a new profile) opens where the work is, as a chat app opens the workspace last used: the organization of the
+// project worked on most recently, else the only one with projects, else the built-in one. That is not saved as a
+// choice: it follows the work until the person picks one.
 export type Org = {
   id: string; name: string; about: string; builtin: boolean; folder: string; ok: boolean; problems: string[];
   agents: string[]; projects: number[]; notes: string;
@@ -17,7 +20,7 @@ export function useOrgs() {
 }
 
 const KEY = "workroom.org";
-let current = (() => { try { return localStorage.getItem(KEY) ?? "default"; } catch { return "default"; } })();
+let current: string | null = (() => { try { return localStorage.getItem(KEY); } catch { return null; } })();
 const fns = new Set<() => void>();
 export function setOrg(id: string) {
   current = id;
@@ -32,12 +35,26 @@ export function chooseOrg(id: string) {
   chosen++;
   setOrg(id);
 }
-// The organization this browser looks at: the chosen one while it still exists, else the built-in one.
+// Where the work is, for a browser that has chosen no organization: the organization of the project whose task moved
+// last (quick chats are no project's), else the only one that has projects, else none.
+export function usualOrg(orgs: Org[], st: any): string | undefined { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const projects: { id: number; org?: string }[] = st?.projects ?? [];
+  const orgOf = (projectId: number) => projects.find((p) => p.id === projectId)?.org || "default";
+  const tasks: { project_id: number; state_ts?: number; created_ts?: number }[] = (st?.tasks ?? []).filter((t: { project_id: number }) => t.project_id !== st?.chats_project);
+  const last = tasks.reduce<(typeof tasks)[number] | null>((a, t) => (!a || (t.state_ts ?? t.created_ts ?? 0) > (a.state_ts ?? a.created_ts ?? 0) ? t : a), null);
+  if (last && orgs.some((o) => o.id === orgOf(last.project_id))) return orgOf(last.project_id);
+  const withProjects = orgs.filter((o) => o.projects.some((id) => id !== st?.chats_project));
+  return withProjects.length === 1 ? withProjects[0].id : undefined;
+}
+// The organization this browser looks at: the chosen one while it still exists, else where the work is (`usualOrg`),
+// else the built-in one.
 export function useOrg(): { id: string; org: Org | undefined; orgs: Org[] } {
   const id = useSyncExternalStore((fn) => { fns.add(fn); return () => fns.delete(fn); }, () => current);
   const orgs = useOrgs().data?.orgs ?? [];
-  const org = orgs.find((o) => o.id === id) ?? orgs.find((o) => o.builtin) ?? orgs[0];
-  return { id: org?.id ?? id, org, orgs };
+  const st = useAppState();
+  const usual = id ? undefined : usualOrg(orgs, st);
+  const org = orgs.find((o) => o.id === id) ?? orgs.find((o) => o.id === usual) ?? orgs.find((o) => o.builtin) ?? orgs[0];
+  return { id: org?.id ?? id ?? "default", org, orgs };
 }
 
 // A page of one organization's things, by its address: #VIEW/ORG/THING?... The organization the address names is the

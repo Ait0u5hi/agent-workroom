@@ -24,7 +24,7 @@ export type Item =
   | { t: "asked"; key: string; question: string }
   | { t: "event"; key: string; kind: string; text: string };
 export type Block =
-  | { t: "msg"; key: string; who: "you" | "agent" | "reviewer"; role: string; session?: string | null; ts?: number; items: Item[] }
+  | { t: "msg"; key: string; who: "you" | "agent" | "reviewer"; role: string; name?: string; session?: string | null; ts?: number; items: Item[] }
   | { t: "setup"; key: string; ts?: number; sum: string; bad: boolean; stop?: string; rows: { key: string; text: string; error: boolean; lines: string[] }[] }
   | { t: "event"; key: string; kind: string; text: string; cls?: string }
   | { t: "turnEnd"; key: string; text: string; bad: boolean }
@@ -131,8 +131,11 @@ function wakeOf(text: unknown): { ids: number[]; text: string; from: { name: str
   return { ids: m[1] ? [Number(m[1])] : [], text: m[1] ? `message #${m[1]}` : `${m[2]} messages`, from };
 }
 
-export function buildConversation(events: Ev[], roles: Record<string, string>): Block[] {
+// `speaker` names the agent's words where no turn of them said who answered (a task from before turns did).
+export function buildConversation(events: Ev[], roles: Record<string, string>, speaker?: string): Block[] {
   const blocks: Block[] = [];
+  // Who answers the turn under way: each prompt names its agent (a step of a workflow can put another one on).
+  let answering: string | undefined;
   let last: { kind: string; session?: string | null; block: Block & { t: "msg" | "setup" } } | null = null;
   const steps = new Map<string, Step>();
   const permCall = new Map<string, Step | "question">();
@@ -142,7 +145,7 @@ export function buildConversation(events: Ev[], roles: Record<string, string>): 
     const role = (e.session_id && roles[e.session_id]) || "author";
     const b: Block & { t: "msg" | "setup" } = kind === "setup"
       ? { t: "setup", key: `b${e.id}`, ts: e.ts, sum: "Workroom set up the sandbox", bad: false, rows: [] }
-      : { t: "msg", key: `b${e.id}`, who: kind === "you" ? "you" : role === "reviewer" ? "reviewer" : "agent", role, session: e.session_id, ts: e.ts, items: [] };
+      : { t: "msg", key: `b${e.id}`, who: kind === "you" ? "you" : role === "reviewer" ? "reviewer" : "agent", role, name: kind === "agent" ? answering ?? speaker : undefined, session: e.session_id, ts: e.ts, items: [] };
     blocks.push(b);
     last = { kind, session: e.session_id, block: b };
     return b;
@@ -184,6 +187,7 @@ export function buildConversation(events: Ev[], roles: Record<string, string>): 
     const d = e.data ?? {};
     const k = e.kind;
     if (k === "prompt") {
+      if (typeof d.agent === "string" && d.agent.trim()) answering = d.agent;
       if (d.role === "reviewer") alone({ t: "event", key: `e${e.id}`, kind: k, text: "An earlier version of Workroom asked a second agent to review this change (the full request is in the record)." });
       else if (d.by === "person") into("you", e, { t: "you", key: `e${e.id}`, text: d.text ?? "", attachments: d.attachments ?? [], mentions: d.mentions ?? [], steered: !!d.steered });
       else if (d.by === "workroom" && wakeOf(d.text)) alone({ t: "wake", key: `e${e.id}`, ts: e.ts, ...wakeOf(d.text)! });
@@ -266,6 +270,11 @@ export function nowDoing(events: Ev[]): { words: string | null; ts?: number } | 
   for (const e of events) {
     if (!STREAM_KINDS.has(e.kind)) continue;
     const d = e.data ?? {};
+    // The program said it started and asks its model next: until the model's first word, the turn waits for it.
+    if (e.kind === "note") {
+      if (d.waiting) step = { words: d.waiting === "server" ? "waiting for its model server to answer" : "waiting for the model to answer", ts: e.ts };
+      continue;
+    }
     const words: Record<string, () => string | null | undefined> = {
       tool: () => (d.name === "AskUserQuestion" ? "asking you a question" : stepWords(d.name, d.input, d.kind).doing), think: () => "thinking", say: () => null,
       tool_result: () => step?.words, check: () => (d.state === "running" ? "check" : null), prompt: () => "getting started", result: () => null };

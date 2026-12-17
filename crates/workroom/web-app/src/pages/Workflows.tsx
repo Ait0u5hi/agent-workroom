@@ -15,7 +15,8 @@ import { api, send } from "../lib/api";
 import { Field, FormDialog, NAME_FIRST, Refusal, TextInput } from "@/components/app/form";
 import { useAppState } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
-import { useOrgPlace } from "../lib/org";
+import { useOrgPlace, type Org } from "../lib/org";
+import { OtherOrgs, useOtherWorkflows } from "./OtherOrgs";
 import { queryClient } from "../lib/query";
 import { againAgents, useAccounts, useOrgAgents } from "../lib/queries";
 import { readiness, signedIn } from "../lib/accounts";
@@ -57,7 +58,7 @@ export default function WorkflowsPage() {
     <>
       {open
         ? <Editor key={`${org}/${open}`} org={org} id={open} onBack={() => openOne(null)} onCopy={(from) => setMaking({ from })} />
-        : <List org={org} orgName={o?.name ?? org} onOpen={openOne} onNew={(from) => setMaking({ from })} />}
+        : <List org={org} orgName={o?.name ?? org} orgs={orgs} onOpen={openOne} onNew={(from) => setMaking({ from })} />}
       <NewWorkflow org={org} from={making?.from ?? null} open={making !== null} onClose={() => setMaking(null)} onMade={(id) => { setMaking(null); openOne(id); }} />
     </>
   );
@@ -66,8 +67,9 @@ export default function WorkflowsPage() {
 // ---------------------------------------------------------------------------------------------------------------
 // The list.
 
-function List({ org, orgName, onOpen, onNew }: { org: string; orgName: string; onOpen: (id: string) => void; onNew: (from: string) => void }) {
+function List({ org, orgName, orgs, onOpen, onNew }: { org: string; orgName: string; orgs: Org[]; onOpen: (id: string) => void; onNew: (from: string) => void }) {
   const q = useWorkflows(org);
+  const elsewhere = useOtherWorkflows(org, orgs);
   const projects = useOrgProjects(org);
   const uses = useProjectWorkflows(org, projects);
   const [dialog, confirm] = useConfirm();
@@ -89,6 +91,7 @@ function List({ org, orgName, onOpen, onNew }: { org: string; orgName: string; o
       actions={<Button id="wf-new" className="wb-press wb-glow h-10 rounded-full px-4 md:ml-auto" onClick={() => onNew("")}><Plus />New workflow</Button>}
     >
       {dialog}
+      <OtherOrgs id="wf-elsewhere" org={org} orgs={orgs} count={elsewhere} />
       <section className="overflow-hidden rounded-2xl border bg-card wb-lift" aria-label={`Workflows of ${orgName}`}>
         {q.isLoading ? <LoadingRows rows={3} label="Reading the workflows" />
           : q.isError ? <ErrorState name="workflows" title="The workflows didn’t load" body={(q.error as Error).message} onRetry={() => void q.refetch()} />

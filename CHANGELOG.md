@@ -18,6 +18,30 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   back to the builder with what it printed. Review & finish shows the last command a step of the workflow ran on the
   item under "How it was tested", and no longer says nothing tested the work when one did. The item's view adds
   `workflow.command`.
+- A browser that has not chosen an organization opens the one of the project you worked on last, not an empty
+  Default; Agents and Workflows say when other organizations have more, with a switch to each.
+- A held message between agents tells you why in your words ("so this one is held for you: let it go or drop it"),
+  not in the words sent to the agent.
+- An account with a program of its own is signed in with that program: "Sign it in" names it, not the usual one.
+- Accounts says when a limit resets as a date and time, not as raw ISO text.
+- Turning schedules or webhooks on names them as what changed in "Before you start", and Settings says when such a
+  switch is used (the next schedule due, the next webhook item, the next daily backup), not "the next turn".
+- The new-agent form shows the file the agent will get as you type its name, and a field you move to is no longer
+  hidden under the Cancel and Add agent buttons.
+- Setup's settings card wraps the file's path after its slashes, not in the middle of a name.
+- Setup marks the folder you picked for your first project and says "Added" once it is.
+- A chat whose last turn you stopped shows "stopped", not "answered".
+- A permission card counts how long it has waited while it is shown, and marks every line of an edit's old and new
+  text.
+- An item its workflow stopped on says why it waits in its step and to run the step again or move it, not "Move it to
+  a step".
+- A note at the bottom of the page goes after 4 seconds, a refusal after 15, and both go when you move to another
+  page; they no longer stay for minutes and follow you.
+- New task says how a choice reaches its model: a model server of your own is "on your model server, with no
+  sign-in", an account with a key "with an API key you stored".
+- A task is named after what it runs as: a turn on a model server of your own is "Qwen 4 on this machine", not
+  "Claude", in the conversation, the reply box, the permission cards and the record; "Before you start" and the
+  usage-limit note name an account by its label, not its id; a turn that waits for its model server to answer says so.
 - The words on a workflow graph's arrows no longer lie over one another: each is put at the first place along its own
   arrow, from the middle out, where it covers no other word and no box, and arrows back to an earlier step each run a
   little further out than the one before instead of along one line.

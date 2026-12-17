@@ -68,7 +68,7 @@ export function CardPanel({ card, state, agent, steps, builtin, onClose }: {
   const q = useTaskLive(card?.id ?? null);
   const v: any = q.data; // eslint-disable-line @typescript-eslint/no-explicit-any
   // An item with no named agent runs as the project's agent program: it is named as the item's page names it.
-  agent = agent || v?.task?.agent_name || agentName();
+  agent = agent || v?.task?.agent_name || agentName("author", v?.task?.speaker);
   return (
     <Sheet open={!!card} onOpenChange={(o: boolean) => { if (!o) onClose(); }}>
       <SheetContent id="card-panel" data-card-panel={card?.id ?? ""} side={phone ? "bottom" : "right"}
