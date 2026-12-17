@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Tools: an edit sends only what you changed, and arguments are kept as you typed them, one per line, empty lines and
+  spaces included. Every edit had sent the arguments and variables back from the form, which dropped an empty
+  argument and trimmed spaces, so changing only a tool's program changed its arguments too.
 - Agents: an agent opened from another organization's address while one of the same id was open shows its own
   values. The panel kept the first one's draft, and Save wrote it into the other organization's agent. A new
   agent's draft now closes when you pick another organization in the side column.

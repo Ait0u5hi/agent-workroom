@@ -130,6 +130,34 @@ try {
   await b.until("!document.querySelector('#tool-list li[data-tool=docs]')", "the removed tool to go");
   ok(!(await get("/api/mcp")).tools.some((t) => t.id === "docs"), "a tool removed through the page is gone from the API");
 
+  // An edit sends only what changed: a tool whose last argument is empty and whose variable has spaces keeps both
+  // when only its program is changed; arguments typed on the page are kept as written, empty lines included.
+  await post("/api/mcp", { id: "padded", command: "/bin/cat", args: ["--prefix", ""], env: { PAD: " two words " } });
+  await post("/api/consent", { hash: (await get("/api/consent")).hash });
+  await b.reload(); await w.open("tools");
+  await b.wait("#tool-list li[data-tool=padded]", 10000);
+  const editPadded = async () => {
+    await b.evaluate("document.querySelector('#tool-list li[data-tool=padded]').scrollIntoView({ block: 'center' })"); await sleep(300);
+    await b.tap("#tool-list li[data-tool=padded] button[aria-label^='More for']");
+    await b.click("#tool-edit-padded"); await b.wait("#tool-form");
+  };
+  await editPadded();
+  await b.type("#tool-form input[name=command]", "/bin/ls");
+  await b.click("#tool-form-save");
+  await b.until("/Before you start/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '') || !document.querySelector('[data-slot=dialog-content]')", "the tool to be saved");
+  if (await b.evaluate("!!document.querySelector('[data-slot=dialog-content]')")) { await press("Cancel"); await noDialog(); }
+  let padded = (await get("/api/mcp")).tools.find((t) => t.id === "padded");
+  ok(padded?.command === "/bin/ls" && JSON.stringify(padded.args) === '["--prefix",""]' && padded.env.PAD === " two words ",
+    "changing a tool's program on the page keeps its arguments and variables as they were", JSON.stringify(padded));
+  await editPadded();
+  await b.type("#tool-form textarea[name=args]", "--a\n\n --b");
+  await b.click("#tool-form-save");
+  await b.until("/Before you start/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '') || !document.querySelector('[data-slot=dialog-content]')", "the tool to be saved");
+  if (await b.evaluate("!!document.querySelector('[data-slot=dialog-content]')")) { await press("Cancel"); await noDialog(); }
+  padded = (await get("/api/mcp")).tools.find((t) => t.id === "padded");
+  ok(JSON.stringify(padded?.args) === '["--a",""," --b"]' && padded.command === "/bin/ls", "arguments typed on the page are kept as written", JSON.stringify(padded));
+  await post("/api/mcp/padded/remove");
+
   // ---------------------------------------------------------------------------------------------- a phone
   await b.viewport(390, 844);
   for (const view of ["accounts", "usage", "tools"]) {
