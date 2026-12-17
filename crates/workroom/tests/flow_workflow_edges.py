@@ -1,7 +1,7 @@
 """The flow check's `workflow_edges` part, in a Workroom of its own: `flow.py WORKROOM --only workflow_edges` runs it alone.
 What the parts share is in flowlib.py."""
 import json, pathlib, time
-from flowlib import check, idle, new_repo, rested, says, step_yaml, workflow_yaml, Workroom
+from flowlib import check, idle, new_repo, rested, says, step_yaml, until, workflow_yaml, Workroom
 
 
 def workflow_edges(base, others):
@@ -15,7 +15,16 @@ def workflow_edges(base, others):
         h = Workroom(base / "h-we", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
         pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-we"))})["id"]
         new = lambda title, workflow, prompt="say hi": h.ok("POST", "/api/tasks", {"project_id": pa, "title": title, "prompt": prompt, "workflow": workflow})["id"]
-        move = lambda task, step: h.ok("POST", f"/api/tasks/{task}/move", {"step": step})
+        # A move by hand while the workflow still finishes what followed a turn is refused with "wait for it": the view
+        # can say the task is at rest a moment before the workflow takes the turn's end up. Wait, as a person would.
+        def move(task, step):
+            def once():
+                status, said = h.call("POST", f"/api/tasks/{task}/move", {"step": step})
+                if status == 409 and "workflow is acting on it now" in said.get("error", ""):
+                    return None
+                assert status == 200, f"POST /api/tasks/{task}/move gave {status}: {said}"
+                return said
+            return until(once, f"task {task}'s workflow to let it move to {step}")
         at = lambda step: (lambda v: v["task"]["step"] == step and rested(v))
         add = lambda text: h.ok("POST", "/api/orgs/default/workflows", {"text": text})
         add(workflow_yaml("piece", "open", step_yaml("open", "Open", "backlog"), step_yaml("closed", "Closed", "done")))
