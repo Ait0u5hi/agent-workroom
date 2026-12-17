@@ -138,7 +138,8 @@ context_tokens = 131072
   either. A plain HTTP server is reached through the sandbox's own address, which the proxy outside joins to your
   server; the agent is never told the server's address. An HTTPS server is the one place on the task's network list,
   and its certificate must be one Claude Code accepts (it carries its own list of authorities, so a self-signed
-  certificate does not pass).
+  certificate does not pass). A server on this machine is named by its address (`127.0.0.1`) or `localhost`:
+  another name that resolves to this machine is not joined to it.
 - No sign-in file is shown to it. Claude Code is started with `ANTHROPIC_BASE_URL`, a placeholder in
   `ANTHROPIC_AUTH_TOKEN` (`workroom-local-model-no-key`, which is no secret), and your model in `ANTHROPIC_MODEL`
   and in the names it maps its own model words to (`ANTHROPIC_DEFAULT_OPUS_MODEL`, `..._SONNET_MODEL`,

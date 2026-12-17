@@ -10,7 +10,9 @@
 //! no host) is joined to that server, whatever the request says: the fenced program names no place, so it cannot
 //! choose another. A request that names a place (`GET http://other/`) is refused as before. Nothing is added to or
 //! taken from what passes, the `Host` line included, and the connection is counted under the server's name like a
-//! tunnel. Without a model server set, such a request is refused as it always was.
+//! tunnel. The server's name is joined to an address as a listed name is: never to one of this machine's own unless
+//! the name is an address or `localhost` ([`is_inner`]). Without a model server set, such a request is refused as it
+//! always was.
 //!
 //! The third way out is a place with a key ([`Proxy::start_keyed`], [`Keyed`]): the one provider or gateway a key
 //! account's program is pointed at. The fenced program speaks plain HTTP to this proxy, with a placeholder for a
@@ -458,13 +460,29 @@ fn serve_one(
                 None => return,
             };
             let place = format!("{host}:{port}");
-            let Some(mut far) = reach(host, *port) else {
-                count(counts, &place, false);
-                return refuse(
-                    &conn,
-                    "502 Bad Gateway",
-                    &format!("the model server {place} could not be reached"),
-                );
+            // The same rule as a listed place: a name is never joined to an address of this machine. Workroom's page
+            // trusts this user's programs, and a name whose DNS answer turned to 127.0.0.1 would reach it.
+            let mut far = match reach_listed(host, *port) {
+                Ok(far) => far,
+                Err(why) => {
+                    count(counts, &place, false);
+                    return if why.starts_with("refused") {
+                        refuse(
+                            &conn,
+                            "403 Forbidden",
+                            &format!(
+                                "refused: the model server's name {host} resolves to an address of this machine or a \
+                                 link-local one; write the address itself in the account's base_url if that is meant"
+                            ),
+                        )
+                    } else {
+                        refuse(
+                            &conn,
+                            "502 Bad Gateway",
+                            &format!("the model server {place} could not be reached"),
+                        )
+                    };
+                }
             };
             // The head goes on as it was read: nothing in it chose the place, and nothing is added to it.
             if far.write_all(&head).is_err() {
@@ -1601,6 +1619,42 @@ mod tests {
         let (status, _) = ask(&sock, "GET /v1/models HTTP/1.1\r\n\r\n");
         assert_eq!(status, "HTTP/1.1 502 Bad Gateway");
         assert_eq!(proxy.summary()[&format!("127.0.0.1:{port}")], (0, 1));
+    }
+
+    #[test]
+    fn a_model_server_s_name_is_never_joined_to_this_machine() {
+        let port = echo_server();
+        let place = Place::new("server-inner");
+        let sock = place.0.join("relay.sock");
+        // `127.1` is no address to this crate, but the system's resolver reads it as 127.0.0.1: a name whose DNS
+        // answer is this machine, as a name of the person's own model server could come to be.
+        let proxy =
+            Proxy::start_with_server(&sock, Vec::new(), Some(("127.1".into(), port))).unwrap();
+        let mut conn = UnixStream::connect(&sock).unwrap();
+        conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        conn.write_all(b"GET /v1/models HTTP/1.1\r\n\r\n").unwrap();
+        let mut said = String::new();
+        let _ = conn.read_to_string(&mut said);
+        assert!(
+            said.starts_with("HTTP/1.1 403 Forbidden\r\n")
+                && said.contains("resolves to an address of this machine"),
+            "{said}"
+        );
+        assert_eq!(proxy.summary()[&format!("127.1:{port}")], (0, 1));
+        drop(proxy);
+        // The address itself, or localhost, is joined: the person wrote that it is this machine.
+        for own in ["127.0.0.1", "localhost"] {
+            let proxy =
+                Proxy::start_with_server(&sock, Vec::new(), Some((own.into(), port))).unwrap();
+            let mut conn = BufReader::new(UnixStream::connect(&sock).unwrap());
+            let (status, body) = round(&mut conn, "GET /v1/models HTTP/1.1\r\n\r\n", 23);
+            assert_eq!(
+                (status.as_str(), body.as_str()),
+                ("HTTP/1.1 200 OK", "GET /v1/models HTTP/1.1"),
+                "{own}"
+            );
+            assert_eq!(proxy.summary()[&format!("{own}:{port}")], (1, 0));
+        }
     }
 
     #[test]

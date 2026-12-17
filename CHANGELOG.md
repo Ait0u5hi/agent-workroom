@@ -14,6 +14,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   check runs its later parts side by side, each with a Workroom of its own (`make test-flow FLOW_JOBS=4`, the default;
   `FLOW_JOBS=1` for one after another), and the page checks run three at a time (`PAGE_JOBS`). A pull request's title
   and body are checked first, so a refused word is said in seconds. Only main writes the Rust cache.
+- A local-model account's plain HTTP server is joined as a listed place is: its name is never joined to an address
+  of this machine unless the name is an address or `localhost`. Before, a `base_url` whose name resolved to
+  127.0.0.1 on the page's port passed the check that a server is not Workroom's page, which compared names as text,
+  and the agent's requests reached the page. That check now also looks the name up, and so do the same checks of a
+  network list and of a tool's url.
 - A task on a local-model account (or a key account that names its model) is no longer started with the task's or
   its named agent's model as `--model`. Claude Code puts that over the account's model, so a full model name, or a
   word it has no variable for, was sent to your server as it was, though the docs say the server is asked for its

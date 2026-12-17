@@ -833,8 +833,9 @@ impl Engine {
     }
 
     /// Whether `host:port` is this program's own page: its port, on a name or address of this machine that the page
-    /// may listen on (loopback, `localhost`, every address, or the host it was started with). A model server's address
-    /// must never be this page, which answers an agent's requests and takes no password from this machine.
+    /// may listen on (loopback, `localhost`, every address, the host it was started with, or a name whose addresses
+    /// are among these). A model server's address must never be this page, which answers an agent's requests and
+    /// takes no password from this machine.
     pub(crate) fn is_this_page(&self, host: &str, port: u16) -> bool {
         let started = |key: &str| {
             self.cfg
@@ -847,19 +848,7 @@ impl Engine {
         let page_port = crate::api::listening_port()
             .or_else(|| started("port").and_then(|p| p.parse::<u16>().ok()))
             .unwrap_or(crate::api::DEFAULT_PORT);
-        if port != page_port {
-            return false;
-        }
-        let host = host
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .to_ascii_lowercase();
-        let local = host == "localhost"
-            || host.ends_with(".localhost")
-            || host
-                .parse::<std::net::IpAddr>()
-                .is_ok_and(|a| a.is_loopback() || a.is_unspecified());
-        local || started("host").is_some_and(|h| h.eq_ignore_ascii_case(&host))
+        port == page_port && names_the_page(host, port, started("host").as_deref())
     }
 
     /// Why the settings file as it is now is not what agents run with, when it is not.
@@ -1519,9 +1508,65 @@ fn deny_response(request_id: &str, message: &str) -> Value {
         "response": {"behavior": "deny", "message": message}}})
 }
 
+/// Whether `host`, on the page's port, is the page: `localhost` or a name under it, a loopback address or "every
+/// address", the host the page was started with (`started`), or a name whose addresses, looked up as the proxy looks
+/// them up, include a loopback one or "every address", or the address the page was started on. A name is looked up
+/// only here, when the port is the page's.
+fn names_the_page(host: &str, port: u16, started: Option<&str>) -> bool {
+    use std::net::{IpAddr, ToSocketAddrs};
+    let host = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    let inner = |ip: IpAddr| {
+        let ip = ip.to_canonical();
+        ip.is_loopback() || ip.is_unspecified()
+    };
+    if host == "localhost" || host.ends_with(".localhost") {
+        return true;
+    }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return inner(ip) || started.and_then(|h| h.parse::<IpAddr>().ok()) == Some(ip);
+    }
+    if started.is_some_and(|h| h.eq_ignore_ascii_case(&host)) {
+        return true;
+    }
+    let started_ip = started.and_then(|h| h.parse::<IpAddr>().ok());
+    (host.as_str(), port)
+        .to_socket_addrs()
+        .is_ok_and(|mut addrs| {
+            addrs.any(|a| inner(a.ip()) || Some(a.ip().to_canonical()) == started_ip)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_whose_address_is_this_machine_is_the_page() {
+        for host in [
+            "localhost",
+            "models.localhost",
+            "127.0.0.1",
+            "127.0.0.2",
+            "0.0.0.0",
+            "[::1]",
+            "::ffff:127.0.0.1",
+        ] {
+            assert!(names_the_page(host, 7480, None), "{host}");
+        }
+        // `127.1` is no address as written here, but the resolver (and so the proxy) takes it for 127.0.0.1: a name
+        // whose DNS answer is this machine.
+        assert!(names_the_page("127.1", 7480, None));
+        // The host the page was started on, by its name or by a name of that address.
+        let lan = [192, 168, 1, 20].map(|b: u8| b.to_string()).join(".");
+        assert!(names_the_page("Desk", 7480, Some("desk")));
+        assert!(names_the_page(&lan, 7480, Some(&lan)));
+        // Another machine's address, and a name that is no machine's, are not.
+        assert!(!names_the_page(&lan, 7480, None));
+        assert!(!names_the_page("nowhere.invalid", 7480, None));
+    }
 
     #[test]
     fn a_subject_is_cut_between_words() {
