@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Agents: `POST /api/agents/ID` with `"messages": null` keeps the agent's word, as leaving the key out does; it
+  had widened an agent whose file said `off` to `both`. A value that is not a word is refused.
 - Messages: a message that asks for an answer from an agent whose file says `messages: receive` is refused: that
   agent sends nothing, so it was started on a question it could not answer. `list_peers` says which agents can
   answer (`answers`).

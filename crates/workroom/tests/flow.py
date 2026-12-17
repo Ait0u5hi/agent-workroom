@@ -5570,6 +5570,10 @@ def messages(base, others):
     h.ok("POST", "/api/agents/quiet", {"name": "Quiet", "kind": "claude", "about": "changed by a page that does not know the key"})
     check({a["id"]: a for a in h.ok("GET", "/api/agents")["agents"]}["quiet"]["messages"] == "off",
           "a change that does not send the key keeps the agent's word: nothing is widened by leaving it out", "")
+    h.ok("POST", "/api/agents/quiet", {"name": "Quiet", "kind": "claude", "about": "sent as null", "messages": None})
+    status, said = h.call("POST", "/api/agents/quiet", {"name": "Quiet", "kind": "claude", "messages": 3})
+    check({a["id"]: a for a in h.ok("GET", "/api/agents")["agents"]}["quiet"]["messages"] == "off" and status == 400,
+          "a change that sends the key as null keeps the agent's word, and one that sends no word is refused: neither widens it", str(said))
     status, said = h.call("POST", "/api/agents", {"name": "Odd", "kind": "claude", "messages": "sometimes"})
     check(status == 400 and "messages is one of" in said.get("error", ""), "a word that is not one of the four is refused", str(said))
     made = {}

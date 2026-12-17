@@ -369,6 +369,16 @@ impl Engine {
         let file = dir.join(format!("{id}.md"));
         let before = std::fs::read_to_string(&file)
             .map_err(|_| no(404, format!("there is no named agent {id:?}")))?;
+        // What it may do with messages is a word: anything else would be read as none, which is `both`, and widen it.
+        if body
+            .get("messages")
+            .is_some_and(|v| !v.is_null() && !v.is_string())
+        {
+            return Err(no(
+                400,
+                "messages is a word (both, send, receive or off), or left out to keep the agent's own",
+            ));
+        }
         let mut a = agent_files::NamedAgent::from_json(id, body);
         // A page that does not know accounts sends none: the file's account stays, when the kind stays.
         // The same for its tools, whatever its kind: a page that does not know tools takes none away.
@@ -379,8 +389,9 @@ impl Engine {
             if body.get("tools").is_none() {
                 a.tools = was.tools;
             }
-            // And what it may do with messages: a page that does not know the key widens nothing.
-            if body.get("messages").is_none() {
+            // And what it may do with messages: a page that does not know the key, or sends it empty (null),
+            // widens nothing.
+            if body.get("messages").is_none_or(Value::is_null) {
                 a.messages = was.messages;
             }
         }
