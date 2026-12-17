@@ -2399,6 +2399,21 @@ impl Engine {
                     .spawn(move || me.children_check(id));
             }
         }
+        // A message still open for an item that has ended (it ended while Workroom was stopped, or under a version
+        // that left its messages open) is closed now, with why, as it is when an item ends: it would otherwise sit in
+        // Needs you, where Release is refused, and a sender that asked would never hear.
+        let open = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT DISTINCT to_task FROM messages WHERE state IN ('waiting', 'held')",
+                    [],
+                )
+            })
+            .unwrap_or_default();
+        for m in open {
+            self.messages_to_ended(m["to_task"].as_i64().unwrap_or(0));
+        }
         let woken = self
             .db(|c| {
                 db::rows(

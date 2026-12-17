@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A message held or waiting for an item that has already ended (it ended while Workroom was stopped, or under an
+  earlier version that left its messages open) is closed as dropped, with why, at the next start. It stayed in
+  Needs you and in the counts, where Release was refused.
 - Open its messages (a held message in Needs you) opens only that item on its Messages tab. Every item opened after
   it opened there too, and a quick chat, which has no Messages tab, showed an empty page.
 - A note in the strip at the bottom goes by itself again after the strip was closed with its × button. Where the
