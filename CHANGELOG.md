@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A request for permission says where the asking agent works and what it reaches from that agent's own account: a
+  team chat's agent on a model server of your own reaches that server, not api.anthropic.com, and a chat (a quick
+  chat, or a team chat agent's) works in its scratch folder, not on "this task's own copy of the project". A team
+  chat shows an agent's plan request as the plan card, as its own chat does.
 - A step that only reads the work (`access: read`) no longer starts its agent in plan mode: there is nothing it could
   carry out there, so it reads and reports, and the task keeps plan mode for the next step that writes. A plan request
   that comes in such a step all the same says the agent can only read here ("Go on, reading only"), not that it will

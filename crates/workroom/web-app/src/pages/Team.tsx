@@ -28,7 +28,7 @@ import { queryClient } from "../lib/query";
 import { listenReread } from "../lib/soon";
 import { go, place, replace, useRoute } from "../lib/route";
 import { ago, hm } from "../lib/words";
-import { PermissionCard, QuestionCard } from "../task/Asks";
+import { askedReading, PermissionCard, PLAN_TOOL, PlanCard, placeOf, QuestionCard } from "../task/Asks";
 import { Page } from "./Page";
 
 type Member = { id: string; name: string; task: number; state: string; answering: boolean; waits_for_person: boolean };
@@ -250,7 +250,8 @@ function RoomAsks({ agents, phone }: { agents: Member[]; phone: boolean }) {
               ) : (
                 <div className="legacy [&_.ask-card]:mt-0">
                   {perms.map((p) => (p.tool === "AskUserQuestion" ? <QuestionCard key={p.id} p={p} />
-                    : <PermissionCard key={p.id} p={p} projectName={t.chat ? CHAT_WORDS : t.project?.name ?? ""} />))}
+                    : p.tool === PLAN_TOOL ? <PlanCard key={p.id} p={p} place={placeOf(t)} reads={askedReading(t, p)} />
+                    : <PermissionCard key={p.id} p={p} projectName={t.chat ? CHAT_WORDS : t.project?.name ?? ""} speaker={t.task?.speaker} place={placeOf(t)} />))}
                 </div>
               )}
             </div>

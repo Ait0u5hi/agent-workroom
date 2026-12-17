@@ -13,7 +13,7 @@ import { agentName, endedInOf, failWords, finishLeft, finishWords, hm, isResting
 import { CheckPill } from "./pills";
 import { TaskStatePill, useFinish } from "./finish";
 import { cost } from "../lib/figures";
-import { askedReading, PermissionCard, PLAN_TOOL, PlanCard, QuestionCard } from "./Asks";
+import { askedReading, PermissionCard, PLAN_TOOL, PlanCard, placeOf, QuestionCard } from "./Asks";
 import { chatView, reportOf, steersIn } from "./chatView";
 import { BlockView } from "./Conversation";
 import { buildConversation, nowDoing, STREAM_KINDS, type Ev } from "./conversation";
@@ -391,8 +391,8 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
         <button id="working-stop" type="button" onClick={onStop}>Stop</button>
       </div>
       <div id="asks" ref={asks}>{perms.map((p) => (p.tool === "AskUserQuestion" ? <QuestionCard key={p.id} p={p} />
-        : p.tool === PLAN_TOOL ? <PlanCard key={p.id} p={p} reads={askedReading(v, p)} />
-        : <PermissionCard key={p.id} p={p} projectName={projectName} speaker={task.speaker} />))}</div>
+        : p.tool === PLAN_TOOL ? <PlanCard key={p.id} p={p} place={placeOf(v)} reads={askedReading(v, p)} />
+        : <PermissionCard key={p.id} p={p} projectName={projectName} speaker={task.speaker} place={placeOf(v)} />))}</div>
       <div className="composer" id="composer"><ChatBox key={task.id} view={view} bridge={bridge} /></div>
       <div className="cm-hint dim small"><span><kbd>Enter</kbd> send</span><span><kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span><span><kbd>/</kbd> commands</span><span><kbd>@</kbd> files</span>
         <span id="cm-hint-run">{task.state === "working" ? <><kbd>Esc</kbd> stop</> : null}</span></div>
