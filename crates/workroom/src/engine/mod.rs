@@ -428,7 +428,7 @@ pub struct Config {
     pub agents: crate::settings::Agents,
     /// The settings given on the command line (`--home`, `--port`), and every setting as this program started with
     /// it. The Settings panel compares the file with them to say what a restart would change: only where the page is
-    /// served from (`settings::AT_START`).
+    /// served from (`settings::Setting::at_start`).
     pub flags: Vec<(&'static str, String)>,
     pub settings_at_start: Vec<crate::settings::Resolved>,
 }

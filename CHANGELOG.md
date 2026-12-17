@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Every setting is one row of one table (`SETTINGS` in `settings.rs`): its key, variable, default, the kind of value,
+  what it touches and its words on the page. `check_all` checks every setting with words or a number to choose from
+  it, the accessors read their defaults from it, and `GET /api/settings` gives each setting's section, label, help,
+  default and its choices' labels.
 - `workroom config` and the Settings page say where the data folder is by default as Workroom looks for it:
   `$XDG_DATA_HOME/workroom`, else `~/.local/share/workroom`.
 - `messages.reach` takes only `project`, `family` or `off`: `workroom config set` and the Settings page refuse another
