@@ -652,11 +652,13 @@ pub fn category_rank(category: &str) -> usize {
 /// A fixed word of a workflow: a step's id, an outcome, a workflow's own id. A lower-case letter, then
 /// lower-case letters, digits and dashes.
 pub fn word_ok(word: &str) -> bool {
-    word.len() <= MAX_WORD
-        && word.starts_with(|c: char| c.is_ascii_lowercase())
-        && word
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    let rule = agent::slug::SlugRule {
+        max: MAX_WORD,
+        letter_first: true,
+        trailing_dash: true,
+        underscore: false,
+    };
+    agent::slug::slug_ok(word, rule)
 }
 
 const WORD_RULE: &str = "a lower-case letter, then lower-case letters, digits and dashes";

@@ -42,19 +42,26 @@ const DEFAULT_WARN_AT: u8 = 80;
 /// The organization a task without one is in (`orgs::DEFAULT`).
 const DEFAULT_ORG: &str = crate::orgs::DEFAULT;
 
+/// Lower-case letters, digits, dashes and `_`, at most `max`, with no dash first or last.
 fn slug(text: &str, max: usize) -> bool {
-    !text.is_empty()
-        && text.len() <= max
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
-        && !text.starts_with('-')
-        && !text.ends_with('-')
+    let rule = agent::slug::SlugRule {
+        max,
+        letter_first: false,
+        trailing_dash: false,
+        underscore: true,
+    };
+    agent::slug::slug_ok(text, rule)
 }
 
 /// Is this a name a budget can have?
 pub fn id_ok(id: &str) -> Result<(), String> {
-    if slug(id, MAX_ID) && !id.contains('_') {
+    let rule = agent::slug::SlugRule {
+        max: MAX_ID,
+        letter_first: false,
+        trailing_dash: false,
+        underscore: false,
+    };
+    if agent::slug::slug_ok(id, rule) {
         Ok(())
     } else {
         Err(format!(

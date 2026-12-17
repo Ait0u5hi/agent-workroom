@@ -144,12 +144,13 @@ pub fn id_from(name: &str) -> String {
 }
 
 pub fn id_ok(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 40
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        && !id.starts_with('-')
+    let rule = agent::slug::SlugRule {
+        max: 40,
+        letter_first: false,
+        trailing_dash: true,
+        underscore: false,
+    };
+    agent::slug::slug_ok(id, rule)
 }
 
 /// A header's keys with their values, in the file's order.
@@ -754,5 +755,38 @@ mod tests {
             .all(|e| !e.file_name().to_string_lossy().ends_with(".new")));
         let _ = std::fs::remove_dir_all(&dir);
         assert!(list(&dir).is_empty());
+    }
+
+    #[test]
+    fn every_kind_of_id_keeps_its_own_rule() {
+        let long = |n: usize| "a".repeat(n);
+        let account = |id: &str| agent::accounts::id_ok(id).is_ok();
+        let tool = |id: &str| agent::mcp::id_ok(id).is_ok();
+        let budget = |id: &str| crate::budgets::id_ok(id).is_ok();
+        // (id, account, tool, named agent and organization, workflow word and hook, budget)
+        let table: Vec<(String, bool, bool, bool, bool, bool)> = vec![
+            ("work".into(), true, true, true, true, true),
+            ("a-b-2".into(), true, true, true, true, true),
+            ("2nd".into(), true, true, true, false, true),
+            ("ends-".into(), false, true, true, true, false),
+            ("-starts".into(), false, false, false, false, false),
+            ("snake_case".into(), false, false, false, false, false),
+            ("Upper".into(), false, false, false, false, false),
+            ("a.b".into(), false, false, false, false, false),
+            (String::new(), false, false, false, false, false),
+            (long(32), true, true, true, true, true),
+            (long(33), false, true, true, true, true),
+            (long(40), false, true, true, true, true),
+            (long(41), false, false, false, false, false),
+        ];
+        for (id, acc, mcp, file, word, bud) in &table {
+            assert_eq!(account(id), *acc, "account {id:?}");
+            assert_eq!(tool(id), *mcp, "tool {id:?}");
+            assert_eq!(id_ok(id), *file, "named agent {id:?}");
+            assert_eq!(crate::orgs::id_ok(id), *file, "organization {id:?}");
+            assert_eq!(crate::workflows::word_ok(id), *word, "workflow word {id:?}");
+            assert_eq!(crate::hooks::id_ok(id), *word, "hook {id:?}");
+            assert_eq!(budget(id), *bud, "budget {id:?}");
+        }
     }
 }

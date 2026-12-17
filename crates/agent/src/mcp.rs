@@ -66,13 +66,13 @@ pub struct McpServer {
 /// Is this a server's id? Lower-case letters, digits and dashes, starting with a letter or digit, and not a name
 /// Claude Code keeps for itself.
 pub fn id_ok(id: &str) -> Result<(), String> {
-    let ok = !id.is_empty()
-        && id.len() <= MAX_ID
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        && !id.starts_with('-');
-    if !ok {
+    let rule = crate::slug::SlugRule {
+        max: MAX_ID,
+        letter_first: false,
+        trailing_dash: true,
+        underscore: false,
+    };
+    if !crate::slug::slug_ok(id, rule) {
         return Err(format!(
             "{id:?} is not a tool's id: lower-case letters, digits and dashes, at most {MAX_ID}"
         ));

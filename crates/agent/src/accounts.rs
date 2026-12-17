@@ -50,14 +50,13 @@ pub struct Account {
 /// Is this a name an account can have? A short slug, and not a kind's word: that is the name of the kind's own
 /// default login.
 pub fn id_ok(id: &str) -> Result<(), String> {
-    let slug = !id.is_empty()
-        && id.len() <= MAX_ID
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        && !id.starts_with('-')
-        && !id.ends_with('-');
-    if !slug {
+    let rule = crate::slug::SlugRule {
+        max: MAX_ID,
+        letter_first: false,
+        trailing_dash: false,
+        underscore: false,
+    };
+    if !crate::slug::slug_ok(id, rule) {
         return Err(format!(
             "an account is named with at most {MAX_ID} lower-case letters, digits and dashes (got {id:?})"
         ));
