@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Workflows: a check of the text that comes back after a later change is dropped. It put back the steps as they
+  were before that change, so a step you had just added left the graph, and the next one added could take the same
+  id and be refused on Save.
 - A turn you allowed past a budget's stop is given back when the turn's program never starts (its sandbox refused
   it), with `budget.return` in the record and a note on the item. Such a turn was not counted by the budget, but it
   used up the allowed turn.

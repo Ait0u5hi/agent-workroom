@@ -325,15 +325,19 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
   }, [v]);
 
   // A text that was changed here is checked by the program as it is typed: what it says is wrong shows before Save.
+  // A reading that comes back after the text changed again is of a text that is gone: it is dropped, or it would put
+  // back the steps as they were before the later change (and a step added next could take an id already used).
   useEffect(() => {
     if (!dirty) { setChecked(null); return; }
+    let current = true;
     const t = setTimeout(() => {
       api<Checked>("POST", `/api/orgs/${enc(org)}/workflows`, { text, check: true }).then((c) => {
+        if (!current) return;
         setChecked(c);
         if (c.ok && c.workflow) setOwn({ name: c.workflow.name, about: c.workflow.about, start: c.workflow.start, steps: c.workflow.steps });
-      }, (e: Error) => setChecked({ ok: false, problems: [{ line: 0, step: "", text: e.message }] }));
+      }, (e: Error) => { if (current) setChecked({ ok: false, problems: [{ line: 0, step: "", text: e.message }] }); });
     }, 350);
-    return () => clearTimeout(t);
+    return () => { current = false; clearTimeout(t); };
   }, [text, dirty, org]);
   const problems = dirty ? checked?.problems ?? [] : v?.problems ?? [];
   const warnings = dirty ? checked?.warnings ?? [] : v?.warnings ?? [];

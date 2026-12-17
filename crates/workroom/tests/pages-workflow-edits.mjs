@@ -1,0 +1,82 @@
+// The Workflows editor where its changes meet the program's rules, and the places the page writes in the address, a
+// part for each case: each part says what it holds, and one that breaks does not stop the next.
+//   node pages-workflow-edits.mjs WORKROOM [PICTURE-FOLDER]
+import { startWorkroom, sleep } from "./kitpage.mjs";
+
+const w = await startWorkroom("pages-workflow-edits");
+const { b, ok, get, post } = w;
+const pid = w.project.id;
+const node = (id) => `.react-flow__node[data-id="${id}"]`;
+const view = (id, org = "default") => get(`/api/orgs/${org}/workflows/${id}`);
+const hash = () => b.evaluate("location.hash");
+const toast = () => b.evaluate("document.querySelector('#toast')?.hidden ? '' : document.querySelector('#toast')?.innerText ?? ''");
+// A menu item, a dialog's button or any element by its words, clicked.
+const press = async (css, words) => {
+  await b.until(`[...document.querySelectorAll(${JSON.stringify(css)})].some((e) => e.innerText.trim() === ${JSON.stringify(words)})`, `${words} to be there`);
+  await b.evaluate(`[...document.querySelectorAll(${JSON.stringify(css)})].find((e) => e.innerText.trim() === ${JSON.stringify(words)}).click()`);
+  await sleep(250);
+};
+// A field that is kept when it is left: typed, then Enter.
+const fill = async (css, text) => { await b.type(css, text); await b.key("Enter"); await sleep(150); };
+const saved = () => b.until(`document.querySelector('#wf-save')?.innerText.includes('Saved')`, "the save");
+// The page's requests whose body or address matches, answered `ms` later than the program answers them, `times` times.
+const slow = (match, ms, times = 1) => b.evaluate(`(() => {
+  const f = window.__fetch ?? window.fetch; window.__fetch = f; let left = ${times};
+  window.fetch = async (u, o) => {
+    const r = await f(u, o);
+    if (left > 0 && (${match})(String(u), o?.method ?? "GET", String(o?.body ?? ""))) { left--; await new Promise((ok) => setTimeout(ok, ${ms})); }
+    return r;
+  };
+})()`);
+const head = (id, name) => `schema: 1\nid: ${id}\nname: ${name}\nstart: draft\n\nsteps:\n`;
+const STEPS = `  - id: draft
+    name: Draft
+    category: active
+    outcomes:
+      next: check
+  - id: check
+    name: Check
+    category: active
+  - id: tidy
+    name: Tidy
+    category: active
+    on:
+      turn_end:
+        - move_to: gone
+  - id: gone
+    name: Gone
+    category: done
+`;
+// A workflow of the built-in organization, written through the API and opened on the page.
+const fresh = async (id, text = head(id, id) + STEPS) => {
+  await post("/api/orgs/default/workflows", { text });
+  await b.goto(`${w.url}#workflows/default/${id}`);
+  await b.wait(node("draft"), 20000);
+  await sleep(300);
+};
+let org2 = "letters-desk";
+// Each part on its own: one that breaks is counted, and the next still runs.
+const part = async (what, fn) => { try { await fn(); } catch (e) { ok(false, `${what} ran to its end`, e.stack ?? String(e)); } };
+try {
+  await part("a late reading", async () => {
+    // A late reading of an older text is dropped: it would put back the steps as they were before a later change, and the
+    // next step added would take an id used already.
+    await fresh("late-reading");
+    await slow(`(u, m, body) => body.includes('"check":true')`, 2500);
+    await b.click("#wf-add-step");
+    await b.wait(node("new-step"));
+    await sleep(700); // the check of this text is asked, and its answer held back
+    await b.click("#wf-add-step");
+    await b.wait(node("new-step-2"));
+    await sleep(3200); // the held answer comes back, after the answer about the newer text
+    ok(await b.visible(node("new-step-2")), "a reading of an older text that comes back late does not take away a step added since");
+    await b.click("#wf-add-step");
+    await b.wait(node("new-step-3"), 5000).catch(() => {});
+    await b.click("#wf-save");
+    await saved().catch(() => {});
+    const late = await view("late-reading");
+    ok(JSON.stringify(late.workflow?.steps.map((s) => s.id)) === JSON.stringify(["draft", "check", "tidy", "gone", "new-step", "new-step-2", "new-step-3"]),
+      "the next step added takes a new id, and Save writes all three", late.text);
+  });
+} catch (e) { await w.done(e); }
+await w.done();
