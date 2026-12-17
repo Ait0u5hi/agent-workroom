@@ -385,6 +385,14 @@ impl Engine {
             ));
         }
         self.not_while_flowing(task_id)?;
+        // An item that came from outside runs nothing until the person has read it and let it in: a start would
+        // give its text to an agent all the same.
+        if actions::Flow::of(&task).waiting_for_person() == "held" {
+            return Err(no(
+                409,
+                "this item came from outside and waits for you to let it in: read it, then press Let it in",
+            ));
+        }
         let sid = self.worktree_and_session(task_id, "person")?;
         if let Err(e) = self.begin_turn(sid, task["prompt"].as_str().unwrap_or(""), "person") {
             self.note(

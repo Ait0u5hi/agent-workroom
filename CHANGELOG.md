@@ -4,6 +4,20 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An item that came in by a webhook can no longer be started while it waits to be let in. Start had run the
+  request's text on an agent with the item still held, which the docs allowed; that is reversed. Held items are in
+  Needs you and its count, and the item's page shows the request's data to read before Let it in.
+- An item on a workflow of your own starts by moving it to a step: its bar offers "Start: move to" the first step
+  with an agent, and the plain start, which runs the agent on the item's text outside the workflow's steps, is now
+  "Run the agent here" in the item's details instead of the main button.
+- A message that waits for an item that is then merged, discarded or moved into a final step is closed as dropped,
+  with why, instead of waiting for good.
+- Settings: "More agents to choose for a task" can be added to when nothing is set; it showed "none" as an item and
+  saving refused it.
+- A refusal shown while a dialog is open is shown above the dialog, not blurred behind it.
+- A webhook made for a project of another organization stays in view: the page shows every organization.
+- Choosing an example in New workflow fills in its name, so Make it works in one click.
+- On a phone, a task's long title stays on one line again, so the reply box is not pushed under the tab bar.
 - Bringing main into a branch stops on fewer conflicts. `CHANGELOG.md` merges by union (`.gitattributes`), so two
   pull requests' new lines are both kept, and `scripts/merge_main.sh` builds the page's `ui.js`, `ui.css` and
   `ui-licences.txt` again from the merged source when they are all that conflicts. GitHub folds those built files in

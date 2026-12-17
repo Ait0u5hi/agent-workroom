@@ -857,6 +857,7 @@ impl Engine {
             "state",
             json!({"state": state, "note": task["note"], "step": to}),
         );
+        self.messages_to_ended(task_id);
         Ok(
             json!({"ok": true, "step": to, "from": from, "again": again, "visits": count, "task": self.row("tasks", task_id)?}),
         )

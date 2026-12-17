@@ -11,7 +11,7 @@ usage: flow.py WORKROOM [--keep] [--jobs N] [--only PART]     exit 0 = every che
        --jobs N runs the later parts N - 1 at a time beside the first walk, each in a process and a Workroom of its own.
        `workroom-fence` must lie beside WORKROOM.
 """
-import json, os, pathlib, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
 
 WORKROOM = str(pathlib.Path(sys.argv[1]).resolve())
 FAKE = str(pathlib.Path(__file__).resolve().parent / "fake_claude.py")
@@ -106,6 +106,8 @@ def processes_of(home, server=None):
     """Every process on this machine whose command line names this run's home folder (its fences and agents),
     but for the Workroom that serves it, when one is named."""
     found = []
+    # The home folder as a whole name: one run's home ("h2") must not match another's that starts with it ("h25").
+    named = re.compile(re.escape(str(home)) + r"(?=[/\s=:\0]|$)")
     for d in pathlib.Path("/proc").iterdir():
         if not d.name.isdigit() or int(d.name) in (os.getpid(), server and server.proc.pid):
             continue
@@ -119,7 +121,7 @@ def processes_of(home, server=None):
             env = (d / "environ").read_bytes().decode(errors="replace")
         except OSError:
             env = ""
-        if str(home) in cmd or str(home) in env:
+        if named.search(cmd) or named.search(env):
             found.append((int(d.name), cmd[:160]))
     return found
 
@@ -2768,6 +2770,11 @@ def intake(base, others):
                   f"{taken} {unsigned} {state} {hooks_api}")
         h2.kill(signal.SIGTERM)
 
+        # Start is not a way round the hold: the item's text would go to an agent nobody let in.
+        s, said = h.call("POST", f"/api/tasks/{t2}/start")
+        check(s == 409 and "let it in" in said.get("error", "") and h.task(t2)["sessions"] == [] and h.task(t2)["workflow"]["held"] is True,
+              "a held item is not started by Start: it waits to be let in, with no agent and no worktree", f"{s} {said}")
+
         # The person lets a held item go: its step runs now, as the person's act.
         s, said = h.call("POST", f"/api/tasks/{t2}/release")
         v = h.wait(t2, lambda v: idle(v) and rested(v), secs=60)
@@ -5311,6 +5318,17 @@ def messages(base, others):
           "an agent that sends but is not messaged sends notes, and cannot ask for an answer", str(says(v)[-2:]))
     v = turn(listener, f'wr send_message {{"to": {qa}, "text": "say from the listener"}}')
     check(any("does not send messages" in x for x in says(v)), "an agent that is messaged but does not send is refused, though it calls the tool", str(says(v)[-1:]))
+
+    # An item that ends with a message still waiting for it: the message is closed, and the sender's item hears why.
+    ends = started(project, "Ends unread")
+    v = turn(sec, f'wr send_message {{"to": {ends}, "text": "say never read"}}')
+    unread = said_json(v).get("id")
+    h.ok("POST", f"/api/tasks/{ends}/discard")
+    m = [x for x in h.ok("GET", f"/api/tasks/{sec}/messages")["messages"] if x["id"] == unread]
+    closed = [e for e in h.ok("GET", "/api/record")["entries"] if e["action"] == "message.drop" and e["detail"].get("message") == unread]
+    check(m and m[0]["state"] == "dropped" and "ended before" in m[0]["why"] and h.ok("GET", f"/api/tasks/{ends}/messages")["waiting"] == 0
+          and closed and closed[0]["actor"] == "workroom",
+          "a message that waits for an item that is discarded is closed as dropped, with why, in the record as Workroom's", str(m)[:300] + str(closed)[:300])
 
     # Off: no server, no tools.
     h.ok("POST", "/api/settings", {"key": "messages.reach", "value": "off"})

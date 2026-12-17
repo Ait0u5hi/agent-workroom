@@ -15,7 +15,7 @@ import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { CATEGORY_DOT, workflowPlace } from "../lib/workflows";
 
-type FlowStep = { id: string; name: string; category: string; manual: boolean; final: boolean };
+type FlowStep = { id: string; name: string; category: string; manual: boolean; final: boolean; agent?: string | null };
 
 const RUNNING_WORDS: Record<string, string> = {
   start_agent: "its agent is working", run_command: "it runs a command", actions: "it carries out the step's actions",
@@ -38,6 +38,9 @@ export function FlowBar({ id, task, flow }: { id: number; task: any; flow: any }
   const offered: { word: string; to: string }[] = open && !flow.busy ? flow.offered ?? [] : [];
   const moveTo = steps.filter((s) => s.manual && s.id !== flow.step?.id);
   const asked = flow.waiting && !flow.needs_person && !flow.held;
+  // An item not started yet starts by moving to a step: the first one in the file that a person may move it to and
+  // that has an agent of its own is offered as the start. The others stay in Move to.
+  const first = task.state === "new" && idle && !flow.held ? moveTo.find((s) => !!s.agent && !s.final) : undefined;
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     setBusyHere(true);
     try { return await act(fn, ok); } finally { setBusyHere(false); }
@@ -79,6 +82,12 @@ export function FlowBar({ id, task, flow }: { id: number; task: any; flow: any }
       )}
       {open && (flow.held || offered.length > 0 || flow.can_run_again || (idle && moveTo.length > 0)) && (
         <div className="flex flex-wrap items-center gap-2">
+          {first && (
+            <Button id="t-flow-start" size="sm" className="wb-press h-8 rounded-full" disabled={busyHere}
+              title={`Move the item to ${first.name || first.id}: that step's prompt and agent take it from there`} onClick={() => void move(first.id)}>
+              <Play />Start: move to {first.name || first.id}
+            </Button>
+          )}
           {flow.held && (
             <Button id="t-flow-release" size="sm" className="wb-press h-8 rounded-full" disabled={busyHere} onClick={() => void release()}><Play />Let it in</Button>
           )}
@@ -89,7 +98,7 @@ export function FlowBar({ id, task, flow }: { id: number; task: any; flow: any }
               {o.word}<ArrowRight className="size-3.5" aria-hidden /><span className="font-sans">{name(o.to)}</span>
             </Button>
           ))}
-          {!flow.held && !asked && flow.can_run_again && (
+          {!flow.held && !asked && !first && flow.can_run_again && (
             <Button id="t-flow-again" size="sm" variant={flow.needs_person ? "default" : "outline"} className="wb-press h-8 rounded-full" disabled={busyHere}
               title="Enter this step once more: its prompt, its agent and its actions, as when the item first came in" onClick={() => void again()}>
               <RotateCw />Run this step again
