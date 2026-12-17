@@ -75,7 +75,7 @@ def messages(base, others):
     check("the note came" in says(v), "the note is given to the recipient's next turn, as words it reads", str(says(v)[-3:]))
     given = [m for m in h.ok("GET", f"/api/tasks/{qa}/messages")["messages"] if m["id"] == note]
     check(given and given[0]["state"] == "delivered", "the note is marked given", str(given))
-    entries = h.ok("GET", "/api/record")["entries"]
+    entries = h.entries()
     send = [e for e in entries if e["action"] == "message.send" and e["detail"]["message"] == note]
     deliver = [e for e in entries if e["action"] == "message.deliver" and e["detail"].get("message") == note]
     check(send and send[0]["detail"]["from"]["item"] == sec and send[0]["detail"]["to"]["item"] == qa and send[0]["detail"]["text"] == "say the note came"
@@ -143,7 +143,7 @@ def messages(base, others):
     m = [x for x in h.ok("GET", f"/api/tasks/{again['to_task']}/messages")["messages"] if x["id"] == again["id"]][0]
     check(status == 200 and m["state"] == "dropped" and status2 != 200 and idle(h.task(sec)) and idle(h.task(qa)),
           "a message the person drops is given to nobody, and cannot be let go afterwards", f"{status} {dropped} {status2} {m['state']}")
-    entries = h.ok("GET", "/api/record")["entries"]
+    entries = h.entries()
     by_person = [(e["action"], e["detail"].get("message")) for e in entries if e["action"] in ("message.release", "message.drop")]
     check(by_person == [("message.release", held["id"]), ("message.drop", again["id"])]
           and all(e["actor"] == "person" for e in entries if e["action"] in ("message.release", "message.drop")),
@@ -167,7 +167,7 @@ def messages(base, others):
           "the answering agent is told its answer goes to the waiting call, not that it was given already", told_answerer)
     time.sleep(1)
     v = h.wait(asker, idle)
-    entries = h.ok("GET", "/api/record")["entries"]
+    entries = h.entries()
     check(len(v["turns"]) == before + 1 and any(e["action"] == "message.deliver" and e["detail"].get("how") == "reply_wait" for e in entries),
           "the answer started no turn of its own, and the record says it was given to the waiting call", str(len(v["turns"]) - before))
     v = turn(asker, f'wr send_message {{"to": {answerer}, "text": "say not answering", "needs_reply": true, "wait_seconds": 60}}')
@@ -201,7 +201,7 @@ def messages(base, others):
     check(any("not reached" in x for x in says(v)), "the stand-in gives up on its waiting call at its own limit", str(says(v)[-3:]))
     v = h.wait(asker, lambda v: idle(v) and any("the late answer came" in x for x in says(v)), secs=90)
     late = [m for m in h.ok("GET", f"/api/tasks/{asker}/messages")["messages"] if m["dir"] == "in" and "the late answer came" in m["text"]]
-    hows = [e["detail"].get("how") for e in h.ok("GET", "/api/record")["entries"]
+    hows = [e["detail"].get("how") for e in h.entries()
             if late and e["action"] == "message.deliver" and e["detail"].get("message") == late[0]["id"]]
     check(any("the late answer came" in x for x in says(v)) and late and late[0]["state"] == "delivered" and hows and "reply_wait" not in hows,
           "an answer that comes after the program gave up on its call is not taken by that call: the asking agent reads it",
@@ -280,7 +280,7 @@ def messages(base, others):
     unread = said_json(v).get("id")
     h.ok("POST", f"/api/tasks/{ends}/discard")
     m = [x for x in h.ok("GET", f"/api/tasks/{sec}/messages")["messages"] if x["id"] == unread]
-    closed = [e for e in h.ok("GET", "/api/record")["entries"] if e["action"] == "message.drop" and e["detail"].get("message") == unread]
+    closed = [e for e in h.entries("message.drop") if e["detail"].get("message") == unread]
     check(m and m[0]["state"] == "dropped" and "ended before" in m[0]["why"] and h.ok("GET", f"/api/tasks/{ends}/messages")["waiting"] == 0
           and closed and closed[0]["actor"] == "workroom",
           "a message that waits for an item that is discarded is closed as dropped, with why, in the record as Workroom's", str(m)[:300] + str(closed)[:300])

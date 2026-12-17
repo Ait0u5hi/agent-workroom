@@ -49,7 +49,7 @@ def workflow_examples(base, others):
         (root / "prompts").write_text("not a folder\n")
         before = files()
         status, said = add("late-failure")
-        agent_rec = [(e["action"], e["detail"].get("id")) for e in h.ok("GET", "/api/record?limit=2000")["entries"] if e["action"].startswith("named_agent.")]
+        agent_rec = [(e["action"], e["detail"].get("id")) for e in h.entries(prefix="named_agent.")]
         check(status >= 400 and files() == before
               and sorted(agent_rec) == sorted([("named_agent.add", "builder"), ("named_agent.add", "reviewer"), ("named_agent.remove", "builder"), ("named_agent.remove", "reviewer")]),
               "an example that fails after some of its files were written takes them back, and the record has both",

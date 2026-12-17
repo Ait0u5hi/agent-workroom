@@ -67,7 +67,7 @@ def workflows(base, others):
         h = Workroom(base / "h-wf", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
         pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-wf-a"))})["id"]
         pb = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-wf-b"))})["id"]
-        moves = lambda task: [e for e in h.ok("GET", f"/api/record?task={task}")["entries"] if e["action"] == "task.move"]
+        moves = lambda task: h.entries("task.move", task=task)
         row = lambda task: h.task(task)["task"]
 
         # With no file: the built-in workflow, whose steps follow the task.
@@ -325,7 +325,7 @@ def workflows(base, others):
               "a task made on a workflow goes on after its file is deleted, and its board is still shown", str(board["problem"]))
 
         # The record: every change of a workflow, by the person, with the organization; a removed one's text.
-        entries = h.ok("GET", "/api/record?limit=2000")["entries"]
+        entries = h.entries()
         acts = [(e["action"], e["actor"], e["subject"], e["detail"].get("org")) for e in entries if e["action"].startswith(("workflow.", "project.workflow")) and e["actor"] == "person"]
         check(acts == [("workflow.add", "person", "workflow/default/build", "default"), ("workflow.layout", "person", "workflow/default/build", "default"),
                        ("workflow.layout", "person", "workflow/default/build", "default"), ("project.workflow", "person", f"project/{pb}", "default"),
@@ -353,7 +353,7 @@ def workflows(base, others):
               "a workflow names agents and prompts of its own organization, and is a workflow of that organization only", str(said))
 
         # A workflow file changed by hand is in the record once, with its text.
-        changes = lambda id: [e for e in h.ok("GET", "/api/record?limit=5000")["entries"] if e["action"] == "workflow.change" and e["detail"]["id"] == id]
+        changes = lambda id: [e for e in h.entries("workflow.change") if e["detail"]["id"] == id]
         sha_of = lambda text: hashlib.sha256(text.encode()).hexdigest()
         first = workflow_yaml("handmade", "todo", step_yaml("todo", "To do", "backlog", outcomes={"done": "finished"}), step_yaml("finished", "Finished", "done"))
         made = h.ok("POST", "/api/orgs/default/workflows", {"text": first})

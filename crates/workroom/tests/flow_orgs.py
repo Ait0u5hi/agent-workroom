@@ -80,7 +80,7 @@ def orgs(base, others):
               "a task of another organization is told none of them", str(says(v))[-300:])
 
         # The record: which organization, and an agent's name with its organization outside the built-in one.
-        entries = h.ok("GET", "/api/record?limit=2000")["entries"]
+        entries = h.entries()
         mine = [e for e in entries if e["subject"] == f"task/{t['id']}"]
         theirs = [e for e in entries if e["subject"] == f"task/{other}"]
         create = [e for e in mine if e["action"] == "task.create"][0]
@@ -165,7 +165,7 @@ def orgs(base, others):
         gone = h.ok("POST", "/api/orgs/newsroom/remove")
         check(gone["left"] is True and not (folder / "org.md").exists() and not (folder / "agents").exists() and (folder / "workflows" / "mine.md").exists(),
               "removing takes its org.md and its named agents, and leaves what else the person keeps in the folder", str(gone))
-        removed = [e for e in h.ok("GET", "/api/record?limit=2000")["entries"] if e["action"] == "org.remove"][0]
+        removed = h.entries("org.remove")[0]
         files = {f["file"]: f["text"] for f in removed["detail"]["files"]}
         check(removed["actor"] == "person" and removed["detail"]["org"] == "newsroom" and files.get("orgs/newsroom/org.md") == good
               and "editor-rule" in files.get("orgs/newsroom/agents/editor.md", ""),

@@ -195,13 +195,13 @@ def api_keys(base, others):
 
         # Where the key is, on this machine: its own file and nowhere else.
         holds = lambda text: [k for k in (key, second) if k in text]
-        api_text = "".join(json.dumps(h.ok("GET", path)) for path in ("/api/accounts", "/api/record", f"/api/tasks/{tk}", "/api/state", "/api/settings", "/api/consent"))
+        api_text = "".join(json.dumps(h.ok("GET", path)) for path in ("/api/accounts", "/api/record?limit=100000", f"/api/tasks/{tk}", "/api/state", "/api/settings", "/api/consent"))
         on_disk = sorted(str(p.relative_to(base)) for top in (home, cfg.parent, repo) for p in top.rglob("*")
                          if p.is_file() and not p.is_symlink() and holds(p.read_bytes().decode(errors="replace")))
         check(not holds(api_text) and on_disk == ["h-key/keys/anth.json", "h-key/keys/gate.json"],
               "no answer of the API holds a key, and on disk a key is in its own file and nowhere else: not the settings, the record, the database or a session's files",
               f"api: {len(holds(api_text))} disk: {on_disk}")
-        entries = [e for e in h.ok("GET", "/api/record")["entries"] if e["action"].startswith("account.key.")]
+        entries = h.entries(prefix="account.key.")
         check([(e["action"], e["detail"]["account"], e["detail"]["last4"], e["detail"]["via"]) for e in entries]
               == [("account.key.set", "gate", "Wx9z", "page"), ("account.key.set", "anth", "Qr7s", "terminal")]
               and all(e["actor"] == "person" and e["detail"]["header"] == "x-api-key" for e in entries),
@@ -245,7 +245,7 @@ def api_keys(base, others):
         vk = h.wait(tk, lambda v: idle(v) and len(v["turns"]) == 4)
         asked_after = len(server.asked)
         check(gone["key"] == {"set": False, "usable": False} and not file.exists() and any(x.startswith("model server not reached") for x in says(vk)[-2:])
-              and [e["detail"]["last4"] for e in h.ok("GET", "/api/record")["entries"] if e["action"] == "account.key.remove"] == ["Wx9z"],
+              and [e["detail"]["last4"] for e in h.entries("account.key.remove")] == ["Wx9z"],
               "a removed key is gone from the disk and from the running task's next request, and the record says it was removed", str(gone) + str(says(vk)[-2:]))
         removed = h.ok("POST", "/api/accounts/anth/remove")
         check("Its key is removed" in removed["said"] and list(folder.iterdir()) == [] and asked_after == len(server.asked),

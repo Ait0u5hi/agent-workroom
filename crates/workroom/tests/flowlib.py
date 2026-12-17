@@ -86,6 +86,18 @@ class Workroom:
         raise AssertionError(f"timed out on task {tid}: state={view['task']['state']} note={view['task']['note']!r} "
                              f"pending={len(view['permissions'])} last={[(e['kind'], e['data']) for e in view['events'][-4:]]}")
 
+    def entries(self, action=None, task=None, prefix=None, limit=100000):
+        """The record's entries, oldest first: all of them, or a task's (`task`), of one action (`action`) or of the
+        actions whose names start with `prefix`. The API gives the newest 500 unless asked for more, which would drop
+        older entries without a word, so this asks for `limit`."""
+        query = f"?limit={limit}" + (f"&task={task}" if task is not None else "")
+        return [e for e in self.ok("GET", "/api/record" + query)["entries"]
+                if (action is None or e["action"] == action) and (prefix is None or e["action"].startswith(prefix))]
+
+    def acted(self, task, name):
+        """The record's `workflow.action` entries of a task for one action of its workflow (start_agent, run_command...)."""
+        return [e for e in self.entries("workflow.action", task=task) if e["detail"]["action"] == name]
+
     def kill(self, sig=signal.SIGKILL):
         self.proc.send_signal(sig)
         self.proc.wait(timeout=10)
@@ -148,7 +160,7 @@ def new_repo(path):
 
 
 def record_of(h, task, action):
-    return [e["detail"] for e in h.ok("GET", f"/api/record?task={task}")["entries"] if e["action"] == action]
+    return [e["detail"] for e in h.entries(action, task=task)]
 
 
 def answer_all(h, tid, decision="allow"):

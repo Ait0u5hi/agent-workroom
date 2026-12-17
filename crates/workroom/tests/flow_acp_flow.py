@@ -93,7 +93,7 @@ def acp_flow(base, others):
         r = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Read it", "prompt": "say Findings: none worth holding the change.\nsay OUTCOME: approve", "workflow": "acp-review"})["id"]
         h.ok("POST", f"/api/tasks/{r}/move", {"step": "review"})
         v = h.wait(r, lambda v: v["task"]["step"] == "passed" and rested(v))
-        moved = [(e["actor"], e["detail"]["to"], e["detail"].get("word", "")) for e in h.ok("GET", f"/api/record?task={r}")["entries"] if e["action"] == "task.move"]
+        moved = [(e["actor"], e["detail"]["to"], e["detail"].get("word", "")) for e in h.entries("task.move", task=r)]
         check(moved == [("person", "review", ""), ("workflow:default/acp-review", "passed", "approve")] and len(v["sessions"]) == 1 and v["task"]["state"] == "idle",
               "an ACP agent at a review step of the person's workflow: the outcome it reports is read, and moves the item where the step says", str(moved))
         # The same step with access: read: the agent's working folder is read-only whatever protocol it speaks, its

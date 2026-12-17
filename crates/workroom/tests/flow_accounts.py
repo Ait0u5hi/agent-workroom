@@ -36,7 +36,7 @@ def accounts(base, others):
         check(added["account"]["sign_in_command"] == command and command in added["said"]
               and '[accounts.b]\nkind = "claude"\nlabel = "Second plan"\nlogin_dir = "~/logins/b"\n' in cfg.read_text(),
               "a new account is a table of the settings file, and the answer gives the command that signs it in", str(added)[:400])
-        entries = [e for e in h.ok("GET", "/api/record")["entries"] if e["action"] == "settings.account.add"]
+        entries = h.entries("settings.account.add")
         check(len(entries) == 1 and entries[0]["actor"] == "person" and entries[0]["detail"]["id"] == "b" and entries[0]["detail"]["login_dir"] == "~/logins/b",
               "the new account is in the record, by the person", str(entries)[:400])
         status, said = h.call("POST", "/api/accounts", {"id": "b", "kind": "claude", "login_dir": "~/logins/c"})
@@ -117,7 +117,7 @@ def accounts(base, others):
         on = h.ok("POST", "/api/accounts/b/offer", {"offer": True})
         again = h.ok("GET", "/api/consent")
         check('kinds = "b"' in cfg.read_text() and on["consent_needed"] is False and again["accepted"] is True
-              and [e["detail"]["key"] for e in h.ok("GET", "/api/record")["entries"] if e["action"] in ("settings.set", "settings.unset")][-2:] == ["agent.kinds", "agent.kinds"],
+              and [e["detail"]["key"] for e in h.entries() if e["action"] in ("settings.set", "settings.unset")][-2:] == ["agent.kinds", "agent.kinds"],
               "offering it again names it in agent.kinds, in the record as a change of the setting; \"Before you start\", accepted with it offered, is not asked again",
               json.dumps({"file": cfg.read_text()[-200:], "consent_needed": on.get("consent_needed"), "accepted": again["accepted"]}))
         refused = [h.call("POST", "/api/accounts/claude/offer", {"offer": False}), h.call("POST", "/api/accounts/nobody/offer", {"offer": True}),
@@ -188,7 +188,7 @@ def accounts(base, others):
         check(status == 400 and "default login" in said.get("error", ""), "a kind's own default login is not removed", str(said))
         h.ok("POST", "/api/accounts/b/remove")
         text = cfg.read_text()
-        actions = [e["action"] for e in h.ok("GET", "/api/record")["entries"] if e["action"].startswith("settings.account.") and e["detail"].get("id") == "b"]
+        actions = [e["action"] for e in h.entries(prefix="settings.account.") if e["detail"].get("id") == "b"]
         check("accounts" not in text and 'kinds = "b"' not in text and sorted(actions) == ["settings.account.add", "settings.account.change", "settings.account.remove"]
               and second.read_text() == "sign-in of b\n",
               "removing the account takes it out of the file and of agent.kinds, is in the record, and leaves its login folder alone", text)

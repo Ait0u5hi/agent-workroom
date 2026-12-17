@@ -16,7 +16,6 @@ def prompt_files(base, others):
     (root / "agents").mkdir(parents=True)
     (root / "agents" / "writer.md").write_text("---\nname: Writer\nkind: claude\n---\nwrite-rule\n")
     h = Workroom(base / "h-pf", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
-    record = lambda action: [e for e in h.ok("GET", "/api/record?limit=2000")["entries"] if e["action"] == action]
 
     empty = h.ok("GET", "/api/orgs/default/prompts")
     check(empty["prompts"] == [] and empty["folder"] == "prompts" and empty["max_bytes"] == 16384,
@@ -25,7 +24,7 @@ def prompt_files(base, others):
     # Written where there was none: the folder is made, and the record has the text.
     made = h.ok("POST", "/api/orgs/default/prompts", {"path": "prompts/make.md", "text": "Make it.\n", "new": True})
     check(made["made"] is True and made["sha"] == sha("Make it.\n") and (root / "prompts" / "make.md").read_text() == "Make it.\n"
-          and [(e["actor"], e["subject"], e["detail"]["text"], e["detail"]["was"]) for e in record("prompt.write")]
+          and [(e["actor"], e["subject"], e["detail"]["text"], e["detail"]["was"]) for e in h.entries("prompt.write")]
           == [("person", "prompt/default/prompts/make.md", "Make it.\n", None)],
           "a new prompt is written under prompts/, and the record has its text", json.dumps(made)[:300])
     got, said = h.call("POST", "/api/orgs/default/prompts", {"path": "prompts/make.md", "text": "Other.\n", "new": True})
@@ -84,7 +83,7 @@ def prompt_files(base, others):
           "a file that is there is not written over by a change that names no version it was read at", str(said))
     same = h.ok("POST", "/api/orgs/default/prompts", {"path": "prompts/make.md", "text": "Make it.\n", "base_sha": one["sha"]})
     changed = h.ok("POST", "/api/orgs/default/prompts", {"path": "prompts/make.md", "text": "Make it well.\n", "base_sha": one["sha"]})
-    writes = record("prompt.write")
+    writes = h.entries("prompt.write")
     check(same.get("same") is True and changed["made"] is False and [u["step"] for u in changed["used_by"]] == ["make"]
           and (root / "prompts" / "make.md").read_text() == "Make it well.\n" and len(writes) == 2
           and writes[-1]["detail"]["was"] == sha("Make it.\n") and writes[-1]["detail"]["text"] == "Make it well.\n",
@@ -95,7 +94,7 @@ def prompt_files(base, others):
     pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-pf"))})["id"]
     tid = h.ok("POST", "/api/tasks", {"project_id": pa, "title": "Prompted", "prompt": "say hi", "workflow": "pf"})["id"]
     h.wait(tid, lambda v: v["task"]["state"] == "idle" and v["task"]["step"] == "make")
-    told = [e for e in h.ok("GET", "/api/record?limit=2000")["entries"] if e["action"] == "workflow.prompt"]
+    told = h.entries("workflow.prompt")
     check([e["detail"]["text"] for e in told] == ["Make it well.\n"], "the step's agent is told the prompt as it was last saved", json.dumps(told)[:300])
 
     # Removed: not while a step names it; then gone, with its text in the record.
@@ -106,7 +105,7 @@ def prompt_files(base, others):
           and h.call("POST", "/api/orgs/default/prompts/remove", {"path": "prompts/none.md"})[0] == 404,
           "only an existing file under prompts/ is removed")
     gone = h.ok("POST", "/api/orgs/default/prompts/remove", {"path": "prompts/notes.txt"})
-    removed = record("prompt.remove")
+    removed = h.entries("prompt.remove")
     check(gone["ok"] and not (root / "prompts" / "notes.txt").exists() and [(e["subject"], e["detail"]["text"]) for e in removed]
           == [("prompt/default/prompts/notes.txt", "loose\n")],
           "a prompt no step names is removed, and the record keeps its text", json.dumps(removed)[:300])

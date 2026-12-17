@@ -13,7 +13,6 @@ def budgets(base, others):
         home = base / "h-bud"
         h = Workroom(home, {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
         project = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-bud"))})["id"]
-        entries = lambda action, task=None: [e for e in h.ok("GET", "/api/record" + (f"?task={task}&limit=2000" if task else "?limit=2000"))["entries"] if e["action"] == action]
         notes = lambda v: [e["data"] for e in v["events"] if e["kind"] == "note" and "budget" in e["data"]]
         def meter(where="1=1"):
             db = sqlite3.connect(f"file:{home / 'workroom.db'}?mode=ro", uri=True)
@@ -40,7 +39,7 @@ def budgets(base, others):
         check(r.get("model") == "stand-in-model" and (r["input_tokens"], r["output_tokens"], r["cache_read_tokens"], r["cache_write_tokens"]) == (12, 300, 2188, 500)
               and abs(r["cost_usd"] - 0.001) < 1e-9 and r["no_cost"] == "" and r["no_tokens"] == "",
               "the row holds what the program's result reported: tokens in, out and of the cache, the cost in dollars, the model", str(r))
-        end = entries("turn.end", t)[-1]["detail"]
+        end = h.entries("turn.end", task=t)[-1]["detail"]
         check(end["usage"] == {"model": "stand-in-model", "input_tokens": 12, "output_tokens": 300, "cache_read_tokens": 2188, "cache_write_tokens": 500,
                                "cost_usd": 0.001, "no_cost": "", "no_tokens": ""} and end["account"] == "claude",
               "the record's entry of the turn's end holds the same", str(end)[:500])
@@ -92,7 +91,7 @@ def budgets(base, others):
         check('[budgets.org-usd]\nscope = "org:default"\nmeasure = "usd"\nlimit = 1\nperiod = "month"\ntz = "UTC"\n' in cfg.read_text()
               and added["budget"] == {"id": "org-usd", "scope": "org:default", "measure": "usd", "limit": 1.0, "period": "month", "tz": "UTC", "warn_at": 80},
               "a new budget is a table of the settings file", cfg.read_text() + str(added))
-        e = entries("settings.budget.add")
+        e = h.entries("settings.budget.add")
         check(len(e) == 1 and e[0]["actor"] == "person" and e[0]["detail"]["id"] == "org-usd" and e[0]["detail"]["limit"] in (1, 1.0, "1"),
               "the new budget is in the record, by the person", str(e)[:300])
         status, said = h.call("POST", "/api/budgets", {"id": "org-usd", "scope": "item", "measure": "usd", "limit": 1, "period": "day"})
@@ -106,24 +105,24 @@ def budgets(base, others):
 
         # Past warn_at the turn starts and the item is told once; at the limit no turn starts.
         v = say(t, "cost 0.55")
-        check(notes(v) == [] and entries("budget.warn") == [], "under warn_at nothing is said", str(notes(v)))
+        check(notes(v) == [] and h.entries("budget.warn") == [], "under warn_at nothing is said", str(notes(v)))
         v = say(t, "cost 0.05")       # 80.1% before this turn
         warned = [n for n in notes(v) if n["budget"].get("warn")]
-        e = entries("budget.warn", t)
+        e = h.entries("budget.warn", task=t)
         check(len(warned) == 1 and "80% used" in warned[0]["text"] and "The turn starts" in warned[0]["text"] and v["turns"][-1]["state"] == "done"
               and len(e) == 1 and e[0]["actor"] == "workroom" and e[0]["detail"]["budget"] == "org-usd" and abs(e[0]["detail"]["spent"] - 0.801) < 1e-9
               and e[0]["detail"]["percent"] == 80.1 and e[0]["detail"]["limit"] in (1, 1.0),
               "past warn_at the turn starts, a warning is shown on the item and written to the record", str(warned) + str(e)[:300])
         check(budget("org-usd")["state"] == "warn", "the budget says it is past its warning")
         v = say(t, "cost 0.2")        # 85.1% before this turn; 105.1% after it
-        check(len([n for n in notes(v) if n["budget"].get("warn")]) == 1 and len(entries("budget.warn")) == 1 and v["turns"][-1]["state"] == "done",
+        check(len([n for n in notes(v) if n["budget"].get("warn")]) == 1 and len(h.entries("budget.warn")) == 1 and v["turns"][-1]["state"] == "done",
               "the warning comes once in the period, not before every turn")
         b = budget("org-usd")
         check(b["state"] == "stopped" and b["percent"] == 105.1 and len(v["turns"]) == 5,
               "the turn that took the budget past its limit ran to its end: no running turn is ended for a budget", str(b))
         status, said = h.call("POST", f"/api/tasks/{t}/prompt", {"text": "say more"})
         v = h.task(t)
-        e = entries("budget.stop", t)
+        e = h.entries("budget.stop", task=t)
         stops = [n for n in notes(v) if n["budget"].get("stop")]
         check(status == 409 and "the budget org-usd" in said["error"] and "is used up: $1.05 of $1.00" in said["error"] and "POST" not in said["error"] and "/api/" not in said["error"]
               and "raise its limit in the settings file, or allow more turns past the budget org-usd" in said["error"]
@@ -142,12 +141,12 @@ def budgets(base, others):
         w = h.ok("POST", "/api/tasks", {"project_id": project, "title": "By a workflow", "prompt": "say built", "workflow": "auto"})["id"]
         h.ok("POST", f"/api/tasks/{w}/move", {"step": "build"})
         v = h.wait(w, lambda v: v["workflow"]["waiting"] and rested(v))
-        flags = entries("workflow.flag", w)
+        flags = h.entries("workflow.flag", task=w)
         check(v["workflow"]["needs_person"] is True and "could not be started" in v["workflow"]["why"] and "the budget org-usd" in v["workflow"]["why"]
               and v["turns"] == [] and v["task"]["step"] == "build" and len(flags) == 1 and flags[0]["actor"] == "workflow:default/auto"
               and "org-usd" in flags[0]["detail"]["why"],
               "a workflow's start_agent is refused too: no turn starts and the item is flagged for the person, with why", json.dumps(v["workflow"])[:500])
-        e = entries("budget.stop", w)
+        e = h.entries("budget.stop", task=w)
         check(len(e) == 1 and e[0]["detail"]["by"] == "workflow:default/auto", "that stop is in the record, by what asked for the turn", str(e)[:300])
 
         # A person lets more turns through, or raises the limit. Nobody else does.
@@ -156,7 +155,7 @@ def budgets(base, others):
         status, said = h.call("POST", "/api/budgets/none/allow", {"turns": 1})
         check(status == 404, "an allowance for a budget that is not there is refused", str(said))
         allowed = h.ok("POST", "/api/budgets/org-usd/allow", {"turns": 1})
-        e = entries("budget.allow")
+        e = h.entries("budget.allow")
         check(allowed["allowed_turns_left"] == 1 and len(e) == 1 and e[0]["actor"] == "person" and e[0]["detail"]["budget"] == "org-usd" and e[0]["detail"]["turns"] == 1
               and e[0]["detail"]["period_start"] == b["period_start"] and budget("org-usd")["state"] == "allowed",
               "POST /api/budgets/ID/allow lets more turns through in this period, and is in the record by the person", str(allowed) + str(e)[:300])
@@ -168,15 +167,15 @@ def budgets(base, others):
         status, said = h.call("POST", f"/api/tasks/{t}/prompt", {"text": "say not started"})
         v = h.task(t)
         check(status == 409 and "Workroom's own page" in said.get("error", "") and len(v["turns"]) == 5
-              and budget("org-usd")["allowed_turns_left"] == 1 and entries("budget.pass", t) == []
+              and budget("org-usd")["allowed_turns_left"] == 1 and h.entries("budget.pass", task=t) == []
               and not [n for n in notes(v) if n["budget"].get("pass")],
               "a turn let through that cannot start keeps the allowed turn, and no pass is in the record or on the item",
-              f"{status} {said} {budget('org-usd')} {entries('budget.pass', t)}"[:600])
+              f"{status} {said} {budget('org-usd')} {h.entries('budget.pass', task=t)}"[:600])
         h.ok("POST", f"/api/projects/{project}/settings", {"key": "agent.egress", "unset": True})
         h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
         v = say(t, "say allowed")
         passed = [n for n in notes(v) if n["budget"].get("pass")]
-        e = entries("budget.pass", t)
+        e = h.entries("budget.pass", task=t)
         check(len(v["turns"]) == 6 and v["turns"][-1]["state"] == "done" and len(passed) == 1 and "one you allowed" in passed[0]["text"]
               and len(e) == 1 and e[0]["detail"]["allowed_turns_left"] == 0,
               "an allowed turn starts past the limit, and says so on the item and in the record", str(passed) + str(e)[:300])
@@ -184,7 +183,7 @@ def budgets(base, others):
         check(status == 409 and budget("org-usd")["state"] == "stopped" and budget("org-usd")["allowed_turns_left"] == 0,
               "after the allowed turns the budget refuses again", str(said))
         raised = h.ok("POST", "/api/budgets/org-usd", {"limit": 50})
-        e = entries("settings.budget.change")
+        e = h.entries("settings.budget.change")
         check("limit = 50\n" in cfg.read_text() and 'tz = "UTC"' in cfg.read_text() and raised["budget"]["limit"] == 50 and len(e) == 1
               and e[0]["detail"]["was"]["limit"] in (1, 1.0) and e[0]["detail"]["limit"] in (50, 50.0),
               "raising the limit changes the table, keeps what was not named, and is in the record with what it was", cfg.read_text() + str(e)[:300])
@@ -217,7 +216,7 @@ def budgets(base, others):
               and h.call("POST", f"/api/tasks/{t}/prompt", {"text": "say x"})[0] == 409,
               "the allowed turn ran for that item alone, and the budget shows each item by itself", str(items)[:500])
         h.ok("POST", "/api/budgets/per-item/remove")
-        e = entries("settings.budget.remove")
+        e = h.entries("settings.budget.remove")
         check("per-item" not in cfg.read_text() and "[budgets.org-usd]" in cfg.read_text() and len(e) == 1 and e[0]["detail"]["id"] == "per-item"
               and len(say(t, "say x")["turns"]) == 8,
               "a removed budget is out of the file, in the record, and checked no more", cfg.read_text())
@@ -240,7 +239,7 @@ def budgets(base, others):
         h.ok("POST", f"/api/tasks/{o}/start")
         v = h.wait(o, idle)
         told = [n for n in notes(v) if n["budget"].get("unmeasured") == "other-usd"]
-        e = [x for x in entries("budget.unmeasured", o) if x["detail"]["budget"] == "other-usd"]
+        e = [x for x in h.entries("budget.unmeasured", task=o) if x["detail"]["budget"] == "other-usd"]
         check(v["turns"][-1]["state"] == "done" and len(told) == 1 and len(notes(v)) == 2 and "cannot count this turn, so it does not stop it" in told[0]["text"] and "no cost in US dollars" in told[0]["text"]
               and len(e) == 1 and e[0]["detail"]["budget"] == "other-usd" and "Agent Client Protocol" in e[0]["detail"]["why"],
               "its turn starts, and the item and the record are told that the budget cannot count it, with why", str(told) + str(e)[:300])
@@ -248,10 +247,10 @@ def budgets(base, others):
         r = meter(f"task_id = {o}")
         check(len(r) == 2 and all(x["cost_usd"] is None and x["input_tokens"] is None and x["output_tokens"] is None and x["account"] == "other" and x["kind"] == "acp"
                                   and "reported no cost" in x["no_cost"] and "reports no tokens" in x["no_tokens"] for x in r)
-              and [n["budget"].get("unmeasured") for n in notes(v)] == ["org-usd", "other-usd"] and len(entries("budget.unmeasured")) == 2,
+              and [n["budget"].get("unmeasured") for n in notes(v)] == ["org-usd", "other-usd"] and len(h.entries("budget.unmeasured")) == 2,
               "its turns are in the meter with cost and tokens unknown and the reason, never 0; each budget that counts them says so once in its period", str(r))
         b = budget("other-usd")
-        end = entries("turn.end", o)[-1]["detail"]["usage"]
+        end = h.entries("turn.end", task=o)[-1]["detail"]["usage"]
         check(b["spent"] is None and b["percent"] is None and b["state"] == "ok" and b["turns"] == 2
               and [(u["account"], u["turns"]) for u in b["unmeasured"]] == [("other", 2)] and "reported no cost" in b["unmeasured"][0]["why"]
               and end["cost_usd"] is None and end["no_cost"] == b["unmeasured"][0]["why"],
@@ -319,9 +318,9 @@ def budgets(base, others):
         sock.unlink(missing_ok=True)
         v = say(n, "say not started")
         last = v["turns"][-1]
-        back = entries("budget.return", n)
+        back = h.entries("budget.return", task=n)
         check(had and len(v["turns"]) == 2 and last["state"] == "failed" and meter(f"turn_id = {last['id']}")[0]["state"] == "not_started"
-              and left() == 1 and len(entries("budget.pass", n)) == 1 and len(back) == 1
+              and left() == 1 and len(h.entries("budget.pass", task=n)) == 1 and len(back) == 1
               and (back[0]["actor"], back[0]["detail"]["budget"], back[0]["detail"]["turn"], back[0]["detail"]["allowed_turns_left"]) == ("workroom", "net-item", last["id"], 1)
               and any(x["budget"].get("return") == "net-item" and "1 more may start" in x["text"] for x in notes(v)),
               "an allowed turn whose program never starts gives the allowed turn back: budget.return beside its budget.pass, and a note on the item",
@@ -329,7 +328,7 @@ def budgets(base, others):
         h.ok("POST", f"/api/projects/{pn}/settings", {"key": "agent.egress", "value": "example.org:443"})
         h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
         v = say(n, "say allowed")
-        check(v["turns"][-1]["state"] == "done" and left() == 0 and len(entries("budget.pass", n)) == 2,
+        check(v["turns"][-1]["state"] == "done" and left() == 0 and len(h.entries("budget.pass", task=n)) == 2,
               "the turn given back is used by the next turn that starts", str(v["turns"][-1])[:300])
         h.ok("POST", "/api/budgets/net-item/remove")
         check(h.ok("GET", "/api/record/verify?fresh=1")["ok"], "the record still verifies after all of it")

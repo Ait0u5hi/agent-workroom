@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The flow check reads the record of a task whole (`Workroom.entries`, `Workroom.acted`, `record_of`). Most of its
+  reads asked for the API's default, the newest 500 entries, so an older entry a check looked for could be missed
+  without a word.
 - Restart Workroom, refused while an agent or a check is at work, names those tasks by their titles ("an agent is
   working in “Fix the login”"). It named them by numbers such as T3, which the page no longer shows.
 - Workroom's unit tests write a program they then run through a child process, as the sandbox's tests do. Written

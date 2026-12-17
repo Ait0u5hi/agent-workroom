@@ -127,7 +127,7 @@ def team_chat(base, others):
     check(len(h.ok("GET", f"/api/rooms/{rid}")["lines"]) == n, "a message to an agent's own chat adds nothing to the room")
 
     # The record has the room, each message of the person's and each answer.
-    entries = h.ok("GET", "/api/record")["entries"]
+    entries = h.entries()
     acts = [e["action"] for e in entries if e["subject"] == f"room/{rid}"]
     make = next(e for e in entries if e["action"] == "room.make")
     check(acts.count("room.make") == 1 and acts.count("room.say") == 4 and acts.count("room.turn") >= 16 and acts.count("room.stop") == 1
