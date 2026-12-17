@@ -18,7 +18,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - A webhook made for a project of another organization stays in view: the page shows every organization.
 - Choosing an example in New workflow fills in its name, so Make it works in one click.
 - On a phone, a task's long title stays on one line again, so the reply box is not pushed under the tab bar.
-
+- The network proxy no longer joins a listed name to an address of this machine, a link-local address (a cloud's
+  metadata service) or a multicast one. Before, a listed domain whose DNS answer became 127.0.0.1 opened a tunnel to
+  this machine, Workroom's own page included, which trusts this user's programs without a password. An address
+  written in the list, or `localhost`, still reaches what it names. A network list that names the page's own port is
+  refused when a task would start, as a model server on it already was.
 - New workflow can start from an example. "Example: Build and review" (one agent builds, a second reads the change
   and approves or sends it back, then you decide) writes the workflow under the name you give it, with the named
   agents Builder and Reviewer and the prompt files `prompts/build.md` and `prompts/review.md` it names, the same files
