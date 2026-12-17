@@ -95,8 +95,9 @@ a program, and its status says what was wrong (`engine::not_found`, `bad_input`,
 | Status | When |
 |---|---|
 | 400 | The request is wrong as sent: a body that cannot be read, an id in the path that is not a number, a value that is refused, or a thing the body names that is not there (`there is no project 9`) |
-| 403 | It is not taken from where it came: another site, or a setting the page does not change |
+| 403 | It is not taken from where it came: another site (a change, or any request of the API that the browser says another site's page sent), or a setting the page does not change |
 | 404 | The path is no request of the API, or the thing the path names is not there: `there is no task 5`, `there is no organization "news"` (a text id in quotes). A read that names its thing in the query, as `GET /api/orgs/ORG/prompts?path=P` does, counts it as the path |
+| 408 | The request did not arrive in time: its head within 10 seconds of the connection, its body at some 16 KB a second (10 seconds at least), so that slow senders cannot hold every connection |
 | 409 | The request is right but cannot be done as things are now: an id taken, a thing in use, a file that cannot be used |
 
 Named agents are the one thing made with an id that is not refused when taken: their id is made from their name, so

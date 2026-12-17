@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Security: the page's server lets go of a request that does not arrive in time (408), so slow senders cannot hold
+  all its connections; page-password sign-ins are counted before they are checked and checked one at a time, so many
+  at once cannot pass the limits or take the machine's memory; and a request of the API that another site's page sent
+  (an image pointed at it) is refused.
 - Security: no text goes into the record with a sign-in token or key in it, whoever wrote it (an agent's message to
   another, your own words), and a token in an agent's message is taken out before it is kept or given. More kinds of
   keys are known by their shape (OpenAI project keys, GitHub server tokens, GitLab, Slack and Google API keys).

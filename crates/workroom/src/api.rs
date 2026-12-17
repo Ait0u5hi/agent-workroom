@@ -21,7 +21,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -119,12 +119,18 @@ fn read_request_for(
 ) -> Result<Request, (u16, &'static str)> {
     let mut data = Vec::new();
     let mut buf = [0u8; 4096];
+    // The head must come whole within HEAD_SECS of the connection, however slowly its bytes arrive: otherwise anyone
+    // who reaches the port could hold every one of the MAX_OPEN connections with a byte now and then.
+    let started = Instant::now();
     let head_end = loop {
         if let Some(at) = data.windows(4).position(|w| w == b"\r\n\r\n") {
             break at;
         }
         if data.len() > MAX_HEAD {
             return Err((431, "the request head is too long"));
+        }
+        if !wait_at_most(stream, started, HEAD_SECS) {
+            return Err((408, "the request took too long to arrive"));
         }
         match stream.read(&mut buf) {
             Ok(0) | Err(_) => return Err((400, "the request ended early")),
@@ -155,6 +161,7 @@ fn read_request_for(
         *too_large_for = Some(id.to_string());
         // What it sends is read and dropped, up to what any request may hold, so that the sender reads the answer
         // and not a connection that closed on it. Nothing of it is kept.
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(BODY_SECS)));
         let mut left = length
             .min(MAX_BODY)
             .saturating_sub(data.len() - head_end - 4);
@@ -173,7 +180,13 @@ fn read_request_for(
         return Err((413, "the request is too large: sign in first"));
     }
     let mut body = data[head_end + 4..].to_vec();
+    // The body too, at a pace a slow phone keeps: some 16 KB a second, and never less than BODY_SECS.
+    let body_secs = BODY_SECS + (length / (16 * 1024)) as u64;
+    let body_started = Instant::now();
     while body.len() < length {
+        if !wait_at_most(stream, body_started, body_secs) {
+            return Err((408, "the request took too long to arrive"));
+        }
         match stream.read(&mut buf) {
             Ok(0) | Err(_) => return Err((400, "the request body ended early")),
             Ok(n) => body.extend_from_slice(&buf[..n]),
@@ -195,6 +208,20 @@ fn read_request_for(
     })
 }
 
+/// How long a request's head may take to arrive, from the connection, and its body at least, from the head.
+const HEAD_SECS: u64 = 10;
+const BODY_SECS: u64 = 10;
+
+/// Set the next read to wait no later than `secs` after `since`; false when that time has passed.
+fn wait_at_most(stream: &TcpStream, since: Instant, secs: u64) -> bool {
+    let Some(left) = Duration::from_secs(secs).checked_sub(since.elapsed()) else {
+        return false;
+    };
+    stream
+        .set_read_timeout(Some(left.max(Duration::from_millis(1))))
+        .is_ok()
+}
+
 fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
@@ -204,6 +231,7 @@ fn reason(status: u16) -> &'static str {
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        408 => "Request Timeout",
         409 => "Conflict",
         413 => "Payload Too Large",
         415 => "Unsupported Media Type",
@@ -459,6 +487,17 @@ fn without_password(peer: Peer, req: &Request, port: u16) -> &'static str {
 /// If it changes something, does the request come from Workroom's own page? A page on another site can then not
 /// post to it. Its origin must be the very host it is addressed to.
 fn admit(req: &Request) -> Result<(), (u16, &'static str)> {
+    // A read of the API from another site's page (an image, a script, a form) is refused too: some reads run
+    // programs (the accounts' sign-in checks, `doctor`), and no answer is meant for another site. The browser says
+    // where a request comes from (`Sec-Fetch-Site`); one that does not say is let through, as before.
+    if req.path.starts_with("/api/")
+        && req
+            .headers
+            .get("sec-fetch-site")
+            .is_some_and(|s| s == "cross-site" || s == "same-site")
+    {
+        return Err((403, "the API answers only Workroom's own page"));
+    }
     if req.method == "GET" {
         return Ok(());
     }
@@ -816,6 +855,8 @@ pub(crate) struct Gate {
     /// While no password is set on an address other machines reach: the fingerprint of the one-time setup code that
     /// was printed at the start. The browser that brings it chooses the password. Used up then, or gone at the stop.
     setup: Mutex<Option<[u8; 32]>>,
+    /// Held while a password is checked, so that one is checked at a time.
+    checking: Mutex<()>,
 }
 
 /// What a browser elsewhere is told while the page waits for its first password.
@@ -846,6 +887,7 @@ impl Gate {
             sessions: Mutex::new(HashMap::new()),
             wrong: Mutex::new(HashMap::new()),
             setup: Mutex::new(None),
+            checking: Mutex::new(()),
         }
     }
 
@@ -869,19 +911,33 @@ impl Gate {
     /// Too many wrong passwords or codes lately, from this address or from all together? Then nothing is checked
     /// for a while.
     fn too_many(&self, from: &str, at: i64) -> bool {
+        too_many_in(
+            &mut self.wrong.lock().unwrap_or_else(|e| e.into_inner()),
+            from,
+            at,
+        )
+    }
+
+    /// Take one try from `from`: refused (false) when it has too many lately, else counted as wrong at once, under
+    /// the same lock, before anything is checked. A right one is then forgiven ([`Gate::forgive`]). So however many
+    /// sign-ins arrive together, no more are checked than the limits allow.
+    fn take_try(&self, from: &str, at: i64) -> bool {
         let mut wrong = self.wrong.lock().unwrap_or_else(|e| e.into_inner());
-        for times in wrong.values_mut() {
-            while times.front().is_some_and(|t| *t <= at - 3600) {
-                times.pop_front();
+        if too_many_in(&mut wrong, from, at) {
+            return false;
+        }
+        wrong.entry(from.to_string()).or_default().push_back(at);
+        true
+    }
+
+    /// A try taken with [`Gate::take_try`] that was right after all.
+    fn forgive(&self, from: &str, at: i64) {
+        let mut wrong = self.wrong.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(times) = wrong.get_mut(from) {
+            if let Some(i) = times.iter().rposition(|t| *t == at) {
+                times.remove(i);
             }
         }
-        wrong.retain(|_, times| !times.is_empty());
-        let all: usize = wrong.values().map(VecDeque::len).sum();
-        let Some(here) = wrong.get(from) else {
-            return all >= TRIES_PER_HOUR_ALL;
-        };
-        let last_minute = here.iter().filter(|t| **t > at - 60).count();
-        last_minute >= TRIES_PER_MINUTE || here.len() >= TRIES_PER_HOUR || all >= TRIES_PER_HOUR_ALL
     }
 
     fn guessed_wrong(&self, from: &str, at: i64) {
@@ -987,17 +1043,22 @@ impl Gate {
         from: &str,
         at: i64,
     ) -> Result<String, (u16, String)> {
-        if self.too_many(from, at) {
+        // Counted before it is checked, and checked one at a time: each check holds some 19 MB for a moment
+        // (Argon2id), so many at once from anyone who reaches the port could take the machine's memory.
+        if !self.take_try(from, at) {
             return Err((
                 429,
                 "too many wrong passwords: wait a minute and try again".into(),
             ));
         }
-        let right = password::verify(given, hash); // leak-gate: allow password module call, no secret
+        let right = {
+            let _one = self.checking.lock().unwrap_or_else(|e| e.into_inner());
+            password::verify(given, hash) // leak-gate: allow password module call, no secret
+        };
         if !right {
-            self.guessed_wrong(from, at);
             return Err((401, "that is not the page password".into()));
         }
+        self.forgive(from, at);
         self.new_session(hash, at)
     }
 
@@ -1009,6 +1070,22 @@ impl Gate {
                 .remove(&session_key(token));
         }
     }
+}
+
+/// [`Gate::too_many`], on the table of wrong tries held already.
+fn too_many_in(wrong: &mut HashMap<String, VecDeque<i64>>, from: &str, at: i64) -> bool {
+    for times in wrong.values_mut() {
+        while times.front().is_some_and(|t| *t <= at - 3600) {
+            times.pop_front();
+        }
+    }
+    wrong.retain(|_, times| !times.is_empty());
+    let all: usize = wrong.values().map(VecDeque::len).sum();
+    let Some(here) = wrong.get(from) else {
+        return all >= TRIES_PER_HOUR_ALL;
+    };
+    let last_minute = here.iter().filter(|t| **t > at - 60).count();
+    last_minute >= TRIES_PER_MINUTE || here.len() >= TRIES_PER_HOUR || all >= TRIES_PER_HOUR_ALL
 }
 
 /// The cookie line for a new session, or for ending one (`token` empty). Marked Secure when a proxy in front says the
@@ -1777,6 +1854,19 @@ mod tests {
             403
         );
         assert_eq!(admit(&req("DELETE", &[host, json])).unwrap_err().0, 405);
+        // A read of the API from another site's page (an image pointed at it) is refused; the page's own reads and
+        // a request that does not say where it comes from are not.
+        for from in ["cross-site", "same-site"] {
+            assert_eq!(
+                admit(&req("GET", &[host, ("sec-fetch-site", from)]))
+                    .unwrap_err()
+                    .0,
+                403
+            );
+        }
+        for from in ["same-origin", "none"] {
+            assert!(admit(&req("GET", &[host, ("sec-fetch-site", from)])).is_ok());
+        }
         // behind a proxy, the page's own origin is the name the browser used
         let away = ("host", "workroom.example.org");
         assert!(admit(&req(
@@ -1954,6 +2044,66 @@ mod tests {
         drop(slots);
         assert_eq!(open.load(Ordering::SeqCst), 0);
         assert!(Slot::take(&open).is_some(), "and taken again once they end");
+    }
+
+    /// Many sign-ins that arrive together are counted before any is checked: no more are checked than the limit, and
+    /// a right one is not counted against its address.
+    #[test]
+    fn sign_ins_that_arrive_together_are_checked_no_more_than_the_limit() {
+        let gate = Arc::new(Gate::new(None));
+        let hash = password::hash("the page password").unwrap();
+        let t0 = 1_000_000;
+        let answers: Vec<u16> = (0..20)
+            .map(|_| {
+                let (gate, hash) = (gate.clone(), hash.clone());
+                std::thread::spawn(move || {
+                    gate.sign_in("guess", &hash, "192.0.2.5", t0).unwrap_err().0
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .collect();
+        assert_eq!(
+            answers.iter().filter(|a| **a == 401).count(),
+            TRIES_PER_MINUTE
+        );
+        assert_eq!(
+            answers.iter().filter(|a| **a == 429).count(),
+            20 - TRIES_PER_MINUTE
+        );
+        let other = Gate::new(None);
+        for i in 0..TRIES_PER_MINUTE + 2 {
+            assert!(other
+                .sign_in("the page password", &hash, "192.0.2.6", t0 + i as i64)
+                .is_ok());
+        }
+    }
+
+    /// A request whose head comes a byte now and then is let go after HEAD_SECS, not held for as long as it trickles.
+    #[test]
+    fn a_request_that_comes_too_slowly_is_let_go() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let client = std::thread::spawn(move || {
+            let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            for _ in 0..(HEAD_SECS + 5) {
+                if c.write_all(b"G").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        });
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        let started = Instant::now();
+        let got = read_request(&mut stream, &|_| MAX_BODY);
+        assert_eq!(got.err().map(|e| e.0), Some(408));
+        assert!(started.elapsed() < Duration::from_secs(HEAD_SECS + 2));
+        drop(stream);
+        client.join().unwrap();
     }
 
     #[test]
