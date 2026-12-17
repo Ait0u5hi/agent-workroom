@@ -67,6 +67,7 @@ try {
   // A notification opens what it tells of, and counts as read.
   await b.click(`${PANEL} [data-kind=ready] button`);
   await b.wait(`#t-key[data-id="${letter}"]`, 15000);
+  await b.until(`!document.querySelector('${PANEL}')`, "the list to close", 5000).catch(() => {});
   ok((await b.evaluate("location.hash")) === `#task-${letter}` && !(await b.evaluate(`!!document.querySelector('${PANEL}')`)),
     "a notification opens its item and the list closes", await b.evaluate("location.hash"));
   await waitFor(async () => (await notices()).unread === 2, "the read mark");
@@ -82,6 +83,8 @@ try {
   // The ask, answered elsewhere, says so.
   const perm = (await view(asker)).permissions[0].id;
   await post(`/api/permissions/${perm}/answer`, { decision: "allow" });
+  // Its turn then goes on and ends, which tells once more: wait for that, so it does not land after the marks below.
+  await waitFor(async () => (await notices()).notices.some((n) => n.kind === "ready" && n.task_id === asker), "the asker's turn to end");
   await b.click("#bell");
   await b.until(`/answered/.test(document.querySelector('${PANEL} [data-kind=asks]')?.innerText ?? '')`, "answered", 10000).catch(() => {});
   ok(/answered/.test(await b.text(`${PANEL} [data-kind=asks]`)), "once the ask is answered, its notification says so", await b.text(`${PANEL} [data-kind=asks]`));
