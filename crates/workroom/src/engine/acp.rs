@@ -725,7 +725,7 @@ impl Engine {
                 )
             }
         };
-        if let Some(why) = turn::plan_refuses(ctx, &tool) {
+        if let Some(why) = turn::plan_refuses(ctx, live, &tool) {
             return auto(false, why);
         }
         let edits = rules::Kind::of(&tool) == rules::Kind::Edits;

@@ -28,7 +28,9 @@ impl Engine {
         let tool = p["tool"].as_str().unwrap_or("").to_string();
         // An "always allow" holds for the rest of the task, or for every task of its project; on a command, it may
         // hold only for commands that start with the words given, which this command must itself start with.
-        let always = decision == "allow_always" && tool != rules::QUESTION_TOOL;
+        // A question, and a plan to start work on, are answered one at a time.
+        let always =
+            decision == "allow_always" && tool != rules::QUESTION_TOOL && tool != rules::PLAN_TOOL;
         let scope = body["scope"].as_str().unwrap_or("task");
         if !["task", "project"].contains(&scope) {
             return Err(no(400, "scope is task or project"));
@@ -111,6 +113,10 @@ impl Engine {
                             }
                             input["answers"] = Value::Object(answers.clone());
                         }
+                        // Before the answer goes: the agent's next request, a change to a file, may come at once.
+                        if tool == rules::PLAN_TOOL {
+                            live.plan_approved.store(true, Ordering::SeqCst);
+                        }
                         allow_response(&request_id, input)
                     }
                 }
@@ -172,7 +178,42 @@ impl Engine {
                 "scope": scope, "prefix": prefix}),
         )
         .map_err(|e| no(500, e))?;
+        if tool == rules::PLAN_TOOL && decision != "deny" {
+            self.leave_plan_mode(task_id)?;
+        }
         Ok(json!({"ok": true}))
+    }
+
+    /// The person approved the agent's plan: a task in plan mode leaves it, for the mode that asks before edits, as
+    /// the agent program itself does. Its next turns start out of plan mode; the turn that runs no longer refuses
+    /// changes for it (`Live::plan_approved`), and each goes to the rules and grants.
+    fn leave_plan_mode(&self, task_id: i64) -> R<()> {
+        let task = self.row("tasks", task_id)?;
+        if task["mode"] != "plan" {
+            return Ok(());
+        }
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE tasks SET mode = 'ask' WHERE id = ?1",
+                params![task_id],
+            )
+        })?;
+        self.rec(
+            "person",
+            "task.config",
+            &subject(task_id),
+            json!({"mode": {"from": "plan", "to": "ask"}, "why": "the person approved the agent's plan"}),
+        )
+        .map_err(|e| no(500, e))?;
+        self.emit(
+            task_id,
+            0,
+            "note",
+            json!({"text": "You approved the plan, so the task left plan mode: the mode is now asks before edits, and each change follows your rules for edits.",
+                "config": true}),
+        );
+        Ok(())
     }
 
     /// Take back an "always allow" given for a project. Requests it covered ask again from the next one on.
@@ -697,6 +738,7 @@ impl Engine {
             turn: Mutex::new(None),
             stop_asked: AtomicBool::new(false),
             lingered: AtomicBool::new(false),
+            plan_approved: AtomicBool::new(false),
             steerable: Mutex::new(None),
             sign_in,
             built_for,

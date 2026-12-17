@@ -2,8 +2,8 @@
 // phone it opens over the task from Info.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { ReactNode } from "react";
-import { CHECK_WORDS, local, restWords, short, stageOf } from "../lib/words";
-import { StatePill } from "./pills";
+import { CHECK_WORDS, endedInOf, local, restWords, short, stageOf } from "../lib/words";
+import { TaskStatePill } from "./finish";
 import { cost } from "../lib/figures";
 import { CHAT_WORDS } from "../lib/chats";
 import { runsAsName, taskAgentName } from "./chatView";
@@ -38,14 +38,19 @@ export function Details({ v, st, files, diffPending, fileCount, onClose, childre
   const mins = Math.round(spent / 60);
   const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
   const pending = v.permissions.length;
-  const stage = stageOf({ ...task, pending });
-  const agentWords: [string, string] = ({ asks: ["waiting on you", "warn"], held: ["waits to be let in", "warn"], failed: ["turn failed", "bad"], resting: [restWords(task), ""], running: ["working", "ok"], yours: ["your turn", "warn"], finished: ["finished", ""], chat: ["answered", ""], new: ["not started", ""], other: [task.state, ""] } as Record<string, [string, string]>)[stage];
+  const ended = { ...task, pending, chat: !!v.chat, ended_in: endedInOf(v) };
+  const stage = stageOf(ended);
+  const agentWords: [string, string] = ({ asks: ["waiting on you", "warn"], held: ["waits to be let in", "warn"], failed: ["turn failed", "bad"], resting: [restWords(task), ""], running: ["working", "ok"], yours: ["your turn", "warn"], finish: ["done in its workflow", ""], ended: ["done in its workflow", ""], finished: ["finished", ""], chat: ["answered", ""], new: ["not started", ""], other: [task.state, ""] } as Record<string, [string, string]>)[stage];
   const denied = v.events.filter((e: any) => e.kind === "answer" && e.data?.decision === "deny").length;
   const a = st?.agent ?? {};
+  // The places this task's own account reaches, as the server makes its sandbox: a task on a model server of the
+  // person's own reaches that server, not what the program's own login does. None when the settings no longer offer
+  // what the task runs as: its next turn is refused, and nothing is reached.
+  const network: string[] | null = v.network === undefined ? a.network ?? [] : v.network;
   const fence: string[] = [...v.events].reverse().find((e: any) => e.kind === "note" && /^Sandbox ready/.test(e.data?.text ?? ""))?.data?.lines ?? [];
   const sees = fence.find((l) => /sees/.test(l));
   const chat = !!v.chat;
-  const pill = <StatePill task={{ ...task, pending }} />;
+  const pill = <TaskStatePill task={ended} base={project.base_branch} />;
   const c = v.check;
   return (
     <aside id="details" className="details" aria-label="Details of this task">
@@ -82,7 +87,7 @@ export function Details({ v, st, files, diffPending, fileCount, onClose, childre
       <h4 className="sec">The wall</h4>
       <div id="d-wall" className="wall">
         <div className="cell" title={sees ? local(sees) : ""}><div className="l">Sees</div><div className="v">{sees ? "its work copy, /usr, the loader's cache" : "a copy of the task's files"}</div></div>
-        <div className="cell"><div className="l">Network</div><div className="v ">{(a.network ?? []).length ? a.network.map((x: string) => x.replace(/:443$/, "")).join(", ") : "none"}</div></div>
+        <div className="cell"><div className="l">Network</div><div id="d-network" className="v ">{!network ? "not known: the settings no longer offer its account" : network.length ? network.map((x: string) => x.replace(/:443$/, "")).join(", ") : "none"}</div></div>
         <div className="cell"><div className="l">Denied</div><div className={`v ${denied ? "bad" : ""}`}>{`${denied} in this task`}</div></div>
         <div className="cell"><div className="l">Sandbox</div><div className="v ok">{a.sandbox ?? ""}</div></div>
       </div>

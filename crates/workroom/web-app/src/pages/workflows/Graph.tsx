@@ -1,7 +1,7 @@
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   Background, BackgroundVariant, BaseEdge, Controls, Handle, MarkerType, NodeChangeset, Position, ReactFlow, getBezierPath, getSmoothStepPath,
-  useReactFlow, type Connection, type Edge as FlowEdge, type EdgeProps, type Node, type NodeProps,
+  useNodesInitialized, useReactFlow, type Connection, type Edge as FlowEdge, type EdgeProps, type Node, type NodeProps,
 } from "@xyflow/react";
 import { Flag, Lock } from "lucide-react";
 import { AgentAvatar } from "@/components/workbench/agent-avatar";
@@ -32,10 +32,14 @@ export function placeMissing(steps: Step[], edges: Edge[], start: string, placed
   }
   if (order.has(start)) for (const s of steps) if (s.id !== start && col.get(s.id) === 0) col.set(s.id, 1);
   const rows = new Map<number, number>();
-  const anyPlaced = Object.keys(placed).length > 0;
-  const below = anyPlaced ? Math.max(...Object.values(placed).map((p) => p.y)) + GAP_Y * 1.5 : 0;
+  // Below the boxes that are drawn: a place kept for a step the text no longer has (renamed or removed in the Text
+  // tab) is not one, or the new boxes would start under an empty space.
+  const here = steps.filter((s) => placed[s.id]).map((s) => placed[s.id].y);
+  const below = here.length ? Math.max(...here) + GAP_Y * 1.5 : 0;
+  // The first row of new boxes right below the others, whichever row of the arrows it is.
+  const top = here.length ? Math.min(...missing.map((s) => col.get(s.id) ?? 0)) : 0;
   for (const s of missing) {
-    const c = col.get(s.id) ?? 0;
+    const c = (col.get(s.id) ?? 0) - top;
     const row = rows.get(c) ?? 0;
     rows.set(c, row + 1);
     out[s.id] = { x: row * GAP_X, y: below + c * GAP_Y };
@@ -170,15 +174,37 @@ function Arrow(props: EdgeProps<FlowEdge<ArrowData>>) {
 }
 const edgeTypes = { arrow: Arrow };
 
-// When a step comes or goes, the view takes in every box again, so a new one is never drawn out of sight.
-function FollowSteps({ ids }: { ids: string }) {
-  const { fitView } = useReactFlow();
-  const first = useRef(true);
+// The view takes in every box when the graph is drawn and when a step comes or goes, so a new one is never drawn out of
+// sight. A graph too tall or wide for that at a size whose words can still be read is shown from its top and left,
+// where the start is, never from its middle with the start out of sight.
+const FIT = { padding: 0.12, maxZoom: 1, minZoom: 0.75 };
+function FollowSteps({ ids, box }: { ids: string; box: RefObject<HTMLDivElement | null> }) {
+  const rf = useReactFlow();
+  const ready = useNodesInitialized();
+  // The steps the view was fitted to: it is fitted again only when they change, not each time the boxes are measured.
+  const fitted = useRef<string | null>(null);
   useEffect(() => {
-    if (first.current) { first.current = false; return; }
-    const t = setTimeout(() => void fitView({ padding: 0.12, maxZoom: 1, minZoom: 0.75, duration: 200 }), 60);
+    if (!ready || fitted.current === ids) return;
+    const initial = fitted.current === null;
+    const duration = initial ? 0 : 200;
+    fitted.current = ids;
+    const t = setTimeout(() => {
+      const el = box.current, nodes = rf.getNodes();
+      if (!el || !nodes.length) return;
+      const b = rf.getNodesBounds(nodes.map((n) => n.id));
+      const [w, h] = [el.clientWidth, el.clientHeight];
+      const zoom = Math.min(FIT.maxZoom, Math.max(FIT.minZoom, Math.min(w / (b.width * (1 + 2 * FIT.padding)), h / (b.height * (1 + 2 * FIT.padding)))));
+      const wide = b.width * zoom > w * (1 - FIT.padding), tall = b.height * zoom > h * (1 - FIT.padding);
+      if (!wide && !tall) { void rf.fitView({ ...FIT, duration }); return; }
+      const edge = 24;
+      void rf.setViewport({
+        zoom,
+        x: wide ? edge - b.x * zoom : (w - b.width * zoom) / 2 - b.x * zoom,
+        y: tall ? edge - b.y * zoom : (h - b.height * zoom) / 2 - b.y * zoom,
+      }, { duration });
+    }, initial ? 0 : 60);
     return () => clearTimeout(t);
-  }, [ids, fitView]);
+  }, [ids, ready, rf, box]);
   return null;
 }
 
@@ -238,9 +264,11 @@ export function Graph({ steps, edges, start, positions, agents, selected, readOn
   }, [place]);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
   const words = useMemo(() => ({ at: wordsAt, report }), [wordsAt, report]);
+  const box = useRef<HTMLDivElement>(null);
   return (
     <WordsAt.Provider value={words}>
     <ReactFlow<StepNode>
+      ref={box}
       nodes={nodes}
       edges={flowEdges}
       nodeTypes={nodeTypes}
@@ -253,8 +281,6 @@ export function Graph({ steps, edges, start, positions, agents, selected, readOn
       onConnect={(c: Connection) => { if (!readOnly && c.source && c.target) onConnect(c.source, c.target); }}
       nodesConnectable={!readOnly}
       deleteKeyCode={null}
-      fitView
-      fitViewOptions={{ padding: 0.12, maxZoom: 1, minZoom: 0.75 }}
       minZoom={0.2}
       maxZoom={1.75}
       proOptions={{ hideAttribution: false }}
@@ -262,7 +288,7 @@ export function Graph({ steps, edges, start, positions, agents, selected, readOn
     >
       <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
       <Controls showInteractive={false} position="bottom-left" />
-      <FollowSteps ids={steps.map((s) => s.id).join(" ")} />
+      <FollowSteps ids={steps.map((s) => s.id).join(" ")} box={box} />
     </ReactFlow>
     </WordsAt.Provider>
   );

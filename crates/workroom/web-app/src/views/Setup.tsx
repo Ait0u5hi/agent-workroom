@@ -17,7 +17,7 @@ import { toast } from "../shell/toast";
 import { ChecksTable, Picker } from "./AddProject";
 import { ConsentBody } from "./Consent";
 import { AgentModel, agentModelBody, editsOptions } from "./NewTask";
-import { defaultOf } from "./Settings";
+import { defaultOf, reachLines } from "./Settings";
 import { AccountsStep } from "./SetupAccounts";
 
 const STEPS: [string, string][] = [["welcome", "Welcome"], ["checks", "Check this machine"], ["accounts", "Your accounts"], ["rules", "Your rules"], ["network", "Network allow-list"], ["consent", "Before you start"], ["project", "First project"], ["task", "First task"]];
@@ -109,6 +109,9 @@ function Network({ v, setV }: StepProps) {
   };
   // As Settings' list does: a port is :443 unless one is given, and a place already on the list is not added again.
   const add = () => { const x = text.trim(); if (!x) return; setText(""); const h = /:\d+$/.test(x) ? x : `${x}:443`; if (!list.includes(h)) void save([...list, h]); };
+  // What each account reaches now, what new work runs as first: an account on a model server reaches its server
+  // whatever this list says.
+  const reach = reachLines(st);
   const now: string[] = st?.agent?.network ?? [];
   return (
     <div id="su-network" className="box stack">
@@ -119,7 +122,10 @@ function Network({ v, setV }: StepProps) {
       <div className="row"><input type="text" id="su-egress" className="grow" placeholder="host:port, for example registry.npmjs.org:443" autoComplete="off" spellCheck={false}
         value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") add(); }} />
         <button className="primary" id="su-egress-add" type="button" onClick={add}>Add</button></div>
-      <div className="dim small">{`Agents reach now: ${now.length ? now.join(", ") : "nothing"}. ${r.file_value === null ? "The list above is the default; adding to it writes it to the file." : ""}`}</div>
+      <div id="su-reach" className="dim small">{reach.length ? <>{reach.map((l) => <div key={l.word} data-word={l.word}>{l.text}</div>)}
+        <div>The list above is for an account with no server of its own. An account on a model server reaches only that server, and one with an API key only the key's place.</div></>
+        : `Agents reach now: ${now.length ? now.join(", ") : "nothing"}.`}
+        {r.file_value === null ? <div>The list above is the default; adding to it writes it to the file.</div> : null}</div>
       {r.by === "environment" ? <div className="small warn-text">{`${r.variable} is set where Workroom runs, and it wins over the file.`}</div> : null}
       {v.said && r.by !== "environment" ? <div className="banner info">Saved. Agents use it from their next turn. "Before you start", the next step, shows it.</div> : null}
     </div>
@@ -225,8 +231,14 @@ export function Setup() {
       const projectId = String(st.projects.some((p: any) => String(p.id) === form.project) ? form.project : st.projects[0].id);
       const body = { project_id: Number(projectId), title: prompt.split("\n")[0].slice(0, 80), prompt,
         ...agentModelBody(st, projectId, form.kind, form.model), mode: edits.some(([x]) => x === form.mode) ? form.mode : edits[0][0] };
-      const t = await act(() => api("POST", "/api/tasks", body), "Task created. Start it from the panel on the right.");
-      if (t) { await loadState().catch(() => {}); go(`task-${t.id}`); }
+      // "Start the task" starts it: made, then its agent started as what new work runs as (or the agent picked
+      // above), as Start the agent does on the task's page. A start that is refused leaves the task made, and says why.
+      const t = await act(() => api("POST", "/api/tasks", body), null);
+      if (t) {
+        await act(() => api("POST", `/api/tasks/${t.id}/start`, {}), "Task created, and the agent is starting in its sandbox.");
+        await loadState().catch(() => {});
+        go(`task-${t.id}`);
+      }
       return;
     }
     stepTo(i + 1);
@@ -269,7 +281,7 @@ export function Setup() {
           <section data-step="consent" hidden={key !== "consent"}>
             <h1 className="text-balance">Before you start</h1>
             <p id="su-consent-intro" className="dim">{consent?.text?.intro ?? ""}</p>
-            <div id="su-consent-later" className="banner info" hidden={!consent?.covered}>You changed settings in these steps, and agents can do less now than when you accepted this: what you accepted still holds.</div>
+            <div id="su-consent-later" className="banner info" hidden={!consent?.covered}>You changed settings in these steps, and agents can do no more now than when you accepted this: what you accepted still holds.</div>
             <div id="su-consent">{key === "consent" && consent ? <>{consent.accepted ? <div className="banner ok">You have accepted this. It is in the record.</div> : null}<ConsentBody t={consent.text} /></> : null}</div>
             <label className="su-agree" hidden={!!consent?.accepted}><input id="su-agree" type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /> I understand what agents can reach and do on this machine.</label>
           </section>
@@ -303,7 +315,7 @@ export function Setup() {
         <aside className="box su-file">
           <div className="row"><b id="su-file-name" className="mono small">{v ? (v.file ? pathBreaks(v.file) : "no settings file") : ""}</b><span className="grow"></span><span className="dim small">live</span></div>
           <pre id="su-file" className="mono small">
-            {fileRows.length ? fileRows.map((r: any) => <div key={r.key} className={marked(r.key) ? "mark" : undefined}>{`${r.key} = ${JSON.stringify(r.file_value)}`}</div>)
+            {fileRows.length ? fileRows.map((r: any) => <div key={r.key} className={marked(r.key) ? "mark" : undefined}>{`${r.key} = ${r.file_text ?? JSON.stringify(r.file_value)}`}</div>)
               : <div className="dim"># nothing set yet: every setting has its default</div>}
             {mark && !fileRows.some((r: any) => marked(r.key)) ? <div className="mark dim">{`# ${mark.replace(/\.$/, ".*")}: not in the file, the defaults`}</div> : null}
           </pre>

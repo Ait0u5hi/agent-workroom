@@ -4,8 +4,13 @@ use super::*;
 use std::sync::atomic::AtomicU64;
 
 /// In plan mode the author changes no file, whatever the rules and grants say: the request is refused before them.
-pub(super) fn plan_refuses(ctx: &TurnCtx, tool: &str) -> Option<&'static str> {
-    (ctx.mode == "plan" && rules::Kind::of(tool) == rules::Kind::Edits).then_some(
+/// Once the person approved the agent's plan in this turn (`Live::plan_approved`), the task has left plan mode and
+/// its requests go to the rules and grants as in the mode it is in now.
+pub(super) fn plan_refuses(ctx: &TurnCtx, live: &Live, tool: &str) -> Option<&'static str> {
+    (ctx.mode == "plan"
+        && !live.plan_approved.load(Ordering::SeqCst)
+        && rules::Kind::of(tool) == rules::Kind::Edits)
+        .then_some(
         "The task is in plan mode: no file is changed until the person switches the mode. Propose the change instead.",
     )
 }
@@ -30,6 +35,8 @@ pub(super) fn reading_refuses(
 const TOKENS_NOT_KEPT: &str = "these files hold what looks like a sign-in token and were not kept";
 
 const OFFER_REQUEST: &str = "workroom-offer";
+/// How much of a plan the person is shown with the request to start work on it.
+const PLAN_SHOWN: usize = 60_000;
 /// After its answer Claude Code is asked how full the conversation is, measured as it measures it itself: against
 /// the point where it compacts the conversation, which on a model with a 1M window is well before 1M.
 const CONTEXT_REQUEST: &str = "workroom-context";
@@ -240,6 +247,7 @@ impl Engine {
         let live = self.live_for(sid, &task, read_only).map_err(give_back)?;
         live.stop_asked.store(false, Ordering::SeqCst);
         live.lingered.store(false, Ordering::SeqCst);
+        live.plan_approved.store(false, Ordering::SeqCst);
         let login = self.home.join("login").join(format!("s{sid}"));
         self.keep_login_link(&login, &agent);
         self.drop_agent_settings(&login, &agent, task_id, sid);
@@ -1201,7 +1209,7 @@ impl Engine {
                 )
             }
         };
-        if let Some(why) = plan_refuses(ctx, &tool) {
+        if let Some(why) = plan_refuses(ctx, live, &tool) {
             return auto(false, why);
         }
         let command = rules::command_of(&tool, &input);
@@ -1217,7 +1225,15 @@ impl Engine {
             Decision::Allow(why) => auto(true, why),
             Decision::Deny(why) => auto(false, why),
             Decision::Ask => {
-                let shown = clip_value(&input, 6000);
+                // A plan is read whole before it is approved; other input shows its start.
+                let shown = clip_value(
+                    &input,
+                    if tool == rules::PLAN_TOOL {
+                        PLAN_SHOWN
+                    } else {
+                        6000
+                    },
+                );
                 let stored = shown.to_string();
                 let Ok(perm_id) = self.db(|c| {
                     db::insert(

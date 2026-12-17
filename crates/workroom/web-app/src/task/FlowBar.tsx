@@ -4,7 +4,7 @@
 // the API (docs/workflows.md); Workroom adds no step of its own.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useState } from "react";
-import { ArrowRight, CircleAlert, Hand, Play, RotateCw, Workflow as WorkflowIcon } from "lucide-react";
+import { ArrowRight, CircleAlert, GitMerge, Hand, Play, RotateCw, Workflow as WorkflowIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
@@ -14,15 +14,61 @@ import { cn } from "@/lib/utils";
 import { act, api } from "../lib/api";
 import { CATEGORY_DOT, workflowPlace } from "../lib/workflows";
 
-type FlowStep = { id: string; name: string; category: string; manual: boolean; final: boolean; agent?: string | null };
+type FlowStep = { id: string; name: string; category: string; manual: boolean; final: boolean; agent?: string | null; starts?: boolean };
 
 const RUNNING_WORDS: Record<string, string> = {
   start_agent: "its agent is working", run_command: "it runs a command", actions: "it carries out the step's actions",
 };
 
-export function FlowBar({ id, task, flow }: { id: number; task: any; flow: any }) {
+// The words a step offers the person, as buttons: choosing one asks for an optional reason (the next agent is told
+// it), then sends `POST /api/tasks/N/outcome`. The item's page and a board card's panel both offer them so.
+export function Choices({ id, ids, offered, name, strong, busy, onChosen, className }: {
+  id: number; ids: string; offered: { word: string; to: string }[]; name: (step: string) => string; strong?: boolean; busy?: boolean;
+  onChosen?: () => void; className?: string;
+}) {
   const [choosing, setChoosing] = useState<{ word: string; to: string } | null>(null);
   const [reason, setReason] = useState("");
+  const [sending, setSending] = useState(false);
+  const choose = async () => {
+    if (!choosing) return;
+    setSending(true);
+    const r = await act(() => api("POST", `/api/tasks/${id}/outcome`, { word: choosing.word, message: reason.trim() || undefined }), `${choosing.word}: on to ${name(choosing.to)}.`)
+      .finally(() => setSending(false));
+    if (r) { setChoosing(null); setReason(""); onChosen?.(); }
+  };
+  return (
+    <>
+      {offered.map((o) => (
+        <Button key={o.word} data-outcome={o.word} size="sm" variant={strong ? "default" : "outline"} className={cn("wb-press h-8 rounded-full font-mono text-xs", className)}
+          disabled={busy || sending} onClick={() => { setReason(""); setChoosing(o); }}
+          title={`Choose ${o.word}: the item goes on to ${name(o.to)}`}>
+          {o.word}<ArrowRight className="size-3.5" aria-hidden /><span className="font-sans">{name(o.to)}</span>
+        </Button>
+      ))}
+      <Dialog open={choosing !== null} onOpenChange={(o: boolean) => { if (!o) setChoosing(null); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Choose <span className="font-mono">{choosing?.word}</span>?</DialogTitle>
+            <DialogDescription>The item goes on to {choosing ? name(choosing.to) : ""}, as if the step had reported it.</DialogDescription>
+          </DialogHeader>
+          <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); void choose(); }}>
+            <div className="grid gap-1.5">
+              <Label htmlFor={`${ids}-reason`}>Why (optional)</Label>
+              <Textarea id={`${ids}-reason`} rows={3} value={reason} autoFocus onChange={(e) => setReason(e.target.value)}
+                placeholder="The next agent is told this." />
+            </div>
+            <DialogFooter className="gap-2">
+              <Button type="button" variant="outline" onClick={() => setChoosing(null)}>Cancel</Button>
+              <Button id={`${ids}-choose`} type="submit" disabled={sending}>Choose {choosing?.word}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flow: any; finish?: { words: string; run: () => void } }) {
   const [busyHere, setBusyHere] = useState(false);
   if (!flow || flow.builtin) return null;
   // The workflow, at the step the item is in, on the Workflows page of the organization the item was made in: it
@@ -39,8 +85,9 @@ export function FlowBar({ id, task, flow }: { id: number; task: any; flow: any }
   const moveTo = steps.filter((s) => s.manual && s.id !== flow.step?.id);
   const asked = flow.waiting && !flow.needs_person && !flow.held;
   // An item not started yet starts by moving to a step: the first one in the file that a person may move it to and
-  // that has an agent of its own is offered as the start. The others stay in Move to.
-  const first = task.state === "new" && idle && !flow.held ? moveTo.find((s) => !!s.agent && !s.final) : undefined;
+  // that starts its agent when an item comes in is offered as the start. A step with an agent that nothing starts is
+  // not: moving there would start nothing. The others stay in Move to.
+  const first = task.state === "new" && idle && !flow.held ? moveTo.find((s) => !!s.starts && !s.final) : undefined;
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     setBusyHere(true);
     try { return await act(fn, ok); } finally { setBusyHere(false); }
@@ -48,17 +95,14 @@ export function FlowBar({ id, task, flow }: { id: number; task: any; flow: any }
   const again = () => run(() => api("POST", `/api/tasks/${id}/move`, { step: flow.step.id, again: true }), `${flow.step.name || flow.step.id} runs again.`);
   const move = (to: string) => run(() => api("POST", `/api/tasks/${id}/move`, { step: to }), `Moved to ${name(to)}.`);
   const release = () => run(() => api("POST", `/api/tasks/${id}/release`), "Let in: its first step runs.");
-  const choose = async () => {
-    if (!choosing) return;
-    const r = await run(() => api("POST", `/api/tasks/${id}/outcome`, { word: choosing.word, message: reason.trim() || undefined }), `${choosing.word}: on to ${name(choosing.to)}.`);
-    if (r) { setChoosing(null); setReason(""); }
-  };
 
   let status: { tone: "live" | "warn" | "bad" | "quiet"; text: string } | null = null;
   if (flow.busy) status = { tone: "live", text: `In this step ${RUNNING_WORDS[flow.running?.action] ?? "the workflow is acting"}.` };
   else if (flow.held) status = { tone: "warn", text: flow.why || "It came from outside and waits for you to let it in." };
   else if (flow.needs_person) status = { tone: "bad", text: flow.why || "The workflow could not go on by itself." };
   else if (asked) status = { tone: "warn", text: flow.why || "The step waits for you: choose an outcome or move it." };
+  // A final step ends the workflow, not the work: what is left is the person's Finish, which no step does.
+  else if (finish) status = { tone: "warn", text: `The workflow ended in ${flow.step?.name || flow.step?.id}. What is left is yours: Finish merges the work, if you want it.` };
 
   return (
     <section id="t-flow" className="kit mt-2 flex flex-col gap-2 rounded-xl border bg-card p-3" aria-label="Where this item is in its workflow">
@@ -80,7 +124,7 @@ export function FlowBar({ id, task, flow }: { id: number; task: any; flow: any }
           <span className="min-w-0 break-words">{status.text}</span>
         </p>
       )}
-      {open && (flow.held || offered.length > 0 || flow.can_run_again || (idle && moveTo.length > 0)) && (
+      {open && (flow.held || offered.length > 0 || flow.can_run_again || (idle && moveTo.length > 0) || finish) && (
         <div className="flex flex-wrap items-center gap-2">
           {first && (
             <Button id="t-flow-start" size="sm" className="wb-press h-8 rounded-full" disabled={busyHere}
@@ -91,13 +135,12 @@ export function FlowBar({ id, task, flow }: { id: number; task: any; flow: any }
           {flow.held && (
             <Button id="t-flow-release" size="sm" className="wb-press h-8 rounded-full" disabled={busyHere} onClick={() => void release()}><Play />Let it in</Button>
           )}
-          {!flow.held && offered.map((o) => (
-            <Button key={o.word} data-outcome={o.word} size="sm" variant={asked ? "default" : "outline"} className="wb-press h-8 rounded-full font-mono text-xs"
-              disabled={busyHere} onClick={() => { setReason(""); setChoosing(o); }}
-              title={`Choose ${o.word}: the item goes on to ${name(o.to)}`}>
-              {o.word}<ArrowRight className="size-3.5" aria-hidden /><span className="font-sans">{name(o.to)}</span>
+          {finish && (
+            <Button id="t-flow-finish" size="sm" className="wb-press h-8 rounded-full" title="Merge the task's branch into the base branch: you are asked first" onClick={finish.run}>
+              <GitMerge />{finish.words}
             </Button>
-          ))}
+          )}
+          {!flow.held && <Choices id={id} ids="t-flow" offered={offered} name={name} strong={!!asked} busy={busyHere} />}
           {!flow.held && !asked && !first && flow.can_run_again && (
             <Button id="t-flow-again" size="sm" variant={flow.needs_person ? "default" : "outline"} className="wb-press h-8 rounded-full" disabled={busyHere}
               title="Enter this step once more: its prompt, its agent and its actions, as when the item first came in" onClick={() => void again()}>
@@ -113,25 +156,6 @@ export function FlowBar({ id, task, flow }: { id: number; task: any; flow: any }
           )}
         </div>
       )}
-      <Dialog open={choosing !== null} onOpenChange={(o: boolean) => { if (!o) setChoosing(null); }}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Choose <span className="font-mono">{choosing?.word}</span>?</DialogTitle>
-            <DialogDescription>The item goes on to {choosing ? name(choosing.to) : ""}, as if the step had reported it.</DialogDescription>
-          </DialogHeader>
-          <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); void choose(); }}>
-            <div className="grid gap-1.5">
-              <Label htmlFor="t-flow-reason">Why (optional)</Label>
-              <Textarea id="t-flow-reason" rows={3} value={reason} autoFocus onChange={(e) => setReason(e.target.value)}
-                placeholder="The next agent is told this." />
-            </div>
-            <DialogFooter className="gap-2">
-              <Button type="button" variant="outline" onClick={() => setChoosing(null)}>Cancel</Button>
-              <Button id="t-flow-choose" type="submit" disabled={busyHere}>Choose {choosing?.word}</Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
     </section>
   );
 }

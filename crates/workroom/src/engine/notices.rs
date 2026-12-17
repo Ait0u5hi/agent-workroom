@@ -68,6 +68,8 @@ impl Engine {
         let title = self.notice_title(task_id);
         let asks = if tool == rules::QUESTION_TOOL {
             "asks you a question".to_string()
+        } else if tool == rules::PLAN_TOOL {
+            "wants to start work on its plan".to_string()
         } else {
             format!("asks to use {tool}")
         };
@@ -109,6 +111,9 @@ impl Engine {
                 let chat = self.is_chat(task_id);
                 // A step that waits for the person says why; that is what they need to read first.
                 let why = actions::Flow::of(&task).why();
+                // An item its workflow brought to a final step of the `done` kind has nothing left of its workflow:
+                // what is left is the person's Finish, and that is what it says.
+                let ended = self.finish_left(&task);
                 let first = said
                     .trim()
                     .lines()
@@ -122,14 +127,36 @@ impl Engine {
                     room_id: 0,
                     title: if chat {
                         format!("{title}: the agent answered")
+                    } else if ended.is_some() {
+                        format!("{title} is done in its workflow")
                     } else {
                         format!("{title} is ready for you")
                     },
-                    body: why.unwrap_or_else(|| first.to_string()),
+                    body: match &ended {
+                        Some((base, true)) => format!("Finish it to merge its work into {base}."),
+                        Some((_, false)) => "Its branch has no change to merge.".to_string(),
+                        None => why.unwrap_or_else(|| first.to_string()),
+                    },
                 })
             }
             _ => {}
         }
+    }
+
+    /// When an item's own workflow has ended in a final step of the `done` kind, its work neither merged nor
+    /// discarded: the base branch its Finish would merge into, and whether its branch holds work to merge.
+    pub(super) fn finish_left(&self, task: &Value) -> Option<(String, bool)> {
+        let ended = self.ended_in_flow(task, &mut HashMap::new());
+        if ended["category"] != "done" {
+            return None;
+        }
+        let project = self
+            .row("projects", task["project_id"].as_i64().unwrap_or(0))
+            .ok()?;
+        Some((
+            project["base_branch"].as_str().unwrap_or("").to_string(),
+            ended["changed"] == json!(true),
+        ))
     }
 
     /// GET /api/notices: the notices not cleared, newest first, each with where it opens and whether what it tells
@@ -185,6 +212,23 @@ impl Engine {
                         .is_ok_and(|m| m["state"] == "held")),
                     _ => Value::Null,
                 };
+                // Where an item a notice told was ready stands now, when that changed what is left for the person:
+                // `merged`, `discarded`, or `finish` (its workflow ended in a final step; Finish merges it into
+                // `into`). Null otherwise.
+                n["now"] = Value::Null;
+                if n["kind"] == "ready" && task != 0 {
+                    if let Ok(t) = self.row("tasks", task) {
+                        match t["state"].as_str() {
+                            Some(s @ ("merged" | "discarded")) => n["now"] = json!(s),
+                            _ => {
+                                if let Some((base, true)) = self.finish_left(&t) {
+                                    n["now"] = json!("finish");
+                                    n["into"] = json!(base);
+                                }
+                            }
+                        }
+                    }
+                }
                 n
             })
             .collect();

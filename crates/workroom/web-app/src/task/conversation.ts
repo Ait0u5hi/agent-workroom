@@ -52,10 +52,16 @@ function commandWords(command: unknown, description?: string): [string, string] 
   const sub = words[1] && /^[a-z][\w:-]*$/.test(words[1]) ? ` ${words[1]}` : "";
   return program ? [`Ran ${program}${sub}`, `running ${program}${sub}`] : ["Ran a command", "running a command"];
 }
+// Plan mode's plan file, in the session's own settings folder (Workroom's data folder, login/s7/plans/NAME.md): the
+// agent's plan, not a change to the project.
+const PLAN_FILE = /\/login\/s\d+\/plans\/[^/]+\.md$/;
 export function stepWords(name: string | undefined, input: any, kind?: string | null): { done: string; doing: string; cat: string; same?: string } {
   const i = input ?? {};
   const path = local(i.file_path ?? i.notebook_path ?? i.path ?? "") || ".";
   if (kind?.startsWith("acp:")) return { done: capital(name), doing: lower1(name), cat: ACP_CATS[kind] ?? "other", same: name };
+  if (["Write", "Edit", "MultiEdit"].includes(name ?? "") && PLAN_FILE.test(String(i.file_path ?? ""))) {
+    return name === "Write" ? { done: "Wrote its plan", doing: "writing its plan", cat: "plan" } : { done: "Updated its plan", doing: "updating its plan", cat: "plan" };
+  }
   switch (name) {
     case "Read": return { done: `Read ${path}`, doing: `reading ${path}`, cat: "read", same: path };
     case "Write": return { done: `Wrote ${path}`, doing: `writing ${path}`, cat: "edit", same: path };
@@ -74,7 +80,7 @@ export function stepWords(name: string | undefined, input: any, kind?: string | 
     case "mcp__workroom__send_message": return { done: `Sent a message to item ${i.to ?? "?"}${i.needs_reply ? ", asking for an answer" : ""}`, doing: "sending a message", cat: "other" };
     case "mcp__workroom__list_peers": return { done: "Looked at the items it can message", doing: "looking at the items it can message", cat: "other" };
     case "mcp__workroom__read_messages": return { done: "Read its messages", doing: "reading its messages", cat: "other" };
-    case "ExitPlanMode": return { done: "Wrote a plan", doing: "planning", cat: "plan" };
+    case "ExitPlanMode": return { done: "Asked to start work on its plan", doing: "starting work on its plan", cat: "plan" };
     default: return { done: `Used ${name ?? "a tool"}`, doing: `using ${name ?? "a tool"}`, cat: "other" };
   }
 }
@@ -84,6 +90,8 @@ function stepDetail(name: string | undefined, input: any, kind?: string | null) 
   if (name === "Bash" || kind === "acp:execute") return i.command ? `$ ${local(Array.isArray(i.command) ? i.command.join(" ") : i.command)}` : "";
   if (name === "TodoWrite") return (i.todos ?? []).map((t: any) => `${t.status === "completed" ? "✓" : t.status === "in_progress" ? "›" : "○"} ${t.content ?? ""}`).join("\n");
   if (name === "Grep" && (i.glob || i.type)) return `only ${i.glob ?? i.type}`;
+  // The plan comes with the request to start on it (Claude Code adds the plan file's text), not with the call.
+  if (name === "ExitPlanMode") return typeof i.plan === "string" ? i.plan.trim() : "";
   return "";
 }
 
@@ -95,7 +103,7 @@ export function stepText(s: Step) {
   return m && VERB[m[1]] ? `Asks to ${VERB[m[1]]}${m[2]}` : `Asks to go on: ${s.doing}`;
 }
 const VERB: Record<string, string> = { writ: "write", edit: "edit", runn: "run", read: "read", search: "search", list: "list", look: "look", us: "use", fetch: "fetch",
-  check: "check", stopp: "stop", plann: "plan", count: "count", send: "send", work: "work" };
+  check: "check", stopp: "stop", plann: "plan", count: "count", send: "send", work: "work", start: "start", updat: "update" };
 
 // The line over a group of steps: what they did, counted.
 export function sumSteps(steps: Step[]) {
@@ -184,82 +192,86 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
 
   for (const e of events) {
     if (!STREAM_KINDS.has(e.kind)) continue;
-    const d = e.data ?? {};
-    const k = e.kind;
-    if (k === "prompt") {
-      if (typeof d.agent === "string" && d.agent.trim()) answering = d.agent;
-      if (d.role === "reviewer") alone({ t: "event", key: `e${e.id}`, kind: k, text: "An earlier version of Workroom asked a second agent to review this change (the full request is in the record)." });
-      else if (d.by === "person") into("you", e, { t: "you", key: `e${e.id}`, text: d.text ?? "", attachments: d.attachments ?? [], mentions: d.mentions ?? [], steered: !!d.steered });
-      else if (d.by === "workroom" && wakeOf(d.text)) alone({ t: "wake", key: `e${e.id}`, ts: e.ts, ...wakeOf(d.text)! });
-      else alone({ t: "event", key: `e${e.id}`, kind: k, text: `Workroom to the agent: ${d.text ?? ""}` });
-    } else if (k === "say") {
-      const text = String(d.text ?? "");
-      if (text.trim()) into("agent", e, { t: "say", key: `e${e.id}`, text, kind: k });
-    } else if (k === "decision_reversed") alone({ t: "event", key: `e${e.id}`, kind: k, text: `You reversed "${d.was ?? ""}" (${d.area ?? ""}): now ${d.choice ?? ""}${d.reason ? ` · ${d.reason}` : ""}` });
-    else if (k === "think") setOut(addStep(stepsOf(msg("agent", e)), e, { think: true }), d.text);
-    // A question to the person is a part of the conversation, not a step.
-    else if (k === "tool" && d.name === "AskUserQuestion") continue;
-    else if (k === "tool") addStep(stepsOf(msg("agent", e)), e, { id: d.id, name: d.name, kind: d.kind, input: d.input });
-    else if (k === "tool_result") {
-      const s = steps.get(d.id);
-      if (!s) continue;
-      s.answered = true;
-      if (s.state === "refused") continue;
-      setOut(s, d.text, !!d.is_error);
-      if (d.is_error) setState(s, "failed", "failed");
-    } else if (k === "ask") {
-      if (d.question) {
-        permCall.set(d.permission_id, "question");
-        into("agent", e, { t: "asked", key: `e${e.id}`, question: d.input?.questions?.[0]?.question ?? "" });
-      } else {
-        const s = stepFor(e, d);
-        permCall.set(d.permission_id, s);
-        setState(s, "waiting", "waiting for you");
+    // One event of a shape this code does not expect leaves the rest of the conversation as it is.
+    try {
+      const d = e.data ?? {};
+      const k = e.kind;
+      if (k === "prompt") {
+        if (typeof d.agent === "string" && d.agent.trim()) answering = d.agent;
+        if (d.role === "reviewer") alone({ t: "event", key: `e${e.id}`, kind: k, text: "An earlier version of Workroom asked a second agent to review this change (the full request is in the record)." });
+        else if (d.by === "person") into("you", e, { t: "you", key: `e${e.id}`, text: d.text ?? "", attachments: d.attachments ?? [], mentions: d.mentions ?? [], steered: !!d.steered });
+        else if (d.by === "workroom" && wakeOf(d.text)) alone({ t: "wake", key: `e${e.id}`, ts: e.ts, ...wakeOf(d.text)! });
+        else alone({ t: "event", key: `e${e.id}`, kind: k, text: `Workroom to the agent: ${d.text ?? ""}` });
+      } else if (k === "say") {
+        const text = String(d.text ?? "");
+        if (text.trim()) into("agent", e, { t: "say", key: `e${e.id}`, text, kind: k });
+      } else if (k === "decision_reversed") alone({ t: "event", key: `e${e.id}`, kind: k, text: `You reversed "${d.was ?? ""}" (${d.area ?? ""}): now ${d.choice ?? ""}${d.reason ? ` · ${d.reason}` : ""}` });
+      else if (k === "think") setOut(addStep(stepsOf(msg("agent", e)), e, { think: true }), d.text);
+      // A question to the person is a part of the conversation, not a step.
+      else if (k === "tool" && d.name === "AskUserQuestion") continue;
+      else if (k === "tool") addStep(stepsOf(msg("agent", e)), e, { id: d.id, name: d.name, kind: d.kind, input: d.input });
+      else if (k === "tool_result") {
+        const s = steps.get(d.id);
+        if (!s) continue;
+        s.answered = true;
+        if (s.state === "refused") continue;
+        setOut(s, d.text, !!d.is_error);
+        if (d.is_error) setState(s, "failed", "failed");
+      } else if (k === "ask") {
+        if (d.question) {
+          permCall.set(d.permission_id, "question");
+          into("agent", e, { t: "asked", key: `e${e.id}`, question: d.input?.questions?.[0]?.question ?? "" });
+        } else {
+          const s = stepFor(e, d);
+          permCall.set(d.permission_id, s);
+          if (d.tool === "ExitPlanMode") s.detail = stepDetail(d.tool, d.input) || "No plan text was sent with this request.";
+          setState(s, "waiting", "waiting for you");
+        }
+      } else if (k === "answer") {
+        if (d.tool === "AskUserQuestion" || permCall.get(d.permission_id) === "question") {
+          if (d.decision === "deny") into("you", e, { t: "event", key: `e${e.id}`, kind: k, text: "You did not answer the question." });
+          else into("you", e, { t: "say", key: `e${e.id}`, text: Object.values(d.answers ?? {}).join(", "), kind: k });
+          continue;
+        }
+        const known = d.permission_id ? permCall.get(d.permission_id) : undefined;
+        const s = (known && known !== "question" ? known : null) ?? stepFor(e, d);
+        s.answered = true;
+        const you = d.by === "person";
+        if (d.decision === "deny") {
+          setState(s, "refused", you ? "you said no" : "refused by your rules");
+          setOut(s, d.message ? (you ? `You said: ${d.message}` : d.message) : "", !!d.message);
+        } else {
+          const always = d.decision === "allow_always" ? ` · from now on${d.prefix ? ` for "${d.prefix}"` : ""} ${SCOPE_WORDS[d.scope] ?? SCOPE_WORDS.task}` : "";
+          setState(s, you ? "allowed" : "", you ? `you allowed it${always}` : "", you ? "" : `Went ahead: ${d.message ?? "a rule allowed it"}`);
+        }
+      } else if (k === "note") {
+        const b = block("setup", e) as Block & { t: "setup" };
+        b.rows.push({ key: `e${e.id}`, text: d.text ?? "", error: !!d.error, lines: d.lines ?? [] });
+        // The workflow stopped for the person: that stays the group's line, marked, until a note says it went on (the
+        // item was moved, or let in). A later ordinary note, such as the person's own message, does not undo it.
+        if (d.error && (d.workflow?.waiting === "flagged" || /^The workflow stopped/.test(d.text ?? ""))) b.stop = d.text;
+        else if (d.moved || d.workflow?.waiting === "") b.stop = undefined;
+        // Otherwise the line says the latest note, marked as that note is: an earlier error stays marked on its own row.
+        b.sum = d.error ? d.text : b.stop ?? (/^Sandbox ready/.test(d.text ?? "") ? "Workroom set up the sandbox" : d.text);
+        b.bad = !!d.error || b.stop !== undefined;
+      } else if (k === "result") {
+        alone({ t: "turnEnd", key: `e${e.id}`, bad: !!d.is_error, text: `${d.is_error ? "Stopped with an error" : "Done"}${d.num_turns ? ` · ${plural(d.num_turns, "step")}` : ""}${d.cost_usd ? ` · ${cost(d.cost_usd)}` : ""}` });
+      } else if (k === "review") {
+        alone({ t: "event", key: `e${e.id}`, kind: k, cls: d.verdict === "approve" ? "ok" : "bad", text: `Review verdict: ${d.verdict === "approve" ? "approve" : d.verdict === "request_changes" ? "changes asked" : "none given"}` });
+      } else if (k === "raw") {
+        const s = addStep(stepsOf(msg("agent", e)), e, { name: "Other output" });
+        s.done = "Wrote something Workroom could not read";
+        setOut(s, d.text);
+      } else if (k === "check") {
+        // The project's check, run by Workroom itself after the turn: its result always shows, its output when it failed.
+        if (d.state === "running") alone({ t: "event", key: `e${e.id}`, kind: k, text: "Workroom is running the project's check…" });
+        else {
+          const passed = d.state === "passed";
+          const words = `${passed ? "✓ The check passed" : d.state === "failed" ? `✕ The check failed${d.exit_code != null ? ` (exit ${d.exit_code})` : ""}` : "✕ The check could not run"}${d.why ? `: ${d.why}` : ""} · ${seconds(d.duration_ms)}`;
+          alone({ t: "check", key: `e${e.id}`, passed, words, command: `$ ${d.command ?? ""} on ${short(d.head).slice(0, 7)}`, output: d.output ? String(d.output).split("\n").slice(-12).join("\n") : "" });
+        }
       }
-    } else if (k === "answer") {
-      if (d.tool === "AskUserQuestion" || permCall.get(d.permission_id) === "question") {
-        if (d.decision === "deny") into("you", e, { t: "event", key: `e${e.id}`, kind: k, text: "You did not answer the question." });
-        else into("you", e, { t: "say", key: `e${e.id}`, text: Object.values(d.answers ?? {}).join(", "), kind: k });
-        continue;
-      }
-      const known = d.permission_id ? permCall.get(d.permission_id) : undefined;
-      const s = (known && known !== "question" ? known : null) ?? stepFor(e, d);
-      s.answered = true;
-      const you = d.by === "person";
-      if (d.decision === "deny") {
-        setState(s, "refused", you ? "you said no" : "refused by your rules");
-        setOut(s, d.message ? (you ? `You said: ${d.message}` : d.message) : "", !!d.message);
-      } else {
-        const always = d.decision === "allow_always" ? ` · from now on${d.prefix ? ` for "${d.prefix}"` : ""} ${SCOPE_WORDS[d.scope] ?? SCOPE_WORDS.task}` : "";
-        setState(s, you ? "allowed" : "", you ? `you allowed it${always}` : "", you ? "" : `Went ahead: ${d.message ?? "a rule allowed it"}`);
-      }
-    } else if (k === "note") {
-      const b = block("setup", e) as Block & { t: "setup" };
-      b.rows.push({ key: `e${e.id}`, text: d.text ?? "", error: !!d.error, lines: d.lines ?? [] });
-      // The workflow stopped for the person: that stays the group's line, marked, until a note says it went on (the
-      // item was moved, or let in). A later ordinary note, such as the person's own message, does not undo it.
-      if (d.error && (d.workflow?.waiting === "flagged" || /^The workflow stopped/.test(d.text ?? ""))) b.stop = d.text;
-      else if (d.moved || d.workflow?.waiting === "") b.stop = undefined;
-      // Otherwise the line says the latest note, marked as that note is: an earlier error stays marked on its own row.
-      b.sum = d.error ? d.text : b.stop ?? (/^Sandbox ready/.test(d.text ?? "") ? "Workroom set up the sandbox" : d.text);
-      b.bad = !!d.error || b.stop !== undefined;
-    } else if (k === "result") {
-      alone({ t: "turnEnd", key: `e${e.id}`, bad: !!d.is_error, text: `${d.is_error ? "Stopped with an error" : "Done"}${d.num_turns ? ` · ${plural(d.num_turns, "step")}` : ""}${d.cost_usd ? ` · ${cost(d.cost_usd)}` : ""}` });
-    } else if (k === "review") {
-      alone({ t: "event", key: `e${e.id}`, kind: k, cls: d.verdict === "approve" ? "ok" : "bad", text: `Review verdict: ${d.verdict === "approve" ? "approve" : d.verdict === "request_changes" ? "changes asked" : "none given"}` });
-    } else if (k === "raw") {
-      const s = addStep(stepsOf(msg("agent", e)), e, { name: "Other output" });
-      s.done = "Wrote something Workroom could not read";
-      setOut(s, d.text);
-    } else if (k === "check") {
-      // The project's check, run by Workroom itself after the turn: its result always shows, its output when it failed.
-      if (d.state === "running") alone({ t: "event", key: `e${e.id}`, kind: k, text: "Workroom is running the project's check…" });
-      else {
-        const passed = d.state === "passed";
-        const words = `${passed ? "✓ The check passed" : d.state === "failed" ? `✕ The check failed${d.exit_code != null ? ` (exit ${d.exit_code})` : ""}` : "✕ The check could not run"}${d.why ? `: ${d.why}` : ""} · ${seconds(d.duration_ms)}`;
-        alone({ t: "check", key: `e${e.id}`, passed, words, command: `$ ${d.command ?? ""} on ${short(d.head).slice(0, 7)}`, output: d.output ? String(d.output).split("\n").slice(-12).join("\n") : "" });
-      }
-    }
+    } catch (err) { console.error("an event the conversation could not show", e, err); }
   }
   return blocks;
 }

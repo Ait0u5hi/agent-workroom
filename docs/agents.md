@@ -186,9 +186,11 @@ context_tokens = 131072
 - No sign-in file is shown to it. Claude Code is started with `ANTHROPIC_BASE_URL`, a placeholder in
   `ANTHROPIC_AUTH_TOKEN` (`workroom-local-model-no-key`, which is no secret), and your model in `ANTHROPIC_MODEL`
   and in the names it maps its own model words to (`ANTHROPIC_DEFAULT_OPUS_MODEL`, `..._SONNET_MODEL`,
-  `..._HAIKU_MODEL`, and `ANTHROPIC_SMALL_FAST_MODEL`), so whatever the Model menu says, the server is asked for the
-  one model: a model a task or its named agent chooses is not passed to Claude Code (`--model`) on such an account.
-  None of these is set for an account with a sign-in.
+  `..._HAIKU_MODEL`, and `ANTHROPIC_SMALL_FAST_MODEL`), so the server is asked for the one model: a model a task or
+  its named agent chooses is not passed to Claude Code (`--model`) on such an account. So the Model menus (New task's
+  and the reply box's) offer that one model alone, as the default, said as free on your own server, and not Claude
+  Code's own list with its prices; the same holds for a key account that names a model, billed to its key. None of
+  these is set for an account with a sign-in.
 - `context_tokens` says how many tokens your model takes, and is worth setting: Claude Code does not ask a server
   for that, and for a model it does not know it assumes a size of its own. Claude Code 2.1.346 assumed 1,000,000
   tokens for a model on a llama.cpp server that allowed 131,072, so it would send a long conversation whole, and
@@ -883,6 +885,14 @@ messages go one a turn, and Send now stops the turn first.
 
 In plan mode Workroom refuses every request to change a file (`Write`, `Edit` and an ACP `edit`, `delete` or `move`)
 before the rules and grants are read, whatever the agent's own mode. Commands follow the rules as in any mode.
+Claude Code writes its plan without asking, to `plans/NAME.md` in its own settings folder (the one file the wall lets
+its tools write there), and then asks with `ExitPlanMode` to start work on it. That request carries the plan (`plan`,
+the file's text, and `planFilePath`), and the page shows it as "wants to start work on this plan", drawn as Markdown,
+with Start work and Keep planning; Needs you shows its first lines and opens the task to read it. No rule or "always
+allow" answers it: like a question, it is the person's every time. A request without a plan says that no plan text
+was sent. Start work takes the task out of plan mode, to "asks before edits", as the program leaves its own plan mode:
+the rest of the turn's requests to change files go to the rules and grants, and the next turns start out of plan mode.
+Keep planning leaves the mode as it is.
 
 ## What is different from Claude Code
 

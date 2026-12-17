@@ -39,6 +39,9 @@ try {
   const task = await post("/api/tasks", { project_id: project.id ?? 1, title: "Read the README", prompt: "say The README has one line." });
   await post(`/api/tasks/${task.id}/start`);
   for (let i = 0; i < 400; i++) { const v = await get(`/api/tasks/${task.id}`); if (v.turns?.length && v.turns[0].state !== "running") break; await sleep(100); }
+  // And one that keeps running, for the Overview's Running now: its row has the title, where it runs and as what.
+  const busy = await post("/api/tasks", { project_id: project.id ?? 1, title: "Keep the agent busy for a while", prompt: "sleep 600" });
+  await post(`/api/tasks/${busy.id}/start`);
 
   for (const engine of ["chromium", "webkit"]) {
     let browser;
@@ -73,6 +76,20 @@ try {
         const there = await page.evaluate((v) => location.hash === `#${v}` && !document.querySelector(`#view-${v}`)?.hidden, view);
         ok(there, `${at}: tapping ${view} in the tab bar opens it`, await page.evaluate(() => location.hash));
         await sideways(view);
+        if (view === "overview") {
+          // A running row is one line a part: the title gets the room it needs (not "K…"), and where it runs and as
+          // what end in … rather than one word a line.
+          await page.waitForSelector(`#running .run[data-task="${busy.id}"]`, { timeout: 10000 }).catch(() => {});
+          const row = await page.evaluate((id) => {
+            const r = document.querySelector(`#running .run[data-task="${id}"]`);
+            if (!r) return null;
+            const t = r.querySelector(".t"), sub = r.querySelector(".sub");
+            return { row: r.clientWidth, title: t.clientWidth, needs: t.scrollWidth, subWide: sub.clientWidth, subNeeds: sub.scrollWidth,
+              sub: sub.getBoundingClientRect().height, line: parseFloat(getComputedStyle(sub).lineHeight) || 18 };
+          }, busy.id);
+          ok(!!row && row.title >= Math.min(row.needs, row.row * 0.5), `${at}: a running row's title is not squeezed to a letter or two`, JSON.stringify(row));
+          ok(!!row && row.sub < row.line * 1.6 && row.subWide >= Math.min(row.subNeeds, row.row * 0.5), `${at}: a running row's project and agent stay on one line, in the row's width`, JSON.stringify(row));
+        }
       }
       // More opens the side column as a sheet; Record and Sandbox are in its corner menu, Settings beside it.
       const SHEET = "[data-slot=sidebar][data-mobile=true]";

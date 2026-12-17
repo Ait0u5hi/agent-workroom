@@ -169,6 +169,23 @@ def local_models(base, others):
         box = record_of(h, tl, "session.sandbox")[-1]
         check(box["network"] == [f"127.0.0.1:{server.port}"] and box["sign_in"] == "none" and box["model_server"] == {"address": url, "model": "stand-in-qwen"},
               "the record says which server the sandbox reaches, and that it has no sign-in", str({k: box[k] for k in ("network", "sign_in", "model_server")}))
+        # The page is told the same place: the task's view, and the account in the project's list, not the program's
+        # own network list.
+        st = h.ok("GET", "/api/state")
+        local_kind = next(k for k in next(p for p in st["projects"] if p["id"] == project)["kinds"] if k["word"] == "local")
+        check(vl["network"] == [f"127.0.0.1:{server.port}"] and vd["network"] == st["agent"]["network"]
+              and local_kind["network"] == [f"127.0.0.1:{server.port}"] and local_kind["model"] == "stand-in-qwen",
+              "a task's view and the account's entry say the one place a local-model account reaches, and its one model",
+              str((vl["network"], vd["network"], local_kind)))
+        # Its models are its one model, as the program is given it under every name: not the program's own list with
+        # prices, which a choice from would change nothing. The default login keeps the program's list.
+        pinned = json.loads(h.ok("GET", f"/api/tasks/{tl}")["task"]["agent_report"])["models"]
+        offered = st["agent_reports"]["local"]["models"]
+        own = json.loads(h.ok("GET", f"/api/tasks/{td}")["task"]["agent_report"])["models"]
+        check(len(pinned) == 1 and pinned[0]["value"] == "default" and pinned[0]["name"] == "stand-in-qwen"
+              and f"your own server at {url}: free" in pinned[0]["description"] and offered == pinned and len(own) > 1,
+              "a local-model account offers its one model, free, in the task's report and for new tasks; the default login its program's list",
+              json.dumps((pinned, offered, own))[:800])
 
         # No cost anywhere: the program's own estimate is from Anthropic's price list, which says nothing of this server.
         end = record_of(h, tl, "turn.end")[-1]

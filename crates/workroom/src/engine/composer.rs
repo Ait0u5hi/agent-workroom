@@ -383,20 +383,56 @@ pub(super) fn claude_context(r: &Value) -> Option<Value> {
 }
 
 /// What Claude Code's answer to the `initialize` control request offers: its models with their effort levels, and
-/// its commands. Its account is not kept.
+/// its commands. Its account is not kept. A model it lists twice is offered once, as it first listed it.
 pub(super) fn claude_offer(r: &Value) -> Value {
-    let models: Vec<Value> = r["models"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .take(100)
-        .map(|m| {
+    let mut models: Vec<Value> = Vec::new();
+    for m in r["models"].as_array().into_iter().flatten().take(100) {
+        if models.iter().any(|had| had["value"] == m["value"]) {
+            continue;
+        }
+        models.push(
             json!({"value": m["value"], "name": m["displayName"], "description": m["description"],
-            "efforts": m["supportedEffortLevels"]})
-        })
-        .collect();
+            "efforts": m["supportedEffortLevels"]}),
+        );
+    }
     json!({"protocol": "claude", "models": models, "images": true,
         "commands": commands_of(&r["commands"], |c| c["argumentHint"].clone())})
+}
+
+/// The one model an agent asks for whatever a menu names: a model server's, or that of a key account that names one.
+/// The program is given it under every name it has for a model (`agent::server::ModelServer::env`), so a choice of
+/// another changes nothing. None for an account that leaves the choice to its program.
+pub(crate) fn fixed_model(agent: &AgentEntry) -> Option<String> {
+    agent
+        .server
+        .as_ref()
+        .map(|s| s.model.clone())
+        .filter(|m| !m.is_empty())
+}
+
+/// What an agent offers, with its models as they are for an account that fixes its model: that model alone, as the
+/// default, said with where it runs and who pays, and with no price. The program's own list would offer choices that
+/// change nothing (Claude Code lists its own models and their prices, and the server's model again under each of its
+/// words). An offer that says nothing of models is left as it is.
+pub(super) fn pin_models(offer: &mut Value, agent: &AgentEntry) {
+    let (Some(server), Some(model)) = (agent.server.as_ref(), fixed_model(agent)) else {
+        return;
+    };
+    if offer.get("models").is_none() {
+        return;
+    }
+    let description = if server.key.is_some() {
+        format!(
+            "The one model of this account, at {}: billed to its key's account",
+            server.base_url()
+        )
+    } else {
+        format!(
+            "The one model of your own server at {}: free, nothing is billed",
+            server.base_url()
+        )
+    };
+    offer["models"] = json!([{"value": "default", "name": model, "description": description}]);
 }
 
 /// The commands an agent lists, in the report's words.
@@ -461,10 +497,15 @@ pub(super) fn acp_choices(
 
 impl Engine {
     /// Keep what the task's agent says it offers. The page is told when it changed.
-    pub(super) fn report(&self, task_id: i64, patch: Value) {
+    pub(super) fn report(&self, task_id: i64, mut patch: Value) {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };
+        if patch.get("models").is_some() {
+            if let Ok(agent) = self.agent_of_task(task_id) {
+                pin_models(&mut patch, &agent);
+            }
+        }
         let mut report: Value = task["agent_report"]
             .as_str()
             .and_then(|s| serde_json::from_str(s).ok())
@@ -1086,6 +1127,60 @@ mod tests {
         );
         let many: Vec<Value> = (0..7).map(|_| json!({"name": "t", "text": "x"})).collect();
         assert!(attachments_of(&json!({ "attachments": many })).is_err());
+    }
+
+    /// A model Claude Code lists twice is offered once; an account that fixes its model offers that one alone, as
+    /// the default, with no price, whatever the program listed.
+    #[test]
+    fn a_model_is_offered_once_and_a_fixed_model_alone() {
+        let model = |value: &str, name: &str| json!({"value": value, "displayName": name, "description": format!("{name} · $4/$20")});
+        let mut offer = claude_offer(&json!({"models": [
+            model("default", "Default (currently Opus 5.5)"), model("qwen", "qwen"), model("qwen", "qwen"), model("fable", "Fable"),
+        ]}));
+        let values: Vec<&str> = offer["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["value"].as_str().unwrap())
+            .collect();
+        assert_eq!(values, ["default", "qwen", "fable"]);
+        let entry = AgentEntry {
+            id: "claude".into(),
+            kind: agent::kinds::AgentKind::Claude,
+            args: vec![],
+            program: "/usr/local/bin/claude".into(),
+            program_named: "/usr/local/bin/claude".into(),
+            login_file: None,
+            egress: vec![("api.anthropic.com".into(), 443)],
+            extra_ro: vec![],
+            tools: vec![],
+            user_home: None,
+            rules: Default::default(),
+            kept: vec![],
+            server: None,
+            mcp: vec![],
+            hermes: None,
+        };
+        let mut login = offer.clone();
+        pin_models(&mut login, &entry);
+        assert_eq!(login, offer, "a login leaves the program's list as it is");
+        let local = entry.with_server(
+            agent::server::ModelServer::parse("http://127.0.0.1:8010", "qwen").unwrap(),
+        );
+        assert_eq!(fixed_model(&local).as_deref(), Some("qwen"));
+        pin_models(&mut offer, &local);
+        assert_eq!(
+            offer["models"],
+            json!([{"value": "default", "name": "qwen",
+                "description": "The one model of your own server at http://127.0.0.1:8010: free, nothing is billed"}])
+        );
+        let mut context = json!({"context": {"used": 1}});
+        pin_models(&mut context, &local);
+        assert_eq!(
+            context,
+            json!({"context": {"used": 1}}),
+            "a report that says nothing of models is left alone"
+        );
     }
 
     #[test]

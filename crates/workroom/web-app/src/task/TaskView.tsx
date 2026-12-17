@@ -9,10 +9,11 @@ import { useAppState } from "../lib/appState";
 import { live, type LiveEvent } from "../live";
 import { queryClient } from "../lib/query";
 import { later, reread } from "../lib/soon";
-import { agentName, failWords, hm, isResting, short, seconds, stageOf, turnFailed } from "../lib/words";
-import { CheckPill, StatePill } from "./pills";
+import { agentName, endedInOf, failWords, finishLeft, finishWords, hm, isResting, short, seconds, stageOf, turnFailed } from "../lib/words";
+import { CheckPill } from "./pills";
+import { TaskStatePill, useFinish } from "./finish";
 import { cost } from "../lib/figures";
-import { PermissionCard, QuestionCard } from "./Asks";
+import { PermissionCard, PLAN_TOOL, PlanCard, QuestionCard } from "./Asks";
 import { chatView, reportOf, steersIn } from "./chatView";
 import { BlockView } from "./Conversation";
 import { buildConversation, nowDoing, STREAM_KINDS, type Ev } from "./conversation";
@@ -22,7 +23,7 @@ import { parsePatch, ReviewPane } from "./Review";
 import { RecordPane } from "./RecordPane";
 import { MessagesPane, useMessages } from "./Messages";
 import { Icon } from "../lib/icons";
-import { toast } from "../shell/toast";
+import { progress, settle, toast } from "../shell/toast";
 import { go } from "../lib/route";
 import { CHAT_WORDS, carryChat } from "../lib/chats";
 import { useConfirm } from "@/components/workbench/confirm";
@@ -114,7 +115,24 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   }), []);
   // Discarding asks first, in the page's own dialog: the safe choice first, the one that removes in red.
   const [confirmDialog, confirm] = useConfirm();
+  // Finish asks first too, naming the branch, the commit, the base branch and what it brings.
+  const [finishDialog, finish] = useFinish();
   const taskAct = useCallback((path: string, body?: unknown, ok?: string | null) => act(() => api("POST", `/api/tasks/${id}/${path}`, body ?? {}), ok), [id]);
+  // A note that says something is under way (a start, a check) goes once the task shows it began and ended: its work
+  // was seen busy, and is not any more. It goes after its 4 seconds anyway, and when the person goes to another page.
+  const under = useRef<{ id: number; busy: (v: any) => boolean; seen: boolean } | null>(null);
+  useEffect(() => {
+    const u = under.current;
+    if (!u || !v) return;
+    if (u.busy(v)) u.seen = true;
+    else if (u.seen) { settle(u.id); under.current = null; }
+  });
+  const begin = async (r: Promise<unknown>, words: string, busy: (v: any) => boolean) => {
+    const done = await r;
+    if (done) under.current = { id: progress(words), busy, seen: false };
+    return done;
+  };
+  const turnBusy = (x: any) => x.task?.state === "working";
 
   if (!v) return <div className="task-main"><div className="dim small">{error ? `The task could not be read: ${error.message}` : ""}</div></div>;
   const { project, sessions, permissions } = v;
@@ -144,19 +162,21 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   };
   // The commit the person read in Review & finish goes along, or the one this page knows of when they did not look: a merge of
   // anything else is refused.
-  const merge = () => taskAct("merge", { head: looked || task.head_sha || undefined }, "Merged.");
+  const merge = () => finish(id, project.base_branch, looked || task.head_sha || undefined);
   const retry = async () => {
     const last = [...(v.turns ?? [])].reverse().find((t: any) => roles[t.session_id] === "author");
     if (!last) return toast("There is no turn to try again. Send a follow-up instead.", true);
-    return act(() => api("POST", `/api/tasks/${id}/prompt`, { text: last.prompt }), "The turn is tried again.");
+    return begin(act(() => api("POST", `/api/tasks/${id}/prompt`, { text: last.prompt })), "The turn is tried again.", turnBusy);
   };
   const actions = {
-    start: () => taskAct("start", {}, "The agent is starting in its sandbox."),
-    here: () => taskAct("start", {}, "The agent is starting in its sandbox, outside the workflow's steps."),
+    start: () => begin(taskAct("start", {}, null), "The agent is starting in its sandbox.", turnBusy),
+    here: () => begin(taskAct("start", {}, null), "The agent is starting in its sandbox, outside the workflow's steps.", turnBusy),
     stop: () => taskAct("stop", {}, "Stopped."),
     retry, merge,
-    check: () => taskAct("check", {}, "The check runs."),
-    update: () => taskAct("update", {}, "Updating from the base branch."),
+    check: () => begin(taskAct("check", {}, null), "The check runs.", (x) => x.check?.state === "running"),
+    // An update is done when its answer comes: the conversation says what it brought, or that the agent resolves what
+    // clashed.
+    update: () => taskAct("update", {}, `Update from ${project.base_branch} done: the conversation says what it brought.`),
     discard: async () => {
       const yes = await confirm({ name: chat ? "chat-discard" : "task-discard", danger: true, yes: chat ? "Discard chat" : "Discard task", no: "Keep it",
         title: chat ? "Discard this chat?" : "Discard this task?",
@@ -172,9 +192,12 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const phoneWords: Record<string, string> = { start: "Start the agent", retry: "Retry the turn", stop: "Stop", merge: words.merge, carry: words.carry };
   const phoneCls: Record<string, string> = { start: "primary", retry: "primary", stop: "", merge: "primary", carry: "" };
 
+  // Its own workflow ended in a final step with the work not merged: Finish is what is left, and the page says so.
+  const ended = { ...task, ended_in: endedInOf(v), chat };
+  const toFinish = finishLeft(ended) && !failed;
   const usd = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
   const note = isResting(task) ? `Its account reached its usage limit. Workroom starts the cut turn again by itself at ${hm(task.resumes_at)}; a message takes it over sooner.`
-    : turnFailed(task) ? failWords(task.last_turn) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
+    : turnFailed(task) ? failWords(task.last_turn) : toFinish ? finishWords(ended, project.base_branch) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
   const projectName = chat ? CHAT_WORDS : st?.projects?.find((p: any) => p.id === task.project_id)?.name ?? project.name;
 
   // The reply box: the page's own commands are the task's buttons.
@@ -222,11 +245,12 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   return (
     <>
       {confirmDialog}
+      {finishDialog}
       <div className="task-main">
         <div className="task-head">
           <div className="crumbs"><button className="link" data-view="overview" type="button" aria-label="Overview" onClick={() => go("overview")}><span className="l-wide">Overview</span><span className="l-phone" aria-hidden="true">‹</span></button><span className="l-wide"> / </span><span id="t-key" data-id={task.id}>{projectName}</span></div>
           <h2 className="text-balance max-sm:text-nowrap" id="t-title">{task.title}</h2>
-          <StatePill id="t-state" task={{ ...task, pending: permissions.length }} />
+          <TaskStatePill id="t-state" task={{ ...ended, pending: permissions.length }} base={project.base_branch} />
           {heldN ? <button id="t-held" className="pill warn" type="button" title="A message between agents waits for you: release or drop it" onClick={() => setTab("messages")}>{heldN === 1 ? "message held" : `${heldN} messages held`}</button> : null}
           <button id="t-info" className="phone-only" type="button" aria-controls="details" aria-expanded={info} onClick={() => setInfo(!info)}><Icon name="info" />Info</button>
         </div>
@@ -234,7 +258,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         <div id="t-note" className={`dim small${failed ? " bad" : ""}`}>{note}</div>
         <div id="t-check" className="dim small">{!project.check_command || !check ? null : <>
           <CheckPill c={check} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${check.why}` : ""}</>}</div>
-        {chat ? null : <FlowBar id={id} task={task} flow={v.workflow} />}
+        {chat ? null : <FlowBar id={id} task={task} flow={v.workflow} finish={toFinish && show.merge ? { words: words.merge, run: () => void actions.merge() } : undefined} />}
         <div id="t-actions" className="phone-actions" aria-label="What you can do with this task">
           {phoneButtons.map((k) => <button key={k} type="button" className={phoneCls[k] || undefined} data-for={`act-${k}`} onClick={() => void actions[k]()}>{phoneWords[k]}</button>)}
         </div>
@@ -253,7 +277,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
       </div>
       <Details v={v} st={st} files={files} diffPending={diff.isPending} fileCount={diff.data?.files?.length ?? 0} onClose={() => setInfo(false)}>
         {button("start", "primary", "Start the agent")}
-        {button("here", "", "Run the agent here", "Run the agent on the item's own text in the step it is in: the workflow's prompts, agents and outcomes are not used. To start the workflow's work, move the item to a step.")}
+        {button("here", "", "Run the agent here", "Run the agent of the step the item is in on the item's own text, where it is: the step's prompt is not given. To start the workflow's work, move the item to a step that starts its agent.")}
         {button("merge", "primary", words.merge)}
         {button("retry", "primary", "Retry the turn", "Send the failed turn's prompt again: the agent resumes its conversation")}
         {button("stop", "", "Stop")}
@@ -268,6 +292,24 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
 
 
 // The Conversation tab: the conversation, what the agent does now, what it waits on, and the reply box.
+// Why an item on a workflow of the person's own has not started, as its workflow says: only a step that starts its agent
+// when an item comes in (`starts`, a start_agent under on: enter) starts anything.
+type FlowStepSeen = { id: string; name?: string; agent?: string | null; starts?: boolean; manual?: boolean; final?: boolean };
+function waitsWords(flow: any): string {
+  const step: FlowStepSeen = flow.step ?? { id: "" };
+  const here = step.name || step.id || "its first step";
+  const who = flow.reply_to?.name || step.agent || "";
+  if (step.starts) return flow.busy ? `It is in ${here}, and its agent is starting.` : `It waits in ${here}, and its agent has not started: run the step again, or move it.`;
+  if (step.agent) {
+    return `It waits in ${here}. That step names ${who}, but its workflow does not start ${who} when an item comes in, so nothing runs here by itself. `
+      + `Turn on “Start ${who} when an item comes in” for the step in the workflow, or run the agent here.`;
+  }
+  const next = ((flow.steps ?? []) as FlowStepSeen[]).find((s) => s.starts && s.manual && !s.final && s.id !== step.id);
+  return next
+    ? `It waits in ${here}, which starts nothing by itself. Move it to a step that starts its agent, such as ${next.name || next.id}, and that step's prompt and agent take it from there.`
+    : `It waits in ${here}. No step of its workflow starts an agent by itself: move it by hand, or run the agent here.`;
+}
+
 function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, bridge, onStop }: {
   hidden: boolean; v: any; st: any; events: Ev[]; blocks: ReturnType<typeof buildConversation>; doing: ReturnType<typeof nowDoing>; projectName: string;
   view: View; bridge: Bridge; onStop: () => void;
@@ -338,7 +380,7 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
         {!any || task.state === "new" ? <div className="chat-empty"><p>{v.chat ? "The chat has not started. Start the agent, and it gets a scratch folder of its own in a sandbox. It will be asked:"
           : v.workflow?.held ? "It came from outside and waits for you to let it in. Nothing of it runs until you do. Read what it brought first:"
           : v.workflow?.needs_person ? `It is in ${v.workflow.step?.name || "its step"} and waits for you: ${String(v.workflow.why || "the workflow could not go on by itself").replace(/\.$/, "")}. Run the step again, or move it to another step. Its text:`
-          : v.workflow && !v.workflow.builtin ? `It waits in ${v.workflow.step?.name || "its first step"}. Move it to a step of its workflow, and that step's prompt and agent take it from there. Its text:`
+          : v.workflow && !v.workflow.builtin ? `${waitsWords(v.workflow)} Its text:`
           : "The agent has not started. Start the agent, and it gets its own branch, a copy of the project and a sandbox. It will be asked:"}</p>
           <div className="say prompt-preview">{task.prompt ?? ""}</div></div> : null}
         {blocks.map((b) => <BlockView key={b.key} b={b} />)}
@@ -348,7 +390,8 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
         <span className="w-time mono">{s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`}</span>
         <button id="working-stop" type="button" onClick={onStop}>Stop</button>
       </div>
-      <div id="asks" ref={asks}>{perms.map((p) => (p.tool === "AskUserQuestion" ? <QuestionCard key={p.id} p={p} /> : <PermissionCard key={p.id} p={p} projectName={projectName} speaker={task.speaker} />))}</div>
+      <div id="asks" ref={asks}>{perms.map((p) => (p.tool === "AskUserQuestion" ? <QuestionCard key={p.id} p={p} />
+        : p.tool === PLAN_TOOL ? <PlanCard key={p.id} p={p} /> : <PermissionCard key={p.id} p={p} projectName={projectName} speaker={task.speaker} />))}</div>
       <div className="composer" id="composer"><ChatBox key={task.id} view={view} bridge={bridge} /></div>
       <div className="cm-hint dim small"><span><kbd>Enter</kbd> send</span><span><kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span><span><kbd>/</kbd> commands</span><span><kbd>@</kbd> files</span>
         <span id="cm-hint-run">{task.state === "working" ? <><kbd>Esc</kbd> stop</> : null}</span></div>

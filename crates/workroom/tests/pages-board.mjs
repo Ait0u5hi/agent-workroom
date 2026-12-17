@@ -6,7 +6,7 @@
 import { startWorkroom, sleep, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-board");
-const { b, ok, get, post, choose } = w;
+const { b, ok, get, post, choose, answer } = w;
 const pid = w.project.id;
 const view = (id) => get(`/api/tasks/${id}`);
 const said = (v) => v.events.filter((e) => e.kind === "say").map((e) => e.data.text);
@@ -104,6 +104,59 @@ try {
   const heard = await waitFor(async () => { const v = await view(long); return said(v).some((t) => t.includes("heard: the cover photo first")) ? v : null; }, "the running agent to take it in", 40000);
   ok(heard.queued.length === 0, "Send now gives it to the running agent", JSON.stringify(said(heard)));
   await waitFor(async () => (await view(long)).task.state === "idle", "the long turn to end", 40000);
+
+  // ------------------------------------------------------------- a person's step: its choices, then Finish, asked first
+  await post("/api/orgs/default/workflows", { text: [
+    "schema: 1", "id: checked", "name: Checked", "start: todo", "", "steps:",
+    "  - id: todo", "    name: To do", "    category: backlog",
+    "  - id: build", "    name: Building", "    category: active", "    on:", "      enter: [start_agent]", "      turn_end: [use_outcome]", "    outcomes:", "      done: wait",
+    "  - id: wait", "    name: Waiting for me", "    category: waiting", "    on:", "      enter: [wait_for_person]", "    outcomes:", "      approve: done", "      changes: build",
+    "  - id: done", "    name: Done", "    category: done", "",
+  ].join("\n") });
+  const gate = (await post("/api/tasks", { project_id: pid, title: "Oil the garden gate", prompt: "writenow gate.txt oiled\nsay OUTCOME: done", workflow: "checked" })).id;
+  await post(`/api/tasks/${gate}/move`, { step: "build" });
+  await waitFor(async () => { const v = await view(gate); return v.task.step === "wait" && v.task.state === "idle" && !v.workflow.busy; }, "the item to wait for the person");
+  await b.key("Escape");
+  await b.goto(`${w.url}#board?workflow=checked&card=${gate}`);
+  await b.wait(`${PANEL}[data-card-panel="${gate}"] #cp-choices [data-outcome=approve]`, 20000);
+  ok(await b.evaluate(`['approve', 'changes'].every((w) => !!document.querySelector('#cp-choices [data-outcome=' + w + ']'))`) && /choose: approve, changes/.test(await b.text("#cp-why")),
+    "at a person's step the panel offers the step's choices as buttons, beside why it waits", await b.text(PANEL));
+  ok(/Waiting for me \(here now\)/.test(await b.text("#cp-move [aria-label=To]")) && /Run again/.test(await b.text("#cp-move-go")),
+    "the move's picker starts at the step the item is in, so nothing moves by default", await b.text("#cp-move"));
+  await w.shot?.("board-panel-choices.png");
+  await b.click("#cp-choices [data-outcome=approve]");
+  await b.wait("#cp-choice-reason", 5000);
+  await b.type("#cp-choice-reason", "Looks good.");
+  await b.click("#cp-choice-choose");
+  await waitFor(async () => (await view(gate)).task.step === "done", "the choice from the panel");
+  const chose = (await get(`/api/record?task=${gate}&limit=200`)).entries.filter((e) => e.action === "task.move").pop();
+  ok(chose.actor === "person" && chose.detail.word === "approve" && chose.detail.message === "Looks good.", "a choice from the panel is the person's outcome, with its reason", JSON.stringify(chose.detail));
+  await b.until(`!!document.querySelector('${PANEL} [data-finish-left]') && !!document.querySelector('#cp-finish')`, "the panel to offer Finish", 15000).catch(() => {});
+  const left = await b.text(`${PANEL} header`);
+  ok(/Finish to merge/.test(left) && !/Needs you/.test(left) && /Done in its workflow \(Done\): finish it to merge its work into main/.test(left) && /Finish: merge into main/.test(await b.text("#cp-finish")),
+    "done in its workflow, the panel says Finish is left, not that it needs you, and offers Finish", left);
+  ok(/Finish to merge/.test(await b.text(`[data-card="${gate}"]`)) && !/Needs you/.test(await b.text(`[data-card="${gate}"]`)), "so does its card on the board", await b.text(`[data-card="${gate}"]`));
+  await w.shot?.("board-panel-finish.png");
+  await b.click("#cp-finish");
+  await b.wait("[data-slot=alert-dialog-content]", 10000);
+  ok(/Merge \S+ into main\?/.test(await b.text("[data-slot=alert-dialog-content]")) && /1 commit, 1 file changed/.test(await b.text("[data-slot=alert-dialog-content]")),
+    "Finish from the panel asks first, naming what it merges", await b.text("[data-slot=alert-dialog-content]"));
+  await answer("Merge into main");
+  await waitFor(async () => (await view(gate)).task.state === "merged", "the merge from the panel");
+  await b.until(`/Merged into main/.test(document.querySelector('${PANEL} header')?.innerText ?? '')`, "the panel to say merged", 15000).catch(() => {});
+  const merged = await b.text(`${PANEL} header`);
+  ok(/Merged into main/.test(merged) && (merged.match(/\bDone\b/g) ?? []).length === 1 && !(await b.evaluate("!!document.querySelector('#cp-finish')")),
+    "merged, the panel says so, names Done once, and offers no Finish", merged);
+  await b.viewport(390, 844);
+  await b.reload();
+  await b.wait(`${PANEL}[data-card-panel="${gate}"]`, 15000);
+  await b.until(`/Merged into main/.test(document.querySelector('${PANEL} header')?.innerText ?? '')`, "the phone panel", 15000).catch(() => {});
+  const phoneHead = await b.text(`${PANEL} header`);
+  ok((phoneHead.match(/\bDone\b/g) ?? []).length === 1, "on a phone too, the panel names Done once", phoneHead);
+  await b.viewport();
+  await b.key("Escape");
+  await sleep(300);
+  await b.goto(`${w.url}#board?workflow=letters`);
 
   // ------------------------------------------------------------------------------------------------ the whole item
   await b.key("Escape");

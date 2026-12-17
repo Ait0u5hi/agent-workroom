@@ -63,6 +63,23 @@ fn accounts_lines(settings: &Settings) -> String {
     format!("  new work as     {new_work}\n  accounts        {listed}\n")
 }
 
+/// Where new work reaches, when it runs as another account than the default login (`agent.default`): its own places,
+/// as its sandbox is made (`AgentEntry::reaches`), since the network list above is the default login's.
+fn new_work_reach(settings: &Settings, data: &Path) -> Option<String> {
+    let agents = settings::Agents::of(settings, crate::paths::user_home().as_deref(), data).ok()?;
+    let word = agents.default_word("");
+    let agent = agents.of_kind("", &word).filter(|_| !word.is_empty())?;
+    let places = agent.reaches();
+    Some(format!(
+        "  new work        reaches {}, as the account {word}; the network list above is the default login's",
+        if places.is_empty() {
+            "nothing".to_string()
+        } else {
+            format!("{} only", places.join(", "))
+        }
+    ))
+}
+
 fn run(args: &[String]) -> Result<bool, String> {
     let (mut accept, mut home) = (None, None);
     let mut it = args.iter();
@@ -125,6 +142,9 @@ fn run(args: &[String]) -> Result<bool, String> {
         "  network         {}",
         shown(&settings, "agent.egress", "api.anthropic.com:443")
     );
+    if let Some(line) = new_work_reach(&settings, &data) {
+        println!("{line}");
+    }
     println!(
         "  tool folders    {}",
         shown(
@@ -237,8 +257,33 @@ mod tests {
              base_url = \"http://127.0.0.1:8010\"\nmodel = \"qwen\"\n\n[accounts.work]\nkind = \"claude\"\n",
         )
         .unwrap();
-        let two = accounts_lines(&Settings::load_from(Some(file)).unwrap());
+        let two = accounts_lines(&Settings::load_from(Some(file.clone())).unwrap());
+        // Where new work reaches: its server only, which is not the default login's network list.
+        std::fs::write(
+            &file,
+            "[agent]\nprogram = \"/bin/sh\"\nlogin_file = \"none\"\nkinds = \"local\"\ndefault = \"local\"\n\n\
+             [accounts.local]\nkind = \"claude\"\nbase_url = \"http://127.0.0.1:8010\"\nmodel = \"qwen\"\n",
+        )
+        .unwrap();
+        let reach = new_work_reach(
+            &Settings::load_from(Some(file.clone())).unwrap(),
+            &dir.join("data"),
+        );
+        std::fs::write(
+            &file,
+            "[agent]\nprogram = \"/bin/sh\"\nlogin_file = \"none\"\n",
+        )
+        .unwrap();
+        let own = new_work_reach(&Settings::load_from(Some(file)).unwrap(), &dir.join("data"));
         let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            reach.as_deref(),
+            Some("  new work        reaches 127.0.0.1:8010 only, as the account local; the network list above is the default login's")
+        );
+        assert_eq!(
+            own, None,
+            "new work as the default login reaches the list above"
+        );
         assert!(two.contains("new work as     local\n"), "{two}");
         assert!(
             two.contains(

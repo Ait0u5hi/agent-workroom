@@ -270,6 +270,15 @@ fn summarize(tool: &str, input: &Value) -> String {
         "AskUserQuestion" => input["questions"][0]["question"]
             .as_str()
             .map(str::to_string),
+        // The plan's first line that says something, usually its title.
+        rules::PLAN_TOOL => Some(
+            input["plan"]
+                .as_str()
+                .and_then(|p| p.lines().map(str::trim).find(|l| !l.is_empty()))
+                .map_or("plan (no plan text was sent)".to_string(), |l| {
+                    format!("plan: {}", l.trim_start_matches('#').trim())
+                }),
+        ),
         _ => None,
     };
     clip(&text.unwrap_or_else(|| input.to_string()), 300)
@@ -476,6 +485,9 @@ pub struct Live {
     stop_asked: AtomicBool,
     /// The program kept running after its result and Workroom ended it.
     lingered: AtomicBool,
+    /// The person approved the agent's plan in the turn that runs (they allowed `rules::PLAN_TOOL`): the task left
+    /// plan mode, and the turn's requests to change files are no longer refused for it.
+    plan_approved: AtomicBool,
     /// A Claude Code turn that takes a person's message while it runs (it reads it in as soon as its tool calls
     /// end, as Claude Code does in a terminal): the turn's own context, until its last answer.
     steerable: Mutex<Option<TurnCtx>>,
@@ -769,6 +781,11 @@ impl Engine {
     pub fn emit(&self, task_id: i64, session_id: i64, kind: &str, data: Value) -> i64 {
         let ts = now();
         let text = data.to_string();
+        // The event is numbered and sent to the pages under one lock, so they get events in the order of their
+        // numbers. A page's stream drops an event numbered at or below the last it sent (it was sent from the store
+        // already), so an event that one thread numbered first and another overtook on the way would be lost to every
+        // page that is open, until it reads the task again.
+        let mut hub = lock(&self.hub);
         let id = self
             .db(|c| {
                 db::insert(
@@ -781,7 +798,7 @@ impl Engine {
         let line = json!({"id": id, "ts": ts, "task_id": task_id, "session_id": session_id, "kind": kind, "data": data})
             .to_string();
         // A page that has fallen this far behind is let go: it connects again and is sent what it missed.
-        lock(&self.hub).retain(|tx| tx.try_send(line.clone()).is_ok());
+        hub.retain(|tx| tx.try_send(line.clone()).is_ok());
         id
     }
 
@@ -1275,7 +1292,7 @@ impl Engine {
             project["agent"] = json!({
                 "id": a.id,
                 "kind": a.kind.name(),
-                "network": a.egress.iter().map(|(h, p)| format!("{h}:{p}")).collect::<Vec<_>>(),
+                "network": a.reaches(),
                 "rules": {
                     "edits": a.rules.edits.word(),
                     "commands": a.rules.commands.word(),
@@ -1294,8 +1311,11 @@ impl Engine {
                 )
             })
             .unwrap_or_default();
+        let mut versions = HashMap::new();
         for task in tasks.iter_mut() {
             let id = task["id"].clone();
+            // The final step of its own workflow it has come to, its work not merged yet: Finish is left to do.
+            task["ended_in"] = self.ended_in_flow(task, &mut versions);
             task["resumes_at"] = resumes
                 .iter()
                 .find(|r| r["task_id"] == id)
@@ -1341,7 +1361,7 @@ impl Engine {
                 "kind": agent.kind.name(),
                 "program": agent.program.to_string_lossy(),
                 "sign_in": if agent.login_file.is_some() { "the program's own sign-in, shown to it read-only" } else { "none" },
-                "network": agent.egress.iter().map(|(h, p)| format!("{h}:{p}")).collect::<Vec<_>>(),
+                "network": agent.reaches(),
                 "sandbox": Backend::Bwrap.label(),
                 "rules": {
                     "edits": agent.rules.edits.word(),
@@ -1355,6 +1375,9 @@ impl Engine {
             "chats_project": chats_id,
             // The agents a quick chat can run: those every project without settings of its own can.
             "chat_kinds": kinds_offered(&agents, &self.home.join("chats").to_string_lossy()),
+            // The agents a task on a project with no settings of its own can run, what new work runs as first, each
+            // with the places it reaches: setup and Settings say them.
+            "kinds": kinds_offered(&agents, ""),
             "tasks": tasks,
             // What each agent last said it offers: the reply box's menus, for a task whose agent has not reported yet.
             "agent_reports": self.reports_by_agent(),
@@ -1492,6 +1515,9 @@ impl Engine {
             // What a person allowed without asking, in words: in this task, then for its project.
             "rules": self.grants(task_id).iter().map(|g| if !g.project { g.words() } else if chat { format!("{} (every quick chat)", g.words()) } else { format!("{} (this project)", g.words()) }).collect::<Vec<_>>(),
             "check": self.last_check(task_id),
+            // The places the task's agent reaches, as its sandbox is made (`AgentEntry::reaches`): its account's own,
+            // not those of what new work runs as. None when the settings no longer offer what it runs as.
+            "network": self.task_agent(task_id).ok().map(|a| a.reaches()),
             "workflow": workflow,
             "queued": queued,
             "events_cut": events.len() >= MAX_VIEW_EVENTS,
@@ -1527,7 +1553,7 @@ impl Engine {
         // Where the base branch is now, for an open task: it may have moved on since the task started, and a finish
         // merges onto where it is then, not onto `base`.
         let mut base_tip = String::new();
-        let (d, head) = if wt.is_dir() {
+        let (d, head, dir) = if wt.is_dir() {
             let d = worktree::diff(wt, base, MAX_PATCH).map_err(|e| no(500, e))?;
             if !TaskState::is_closed(&task) {
                 let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
@@ -1537,7 +1563,7 @@ impl Engine {
                 )
                 .unwrap_or_default();
             }
-            (d, worktree::head(wt).unwrap_or_default())
+            (d, worktree::head(wt).unwrap_or_default(), wt.to_path_buf())
         } else {
             // A merged task's worktree is removed (`tidy.rs`), a discarded one's too: the change is read in the
             // project folder, to the branch's tip while it is there, else to the last commit the task kept.
@@ -1555,13 +1581,16 @@ impl Engine {
                 );
             }
             let d = worktree::diff_to(repo, base, &head, MAX_PATCH).map_err(|e| no(500, e))?;
-            (d, head)
+            (d, head, repo.to_path_buf())
         };
+        // How many commits the branch has since it left the base: what Finish would bring, as its confirmation says.
+        let commits = worktree::commits_between(&dir, base, &head).ok();
         Ok(json!({
             "base": base,
             "base_tip": base_tip,
             "head": head,
             "branch": task["branch"],
+            "commits": commits,
             "stat": d.stat,
             "files": d.files.iter().map(|(s, f)| json!({"status": s, "path": f})).collect::<Vec<_>>(),
             "patch": d.patch,
@@ -1744,8 +1773,10 @@ pub(crate) fn kinds_offered(agents: &crate::settings::Agents, dir: &str) -> Vec<
                 Some(_) => "server",
                 None => "signin",
             };
+            // Where its tasks reach, and the one model of an account that fixes it (a model server, or a key with
+            // a model named): a menu of other models would change nothing.
             json!({"word": o.id, "name": agents.name_of(o), "kind": o.kind.word(), "default": first, "own": i == 0,
-                "server": o.server.is_some(), "way": way})
+                "server": o.server.is_some(), "way": way, "network": o.reaches(), "model": composer::fixed_model(o)})
         })
         .collect();
     all.sort_by_key(|k| k["default"] != json!(true));

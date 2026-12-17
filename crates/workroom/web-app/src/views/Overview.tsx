@@ -10,14 +10,15 @@ import { later, reread } from "../lib/soon";
 import { go } from "../lib/route";
 // A row or card that opens its task: a link to the pointer and to the keyboard (Enter), as the task's own link would be.
 const opens = (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
-import { ago, failWords, flowOf, local, stageOf } from "../lib/words";
+import { ago, failWords, finishWords, flowOf, local, stageOf } from "../lib/words";
 import { clockTime } from "../lib/time";
 import { actionWords, useRecordActions, whoWords } from "../lib/recordWords";
 import { useSettingWords } from "../lib/settingWords";
-import { AskNew, AskWrites, COMMAND_TOOLS, useAnswer } from "../task/Asks";
+import { AskNew, AskWrites, COMMAND_TOOLS, PLAN_TOOL, planOf, useAnswer } from "../task/Asks";
 import { taskAgentName } from "../task/chatView";
 import { stepWords } from "../task/conversation";
-import { CheckPill, StatePill } from "../task/pills";
+import { CheckPill } from "../task/pills";
+import { TaskStatePill, useFinish } from "../task/finish";
 import { toast } from "../shell/toast";
 import { openTask } from "../shell/Shell";
 import { openProjectDialog } from "./AddProject";
@@ -30,8 +31,9 @@ import { ProjectTable } from "./Projects";
 import { openSetup } from "./Setup";
 
 type Task = any;
-const NEED_STAGES = ["asks", "held", "failed", "yours"];
-const ORDER: Record<string, number> = { asks: 0, held: 1, failed: 2, yours: 3 };
+const NEED_STAGES = ["asks", "held", "failed", "yours", "finish"];
+const ORDER: Record<string, number> = { asks: 0, held: 1, failed: 2, yours: 3, finish: 4 };
+const baseOf = (st: any, projectId: number): string => st?.projects?.find((p: any) => p.id === projectId)?.base_branch ?? "";
 const projectNameOf = placeName;
 // A task is called by its title; a discarded one is not in the list any more.
 const taskTitleOf = (st: any, id: number) => st?.tasks?.find((t: any) => t.id === id)?.title ?? "";
@@ -69,6 +71,10 @@ function activityWords(a: any) {
 function askWhat(p: any): [string, ReactNode] {
   const i = p.input ?? {};
   if (p.tool === "AskUserQuestion") return ["has a question", <div className="what">{`“${i.questions?.[0]?.question ?? "a question"}”`}</div>];
+  if (p.tool === PLAN_TOOL) {
+    const plan = planOf(p);
+    return ["wants to start on its plan", <div className="what plan-what">{plan ? plan.split("\n").filter((l) => l.trim()).slice(0, 4).join("\n") : "No plan text was sent with this request."}</div>];
+  }
   if (p.tool === "Bash") return ["asks to run", <pre>{`$ ${local(i.command ?? "")}`}</pre>];
   if (i.file_path) return [`asks to ${p.tool === "Read" ? "read" : "edit"}`, <pre>{local(i.file_path)}</pre>];
   return [`asks to use ${p.tool}`, <pre>{JSON.stringify(i).slice(0, 300)}</pre>];
@@ -101,6 +107,7 @@ function NeedCard({ t, st, perms }: { t: Task; st: any; perms?: any[] }) {
       </div>
     );
   }
+  if (stage === "finish") return <FinishCard t={t} st={st} head={head} open={open} />;
   if (stage === "failed") {
     return (
       <div className="need changes" data-task={t.id}>{head("turn failed", "bad")}<h3 className="text-balance">{t.title}</h3>
@@ -118,11 +125,28 @@ function NeedCard({ t, st, perms }: { t: Task; st: any; perms?: any[] }) {
     </div>
   );
 }
+// An item whose own workflow ended in a final step, its work not merged: Finish is left, and it is offered here, asked
+// first as everywhere.
+function FinishCard({ t, st, head, open }: { t: Task; st: any; head: (tag: string, cls?: string) => ReactNode; open: (label?: string, tab?: "changes") => ReactNode }) {
+  const [dialog, finish] = useFinish();
+  const base = baseOf(st, t.project_id);
+  return (
+    <div className="need" data-task={t.id} data-finish-left>{dialog}{head("finish it", "ok")}<h3 className="text-balance">{t.title}</h3>
+      <div className="what">{finishWords(t, base)}</div>
+      <div className="row">
+        <button className="primary need-finish" type="button" onClick={() => void finish(t.id, base)}>{`Finish: merge into ${base}`}</button>
+        {open("Review", "changes")}
+      </div>
+    </div>
+  );
+}
 function AskCard({ t, p, head, open }: { t: Task; p: any; head: (tag: string, cls?: string) => ReactNode; open: (label?: string, tab?: "changes") => ReactNode }) {
   const [busy, ans] = useAnswer(p.id);
   const [tag, what] = askWhat(p);
   const more = t.pending > 1 ? <div className="dim small">{`and ${t.pending - 1} more`}</div> : null;
   if (p.tool === "AskUserQuestion") return <div className="need" data-task={t.id} data-perm={p.id}>{head(tag)}<h3 className="text-balance">{t.title}</h3>{what}{more}<div className="row">{open("Answer")}</div></div>;
+  // A plan is read whole, on the task's page, before work starts on it: no answer from here.
+  if (p.tool === PLAN_TOOL) return <div className="need" data-task={t.id} data-perm={p.id}>{head(tag)}<h3 className="text-balance">{t.title}</h3>{what}{more}<div className="row">{open("Read the plan")}</div></div>;
   return (
     <div className="need" data-task={t.id} data-perm={p.id}>{head(tag)}<h3 className="text-balance">{t.title}</h3><AskNew p={p} />{what}<AskWrites p={p} busy={busy} ans={ans} />{more}
       <div className="row">
@@ -191,6 +215,8 @@ export function Overview({ el }: { el: HTMLElement }) {
     finished: tasks.filter((t) => t.state === "merged" && (t.state_ts ?? 0) >= today),
   };
   const name = (id: number) => projectNameOf(st, id);
+  // Where a running item runs and as what: its project, its agent and its model, on one line.
+  const sub = (t: Task) => [name(t.project_id), t.kind ? taskAgentName(st, t) : "", t.model].filter(Boolean).join(" · ");
   return (
     <>
       <div className="view-head">
@@ -224,7 +250,7 @@ export function Overview({ el }: { el: HTMLElement }) {
             <h4 className="sec info">Running now · <span id="running-n">{String(running.length)}</span></h4>
             <div id="running">{running.length ? running.map((t) => (
               <div key={t.id} className="run" data-task={t.id} {...opens(t.id)}>
-                <div><div className="t">{t.title}</div><div className="sub">{[name(t.project_id), t.kind ? taskAgentName(st, t) : "", t.model].filter(Boolean).join(" · ")}</div></div>
+                <div><div className="t" title={t.title}>{t.title}</div><div className="sub" title={sub(t)}>{sub(t)}</div></div>
                 <div className="act">{activityWords(t.activity) || "starting…"}</div>
                 <div className="el">{ago(t.state_ts)}</div>
               </div>
@@ -287,7 +313,7 @@ export function TasksView() {
           <thead><tr>{["task", "project", "state", "model", "check", "since"].map((x) => <th key={x}>{x}</th>)}</tr></thead>
           <tbody>{tasks.map((t) => (
             <tr key={t.id} className="click" data-task={t.id} {...opens(t.id)}>
-              <td className="t-title">{t.title}</td><td className="t-project">{projectNameOf(st, t.project_id)}</td><td className="t-state"><StatePill task={t} /></td>
+              <td className="t-title">{t.title}</td><td className="t-project">{projectNameOf(st, t.project_id)}</td><td className="t-state"><TaskStatePill task={t} base={baseOf(st, t.project_id)} /></td>
               <td className="t-model" data-label="model">{[t.kind ? taskAgentName(st, t) : "", t.model || "default"].filter(Boolean).join(" · ")}</td><td className="t-check"><CheckPill c={t.check} title={t.check?.current ? "on the commit the task is at" : "on an earlier commit"} /></td><td className="dim t-since">{ago(t.state_ts)}</td>
             </tr>
           ))}</tbody>

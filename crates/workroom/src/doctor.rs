@@ -369,8 +369,14 @@ fn gigabytes(n: u64) -> String {
 
 /// What doctor says of the agent program's sign-in file. `set` is what the settings say of it
 /// (`agent.login_file`, or WORKROOM_AGENT_LOGIN_FILE), when they say anything. A person who set `none` meant it
-/// (an agent on a model server of their own, or with an API key, needs no sign-in): that is no warning.
-fn sign_in_check(login_file: Option<&Path>, set: Option<&str>) -> Check {
+/// (an agent on a model server of their own, or with an API key, needs no sign-in): that is no warning. Nor is a
+/// sign-in that is not there when new work runs as an account that needs none (`no_sign_in_needed`, its id): a
+/// model server of the person's own or an API key.
+fn sign_in_check(
+    login_file: Option<&Path>,
+    set: Option<&str>,
+    no_sign_in_needed: Option<&str>,
+) -> Check {
     let meant_none = set.is_some_and(|s| s.trim() == "none");
     match login_file {
         Some(f) if !f.exists() => check(
@@ -392,15 +398,29 @@ fn sign_in_check(login_file: Option<&Path>, set: Option<&str>) -> Check {
              with a model server of your own or an API key needs none",
             vec![],
         ),
-        None => check(
-            "sign-in",
-            Status::Warn,
-            "no sign-in file for the agent program was found",
-            vec![
-                "Run `claude` once and sign in. Workroom never asks for your sign-in and never reads it.".into(),
-                "If the agent signs in another way, this is not a problem. To say that no sign-in is meant: workroom config set agent.login_file none".into(),
-            ],
-        ),
+        None => match no_sign_in_needed {
+            Some(id) => check(
+                "sign-in",
+                Status::Pass,
+                format!(
+                    "no sign-in file for the agent program was found, and none is needed: new work runs as the \
+                     account {id}, on a model server of your own or with an API key"
+                ),
+                vec![],
+            ),
+            // Either of two ways will do, and the second needs no sign-in at all: the page's setup has a step for it
+            // right after this one.
+            None => check(
+                "sign-in",
+                Status::Warn,
+                "no sign-in file for the agent program was found",
+                vec![
+                    "Either sign in: run `claude` once in a terminal. Workroom never asks for your sign-in and never reads it.".into(),
+                    "Or add an account that needs no sign-in, a model server of your own or an API key, and run new work as it: on the page, setup's step Your accounts, or Accounts.".into(),
+                    "If the agent signs in another way, this is not a problem. To say that no sign-in is meant: workroom config set agent.login_file none".into(),
+                ],
+            ),
+        },
     }
 }
 
@@ -464,9 +484,15 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
     let data = shown_home.unwrap_or_else(|| PathBuf::from("/nonexistent"));
     // The accounts' sign-ins, which no tool folder may meet. A fault in the accounts themselves is told below, with
     // the agents a task may choose.
-    let kept = settings::accounts_of(settings, user_home.as_deref(), &data, &[])
-        .map(|accounts| settings::kept_places(&accounts, &|name| settings.var(name)))
-        .unwrap_or_default();
+    let accounts =
+        settings::accounts_of(settings, user_home.as_deref(), &data, &[]).unwrap_or_default();
+    let kept = settings::kept_places(&accounts, &|name| settings.var(name));
+    // New work runs as an account that needs no sign-in: a model server of the person's own, or an API key.
+    let no_sign_in_needed = settings
+        .var("WORKROOM_AGENT_DEFAULT")
+        .map(|w| w.trim().to_string())
+        .and_then(|w| accounts.iter().find(|a| a.id == w && a.server.is_some()))
+        .map(|a| a.id.clone());
     match agent::entry::agent_from_lookup(
         user_home.as_deref(),
         &data,
@@ -504,7 +530,11 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
                 },
             );
             let set = settings.var("WORKROOM_AGENT_LOGIN_FILE");
-            out.push(sign_in_check(agent.login_file.as_deref(), set.as_deref()));
+            out.push(sign_in_check(
+                agent.login_file.as_deref(),
+                set.as_deref(),
+                no_sign_in_needed.as_deref(),
+            ));
         }
     }
     out.extend(key_accounts(settings, user_home.as_deref(), &data));
@@ -844,23 +874,46 @@ mod tests {
 
     #[test]
     fn a_sign_in_that_is_none_on_purpose_is_no_warning() {
-        let meant = sign_in_check(None, Some("none"));
+        let meant = sign_in_check(None, Some("none"), None);
         assert!(
             meant.status == Status::Pass && meant.words.contains("as your settings say"),
             "{}",
             meant.words
         );
         // Nothing set and nothing found is still worth a word, and so is a file that was named and is gone.
-        assert!(sign_in_check(None, None).status == Status::Warn);
-        assert!(sign_in_check(None, Some("")).status == Status::Warn);
+        assert!(sign_in_check(None, None, None).status == Status::Warn);
+        assert!(sign_in_check(None, Some(""), None).status == Status::Warn);
         let gone = sign_in_check(
             Some(Path::new("/nonexistent/sign-in.json")),
             Some("/nonexistent/sign-in.json"),
+            None,
         );
         assert!(
             gone.status == Status::Warn && gone.words.contains("is not there"),
             "{}",
             gone.words
+        );
+    }
+
+    /// A person who will run new work on a model server of their own is not told only to sign in to Claude: an
+    /// account that needs no sign-in will do too, and once new work runs as one, nothing is missing.
+    #[test]
+    fn no_sign_in_says_an_account_without_one_will_do() {
+        let warn = sign_in_check(None, None, None);
+        let fix = warn.fix.join("\n");
+        assert!(
+            warn.status == Status::Warn
+                && fix.contains("Either sign in")
+                && fix.contains("Or add an account that needs no sign-in, a model server of your own or an API key"),
+            "{fix}"
+        );
+        let local = sign_in_check(None, None, Some("local"));
+        assert!(
+            local.status == Status::Pass
+                && local.words.contains("new work runs as the account local")
+                && local.fix.is_empty(),
+            "{}",
+            local.words
         );
     }
 
