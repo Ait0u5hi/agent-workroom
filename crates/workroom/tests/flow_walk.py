@@ -102,8 +102,9 @@ def flow(h, home, repo):
     assert status == 200, data
     merges = [e["detail"] for e in h.ok("GET", f"/api/record?task={t1}")["entries"] if e["action"] == "task.merge"]
     check((repo / "hello.txt").exists() and (repo / "fixed.txt").exists() and len(merges) == 1
-          and {k for k in merges[0] if k != "org"} == {"branch", "into", "merge_commit", "head"} and merges[0]["merge_commit"] == data["merge_commit"],
-          "the record's entry of a merge says what was merged into what, and names no review; a page of an earlier version that still sends `anyway` is answered the same",
+          and {k for k in merges[0] if k != "org"} == {"branch", "into", "merge_commit", "head", "worktree_removed", "branch_removed"}
+          and merges[0]["merge_commit"] == data["merge_commit"] and merges[0]["worktree_removed"] and merges[0]["branch_removed"],
+          "the record's entry of a merge says what was merged into what and what was cleared away after it, and names no review; a page of an earlier version that still sends `anyway` is answered the same",
           str(merges))
 
     # 4b. a finished task takes more work: a question leaves it finished, a change reopens it from the base branch

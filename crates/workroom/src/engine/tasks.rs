@@ -653,21 +653,27 @@ impl Engine {
                 params![sha, head, task_id],
             )
         })?;
+        self.drop_task_lives(task_id);
+        self.drop_task_copies(task_id);
+        let tidied = self.tidy_merged(
+            &task,
+            Path::new(project["path"].as_str().unwrap_or("")),
+            base,
+        );
         let recorded = self.rec(
             "person",
             "task.merge",
             &subject(task_id),
-            json!({"branch": branch, "into": base, "merge_commit": sha, "head": head}),
+            json!({"branch": branch, "into": base, "merge_commit": sha, "head": head,
+                "worktree_removed": tidied.worktree_removed, "branch_removed": tidied.branch_removed}),
         );
         self.emit(
             task_id,
             0,
             "note",
-            json!({"text": format!("Merged {branch} into {base} in the project folder: {}.", &sha[..sha.len().min(10)])}),
+            json!({"text": format!("Merged {branch} into {base} in the project folder: {}.{}", &sha[..sha.len().min(10)], tidied.words(branch, base))}),
         );
         self.set_task(task_id, "merged", "merged");
-        self.drop_task_lives(task_id);
-        self.drop_task_copies(task_id);
         recorded.map_err(|e| {
             no(
                 500,

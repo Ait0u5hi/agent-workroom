@@ -81,7 +81,8 @@ def review_example(base, others):
               and (use["word"], use["about"], v["workflow"]["note"]["head"], v["workflow"]["note"]["text"]) == ("approve", built, built, "the reviewer read it"),
               "the example's reviewer only reads: a file it writes is refused and the branch stays at the builder's commit, which is the commit its approve is about",
               json.dumps({"use": use, "note": v["workflow"]["note"]})[:600])
-        subjects = [git(wt, "log", "--format=%s", "-1").strip(), git(pathlib.Path(h.task(simple)["task"]["worktree"]), "log", "--format=%s", "-1", "--no-merges", "HEAD").strip()]
+        # The merged item's worktree is gone (tidy.rs): its commit is read in the project folder.
+        subjects = [git(wt, "log", "--format=%s", "-1").strip(), git(base / "repo-rv", "log", "--format=%s", "-1", "--no-merges", h.task(simple)["task"]["head_sha"]).strip()]
         check(subjects == ["Approved (Building, turn 1)", "No review (turn 1)"] and f"Workroom item T{a}, turn 1." in git(wt, "log", "--format=%b", "-1"),
               "a turn's commit is named after the item and the step it ran in, not after the first line of the step's prompt", str(subjects))
         w = v["workflow"]

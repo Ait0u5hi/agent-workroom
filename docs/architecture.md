@@ -37,6 +37,13 @@ copy of your files. What it wrote comes back through one checked path, and you r
 7. You read the diff, and merge it or discard it. Workroom runs no review of its own: an agent that reviews is a step
    of a workflow the person writes ([workflows.md](workflows.md)), an agent like any other, with no boundary of its
    own.
+   After a merge the task's worktree is removed, and its branch deleted only when the base branch holds its last
+   commit and no worktree has it out (`engine/tidy.rs`); a worktree with anything not committed in it stays. Tasks
+   merged earlier are looked at the same way after a start and once a day (`workroom.tidy`). The diff of a task
+   whose worktree is gone is read in the project folder; a message to it makes worktree and branch again from the
+   base branch. A discarded task's worktree is removed and its branch kept, since its work is nowhere else.
+   The same daily look forgets the raw lines to and from agents' programs (`frames`) older than 30 days; the
+   events a task's conversation is read from stay.
 
 Each step goes into the record.
 

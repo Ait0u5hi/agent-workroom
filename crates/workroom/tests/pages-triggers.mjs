@@ -184,8 +184,11 @@ try {
   await post("/api/orgs", { name: "Elsewhere desk" });
   await post("/api/hooks", { id: "moved", project_id: w.project.id });
   await post(`/api/projects/${w.project.id}/org`, { org: "elsewhere-desk" });
+  // A list read between the two requests above shows the hook with no word of the move: the page is read again.
+  await b.reload();
   await w.open("triggers");
-  await b.wait("#hook-list li[data-hook=moved]", 10000);
+  await b.until("/its project is in/.test(document.querySelector('#hook-list li[data-hook=moved]')?.textContent || '')",
+    "the moved hook's row to say where its project is", 10000).catch(() => {});
   const movedRow = await b.text("#hook-list li[data-hook=moved]");
   ok(/No key yet/.test(movedRow) && /its project is in "elsewhere-desk" now/.test(movedRow),
     "a hook with no key whose project moved says what is wrong, beside the missing key", movedRow);
