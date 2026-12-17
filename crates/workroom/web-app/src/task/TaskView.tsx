@@ -32,7 +32,12 @@ export type Tab = "session" | "changes" | "record" | "messages";
 
 // The task, and every event of it the page has seen: what /api/tasks/:id said, and what came live since.
 function useTask(id: number) {
-  const q = useQuery({ queryKey: ["task", id], queryFn: () => api("GET", `/api/tasks/${id}`) });
+  // The workflow lets go of an item without an event (its claim just ends), so while it says it is acting the page
+  // asks again each second, or it would keep showing the item as busy and offer no outcome until something else moved.
+  const q = useQuery({
+    queryKey: ["task", id], queryFn: () => api("GET", `/api/tasks/${id}`),
+    refetchInterval: (query) => ((query.state.data as any)?.workflow?.busy ? 1000 : false), // eslint-disable-line @typescript-eslint/no-explicit-any -- the task's shape is untyped here
+  });
   const [extra, setExtra] = useState<Ev[]>([]);
   const [textBack, setTextBack] = useState<View["textBack"]>(null);
   useEffect(() => {
