@@ -54,6 +54,20 @@ const MAX_SHOWN_PATCH: usize = 60_000;
 const MAX_NOTE: usize = 16 * 1024;
 /// The most characters of the reason a person gives with an outcome they choose by hand.
 const MAX_CHOICE_MESSAGE: usize = 4000;
+
+/// The words a person sends with a move or an outcome, for the next agent started on the item: optional text, at most
+/// MAX_CHOICE_MESSAGE characters, trimmed. `with` names what it goes with, `shape` the body it goes in.
+pub(super) fn person_message(body: &Value, with: &str, shape: &str) -> R<String> {
+    match &body["message"] {
+        Value::Null => Ok(String::new()),
+        Value::String(m) if m.chars().count() <= MAX_CHOICE_MESSAGE => Ok(m.trim().to_string()),
+        Value::String(_) => Err(no(
+            400,
+            format!("the message with {with} is at most {MAX_CHOICE_MESSAGE} characters"),
+        )),
+        _ => Err(no(400, format!("the message with {with} is text: {shape}"))),
+    }
+}
 /// How many of a task's last actions its row keeps for showing.
 const MAX_LAST: usize = 12;
 /// How long the end of a turn, or of a made item, waits for a list of actions that is still running on the task.
@@ -488,7 +502,7 @@ impl Engine {
     /// What is kept with a task for the agent of a later step, one of each kind: `note` (the last message of the
     /// last finished turn) and `command` (the end of the last command's output). They are in a table of their
     /// own, not in the task's row, which every list of tasks carries.
-    fn flow_keep(&self, task_id: i64, kind: &str, data: &Value) {
+    pub(super) fn flow_keep(&self, task_id: i64, kind: &str, data: &Value) {
         let _ = self.db(|c| {
             db::exec(
                 c,
@@ -1432,11 +1446,13 @@ impl Engine {
         let chose = choice["message"]
             .as_str()
             .filter(|m| !m.is_empty())
-            .map(|m| {
-                format!(
+            .map(|m| match choice["moved"].as_str() {
+                // A move by hand says where the person put the item, not an outcome word.
+                Some(how) => format!("The person {how}: {m}"),
+                None => format!(
                     "The person chose {}: {m}",
                     choice["word"].as_str().unwrap_or("an outcome")
-                )
+                ),
             });
         if let Some(chose) = &chose {
             parts.push(chose.clone());
@@ -1682,22 +1698,11 @@ impl Engine {
             .ok_or_else(|| no(400, "say which outcome: {\"word\": \"WORD\"}"))?
             .to_string();
         // Why, in the person's words: optional. It is recorded with the move and given to the next agent.
-        let message = match &body["message"] {
-            Value::Null => String::new(),
-            Value::String(m) if m.chars().count() <= MAX_CHOICE_MESSAGE => m.trim().to_string(),
-            Value::String(_) => {
-                return Err(no(
-                    400,
-                    format!(
-                        "the message with an outcome is at most {MAX_CHOICE_MESSAGE} characters"
-                    ),
-                ))
-            }
-            _ => return Err(no(
-                400,
-                "the message with an outcome is text: {\"word\": \"WORD\", \"message\": \"why\"}",
-            )),
-        };
+        let message = person_message(
+            body,
+            "an outcome",
+            "{\"word\": \"WORD\", \"message\": \"why\"}",
+        )?;
         self.not_for_a_chat(task_id, "choose an outcome for")?;
         let claim = self.flow_claim(task_id)?;
         let moved = (|| {
@@ -2463,7 +2468,7 @@ impl Engine {
         v["reply_to"] = self.reply_to(task);
         // What the agent of the last finished turn said, without its outcome line.
         v["note"] = self.flow_kept(task_id, "note");
-        // The reason the person gave with an outcome they chose, until an agent has been told it.
+        // The reason the person gave with an outcome they chose or a move they made, until an agent has been told it.
         v["choice"] = match self.flow_kept(task_id, "choice") {
             c if c["message"].as_str().is_some_and(|m| !m.is_empty()) => c,
             _ => Value::Null,
