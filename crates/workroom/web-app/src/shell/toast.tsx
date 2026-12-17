@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { createPortal } from "react-dom";
 import { CircleAlert, CircleCheck } from "lucide-react";
 import { useRoute } from "../lib/route";
+import { toastPlaced } from "./viewport";
 
 // What the program says back: one short line in a strip at the bottom of the window (#toast, a row of the frame), which
 // pushes the page up instead of covering it. A note goes after 4 seconds, a refusal or an error, which says what to do
@@ -45,6 +46,8 @@ const WITH_MOVE_MS = 1500;
 export function Toast({ el }: { el: HTMLElement }) {
   const t = useShown();
   const [held, setHeld] = useState(false);
+  // Dialogs and sheets end where the strip begins (--toast-room), so it is never under one.
+  useLayoutEffect(() => toastPlaced(el), [el]);
   // Where the pointer rested when this note came in, and whether the person has pointed at it since.
   const rest = useRef(pointer);
   const pointed = useRef(false);

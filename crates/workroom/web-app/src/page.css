@@ -213,6 +213,15 @@ ul.plain { margin:4px 0; padding-left:18px; }
 @keyframes toast-in { from { opacity:0; transform:translateY(8px); } }
 /* Dialogs and setup fill the frame's part of the window and end where the toast begins. */
 .overlay, .setup-screen { top:var(--vvt, 0px) !important; bottom:auto !important; height:calc(var(--vvh, 100dvh) - var(--toast-room, 0px)); }
+/* So do the kit's sheets and dialogs, drawn at the end of the page and so over the whole frame, toast included: a sheet
+   ends where the toast begins, a dialog centres in what is left, and the strip is cut out of the blurred backdrop and of
+   the clear layer under it that takes a press outside (--toast-hole, shell/viewport.ts). What the program answers to
+   something done in one of them (a refused Finish in a board card's panel) is read, and closed, with it open. */
+[data-slot=sheet-content]:not([data-side=top]) { bottom:var(--toast-room, 0px) !important; }
+[data-slot=sheet-content][data-side=left], [data-slot=sheet-content][data-side=right] { height:auto !important; }
+[data-slot=dialog-content], [data-slot=alert-dialog-content] { top:calc(50% - var(--toast-room, 0px) / 2) !important; }
+[data-slot=sheet-overlay], [data-slot=dialog-overlay], [data-slot=alert-dialog-overlay],
+:is([data-slot=sheet-portal], [data-slot=dialog-portal], [data-slot=alert-dialog-portal]) > [data-base-ui-inert] { clip-path:var(--toast-hole, none) !important; }
 .overlay { position:fixed; inset:0; background:var(--scrim); display:flex; align-items:flex-start; justify-content:center; overflow-y:auto; padding:40px 16px; z-index:8; }
 .overlay .panel { width:100%; }
 .panel.narrow { max-width:640px; }

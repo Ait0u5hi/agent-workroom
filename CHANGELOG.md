@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A refusal said while a sheet or dialog is open (a Finish refused from a board card's panel) is read above it, not
+  under its blurred backdrop: sheets and dialogs end where the note strip begins, the strip is cut out of their
+  backdrops, and its × puts it away without closing the panel. The room kept for the strip had not been measured
+  since the strip moved into the page's program.
 - An item opened again by a link within the page shows where it is now: one whose workflow stopped for you while its
   page was not open no longer says its agent is working with no choices until a reload. Every event of a task marks
   what the page read of it out of date, and the item's page reads its workflow's events too.
