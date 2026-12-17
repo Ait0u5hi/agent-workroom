@@ -2576,7 +2576,8 @@ def workflows(base, others):
         busy = h.ok("POST", "/api/tasks", {"project_id": pb, "title": "Busy", "prompt": "sleep 3\nsay hi"})["id"]
         h.ok("POST", f"/api/tasks/{busy}/start")
         status, said = h.call("POST", f"/api/tasks/{busy}/move", {"step": "make"})
-        h.wait(busy, idle)
+        # Rested, not only idle: what the workflow does after a turn runs once the task is idle again.
+        h.wait(busy, rested)
         check(status == 409 and "a turn is running" in said.get("error", "") and row(busy)["step"] == "todo" and row(busy)["state"] == "idle",
               "a task is not moved while an agent's turn runs in it, and a task on a workflow of the person's own stays in its step when it is started", f"{status} {said} {row(busy)['step']}")
         h.ok("POST", f"/api/tasks/{busy}/move", {"step": "dropped"})
