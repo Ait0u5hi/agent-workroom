@@ -19,7 +19,7 @@ use super::*;
 
 const MAX_KEPT: i64 = 500;
 const MAX_SHOWN: i64 = 100;
-const MAX_BODY: usize = 300;
+pub(crate) const MAX_BODY: usize = 300;
 
 /// One notice, as it is written.
 pub(super) struct Notice<'a> {
