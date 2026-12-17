@@ -1,7 +1,7 @@
 """The flow check's `backups` part, in a Workroom of its own: `flow.py WORKROOM --only backups` runs it alone.
 What the parts share is in flowlib.py."""
 import os, signal, sqlite3, stat, subprocess, time
-from flowlib import check, new_repo, until, WORKROOM, Workroom
+from flowlib import check, new_repo, until, Workroom, WORKROOM
 
 
 def backups(base, others):

@@ -1,7 +1,7 @@
 """The flow check's `orgs` part, in a Workroom of its own: `flow.py WORKROOM --only orgs` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
-from flowlib import answer_all, check, idle, new_repo, says, until, WORKROOM, Workroom
+import json, signal, subprocess
+from flowlib import answer_all, check, idle, new_repo, says, until, Workroom, WORKROOM
 
 
 def orgs(base, others):

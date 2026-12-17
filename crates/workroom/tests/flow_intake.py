@@ -1,8 +1,8 @@
 """The flow check's `intake` part, in a Workroom of its own: `flow.py WORKROOM --only intake` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import json, os, signal, sqlite3, subprocess, time
 from flowlib import (answer_all, check, CONSENT, idle, new_repo, processes_of, rested, says, step_yaml, until,
-    workflow_yaml, WORKROOM, Workroom)
+    workflow_yaml, Workroom, WORKROOM)
 
 
 def intake(base, others):

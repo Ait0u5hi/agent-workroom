@@ -1,6 +1,6 @@
 """The flow check's `messages` part, in a Workroom of its own: `flow.py WORKROOM --only messages` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import json, sqlite3, time
 from flowlib import (answer_all, check, idle, new_repo, OWN_SERVER, record_of, says, step_yaml, until, workflow_yaml,
     Workroom)
 

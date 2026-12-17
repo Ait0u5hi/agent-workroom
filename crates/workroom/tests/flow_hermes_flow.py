@@ -1,6 +1,6 @@
 """The flow check's `hermes_flow` part, in a Workroom of its own: `flow.py WORKROOM --only hermes_flow` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import json, pathlib, shutil
 from flowlib import answer_all, check, FAKE_ACP, ModelServer, new_repo, says, Workroom
 
 

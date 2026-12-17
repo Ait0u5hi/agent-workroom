@@ -1,7 +1,7 @@
 """The flow check's `accounts` part, in a Workroom of its own: `flow.py WORKROOM --only accounts` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
-from flowlib import check, FAKE_ACP, idle, new_repo, record_of, says, until, WORKROOM, Workroom
+import json, os, shutil, signal, subprocess, time
+from flowlib import check, FAKE_ACP, idle, new_repo, record_of, says, until, Workroom, WORKROOM
 
 
 def accounts(base, others):

@@ -1,7 +1,7 @@
 """The flow check's `api_keys` part, in a Workroom of its own: `flow.py WORKROOM --only api_keys` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
-from flowlib import check, idle, ModelServer, new_repo, record_of, says, WORKROOM, Workroom
+import json, shutil, signal, subprocess, time
+from flowlib import check, idle, ModelServer, new_repo, record_of, says, Workroom, WORKROOM
 
 
 class KeyServer:

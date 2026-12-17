@@ -1,6 +1,6 @@
 """The flow check's `workflow_examples` part, in a Workroom of its own: `flow.py WORKROOM --only workflow_examples` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import json
 from flowlib import check, Workroom
 
 

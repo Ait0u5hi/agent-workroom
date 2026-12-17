@@ -1,8 +1,8 @@
 """The flow check's `harder` part, in a Workroom of its own: `flow.py WORKROOM --only harder` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
-from flowlib import (answer_all, check, CONSENT, git, idle, new_repo, processes_of, record_of, says, until, WORKROOM,
-    Workroom)
+import json, pathlib, signal, sqlite3, subprocess, tempfile, time
+from flowlib import (answer_all, check, CONSENT, git, idle, new_repo, processes_of, record_of, says, until, Workroom,
+    WORKROOM)
 
 
 def harder(base, others):

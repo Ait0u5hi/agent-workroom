@@ -1,6 +1,6 @@
 """The flow check's `review_example` part, in a Workroom of its own: `flow.py WORKROOM --only review_example` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import json, pathlib, shutil, signal, time
 from flowlib import check, git, idle, new_repo, rested, says, Workroom
 
 

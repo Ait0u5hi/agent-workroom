@@ -1,6 +1,6 @@
 """The flow check's `acp_flow` part, in a Workroom of its own: `flow.py WORKROOM --only acp_flow` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import json, os, pathlib, signal
 from flowlib import (check, FAKE_ACP, git, idle, new_repo, record_of, rested, says, step_yaml, until, workflow_yaml,
     Workroom)
 

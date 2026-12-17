@@ -1,6 +1,6 @@
 """The flow check's the first walk (`flow`), in the same Workroom. What the parts share is in flowlib.py."""
-import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
-from flowlib import check, git, idle, processes_of, record_of, says, until, WORKROOM, Workroom
+import json, os, pathlib, signal, sqlite3, subprocess, time, urllib.request, urllib.error
+from flowlib import check, git, idle, processes_of, record_of, says, until, Workroom, WORKROOM
 
 
 def flow(h, home, repo):
