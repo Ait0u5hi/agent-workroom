@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Finish asks first, wherever it is offered, naming the branch, the commit, the base branch and how many commits and
+  files it brings (`GET /api/tasks/N/diff` has `commits`). An item whose workflow ended in a `done` step with work
+  not merged reads "done: finish to merge" in its head and the task list, is listed in Needs you as done in its
+  workflow with Finish beside it, and its workflow bar offers Finish; it no longer reads "ready for you" as before
+  the person's choice.
 - The bell: an item its workflow brings to a `done` step is told as "done in its workflow" with Finish left to do,
   and a "ready for you" notification says afterwards when its item was merged or discarded, or that Finish is left
   (`GET /api/notices` has `now` and `into`; `GET /api/state` has each item's `ended_in`).

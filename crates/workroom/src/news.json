@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-17-finish-asks-first",
+    "date": "2026-12-17",
+    "title": "Finish asks first, and says when it is all that is left",
+    "body": "Finish now asks before it merges, naming the branch, the base branch and how many commits and files it brings. An item whose workflow ended in a Done step reads \"done: finish to merge\" in its head, in Needs you and in its notification, with Finish beside it.",
+    "open": "needs",
+    "moved": []
+  },
+  {
     "id": "2026-12-17-setup-accounts",
     "date": "2026-12-17",
     "title": "Setup asks what your agents run as",

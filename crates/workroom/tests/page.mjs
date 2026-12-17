@@ -27,7 +27,7 @@ try {
   // The page's one menu for a choice (the design kit's Picker), driven as a person does: its button, then the item with
   // these words. `menuOf` opens it, reads each item as [label, help] and closes it again with Escape.
   const ITEM = "[data-slot=popover-content] [data-slot=command-item]";
-  const { pick } = kit(b);
+  const { pick, answer: confirmWith } = kit(b);
   const menuOf = async (css) => {
     await b.click(`${css} button`); await b.wait(ITEM, 5000);
     const items = await b.evaluate(`[...document.querySelectorAll(${JSON.stringify(ITEM)})].map((e) => e.innerText.split('\\n').map((x) => x.trim()))`);
@@ -290,7 +290,7 @@ try {
   ok(await b.evaluate("!document.querySelector('#fin-merge').hidden && !document.querySelector('#act-merge').hidden && ['act-review', 'act-anyway', 'fin-anyway', 'fin-sendback', 'act-sendback', 'sendback-note', 'rv-verdict', 'review-body'].every((id) => !document.getElementById(id))")
     && !/review|second agent|send back/i.test(await b.text(".rv-review")) && !/Ask for review|Send back/.test(await b.text("#task")),
     "work that rests can be finished at once: there is one Finish, and no button, field or word of a review by a second agent", await b.text(".rv-review"));
-  await b.click("#act-merge"); await b.until("/not the one you were looking at/.test(document.querySelector('#toast').textContent)", "the refusal");
+  await b.click("#act-merge"); await confirmWith("Merge into main"); await b.until("/not the one you were looking at/.test(document.querySelector('#toast').textContent)", "the refusal");
   ok(!fs.existsSync(`${repo}/a.txt`), "a merge is refused when the change moved on after the person looked at it");
 
   // The next turn of the agent brings the page up to where the branch is.
@@ -302,7 +302,16 @@ try {
   await b.evaluate("document.querySelector('#rv-files [data-file=\"later.txt\"]').click()");
   ok(/later/.test(await b.text("#diff")) && !/hello/.test(await b.text("#diff")), "one file's diff is shown on its own", await b.text("#diff"));
   await shot("review.png");
-  await b.click("#fin-merge"); await b.until("document.querySelector('#t-state').textContent === 'finished'", "the finish");
+  // Finish asks first, in the page's own confirm, naming what it merges; Not yet merges nothing.
+  await b.click("#fin-merge"); await b.wait("[data-slot=alert-dialog-content]", 10000);
+  const asked = await b.text("[data-slot=alert-dialog-content]");
+  ok(/^Merge \S+ into main\?/.test(asked) && /at [0-9a-f]{7} goes into main in the project folder: \d+ commits?, 2 files changed, with a merge commit on main/.test(asked)
+    && await b.evaluate("document.querySelector('#fin-merge').textContent.endsWith(document.querySelector('[data-slot=alert-dialog-content]').innerText.match(/at ([0-9a-f]{7})/)[1])"),
+    "Finish asks first, naming the branch, the commit read, the base branch, and how many commits and files", asked);
+  await shot("finish-confirm.png");
+  await confirmWith("Not yet");
+  ok(!fs.existsSync(`${repo}/later.txt`), "Not yet merges nothing");
+  await b.click("#fin-merge"); await confirmWith("Merge into main"); await b.until("document.querySelector('#t-state').textContent === 'finished'", "the finish");
   ok(fs.existsSync(`${repo}/a.txt`) && fs.existsSync(`${repo}/later.txt`), "looked at again, it is merged");
   await b.evaluate("document.querySelector('[data-tab=record]').click()"); await b.wait("#verify-banner.ok", 10000);
   await shot("record.png");

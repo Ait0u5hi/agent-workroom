@@ -45,7 +45,7 @@ import { useRooms } from "../pages/Team";
 
 type Task = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Icon = ComponentType<{ className?: string }>;
-const STAGE_DOT: Record<string, string> = { asks: "bg-wb-s-amber", held: "bg-wb-s-amber", failed: "bg-wb-s-red", yours: "bg-wb-s-amber", running: "bg-wb-bright wb-live", finished: "bg-wb-dim", new: "bg-wb-dim", other: "bg-wb-dim", chat: "bg-wb-dim", resting: "bg-wb-dim" };
+const STAGE_DOT: Record<string, string> = { asks: "bg-wb-s-amber", held: "bg-wb-s-amber", failed: "bg-wb-s-red", yours: "bg-wb-s-amber", finish: "bg-wb-s-green", ended: "bg-wb-dim", running: "bg-wb-bright wb-live", finished: "bg-wb-dim", new: "bg-wb-dim", other: "bg-wb-dim", chat: "bg-wb-dim", resting: "bg-wb-dim" };
 const byId = (id: string) => document.getElementById(id);
 
 // The page says when it has read Workroom's state the first time; until then no view is chosen.
@@ -359,7 +359,7 @@ function Jump({ st, projectName }: { st: any; projectName: (id: number) => strin
 // ------------------------------------------------------------------ the side column and a phone's tab bar
 
 function needsOf(st: any): number { // eslint-disable-line @typescript-eslint/no-explicit-any
-  return (st?.tasks ?? []).filter((t: Task) => ["asks", "held", "failed", "yours"].includes(stageOf(t))).length + (st?.held_messages?.length ?? 0);
+  return (st?.tasks ?? []).filter((t: Task) => ["asks", "held", "failed", "yours", "finish"].includes(stageOf(t))).length + (st?.held_messages?.length ?? 0);
 }
 
 // A place in the side column. On a phone, going there also closes the column.

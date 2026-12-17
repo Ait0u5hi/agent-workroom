@@ -29,6 +29,8 @@ import { openNews } from "./WhatsNew";
 export type Notice = {
   id: number; key: string; kind: string; task_id: number; room_id: number; title: string; body: string; ts: number;
   read: boolean; open: string; waiting: boolean | null;
+  // For an item told ready: where it stands now, when that changed what is left (docs/notices.md).
+  now?: "merged" | "discarded" | "finish" | null; into?: string;
 };
 type Notices = { notices: Notice[]; unread: number };
 
@@ -47,8 +49,9 @@ let listening = false;
 function listenOnce() {
   if (listening) return;
   listening = true;
-  // A notice comes, is marked, or what one tells of moves on (an ask answered, a message let go).
-  listenReread([["notices"]], (e) => ["notice", "answer", "permission", "message"].includes(e.kind), { ms: 150, mode: "debounce" });
+  // A notice comes, is marked, or what one tells of moves on (an ask answered, a message let go, an item merged,
+  // discarded or moved to another step).
+  listenReread([["notices"]], (e) => ["notice", "answer", "permission", "message", "state", "workflow"].includes(e.kind), { ms: 150, mode: "debounce" });
 }
 function useNotices() {
   listenOnce();
@@ -91,6 +94,8 @@ function Count({ n, className }: { n: number; className?: string }) {
 function NoticeRow({ n, onOpen }: { n: Notice; onOpen: () => void }) {
   const k = KIND[n.kind] ?? { icon: Bell, tone: "text-muted-foreground", words: n.kind };
   const Ic = k.icon;
+  // An item told ready that has moved on since: merged or discarded, or its workflow ended with Finish left to do.
+  const words = n.now === "finish" ? "Done in its workflow" : n.now ? "Was ready for you" : k.words;
   return (
     <li data-notice={n.id} data-kind={n.kind} data-read={n.read ? "yes" : "no"} className="group/n relative">
       <button type="button" onClick={onOpen}
@@ -103,9 +108,11 @@ function NoticeRow({ n, onOpen }: { n: Notice; onOpen: () => void }) {
           </span>
           {n.body && <span className="line-clamp-2 text-xs break-words text-muted-foreground">{n.body}</span>}
           <span className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted-foreground">
-            <span>{k.words}</span><span aria-hidden>·</span><span>{ago(n.ts)}</span>
+            <span>{words}</span><span aria-hidden>·</span><span>{ago(n.ts)}</span>
             {n.waiting === true && <span className="rounded-full bg-wb-s-amber-bg px-1.5 font-sans font-semibold text-wb-s-amber">waits for you</span>}
             {n.waiting === false && <span className="font-sans">{n.kind === "asks" ? "answered" : "no longer held"}</span>}
+            {n.now === "finish" && <span data-now="finish" className="rounded-full bg-wb-s-green-bg px-1.5 font-sans font-semibold text-wb-s-green">{`finish it to merge into ${n.into || "the base branch"}`}</span>}
+            {(n.now === "merged" || n.now === "discarded") && <span data-now={n.now} className="font-sans">{n.now}</span>}
           </span>
         </span>
       </button>

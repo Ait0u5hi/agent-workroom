@@ -6,7 +6,7 @@
 import { startWorkroom, sleep, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-bell");
-const { b, ok, get, post } = w;
+const { b, ok, get, post, answer } = w;
 const pid = w.project.id;
 const notices = () => get("/api/notices");
 const view = (id) => get(`/api/tasks/${id}`);
@@ -95,6 +95,51 @@ try {
   ok(/Nothing new/.test(await b.text(PANEL)) && (await notices()).notices.length === 0, "Clear all empties the list");
   ok(JSON.stringify(await Promise.all([letter, asker, broken].map(async (id) => (await view(id)).task.state))) === states, "clearing changes no item", states);
   await b.key("Escape");
+
+  // An item its workflow brings to Done by the person's choice, its work not merged: the notification that said it
+  // was ready says what is left, Needs you offers Finish (asked first), and once merged the notification says so.
+  await post("/api/orgs/default/workflows", { text: [
+    "schema: 1", "id: approve", "name: Approve", "start: todo", "", "steps:",
+    "  - id: todo", "    name: To do", "    category: backlog",
+    "  - id: build", "    name: Building", "    category: active", "    on:", "      enter: [start_agent]", "      turn_end: [use_outcome]", "    outcomes:", "      done: wait",
+    "  - id: wait", "    name: Waiting for me", "    category: waiting", "    on:", "      enter: [wait_for_person]", "    outcomes:", "      approve: done", "      changes: build",
+    "  - id: done", "    name: Done", "    category: done", "",
+  ].join("\n") });
+  const fix = (await post("/api/tasks", { project_id: pid, title: "Fix the gate latch", prompt: "writenow latch.txt fixed\nsay OUTCOME: done", workflow: "approve" })).id;
+  await post(`/api/tasks/${fix}/move`, { step: "build" });
+  await waitFor(async () => { const v = await view(fix); return v.task.step === "wait" && v.task.state === "idle" && !v.workflow.busy; }, "the item to wait for the person");
+  await waitFor(async () => (await notices()).notices.some((n) => n.task_id === fix && n.kind === "ready"), "its ready notice");
+  await post(`/api/tasks/${fix}/outcome`, { word: "approve" });
+  await waitFor(async () => (await view(fix)).task.step === "done", "the choice");
+  await w.open("needs");
+  const card = `#needs-list [data-task="${fix}"]`;
+  await b.wait(`${card}[data-finish-left]`, 15000);
+  ok(/finish it/.test(await b.text(card)) && /Done in its workflow \(Done\): finish it to merge its work into main\./.test(await b.text(card)) && /Finish: merge into main/.test(await b.text(`${card} .need-finish`)),
+    "Needs you says the item is done in its workflow, what is left, and offers Finish", await b.text(card));
+  await w.shot?.("needs-finish.png");
+  await b.click("#bell");
+  const row = `${PANEL} [data-kind=ready]`;
+  await b.until(`[...document.querySelectorAll('${row}')].some((e) => /Fix the gate latch/.test(e.innerText))`, "the item's notification", 10000);
+  const told = `[...document.querySelectorAll('${row}')].find((e) => /Fix the gate latch/.test(e.innerText))`;
+  ok(await b.evaluate(`${told}.innerText.includes('Done in its workflow') && ${told}.querySelector('[data-now=finish]')?.innerText === 'finish it to merge into main'`),
+    "its notification no longer says only that it is ready: it says Finish is left, into main", await b.evaluate(`${told}.innerText`));
+  await w.shot?.("bell-finish-left.png");
+  await b.key("Escape");
+  await sleep(300);
+  await b.click(`${card} .need-finish`);
+  await b.wait("[data-slot=alert-dialog-content]", 10000);
+  ok(/Merge .* into main\?/.test(await b.text("[data-slot=alert-dialog-content]")) && /1 commit, 1 file changed/.test(await b.text("[data-slot=alert-dialog-content]")),
+    "Finish from Needs you asks first, as everywhere", await b.text("[data-slot=alert-dialog-content]"));
+  await answer("Merge into main");
+  await waitFor(async () => (await view(fix)).task.state === "merged", "the merge");
+  await b.until(`!document.querySelector('${card}')`, "the card to go", 10000).catch(() => {});
+  ok(!(await b.evaluate(`!!document.querySelector('${card}')`)), "once merged, it no longer needs you");
+  await b.click("#bell");
+  await b.until(`!!${told}?.querySelector('[data-now=merged]')`, "the notification to say merged", 10000).catch(() => {});
+  ok(await b.evaluate(`!!${told}?.querySelector('[data-now=merged]') && ${told}.innerText.includes('Was ready for you')`),
+    "a notification about an item that was merged since says so, not that it is ready", await b.evaluate(`${told}?.innerText`));
+  await b.key("Escape");
+  await sleep(300);
 
   // Something to show in the pictures.
   const more = (await post("/api/tasks", { project_id: pid, title: "Plan the garden party for the whole street, with a rain plan", prompt: "say Here is the plan, with a tent if it rains." })).id;

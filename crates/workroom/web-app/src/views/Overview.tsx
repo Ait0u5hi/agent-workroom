@@ -10,14 +10,15 @@ import { later, reread } from "../lib/soon";
 import { go } from "../lib/route";
 // A row or card that opens its task: a link to the pointer and to the keyboard (Enter), as the task's own link would be.
 const opens = (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
-import { ago, failWords, flowOf, local, stageOf } from "../lib/words";
+import { ago, failWords, finishWords, flowOf, local, stageOf } from "../lib/words";
 import { clockTime } from "../lib/time";
 import { actionWords, whoWords } from "../lib/recordWords";
 import { useSettingWords } from "../lib/settingWords";
 import { AskNew, AskWrites, COMMAND_TOOLS, useAnswer } from "../task/Asks";
 import { taskAgentName } from "../task/chatView";
 import { stepWords } from "../task/conversation";
-import { CheckPill, StatePill } from "../task/pills";
+import { CheckPill } from "../task/pills";
+import { TaskStatePill, useFinish } from "../task/finish";
 import { toast } from "../shell/toast";
 import { openTask } from "../shell/Shell";
 import { openProjectDialog } from "./AddProject";
@@ -30,8 +31,9 @@ import { ProjectTable } from "./Projects";
 import { openSetup } from "./Setup";
 
 type Task = any;
-const NEED_STAGES = ["asks", "held", "failed", "yours"];
-const ORDER: Record<string, number> = { asks: 0, held: 1, failed: 2, yours: 3 };
+const NEED_STAGES = ["asks", "held", "failed", "yours", "finish"];
+const ORDER: Record<string, number> = { asks: 0, held: 1, failed: 2, yours: 3, finish: 4 };
+const baseOf = (st: any, projectId: number): string => st?.projects?.find((p: any) => p.id === projectId)?.base_branch ?? "";
 const projectNameOf = placeName;
 // A task is called by its title; a discarded one is not in the list any more.
 const taskTitleOf = (st: any, id: number) => st?.tasks?.find((t: any) => t.id === id)?.title ?? "";
@@ -101,6 +103,7 @@ function NeedCard({ t, st, perms }: { t: Task; st: any; perms?: any[] }) {
       </div>
     );
   }
+  if (stage === "finish") return <FinishCard t={t} st={st} head={head} open={open} />;
   if (stage === "failed") {
     return (
       <div className="need changes" data-task={t.id}>{head("turn failed", "bad")}<h3 className="text-balance">{t.title}</h3>
@@ -114,6 +117,21 @@ function NeedCard({ t, st, perms }: { t: Task; st: any; perms?: any[] }) {
       <div className="what">{activityWords(t.activity) || "The agent's turn ended."}</div>
       <div className="row">
         {open("Open")}
+      </div>
+    </div>
+  );
+}
+// An item whose own workflow ended in a final step, its work not merged: Finish is left, and it is offered here, asked
+// first as everywhere.
+function FinishCard({ t, st, head, open }: { t: Task; st: any; head: (tag: string, cls?: string) => ReactNode; open: (label?: string, tab?: "changes") => ReactNode }) {
+  const [dialog, finish] = useFinish();
+  const base = baseOf(st, t.project_id);
+  return (
+    <div className="need" data-task={t.id} data-finish-left>{dialog}{head("finish it", "ok")}<h3 className="text-balance">{t.title}</h3>
+      <div className="what">{finishWords(t, base)}</div>
+      <div className="row">
+        <button className="primary need-finish" type="button" onClick={() => void finish(t.id, base)}>{`Finish: merge into ${base}`}</button>
+        {open("Review", "changes")}
       </div>
     </div>
   );
@@ -286,7 +304,7 @@ export function TasksView() {
           <thead><tr>{["task", "project", "state", "model", "check", "since"].map((x) => <th key={x}>{x}</th>)}</tr></thead>
           <tbody>{tasks.map((t) => (
             <tr key={t.id} className="click" data-task={t.id} {...opens(t.id)}>
-              <td className="t-title">{t.title}</td><td className="t-project">{projectNameOf(st, t.project_id)}</td><td className="t-state"><StatePill task={t} /></td>
+              <td className="t-title">{t.title}</td><td className="t-project">{projectNameOf(st, t.project_id)}</td><td className="t-state"><TaskStatePill task={t} base={baseOf(st, t.project_id)} /></td>
               <td className="t-model" data-label="model">{[t.kind ? taskAgentName(st, t) : "", t.model || "default"].filter(Boolean).join(" · ")}</td><td className="t-check"><CheckPill c={t.check} title={t.check?.current ? "on the commit the task is at" : "on an earlier commit"} /></td><td className="dim t-since">{ago(t.state_ts)}</td>
             </tr>
           ))}</tbody>

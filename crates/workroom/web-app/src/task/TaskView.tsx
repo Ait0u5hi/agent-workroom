@@ -9,8 +9,9 @@ import { useAppState } from "../lib/appState";
 import { live, type LiveEvent } from "../live";
 import { queryClient } from "../lib/query";
 import { later, reread } from "../lib/soon";
-import { agentName, failWords, hm, isResting, short, seconds, stageOf, turnFailed } from "../lib/words";
-import { CheckPill, StatePill } from "./pills";
+import { agentName, endedInOf, failWords, finishLeft, finishWords, hm, isResting, short, seconds, stageOf, turnFailed } from "../lib/words";
+import { CheckPill } from "./pills";
+import { TaskStatePill, useFinish } from "./finish";
 import { cost } from "../lib/figures";
 import { PermissionCard, QuestionCard } from "./Asks";
 import { chatView, reportOf, steersIn } from "./chatView";
@@ -114,6 +115,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   }), []);
   // Discarding asks first, in the page's own dialog: the safe choice first, the one that removes in red.
   const [confirmDialog, confirm] = useConfirm();
+  // Finish asks first too, naming the branch, the commit, the base branch and what it brings.
+  const [finishDialog, finish] = useFinish();
   const taskAct = useCallback((path: string, body?: unknown, ok?: string | null) => act(() => api("POST", `/api/tasks/${id}/${path}`, body ?? {}), ok), [id]);
 
   if (!v) return <div className="task-main"><div className="dim small">{error ? `The task could not be read: ${error.message}` : ""}</div></div>;
@@ -144,7 +147,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   };
   // The commit the person read in Review & finish goes along, or the one this page knows of when they did not look: a merge of
   // anything else is refused.
-  const merge = () => taskAct("merge", { head: looked || task.head_sha || undefined }, "Merged.");
+  const merge = () => finish(id, project.base_branch, looked || task.head_sha || undefined);
   const retry = async () => {
     const last = [...(v.turns ?? [])].reverse().find((t: any) => roles[t.session_id] === "author");
     if (!last) return toast("There is no turn to try again. Send a follow-up instead.", true);
@@ -172,9 +175,12 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const phoneWords: Record<string, string> = { start: "Start the agent", retry: "Retry the turn", stop: "Stop", merge: words.merge, carry: words.carry };
   const phoneCls: Record<string, string> = { start: "primary", retry: "primary", stop: "", merge: "primary", carry: "" };
 
+  // Its own workflow ended in a final step with the work not merged: Finish is what is left, and the page says so.
+  const ended = { ...task, ended_in: endedInOf(v), chat };
+  const toFinish = finishLeft(ended) && !failed;
   const usd = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
   const note = isResting(task) ? `Its account reached its usage limit. Workroom starts the cut turn again by itself at ${hm(task.resumes_at)}; a message takes it over sooner.`
-    : turnFailed(task) ? failWords(task.last_turn) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
+    : turnFailed(task) ? failWords(task.last_turn) : toFinish ? finishWords(ended, project.base_branch) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
   const projectName = chat ? CHAT_WORDS : st?.projects?.find((p: any) => p.id === task.project_id)?.name ?? project.name;
 
   // The reply box: the page's own commands are the task's buttons.
@@ -222,11 +228,12 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   return (
     <>
       {confirmDialog}
+      {finishDialog}
       <div className="task-main">
         <div className="task-head">
           <div className="crumbs"><button className="link" data-view="overview" type="button" aria-label="Overview" onClick={() => go("overview")}><span className="l-wide">Overview</span><span className="l-phone" aria-hidden="true">‹</span></button><span className="l-wide"> / </span><span id="t-key" data-id={task.id}>{projectName}</span></div>
           <h2 className="text-balance max-sm:text-nowrap" id="t-title">{task.title}</h2>
-          <StatePill id="t-state" task={{ ...task, pending: permissions.length }} />
+          <TaskStatePill id="t-state" task={{ ...ended, pending: permissions.length }} base={project.base_branch} />
           {heldN ? <button id="t-held" className="pill warn" type="button" title="A message between agents waits for you: release or drop it" onClick={() => setTab("messages")}>{heldN === 1 ? "message held" : `${heldN} messages held`}</button> : null}
           <button id="t-info" className="phone-only" type="button" aria-controls="details" aria-expanded={info} onClick={() => setInfo(!info)}><Icon name="info" />Info</button>
         </div>
@@ -234,7 +241,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         <div id="t-note" className={`dim small${failed ? " bad" : ""}`}>{note}</div>
         <div id="t-check" className="dim small">{!project.check_command || !check ? null : <>
           <CheckPill c={check} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${check.why}` : ""}</>}</div>
-        {chat ? null : <FlowBar id={id} task={task} flow={v.workflow} />}
+        {chat ? null : <FlowBar id={id} task={task} flow={v.workflow} finish={toFinish && show.merge ? { words: words.merge, run: () => void actions.merge() } : undefined} />}
         <div id="t-actions" className="phone-actions" aria-label="What you can do with this task">
           {phoneButtons.map((k) => <button key={k} type="button" className={phoneCls[k] || undefined} data-for={`act-${k}`} onClick={() => void actions[k]()}>{phoneWords[k]}</button>)}
         </div>
