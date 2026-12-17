@@ -12,7 +12,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { Picker } from "@/components/workbench/picker";
 import { cn } from "@/lib/utils";
 import { act, api } from "../lib/api";
-import { useAppState } from "../lib/appState";
 import { CATEGORY_DOT, workflowPlace } from "../lib/workflows";
 
 type FlowStep = { id: string; name: string; category: string; manual: boolean; final: boolean; agent?: string | null };
@@ -25,10 +24,10 @@ export function FlowBar({ id, task, flow }: { id: number; task: any; flow: any }
   const [choosing, setChoosing] = useState<{ word: string; to: string } | null>(null);
   const [reason, setReason] = useState("");
   const [busyHere, setBusyHere] = useState(false);
-  const st = useAppState();
   if (!flow || flow.builtin) return null;
-  // The workflow, at the step the item is in, on the Workflows page of the project's organization.
-  const org: string = st?.projects?.find((p: any) => p.id === task.project_id)?.org || "default";
+  // The workflow, at the step the item is in, on the Workflows page of the organization the item was made in: it
+  // keeps that one's workflow when its project moves to another (empty: the built-in one, from before there were).
+  const org: string = task.org || "default";
   const there = `#${workflowPlace(org, flow.id, { step: flow.step?.id })}`;
   const steps: FlowStep[] = flow.steps ?? [];
   const name = (sid: string) => steps.find((s) => s.id === sid)?.name || sid;

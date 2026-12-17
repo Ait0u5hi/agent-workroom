@@ -180,5 +180,17 @@ try {
     ok(copy.ok && !copy.workflow.schedules && copy.text.includes("# schedules:") && copy.text.includes("#   - id: morning"),
       "the copy keeps the schedule as a comment, so it does not fire twice", copy.text);
   });
+  await part("an item's organization", async () => {
+    // An item keeps the organization it was made in: its step links there after its project moved to another.
+    org2 = (await post("/api/orgs", { name: "Letters desk" })).org?.id ?? "letters-desk";
+    await post(`/api/orgs/${org2}/workflows`, { text: head("letters", "Letters") + STEPS });
+    await post(`/api/projects/${pid}/org`, { org: org2 });
+    const task = await post("/api/tasks", { project_id: pid, title: "Answer the March letters", prompt: "say hello", workflow: "letters" });
+    await post(`/api/projects/${pid}/org`, { org: "default" });
+    await b.goto(`${w.url}#task-${task.id}`);
+    await b.wait("#t-flow-step", 20000);
+    const href = await b.evaluate("document.querySelector('#t-flow-step').getAttribute('href')");
+    ok(href.startsWith(`#workflows/${org2}/letters`), "an item's step links to the workflow of the organization it was made in", href);
+  });
 } catch (e) { await w.done(e); }
 await w.done();

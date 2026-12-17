@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An item's step links to its workflow in the organization the item was made in. It linked to the one its project is
+  in now, so after the project moved the link opened another organization's workflow, or none.
 - Workflows: Copy keeps the copied workflow's schedules as comments, and its dialog says so. Every workflow file's
   schedules fire, so a copy that kept them made each scheduled item twice.
 - Workflows: Save is over the version your change was made from. When someone else saved the file while you were
