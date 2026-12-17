@@ -1,7 +1,8 @@
 // The page's one menu, its confirm, its toasts and its motion: Escape closing a dialog with focus in the left column,
 // a choice in Settings made in the kit's menu and saved, Escape closing a menu and not the dialog under it, a chat's
-// Discard asked in the page's own dialog, a refusal and a note said in the toast strip (and read out), the motion of
-// views and menus with and without reduced motion, and the New task menus at a phone's width.
+// Discard asked in the page's own dialog, a refusal and a note said in the toast strip (and read out) and a note that
+// goes by itself after the strip was put away with focus in it, the motion of views and menus with and without
+// reduced motion, and the New task menus at a phone's width.
 //   node pages-menus.mjs WORKROOM [PICTURE-FOLDER]
 import { startWorkroom, sleep } from "./kitpage.mjs";
 
@@ -88,6 +89,18 @@ try {
   await b.evaluate("document.querySelector('#toast').dispatchEvent(new PointerEvent('pointerleave'))");
   await b.until("document.querySelector('#toast').hidden", "the note to go", 7000);
   ok(true, "a note goes by itself about 4 seconds after");
+  // A strip put away while focus was on its × (where some browsers send no focusout) holds no later note.
+  const chat2 = await post("/api/chats", { title: "Another question", prompt: "say Here it is." });
+  await b.until(`fetch('/api/tasks/${chat2.id}').then((r) => r.json()).then((v) => v.task.state === 'idle')`, "the second chat to answer", 40000);
+  await b.goto(`${w.url}#task-${chat2.id}`); await b.wait("#task:not([hidden])", 20000);
+  await b.until("!document.querySelector('#act-discard').hidden", "Discard to be offered", 10000);
+  await b.evaluate("(() => { const t = document.querySelector('#toast'); t.hidden = false; t.dispatchEvent(new FocusEvent('focusin')); t.hidden = true; })()");
+  await b.click("#act-discard");
+  await b.until("[...document.querySelectorAll('[data-slot=alert-dialog-content] button')].some((e) => e.innerText.trim() === 'Discard chat')", "the Discard chat button");
+  await b.evaluate("[...document.querySelectorAll('[data-slot=alert-dialog-content] button')].find((e) => e.innerText.trim() === 'Discard chat').click()");
+  await b.until("/Chat discarded/.test(document.querySelector('#toast-text')?.textContent ?? '') && !document.querySelector('#toast').hidden", "the next note");
+  const gone = await b.until("document.querySelector('#toast').hidden", "the next note to go", 7000).then(() => true, () => false);
+  ok(gone, "a note after a strip put away with focus on its close button still goes by itself");
 
   // Motion: a view comes in over 240 ms and a menu opens over 180 ms; with reduced motion, neither moves.
   const motion = (css) => b.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(css)}); const s = e && getComputedStyle(e); return s ? [s.animationName, s.animationDuration] : null; })()`);

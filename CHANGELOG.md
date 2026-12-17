@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A note in the strip at the bottom goes by itself again after the strip was closed with its × button. Where the
+  browser sent no word that focus had left the hidden strip, every later note stayed until it was closed by hand.
 - Escape closes a dialog again while focus is in the left column (on its + button, say). The page took the
   left column's own parts for an open menu, which keeps its Escape, and the dialog stayed.
 - Finish (`POST /api/tasks/N/merge`) now needs `head`, the commit you looked at, and answers 400 naming it when
