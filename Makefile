@@ -4,7 +4,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := ci
 PYTHON ?= python3
 
-.PHONY: setup ci hooks public design test-checks test-web web rust test-phone test-fence test-flow test-page licences pr run dist
+.PHONY: setup ci hooks public design test-checks test-web web rust test-phone test-fence test-flow test-page test-install licences pr run install uninstall dist
 
 # Turn the git hooks on for this clone. A contributor needs nothing else. A maintainer passes the list of private
 # names and the leak gate:  make setup PRIVATE_NAMES_FILE=/path/to/list LEAK_GATE=/path/to/gate
@@ -26,7 +26,7 @@ setup:
 	@if [ -n "$(LEAK_GATE)" ]; then git config leakgate.path "$(LEAK_GATE)"; fi
 	@echo "setup: hooks are on for this clone"
 
-ci: hooks public design test-checks test-web rust test-fence test-flow test-page test-phone licences
+ci: hooks public design test-checks test-web rust test-fence test-flow test-page test-phone test-install licences
 	@echo "ci: every check passed"
 
 # A clone without the hooks would push unchecked, so the local check refuses to pass there. CI has no hooks to run.
@@ -107,6 +107,22 @@ test-phone:
 run:
 	cargo build --locked --release --workspace
 	target/release/workroom start
+
+# Build the programs and put a copy of each in BINDIR (default ~/.local/bin), side by side, as scripts/install.sh does
+# with a release. A copy of its own, so that the next build here does not change what runs.  make install BINDIR=DIR
+BINDIR ?= $(HOME)/.local/bin
+install:
+	scripts/install.sh --from-source --dir "$(BINDIR)"
+
+uninstall:
+	scripts/install.sh --uninstall --dir "$(BINDIR)"
+
+# The install script, with stand-ins for the programs; then `workroom service` for real, as a systemd user service of
+# a name, a data folder and a port of its own (without a systemd user manager it says NOT RUN, but not in CI).
+test-install:
+	$(PYTHON) -m unittest discover -s tests/install -p 'test_*.py'
+	cargo build --locked --workspace
+	$(PYTHON) tests/install/service_live.py target/debug/workroom
 
 # The release archive for this machine's architecture, as the release workflow makes it: the two programs side by side
 # (workroom finds workroom-fence beside itself), the licence, the notices, the README and the changelog, in one folder.
