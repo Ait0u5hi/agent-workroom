@@ -35,6 +35,8 @@ export const agentName = (role?: string, speaker?: string | null) => (role === "
 // failed leaves the task waiting too, with nothing new to finish.
 // A quick chat that answered is not waiting on the person as a task's work is.
 export const CHAT_IDLE: [string, string] = ["answered", ""];
+// The last turn, stopped by the person before it ended: not an answer.
+export const STOPPED: [string, string] = ["stopped", "warn"];
 export const STATE_WORDS: Record<string, [string, string]> = { new: ["not started", ""], working: ["agent working", "info"], idle: ["ready for you", "warn"], merged: ["finished", "ok"], discarded: ["discarded", ""] };
 // A turn its account's usage limit cut is not a failure: the account rests and Workroom starts the turn again by itself
 // at `resumes_at`. Nothing waits on the person meanwhile.
