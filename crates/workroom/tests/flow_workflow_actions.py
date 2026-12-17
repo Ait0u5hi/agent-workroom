@@ -95,6 +95,24 @@ def workflow_actions(base, others):
         check(len(card) == 1 and card[0]["status"]["waiting"] and [o["word"] for o in card[0]["status"]["offered"]] == ["retry", "stop"] and "flow" not in card[0],
               "the board's card says that the task waits for the person, and which words it offers", json.dumps(card)[:300])
 
+        # A move by hand can carry a note for the agent: it is in the record with the move, in the conversation, and the
+        # next agent started on the item is told it once, as the person's words. A note that is not text, or too long,
+        # is refused and moves nothing.
+        n = new("Noted", "loop")
+        refused = [h.call("POST", f"/api/tasks/{n}/move", {"step": "build", "message": m}) for m in (7, ["why"], "x" * 4001)]
+        unmoved = row(n)["step"]
+        s_n, said_n = h.call("POST", f"/api/tasks/{n}/move", {"step": "build", "message": "  Use the blue theme.  "})
+        v = h.wait(n, at("needs-me"), secs=90)
+        told = [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"]
+        noted = [e for e in entries(n, "task.move") if e["actor"] == "person"]
+        said = [e["data"]["text"] for e in v["events"] if e["kind"] == "note" and "moved" in e["data"]]
+        check(all(st == 400 and "message" in r.get("error", "") for st, r in refused) and unmoved == "todo" and s_n == 200 and said_n["message"] == "Use the blue theme."
+              and len(told) == 2 and 'The person moved the item from "To do" to "Building": Use the blue theme.' in told[0] and "Use the blue theme" not in told[1]
+              and [e["detail"].get("message") for e in noted] == ["Use the blue theme."] and said[0] == "Moved from To do to Building by a person: Use the blue theme."
+              and v["workflow"]["choice"] is None and {"what": "choice", "word": None, "chars": 19} in acted(n, "start_agent")[0]["detail"]["shown"],
+              "a move by hand takes an optional note: it is recorded with the move, said in the conversation, and told to the next agent once, as the person's words",
+              json.dumps({"refused": refused, "told": [t[-200:] for t in told], "said": said, "moves": [e["detail"] for e in noted]})[:1200])
+
         # The person's choice: only a word of the step the task is in.
         s1, said1 = pick(a, "approve")
         s2, said2 = pick(a, "")

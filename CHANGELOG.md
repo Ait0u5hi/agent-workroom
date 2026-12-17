@@ -30,6 +30,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   before, while the edit was answered as made and written to the record.
 - A turn's start is now written to the database in one transaction. A failure part-way through had left the session
   running with no turn behind it, so every later message to the item was refused as if a turn ran.
+- A card on the board opens beside the board instead of leaving it: its step, its agent, what the agent said last and
+  what happened to it, a box to message the agent (while it works the message waits, and Send now gives it to the
+  running agent), and a move to another step with a note. The note is told to the next agent the workflow starts on
+  the item, once, as the person's words (API: `"message"` on `POST /api/tasks/N/move`). Ctrl or Cmd and click, or
+  Open the item, still opens the whole item. The board's project, workflow and open card are in its address.
 - A turn you allowed past a budget's stop is given back when the turn's program never starts (its sandbox refused
   it), with `budget.return` in the record and a note on the item. Such a turn was not counted by the budget, but it
   used up the allowed turn.
