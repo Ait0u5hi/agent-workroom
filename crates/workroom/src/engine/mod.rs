@@ -49,6 +49,7 @@ mod examples;
 mod intake;
 mod mcp;
 mod messages;
+mod news;
 mod notices;
 mod orgs;
 mod probe;
@@ -690,6 +691,7 @@ impl Engine {
         engine.flow_recover();
         engine.flow_recover_waiting();
         engine.rooms_after_restart();
+        engine.news_sync();
         engine.probe_agents();
         engine.start_schedules();
         Ok(engine)

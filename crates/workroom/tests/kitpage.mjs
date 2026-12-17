@@ -23,12 +23,17 @@ export async function startWorkroom(name) {
   g("init", "-q", "-b", "main"); fs.writeFileSync(`${repo}/README.md`, "# x\n"); g("add", "-A"); g("commit", "-q", "-m", "first");
   const env = { ...process.env, WORKROOM_AGENT_PROGRAM: path.join(import.meta.dirname, "fake_claude.py"), WORKROOM_AGENT_LOGIN_FILE: "none",
     WORKROOM_AGENT_EGRESS: "", WORKROOM_CONFIG: `${base}/settings.toml` };
-  const server = spawn(path.resolve(bin), ["start", "--home", `${base}/data`, "--port", "0"], { env });
-  let out = "", checks = 0, bad = 0;
-  server.stdout.on("data", (d) => (out += d)); server.stderr.on("data", (d) => (out += d));
+  let server, out = "", checks = 0, bad = 0;
+  // Starts the program; a restart takes the same port, so the page and the calls below keep their address.
+  const launch = async (port) => {
+    const from = out.length;
+    server = spawn(path.resolve(bin), ["start", "--home", `${base}/data`, "--port", String(port)], { env });
+    server.stdout.on("data", (d) => (out += d)); server.stderr.on("data", (d) => (out += d));
+    for (let i = 0; i < 100 && !/is at (\S+)/.test(out.slice(from)); i++) await sleep(100);
+    return out.slice(from).match(/is at (\S+)/)?.[1];
+  };
   const ok = (c, what, detail = "") => { checks++; console.log(`${c ? "ok    " : "FAILED"} ${what} ${c ? "" : `[${detail}]`}`); if (!c) bad++; };
-  for (let i = 0; i < 100 && !/is at (\S+)/.test(out); i++) await sleep(100);
-  const url = out.match(/is at (\S+)/)?.[1];
+  const url = await launch(0);
   if (!url) { console.log(`${name}: the program did not start: ${out}`); process.exit(1); }
   const call = async (method, p, body) => {
     const r = await fetch(new URL(p, url), { method, headers: { "content-type": "application/json" }, body: method === "GET" ? undefined : JSON.stringify(body ?? {}) });
@@ -44,7 +49,15 @@ export async function startWorkroom(name) {
   await b.goto(url);
   await b.evaluate("localStorage.setItem('workroom.setup', 'done')");
   return {
-    url, base, repo, project, server, b, ok, get, post, out: () => out,
+    url, base, repo, project, b, ok, get, post, out: () => out,
+    get server() { return server; },
+    // Stops the program, runs `between` (on the stopped home: `${base}/data`), and starts it again at the same address.
+    async restart(between) {
+      const gone = new Promise((r) => server.once("exit", r));
+      server.kill("SIGTERM"); await gone;
+      if (between) await between(`${base}/data`);
+      if ((await launch(new URL(url).port)) !== url) throw new Error(`the program did not start again: ${out.slice(-500)}`);
+    },
     shot: (file) => (pictures ? b.shot(path.join(pictures, file)) : null),
     // Opens a view by its address, freshly loaded, and waits for its section.
     async open(view) { await b.goto(`${url}#${view}`); await b.wait(`#view-${view}:not([hidden])`, 20000); await sleep(300); },

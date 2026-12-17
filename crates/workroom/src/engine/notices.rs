@@ -11,6 +11,7 @@
 //! - `budget`: a budget passed its warning mark (once per budget and period)
 //! - `made`: a schedule or a webhook made an item
 //! - `room`: a team chat's round ended (settled, stopped at its cap, or an agent could not answer)
+//! - `news`: Workroom was updated, and what is new since the last start (`news.rs`)
 //!
 //! Read and cleared are marks on the notice alone. The newest MAX_KEPT are kept.
 
@@ -156,7 +157,9 @@ impl Engine {
             .map(|mut n| {
                 let task = n["task_id"].as_i64().unwrap_or(0);
                 let room = n["room_id"].as_i64().unwrap_or(0);
-                n["open"] = json!(if room != 0 {
+                n["open"] = json!(if n["kind"] == "news" {
+                    "news".to_string()
+                } else if room != 0 {
                     format!("team/{room}")
                 } else if task != 0 {
                     format!("task-{task}")

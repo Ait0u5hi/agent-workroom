@@ -549,6 +549,7 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "messages", id, "drop"]) => engine.drop_message(id_of(id)?),
         // The bell's notices (`engine::notices`): read, cleared, nothing else.
         ("GET", ["api", "notices"]) => engine.notices_view(),
+        ("GET", ["api", "news"]) => engine.news_view(),
         ("POST", ["api", "notices", what]) => engine.notices_mark(&body, what),
         // Team chats (`engine::rooms`): the person and two to six named agents in one conversation.
         ("GET", ["api", "rooms"]) => engine.rooms_view(),
