@@ -483,6 +483,10 @@ set on the command line or in a text editor; exactly one project of the workflow
 the schedule makes nothing and says why. With schedules off no schedule makes an item, at its time or by your
 hand.
 
+Every workflow file's schedules fire, so Copy on the page keeps a copied workflow's `schedules:` as comments: each
+would otherwise make its item twice, once from each file. Take the `#` off in the copy (and out of the other file)
+to fire them from the copy instead.
+
 **A time that passed is not caught up.** Workroom looks at the clock every few seconds while it runs. A time that
 passed while it was not running is let pass, and so is one that is more than five minutes old when it next looks
 (the machine was asleep): however long it was away, nothing is made for the times in between. A schedule that
@@ -590,6 +594,10 @@ No file may be named `simple.yaml`. To start from it, copy the text above into a
    (`workroom config project DIR set workflow ID`, or `POST /api/projects/N/workflow`).
 3. Else the organization's `default.yaml`, when it is there.
 4. Else `simple`.
+
+New workflow on the page never writes `default.yaml`: a workflow named Default there becomes `default-2.yaml`, so
+making one does not change what every project that names no workflow gets. To make a workflow the default, name
+its file `default.yaml` in the organization's `workflows` folder.
 
 A workflow is always one of the task's organization. One that is not there, or cannot be used, refuses the task with
 the reason: a task is never quietly made on another workflow than the one that was meant. Quick chats are always on

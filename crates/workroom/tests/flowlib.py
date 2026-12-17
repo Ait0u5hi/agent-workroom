@@ -70,6 +70,10 @@ class Workroom:
     def task(self, tid):
         return self.ok("GET", f"/api/tasks/{tid}")
 
+    def finish(self, tid, **more):
+        """Finish (merge) a task as the page does: naming the commit its diff shows. Returns (status, answer)."""
+        return self.call("POST", f"/api/tasks/{tid}/merge", {"head": self.ok("GET", f"/api/tasks/{tid}/diff")["head"], **more})
+
     def wait(self, tid, want, secs=40):
         """Wait until `want(view)` holds; return the view."""
         end = time.time() + secs

@@ -43,6 +43,77 @@ const CONTEXT_REQUEST: &str = "workroom-context";
 /// answer at all).
 const CONTEXT_WAIT_MS: u64 = 3000;
 
+/// What a turn's start writes to the database.
+pub(super) struct TurnRow<'a> {
+    pub sid: i64,
+    pub task_id: i64,
+    pub prompt: &'a str,
+    pub head: &'a str,
+    pub read_only: bool,
+    /// The waiting message the turn sends, which leaves the line as the turn is written.
+    pub queued: Option<i64>,
+}
+
+/// A turn that was written: its id, its number in its session, the turns allowed past a budget that it used, and
+/// the waiting message it sends as it was when it left the line.
+pub(super) struct Begun {
+    pub turn_id: i64,
+    pub turn_no: i64,
+    pub allowed: Vec<i64>,
+    pub taken: Option<Value>,
+}
+
+/// Write a turn's start: the waiting message it sends taken out of the line, the turns it uses of those allowed past
+/// a budget, the turn, its session running and the task working. One SQL transaction: a step that fails part-way
+/// writes none of it, so no session is left running, and no task working, with no turn's thread behind it (every
+/// later message would be refused as if a turn ran). `None` when the waiting message is not there any more.
+pub(super) fn begin_in_db(
+    c: &Connection,
+    row: &TurnRow,
+    take_allowed: impl FnOnce(&Connection) -> Result<Vec<i64>, String>,
+) -> Result<Option<Begun>, String> {
+    let tx = c
+        .unchecked_transaction()
+        .map_err(|e| format!("database: {e}"))?;
+    // The waiting message is sent with its words and attachments as they are when it leaves the line: an edit made
+    // after it was picked to go is what goes, not lost.
+    let taken = match row.queued {
+        Some(q) => match composer::take_queued(&tx, q)? {
+            None => return Ok(None),
+            taken => taken,
+        },
+        None => None,
+    };
+    let prompt = taken
+        .as_ref()
+        .and_then(|t| t["text"].as_str())
+        .unwrap_or(row.prompt);
+    let allowed = take_allowed(&tx)?;
+    let turn_id = db::insert(
+        &tx,
+        "INSERT INTO turns (session_id, prompt, state, started_ts, head_start, read_only) VALUES (?1, ?2, 'running', ?3, ?4, ?5)",
+        params![row.sid, prompt, now(), row.head, row.read_only],
+    )?;
+    db::exec(
+        &tx,
+        "UPDATE sessions SET state = 'running' WHERE id = ?1",
+        params![row.sid],
+    )?;
+    super::task_state(&tx, row.task_id, "working", "")?;
+    let n = db::one(
+        &tx,
+        "SELECT COUNT(*) AS n FROM turns WHERE session_id = ?1",
+        params![row.sid],
+    )?;
+    tx.commit().map_err(|e| format!("database: {e}"))?;
+    Ok(Some(Begun {
+        turn_id,
+        turn_no: n.map_or(1, |n| n["n"].as_i64().unwrap_or(1)),
+        allowed,
+        taken,
+    }))
+}
+
 impl Engine {
     pub(super) fn begin_turn(self: &Arc<Self>, sid: i64, text: &str, by: &str) -> R<i64> {
         self.begin_turn_with(sid, text, by, composer::Extra::default())
@@ -88,16 +159,48 @@ impl Engine {
                 "this session is a review that an earlier version of Workroom ran; it is kept to read and is not continued",
             ));
         }
+        // A waiting message this turn is to send must wait still: one the person took back meanwhile starts nothing,
+        // and nothing is changed for it. Asked here, before anything is put on the item; the message leaves the line
+        // with the turn's own step, below.
+        if let Some(q) = extra.queued {
+            let waits = self.db(|c| {
+                db::one(
+                    c,
+                    "SELECT id FROM queued WHERE id = ?1 AND task_id = ?2",
+                    params![q, task_id],
+                )
+            })?;
+            if waits.is_none() {
+                return Err(no(404, "that message is not waiting any more"));
+            }
+        }
         // Whose turn it is, when no step's action starts it (a person's message, Workroom's own request): the
         // agent of the step the item is in, or the item's own where the step names none. The agent a step
         // before put on the item does not take it, and does not go on in its conversation.
-        let (s, task) = if by == "person" || by == "workroom" {
-            if let Some(first) = self.agent_for_turn(&task, sid)? {
+        let decides = by == "person" || by == "workroom";
+        // What that puts on the item, and the conversation it clears, are given back as they were when no turn
+        // starts after all (a budget or a resting account refuses it, say): the next turn that does start finds the
+        // switch still to make, and its agent is told what it takes over. That the agent took the turn is said only
+        // once the turn is there.
+        let before = (decides && Self::on_own_workflow(&task)).then(|| (task.clone(), s.clone()));
+        let give_back = |e: Refusal| {
+            if let Some((task, session)) = &before {
+                self.agent_back(task, Some(session));
+            }
+            e
+        };
+        let mut switch = None;
+        let (s, task) = if decides {
+            switch = self.agent_for_turn(&task, sid, text).map_err(give_back)?;
+            if let Some(sw) = &switch {
                 if extra.preface.is_empty() {
-                    extra.preface = first;
+                    extra.preface = sw.told.clone();
                 }
             }
-            (self.row("sessions", sid)?, self.row("tasks", task_id)?)
+            (
+                self.row("sessions", sid).map_err(give_back)?,
+                self.row("tasks", task_id).map_err(give_back)?,
+            )
         } else {
             (s, task)
         };
@@ -112,19 +215,22 @@ impl Engine {
         // Decided once, here, for the whole turn: a step whose `access` is `read` gives its agent the work to read
         // and nothing to change. It holds for every turn that starts while the task is in the step, whoever starts
         // it (the workflow, or a person's message).
-        let read_only = self.step_reads(&task)?;
+        let read_only = self.step_reads(&task).map_err(give_back)?;
         // Before every turn: the settings' folder is bound by its path each time the program starts.
-        write_wall(&self.home).map_err(|e| no(500, e))?;
-        let agent = self.task_agent(task_id)?;
-        agent.check_tools(&self.home).map_err(|e| no(409, e))?;
+        write_wall(&self.home)
+            .map_err(|e| no(500, e))
+            .map_err(give_back)?;
+        let agent = self.task_agent(task_id).map_err(give_back)?;
+        agent
+            .check_tools(&self.home)
+            .map_err(|e| no(409, e))
+            .map_err(give_back)?;
         // The person's budgets, before anything is made for the turn: one that is used up refuses it here. What
         // lets it through is used and said only once the turn is there, below.
-        let budget = self.budget_gate(&task, &agent, by)?;
+        let budget = self.budget_gate(&task, &agent, by).map_err(give_back)?;
         // An account resting after its usage limit refuses the turn too, saying until when.
-        self.rest_gate(task_id, &agent.id)?;
-        // A turn that starts on the item takes over from one its account's limit cut, which then does not start again.
-        self.drop_resume(task_id);
-        let live = self.live_for(sid, &task, read_only)?;
+        self.rest_gate(task_id, &agent.id).map_err(give_back)?;
+        let live = self.live_for(sid, &task, read_only).map_err(give_back)?;
         live.stop_asked.store(false, Ordering::SeqCst);
         live.lingered.store(false, Ordering::SeqCst);
         let login = self.home.join("login").join(format!("s{sid}"));
@@ -135,29 +241,43 @@ impl Engine {
         let head = lock(&live.handed_from).clone();
         // The turn, its session running, the task working and the waiting message it sends out of the line: one step,
         // so that nothing reading the task between them sees a turn running in an idle task, or the message nowhere.
-        let begun = self.db(|c| {
-            if let Some(q) = extra.queued {
-                if c.execute("DELETE FROM queued WHERE id = ?1", params![q])
-                    .map_err(|e| e.to_string())?
-                    == 0
-                {
-                    return Ok(None);
-                }
-            }
-            let allowed = budget.take_allowed(c)?;
-            let id = db::insert(
-                c,
-                "INSERT INTO turns (session_id, prompt, state, started_ts, head_start, read_only) VALUES (?1, ?2, 'running', ?3, ?4, ?5)",
-                params![sid, text, now(), head, read_only],
-            )?;
-            db::exec(c, "UPDATE sessions SET state = 'running' WHERE id = ?1", params![sid])?;
-            super::task_state(c, task_id, "working", "")?;
-            let n = db::one(c, "SELECT COUNT(*) AS n FROM turns WHERE session_id = ?1", params![sid])?;
-            Ok(Some((id, n.map_or(1, |n| n["n"].as_i64().unwrap_or(1)), allowed)))
-        })?;
-        let Some((turn_id, turn_no, allowed)) = begun else {
-            return Err(no(404, "that message is not waiting any more"));
+        let row = TurnRow {
+            sid,
+            task_id,
+            prompt: text,
+            head: &head,
+            read_only,
+            queued: extra.queued,
         };
+        let begun = self
+            .db(|c| begin_in_db(c, &row, |c| budget.take_allowed(c)))
+            .map_err(give_back)?;
+        let Some(Begun {
+            turn_id,
+            turn_no,
+            allowed,
+            taken,
+        }) = begun
+        else {
+            return Err(give_back(no(404, "that message is not waiting any more")));
+        };
+        // The turn is there. It takes over from one its account's limit cut, which then does not start again.
+        self.drop_resume(task_id);
+        // And the agent that takes it over from another is said, on the item and in the record.
+        if let Some(sw) = &switch {
+            self.agent_switch_said(task_id, sid, sw);
+        }
+        // A waiting message goes as it was when it left the line, with what the person changed in it until then.
+        let text = match &taken {
+            Some(row) => {
+                let stored = composer::Extra::stored_in(row);
+                extra.images = stored.images;
+                extra.files = stored.files;
+                row["text"].as_str().unwrap_or(text).to_string()
+            }
+            None => text.to_string(),
+        };
+        let text = text.as_str();
         self.budget_passed(&budget);
         self.meter_begin(turn_id, &task, &agent, by);
         // Messages from other agents: those a wake took for this turn, and those that wait for the item, told before
@@ -202,6 +322,7 @@ impl Engine {
             worktree: PathBuf::from(task["worktree"].as_str().unwrap_or("")),
             extra,
             allowed,
+            switch_told: switch.map(|sw| sw.told).unwrap_or_default(),
         };
         let attached = ctx.extra.shown();
         self.emit(
@@ -234,7 +355,16 @@ impl Engine {
                         .unwrap_or(&end.said)
                         .to_string();
                     if let Some(again) = me.finish(&live, &ctx, end) {
-                        if let Err(e) = me.begin_turn(ctx.sid, &again, "workroom") {
+                        // An agent that took this turn over from another, and never got as far as a conversation
+                        // to go on in, is told again what it takes over: the retry starts a new one.
+                        let mut extra = composer::Extra::default();
+                        let new_conversation = me
+                            .row("sessions", ctx.sid)
+                            .is_ok_and(|s| s["agent_session"].as_str().unwrap_or("").is_empty());
+                        if new_conversation {
+                            extra.preface = ctx.switch_told.clone();
+                        }
+                        if let Err(e) = me.begin_turn_with(ctx.sid, &again, "workroom", extra) {
                             me.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("The turn could not be started again: {}", e.text), "error": true}));
                             me.set_task(ctx.task_id, "idle", &e.text);
                         }
@@ -263,6 +393,16 @@ impl Engine {
             });
         if let Err(e) = started {
             self.messages_back(turn_id, &handed);
+            // The waiting message it was to send is put back in the line, where what sent it finds it and gives it
+            // back to the person: it is not lost with a turn that never ran.
+            if let Some(row) = &taken {
+                if let Err(why) = self.db(|c| composer::queued_back(c, row)) {
+                    eprintln!(
+                        "workroom: a waiting message could not be put back: {}",
+                        why.text
+                    );
+                }
+            }
             self.abandon_turn(&live2, &ctx2, "the turn's thread could not be started");
             return Err(no(500, format!("the turn could not be started: {e}")));
         }
@@ -331,21 +471,15 @@ impl Engine {
             })
             .unwrap_or_default();
         let mut sent = 0;
-        for row in rows {
-            let id = row["id"].as_i64().unwrap_or(0);
-            // Taken out of the line first: a message is given to the agent once, whichever asks first.
-            let taken = self
-                .db(|c| db::exec(c, "DELETE FROM queued WHERE id = ?1", params![id]))
-                .unwrap_or(0);
-            if taken != 1 {
+        for listed in rows {
+            let id = listed["id"].as_i64().unwrap_or(0);
+            // Taken out of the line first: a message is given to the agent once, whichever asks first. It goes as
+            // it is when it leaves the line.
+            let Ok(Some(row)) = self.db(|c| composer::take_queued(c, id)) else {
                 continue;
-            }
+            };
             let text = row["text"].as_str().unwrap_or("").to_string();
-            let mut extra = row["extra"]
-                .as_str()
-                .and_then(|s| serde_json::from_str::<Value>(s).ok())
-                .map(|v| composer::Extra::from_stored(&v))
-                .unwrap_or_default();
+            let mut extra = composer::Extra::stored_in(&row);
             extra.mentions = composer::mentions_in(&text, &ctx.worktree);
             let mut content = vec![json!({"type": "text", "text": extra.text_after(&text)})];
             content.extend(extra.images.iter().map(|(kind, data, _)| {
@@ -354,14 +488,7 @@ impl Engine {
             let message = json!({"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": null});
             if let Err(why) = self.send(live, &ctx, &message) {
                 // The turn is ending: the message waits for the next one, as it would have.
-                let _ = self.db(|c| {
-                    db::exec(
-                        c,
-                        "INSERT INTO queued (id, task_id, text, extra, now, created_ts, pos) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                        params![id, ctx.task_id, text, row["extra"].as_str(), row["now"].as_i64().unwrap_or(0),
-                            row["created_ts"].as_i64().unwrap_or(0), row["pos"].as_i64().unwrap_or(0)],
-                    )
-                });
+                let _ = self.db(|c| composer::queued_back(c, &row));
                 eprintln!("workroom: a waiting message could not go into the running turn: {why}");
                 break;
             }
@@ -1946,8 +2073,118 @@ fn model_flag<'a>(server: Option<&agent::server::ModelServer>, model: &'a str) -
 
 #[cfg(test)]
 mod tests {
+    use super::{begin_in_db, TurnRow};
     use super::{bridge_named, commit_message, model_flag, takeback_lines, turn_cost};
     use super::{tokens_note_of, TOKENS_NOT_KEPT};
+
+    /// A database with one idle task (1), its idle session (1), and a message (7) that waits in it.
+    fn one_task_waiting() -> rusqlite::Connection {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch(crate::db::SCHEMA).unwrap();
+        crate::db::migrate(&c).unwrap();
+        c.execute_batch(
+            "INSERT INTO tasks (id, project_id, title, prompt, state, created_ts) VALUES (1, 1, 'T', 'p', 'idle', 1);
+             INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (1, 1, 'author', 'claude', 'idle', 1);
+             INSERT INTO queued (id, task_id, text, extra, created_ts, pos) VALUES (7, 1, 'as written', '{}', 1, 1);",
+        )
+        .unwrap();
+        c
+    }
+
+    fn count(c: &rusqlite::Connection, sql: &str) -> i64 {
+        c.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    fn waiting_row(queued: Option<i64>) -> TurnRow<'static> {
+        TurnRow {
+            sid: 1,
+            task_id: 1,
+            prompt: "as written",
+            head: "",
+            read_only: false,
+            queued,
+        }
+    }
+
+    #[test]
+    fn a_waiting_message_goes_as_it_is_when_its_turn_is_written() {
+        let c = one_task_waiting();
+        // The person changes the message after it was picked to go, before its turn is written.
+        c.execute_batch(
+            "UPDATE queued SET text = 'as changed', extra = '{\"files\": [{\"name\": \"a.txt\", \"text\": \"x\"}]}' WHERE id = 7;",
+        )
+        .unwrap();
+        let begun = begin_in_db(&c, &waiting_row(Some(7)), |_| Ok(Vec::new()))
+            .unwrap()
+            .unwrap();
+        let taken = begun.taken.unwrap();
+        assert_eq!(taken["text"], "as changed");
+        assert_eq!(
+            crate::engine::composer::Extra::stored_in(&taken).files,
+            vec![("a.txt".to_string(), "x".to_string())]
+        );
+        let prompt: String = c
+            .query_row("SELECT prompt FROM turns", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(prompt, "as changed");
+    }
+
+    #[test]
+    fn a_message_put_back_waits_as_it_did_and_where_it_did() {
+        use crate::engine::composer::{queued_back, take_queued};
+        let c = one_task_waiting();
+        c.execute_batch(
+            "INSERT INTO queued (id, task_id, text, extra, now, created_ts, pos) VALUES (8, 1, 'next', '{}', 1, 5, 2);",
+        )
+        .unwrap();
+        let all = |c: &rusqlite::Connection| {
+            crate::db::rows(c, "SELECT * FROM queued ORDER BY id", []).unwrap()
+        };
+        let before = all(&c);
+        // A turn took the message, and its thread could not be started: the message is put back.
+        let begun = begin_in_db(&c, &waiting_row(Some(8)), |_| Ok(Vec::new()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(all(&c).len(), 1);
+        queued_back(&c, begun.taken.as_ref().unwrap()).unwrap();
+        assert_eq!(all(&c), before);
+        // What sent it finds it there, to give it back to the person.
+        assert_eq!(take_queued(&c, 8).unwrap().unwrap()["text"], "next");
+    }
+
+    #[test]
+    fn a_turn_start_that_fails_part_way_writes_none_of_it() {
+        let c = one_task_waiting();
+        // The last write of the step fails, as a full disk would fail it.
+        c.execute_batch(
+            "CREATE TRIGGER no_more BEFORE UPDATE OF state ON tasks BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        )
+        .unwrap();
+        let failed = begin_in_db(&c, &waiting_row(Some(7)), |_| Ok(Vec::new()));
+        assert!(failed.is_err_and(|e| e.contains("disk full")));
+        // No turn, no running session (which would refuse every later message), and the message waits still.
+        assert_eq!(count(&c, "SELECT COUNT(*) FROM turns"), 0);
+        assert_eq!(
+            count(&c, "SELECT COUNT(*) FROM sessions WHERE state = 'running'"),
+            0
+        );
+        assert_eq!(count(&c, "SELECT COUNT(*) FROM queued WHERE id = 7"), 1);
+        // Without the failure it is all written, and the message has left the line.
+        c.execute_batch("DROP TRIGGER no_more;").unwrap();
+        let begun = begin_in_db(&c, &waiting_row(Some(7)), |_| Ok(vec![3]))
+            .unwrap()
+            .unwrap();
+        assert_eq!((begun.turn_no, begun.allowed), (1, vec![3]));
+        assert_eq!(
+            count(&c, "SELECT COUNT(*) FROM turns WHERE state = 'running'"),
+            1
+        );
+        assert_eq!(count(&c, "SELECT COUNT(*) FROM queued"), 0);
+        // A message that is not waiting any more starts no turn.
+        assert!(begin_in_db(&c, &waiting_row(Some(7)), |_| Ok(Vec::new()))
+            .unwrap()
+            .is_none());
+    }
 
     /// A database with one session's turns, each `(state, outcome)`, oldest first.
     fn turns_of(turns: &[(&str, &str)]) -> rusqlite::Connection {

@@ -138,17 +138,17 @@ def harder(base, others):
               "updated from the base branch, the agent's next turn has the new files and the diff still shows the task's own change", f"{ls!r} {d['files']}")
         (repo / "both.txt").write_text("main-side\n"); git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "main writes the same file")
         before = git(repo, "rev-parse", "HEAD").strip()
-        status, data = h.call("POST", f"/api/tasks/{t}/merge", {"anyway": True})
+        status, data = h.finish(t, anyway=True)
         check(status == 409 and "conflicts with main in: both.txt" in data["error"] and "Update from main" in data["error"]
               and git(repo, "rev-parse", "HEAD").strip() == before and git(repo, "status", "--porcelain") == "",
               "a merge that conflicts changes nothing in the project folder and says how to go on", str(data))
         h.ok("POST", f"/api/tasks/{t}/update"); v = h.wait(t, idle)
-        status, data = h.call("POST", f"/api/tasks/{t}/merge", {"anyway": True})
+        status, data = h.finish(t, anyway=True)
         check(v["turns"][-1]["state"] == "failed" and "conflict markers" in v["turns"][-1]["outcome"] and "<<<<<<<" in (wt / "both.txt").read_text()
               and status == 409 and "not concluded" in data["error"],
               "a conflict the author did not resolve is not committed, and the task cannot be merged in that state", str(v["turns"][-1]))
         h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "write both.txt both-sides"}); v = answer_all(h, t)
-        h.ok("POST", f"/api/tasks/{t}/merge", {"anyway": True})
+        assert h.finish(t, anyway=True)[0] == 200
         check((repo / "both.txt").read_text() == "both-sides\n" and any(e["kind"] == "note" and "update from the base branch is concluded" in e["data"]["text"] for e in v["events"])
               and record_of(h, t, "task.update")[-1]["conflicts"] == ["both.txt"],
               "the author resolves the conflict in its sandbox, Workroom concludes the update, and the task merges")
@@ -869,7 +869,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(("Write", "allow", "rule") in answers and ("Bash", "deny", "rule") in answers and not v["permissions"]
               and not record_of(w, t, "permission.ask"), "an allowed kind goes ahead and a refused kind is refused, and neither asks", str(answers))
         check((wt / "a.txt").exists() and not (wt / "b.txt").exists(), "so the file is written and the command does not run")
-        status, d = w.call("POST", f"/api/tasks/{t}/merge", {"anyway": True})
+        status, d = w.finish(t, anyway=True)
         check(status == 200 and (repo22 / "a.txt").exists() and "merged_anyway" not in record_of(w, t, "task.merge")[0],
               "no rule stands between the person and finishing a task", str(d)[:300])
         w.kill(signal.SIGTERM)

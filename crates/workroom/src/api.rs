@@ -666,6 +666,7 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "usage"]) => engine.usage_view(
             req.query.get("by").map(String::as_str),
             req.query.get("since").map(String::as_str),
+            req.query.get("tz").map(String::as_str),
         ),
         // Tools: the MCP servers of this machine, which a named agent's file names by their ids.
         ("GET", ["api", "mcp"]) => engine.mcp_view(),

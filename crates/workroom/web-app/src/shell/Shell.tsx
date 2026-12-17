@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button";
 import { logAction } from "@/components/workbench/log";
 import { cn } from "@/lib/utils";
 import { reloadSoon, useAppState } from "../lib/appState";
-import { setOrg, useOrg } from "../lib/org";
+import { chooseOrg, useOrg } from "../lib/org";
 import { go, place, useRoute, type View } from "../lib/route";
 import { isDark, setTheme } from "../lib/theme";
 import { stageOf, when } from "../lib/words";
@@ -52,13 +52,19 @@ const readyFns = new Set<() => void>();
 export function markReady() { ready = true; for (const fn of readyFns) fn(); }
 const useReady = () => useSyncExternalStore((fn) => { readyFns.add(fn); return () => readyFns.delete(fn); }, () => ready);
 
-// A tab asked for along with a task (a Needs-you card opens a task on its Changes tab).
-let want: { tab: Tab; n: number } | undefined;
+// A tab asked for along with a task (a Needs-you card opens a task on its Changes tab). It is for that task only, and
+// only until the page goes somewhere else: a task opened later opens on its conversation.
+let want: { tab: Tab; n: number; id: number } | undefined;
 let wantN = 0;
 export function openTask(id: number, tab?: Tab) {
-  if (tab) want = { tab, n: ++wantN };
+  want = tab ? { tab, n: ++wantN, id } : undefined;
   go(`task-${id}`);
 }
+
+// The menus and confirms that close on their own Escape. Only these: the sidebar's and a tooltip's parts are named
+// "-content" too (as are tabs), and focus there must not keep Escape from closing a dialog.
+const POPUP_SLOTS = ["popover", "dropdown-menu", "dropdown-menu-sub", "select", "alert-dialog", "dialog", "sheet"].map((s) => `[data-slot="${s}-content"]`);
+const POPUPS = POPUP_SLOTS.join(","), OPEN_POPUPS = POPUP_SLOTS.map((s) => `${s}[data-open]`).join(",");
 
 // An element the shell draws, kept once it is there, for the parts that are handed their own frame.
 function usePlace(): [HTMLElement | null, (el: HTMLElement | null) => void] {
@@ -83,6 +89,7 @@ export function Shell() {
   // The record is checked again a few seconds after a step that writes to it.
   useEffect(() => live.listen({ event: (e) => { if (["state", "ask", "answer", "check"].includes(e.kind)) recordSoon(); } }), []);
   useEffect(() => { if (isReady && route.view === "task") reloadSoon(); }, [isReady, route]);
+  useEffect(() => { if (want && !(route.view === "task" && route.task === want.id)) want = undefined; }, [route]);
 
   // Escape closes the open dialogs, but not "Before you start" or the setup steps, which are closed by their buttons.
   // A menu or a confirm open over a dialog takes its own Escape: it closes, and the dialog under it stays.
@@ -90,7 +97,7 @@ export function Shell() {
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       const from = e.target instanceof Element ? e.target : null;
-      if (from?.closest('[data-slot$="-content"]') || document.querySelector('[data-slot$="-content"][data-open]')) return;
+      if (from?.closest(POPUPS) || document.querySelector(OPEN_POPUPS)) return;
       for (const o of document.querySelectorAll<HTMLElement>(".overlay:not([hidden])")) if (o.id !== "consent" && o.id !== "setup") o.hidden = true;
     };
     // Heard before the menus hear it (they close on it), so an open one is still seen as open.
@@ -107,7 +114,7 @@ export function Shell() {
 
   // One view at a time: the address says which. Until the state is read the first time, the Cockpit's place shows.
   const shows = (v: View) => (isReady ? route.view === v : v === "cockpit");
-  const taskWant = want && route.view === "task" ? want : undefined;
+  const taskWant = want && route.view === "task" && route.task === want.id ? want : undefined;
   return (
     <SidebarProvider className="min-h-0 flex-1">
       <Side st={st} view={route.view} openId={openId} />
@@ -399,7 +406,7 @@ function OrgSwitcher() {
         <DropdownMenuGroup>
           <DropdownMenuLabel>Organizations</DropdownMenuLabel>
           {orgs.map((o) => (
-            <DropdownMenuItem key={o.id} data-org={o.id} onClick={() => { logAction("org.switch", { id: o.id }); setOrg(o.id); }}>
+            <DropdownMenuItem key={o.id} data-org={o.id} onClick={() => { logAction("org.switch", { id: o.id }); chooseOrg(o.id); }}>
               <Building2 className="size-4" /><span className="flex-1 truncate">{o.name}</span>{o.id === org?.id ? <Check className="size-4 text-primary" /> : null}
             </DropdownMenuItem>
           ))}

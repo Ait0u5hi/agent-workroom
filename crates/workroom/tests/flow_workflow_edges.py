@@ -94,7 +94,7 @@ def workflow_edges(base, others):
         n = new("Keeps its agent", "gone", "say mine")
         (root / "prompts" / "gone.md").unlink()
         h.ok("POST", f"/api/tasks/{n}/start")
-        before = h.wait(n, lambda v: idle(v) and v["turns"] and v["sessions"][0]["agent_session"])
+        before = h.wait(n, lambda v: idle(v) and rested(v) and v["turns"] and v["sessions"][0]["agent_session"])
         move(n, "review")
         v = h.wait(n, lambda v: rested(v) and v["workflow"]["needs_person"])
         keys = ("kind", "named_agent", "agent_name", "agent_notes", "model", "effort", "mode", "agent_on")
@@ -113,7 +113,7 @@ def workflow_edges(base, others):
         v = h.wait(m, at("ready"), secs=60)
         copy = pathlib.Path(h.home) / "check-copies" / f"w{m}"
         had = copy.is_dir() and [e["detail"]["result"] for e in acted(m, "run_command")] == ["ok"]
-        h.ok("POST", f"/api/tasks/{m}/merge")
+        assert h.finish(m)[0] == 200
         v = h.task(m)
         check(had and v["task"]["state"] == "merged" and not copy.exists() and not (pathlib.Path(h.home) / "check-copies" / f"w{m}.index").exists(),
               "a merged task's command copy is removed with it, as a discarded one's is", f"had={had} state={v['task']['state']} left={copy.exists()}")

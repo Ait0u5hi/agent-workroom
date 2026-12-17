@@ -58,7 +58,8 @@ each task which one it runs as.
 
 Each kind's own default login is an account without being written anywhere, named by the kind's word: `claude` is
 Claude Code signed in at `~/.claude`, as before there were accounts. Settings and tasks from before keep working
-unchanged. A second login is a table in the settings file, named by a short id (lower-case letters, digits and dashes):
+unchanged. So no account has the id of such a kind (`claude`, `antigravity`, `copilot`, `acp`); `hermes` has no
+default login (Hermes Agent runs only as an account), so an account may be named `hermes`. A second login is a table in the settings file, named by a short id (lower-case letters, digits and dashes):
 
 ```
 [accounts.work]
@@ -731,9 +732,14 @@ hands on to one, as from version 1.0.4, and reads three places from it: the code
 package manager records for that code (`~/.hermes/installs/KEY/facts.json`), and the Python that environment was made
 from. Only those folders are shown in the sandbox, read-only, at their own paths; nothing else of `~/.hermes` is,
 so the keys and sign-ins Hermes keeps there (`.env`, `auth.json`), its settings and its memory stay outside. An
-install whose folders are your home folder, `~/.hermes` itself, or hold or meet such a file, a login folder or
-Workroom's data folder is refused, as is a launcher Workroom cannot read. Workroom never runs the launcher: it
-starts the environment's Python with Hermes' own start-up and `acp` (`python -I -c ... acp`).
+install whose folders are your home folder, `~/.hermes` itself, or hold or meet such a file (at any depth: each
+folder is looked through whole, without following links, down to 40 folders and through 300,000 entries, and one
+past that is refused), a login folder or Workroom's data folder is refused, as is a launcher Workroom cannot read.
+Such an install leaves its account out, with why, in the terminal and in `workroom doctor`, as a program that is not
+installed does; every other agent is offered as before. The folders are checked so again before every turn, and the
+environment's Python must still be there: a turn is refused when a key file has been written into one since. Workroom
+never runs the launcher: it starts the environment's Python with Hermes' own start-up and `acp` (`python -I -c ...
+acp`).
 
 **Its settings for the task come from Workroom.** Before each turn Workroom writes Hermes' managed settings (a
 `config.yaml` that wins over any setting of the user's) into its data folder and shows them read-only at

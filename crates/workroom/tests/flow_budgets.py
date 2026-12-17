@@ -63,6 +63,16 @@ def budgets(base, others):
         status, said = h.call("GET", "/api/usage?by=project")
         check(status == 400 and "by is" in said.get("error", ""), "a grouping the meter does not have is refused", str(said))
         check(h.ok("GET", f"/api/usage?since={int(time.time()) + 3600}")["usage"] == [], "since leaves out what started before it")
+        # The days are those of a time zone the asker names (the page sends the browser's): 14 hours ahead of UTC and
+        # 11 behind, one of which is on another date than UTC at any hour.
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        for zone in ("Pacific/Kiritimati", "Pacific/Pago_Pago"):
+            u = h.ok("GET", f"/api/usage?by=day&since=2020-01-01&tz={zone}")
+            check(u.get("tz") == zone and [x["day"] for x in u["usage"]] == [datetime.now(ZoneInfo(zone)).strftime("%Y-%m-%d")],
+                  f"by day with tz={zone} counts the days of that zone", str(u)[:400])
+        status, said = h.call("GET", "/api/usage?tz=Mars/Olympus")
+        check(status == 400 and "not a time zone" in said.get("error", ""), "a time zone this machine does not know is refused", str(said))
 
         # Budgets are tables of the settings file, checked before they are written, and in the record.
         refused = []

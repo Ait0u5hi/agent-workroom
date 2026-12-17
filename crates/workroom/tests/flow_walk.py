@@ -89,12 +89,17 @@ def flow(h, home, repo):
     t_r = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Read and finished", "mode": "accept-edits", "prompt": "writenow r.txt r"})["id"]
     h.ok("POST", f"/api/tasks/{t_r}/start"); v = h.wait(t_r, idle)
     wt_r = pathlib.Path(v["task"]["worktree"])
-    data = h.ok("POST", f"/api/tasks/{t_r}/merge", {})
+    status, said = h.call("POST", f"/api/tasks/{t_r}/merge", {})
+    check(status == 400 and "`head`" in said.get("error", "") and h.task(t_r)["task"]["state"] == "idle" and not (repo / "r.txt").exists(),
+          "Finish that does not name the commit the person looked at merges nothing and says what is missing", str(said))
+    status, data = h.finish(t_r)
+    assert status == 200, data
     check((repo / "r.txt").exists() and h.task(t_r)["task"]["state"] == "merged" and len(v["sessions"]) == 1 and len(v["turns"]) == 1,
           "a change the person finishes is merged into the base branch in the project folder: no agent read it first and none was asked to")
     check(git(repo, "log", "--format=%s", "-1").startswith(f"Merge task T{t_r}") and git(repo, "rev-parse", "HEAD").strip() == data["merge_commit"],
           "the merge is a merge commit of the project's own")
-    data = h.ok("POST", f"/api/tasks/{t1}/merge", {"anyway": True})
+    status, data = h.finish(t1, anyway=True)
+    assert status == 200, data
     merges = [e["detail"] for e in h.ok("GET", f"/api/record?task={t1}")["entries"] if e["action"] == "task.merge"]
     check((repo / "hello.txt").exists() and (repo / "fixed.txt").exists() and len(merges) == 1
           and {k for k in merges[0] if k != "org"} == {"branch", "into", "merge_commit", "head"} and merges[0]["merge_commit"] == data["merge_commit"],
@@ -117,7 +122,7 @@ def flow(h, home, repo):
     d = h.ok("GET", f"/api/tasks/{t_r}/diff")
     check(v["task"]["state"] == "idle" and v["task"]["base_sha"] == tip and [f["path"] for f in d["files"]] == ["more.txt"],
           "a change to a finished task is a new change on top of what was merged, and waits for the person", str([f["path"] for f in d["files"]]))
-    h.ok("POST", f"/api/tasks/{t_r}/merge", {"anyway": True})
+    assert h.finish(t_r, anyway=True)[0] == 200
     check((repo / "more.txt").exists() and h.task(t_r)["task"]["state"] == "merged" and len(record_of(h, t_r, "task.merge")) == 2,
           "and it is finished again with a merge of its own")
     t_d = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Discarded then wanted", "mode": "accept-edits", "prompt": "writenow d.txt d"})["id"]

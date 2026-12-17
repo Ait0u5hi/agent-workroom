@@ -13,8 +13,8 @@
 //! given, and repairs, updates and builds nothing.
 //!
 //! Hermes keeps its provider sign-ins and keys beside its own settings, in `~/.hermes` (`.env`, `auth.json`). None of
-//! that folder is shown but the install's own folders, and no folder that holds a `.env` or an `auth.json` is shown at
-//! all. Its home folder in the sandbox (`HERMES_HOME`) is the session's own. What Workroom sets for it (its model
+//! that folder is shown but the install's own folders, and no folder that holds a `.env` or an `auth.json`, at any depth
+//! ([`private_file_in`]), is shown at all. Its home folder in the sandbox (`HERMES_HOME`) is the session's own. What Workroom sets for it (its model
 //! server, and that it asks before an edit and before a command it finds dangerous) is written as Hermes' managed
 //! settings: a folder of Workroom's shown read-only at [`FENCED_MANAGED_DIR`], whose values win over every setting
 //! the agent could write for itself.
@@ -36,8 +36,15 @@ const MAX_FACTS: u64 = 1024 * 1024;
 /// memories, profiles, keys) is never shown.
 const INSTALL_PLACES: [&str; 3] = ["hermes-agent", "installs", "tools"];
 
-/// Files that hold Hermes' keys and sign-ins. No folder that holds one of them, by that name, is shown.
+/// Files that hold Hermes' keys and sign-ins. No folder that holds one of them, by that name, anywhere in it, is
+/// shown.
 const PRIVATE_FILES: [&str; 2] = [".env", "auth.json"];
+
+/// How deep, and through how many entries, a folder that would be shown is looked through for [`PRIVATE_FILES`]. A
+/// folder deeper or larger than that is refused: what was not looked at is not shown. A real install (its code, its
+/// environment and its Python) is a few tens of thousands of entries.
+pub const MAX_LOOK_DEPTH: usize = 40;
+pub const MAX_LOOK_ENTRIES: usize = 300_000;
 
 /// A Hermes install, as found from its launcher.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +57,10 @@ pub struct Install {
     /// The folders shown read-only in the sandbox, each at its own path: the code, the environment, and the Python
     /// it was made from (by the name the environment gives it, and by its real path when that differs).
     pub folders: Vec<PathBuf>,
+    /// The home folder and the places kept out that it was found with, to check its folders again with
+    /// ([`Install::problem_now`]).
+    pub home: PathBuf,
+    pub private: Vec<PathBuf>,
 }
 
 impl Install {
@@ -68,6 +79,34 @@ impl Install {
             ),
             "acp".into(),
         ]
+    }
+
+    /// Why the install may not be shown now, or `None`: asked before every turn (`AgentEntry::check_tools`), since
+    /// the install is found once, when the settings are read, and its folders are bound by their paths each time.
+    /// What was put in them since (a `.env` written by a `hermes update` or by hand, say) is looked for again, and
+    /// its Python must be there still.
+    pub fn problem_now(&self) -> Option<String> {
+        let unusable = |why: String| {
+            format!(
+                "Hermes' install cannot be shown to the agent now: {why}. Put it right, or start the item on another account"
+            )
+        };
+        if !self.python.exists() {
+            return Some(unusable(format!(
+                "its Python {} is not there any more; run `hermes pm repair`",
+                self.python.display()
+            )));
+        }
+        let data = self.home.join(".hermes");
+        for f in &self.folders {
+            if !f.is_dir() {
+                return Some(unusable(format!("{} is not a folder", f.display())));
+            }
+            if let Some(why) = folder_problem(f, &self.home, &data, &self.private) {
+                return Some(unusable(why));
+            }
+        }
+        None
     }
 
     /// The read-only binds of the install's folders (source, destination: the same).
@@ -274,7 +313,7 @@ fn base_prefix(env: &Path) -> Result<PathBuf, String> {
 /// folder in it is shown only in its install places ([`INSTALL_PLACES`]), and never that folder itself or one that
 /// holds it. `private` is every other place the rules on tool folders keep out (`entry.rs`): the home folder, the
 /// well-known private folders in it, Workroom's data folder, and every sign-in. A folder that holds a `.env` or an
-/// `auth.json` is refused too.
+/// `auth.json`, at any depth, is refused too ([`private_file_in`]).
 pub fn folder_problem(
     folder: &Path,
     home: &Path,
@@ -326,16 +365,70 @@ pub fn folder_problem(
             }
         }
     }
-    if let Some(name) = PRIVATE_FILES
-        .iter()
-        .find(|n| folder.join(n).symlink_metadata().is_ok())
-    {
-        return Some(format!(
-            "{} holds a file named {name}, which can hold keys",
-            folder.display()
-        ));
+    match private_file_in(folder) {
+        Ok(None) => None,
+        Ok(Some(file)) => Some(format!(
+            "{} holds a file named {}, which can hold keys ({})",
+            folder.display(),
+            file.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            file.display()
+        )),
+        Err(why) => Some(why),
     }
-    None
+}
+
+/// The first file named as one of [`PRIVATE_FILES`] anywhere in `folder` (whatever it is: a file, a link, a folder),
+/// looked for without following links, down to [`MAX_LOOK_DEPTH`] and through at most [`MAX_LOOK_ENTRIES`]
+/// entries; a folder past either, or one that cannot be read, is an error. The whole folder is shown, so the whole
+/// folder is looked through. A folder in the system's `/usr`, which the sandbox shows anyway, is not.
+pub fn private_file_in(folder: &Path) -> Result<Option<PathBuf>, String> {
+    if folder.starts_with("/usr") {
+        return Ok(None);
+    }
+    let mut seen = 0usize;
+    let mut todo = vec![(folder.to_path_buf(), 0usize)];
+    while let Some((dir, depth)) = todo.pop() {
+        let entries = std::fs::read_dir(&dir).map_err(|e| {
+            format!(
+                "{} cannot be looked through for files that hold keys: {e}",
+                dir.display()
+            )
+        })?;
+        for entry in entries {
+            let entry = entry.map_err(|e| {
+                format!(
+                    "{} cannot be looked through for files that hold keys: {e}",
+                    dir.display()
+                )
+            })?;
+            seen += 1;
+            if seen > MAX_LOOK_ENTRIES {
+                return Err(format!(
+                    "{} holds more than {MAX_LOOK_ENTRIES} entries, more than Workroom looks through for files that \
+                     hold keys",
+                    folder.display()
+                ));
+            }
+            let path = entry.path();
+            if PRIVATE_FILES.iter().any(|n| entry.file_name() == *n) {
+                return Ok(Some(path));
+            }
+            // A link is not followed: the sandbox shows the link, not what it leads to outside the folder.
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                if depth + 1 > MAX_LOOK_DEPTH {
+                    return Err(format!(
+                        "{} is more than {MAX_LOOK_DEPTH} folders deep, deeper than Workroom looks for files that \
+                         hold keys",
+                        folder.display()
+                    ));
+                }
+                todo.push((path, depth + 1));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The install the launcher at `launcher` starts. `home` is the person's home folder; `private` the places
@@ -396,6 +489,8 @@ pub fn find(launcher: &Path, home: &Path, private: &[PathBuf]) -> Result<Install
         root,
         python,
         folders,
+        home: home.to_path_buf(),
+        private: private.to_vec(),
     })
 }
 
@@ -605,6 +700,48 @@ mod tests {
     }
 
     #[test]
+    fn an_install_is_checked_again_before_each_turn() {
+        let base = scratch("again");
+        let (home, program) = installed(&base);
+        let got = find(&program, &home, &[]).unwrap();
+        assert_eq!(got.problem_now(), None);
+        // A key file written into a shown folder after the install was found: refused from the next turn on.
+        let late = got.root.join("config/.env");
+        std::fs::create_dir_all(late.parent().unwrap()).unwrap();
+        std::fs::write(&late, "K=v").unwrap();
+        let said = got.problem_now().unwrap();
+        assert!(
+            said.contains("named .env") && said.contains("cannot be shown to the agent now"),
+            "{said}"
+        );
+        // Asked by the check every turn makes before its sandbox is used.
+        let agent = crate::entry::AgentEntry {
+            id: "local".into(),
+            kind: crate::kinds::AgentKind::Hermes,
+            args: got.args(),
+            program: program.clone(),
+            program_named: program.clone(),
+            login_file: None,
+            egress: vec![],
+            extra_ro: vec![],
+            tools: vec![],
+            user_home: Some(home.clone()),
+            rules: crate::rules::Rules::default(),
+            kept: vec![],
+            server: None,
+            mcp: vec![],
+            hermes: Some(got.clone()),
+        };
+        assert_eq!(agent.check_tools(&base.join("data")), Err(said));
+        std::fs::remove_file(&late).unwrap();
+        assert_eq!(got.problem_now(), None);
+        // Its Python gone.
+        std::fs::remove_file(&got.python).unwrap();
+        assert!(got.problem_now().unwrap().contains("is not there any more"));
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
     fn an_install_that_would_show_keys_is_refused() {
         let base = scratch("refused");
         let (home, program) = installed(&base);
@@ -615,6 +752,32 @@ mod tests {
             .unwrap_err()
             .contains("named .env"));
         std::fs::remove_file(data.join("hermes-agent/.env")).unwrap();
+        // Deep in a folder that is shown: the whole folder is shown, so it is looked through whole.
+        let deep = data.join("hermes-agent/plugins/web/config");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("auth.json"), "{}").unwrap();
+        let said = find(&program, &home, &[]).unwrap_err();
+        assert!(
+            said.contains("named auth.json") && said.contains("plugins/web/config/auth.json"),
+            "{said}"
+        );
+        std::fs::remove_file(deep.join("auth.json")).unwrap();
+        // A link named so counts as well, and is not followed.
+        std::os::unix::fs::symlink(data.join(".env"), deep.join(".env")).unwrap();
+        assert!(find(&program, &home, &[])
+            .unwrap_err()
+            .contains("named .env"));
+        std::fs::remove_file(deep.join(".env")).unwrap();
+        // Deeper than is looked through: refused, not shown unlooked at.
+        let mut far = data.join("hermes-agent");
+        for i in 0..=MAX_LOOK_DEPTH {
+            far = far.join(format!("d{i}"));
+        }
+        std::fs::create_dir_all(&far).unwrap();
+        let said = find(&program, &home, &[]).unwrap_err();
+        assert!(said.contains("folders deep"), "{said}");
+        std::fs::remove_dir_all(data.join("hermes-agent/d0")).unwrap();
+        assert!(find(&program, &home, &[]).is_ok());
         // A place the rules keep out, such as Workroom's data folder.
         let said = find(&program, &home, &[data.join("tools")]).unwrap_err();
         assert!(

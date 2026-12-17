@@ -126,7 +126,11 @@ type TForm = { id: string; kind: "stdio" | "http"; command: string; args: string
 const formOf = (t: Tool | null): TForm => (t
   ? { id: t.id, kind: t.kind, command: t.command ?? "", args: (t.args ?? []).join("\n"), env: Object.entries(t.env ?? {}).map(([k, v]) => `${k}=${v}`).join("\n"), url: t.url ?? "" }
   : { id: "", kind: "stdio", command: "", args: "", env: "", url: "" });
-const lines = (text: string) => text.split("\n").map((l) => l.trim()).filter(Boolean);
+// Arguments are each line as written: a space or an empty line is part of what the program is given.
+const argsOf = (text: string) => (text === "" ? [] : text.split("\n"));
+// Variables are NAME=value lines; a blank line between them is none, and a value keeps its spaces.
+const envLines = (text: string) => text.split("\n").filter((l) => l.trim() !== "");
+const envOf = (text: string) => Object.fromEntries(envLines(text).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
 
 function ToolDialog({ tool, onClose }: { tool: Tool | null; onClose: () => void }) {
   const editing = tool !== null;
@@ -137,7 +141,7 @@ function ToolDialog({ tool, onClose }: { tool: Tool | null; onClose: () => void 
   const [refused, setRefused] = useState<string | null>(null);
   const [consent, setConsent] = useState(false);
   const set = <K extends keyof TForm>(k: K, v: TForm[K]) => setF((s) => ({ ...s, [k]: v }));
-  const badEnv = lines(f.env).find((l) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(l));
+  const badEnv = envLines(f.env).find((l) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(l));
   const missing = {
     id: tried && !editing && !f.id.trim() ? "Give it a short id, such as docs." : null,
     command: tried && f.kind === "stdio" && !f.command.trim() ? "Give the program: an absolute path, or a name on the agent’s PATH." : null,
@@ -148,9 +152,17 @@ function ToolDialog({ tool, onClose }: { tool: Tool | null; onClose: () => void 
     setTried(true); setRefused(null);
     if ((!editing && !f.id.trim()) || (f.kind === "stdio" && !f.command.trim()) || (f.kind === "http" && !f.url.trim()) || badEnv) return;
     setBusy(true);
-    const body = f.kind === "stdio"
-      ? { command: f.command.trim(), args: lines(f.args), env: Object.fromEntries(lines(f.env).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)])) }
+    const body: Record<string, unknown> = f.kind === "stdio"
+      ? { command: f.command.trim(), args: argsOf(f.args), env: envOf(f.env) }
       : { url: f.url.trim() };
+    // An edit sends only what was changed, as the other forms do: a field left alone is kept by the server as it is in
+    // the file, not as this form wrote it back.
+    if (editing) {
+      const was: Record<string, boolean> = { command: f.command.trim() === start.command.trim() && f.kind === start.kind, args: f.args === start.args,
+        env: f.env === start.env, url: f.url.trim() === start.url.trim() && f.kind === start.kind };
+      for (const k of Object.keys(body)) if (was[k]) delete body[k];
+      if (!Object.keys(body).length) { setBusy(false); onClose(); return; }
+    }
     const { r, error } = editing
       ? await send<{ said?: string; consent_needed?: boolean }>(`/api/mcp/${encodeURIComponent(tool.id)}`, body, KEYS)
       : await send<{ said?: string; consent_needed?: boolean }>("/api/mcp", { id: f.id.trim(), ...body }, KEYS);
@@ -187,7 +199,7 @@ function ToolDialog({ tool, onClose }: { tool: Tool | null; onClose: () => void 
             {(p) => <TextInput {...p} name="command" mono autoComplete="off" spellCheck={false} placeholder="/opt/mcp/docs-server" value={f.command} onChange={(e) => set("command", e.target.value)} />}
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Arguments" optional hint="One per line.">
+            <Field label="Arguments" optional hint="One per line, as written: spaces and empty lines count.">
               {(p) => <Textarea {...p} name="args" rows={3} spellCheck={false} className="font-mono text-sm" placeholder={"--root\n/srv/docs"} value={f.args} onChange={(e) => set("args", e.target.value)} />}
             </Field>
             <Field label="Variables" optional error={missing.env} hint="One NAME=value per line, plain values only.">

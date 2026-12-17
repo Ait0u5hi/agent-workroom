@@ -52,9 +52,17 @@ export function apply(m: Model, o: Op): Model {
     case "add": steps.push({ id: o.step, name: o.name, category: o.category }); return { ...m, steps, start: m.start || o.step };
     case "remove": {
       const left = steps.filter((s) => s.id !== o.step);
+      const into = (a: unknown) => !!a && typeof a === "object" && (a as Record<string, unknown>).move_to === o.step;
       for (const s of left) {
         if (s.outcomes) for (const [w, to] of Object.entries(s.outcomes)) if (to === o.step) delete s.outcomes[w];
         if (s.on_cap === o.step) s.on_cap = undefined;
+        // Its move_to actions go as the text's do, and a trigger left with none with them.
+        if (s.on) {
+          const on = Object.fromEntries(Object.entries(s.on)
+            .map(([t, list]) => [t, Array.isArray(list) ? list.filter((a) => !into(a)) : list] as const)
+            .filter(([t, list]) => !Array.isArray(list) || list.length > 0 || (s.on![t] as unknown[]).length === 0));
+          s.on = Object.keys(on).length ? on : undefined;
+        }
       }
       return { ...m, steps: left, start: m.start === o.step ? left[0]?.id ?? "" : m.start };
     }
@@ -149,10 +157,13 @@ function item(lines: string[], id: string): Item {
   return it;
 }
 
+// The value of a key replaced, its comment kept. A key written with no value but a comment (`agent:  # later`) gets a
+// space between the new value and the comment: `reviewer# later` would be read as one value.
 function setValue(lines: string[], e: Entry, v: string) {
   const l = lines[e.line];
   const gap = e.kv.valueAt === l.length && !l.endsWith(" ") ? " " : "";
-  lines.splice(e.line, e.end - e.line, l.slice(0, e.kv.valueAt) + gap + v + e.kv.tail);
+  const sep = e.kv.tail && !/^\s/.test(e.kv.tail) ? " " : "";
+  lines.splice(e.line, e.end - e.line, l.slice(0, e.kv.valueAt) + gap + v + sep + e.kv.tail);
 }
 
 function setTopLine(lines: string[], key: string, v: string) {
@@ -206,11 +217,48 @@ function dropArrowInto(lines: string[], id: string): boolean {
       if (hit) { if (c.list.length === 1) lines.splice(outs.line, outs.end - outs.line); else lines.splice(hit.line, 1); return true; }
     }
     for (let i = x.start; i < x.end; i++) {
-      if (moveFlow.test(lines[i])) { lines[i] = lines[i].replace(moveFlow, "").replace(/,\s*\]/, "]"); return true; }
-      if (moveBlock.test(lines[i])) { lines.splice(i, 1); return true; }
+      if (moveFlow.test(lines[i])) {
+        lines[i] = lines[i].replace(moveFlow, "").replace(/,\s*\]/, "]");
+        if (/^\s*-\s*$/.test(lines[i])) dropAction(lines, i); // `- {move_to: x}`: the item is gone
+        return true;
+      }
+      if (moveBlock.test(lines[i])) { dropAction(lines, i); return true; }
     }
   }
   return false;
+}
+
+// The line before `i` that it is written under: less deep, or as deep and not an item when `i` is an item
+// (`turn_end:` then `- move_to: x` at the same depth is a list too).
+function parentOf(lines: string[], i: number): number {
+  const d = ind(lines[i]), item = /^\s*-(\s|$)/.test(lines[i]);
+  for (let p = i - 1; p >= 0; p--) {
+    if (quiet(lines[p])) continue;
+    if (ind(lines[p]) < d || (item && ind(lines[p]) === d && !/^\s*-(\s|$)/.test(lines[p]))) return p;
+  }
+  return -1;
+}
+function hasChildren(lines: string[], p: number): boolean {
+  for (let j = p + 1; j < lines.length; j++) {
+    if (quiet(lines[j])) continue;
+    return ind(lines[j]) > ind(lines[p]) || (ind(lines[j]) === ind(lines[p]) && /^\s*-(\s|$)/.test(lines[j]));
+  }
+  return false;
+}
+const TRIGGER_KEYS = ["on", "enter", "turn_end", "comment", "children_done"];
+
+// An action of a step's `on:` list taken away. A trigger left with no action would read as null, which the program
+// refuses (on.turn_end must be a list), so it goes too, and `on:` when it was the last.
+function dropAction(lines: string[], i: number) {
+  let p = parentOf(lines, i);
+  lines.splice(i, 1);
+  while (p >= 0) {
+    const k = /^\s*-(\s|$)/.test(lines[p]) ? null : kv(lines[p], ind(lines[p]));
+    if (!k || k.value !== "" || !TRIGGER_KEYS.includes(k.key) || hasChildren(lines, p)) return;
+    const up = parentOf(lines, p);
+    lines.splice(p, 1);
+    p = up;
+  }
 }
 
 function textOp(lines: string[], o: Op) {
@@ -258,7 +306,7 @@ function textOp(lines: string[], o: Op) {
       if (!e) { lines.splice(lastContent(lines, it) + 1, 0, `${pad(it.keyIndent)}outcomes:`, `${pad(it.keyIndent + 2)}${scalar(o.word)}: ${scalar(o.to)}`); return; }
       const c = children(lines, e);
       const hit = c.list.find((k) => k.key === o.word);
-      if (hit) { const l = lines[hit.line]; lines[hit.line] = l.slice(0, hit.kv.valueAt) + scalar(o.to) + hit.kv.tail; return; }
+      if (hit) { setValue(lines, { key: hit.key, line: hit.line, end: hit.line + 1, kv: hit.kv }, scalar(o.to)); return; }
       if (e.kv.value === "{}") lines[e.line] = lines[e.line].slice(0, e.kv.valueAt).trimEnd() + e.kv.tail.replace(/^\s*$/, "");
       const at = c.list.length ? c.list[c.list.length - 1].line + 1 : e.line + 1;
       lines.splice(at, 0, `${pad(c.indent >= 0 ? c.indent : it.keyIndent + 2)}${scalar(o.word)}: ${scalar(o.to)}`);
@@ -311,12 +359,24 @@ export function blankText(id: string, name: string): string {
   return `schema: 1\nid: ${id}\nname: ${scalar(name)}\nstart: todo\n\nsteps:\n  - id: todo\n    name: To do\n    category: backlog\n`;
 }
 
-// Another workflow's text under a new id and name, with its comments.
+// Another workflow's text under a new id and name, with its comments. Its schedules are kept as comments: the program
+// fires the schedules of every workflow file, so a copy that kept them would make each item twice.
+export const SCHEDULES_OFF = "# Copied from another workflow: its schedules are off here, so each fires once. To fire them from this one instead, take the # off here and remove them there.";
 export function copyText(text: string, id: string, name: string): string {
-  return edit(edit(text, { op: "top", key: "id", value: id }), { op: "top", key: "name", value: name });
+  const lines = edit(edit(text, { op: "top", key: "id", value: id }), { op: "top", key: "name", value: name }).split("\n");
+  const at = lines.findIndex((l) => /^schedules:/.test(l));
+  if (at >= 0) {
+    const end = under(lines, at, 0, lines.length);
+    for (let i = at; i < end; i++) if (lines[i] !== "") lines[i] = `# ${lines[i]}`;
+    lines.splice(at, 0, SCHEDULES_OFF);
+  }
+  return lines.join("\n");
 }
 
-// A workflow id from a name, as the format takes it.
+// A workflow id from a name, as the format takes it. `default` is never given: default.yaml is what every new task of
+// the organization gets, in each project that names no workflow, so a workflow named Default made here would change
+// what all of them get without a word. It becomes default-2; the default is made by naming the file so.
+export const DEFAULT_ID = "default";
 export function workflowId(name: string, taken: string[]): string {
-  return newId(name, [...taken, "simple"]);
+  return newId(name, [...taken, "simple", DEFAULT_ID]);
 }

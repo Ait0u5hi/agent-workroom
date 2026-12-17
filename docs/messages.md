@@ -150,7 +150,8 @@ given, released or dropped.
 
 A message that still waits, or is held, when its item ends (merged, discarded, or moved into a final step) is
 closed as dropped, with why, and `message.drop` by `workroom` is in the record: the item will read no more, and a
-sender that asked for an answer is not left waiting for one.
+sender that asked for an answer is not left waiting for one. One left open for an item that has ended (it ended while
+Workroom was stopped, or under an earlier version) is closed the same way at the next start.
 
 ## On the page
 

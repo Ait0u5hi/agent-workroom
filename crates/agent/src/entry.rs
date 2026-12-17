@@ -388,8 +388,12 @@ impl AgentEntry {
     }
 
     /// The rules on tool folders once more, before a turn: each folder is bound by its path every time the program
-    /// starts, and may have gone or changed since this program was started.
+    /// starts, and may have gone or changed since this program was started. So may Hermes' install folders, which
+    /// are looked through again for files that hold keys ([`crate::hermes::Install::problem_now`]).
     pub fn check_tools(&self, data: &Path) -> Result<(), String> {
+        if let Some(why) = self.hermes.as_ref().and_then(|h| h.problem_now()) {
+            return Err(why);
+        }
         for dir in &self.tools {
             let now = tool_folder(
                 &dir.to_string_lossy(),
@@ -931,7 +935,10 @@ pub fn agent_from_lookup(
         private.push(data.to_path_buf());
         private.extend(login_file.iter().cloned());
         private.extend(kept.iter().cloned());
-        Some(crate::hermes::find(&program, &home, &private)?)
+        Some(
+            crate::hermes::find(&program, &home, &private)
+                .map_err(|why| format!("{HERMES_INSTALL_PROBLEM}{why}"))?,
+        )
     } else {
         None
     };
@@ -971,6 +978,10 @@ pub fn agent_from_lookup(
         hermes,
     })
 }
+
+/// How [`agent_from_lookup`]'s refusal begins when it is Hermes Agent's install that cannot be used (`hermes::find`):
+/// an install on this machine, not the settings, so the settings leave that agent out with the words and go on.
+pub const HERMES_INSTALL_PROBLEM: &str = "Hermes Agent's install cannot be used: ";
 
 /// Set, by the settings, for an agent that runs as a local-model account: Hermes Agent runs only as one
 /// ([`AgentKind::needs_model_server`]). Never read from the environment of the program itself.
