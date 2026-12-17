@@ -13,6 +13,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   chosen. Its agents were always Claude Code on its own login, which on a machine with only a model server is a login
   that is not there. API: `"account"` on `POST /api/orgs/ORG/workflow-examples/EXAMPLE`.
 
+- The flow check is split by part, as the page checks are: `crates/workroom/tests/flow_PART.py` for each part, with
+  what they share (`check()` and its count, the `Workroom` class, git helpers) in `flowlib.py`. `flow.py` keeps the
+  command line, so `make test-flow` and `--only PART` are as they were, and the count of checks is the same.
 - An item that came in by a webhook can no longer be started while it waits to be let in. Start had run the
   request's text on an agent with the item still held, which the docs allowed; that is reversed. Held items are in
   Needs you and its count, and the item's page shows the request's data to read before Let it in.

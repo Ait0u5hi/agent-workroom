@@ -17,7 +17,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    project's list for another agent. A listed name is never joined to an address of this machine, a link-local one
    (where a cloud answers metadata requests) or a multicast one, whatever DNS says the name is: only an address
    written in the list, or `localhost`, reaches those. A list that names this page's own port is refused when the
-   session would start (409), as a model server on it is (below). Both have a test (`crates/proxy`, `tests/flow.py`).
+   session would start (409), as a model server on it is (below). Both have a test (`crates/proxy`, `tests/flow_local_models.py`).
    A task chosen to run as an account, a second login of the same program
    ([agents.md](agents.md#accounts)), is shown that account's sign-in file and no other. A task that runs as a
    local-model account ([agents.md](agents.md#local-models)) reaches the person's own model server and no other
@@ -136,7 +136,7 @@ it was before. What is promised of them:
   `timeout` (an hour at most) and is ended with everything it started. It starts only after "Before you start" is
   accepted. That text does not name workflow commands: a command reaches less than the agent the text already
   describes (the same fence, no network, no sign-in), and a change that only lets less happen asks nothing
-  (`consent::covers`). A test in `tests/flow.py` holds the fence: the command cannot read a file outside the
+  (`consent::covers`). A test in `tests/flow_workflow_actions.py` holds the fence: the command cannot read a file outside the
   task's files or reach a port of this machine, both of which the same command does outside the fence.
 - **A step can give its agent the work to read and nothing to change** (`access: read`). It is decided when a
   turn starts, from the step the task is in, for every turn that starts there: the workflow's `start_agent` and
@@ -157,7 +157,7 @@ it was before. What is promised of them:
   an agent with its network list, its sign-in and its conversation, which reads the whole work copy, the
   worktree as it was when the turn started. It can still tell its model's service what it read. Two tests hold
   the boundary: the fence's live check (`crates/fence/tests/live.py`) writes, adds and removes in a read-only
-  work copy and finds it as it was, and `tests/flow.py` runs an agent that writes a file without asking, asks
+  work copy and finds it as it was, and `tests/flow_step_options.py` runs an agent that writes a file without asking, asks
   to write one and runs a command that writes, in such a step, and finds the task's branch and worktree
   unchanged; each fails when its half is taken out.
 - **What one agent wrote reaches the next only where the step says so, and as what it is.** A step's `show`
@@ -272,7 +272,7 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   its hook looks at an MCP tool's input as at any other, but a server is not held by rules on paths. The check for
   keys goes by shape. An ACP agent's own lists of MCP servers in the work copy are not kept out: ACP cannot say
   "no other", so what a repository brings to those programs runs inside the same sandbox, with the same network
-  list. A test in `tests/flow.py` holds the rest: only the agent's servers are passed, a repository's `.mcp.json`
+  list. A test in `tests/flow_mcp_tools.py` holds the rest: only the agent's servers are passed, a repository's `.mcp.json`
   is not loaded, the remote place is reached by the task that uses it and refused to one that does not, and the
   program does not see a file of the host.
 
@@ -297,7 +297,7 @@ MCP server named `workroom`, to the agent of every item while `messages.reach` i
 - **What runs by itself ends by itself.** A chain of agents starting each other is held after 4 messages, and so is
   a ninth message from one item to another within 30 minutes; a held message starts nobody until the person
   releases it. One turn sends at most 10 messages, of at most 16,000 characters, and an item holds at most 50
-  unread. A test in `tests/flow.py` holds a chain of two stand-in agents answering each other: it is held at the
+  unread. A test in `tests/flow_messages.py` holds a chain of two stand-in agents answering each other: it is held at the
   fifth message, held again four after a release, and still after a drop.
 - **An agent file narrows, never widens.** A named agent's `messages` (`send`, `receive`, `off`) takes tools or
   peers away; with `messages.reach` off no file gives them back. A call that waits for an answer holds only the
@@ -333,7 +333,7 @@ What is promised of it:
 - **It is never this page.** A server address on this page's own port, on a loopback address, `localhost`, every
   address, or the host the page was started on, is refused when the session would start (409): the page takes no
   password from this machine and answers the agent's own permission requests, so an agent joined to it could approve
-  itself. A test in `tests/flow.py` holds it.
+  itself. A test in `tests/flow_local_models.py` holds it.
 - **It has no sign-in and no key.** No sign-in file is shown to its sandbox, the default login's neither. The token
   the program is given is a fixed placeholder that says what it is. Only such an account, and one with an API key
   (below), is given a base address and a token: an account with a sign-in never is, because Claude Code prefers
@@ -349,7 +349,7 @@ Hermes Agent (`agent/src/hermes.rs`) runs only on such an account, and adds to i
   (`.env`, `auth.json`), settings and memory, is not. An install folder that is the home folder, `~/.hermes` or an
   ancestor of it, a folder in `~/.hermes` outside its install places, one that meets a login folder or Workroom's data
   folder, or one that holds `.env` or `auth.json` is refused before the turn. Its own folder (`HERMES_HOME`) is a new
-  one in the session's. A test in `tests/flow.py` holds it with a stand-in install whose `.env` is not seen.
+  one in the session's. A test in `tests/flow_hermes_flow.py` holds it with a stand-in install whose `.env` is not seen.
 - **Its settings are Workroom's.** Hermes' managed settings, which win over its user settings leaf by leaf, are
   written by Workroom and bound read-only at `/etc/hermes`: the server, model, placeholder key, `approvals.mode:
   manual` and the local terminal. The test checks they cannot be written from the sandbox. What Hermes does without
@@ -363,7 +363,7 @@ is added. This is the one place where the proxy reads what passes and adds to it
 - **The key is never in the sandbox.** Not in the fenced program's environment, its arguments, or a file it can
   read: the program is given the bridge's address and a placeholder for a token, and speaks plain HTTP. The key is
   read outside the fence, by the proxy, when a connection opens, and written into the head of each request there.
-  A test in `tests/flow.py` holds it: the stand-in program looks for the key in its environment, in the
+  A test in `tests/flow_api_keys.py` holds it: the stand-in program looks for the key in its environment, in the
   environment and command line of every process it can see, and in every file it can read, and finds it nowhere,
   while the stand-in provider receives it; the same search finds the placeholder, and fails when the key is put
   into the environment.

@@ -9,8 +9,9 @@ This repository is public from the first push, and it is being filled piece by p
 ## Commands
 
 - `make setup` once in a clone: it turns the git hooks on.
-- `make ci` before every push. CI runs the same targets, in four jobs at once. To work on one part of the flow check:
-  `python3 crates/workroom/tests/flow.py target/debug/workroom --only PART`.
+- `make ci` before every push. CI runs the same targets, in four jobs at once. Each part of the flow check is a file
+  of its own, `crates/workroom/tests/flow_PART.py` (the first walk is `flow_walk.py`), beside what they share in
+  `flowlib.py`. To run one part: `python3 crates/workroom/tests/flow.py target/debug/workroom --only PART`.
 - `make pr TEXT=FILE` opens a draft pull request after checking its text (first line: title; rest: body).
 - `scripts/merge_main.sh` brings the newest `main` into your branch (the rules for `main` want branches up to date). The
   changelog merges by union, and the page's built files are built again instead of merged by hand.
