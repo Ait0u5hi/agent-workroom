@@ -199,6 +199,7 @@ impl Engine {
                 let Some(engine) = me.upgrade() else {
                     return;
                 };
+                engine.ticked.store(now(), Ordering::Relaxed);
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     // A turn that its account's usage limit cut starts again once the limit has reset.
                     engine.resume_tick(now());

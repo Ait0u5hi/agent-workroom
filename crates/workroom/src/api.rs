@@ -1159,6 +1159,12 @@ fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, port: u16
         let _ = stream.set_read_timeout(None);
         return events(&engine, &req, &mut stream);
     }
+    if req.method == "GET" && req.path == "/api/health" {
+        // Its own status: 503 when Workroom cannot go on with its work, so a monitor needs read nothing else.
+        let health = engine.health();
+        let status = if health["status"] == "fail" { 503 } else { 200 };
+        return respond_json(&mut stream, status, &health);
+    }
     if req.path.starts_with("/api/") {
         return match route(&engine, &req) {
             Ok(v) => respond_json(&mut stream, 200, &v),

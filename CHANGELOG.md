@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `GET /api/health`: whether Workroom can go on with its work (database, record, free space, the clock thread,
+  "Before you start"), as `pass`, `warn` or `fail` with each check, and HTTP 503 on `fail`, for a deploy script or a
+  monitor on the machine. It is answered to the same callers as the rest of the API.
 - `agent.fallback` lists accounts in order. An item whose account reaches its usage limit goes on at once with the
   next account of the list that does not rest, in a new conversation in the same work, and the record and the item
   say so. Off by default, when an item waits for its account's reset. This reverses "Workroom never moves work
