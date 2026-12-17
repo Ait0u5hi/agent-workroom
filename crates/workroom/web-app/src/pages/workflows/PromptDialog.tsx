@@ -50,6 +50,9 @@ export function StepPrompt({ org, workflow, step, path, readOnly, onPick }: {
   const [editing, setEditing] = useState<{ path: string; made: boolean } | null>(null);
   const files = list.data?.prompts ?? [];
   const taken = files.map((p) => p.path);
+  // The files that are there: a path a workflow names whose file is missing is listed too, and is the one "Write it"
+  // writes, so it does not count as taken (the server refuses a new file where there is one).
+  const there = files.filter((p) => !p.problem).map((p) => p.path);
   const missing = !!path && one.data === null;
   const lines = (one.data?.text ?? "").trim().split("\n").slice(0, 4).join("\n");
   const options = [
@@ -88,7 +91,7 @@ export function StepPrompt({ org, workflow, step, path, readOnly, onPick }: {
           </Button>
         </div>
       )}
-      <PromptDialog org={org} open={editing !== null} path={editing?.path ?? ""} made={!!editing?.made} taken={taken}
+      <PromptDialog org={org} open={editing !== null} path={editing?.path ?? ""} made={!!editing?.made} taken={there}
         onClose={() => setEditing(null)}
         onSaved={(p) => { setEditing(null); if (p !== path) onPick(p); }} />
     </section>

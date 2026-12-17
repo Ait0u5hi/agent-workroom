@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Workflows page: "Write it" for a prompt a saved workflow names whose file is gone writes the file again; it said
+  there was a prompt of that name already.
 - Workflows page: saving a step's prompt is refused when someone else saved the file after you opened it, instead of
   writing over their change; a file that could not be read shows why, with Try again, and is not saved over.
 - A workflow example that fails part way (a prompt that cannot be written, a name taken meanwhile) takes back the

@@ -2,6 +2,7 @@
 // and their places kept; a step's prompt written; a project set on it; a task moved on the board by dragging its card, and a refused move put
 // back; a workflow copied, a step of it removed, and the copy removed; a phone's width.
 //   node pages-workflows.mjs WORKROOM [PICTURE-FOLDER]
+import fs from "node:fs";
 import { startWorkroom, sleep } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-workflows");
@@ -111,6 +112,24 @@ try {
     "an edit made from an older reading is refused, not written over a change saved meanwhile");
   await b.evaluate(`[...document.querySelector('#wf-prompt-text').closest('[role=dialog]').querySelectorAll('button')].find((e) => e.innerText.trim() === 'Cancel').click()`);
   await b.gone("#wf-prompt-text");
+
+  // A prompt the saved workflow names whose file is gone (removed by hand while the workflow is being changed):
+  // the program lists it, as a step names it, and "Write it" writes it there.
+  await fill("#wf-step-name", "Drafting it");
+  fs.rmSync(`${w.base}/prompts/new-step.md`);
+  await post("/api/orgs/default/prompts", { path: "prompts/elsewhere.md", text: "Another file.\n", new: true });
+  await b.until(`document.querySelector('#wf-prompt-look')?.innerText.includes('There is no file')`, "the panel to say the file is not there");
+  ok((await get("/api/orgs/default/prompts")).prompts.some((p) => p.path === "prompts/new-step.md" && p.problem) && (await b.text("#wf-prompt-edit")).includes("Write it"),
+    "a prompt the saved workflow names and that is not there is listed, and offered to be written", await b.text("#wf-prompt-edit"));
+  await b.click("#wf-prompt-edit");
+  await b.wait("#wf-prompt-text");
+  await b.type("#wf-prompt-text", "Written again.\n");
+  await b.click("#wf-prompt-save");
+  await b.gone("#wf-prompt-text").catch(async (e) => { throw new Error(`${e.message}: ${await b.evaluate("[...document.querySelectorAll('[role=dialog] [role=alert]')].map((e) => e.innerText).join(' | ')")}`); });
+  ok((await get("/api/orgs/default/prompts?path=prompts%2Fnew-step.md")).text === "Written again.\n", "Write it writes the missing file the step names");
+  // The step's name as it was: the workflow is as saved again.
+  await fill("#wf-step-name", "Drafting");
+  await b.until(`document.querySelector('#wf-save')?.innerText.includes('Saved')`, "the workflow as saved");
 
   // The address says where the person is: the workflow, the step picked and the tab, each pick written over the one
   // before (Back leaves the page rather than stepping through them), and a reload comes back to the same place.
