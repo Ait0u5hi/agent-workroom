@@ -270,6 +270,15 @@ fn summarize(tool: &str, input: &Value) -> String {
         "AskUserQuestion" => input["questions"][0]["question"]
             .as_str()
             .map(str::to_string),
+        // The plan's first line that says something, usually its title.
+        rules::PLAN_TOOL => Some(
+            input["plan"]
+                .as_str()
+                .and_then(|p| p.lines().map(str::trim).find(|l| !l.is_empty()))
+                .map_or("plan (no plan text was sent)".to_string(), |l| {
+                    format!("plan: {}", l.trim_start_matches('#').trim())
+                }),
+        ),
         _ => None,
     };
     clip(&text.unwrap_or_else(|| input.to_string()), 300)
@@ -476,6 +485,9 @@ pub struct Live {
     stop_asked: AtomicBool,
     /// The program kept running after its result and Workroom ended it.
     lingered: AtomicBool,
+    /// The person approved the agent's plan in the turn that runs (they allowed `rules::PLAN_TOOL`): the task left
+    /// plan mode, and the turn's requests to change files are no longer refused for it.
+    plan_approved: AtomicBool,
     /// A Claude Code turn that takes a person's message while it runs (it reads it in as soon as its tool calls
     /// end, as Claude Code does in a terminal): the turn's own context, until its last answer.
     steerable: Mutex<Option<TurnCtx>>,
@@ -769,6 +781,11 @@ impl Engine {
     pub fn emit(&self, task_id: i64, session_id: i64, kind: &str, data: Value) -> i64 {
         let ts = now();
         let text = data.to_string();
+        // The event is numbered and sent to the pages under one lock, so they get events in the order of their
+        // numbers. A page's stream drops an event numbered at or below the last it sent (it was sent from the store
+        // already), so an event that one thread numbered first and another overtook on the way would be lost to every
+        // page that is open, until it reads the task again.
+        let mut hub = lock(&self.hub);
         let id = self
             .db(|c| {
                 db::insert(
@@ -781,7 +798,7 @@ impl Engine {
         let line = json!({"id": id, "ts": ts, "task_id": task_id, "session_id": session_id, "kind": kind, "data": data})
             .to_string();
         // A page that has fallen this far behind is let go: it connects again and is sent what it missed.
-        lock(&self.hub).retain(|tx| tx.try_send(line.clone()).is_ok());
+        hub.retain(|tx| tx.try_send(line.clone()).is_ok());
         id
     }
 

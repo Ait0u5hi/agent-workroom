@@ -49,10 +49,13 @@ pub fn settings(home: &Path) -> Result<Value, String> {
         rule("Read", &format!("{SIGN_IN_DIR}/**")),
         rule("Edit", &format!("{SIGN_IN_DIR}/**")),
         rule("Edit", &format!("{FENCED_SETTINGS_DIR}/**")),
-        rule("Edit", &format!("{login}/**")),
-        // A plan is a file in the settings folder, which tools do not write. There is no plan mode here.
+        // The agent does not put itself in plan mode: the person chooses a task's mode, and Workroom holds it.
         "EnterPlanMode".to_string(),
     ];
+    // Every name in a session's settings folder but its plans folder, where plan mode writes its plan.
+    for name in NOT_PLANS {
+        deny.push(rule("Edit", &format!("{login}/*/{name}")));
+    }
     for name in [
         ".credentials.json",
         ".claude.json*",
@@ -110,6 +113,31 @@ pub fn settings(home: &Path) -> Result<Value, String> {
         }]}]},
     }))
 }
+
+/// Patterns for the names at the top of a session's settings folder, together every name but `plans`, for the deny
+/// rules on edits there. The program matches a rule's path as a `.gitignore` line does: a rule that names a folder
+/// holds everything below it, so `s7/*` would close `s7/plans/` too. It matches in any letter case, and takes
+/// `[a-o]` as a set of letters but not `[!p]` or `[^p]` as "not p" (Claude Code 2.1.352, by real tool calls). So the
+/// letters are spelled out: a name that starts with something else (a letter outside a-z, `+`, a space) is left to
+/// the hook and to `blockWritesOutsideWorkingDirectories`, which refuse every write there but a plan file's.
+const NOT_PLANS: [&str; 15] = [
+    "[a-o]*",
+    "[q-z]*",
+    "[0-9]*",
+    "[._~-]*",
+    "p",
+    "p[a-km-z0-9._~-]*",
+    "pl",
+    "pl[b-z0-9._~-]*",
+    "pla",
+    "pla[a-mo-z0-9._~-]*",
+    "plan",
+    "plan[a-rt-z0-9._~-]*",
+    "plans?*",
+    // Inside the plans folder: only files, no folder of their own.
+    "plans/*/*",
+    "plans/.*",
+];
 
 fn plain_in_a_rule(c: char) -> bool {
     c.is_alphanumeric() || "/ ._-+@=,".contains(c)
@@ -266,6 +294,11 @@ struct Places {
 const READERS: [&str; 5] = ["Read", "Grep", "Glob", "LS", "NotebookRead"];
 /// Tools that look through everything below the path they are given.
 const SEARCHERS: [&str; 3] = ["Grep", "Glob", "LS"];
+/// The tools that may write a plan file ([`is_plan_file`]), and nothing else in the settings folder.
+const PLAN_WRITERS: [&str; 3] = ["Write", "Edit", "MultiEdit"];
+/// The folder of a session's settings folder where Claude Code keeps its plans (its default; its `plansDirectory`
+/// setting can only name a folder in the project, which Workroom would commit).
+const PLANS: &str = "plans";
 /// A request larger than this is refused unread.
 const MAX_REQUEST: u64 = 64 << 20;
 
@@ -398,7 +431,7 @@ fn check(request: &Value, places: &Places) -> Result<(), String> {
                 );
             }
             if let Ok(below) = real.strip_prefix(place) {
-                if !reads {
+                if !reads && !(PLAN_WRITERS.contains(&tool) && is_plan_file(real, below)) {
                     return Err("the agent's own settings folder is not written by tools".into());
                 }
                 if closed_name(below, searches) {
@@ -429,6 +462,37 @@ fn fixed_lead(pattern: &str) -> Result<&str, String> {
         return Ok(pattern);
     }
     Ok(&pattern[..pattern[..wild].rfind('/').map_or(0, |i| i + 1)])
+}
+
+/// Is this a plan file of a session: `s7/plans/NAME.md`, given from the folder that holds the sessions' settings
+/// folders, with no folder below `plans`? In plan mode Claude Code writes its plan there with its own Write and Edit
+/// tools, and shows the person that file when it asks to leave plan mode. The program loads no setting, hook,
+/// instruction or tool from that folder. `real` is the whole path: a file that is there must be a plain file with no
+/// other name (a hard link would write another file of the folder through this name). Both forms of a path are
+/// checked, so a link on the way passes only when it also leads to such a file.
+fn is_plan_file(real: &Path, below: &Path) -> bool {
+    let parts: Vec<&std::ffi::OsStr> = below
+        .components()
+        .map(|c| match c {
+            Component::Normal(name) => Some(name),
+            _ => None,
+        })
+        .collect::<Option<_>>()
+        .unwrap_or_default();
+    let [_, plans, name] = parts.as_slice() else {
+        return false;
+    };
+    let name = name.to_string_lossy();
+    if *plans != PLANS || name.starts_with('.') || !name.ends_with(".md") || name.len() <= 3 {
+        return false;
+    }
+    match std::fs::symlink_metadata(real) {
+        Ok(m) => {
+            use std::os::unix::fs::MetadataExt;
+            m.file_type().is_file() && m.nlink() == 1
+        }
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
 }
 
 /// Is this path, given from the folder that holds the sessions' settings folders, one that tools may not read?
@@ -707,6 +771,156 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_file_is_the_one_thing_written_in_a_settings_folder() {
+        let r = Room::new("plans");
+        std::fs::create_dir_all(r.0.join("login/s1/plans")).expect("a folder");
+        let plan = r.at("login/s1/plans/fix-the-bug-quiet-otter.md");
+        for tool in ["Write", "Edit", "MultiEdit"] {
+            r.passes(tool, json!({"file_path": plan, "content": "# Plan"}));
+        }
+        std::fs::write(&plan, "# Plan").expect("a plan");
+        r.passes(
+            "Edit",
+            json!({"file_path": plan, "old_string": "a", "new_string": "b"}),
+        );
+        // The settings themselves, and everything that is not a plan file, are still refused.
+        for name in [
+            "settings.json",
+            "CLAUDE.md",
+            "agents/a.md",
+            "plans/sub/a.md",
+            "plans/a.json",
+            "plans/.a.md",
+            "plans/.md",
+            "Plans/a.md",
+            "plansx/a.md",
+            "plans",
+        ] {
+            for tool in ["Write", "Edit"] {
+                r.refused(
+                    tool,
+                    json!({"file_path": r.at(&format!("login/s1/{name}")), "content": "x"}),
+                );
+            }
+        }
+        for tool in ["NotebookEdit", "SomeNewTool"] {
+            r.refused(tool, json!({"file_path": plan, "content": "x"}));
+        }
+        r.refused(
+            "Write",
+            json!({"file_path": r.at("login/plans/a.md"), "content": "x"}),
+        );
+        r.refused(
+            "Write",
+            json!({"file_path": r.at("login/s1/plans/../settings.json")}),
+        );
+        // A link named as a plan that leads to a settings file, and a second name of one.
+        std::fs::write(r.0.join("login/s1/settings.json"), "{}").expect("settings");
+        r.link("login/s1/plans/linked.md", "../settings.json");
+        r.refused(
+            "Write",
+            json!({"file_path": r.at("login/s1/plans/linked.md"), "content": "x"}),
+        );
+        std::fs::hard_link(
+            r.0.join("login/s1/settings.json"),
+            r.0.join("login/s1/plans/hard.md"),
+        )
+        .expect("a hard link");
+        r.refused(
+            "Write",
+            json!({"file_path": r.at("login/s1/plans/hard.md"), "content": "x"}),
+        );
+        // A plans folder that is a link to the session's folder makes a plan name another file of it.
+        std::fs::create_dir_all(r.0.join("login/s2")).expect("a folder");
+        r.link("login/s2/plans", ".");
+        r.refused(
+            "Write",
+            json!({"file_path": r.at("login/s2/plans/settings.md"), "content": "x"}),
+        );
+    }
+
+    /// A `.gitignore` line's match as Claude Code makes it for a rule's path, for the patterns in [`NOT_PLANS`]: any
+    /// letter case, `*`, `?` and sets of letters, and a pattern that names a folder holds everything below it.
+    fn rule_holds(pattern: &str, path: &str) -> bool {
+        fn one(p: &[char], n: &[char]) -> bool {
+            match p.split_first() {
+                None => n.is_empty(),
+                Some(('*', rest)) => (0..=n.len()).any(|i| one(rest, &n[i..])),
+                Some(('?', rest)) => !n.is_empty() && one(rest, &n[1..]),
+                Some(('[', rest)) => {
+                    let end = rest.iter().position(|c| *c == ']').expect("a closed set");
+                    let (set, rest) = (&rest[..end], &rest[end + 1..]);
+                    let Some(c) = n.first() else { return false };
+                    let mut i = 0;
+                    let mut found = false;
+                    while i < set.len() {
+                        if i + 2 < set.len() && set[i + 1] == '-' {
+                            found |= (set[i]..=set[i + 2]).contains(c);
+                            i += 3;
+                        } else {
+                            found |= set[i] == *c;
+                            i += 1;
+                        }
+                    }
+                    found && one(rest, &n[1..])
+                }
+                Some((c, rest)) => n.first() == Some(c) && one(rest, &n[1..]),
+            }
+        }
+        let pattern: Vec<Vec<char>> = pattern
+            .split('/')
+            .map(|s| s.to_lowercase().chars().collect())
+            .collect();
+        let path: Vec<Vec<char>> = path
+            .split('/')
+            .map(|s| s.to_lowercase().chars().collect())
+            .collect();
+        path.len() >= pattern.len() && pattern.iter().zip(&path).all(|(p, n)| one(p, n))
+    }
+
+    #[test]
+    fn the_deny_rules_hold_every_name_of_a_settings_folder_but_its_plans() {
+        let held = |path: &str| NOT_PLANS.iter().any(|p| rule_holds(p, path));
+        for path in [
+            "settings.json",
+            "settings.local.json",
+            "CLAUDE.md",
+            ".claude.json",
+            ".credentials.json",
+            "keybindings.json",
+            "remote-settings.json",
+            "agents/a.md",
+            "commands/a.md",
+            "skills/a/SKILL.md",
+            "output-styles/a.md",
+            "rules/a.md",
+            "hooks/a.sh",
+            "plugins/a",
+            "projects/p/a.jsonl",
+            "sessions/a.key",
+            "state/a",
+            "p/a",
+            "pl/a",
+            "pla/a",
+            "plan/a",
+            "planz/a",
+            "plansx/a.md",
+            "plan.md",
+            "9/a",
+            "_a/b",
+            "-a",
+            "~a",
+            "plans/sub/a.md",
+            "plans/.a.md",
+        ] {
+            assert!(held(path), "{path} is open");
+        }
+        for path in ["plans", "plans/fix-the-bug-quiet-otter.md"] {
+            assert!(!held(path), "{path} is closed");
+        }
+    }
+
+    #[test]
     fn only_new_empty_read_only_files_are_dropped() {
         let r = Room::new("drop");
         let (work, tree) = (r.0.join("work"), r.0.join("closed"));
@@ -892,6 +1106,10 @@ mod tests {
         assert!(Path::new(crate::entry::FENCED_LOGIN_FILE).starts_with(SIGN_IN_DIR));
         let deny = s["permissions"]["deny"].as_array().expect("rules");
         assert!(deny.iter().any(|r| r == "EnterPlanMode"));
+        // No rule closes a whole settings folder: that would close its plans folder too.
+        assert!(!deny.iter().any(|r| r
+            .as_str()
+            .is_some_and(|r| r.starts_with("Edit(") && r.ends_with("/login/**)"))));
         for rule in deny.iter().filter(|r| *r != "EnterPlanMode") {
             let rule = rule.as_str().expect("text");
             let (_, path) = rule.split_once('(').expect("a path rule");
@@ -903,7 +1121,8 @@ mod tests {
         for want in [
             "Read(//run/workroom-login/**)",
             "Edit(//etc/claude-code/**)",
-            "Edit(//srv/a b/workroom/login/**)",
+            "Edit(//srv/a b/workroom/login/*/[a-o]*)",
+            "Edit(//srv/a b/workroom/login/*/plans?*)",
             "Read(//srv/a b/workroom/login/*/.credentials.json)",
             "Read(//srv/a b/workroom/login/*/.claude.json*)",
             "Read(//srv/a b/workroom/login/*/backups/**)",

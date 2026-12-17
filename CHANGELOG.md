@@ -126,6 +126,20 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - A workflow step that is not final, names an agent or a prompt and has no `start_agent` in any list is a warning of
   its file: an item that comes into it waits there until you write to it. An item's view says, for its step and each
   step, whether it starts its agent when an item comes in (`starts`).
+- The page reads again what it shows when an event does not come (the next one skips a number), as it does after a lost
+  connection; and an event the task's conversation cannot show leaves the rest of it as it is.
+- The live stream no longer loses events while several turns run at once. An event could be sent after a later one,
+  and the stream dropped it as already sent, so an open task page could miss its agent's steps or a request until it
+  was read again.
+- An agent that starts by planning (Claude Code's plan mode) can write its plan again: the wall lets its file tools
+  write `plans/NAME.md` in the session's settings folder, and still nothing else there. Until now the plan was refused
+  ("1 failed") and the request to start work came with no plan.
+- The request to start work on a plan shows the plan: "wants to start work on this plan", drawn as Markdown, with Start
+  work and Keep planning, in place of "asks to use ExitPlanMode {}" with Allow, Always and Deny. Needs you, the bell
+  and the record say it the same way. No rule or "always allow" answers it, and the plan file's write counts as
+  planning, not as a changed file.
+- Start work on a plan takes the task out of plan mode (to "asks before edits"), as the agent program leaves its own:
+  until now every change the agent then tried in that turn was refused, because the task was still in plan mode.
 - The page's setup has an account step, "Your accounts", after the machine's checks: it lists the logins, API keys and
   model servers agents can run as, says whether each can run a turn now, adds one with the Accounts page's own form, and
   picks what new work runs as (offering the account first when it is not offered). `workroom setup` says what new work

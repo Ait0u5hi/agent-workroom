@@ -11,7 +11,11 @@ copy of your files. What it wrote comes back through one checked path, and you r
 2. The worktree's files are copied into an empty work copy, without git metadata.
 3. The agent program starts in the sandbox. It sees the work copy and not the worktree or your home folder. It is
    Claude Code, driven through its own command-line stream, or another program that speaks the Agent Client Protocol
-   itself, such as Antigravity CLI, Copilot CLI or Hermes Agent ([agents.md](agents.md)).
+   itself, such as Antigravity CLI, Copilot CLI or Hermes Agent ([agents.md](agents.md)). Claude Code's wall
+   (`agent/src/wall.rs`: managed settings, and a hook asked before every tool call) keeps its file tools from its
+   sign-in and keeps them from writing its own settings folder, so an agent cannot change its own rules. The one file
+   they may write there is plan mode's plan: `plans/NAME.md` in the session's folder, a plain file with one name, from
+   which the program reads nothing but the plan it shows the person.
 4. Its network is one socket. A proxy on the other side passes connections to listed places and refuses the rest:
    the list of the agent the task runs. An agent chosen for one task (`agent.kinds`) gets its own list, never the
    project's list for another agent. A listed name is never joined to an address of this machine, a link-local one

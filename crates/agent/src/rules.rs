@@ -31,6 +31,9 @@ pub fn acp_tool(kind: Option<&str>) -> String {
 }
 /// The tool by which the agent asks the person a question. Only a person can answer it.
 pub const QUESTION_TOOL: &str = "AskUserQuestion";
+/// The tool Claude Code asks with, in plan mode, to start work on its plan. Its input carries the plan (`plan`, the
+/// text of the plan file, and `planFilePath`). Like a question it is the person's to answer: no rule or grant does.
+pub const PLAN_TOOL: &str = "ExitPlanMode";
 
 /// What a rule of the person's says about a kind of request: let it through, ask the person, or refuse it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -476,9 +479,10 @@ pub const WORKROOM_TOOLS_ALLOWED: &str =
 
 /// Who answers when the agent asks to use `tool`, running `command` when the tool runs one. `grants` are the "always
 /// allow" answers a person gave in this task and in its project; `rules` are the person's standing rules. A question
-/// to the person is always theirs to answer, and a rule that refuses a kind of request wins over any grant.
+/// to the person, and a plan to approve, are always theirs to answer, and a rule that refuses a kind of request wins
+/// over any grant.
 pub fn decide(tool: &str, command: Option<&str>, grants: &[Grant], rules: &Rules) -> Decision {
-    if tool == QUESTION_TOOL {
+    if tool == QUESTION_TOOL || tool == PLAN_TOOL {
         return Decision::Ask;
     }
     // Workroom's own message tools are not asked about one call at a time: what a message may do is held by
@@ -630,6 +634,19 @@ mod tests {
         // A question is the person's, whatever the rules.
         let all = with(&[("WORKROOM_RULES_OTHER_TOOLS", "allow")]).unwrap();
         assert_eq!(decide(QUESTION_TOOL, None, &[], &all), Decision::Ask);
+        // A plan is approved by the person, whatever the rules and grants say.
+        let refuse_all = Rules {
+            edits: Answer::Deny,
+            commands: Answer::Deny,
+            other_tools: Answer::Deny,
+            ..Rules::default()
+        };
+        for rules in [&all, &refuse_all] {
+            assert_eq!(
+                decide(PLAN_TOOL, None, &[Grant::task(PLAN_TOOL)], rules),
+                Decision::Ask
+            );
+        }
     }
 
     #[test]
