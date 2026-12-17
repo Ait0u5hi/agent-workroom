@@ -15,7 +15,7 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -46,6 +46,7 @@ mod chats;
 mod check;
 mod composer;
 mod examples;
+mod health;
 mod intake;
 mod mcp;
 mod messages;
@@ -578,6 +579,10 @@ pub struct Engine {
     /// The calls of `send_message` that wait for the answer to their message (`messages.rs`): the answer goes to the
     /// waiting call, not into the turn.
     awaiting: Mutex<messages::Awaiting>,
+    /// When the clock thread last looked (`intake.rs`); 0 before its first look. `health` reads it.
+    ticked: AtomicI64,
+    /// When this engine started.
+    started_ts: i64,
     /// When merged tasks' worktrees and branches were last looked at (`tidy.rs`); 0 before the first look.
     tidied: Mutex<i64>,
 }
@@ -681,6 +686,8 @@ impl Engine {
             firing: Mutex::new(()),
             me: std::sync::OnceLock::new(),
             awaiting: Mutex::new(messages::Awaiting::default()),
+            ticked: AtomicI64::new(0),
+            started_ts: now(),
             tidied: Mutex::new(0),
         });
         let _ = engine.me.set(Arc::downgrade(&engine));

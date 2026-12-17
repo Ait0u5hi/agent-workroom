@@ -221,6 +221,12 @@ folders. Agents can read everything in such a folder.
 `target/release/workroom record verify` checks the record of every step and names each line that was changed, removed or
 added by hand.
 
+`GET /api/health` says whether Workroom can go on with its work: the database answers, the record checks out, there is
+room to write, the clock thread is looking, and "Before you start" is accepted. Its `status` is `pass`, `warn` or
+`fail`, with each check beside it, in the shape of the IETF health-check draft; a `fail` comes with HTTP 503. Like the
+rest of `/api/`, it answers only you on this machine, or a browser signed in with the password, so a monitor runs here
+as you: `curl -fsS http://127.0.0.1:7480/api/health`.
+
 ## Read more
 
 - [docs/architecture.md](docs/architecture.md): how the parts fit, and what they do and do not protect against

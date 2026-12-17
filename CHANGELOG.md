@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `GET /api/health`: whether Workroom can go on with its work (database, record, free space, the clock thread,
+  "Before you start"), as `pass`, `warn` or `fail` with each check, and HTTP 503 on `fail`, for a deploy script or a
+  monitor on the machine. It is answered to the same callers as the rest of the API.
 - A merged task no longer keeps its worktree and branch on disk. At the merge the worktree is removed, with whatever
   build output the agent made in it, and the branch is deleted when the base branch holds its last commit; a
   worktree with something in it that is not committed stays, and the task says why. Tasks merged before are cleared
