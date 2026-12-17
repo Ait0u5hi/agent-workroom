@@ -7,7 +7,7 @@ import { dateTime, restEnds } from "./time";
 
 export type Key = { set: boolean; usable: boolean; last4?: string; set_at?: number; host?: string; port?: number; header?: string; why?: string };
 export type Quota = { name?: string; used?: number; limit?: number; remaining?: number; used_percent?: number; remaining_fraction?: number; resets?: number | string };
-export type AccountUsage = {
+type AccountUsage = {
   known: boolean; why?: string; source?: string; signed_in?: boolean; method?: string | null; expires?: string | null;
   quotas?: Quota[]; server_answers?: boolean; status?: number; ok?: boolean; connects?: boolean;
 };

@@ -22,11 +22,11 @@ export type Message = {
   chain: number; hop: number; state: "waiting" | "delivered" | "held" | "dropped" | string; why: string;
   created_ts: number; delivered_ts: number; dir: "in" | "out"; how?: string;
 };
-export type Peer = { item: number; title: string; step: string; agent: string; working: boolean; relation: string; started?: boolean; waits_for_person?: string | null };
+type Peer = { item: number; title: string; step: string; agent: string; working: boolean; relation: string; started?: boolean; waits_for_person?: string | null };
 type Box = { messages: Message[]; held: number; waiting: number; reach: string; peers: Peer[] };
 
 // Each state in the person's words, and how it looks. Held is the one that waits on the person.
-export const MESSAGE_STATES: Record<string, [string, string, Tone]> = {
+const MESSAGE_STATES: Record<string, [string, string, Tone]> = {
   waiting: ["waiting", "Kept until its agent's next turn, or until it reads its messages", "muted"],
   delivered: ["delivered", "Given to the agent", "green"],
   held: ["held for you", "Kept, not given: it waits for you to release or drop it", "amber"],
@@ -38,7 +38,7 @@ const REACH_WORDS: Record<string, string> = {
   off: "Messages between agents are off in Settings: no agent is given the tools.",
 };
 
-export const messagesKey = (id: number) => ["messages", id];
+const messagesKey = (id: number) => ["messages", id];
 // Several events in a row read an item's messages once (main.tsx calls this for each message event).
 const soon = new Map<number, Later>();
 export function messagesChanged(id: number) {
@@ -53,12 +53,12 @@ export function useMessages(id: number, on = true) {
 }
 
 // The person's two acts on a held message. Both read the item's messages again, wherever they show.
-export async function releaseMessage(id: number) {
+async function releaseMessage(id: number) {
   const r = await act(() => api("POST", `/api/messages/${id}/release`), "Released: it goes to its agent.");
   void queryClient.invalidateQueries({ queryKey: ["messages"] });
   return r;
 }
-export async function dropMessage(id: number, confirm: ReturnType<typeof useConfirm>[1], to: string) {
+async function dropMessage(id: number, confirm: ReturnType<typeof useConfirm>[1], to: string) {
   const yes = await confirm({ name: "message-drop", danger: true, yes: "Drop message", no: "Keep it",
     title: "Drop this message?", body: `It is kept in the record as dropped, and never given to ${to}.` });
   if (!yes) return null;
@@ -68,14 +68,14 @@ export async function dropMessage(id: number, confirm: ReturnType<typeof useConf
 }
 
 const titleOf = (st: any, id: number) => st?.tasks?.find((t: any) => t.id === id)?.title as string | undefined;
-export function MessageState({ state, how }: { state: string; how?: string }) {
+function MessageState({ state, how }: { state: string; how?: string }) {
   const [word, help, tone] = MESSAGE_STATES[state] ?? [state, "", "muted"];
   const Icon = state === "delivered" ? Check : state === "held" ? Hand : state === "dropped" ? X : CircleDashed;
   return <Pill data-slot="msg" data-state={state} tone={tone} icon={Icon} className={cn(state === "dropped" && "line-through")}
     title={how === "reply_wait" ? `${help}: an answer, returned inside the asking agent's call` : help}>{word}</Pill>;
 }
 const AskIcon = ({ className }: { className?: string }) => <MessageCircleQuestion className={cn(className, "text-primary")} />;
-export function AsksAnswer() {
+function AsksAnswer() {
   return <Pill data-slot="msg" className="border border-primary/40 bg-transparent text-foreground" title="The sender asked for an answer" icon={AskIcon}>asks for an answer</Pill>;
 }
 

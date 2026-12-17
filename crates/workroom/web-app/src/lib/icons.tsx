@@ -1,5 +1,5 @@
 // Line icons, drawn here so the page needs no image file. Each is one or more SVG path strings on a 24 by 24 grid.
-export const ICONS: Record<string, string[]> = {
+const ICONS: Record<string, string[]> = {
   logo: ["M12 3v4", "M12 17v4", "M3 12h4", "M17 12h4", "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8"],
   search: ["M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14", "M20 20l-4-4"],
   plus: ["M12 5v14", "M5 12h14"],

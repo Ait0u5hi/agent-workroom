@@ -5,7 +5,7 @@
 import type { View } from "../chat/Composer";
 import { agentName, capital, kTokens, ordinal, plural, turnFailed } from "../lib/words";
 
-export const WORKROOM_COMMANDS: [string, string][] = [["finish", "Merge into the base branch"],
+const WORKROOM_COMMANDS: [string, string][] = [["finish", "Merge into the base branch"],
   ["update", "Bring the task's branch up to date with the base branch"], ["stop", "Stop the agent's turn"], ["start", "Start the agent"]];
 const MODE_WORDS: Record<string, [string, string]> = { ask: ["Asks before edits", "Every change to a file waits for you"], "accept-edits": ["Edits go ahead", "Changes its copy freely; commands still follow your rules"],
   plan: ["Plan first", "Reads and proposes; changes no file until you switch"] };
@@ -13,7 +13,7 @@ const MODE_ICON: Record<string, string> = { ask: "◐", "accept-edits": "●", p
 const MODE_SHORT: Record<string, string> = { "Asks before edits": "Asks first", "Edits go ahead": "Edits go", "Plan first": "Plan" };
 const MAX_ATTACH = 6;
 
-export const projectAgent = (st: any, projectId: number) => st?.projects?.find((p: any) => p.id === projectId)?.agent ?? {};
+const projectAgent = (st: any, projectId: number) => st?.projects?.find((p: any) => p.id === projectId)?.agent ?? {};
 // What the task's agent offers: its own last report, else the newest report of the same agent from another task. The
 // agent is the one chosen for the task (agent.kinds), whose id is its kind's word, else its project's.
 export function reportOf(st: any, task: any) {

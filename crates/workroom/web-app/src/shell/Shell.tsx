@@ -202,7 +202,7 @@ const CHIP = "wb-press inline-flex h-8 flex-none items-center gap-1.5 rounded-fu
 const POP = "wb-float m-0 w-[min(380px,calc(100vw-16px))] rounded-2xl border bg-popover p-4 text-popover-foreground text-sm [inset:auto] fixed";
 
 // Where agents run, in a few words, with the detail in its popover.
-export function wallWords(st: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
+function wallWords(st: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const a = st?.agent, net = a?.network ?? [];
   const fenced = !!a?.sandbox && a.sandbox !== "not fenced";
   return { fenced, words: !a ? "Sandbox" : `${fenced ? "Sandboxed" : "Not sandboxed"}, ${net.length ? `reaches ${net.length} place${net.length === 1 ? "" : "s"}` : "no network"}` };

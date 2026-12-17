@@ -73,7 +73,7 @@ function useTask(id: number) {
 }
 
 // The diff of the task's branch, read again when the branch moves.
-export function useDiff(id: number, head: string | undefined, on: boolean) {
+function useDiff(id: number, head: string | undefined, on: boolean) {
   return useQuery({ queryKey: ["diff", id, head ?? ""], queryFn: () => api("GET", `/api/tasks/${id}/diff`), enabled: on });
 }
 

@@ -225,7 +225,7 @@ export default function TriggersPage() {
 // ------------------------------------------------------------------------------------------------- time
 
 /** A time in the person's own zone: "today, 09:00", "tomorrow, 09:00", or the day and the time. */
-export function localTime(ts: number): string {
+function localTime(ts: number): string {
   const t = new Date(ts * 1000), today = new Date();
   const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const hm = t.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });

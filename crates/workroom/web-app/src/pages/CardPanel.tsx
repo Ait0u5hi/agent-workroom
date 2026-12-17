@@ -21,7 +21,7 @@ import { CATEGORY_DOT } from "../lib/workflows";
 
 // A card of the board, opened beside the board: what the item is doing, what its agent said last, a message to its
 // agent, and a move to another step with a note for the next agent. The whole item stays one click away.
-export type PanelCard = {
+type PanelCard = {
   id: number; title: string; step: string; current: boolean;
   status: { step: { id: string; name: string }; waiting: boolean; needs_person: boolean; held: boolean; why: string | null; busy: boolean; running: { action: string; since: number } | null };
 };

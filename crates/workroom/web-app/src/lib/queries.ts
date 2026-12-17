@@ -19,7 +19,7 @@ export type NamedAgent = {
   // What it may do with messages between agents (docs/messages.md); "" is both. Absent where Workroom has no such key yet.
   messages?: string;
 };
-export type OrgAgents = { agents: NamedAgent[]; kinds: { kind: string; name: string }[] };
+type OrgAgents = { agents: NamedAgent[]; kinds: { kind: string; name: string }[] };
 
 /** Where an organization's agents are read and written: the built-in organization's under /api/agents. */
 export const agentsPath = (org: string) => (org === "default" ? "/api/agents" : `/api/orgs/${enc(org)}/agents`);
@@ -57,7 +57,7 @@ export type Tool = {
 export type Tools = { tools: Tool[]; problems: { file: string; org: string; agent: string; problem: string }[]; problem: string | null; consent_needed: boolean };
 export const useTools = (eager: Eager = {}) => useQuery<Tools>({ queryKey: ["mcp"], queryFn: () => api("GET", "/api/mcp"), ...eager });
 
-export type Unmeasured = { account: string; turns: number; why: string };
+type Unmeasured = { account: string; turns: number; why: string };
 export type BudgetStatus = {
   spent: number | null; percent: number | null; state: "ok" | "warn" | "stopped" | "allowed"; turns: number;
   period_end_shown?: string | null; period_start_shown?: string | null; allowed_turns_left: number; unmeasured: Unmeasured[];

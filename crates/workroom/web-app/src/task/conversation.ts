@@ -10,7 +10,7 @@ import { cost } from "../lib/figures";
 
 export type Ev = { id: number; kind: string; ts?: number; session_id?: string | null; task_id?: number | null; data?: any };
 
-export type StepState = "" | "waiting" | "refused" | "failed" | "allowed";
+type StepState = "" | "waiting" | "refused" | "failed" | "allowed";
 export type Step = {
   key: string; id?: string; tool?: string; think: boolean;
   done: string; doing: string; cat: string; same?: string;
@@ -43,7 +43,7 @@ const PROGRAM_WORDS: Record<string, [string, string]> = { ls: ["Listed files", "
   grep: ["Searched the files", "searching the files"], rg: ["Searched the files", "searching the files"], find: ["Looked for files", "looking for files"], wc: ["Counted lines", "counting lines"],
   sed: ["Read part of a file", "reading a file"], tree: ["Listed files", "listing files"], pwd: ["Checked the folder", "checking the folder"] };
 const ACP_CATS: Record<string, string> = { "acp:read": "read", "acp:search": "search", "acp:execute": "run", "acp:edit": "edit", "acp:delete": "edit", "acp:move": "edit", "acp:fetch": "web", "acp:think": "think" };
-export function commandWords(command: unknown, description?: string): [string, string] {
+function commandWords(command: unknown, description?: string): [string, string] {
   if (description) return [capital(description), lower1(description)];
   const first = String(command ?? "").split(/&&|\|\||[;|\n]/).map((s) => s.trim()).find((s) => s && !/^cd(\s|$)/.test(s)) ?? "";
   const words = first.split(/\s+/).filter((w) => !/=/.test(w));
@@ -122,7 +122,7 @@ export function sumSteps(steps: Step[]) {
 // A turn a message between agents started (docs/messages.md): Workroom's words are "Started by message 8 from QA
 // (item 2)." or "Started by 2 messages from QA (item 2), Docs (item 3).". Read back into the message ids it names (the
 // first only, for several) and who sent them from which item.
-export function wakeOf(text: unknown): { ids: number[]; text: string; from: { name: string; item: number }[] } | null {
+function wakeOf(text: unknown): { ids: number[]; text: string; from: { name: string; item: number }[] } | null {
   const m = /^Started by (?:message (\d+)|(\d+) messages) from (.+)\.$/s.exec(String(text ?? ""));
   if (!m) return null;
   const from = [...m[3].matchAll(/(.+?) \(item (\d+)\)(?:, |$)/g)].map((x) => ({ name: x[1], item: Number(x[2]) }))

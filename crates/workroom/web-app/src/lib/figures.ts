@@ -12,7 +12,7 @@ export const compact = (n: number) => new Intl.NumberFormat("en-US", { notation:
 
 // ------------------------------------------------------------------ budgets
 
-export type Measure = "usd" | "tokens" | "turns";
+type Measure = "usd" | "tokens" | "turns";
 export type Period = "day" | "week" | "month" | "total";
 /** A figure without its unit, for "X of Y units". */
 export const bare = (m: Measure, n: number | null | undefined) =>

@@ -55,7 +55,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
   // What the person reads is what Finish takes.
   useEffect(() => { if (diff) setLooked(diff.head || null); }, [diff, setLooked]);
   useEffect(() => { if (file && !files.some((f) => f.path === file)) setFile(null); }, [files, file]);
-  const { task, project } = v;
+  const { project } = v;
   // A quick chat has files to read and nothing to finish: no base branch and no check.
   const chat = !!v.chat;
   const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);

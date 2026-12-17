@@ -4,13 +4,13 @@ import { useSyncExternalStore } from "react";
 // reload or the browser's back button lands where the person was. Six flat views need no router of their own: the
 // address is read as it is, and the links people keep (#task-7) stay what they were. The views after "sandbox" are the
 // pages built from the design source's kit (pages/registry.tsx).
-export const VIEWS = ["overview", "needs", "tasks", "agents", "record", "sandbox",
+const VIEWS = ["overview", "needs", "tasks", "agents", "record", "sandbox",
   "board", "workflows", "triggers", "accounts", "usage", "tools", "orgs", "team"] as const;
 export type View = (typeof VIEWS)[number] | "task";
 // A view's own place in it comes after its name: #workflows/ORG/ID?step=S&view=text is one workflow of one
 // organization, at one step, in its Text tab. `path` is the parts after the name, each decoded; `query` is what follows
 // the `?`. A page that has places reads them here and writes them with `replace` as the person moves about in it.
-export type Route = { view: View; task: number | null; n: number; path: string[]; query: Record<string, string> };
+type Route = { view: View; task: number | null; n: number; path: string[]; query: Record<string, string> };
 
 const home = (): View => (matchMedia("(max-width: 640px)").matches ? "needs" : "overview");
 const decode = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };

@@ -6,7 +6,7 @@ import type { QueryKey } from "@tanstack/react-query";
 import { live, type LiveEvent } from "../live";
 import { queryClient } from "./query";
 
-export type Pace = { ms: number; mode: "debounce" | "throttle"; min?: number };
+type Pace = { ms: number; mode: "debounce" | "throttle"; min?: number };
 export type Later = { soon: () => void; now: () => Promise<void>; cancel: () => void };
 
 export function later(run: () => unknown, { ms, mode, min = ms }: Pace): Later {

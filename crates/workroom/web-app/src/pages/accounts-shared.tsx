@@ -16,7 +16,7 @@ export function ProblemNote({ problem }: { problem?: string | null }) {
   );
 }
 
-export type MenuAction = { label: string; icon?: React.ComponentType<{ className?: string }>; run: () => void; danger?: boolean; id?: string };
+type MenuAction = { label: string; icon?: React.ComponentType<{ className?: string }>; run: () => void; danger?: boolean; id?: string };
 
 /** The "more" menu of a row: its actions, the one that takes something away last and apart. */
 export function RowMenu({ label, actions }: { label: string; actions: MenuAction[] }) {

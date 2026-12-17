@@ -56,7 +56,6 @@ const MESSAGES: PickOption[] = [
   { value: "receive", label: "Is messaged only", description: "Other agents may message it; it sends none" },
   { value: "off", label: "No messages", description: "It is given no message tools" },
 ];
-const MODE_WORDS: Record<string, string> = { "": "Asks first", ask: "Asks first", "accept-edits": "Edits without asking", plan: "Plans first" };
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 // ------------------------------------------------------------------ what the page reads

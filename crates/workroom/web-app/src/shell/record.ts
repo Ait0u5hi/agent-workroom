@@ -8,7 +8,7 @@ import { later } from "../lib/soon";
 // seconds and when the page comes back into view, but not while nobody can see the page, and a few seconds after a
 // step that writes to the record.
 let fresh = true;
-export type Verified = { ok: boolean; entries?: number; anchored?: number; problems?: { problem: string }[]; checked_ts?: number; command?: string };
+type Verified = { ok: boolean; entries?: number; anchored?: number; problems?: { problem: string }[]; checked_ts?: number; command?: string };
 export function useVerified() {
   return useQuery<Verified>({
     queryKey: ["verify"],

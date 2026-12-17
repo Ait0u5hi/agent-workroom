@@ -11,15 +11,15 @@ import { api, ApiError, send } from "../../lib/api";
 // at once (POST /api/orgs/ORG/prompts); which file a step names is part of the workflow's text, saved with Save.
 
 const enc = encodeURIComponent;
-export type PromptUse = { workflow: string; workflow_name: string; step: string; step_name: string };
-export type PromptListed = { path: string; used_by: PromptUse[]; writable: boolean; sha?: string; chars?: number; problem: string | null };
+type PromptUse = { workflow: string; workflow_name: string; step: string; step_name: string };
+type PromptListed = { path: string; used_by: PromptUse[]; writable: boolean; sha?: string; chars?: number; problem: string | null };
 type PromptView = { path: string; text: string; sha: string; chars: number; used_by: PromptUse[]; writable: boolean; max_bytes: number };
 
-export const usePrompts = (org: string) =>
+const usePrompts = (org: string) =>
   useQuery<{ prompts: PromptListed[]; max_bytes: number }>({ queryKey: ["prompts", org], queryFn: () => api("GET", `/api/orgs/${enc(org)}/prompts`) });
 
 // One prompt's text; a file that is not there is null, not an error.
-export const usePrompt = (org: string, path: string | undefined) =>
+const usePrompt = (org: string, path: string | undefined) =>
   useQuery<PromptView | null>({
     queryKey: ["prompt", org, path ?? ""], enabled: !!path,
     queryFn: () => api<PromptView>("GET", `/api/orgs/${enc(org)}/prompts?path=${enc(path ?? "")}`)
@@ -29,7 +29,7 @@ export const usePrompt = (org: string, path: string | undefined) =>
 const PROMPT_KEYS = [["prompts"], ["prompt"]];
 
 // A free file name under prompts/ for a step, from its id: prompts/review.md, then prompts/review-2.md.
-export function promptPathFor(workflow: string, step: string, taken: string[]): string {
+function promptPathFor(workflow: string, step: string, taken: string[]): string {
   const base = `prompts/${step || workflow || "step"}`;
   for (let n = 1; ; n++) {
     const p = n === 1 ? `${base}.md` : `${base}-${n}.md`;

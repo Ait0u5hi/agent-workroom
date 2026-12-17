@@ -5,7 +5,7 @@ import { later } from "./soon";
 
 // /api/state: the projects, the tasks, the agent and its rules. Read when the page opens, again soon after each live
 // event that changes it, and again after each action the person takes.
-export type AppState = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+type AppState = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 let state: AppState = null;
 const fns = new Set<() => void>();
 export function setAppState(st: AppState) { state = st; for (const fn of fns) fn(); }

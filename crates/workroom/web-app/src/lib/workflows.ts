@@ -13,7 +13,7 @@ export type Listed = {
   id: string; builtin: boolean; file: string | null; sha: string; ok: boolean; default: boolean;
   name?: string; about?: string; start?: string; steps?: number; warnings?: Said[]; problem?: string; problems?: Said[];
 };
-export type WorkflowList = { org: string; folder: string; default: string; categories: string[]; workflows: Listed[] };
+type WorkflowList = { org: string; folder: string; default: string; categories: string[]; workflows: Listed[] };
 export type WorkflowView = Listed & {
   org: string; text: string; projects: number[];
   workflow: { id: string; name: string; about: string; start: string; steps: Step[]; schedules?: unknown[] } | null;

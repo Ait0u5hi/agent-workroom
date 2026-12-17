@@ -7,7 +7,7 @@ import { CircleAlert, CircleCheck } from "lucide-react";
 // refusal or an error stays, whole, until it is closed or replaced, since it says what to do next. An action
 // ({ label, run }) adds one button, such as Open, Undo or Try again. Each one slides in (unless motion is reduced) and is
 // read out by a screen reader: a note politely, a refusal at once.
-export type ToastAction = { label: string; run: () => void } | null;
+type ToastAction = { label: string; run: () => void } | null;
 type Shown = { n: number; text: string; bad: boolean; action: ToastAction };
 let shown: Shown | null = null;
 let n = 0;
