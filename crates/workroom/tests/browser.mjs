@@ -8,7 +8,19 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const browser = () => ["chromium-browser", "chromium", "google-chrome"].find((b) => (process.env.PATH ?? "").split(":").some((d) => fs.existsSync(path.join(d, b))));
 
+// A browser that has not started in 20 s is started once more, with a new profile: on a busy machine (checks run side by
+// side) the first start now and then never gets as far as listening.
 export async function openBrowser(profileParent) {
+  try {
+    return await openBrowserOnce(profileParent);
+  } catch (e) {
+    if (e.message !== "Chromium did not start") throw e;
+    console.log("note   Chromium did not start in 20 s; starting it once more");
+    return await openBrowserOnce(profileParent);
+  }
+}
+
+async function openBrowserOnce(profileParent) {
   fs.mkdirSync(profileParent, { recursive: true });
   const profile = fs.mkdtempSync(path.join(profileParent, "chromium-"));
   const bin = browser();

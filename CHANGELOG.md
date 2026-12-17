@@ -18,6 +18,16 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - A webhook made for a project of another organization stays in view: the page shows every organization.
 - Choosing an example in New workflow fills in its name, so Make it works in one click.
 - On a phone, a task's long title stays on one line again, so the reply box is not pushed under the tab bar.
+- Bringing main into a branch stops on fewer conflicts. `CHANGELOG.md` merges by union (`.gitattributes`), so two
+  pull requests' new lines are both kept, and `scripts/merge_main.sh` builds the page's `ui.js`, `ui.css` and
+  `ui-licences.txt` again from the merged source when they are all that conflicts. GitHub folds those built files in
+  a pull request's diff. GitHub's own merge buttons do not read `.gitattributes`; the union applies to merges made
+  with git.
+- CI takes about half as long. Its one job is split in four that run at once (lint and unit tests, the flow check,
+  the page checks, the phone checks), and the `checks` job the branch rules ask for passes when all four did. The flow
+  check runs its later parts side by side, each with a Workroom of its own (`make test-flow FLOW_JOBS=4`, the default;
+  `FLOW_JOBS=1` for one after another), and the page checks run three at a time (`PAGE_JOBS`). A pull request's title
+  and body are checked first, so a refused word is said in seconds. Only main writes the Rust cache.
 - The network proxy no longer joins a listed name to an address of this machine, a link-local address (a cloud's
   metadata service) or a multicast one. Before, a listed domain whose DNS answer became 127.0.0.1 opened a tunnel to
   this machine, Workroom's own page included, which trusts this user's programs without a password. An address
