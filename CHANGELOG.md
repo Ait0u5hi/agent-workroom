@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Settings reads each setting's section, label, help and choices from the server instead of a copy of its own, so
+  `agent.quiet_minutes` has a label and help of its own ("Quiet turns end after"), and the kinds of agent are named as
+  everywhere else (Antigravity CLI, GitHub Copilot CLI).
 - Every setting is one row of one table (`SETTINGS` in `settings.rs`): its key, variable, default, the kind of value,
   what it touches and its words on the page. `check_all` checks every setting with words or a number to choose from
   it, the accessors read their defaults from it, and `GET /api/settings` gives each setting's section, label, help,

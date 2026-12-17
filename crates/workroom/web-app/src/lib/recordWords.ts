@@ -1,17 +1,17 @@
 // The record as sentences: who did a step ("You", "Workroom", the agent) and what ("allowed Bash", "finished into
 // main"). The Record page, a task's Record tab and the Overview's "What just happened" read these.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { AUTONOMY_WORDS, CHOICE_WORDS, choiceLabel, SETTING_WORDS } from "./settingWords";
+import { AUTONOMY_WORDS, CHOICE_WORDS, choiceLabel, settingWords } from "./settingWords";
 import { agentName, capital, local, short } from "./words";
 
 // A setting as a person names it in a sentence ("set commands to Deny"), and its value in the page's words.
 const SETTING_NOUNS: Record<string, string> = { "rules.edits": "file edits", "rules.commands": "commands", "rules.other_tools": "other tools", "agent.egress": "the network list", "agent.tools": "the tool folders", "agent.extra_ro": "the read-only folders" };
-const settingNoun = (key: string) => SETTING_NOUNS[key] ?? (SETTING_WORDS[key]?.[1] ?? key ?? "a setting").toLowerCase();
+const settingNoun = (key: string) => SETTING_NOUNS[key] ?? (settingWords(key)?.label ?? key ?? "a setting").toLowerCase();
 export function settingValue(key: string, value: any) {
   if (value === null || value === undefined) return "the default";
   if (CHOICE_WORDS[value]) return CHOICE_WORDS[value];
   if (key === "agent.egress") return value ? String(value).split(",").map((x) => x.trim().replace(/:443$/, "")).join(", ") : "nothing";
-  const shown = choiceLabel(key, value)[0];
+  const shown = choiceLabel(settingWords(key), value)[0];
   return shown.length > 60 ? `${shown.slice(0, 60)}…` : shown;
 }
 const folderName = (dir: unknown) => String(dir ?? "").split("/").filter(Boolean).pop() ?? "a project";

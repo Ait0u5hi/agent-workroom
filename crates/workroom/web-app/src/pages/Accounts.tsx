@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { AgentAvatar, EmptyState, ErrorState, LoadingRows, Picker, useConfirm, type PickOption } from "@/components/workbench";
 import { api } from "@/lib/api";
+import { choiceLabel, settingWords, useSettingWords } from "@/lib/settingWords";
 import { useOrgs } from "@/lib/org";
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
@@ -364,15 +365,21 @@ function missingIn(f: Form): Partial<Record<keyof Form, string>> {
   return out;
 }
 
+// An ACP agent of any other program, in the server's words for it, as Settings offers it.
+const acpKind = (): PickOption => {
+  const [label, help] = choiceLabel(settingWords("agent.kind"), "acp");
+  return { value: "acp", label, description: help || undefined };
+};
 const signinKinds = (programs: Program[]): PickOption[] => [
   ...["claude", "copilot", "antigravity"].map((k) => {
     const p = programs.find((x) => x.kind === k);
     return { value: k, label: p?.name ?? k, description: p ? (p.found ? `Found${p.version ? `: ${p.version}` : ""}` : "Not found on this machine") : undefined };
   }),
-  { value: "acp", label: "Another ACP agent", description: "Any program that speaks the Agent Client Protocol" },
+  acpKind(),
 ];
 
 function AccountDialog({ account, programs, current, onClose }: { account: Account | null; programs: Program[]; current?: Account; onClose: () => void }) {
+  useSettingWords();
   const editing = account !== null;
   const start = useMemo(() => (account ? formOf(account) : blank), [account]);
   const [f, setF] = useState<Form>(start);
