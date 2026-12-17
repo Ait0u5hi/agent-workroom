@@ -738,15 +738,6 @@ const FOLLOW_THE_KIND: [&str; 4] = keys_where(Flag::FollowsKind, true);
 /// Settings whose empty value means the default, not none.
 const EMPTY_IS_DEFAULT: [&str; 15] = keys_where(Flag::EmptyIsDefault, false);
 
-/// "a, b or c".
-fn or_list(words: &[&str]) -> String {
-    match words.split_last() {
-        Some((last, [])) => last.to_string(),
-        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
-        None => String::new(),
-    }
-}
-
 /// Is `v` a value the setting can have? Only what can be told from the value alone: a folder, a kind, a rule, a
 /// list of places is checked where it is used, in [`check_all`].
 fn check_value(s: &Setting, v: &str) -> Result<(), String> {
@@ -768,9 +759,10 @@ fn check_value(s: &Setting, v: &str) -> Result<(), String> {
             .ok_or(format!(
                 "{key} is a whole number of {unit} from 0 ({zero}) to {most}, not {v:?}"
             )),
-        Shape::Word(words) if !words.contains(&v) => {
-            Err(format!("{key} is {}, not {v:?}", or_list(words)))
-        }
+        Shape::Word(words) if !words.contains(&v) => Err(format!(
+            "{key} is {}, not {v:?}",
+            crate::words::or_list(words)
+        )),
         _ => Ok(()),
     }
 }
@@ -1412,6 +1404,13 @@ impl Settings {
             Some(key) => self.get(key).map(|(v, _)| v),
             None => env(name),
         }
+    }
+
+    /// What new work runs as when nobody chooses (`agent.default`), trimmed; None when it names nothing.
+    pub fn agent_default(&self) -> Option<String> {
+        self.var("WORKROOM_AGENT_DEFAULT")
+            .map(|w| w.trim().to_string())
+            .filter(|w| !w.is_empty())
     }
 
     /// The ids of the accounts in the file, in the file's order.
@@ -2581,10 +2580,7 @@ impl Agents {
         let sign_in_none = settings
             .var("WORKROOM_AGENT_LOGIN_FILE")
             .is_some_and(|s| s == "none" || s.is_empty());
-        let default = settings
-            .var("WORKROOM_AGENT_DEFAULT")
-            .map(|w| w.trim().to_string())
-            .unwrap_or_default();
+        let default = settings.agent_default().unwrap_or_default();
         Ok(Agents {
             default,
             sign_in_none,

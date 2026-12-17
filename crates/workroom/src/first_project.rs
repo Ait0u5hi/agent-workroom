@@ -92,13 +92,7 @@ fn kinds(dir: &Path) -> Vec<&'static Kind> {
         .collect()
 }
 
-fn list(words: &[String]) -> String {
-    match words {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
-}
+use crate::words::and_list as list;
 
 /// A folder that is not a repository with a commit. Adding it can start tracking it, so say what a first commit would
 /// hold: every file but build output, secrets included unless they are moved out or ignored first.
@@ -243,7 +237,7 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
             .filter(|(_, o)| !worktree::ignores(dir, &format!("{o}x")))
             .map(|(_, o)| *o)
             .collect();
-        let shown = |v: &[&str]| list(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let shown = |v: &[&str]| list(v);
         out.push(if missing.is_empty() {
             let all: Vec<&str> = wanted.iter().map(|(_, o)| *o).collect();
             check(

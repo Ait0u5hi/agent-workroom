@@ -489,8 +489,7 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
     let kept = settings::kept_places(&accounts, &|name| settings.var(name));
     // New work runs as an account that needs no sign-in: a model server of the person's own, or an API key.
     let no_sign_in_needed = settings
-        .var("WORKROOM_AGENT_DEFAULT")
-        .map(|w| w.trim().to_string())
+        .agent_default()
         .and_then(|w| accounts.iter().find(|a| a.id == w && a.server.is_some()))
         .map(|a| a.id.clone());
     match agent::entry::agent_from_lookup(
