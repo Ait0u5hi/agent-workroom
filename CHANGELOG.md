@@ -8,6 +8,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   @mentions, or to all of them in turn; each answers in a quick chat of its own, told what was said since it last
   spoke, and can ask a teammate by @mentioning it. A round ends when nobody else was asked, when you press Stop,
   or after 12 answers. On the page under Team chats in the left column; API `/api/rooms` (docs/team-chats.md).
+- A card on the board opens beside the board instead of leaving it: its step, its agent, what the agent said last and
+  what happened to it, a box to message the agent (while it works the message waits, and Send now gives it to the
+  running agent), and a move to another step with a note. The note is told to the next agent the workflow starts on
+  the item, once, as the person's words (API: `"message"` on `POST /api/tasks/N/move`). Ctrl or Cmd and click, or
+  Open the item, still opens the whole item. The board's project, workflow and open card are in its address.
 - A turn you allowed past a budget's stop is given back when the turn's program never starts (its sandbox refused
   it), with `budget.return` in the record and a note on the item. Such a turn was not counted by the budget, but it
   used up the allowed turn.
