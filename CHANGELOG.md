@@ -28,6 +28,21 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   check runs its later parts side by side, each with a Workroom of its own (`make test-flow FLOW_JOBS=4`, the default;
   `FLOW_JOBS=1` for one after another), and the page checks run three at a time (`PAGE_JOBS`). A pull request's title
   and body are checked first, so a refused word is said in seconds. Only main writes the Rust cache.
+- A turn's work is committed whatever the length of the task's title. The commit message, which holds the whole
+  title, went to git as one argument, and a title over 128 KiB made it too long for the system: the work was left
+  staged and not committed. Git now reads the message from its input.
+- An ACP agent's `execute` call that gives its command as a list of words is judged as the one program it runs.
+  Before, the words were joined with spaces and read as a shell line, so a `;` given as a word looked like the end of
+  a command: `["find", ".", ";", "ls", "-delete"]` went ahead as only reading, and `["find", ".", ";", "cargo",
+  "test", "-exec", "rm", "{}", "+"]` as covered by "cargo test", while what ran was `find` deleting files. Each word
+  is now quoted where the shell would read more into it, so the rules see `find . ';' ls -delete`, and ask.
+- "Always allow" by a command's words holds for what it was offered on. One command with a redirection this check
+  reads through (`cargo test 2>&1`, `cargo test >/dev/null`, `make < in`) is now covered by the words it starts with;
+  before, they were offered but the command asked again every time. Words are offered only when, allowed, they let
+  that very line through under the task's rules and what it already allows: with `rules.read_commands` at `ask`,
+  `cd x && cargo test | tail` is offered no words, where "cargo test" was offered and never applied. A command with
+  a brace, a quote or a carriage return after its second word (`cargo run -- '{}'`) no longer stops Workroom when a
+  request to run it is shown.
 - The network proxy no longer joins a listed name to an address of this machine, a link-local address (a cloud's
   metadata service) or a multicast one. Before, a listed domain whose DNS answer became 127.0.0.1 opened a tunnel to
   this machine, Workroom's own page included, which trusts this user's programs without a password. An address
