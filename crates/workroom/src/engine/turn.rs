@@ -1862,11 +1862,16 @@ fn bridge_named(said: &str, server_url: &str) -> Option<String> {
 /// shaped like a sign-in token: which ones, and that they are as they were. Without it the agent goes on as if its
 /// change were there (it saw the token's text replaced wherever it printed it, so it cannot see the cause). It is
 /// read from the outcome of the session's last turn, however that turn ended: one a person stopped has its files
-/// put back too.
+/// put back too. A turn whose program never started (the meter's `not_started`) is passed over: its agent was
+/// never told, so the note waits for the next turn that runs.
 fn tokens_note_of(c: &Connection, sid: i64) -> Result<Option<String>, String> {
     let last = db::one(
         c,
-        "SELECT outcome FROM turns WHERE session_id = ?1 ORDER BY id DESC LIMIT 1",
+        &format!(
+            "SELECT t.outcome FROM turns t LEFT JOIN meter m ON m.turn_id = t.id WHERE t.session_id = ?1 \
+             AND COALESCE(m.state, '') != '{}' ORDER BY t.id DESC LIMIT 1",
+            crate::budgets::NOT_STARTED
+        ),
         params![sid],
     )?;
     let outcome = last
@@ -1943,6 +1948,20 @@ mod tests {
         // Said once: the turn after it has its own outcome.
         let after = turns_of(&[("failed", &put_back), ("done", "finished")]);
         assert_eq!(tokens_note_of(&after, 1).unwrap(), None);
+        // Unless that turn's program never started: its agent heard nothing, so the note waits for one that runs.
+        let refused = turns_of(&[
+            ("failed", &put_back),
+            ("failed", "the sandbox did not start the agent: refused"),
+        ]);
+        refused
+            .execute(
+                "INSERT INTO meter (turn_id, started_ts, state, task_id) VALUES (2, 1, ?1, 1)",
+                [crate::budgets::NOT_STARTED],
+            )
+            .unwrap();
+        assert!(tokens_note_of(&refused, 1)
+            .unwrap()
+            .is_some_and(|n| n.contains("not kept: leak.txt, b.txt.")));
         assert_eq!(tokens_note_of(&turns_of(&[]), 1).unwrap(), None);
     }
 
