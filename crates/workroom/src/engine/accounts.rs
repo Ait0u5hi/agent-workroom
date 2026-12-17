@@ -302,6 +302,12 @@ impl Engine {
                 }
             }
         });
+        // An account resting after its usage limit says until when (`rest.rs`); null when it does not rest.
+        for row in out.iter_mut() {
+            let rest = self.resting(row["id"].as_str().unwrap_or(""));
+            row["resting_until"] = json!(rest.as_ref().map(|r| r.0));
+            row["resting_kind"] = json!(rest.map(|r| r.1));
+        }
         Ok(json!({
             "accounts": out,
             "file": settings::file_path().map(|p| p.display().to_string()),

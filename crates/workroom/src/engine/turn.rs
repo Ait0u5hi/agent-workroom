@@ -120,6 +120,10 @@ impl Engine {
         // The person's budgets, before anything is made for the turn: one that is used up refuses it here. What
         // lets it through is used and said only once the turn is there, below.
         let budget = self.budget_gate(&task, &agent, by)?;
+        // An account resting after its usage limit refuses the turn too, saying until when.
+        self.rest_gate(task_id, &agent.id)?;
+        // A turn that starts on the item takes over from one its account's limit cut, which then does not start again.
+        self.drop_resume(task_id);
         let live = self.live_for(sid, &task, read_only)?;
         live.stop_asked.store(false, Ordering::SeqCst);
         live.lingered.store(false, Ordering::SeqCst);
@@ -234,6 +238,10 @@ impl Engine {
                             me.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("The turn could not be started again: {}", e.text), "error": true}));
                             me.set_task(ctx.task_id, "idle", &e.text);
                         }
+                    } else if me.waits_for_reset(ctx.sid) {
+                        // Cut by the account's usage limit: the turn starts again once the limit resets, and what
+                        // follows a turn (the check, the workflow, waiting messages) follows that one.
+                        return;
                     } else {
                         // The project's check, on what this turn committed.
                         me.check_after_turn(ctx.task_id);
@@ -837,6 +845,11 @@ impl Engine {
                         v["claude_code_version"].as_str().unwrap_or(""), v["model"].as_str().unwrap_or("?"))}),
                 );
             }
+            "rate_limit_event" => {
+                if let Some(limit) = super::rest::limit_of(&v) {
+                    end.limit = Some(limit);
+                }
+            }
             "assistant" => {
                 // A subagent's answers have a context of their own.
                 if v["parent_tool_use_id"].is_null() {
@@ -1180,6 +1193,17 @@ impl Engine {
         // The sign-in was lost in this turn: once, Workroom starts the turn again by itself.
         let sign_in_lost = state == "failed" && SIGN_IN_LOST.iter().any(|w| outcome.contains(w));
         let retry = sign_in_lost && lock(&self.retried).insert(sid);
+        // The account's usage limit refused the turn: said by an event, else in the program's last words.
+        let limit = if state == "failed" && !stopped && !sign_in_lost {
+            end.limit.clone().or_else(|| {
+                super::rest::limit_in_words(&outcome).then(|| super::rest::Limit {
+                    kind: String::new(),
+                    until: None,
+                })
+            })
+        } else {
+            None
+        };
         if !retry {
             lock(&self.retried).remove(&sid);
         }
@@ -1519,6 +1543,12 @@ impl Engine {
                 "Your last turn was cut off when the sign-in was renewed. Nothing is lost: go on from where you were. The request was:\n\n{}",
                 ctx.prompt
             ));
+        }
+        if let Some(limit) = &limit {
+            let said = self.rest_after(task_id, sid, &self.agent_id(task_id), limit, &ctx.prompt);
+            self.emit(task_id, sid, "note", json!({"text": said, "error": true}));
+            self.set_task(task_id, "idle", &clip_ends(&said, 300));
+            return None;
         }
         if sign_in_lost {
             self.emit(task_id, sid, "note", json!({"text": "The agent could not sign in, twice. Run `claude` yourself once in a terminal to renew the sign-in, then send a follow-up.", "error": true}));

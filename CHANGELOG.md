@@ -67,6 +67,22 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   prompt again at each start of a step, and would have stopped there. The refusal names the items.
 - A prompt file that is there is no longer written over by a `POST /api/orgs/ORG/prompts` that names no version it was
   read at: send the `sha` you read as `base_sha`, or `"new": true` for a file that is not there yet.
+- The flow check's `intake` part takes seconds instead of about three minutes. A debug build can be told to move
+  the schedules' clock (`WORKROOM_TEST_CLOCK_FILE` names a file holding the seconds it is ahead), so the part jumps
+  to just before a whole minute instead of waiting for one; its checks are the same. A release build has no such
+  code, and `make dist` checks that.
+- Agent pull requests merge on their own when green up to 60 files and 4000 changed lines (was 5 files and 100
+  lines). Workflows, the Makefile, dependency and lock files, and security-named paths still wait for a person.
+- A message to an item whose account rests after its usage limit waits in the item's line and goes by itself once
+  the limit has reset, instead of being refused.
+- An account that reaches its usage limit rests until the limit resets, instead of failing turn after turn. The turn
+  Claude Code's limit cut says so and when the limit resets; the account shows until when it rests; another turn on
+  it is refused with that time; and the cut turn starts again by itself after the reset, in the same conversation.
+- A stop while Workroom writes to the record (a crash, a kill, the power going) no longer leaves the record reading as
+  tampered with for good. Each entry is put down in the database as intended before its line is written, and the next
+  write finishes it (its hash copied to the anchor) or, when only part of the line reached the file, cuts that part
+  and keeps it beside the record as `ledger.ndjson.cut-N`; a `record.repair` entry says which. Nothing else is ever
+  repaired: this reverses, for that one line only, "appending never repairs a damaged file".
 - An account added on the Accounts page is offered for new tasks at once, as most tools list a login once it is added;
   "Offer it for new tasks" in the Add dialog turns that off, and each row has an "Offered for new tasks" switch (both
   write `agent.kinds`, and "Before you start" asks again when it widens what runs). A model server you add is no
@@ -76,6 +92,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   chosen. Its agents were always Claude Code on its own login, which on a machine with only a model server is a login
   that is not there. API: `"account"` on `POST /api/orgs/ORG/workflow-examples/EXAMPLE`.
 
+- The flow check is split by part, as the page checks are: `crates/workroom/tests/flow_PART.py` for each part, with
+  what they share (`check()` and its count, the `Workroom` class, git helpers) in `flowlib.py`. `flow.py` keeps the
+  command line, so `make test-flow` and `--only PART` are as they were, and the count of checks is the same.
 - An item that came in by a webhook can no longer be started while it waits to be let in. Start had run the
   request's text on an agent with the item still held, which the docs allowed; that is reversed. Held items are in
   Needs you and its count, and the item's page shows the request's data to read before Let it in.
