@@ -130,6 +130,34 @@ try {
   await b.until(`fetch('/api/orgs/${ORG}/agents').then((r) => r.json()).then((v) => v.agents.length === 0)`, "the agent to go");
   ok(!(await b.evaluate("!!document.querySelector('[data-agent=\"weekly-writer\"]')")), "Remove takes the agent away, on the page and in the API");
 
+  // New agent opened before this machine's programs have answered: once they do, it runs the machine's default
+  // program, not the "claude" it was drawn with. The answer is held back in the page, and says another program is
+  // the default, as a machine whose default is not Claude Code says it.
+  const other = (await get("/api/agent-programs")).agents.find((p) => p.kind !== "claude");
+  const otherName = (await get(`/api/orgs/${ORG}/agents`)).kinds.find((k) => k.kind === other.kind).name;
+  await b.goto(w.url);
+  await b.evaluate(`(() => {
+    const real = window.fetch;
+    let go; const gate = new Promise((r) => (go = r));
+    window.__programsGo = go;
+    window.fetch = async (url, init) => {
+      const r = await real(url, init);
+      if (!String(url).startsWith('/api/agent-programs')) return r;
+      const v = await r.json(); await gate;
+      for (const p of v.agents) p.default = p.kind === ${JSON.stringify(other.kind)};
+      return new Response(JSON.stringify(v), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+  })()`);
+  await b.evaluate(`location.hash = '#agents/${ORG}'`);
+  await b.click("#ag-new", 20000); await b.wait("#ag-form #ag-kind button", 5000);
+  const drawn = await b.text("#ag-kind button");
+  await b.evaluate("window.__programsGo()");
+  await b.wait("#agent-programs [data-program]", 10000); await sleep(300);
+  ok((await b.text("#ag-kind button")).includes(otherName) && !/Not saved yet/.test(await b.text("#ag-form")),
+    "a new agent opened before the programs answered takes the machine's default program once they do", `${drawn} -> ${await b.text("#ag-kind button")}`);
+  await b.evaluate("[...document.querySelectorAll('#ag-form button')].find((x) => x.innerText.trim() === 'Cancel').click()");
+  await b.gone("#ag-form", 5000);
+
   // Removing the organization while the project is in it is refused in words; once the project is back, it goes.
   await w.open("orgs"); await b.wait(`[data-org=${ORG}] .org-remove`, 10000);
   await b.click(`[data-org=${ORG}] .org-remove`);

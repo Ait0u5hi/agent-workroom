@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Agents: a new agent opened before the page has heard from this machine's agent programs now takes the machine's
+  default program once they answer, unless you chose one. It stayed on Claude Code, and was added as such.
 - Schedules and webhooks: editing a webhook whose project is gone or in another organization leaves its project to
   choose, and says why. It showed the first project of the organization instead, and Save moved the hook there
   without a word.
