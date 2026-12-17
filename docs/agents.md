@@ -121,7 +121,8 @@ resets; paid overage does not count). The turn ends, and Workroom:
 - keeps the account resting until that time, says so on the item and in the record (`account.rest`), and shows it on
   the account (`resting_until` in `/api/accounts`); when the program gives no time, it rests for an hour;
 - refuses to start another turn on the account while it rests, saying until when, as a used-up budget does, so no
-  turn is sent only to be turned away;
+  turn is sent only to be turned away. A message you write to an item that runs on it waits in the item's line
+  instead, as it does while a turn runs, and goes by itself once the limit has reset;
 - starts the cut turn again by itself 15 seconds after the reset, in the same conversation and on the same account,
   once. Until then nothing that follows a turn runs for it (the check, the workflow's outcome, a message that waits).
   A turn started on the item meanwhile, on another account, takes over from it.
