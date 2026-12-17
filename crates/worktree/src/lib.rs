@@ -209,6 +209,32 @@ pub fn uncommitted(dir: &Path) -> Result<usize, String> {
     Ok(n)
 }
 
+/// How many paths in a worktree hold work that is not committed: what [`uncommitted`] counts, but for build output
+/// that [`commit_work`] leaves out of every commit (a `__pycache__` folder a test run wrote, say). That is nobody's
+/// work, and the next build makes it again, so it does not keep a worktree that is done with.
+pub fn uncommitted_work(dir: &Path) -> Result<usize, String> {
+    let out = git(
+        dir,
+        &["status", "--porcelain=v1", "-z", "--untracked-files=normal"],
+    )?;
+    let mut seen = std::collections::BTreeMap::new();
+    let mut n = 0;
+    let mut entries = out.split('\0').filter(|e| !e.is_empty());
+    while let Some(e) = entries.next() {
+        if matches!(e.as_bytes().first(), Some(b'R' | b'C')) {
+            entries.next();
+        }
+        // Only a path git does not track: a changed tracked file is somebody's work wherever it is.
+        let build_output = e
+            .strip_prefix("?? ")
+            .is_some_and(|path| build_output_of(dir, path, &mut seen).is_some());
+        if !build_output {
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
 /// The files a task's copy starts with, the ones in the commit at HEAD: how many, and their size in bytes.
 pub fn committed_size(dir: &Path) -> Result<(u64, u64), String> {
     let out = git(dir, &["ls-tree", "-r", "-l", "-z", "HEAD"])?;
@@ -1734,6 +1760,45 @@ mod tests {
         assert!(git(&dir, &["ls-tree", "-r", "--name-only", "HEAD"])
             .unwrap()
             .contains("target/debug/app"));
+    }
+
+    #[test]
+    fn build_output_left_out_of_commits_is_not_work_left_in_a_worktree() {
+        let (_temp, dir, _wt) = Temp::repo("leftover");
+        std::fs::create_dir_all(dir.join("pkg/__pycache__")).unwrap();
+        std::fs::write(dir.join("pkg/m.py"), "x = 1\n").unwrap();
+        commit_all(&dir, "pkg", "test").unwrap().unwrap();
+        // What a test run leaves: never committed, and made again by the next one.
+        std::fs::write(dir.join("pkg/__pycache__/m.cpython-312.pyc"), "b").unwrap();
+        std::fs::create_dir_all(dir.join(".pytest_cache/v")).unwrap();
+        std::fs::write(dir.join(".pytest_cache/v/x"), "b").unwrap();
+        assert_eq!(uncommitted(&dir).unwrap(), 2);
+        assert_eq!(uncommitted_work(&dir).unwrap(), 0);
+        // A file of anyone's is work, beside the build output.
+        std::fs::write(dir.join("by-hand.txt"), "mine").unwrap();
+        assert_eq!(uncommitted_work(&dir).unwrap(), 1);
+        std::fs::remove_file(dir.join("by-hand.txt")).unwrap();
+        // A build folder the project tracks is its own: a change in it is work.
+        std::fs::create_dir_all(dir.join("node_modules")).unwrap();
+        std::fs::write(dir.join("node_modules/vendored.js"), "one").unwrap();
+        git(&dir, &["add", "node_modules"]).unwrap();
+        git(
+            &dir,
+            &[
+                "-c",
+                "user.name=p",
+                "-c",
+                "user.email=p@example.invalid",
+                "commit",
+                "-q",
+                "-m",
+                "vendor",
+            ],
+        )
+        .unwrap();
+        std::fs::write(dir.join("node_modules/vendored.js"), "two").unwrap();
+        std::fs::write(dir.join("node_modules/new.js"), "new").unwrap();
+        assert_eq!(uncommitted_work(&dir).unwrap(), 2);
     }
 
     #[test]

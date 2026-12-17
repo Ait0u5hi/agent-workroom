@@ -641,6 +641,23 @@ Refused:
   neither merged nor discarded, can be moved back out;
 - a quick chat.
 
+A follow-up to a merged or discarded task reopens it, and on a workflow of your own it also takes the task out of the
+final step it stands in, so the steps after the one where work is done run again on the new change (as an issue that
+is reopened goes back to an open state). It goes:
+
+1. where the final step's `reopen` word leads, when the step has one (`outcomes: {reopen: build}`), as in `simple`;
+2. else to the last step it was in where work is done: an `active` step whose agent may change the work (not
+   `access: read`);
+3. else to the first such step in the file.
+
+A workflow with none of these leaves the task where it is, and says so. The move is the person's, in the record as
+`task.move` with `"by": "reopen"`; the step's `enter` list does not run, because the follow-up is the work: it goes to
+the step as a message does (its `comment` list, or the step's agent). Workroom adds no step of its own: a review, a
+check or a wait happens again only when your workflow leads there from the step the task went back to.
+
+The commits of a merged task that a follow-up reopened are named after that follow-up's first line, not the task's
+title, with the title in the body (`More work on "TITLE", after it was merged.`).
+
 A person's move is not held back by `max_visits`: the cap is for loops that run by themselves.
 
 A move can carry a note for the agent: `{"step": "ID", "message": "Keep it under a page."}` (text, at most 4000

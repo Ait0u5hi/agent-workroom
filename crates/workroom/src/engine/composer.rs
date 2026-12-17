@@ -657,7 +657,7 @@ impl Engine {
         };
         let mut extra = extra;
         // A finished or discarded task takes more work: the message reopens it, and the agent is told how.
-        if let Some(preface) = self.reopen(task_id)? {
+        if let Some(preface) = self.reopen(task_id, &text)? {
             extra.preface = preface;
         }
         let task = self.row("tasks", task_id)?;

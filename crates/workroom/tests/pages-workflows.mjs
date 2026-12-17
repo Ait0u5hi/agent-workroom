@@ -259,6 +259,18 @@ try {
   ok(/Claude Code/.test(await b.text("[aria-label='Its agents run as']")), "the dialog asks what its agents run as, with the login every project runs chosen", await b.text("[aria-label='Its agents run as']"));
   await b.click("#wf-new-make");
   await b.wait(node("review"), 10000);
+  // Its graph: seven arrows, three of them back to an earlier step, and no word on one of them over another's.
+  await b.until("document.querySelectorAll('#wf-graph .react-flow__edge-textwrapper').length >= 7", "the arrows' words", 10000);
+  await sleep(600);
+  const words = await b.evaluate(`[...document.querySelectorAll('#wf-graph .react-flow__edge-textwrapper')].map((g) => {
+    const r = g.getBoundingClientRect(); return { text: g.textContent, l: r.left, t: r.top, r: r.right, b: r.bottom };
+  })`);
+  const over = [];
+  for (let i = 0; i < words.length; i++) for (let j = i + 1; j < words.length; j++) {
+    const [p, q] = [words[i], words[j]];
+    if (p.l < q.r && q.l < p.r && p.t < q.b && q.t < p.b) over.push(`${p.text} / ${q.text}`);
+  }
+  ok(words.length >= 7 && over.length === 0, "the words on the workflow's arrows do not lie over one another", `${over.join("; ")} ${JSON.stringify(words.map((x) => x.text))}`);
   const ex = await view("ship-a-fix");
   ok(ex.ok && ex.name === "Ship a fix" && ex.workflow.steps.find((s) => s.id === "review")?.agent === "reviewer", "the example becomes a workflow of the name given", JSON.stringify(ex.workflow?.steps?.map((s) => s.id)));
   const agents = (await get("/api/orgs/default/agents")).agents;

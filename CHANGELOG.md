@@ -18,6 +18,29 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   back to the builder with what it printed. Review & finish shows the last command a step of the workflow ran on the
   item under "How it was tested", and no longer says nothing tested the work when one did. The item's view adds
   `workflow.command`.
+- The words on a workflow graph's arrows no longer lie over one another: each is put at the first place along its own
+  arrow, from the middle out, where it covers no other word and no box, and arrows back to an earlier step each run a
+  little further out than the one before instead of along one line.
+- Adding a model-server account (or changing its server or model) asks the server's `/v1/models` whether it lists the
+  model typed. When it does not, the account is saved with a warning that names the models the server offers, and its
+  row on Accounts says "Model not listed". Until now only the answer's status was read, and a mistyped model name
+  was found at the first turn.
+- An agent program that cannot start shows a short reason on Agents ("Hermes Agent could not start: a file it needs is
+  missing"), with what it printed folded away under "What it printed" and the home folder written as `~`. It showed the
+  program's raw first line of errors, home path and all. `GET /api/agent-programs` and `GET /api/accounts` have
+  `version_output` beside `version_error`.
+- Review & finish shows the base branch where it is now, which is where a finish merges the work, and the commit the
+  task started from when the branch has moved on since (`→ main @ 6f50652, where it is now (the task started from
+  2af0499)`). It showed only the commit the task started from. `GET /api/tasks/N/diff` has `base_tip` for an open
+  task.
+- A merged task's worktree is removed even when a test run left build output in it (`__pycache__`, `.pytest_cache`,
+  `node_modules` and the other folders a task's commits leave out). Until now such a folder kept the worktree, with
+  "files in it are not committed". Anything else not committed still keeps it, and the task says why.
+- A follow-up to a merged or discarded task of a workflow of your own takes it out of its final step, back to the step
+  where its work is done (the final step's `reopen` word, else the last step it was in whose agent changes the work,
+  else the first such step), so the steps after it run on the new change. The move is in the record as `task.move`
+  with `"by": "reopen"`.
+- The commits of a merged task that a follow-up reopened are named after that follow-up, not the task's old title.
 - Contributors: a task's states are one type, `TaskState` (`crates/workroom/src/task_state.rs`: `as_str`, `parse`,
   `closed`, `step`), in place of the words written out in a dozen files; `workflows::builtin_step` is gone
   (`TaskState::step`), and the database's move of tasks from before workflows is tested against it for every state.

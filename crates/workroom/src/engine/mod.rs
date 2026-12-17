@@ -1490,8 +1490,19 @@ impl Engine {
             );
         }
         let wt = Path::new(worktree);
+        // Where the base branch is now, for an open task: it may have moved on since the task started, and a finish
+        // merges onto where it is then, not onto `base`.
+        let mut base_tip = String::new();
         let (d, head) = if wt.is_dir() {
             let d = worktree::diff(wt, base, MAX_PATCH).map_err(|e| no(500, e))?;
+            if !TaskState::is_closed(&task) {
+                let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+                base_tip = worktree::head_of(
+                    Path::new(project["path"].as_str().unwrap_or("")),
+                    project["base_branch"].as_str().unwrap_or(""),
+                )
+                .unwrap_or_default();
+            }
             (d, worktree::head(wt).unwrap_or_default())
         } else {
             // A merged task's worktree is removed (`tidy.rs`), a discarded one's too: the change is read in the
@@ -1514,6 +1525,7 @@ impl Engine {
         };
         Ok(json!({
             "base": base,
+            "base_tip": base_tip,
             "head": head,
             "branch": task["branch"],
             "stat": d.stat,

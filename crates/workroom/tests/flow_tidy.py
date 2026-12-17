@@ -23,13 +23,15 @@ def tidy(base, others):
         def has_branch(b):
             return git(repo, "branch", "--list", b).strip() != ""
 
-        a, va = made("Cleared", "writenow a.txt a")
+        # The agent ran the tests too: a __pycache__ folder is left in the worktree, never committed.
+        a, va = made("Cleared", "writenow a.txt a\nwritenow __pycache__/a.cpython-312.pyc x")
         wt_a, br_a = pathlib.Path(va["task"]["worktree"]), va["task"]["branch"]
+        cache = (wt_a / "__pycache__").is_dir()
         status, _ = h.finish(a)
         merged = record_of(h, a, "task.merge")
-        check(status == 200 and not wt_a.exists() and not has_branch(br_a) and merged and merged[0]["worktree_removed"] and merged[0]["branch_removed"]
+        check(cache and status == 200 and not wt_a.exists() and not has_branch(br_a) and merged and merged[0]["worktree_removed"] and merged[0]["branch_removed"]
               and any("worktree is removed" in n and f"branch {br_a} is deleted" in n for n in notes(a)),
-              "at the merge the task's worktree is removed and its branch, which the base branch now holds, deleted; the task says so",
+              "at the merge the task's worktree is removed, build output a test run left in it with it, and its branch, which the base branch now holds, deleted; the task says so",
               f"{status} {wt_a.exists()} {has_branch(br_a)} {merged} {notes(a)[-1:]}")
         d = h.ok("GET", f"/api/tasks/{a}/diff")
         check([f["path"] for f in d["files"]] == ["a.txt"] and d["head"] == merged[0]["head"] and "+a" in d["patch"],

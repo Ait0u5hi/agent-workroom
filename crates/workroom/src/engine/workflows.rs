@@ -115,6 +115,32 @@ pub(super) fn follow_builtin(c: &Connection, task_id: i64, state: TaskState) -> 
     .map(|_| ())
 }
 
+/// The step an item of a workflow of the person's own goes back to when a message reopens it from the final step
+/// `from`: where that step's `reopen` word leads, when the file gives it one (as `simple` does); else the last step
+/// the item was in where work is done, an `active` step whose agent may change the work (`been` is the steps it
+/// came to, oldest first); else the first such step in the file. None where the workflow has no such step. A
+/// review or a check is never assumed: the item goes where its own workflow does its work, and on from there.
+pub(super) fn reopen_step(parsed: &Value, from: &str, been: &[String]) -> Option<String> {
+    let works = |s: &Value| {
+        s["category"] == "active"
+            && s["access"] != workflows::ACCESS_READ
+            && s["final"] != json!(true)
+    };
+    let said = step_of(parsed, from)
+        .and_then(|s| s["outcomes"]["reopen"].as_str())
+        .and_then(|to| step_of(parsed, to))
+        .filter(|s| s["final"] != json!(true));
+    said.or_else(|| {
+        been.iter()
+            .rev()
+            .filter_map(|id| step_of(parsed, id))
+            .find(|s| works(s))
+    })
+    .or_else(|| parsed["steps"].as_array()?.iter().find(|s| works(s)))
+    .and_then(|s| s["id"].as_str())
+    .map(str::to_string)
+}
+
 /// What a new task is put on.
 pub(super) struct Placed {
     pub id: String,
@@ -904,6 +930,90 @@ impl Engine {
         )
     }
 
+    /// The steps an item came to, oldest first, as its conversation says each move.
+    fn steps_been(&self, task_id: i64) -> Vec<String> {
+        self.db(|c| {
+            db::rows(
+                c,
+                "SELECT data FROM events WHERE task_id = ?1 AND kind = 'note' AND data LIKE '%\"moved\"%' ORDER BY id",
+                params![task_id],
+            )
+        })
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|r| serde_json::from_str::<Value>(r["data"].as_str()?).ok())
+        .filter_map(|d| d["moved"]["to"].as_str().map(str::to_string))
+        .collect()
+    }
+
+    /// A message reopens an item that stands in a final step of a workflow of the person's own: it goes back to the
+    /// step where its work is done (`reopen_step`), by the person's hand, as a move like any other in the record
+    /// (`task.move`, `"by": "reopen"`). The step's `enter` list does not run: the message is the work, and goes to
+    /// that step as a message does. Gives the step's name when the item moved. The caller holds `starting`.
+    pub(super) fn reopen_in_workflow(&self, task_id: i64) -> R<Option<String>> {
+        let task = self.row("tasks", task_id)?;
+        if !Self::on_own_workflow(&task) {
+            return Ok(None);
+        }
+        let text = |k: &str| task[k].as_str().unwrap_or("").to_string();
+        let (workflow, sha, from) = (text("workflow"), text("workflow_sha"), text("step"));
+        let parsed = self.version(&sha)?;
+        let Some(left) = step_of(&parsed, &from).filter(|s| s["final"] == json!(true)) else {
+            return Ok(None);
+        };
+        let name = |s: &Value| {
+            s["name"]
+                .as_str()
+                .filter(|n| !n.is_empty())
+                .or(s["id"].as_str())
+                .unwrap_or("")
+                .to_string()
+        };
+        let Some(to) = reopen_step(&parsed, &from, &self.steps_been(task_id)) else {
+            self.emit(
+                task_id,
+                0,
+                "note",
+                json!({"text": format!("It stays in {}: its workflow has no step where work is done to go back to.", name(left))}),
+            );
+            return Ok(None);
+        };
+        let step = step_of(&parsed, &to).cloned().unwrap_or(Value::Null);
+        let mut visits = visits_of(&task);
+        let count = visits[to.as_str()].as_i64().unwrap_or(0) + 1;
+        visits[to.as_str()] = json!(count);
+        // The record first: a move that is not in it does not happen.
+        self.rec(
+            "person",
+            "task.move",
+            &subject(task_id),
+            json!({"from": from, "to": to, "by": "reopen", "workflow": workflow, "workflow_sha": sha,
+                "visits": count, "category": step["category"], "head": actions::head_of_task(&task)}),
+        )
+        .map_err(|e| {
+            no(
+                500,
+                format!("the move could not be written to the record ({e}), so the item stays in {}", name(left)),
+            )
+        })?;
+        let flow = actions::Flow::of(&task).rested().text();
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE tasks SET step = ?1, visits = ?2, flow = ?3 WHERE id = ?4",
+                params![to, visits.to_string(), flow, task_id],
+            )
+        })?;
+        self.emit(
+            task_id,
+            0,
+            "note",
+            json!({"text": format!("Moved from {} back to {}, where its work is done: your message reopened it.", name(left), name(&step)),
+                "moved": {"from": from, "to": to, "by": "reopen"}}),
+        );
+        Ok(Some(name(&step)))
+    }
+
     /// A project's board: the steps of one workflow in the board's order, each with the project's tasks that are
     /// in it. The workflow is the one new tasks of the project get, or the one asked for; it is shown as its file
     /// is now, and when the file cannot be used, as the newest version a task of the project follows.
@@ -1006,5 +1116,54 @@ impl Engine {
             "strays": strays,
             "elsewhere": elsewhere.into_iter().map(|((org, workflow), tasks)| json!({"org": org, "workflow": workflow, "tasks": tasks})).collect::<Vec<_>>(),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(stem: &str, text: &str) -> Value {
+        crate::workflows::parse(stem, text).unwrap().workflow.json()
+    }
+
+    #[test]
+    fn a_reopened_item_goes_back_to_where_its_work_is_done_as_its_workflow_has_it() {
+        let text = include_str!("../../../../docs/examples/workflows/build-and-review.yaml");
+        let p = parsed("build-and-review", text);
+        let been = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // The step it last worked in before it finished, not the reviewer's, which only reads, nor the person's wait.
+        assert_eq!(
+            reopen_step(
+                &p,
+                "finished",
+                &been(&["build", "review", "approval", "finished"])
+            ),
+            Some("build".into())
+        );
+        // With nothing known of its way, the first step where work is done.
+        assert_eq!(reopen_step(&p, "finished", &[]), Some("build".into()));
+        // A word of the final step's own says where it goes, as the built-in workflow's `reopen: doing` does.
+        let said = text.replace(
+            "  - id: finished\n    name: Done\n    category: done\n",
+            "  - id: finished\n    name: Done\n    category: done\n    outcomes:\n      reopen: approval\n",
+        );
+        assert_ne!(said, text);
+        assert_eq!(
+            reopen_step(
+                &parsed("build-and-review", &said),
+                "finished",
+                &been(&["build"])
+            ),
+            Some("approval".into())
+        );
+        let simple = parsed(BUILTIN, crate::workflows::BUILTIN_TEXT);
+        assert_eq!(reopen_step(&simple, "done", &[]), Some("doing".into()));
+        // A workflow with no step where work is done leaves it where it is.
+        let waits = "schema: 1\nid: w\nname: W\nstart: a\nsteps:\n  - id: a\n    name: A\n    category: waiting\n    outcomes:\n      ok: b\n  - id: b\n    name: B\n    category: done\n";
+        assert_eq!(
+            reopen_step(&parsed("w", waits), "b", &been(&["a", "b"])),
+            None
+        );
     }
 }
