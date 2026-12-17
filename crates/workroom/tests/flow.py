@@ -10,7 +10,7 @@ worktrees, the processes, the record) and not only what the API says.
 usage: flow.py WORKROOM [--keep]       exit 0 = every check held; the last line is the count
        `workroom-fence` must lie beside WORKROOM.
 """
-import json, os, pathlib, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
 
 WORKROOM = str(pathlib.Path(sys.argv[1]).resolve())
 FAKE = str(pathlib.Path(__file__).resolve().parent / "fake_claude.py")
@@ -105,6 +105,8 @@ def processes_of(home, server=None):
     """Every process on this machine whose command line names this run's home folder (its fences and agents),
     but for the Workroom that serves it, when one is named."""
     found = []
+    # The home folder as a whole name: one run's home ("h2") must not match another's that starts with it ("h25").
+    named = re.compile(re.escape(str(home)) + r"(?=[/\s=:\0]|$)")
     for d in pathlib.Path("/proc").iterdir():
         if not d.name.isdigit() or int(d.name) in (os.getpid(), server and server.proc.pid):
             continue
@@ -118,7 +120,7 @@ def processes_of(home, server=None):
             env = (d / "environ").read_bytes().decode(errors="replace")
         except OSError:
             env = ""
-        if str(home) in cmd or str(home) in env:
+        if named.search(cmd) or named.search(env):
             found.append((int(d.name), cmd[:160]))
     return found
 

@@ -532,8 +532,8 @@ pub struct Engine {
     verified: Mutex<Option<((Seen, Seen), Value)>>,
     /// The record's last word about consent, and the record file as it was when it was read.
     consent_word: Mutex<Option<(Seen, Option<crate::consent::Last>)>>,
-    /// Tasks whose check runs now, each with whether another was asked for meanwhile.
-    checking: Mutex<HashMap<i64, bool>>,
+    /// Tasks whose check runs now, each with who asked for another meanwhile (the person, or Workroom), if anyone.
+    checking: Mutex<HashMap<i64, Option<String>>>,
     /// What each agent said it offers when Workroom started, by the agent's name (see `probe`).
     offers: Mutex<HashMap<String, Value>>,
     /// The agents as the settings file says now, the file as it was when they were read, and why the file as it is
