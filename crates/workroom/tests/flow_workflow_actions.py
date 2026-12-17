@@ -23,7 +23,7 @@ def workflow_actions(base, others):
         secret.write_text("only-on-the-machine\n")
         listener = socket.socket(); listener.bind(("127.0.0.1", 0)); listener.listen(8)
         port = listener.getsockname()[1]
-        h = Workroom(base / "h-wa", {"WORKROOM_CONFIG": str(cfg), "FLOW_TEST_SECRET_TOKEN": "must-not-pass"}).start(); others.append(h)
+        h = Workroom(base / "h-wa", {"WORKROOM_CONFIG": str(cfg), "FLOW_TEST_SECRET_TOKEN": "must-not-pass"}).start(); others.append(h)  # leak-gate: allow a made-up value the test checks is not passed on
         pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-wa"))})["id"]
         row = lambda task: h.task(task)["task"]
         flow_of = lambda task: h.task(task)["workflow"]

@@ -183,7 +183,7 @@ def api_keys(base, others):
               "the key is in nothing the fenced program can see: its environment, every process, and every file it can read", str(looked)[:700])
         check(len(looked) == 3 and "this program's environment" in looked[2] and "/proc/self/environ" in looked[2],
               "the same search finds the placeholder, which is there: the search does look", str(looked[2:])[:400])
-        check(f"ANTHROPIC_BASE_URL=http://127.0.0.1:8080" in said and f"ANTHROPIC_AUTH_TOKEN={placeholder}" in said and "ANTHROPIC_API_KEY is not set" in said
+        check(f"ANTHROPIC_BASE_URL=http://127.0.0.1:8080" in said and f"ANTHROPIC_AUTH_TOKEN={placeholder}" in said and "ANTHROPIC_API_KEY is not set" in said  # leak-gate: allow a placeholder the test checks for, no key
               and "ANTHROPIC_MODEL=stand-in" in said and not any(str(server.port) in x for x in said if x.startswith("ANTHROPIC")),
               "the program is told the sandbox's own address and a placeholder, and not where its requests go", str(said)[:600])
         check(said.count("proxy said: HTTP/1.1 403 Forbidden") == 5 and other.asked == [] and len(server.asked) == 2,
