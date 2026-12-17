@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A card on the board opens beside the board instead of leaving it: its step, its agent, what the agent said last and
+  what happened to it, a box to message the agent (while it works the message waits, and Send now gives it to the
+  running agent), and a move to another step with a note. The note is told to the next agent the workflow starts on
+  the item, once, as the person's words (API: `"message"` on `POST /api/tasks/N/move`). Ctrl or Cmd and click, or
+  Open the item, still opens the whole item. The board's project, workflow and open card are in its address.
 - The flow check's `intake` part takes seconds instead of about three minutes. A debug build can be told to move
   the schedules' clock (`WORKROOM_TEST_CLOCK_FILE` names a file holding the seconds it is ahead), so the part jumps
   to just before a whole minute instead of waiting for one; its checks are the same. A release build has no such

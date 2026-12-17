@@ -769,6 +769,12 @@ impl Engine {
             Value::Bool(true) => true,
             _ => return Err(no(400, "again is true or false")),
         };
+        // A note in the person's words, for the next agent started on the item: optional.
+        let message = actions::person_message(
+            body,
+            "a move",
+            "{\"step\": \"ID\", \"message\": \"a note for the agent\"}",
+        )?;
         if again && from != to {
             return Err(no(
                 400,
@@ -812,14 +818,13 @@ impl Engine {
         let mut visits = visits_of(&task);
         let count = visits[to.as_str()].as_i64().unwrap_or(0) + 1;
         visits[to.as_str()] = json!(count);
+        let mut detail = json!({"from": from, "to": to, "again": again, "workflow": workflow, "workflow_sha": sha,
+            "visits": count, "category": step["category"], "head": super::actions::head_of_task(&task)});
+        if !message.is_empty() {
+            detail["message"] = json!(message);
+        }
         // The record first: a move that is not in it does not happen.
-        self.rec(
-            "person",
-            "task.move",
-            &subject(task_id),
-            json!({"from": from, "to": to, "again": again, "workflow": workflow, "workflow_sha": sha, "visits": count,
-                "category": step["category"], "head": super::actions::head_of_task(&task)}),
-        )
+        self.rec("person", "task.move", &subject(task_id), detail)
         .map_err(|e| {
             no(
                 500,
@@ -841,15 +846,34 @@ impl Engine {
                 .unwrap_or(id)
                 .to_string()
         };
+        // Kept with the item until an agent is started on it, as a chosen outcome's message is: that agent is told
+        // where the person put the item and why, whichever step starts it. A move with no note replaces an older
+        // one, as a chosen outcome with no message does: it would be about a place the item has left.
+        let how = if again {
+            format!("ran the step {:?} again", name(&to))
+        } else {
+            format!("moved the item from {:?} to {:?}", name(&from), name(&to))
+        };
+        self.flow_keep(
+            task_id,
+            "choice",
+            &if message.is_empty() {
+                json!({})
+            } else {
+                json!({"moved": how, "message": message, "from": from, "to": to, "ts": now()})
+            },
+        );
+        let said = if again {
+            format!("{} started again by a person", name(&to))
+        } else {
+            format!("Moved from {} to {} by a person", name(&from), name(&to))
+        };
         self.emit(
             task_id,
             0,
             "note",
-            json!({"text": if again {
-                format!("{} started again by a person.", name(&to))
-            } else {
-                format!("Moved from {} to {} by a person.", name(&from), name(&to))
-            }, "moved": {"from": from, "to": to, "again": again}}),
+            json!({"text": if message.is_empty() { format!("{said}.") } else { format!("{said}: {message}") },
+                "moved": {"from": from, "to": to, "again": again, "message": message}}),
         );
         self.emit(
             task_id,
@@ -859,7 +883,8 @@ impl Engine {
         );
         self.messages_to_ended(task_id);
         Ok(
-            json!({"ok": true, "step": to, "from": from, "again": again, "visits": count, "task": self.row("tasks", task_id)?}),
+            json!({"ok": true, "step": to, "from": from, "again": again, "visits": count, "message": message,
+                "task": self.row("tasks", task_id)?}),
         )
     }
 
