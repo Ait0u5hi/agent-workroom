@@ -105,7 +105,7 @@ impl Engine {
         let read_only = self.step_reads(&task)?;
         // Before every turn: the settings' folder is bound by its path each time the program starts.
         write_wall(&self.home).map_err(|e| no(500, e))?;
-        let agent = self.agent_of_task(task_id)?.clone();
+        let agent = self.task_agent(task_id)?;
         agent.check_tools(&self.home).map_err(|e| no(409, e))?;
         // The person's budgets, before anything is made for the turn: one that is used up refuses it here.
         self.budget_gate(&task, &agent, by)?;
@@ -382,11 +382,11 @@ impl Engine {
     pub(super) fn drive(&self, live: &Arc<Live>, ctx: &TurnCtx) -> TurnEnd {
         let mut end = TurnEnd::default();
         // The project's agent: a project can run another program than the rest.
-        let agent = match self.agent_of_task(ctx.task_id) {
-            Ok(agent) => agent.clone(),
+        let agent = match self.task_agent(ctx.task_id) {
+            Ok(agent) => agent,
             Err(e) => {
                 end.error = Some(format!(
-                    "the project's settings could not be read: {}",
+                    "the task's agent cannot be started as its settings say: {}",
                     e.text
                 ));
                 return end;

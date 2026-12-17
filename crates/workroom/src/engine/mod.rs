@@ -886,9 +886,12 @@ impl Engine {
         self.agents().of_kind(dir, kind).cloned()
     }
 
-    /// The agent for a task's work: the kind chosen for the task, with its project's settings. A task whose project
-    /// cannot be read gets no agent: a project's rules may be narrower than the others', so none are guessed. Nor does
-    /// a task whose kind is no longer offered: it does not run with another's sign-in and network list instead.
+    /// The agent of a task, as who it is and what its settings say: the kind chosen for the task, with its
+    /// project's settings, without its tools. A task whose project cannot be read gets no agent: a project's rules
+    /// may be narrower than the others', so none are guessed. Nor does a task whose kind is no longer offered: it
+    /// does not run with another's sign-in and network list instead. Whatever builds a sandbox or a turn takes
+    /// [`Engine::task_agent`], which adds the tools; a tool that is gone does not change who the agent is, the
+    /// record's actor, or its rules.
     pub(crate) fn agent_of_task(&self, task_id: i64) -> R<AgentEntry> {
         let task = self.row("tasks", task_id)?;
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
@@ -905,6 +908,14 @@ impl Engine {
                     ),
                 )
             })?;
+        Ok(agent)
+    }
+
+    /// The agent a task's sandbox and turns run: [`Engine::agent_of_task`] with the task's tools (MCP servers), as
+    /// [`Engine::with_tools`] gives them. A tool that is gone, or a program that is not there, refuses it.
+    pub(crate) fn task_agent(&self, task_id: i64) -> R<AgentEntry> {
+        let agent = self.agent_of_task(task_id)?;
+        let task = self.row("tasks", task_id)?;
         let tools: Vec<String> = task["agent_tools"]
             .as_str()
             .unwrap_or("")

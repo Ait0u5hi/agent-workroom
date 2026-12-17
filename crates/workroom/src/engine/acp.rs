@@ -250,7 +250,7 @@ impl Engine {
                 // Workroom's own message tools are a remote server too: an agent that takes none is not given them.
                 let messages = self.messaging_for(task_id);
                 let (servers, left_out) = self
-                    .agent_of_task(task_id)
+                    .task_agent(task_id)
                     .map(|a| agent::mcp::acp_servers(&a.mcp, takes_http, messages))
                     .unwrap_or_default();
                 if messages && !takes_http {

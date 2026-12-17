@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A task whose tool (MCP server) is gone from the settings, or whose tool's program is missing, no longer loses
+  who its agent is: its mode can still be changed, checks run, and the record and commits name its own agent, not
+  the default one. Only its turns stay refused until the tool is back.
 - A tool (MCP server) the sandbox could not run stops its task with the reason, as the agent program does: a
   bare name whose file is a link into a home folder (an npm or nvm install linked into `/usr/local/bin`), or a script
   whose runner (`#!/usr/bin/env node`) is in neither `/usr` nor a tool folder. Before, the task started and the tool

@@ -211,7 +211,7 @@ impl Engine {
     pub(super) fn live_for(&self, sid: i64, task: &Value, read_only: bool) -> R<Arc<Live>> {
         // The agent chosen for the task, with the project's own network list, tool folders and folders shown, when it
         // has them.
-        let agent = self.agent_of_task(task["id"].as_i64().unwrap_or(0))?;
+        let agent = self.task_agent(task["id"].as_i64().unwrap_or(0))?;
         // Workroom's message tools (`messages.rs`): reached through the sandbox's proxy, so the sandbox has the proxy
         // when they are on, with no place on its list if the agent has none.
         let messages = self.messaging_for(task["id"].as_i64().unwrap_or(0));

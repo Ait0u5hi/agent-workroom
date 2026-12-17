@@ -4403,6 +4403,10 @@ def mcp_tools(base, others):
         check(status == 409 and "[mcp.far]" in said.get("error", "") and "fewer tools" in said.get("error", "") and len(h.task(t1["id"])["turns"]) == before
               and listed["with-tools"]["ok"] is False,
               "a task whose tool is gone from the settings does not run with fewer tools, and its agent is left out", str(said))
+        # Who the agent is, and its rules, do not hang on its tools: the task's choices can still be changed.
+        status, said = h.call("POST", f"/api/tasks/{t1['id']}/config", {"mode": "plan"})
+        check(status == 200 and h.task(t1["id"])["task"]["mode"] == "plan",
+              "a task whose tool is gone still takes a change of its mode for its next turn", str(said))
         cfg.write_text(kept)
         time.sleep(0.2)
         h.kill(signal.SIGTERM)
