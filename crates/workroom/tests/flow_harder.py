@@ -995,7 +995,8 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         t = w.ok("POST", "/api/tasks", {"project_id": p, "title": "Slow", "prompt": "sleep 4\nsay done", "mode": "accept-edits"})["id"]
         w.ok("POST", f"/api/tasks/{t}/start"); w.wait(t, lambda v: v["task"]["state"] == "working" and any(x["state"] == "running" for x in v["turns"]))
         status, d = w.call("POST", "/api/restart")
-        check(status == 409 and f"working in T{t}" in d.get("error", ""), "a restart is refused while an agent works, and says which task", str(d))
+        check(status == 409 and "working in “Slow”" in d.get("error", "") and f"T{t}" not in d.get("error", ""),
+              "a restart is refused while an agent works, and names the task by its title", str(d))
         w.wait(t, idle)
         check(w.ok("GET", "/api/settings")["restart"] is False, "with nothing saved, nothing waits for a restart")
         w.ok("POST", "/api/settings", {"key": "rules.commands", "value": "deny"})

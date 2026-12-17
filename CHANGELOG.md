@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Restart Workroom, refused while an agent or a check is at work, names those tasks by their titles ("an agent is
+  working in “Fix the login”"). It named them by numbers such as T3, which the page no longer shows.
 - Workroom's unit tests write a program they then run through a child process, as the sandbox's tests do. Written
   and made runnable by the test itself, the file could still be open in a process another test was starting at that
   moment, and running it failed now and then with "Text file busy".
