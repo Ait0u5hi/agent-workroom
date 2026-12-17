@@ -49,6 +49,7 @@ mod examples;
 mod intake;
 mod mcp;
 mod messages;
+mod notices;
 mod orgs;
 mod probe;
 mod prompts;

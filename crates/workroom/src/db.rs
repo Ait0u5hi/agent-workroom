@@ -28,7 +28,8 @@ use serde_json::{json, Map, Value};
 /// `rooms` holds the team chats (`engine::rooms`): each one's name and organization, who is in line to answer
 /// (`queue`, task ids as JSON), who answers now and in which turn, and how many answers the person's last message
 /// may still set off. `room_members` holds each agent of a room with its quick chat and the last line it was shown;
-/// `room_lines` what was said in it, by the person, an agent or Workroom.
+/// `room_lines` what was said in it, by the person, an agent or Workroom. `notices` holds what the page's bell
+/// lists (`engine::notices`): each once by its key, with when the person read and cleared it.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, from_task INTEGER NOT NULL, from_turn INTEGER NOT NULL,
   from_actor TEXT NOT NULL, from_name TEXT NOT NULL, to_task INTEGER NOT NULL, text TEXT NOT NULL,
@@ -45,6 +46,10 @@ CREATE TABLE IF NOT EXISTS room_members (room_id INTEGER NOT NULL, task_id INTEG
 CREATE TABLE IF NOT EXISTS room_lines (id INTEGER PRIMARY KEY, room_id INTEGER NOT NULL, who TEXT NOT NULL,
   task_id INTEGER NOT NULL DEFAULT 0, text TEXT NOT NULL, extra TEXT NOT NULL DEFAULT '{}', ts INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS room_lines_room ON room_lines (room_id, id);
+CREATE TABLE IF NOT EXISTS notices (id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,
+  task_id INTEGER NOT NULL DEFAULT 0, room_id INTEGER NOT NULL DEFAULT 0, title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '', ts INTEGER NOT NULL, read_ts INTEGER NOT NULL DEFAULT 0,
+  cleared_ts INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS message_turns (turn_id INTEGER PRIMARY KEY, chain INTEGER NOT NULL, hop INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
   base_branch TEXT NOT NULL, created_ts INTEGER NOT NULL);

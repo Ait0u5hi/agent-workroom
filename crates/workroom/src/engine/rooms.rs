@@ -84,13 +84,36 @@ impl Engine {
     }
 
     fn room_line(&self, id: i64, who: &str, task_id: i64, text: &str, extra: Value) -> R<i64> {
-        self.db(|c| {
+        let line = self.db(|c| {
             db::insert(
                 c,
                 "INSERT INTO room_lines (room_id, who, task_id, text, extra, ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![id, who, task_id, clip(text, MAX_LINE_KEPT), extra.to_string(), now()],
             )
-        })
+        })?;
+        // A round that ended by itself, or an agent that could not answer, is told behind the bell: the person may
+        // have left the room's page. A stop is the person's own, and tells them nothing new.
+        let how = match extra["kind"].as_str() {
+            Some("settled") => Some("settled"),
+            Some("capped") => Some("stopped at its limit of answers"),
+            Some("failed") => Some("an agent could not answer"),
+            _ => None,
+        };
+        if let (Some(how), "workroom") = (how, who) {
+            let name = self
+                .room_row(id)
+                .map(|r| r["name"].as_str().unwrap_or("").to_string())
+                .unwrap_or_default();
+            self.notice(notices::Notice {
+                key: format!("room-{id}-{line}"),
+                kind: "room",
+                task_id: 0,
+                room_id: id,
+                title: format!("Team chat “{name}”: {how}"),
+                body: text.to_string(),
+            });
+        }
+        Ok(line)
     }
 
     /// Make a team chat: its name, and the named agents of one organization in it, each with a quick chat of its own.

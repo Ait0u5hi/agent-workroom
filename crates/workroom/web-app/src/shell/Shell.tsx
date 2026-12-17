@@ -25,6 +25,7 @@ import { isDark, setTheme } from "../lib/theme";
 import { stageOf, when } from "../lib/words";
 import { live, type LiveStatus } from "../live";
 import { StatePill, TaskView, type Tab } from "../task/TaskView";
+import { BellPhone, BellRow } from "./Bell";
 import { useNoticeWaiting } from "./notify";
 import { checkRecord, recordSoon, useVerified } from "./record";
 import { Toast } from "./toast";
@@ -153,6 +154,7 @@ function Top({ st, projectName }: { st: any; projectName: (id: number) => string
       <WallButton st={st} />
       <RecordButton />
       <LiveChip />
+      <BellPhone />
     </header>
   );
 }
@@ -491,7 +493,8 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
             </div>
           </SidebarGroup>
         </SidebarContent>
-        <SidebarFooter className="border-t border-border/60 p-2">
+        <SidebarFooter className="gap-0.5 border-t border-border/60 p-2">
+          <BellRow />
           <Corner view={view} />
         </SidebarFooter>
       </div>
