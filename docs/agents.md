@@ -565,7 +565,9 @@ the work copy, `/usr`, the tool folders, and its own file, which is shown read-o
 `/opt/workroom/mcp-programs/ID/NAME` when it lies in none of those. Only that one file is shown, not its folder: a
 server made of several files belongs in a tool folder (`agent.tools`), named by its bare name. It has no network but
 the task's own list, through the same proxy. A program whose path lies among private files (`~/.ssh`, `~/.config`,
-Workroom's data folder, any account's login folder) is refused.
+Workroom's data folder, any account's login folder) is refused. So is one the sandbox could not run, as the agent
+program is: a bare name whose file on PATH is a link to a place the sandbox does not show (a link in `/usr/local/bin`
+into a home folder), and a script whose runner (`#!/usr/bin/env node`) is in neither `/usr` nor a tool folder.
 
 **A remote tool adds one place to one task's network.** Its host and port join the network list of a task whose
 agent names it, and of no other task: not of the same project's other agents, and not of an agent that does not list
