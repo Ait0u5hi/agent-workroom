@@ -419,7 +419,16 @@ with less in it.
 At each limit the item stops, waits for you, and says why.
 
 **On a final step nothing runs.** An item in a `done` or `stopped` step sets nothing off; neither does one you
-merged or discarded. A workflow never merges: finishing a task is still your button.
+merged or discarded. A workflow never merges: finishing a task is still your button. The format has no way to say
+that coming to a final step should merge the work, and Workroom does not guess it.
+
+**What is left after a final step is said.** An item whose workflow ended in a `done` step with work on its branch
+that is not merged is not "ready for you" as before: its head, the task list and its card read "done: finish to
+merge", Needs you lists it as done in its workflow with Finish beside it, and the bell's notification of it says
+that Finish is left, and into which branch. With no change on its branch it reads "done in its workflow", with
+nothing to finish. `GET /api/state` gives each such item `ended_in`: the step's `step`, `name` and `category`, and
+`changed` (its branch holds work since it left the base). Finish, wherever it is offered, asks first: the branch,
+the commit, the base branch, and how many commits and files it brings.
 
 **After a restart nothing runs again.** What a workflow is doing on an item is written to the item before it
 starts. A Workroom that starts and finds an item mid-turn or mid-command leaves it in its step, waiting for you,
@@ -703,7 +712,8 @@ these on each card as `status`.
 
 The item's page shows the same above its conversation: the step, why it waits, a button for each offered word
 (choosing one asks for an optional reason, which the next agent is told), Run this step again, Move to (the steps
-that take an item by hand), and Let it in for a held item. Each is the request above; none adds a step.
+that take an item by hand), Let it in for a held item, and Finish once its workflow has ended in a `done` step.
+Each is the request above or the item's own Finish; none adds a step.
 
 ## The board
 
@@ -715,8 +725,10 @@ column of the same id; when its step is not in the file any more, it is listed u
 from its own version.
 
 On the page, a card opens beside the board: its step, its agent, what the agent said last and what happened to it,
-a box to message the agent (while a turn runs the message waits, and Send now gives it to the running agent), and
-a move with a note. Its address keeps where the board is: `#board?project=N&workflow=ID&card=N`.
+a box to message the agent (while a turn runs the message waits, and Send now gives it to the running agent), the
+offered words of the step it is in as buttons (each asks for an optional reason, as on the item's page), a move with
+a note (its picker starts at the step the item is in), and Finish once its workflow has ended in a `done` step with
+work to merge. Its address keeps where the board is: `#board?project=N&workflow=ID&card=N`.
 
 ## The layout side file
 

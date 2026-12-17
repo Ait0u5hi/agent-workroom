@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { go } from "../lib/route";
-import { READY_STATE } from "../lib/words";
+import { READY_STATE, finishLeft } from "../lib/words";
 import { toast } from "./toast";
 
 // The tab's title counts the requests and questions that wait on the person, so a page in another tab still says so.
@@ -62,7 +62,9 @@ export function useNoticeWaiting(st: any, openId: number | null) { // eslint-dis
         const was = seen.states.get(id);
         if (was && was !== state && state === READY_STATE && !waiting.some((w) => w.task_id === id)) {
           const t = st.tasks.find((x: any) => x.id === id); // eslint-disable-line @typescript-eslint/no-explicit-any
-          notify(`${t?.title ?? "A task"} is ready for you`, "Open it to see what the agent did.", id, `ready-${id}`, openId);
+          // Its workflow ended in a final step: what is left is the person's Finish, not another look at a turn.
+          if (finishLeft(t)) notify(`${t.title} is done in its workflow`, "Finish it to merge its work.", id, `ready-${id}`, openId);
+          else notify(`${t?.title ?? "A task"} is ready for you`, "Open it to see what the agent did.", id, `ready-${id}`, openId);
         }
       }
       if (waiting.some((w) => !seen.asks!.has(w.permission_id))) offerNotify();

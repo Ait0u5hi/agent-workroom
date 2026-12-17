@@ -140,6 +140,24 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   planning, not as a changed file.
 - Start work on a plan takes the task out of plan mode (to "asks before edits"), as the agent program leaves its own:
   until now every change the agent then tried in that turn was refused, because the task was still in plan mode.
+- A board card's panel offers the choices of a step that waits for you as buttons, starts its move picker at the
+  step the item is in (it showed the first other step, so a Move went there), and offers Finish, asked first, once
+  the item's workflow has ended in a `done` step. A merged item's panel says "Merged into BRANCH" instead of a second
+  "Done" beside its step.
+- Finish asks first, wherever it is offered, naming the branch, the commit, the base branch and how many commits and
+  files it brings (`GET /api/tasks/N/diff` has `commits`). An item whose workflow ended in a `done` step with work
+  not merged reads "done: finish to merge" in its head and the task list, is listed in Needs you as done in its
+  workflow with Finish beside it, and its workflow bar offers Finish; it no longer reads "ready for you" as before
+  the person's choice.
+- The bell: an item its workflow brings to a `done` step is told as "done in its workflow" with Finish left to do,
+  and a "ready for you" notification says afterwards when its item was merged or discarded, or that Finish is left
+  (`GET /api/notices` has `now` and `into`; `GET /api/state` has each item's `ended_in`).
+- Adding a project says when build output (`__pycache__`, `node_modules` and the like) is committed already, and how to
+  take it out of git (`git rm -r --cached FOLDER` and a `.gitignore` line); the check no longer promises that a task
+  leaves such output out of its commits, which is true only while nothing in the folder is committed.
+- Finish refused because the project folder has edits in no commit to files the merge would change now says which
+  files, and what to do (`git restore --staged --worktree -- FILES` there, or commit them), in place of git's own
+  words. It is still refused (409), before anything is tried.
 - The page's setup has an account step, "Your accounts", after the machine's checks: it lists the logins, API keys and
   model servers agents can run as, says whether each can run a turn now, adds one with the Accounts page's own form, and
   picks what new work runs as (offering the account first when it is not offered). `workroom setup` says what new work

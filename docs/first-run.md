@@ -184,6 +184,7 @@ Adding a project checks that it is a git repository with a commit, and says what
 | Check | What the page says |
 |---|---|
 | No `.gitignore`, or one that misses common build output | "A task commits every file the agent leaves. Build output such as `__pycache__`, `node_modules` or `target` would be committed. Add a `.gitignore`?" The page shows a starting file for the languages it sees and commits it on its own branch only when asked |
+| Build output that is committed already (`__pycache__/*.pyc` in the first commit, say) | "`__pycache__/` is committed already (12 files). A task commits its changes to them like any other file's, so they come with its Finish, and a Finish is refused while your own runs have changed the same files here", with `git rm -r --cached __pycache__` and the `.gitignore` line to add, for you to run. A task leaves build output out of its commits only while nothing in its folder is committed |
 | Uncommitted changes | "Tasks start from your last commit. Your uncommitted changes are not in the copy" |
 | Size | "Each task copies the project's files, about 1.2 GB here, once per task" |
 | A `CLAUDE.md` | "Passed to the agent" when present; nothing when absent |
