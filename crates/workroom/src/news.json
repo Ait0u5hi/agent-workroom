@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-17-where-the-work-is",
+    "date": "2026-12-17",
+    "title": "Pages open where your work is",
+    "body": "A browser that has not picked an organization opens the one of the project you worked on last. Agents and Workflows say when other organizations have more, with a switch to each. A turn is named after the account or agent that runs it, such as your model server's name.",
+    "open": "agents",
+    "moved": []
+  },
+  {
     "id": "2026-12-17-setup-accounts",
     "date": "2026-12-17",
     "title": "Setup asks what your agents run as",

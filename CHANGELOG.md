@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A browser that has not chosen an organization opens the one of the project you worked on last, not an empty
+  Default; Agents and Workflows say when other organizations have more, with a switch to each.
 - A held message between agents tells you why in your words ("so this one is held for you: let it go or drop it"),
   not in the words sent to the agent.
 - An account with a program of its own is signed in with that program: "Sign it in" names it, not the usual one.
