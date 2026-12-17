@@ -83,12 +83,18 @@ fn static_json(a: &Account, text: &AccountText) -> Value {
 
 impl Engine {
     /// Every project Workroom knows, by its folder: a login folder is kept outside each of them.
-    fn project_folders(&self) -> Vec<PathBuf> {
+    pub(crate) fn project_folders(&self) -> Vec<PathBuf> {
         self.db(|c| db::rows(c, "SELECT path FROM projects", []))
             .unwrap_or_default()
             .iter()
             .filter_map(|r| r["path"].as_str().map(PathBuf::from))
             .collect()
+    }
+
+    /// Why `dir` may not be a project, when an account's login folder is in it or it is in one: git would take the
+    /// sign-in into a commit, and a task's work copy would show it to the agent.
+    pub(crate) fn login_in(&self, dir: &Path) -> Result<(), String> {
+        settings::logins_outside(&self.agents().accounts, &[dir.to_path_buf()])
     }
 
     /// Each kind's default login and every account of the settings file. The programs are asked at the same time.

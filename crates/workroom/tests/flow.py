@@ -1885,6 +1885,27 @@ def accounts(base, others):
         h.ok("POST", "/api/projects", {"path": str(inside)})
         status, said = h.call("POST", "/api/accounts", {"id": "c", "kind": "claude", "login_dir": "~/site/.login"})
         check(status == 400 and "the project" in said.get("error", ""), "a login folder inside a project Workroom knows is refused", str(said))
+        # The other way round: a folder that holds an account's login folder, or lies in one, is not added as a project
+        # and not started with git, and the check of the folder says why.
+        status, said = h.call("POST", "/api/projects", {"path": str(me / "logins"), "start_tracking": True})
+        under = new_repo(me / "logins" / "b" / "work")
+        status2, said2 = h.call("POST", "/api/projects", {"path": str(under)})
+        seen = h.ok("POST", "/api/projects/check", {"path": str(me / "logins")})
+        check(status == 400 and "login folder" in said.get("error", "") and not (me / "logins" / ".git").exists()
+              and status2 == 400 and "login folder" in said2.get("error", "")
+              and seen["checks"][0]["name"] == "login" and seen["checks"][0]["level"] == "fail",
+              "a folder that holds an account's login folder, or lies in one, is not made a project, nor a repository",
+              str(said) + str(said2) + str(seen["checks"][:1]))
+        shutil.rmtree(under)
+        # An account written by hand with its login folder in a project of the database: the file is not used.
+        kept = cfg.read_text()
+        cfg.write_text(kept + '\n[accounts.d]\nkind = "claude"\nlogin_dir = "~/site/.d"\n')
+        time.sleep(0.2)
+        problem = h.ok("GET", "/api/accounts")["problem"] or ""
+        check("meets the project" in problem and "d" not in {a["id"] for a in h.ok("GET", "/api/accounts")["accounts"]},
+              "an account written by hand with its login in a project Workroom knows leaves the file unused, and says why", problem)
+        cfg.write_text(kept)
+        time.sleep(0.2)
 
         # The list: the default login and the account, each asked with its own folder, neither file opened.
         rows = {a["id"]: a for a in h.ok("GET", "/api/accounts")["accounts"]}

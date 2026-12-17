@@ -92,7 +92,8 @@ How each program holds a second login:
 
 A login folder is given as an absolute path or from your home folder (`~/NAME`). It lies inside your home folder, is
 not the home folder itself, and meets neither Workroom's data folder nor a project, by its name or by where a link
-leads. It is not the kind's default folder, which is the kind's own account already, and two accounts cannot name the
+leads: a project of the settings file or one Workroom knows, and the other way round, a folder that holds or lies in
+an account's login folder is not added as a project (nor started with git, whose first commit would take the sign-in). It is not the kind's default folder, which is the kind's own account already, and two accounts cannot name the
 same login. It need not be there yet: the program makes it when you sign in.
 
 **Signing in is yours.** Workroom shows the command with the account's folder in it; you run it in your own terminal

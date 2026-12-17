@@ -1722,6 +1722,29 @@ pub fn accounts_of(
     Ok(out)
 }
 
+/// Refuses an account whose login folder meets one of `projects`, the project folders a running Workroom knows
+/// (its database's), besides those of the file that [`accounts_of`] looks at: a login is kept outside every project,
+/// where git would take the sign-in into a commit and a task's work copy would show it to the agent.
+pub fn logins_outside(accounts: &[Account], projects: &[PathBuf]) -> Result<(), String> {
+    for account in accounts {
+        let Some(login) = &account.login_dir else {
+            continue;
+        };
+        if let Some(project) = projects
+            .iter()
+            .find(|p| agent::accounts::folders_meet(login, p))
+        {
+            return Err(format!(
+                "[{ACCOUNTS}.{}]: its login folder {} meets the project {}; a login is kept outside every project",
+                account.id,
+                login.display(),
+                project.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// A local-model account's server, from `base_url` and `model` of its table: none when neither is written.
 ///
 /// Only an account of Claude Code or Hermes Agent can have one for now. It has no sign-in, so a `login_dir` beside it

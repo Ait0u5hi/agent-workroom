@@ -77,7 +77,9 @@ not at all: its sandbox is shown that account's sign-in file, in the same place 
 login's, and a task whose account is gone does not start with another login. Every agent, whichever account it runs
 as, is refused a tool folder that holds or lies in any account's login folder. And Workroom never moves or spreads work
 between accounts by itself. A login folder is checked by its name and by where links lead (inside the home folder,
-outside the data folder and every project), not by looking into it. Named agents (`agent_files.rs`) are Markdown files in
+outside the data folder and every project), not by looking into it; the same holds the other way round, so a folder
+that holds or lies in a login folder is not added as a project or started with git, and an account written by hand
+into a project Workroom knows leaves the settings file unused. Named agents (`agent_files.rs`) are Markdown files in
 the `agents/` folder of their organization; they choose among what the settings already allow and widen nothing. A task started
 as one keeps a copy of its instructions in its own row, so what its author agent is told cannot change under it; they
 are the person's words.
