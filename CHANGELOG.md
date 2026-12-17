@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A Hermes Agent install that cannot be used (gone, half updated, or with a key file among its folders) now leaves
+  out its account alone, with why. It had refused the whole settings, so no agent's settings could be read.
 - An agent that a step puts on an item at its first start by hand is no longer told that another agent worked on
   the item before it, and an agent that takes an item over is no longer given the item's prompt twice when the
   message is that prompt.

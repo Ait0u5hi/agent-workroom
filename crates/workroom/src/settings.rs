@@ -2275,15 +2275,30 @@ fn agents_to_choose(
                 }
                 continue;
             }
-            let mut agent = agent::entry::agent_from_lookup(user_home, data, &lookup, &kept)
-                .map_err(|why| {
-                    let place = if dir.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" in the settings of the project {dir}")
-                    };
-                    format!("agent.kinds names {id}{place}: {why}")
-                })?;
+            let found = agent::entry::agent_from_lookup(user_home, data, &lookup, &kept);
+            // An install of Hermes Agent that cannot be used (gone, half updated, or with a key file among what would
+            // be shown) is left out with why, as a program that is not found is: it is not the settings' fault, and
+            // it does not stop every other agent.
+            if let Err(why) = &found {
+                if let Some(problem) = why.strip_prefix(agent::entry::HERMES_INSTALL_PROBLEM) {
+                    let why = format!(
+                        "agent.kinds names {id}, but Hermes Agent's install cannot be used: {problem}. Tasks are not \
+                         offered {name} until it is put right and Workroom starts again or its settings change"
+                    );
+                    if !left_out.contains(&why) {
+                        left_out.push(why);
+                    }
+                    continue;
+                }
+            }
+            let mut agent = found.map_err(|why| {
+                let place = if dir.is_empty() {
+                    String::new()
+                } else {
+                    format!(" in the settings of the project {dir}")
+                };
+                format!("agent.kinds names {id}{place}: {why}")
+            })?;
             // An account's agent is named by the account: its sessions, its record entries and its task.
             agent.id = id.clone();
             if let Chosen::Account(Account {
@@ -4007,6 +4022,39 @@ mod tests {
         );
         s.put_account("gone", None);
         assert_eq!(s.account_text("work"), None);
+    }
+
+    #[test]
+    fn a_hermes_install_that_cannot_be_used_leaves_out_its_account_and_no_other() {
+        let me = accounts_home("hermes-broken");
+        let data = me.join("data");
+        // Not a launcher of Hermes Agent 1.0 or later: a broken or half-updated install, as `hermes::find` sees it.
+        let launcher = me.join("bin/hermes");
+        std::fs::write(&launcher, "#!/bin/sh\necho old\n").unwrap();
+        let s = from(&format!(
+            "[agent]\nkinds = \"work, local\"\n\n\
+             [accounts.work]\nkind = \"claude\"\nlogin_dir = \"~/logins/work\"\n\n\
+             [accounts.local]\nkind = \"hermes\"\nbase_url = \"http://127.0.0.1:8080\"\nmodel = \"m\"\nprogram = \"{}\"\n",
+            launcher.display(),
+        ))
+        .unwrap();
+        let every = |n: &str| key_of_env(n).and_then(|k| s.file_value(k));
+        let accounts = accounts_of(&s, Some(&me), &data, &[]).unwrap();
+        let (choices, left_out) =
+            agents_to_choose(Some(&me), &data, &every, &s, &accounts, &|_| true).unwrap();
+        assert!(
+            choices.contains_key(&(String::new(), "work".to_string()))
+                && !choices.contains_key(&(String::new(), "local".to_string())),
+            "{:?}",
+            choices.keys().collect::<Vec<_>>()
+        );
+        assert!(
+            left_out.len() == 1
+                && left_out[0].contains("agent.kinds names local")
+                && left_out[0].contains("is not the launcher of Hermes Agent"),
+            "{left_out:?}"
+        );
+        std::fs::remove_dir_all(me).unwrap();
     }
 
     #[test]

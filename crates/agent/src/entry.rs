@@ -931,7 +931,10 @@ pub fn agent_from_lookup(
         private.push(data.to_path_buf());
         private.extend(login_file.iter().cloned());
         private.extend(kept.iter().cloned());
-        Some(crate::hermes::find(&program, &home, &private)?)
+        Some(
+            crate::hermes::find(&program, &home, &private)
+                .map_err(|why| format!("{HERMES_INSTALL_PROBLEM}{why}"))?,
+        )
     } else {
         None
     };
@@ -971,6 +974,10 @@ pub fn agent_from_lookup(
         hermes,
     })
 }
+
+/// How [`agent_from_lookup`]'s refusal begins when it is Hermes Agent's install that cannot be used (`hermes::find`):
+/// an install on this machine, not the settings, so the settings leave that agent out with the words and go on.
+pub const HERMES_INSTALL_PROBLEM: &str = "Hermes Agent's install cannot be used: ";
 
 /// Set, by the settings, for an agent that runs as a local-model account: Hermes Agent runs only as one
 /// ([`AgentKind::needs_model_server`]). Never read from the environment of the program itself.
