@@ -2857,7 +2857,9 @@ def intake(base, others):
         check(c2 != c1 and sorted(t["id"] for t in by(tick)) == [c1, c2] and h.task(c1)["task"]["step"] == "finished" and len(clock_skips()) == 1,
               "once that item is in a final step the schedule makes the next one: a new item, and the old one is not run again; a run of skips is one entry")
 
-        # Turned off again: nothing more by the clock or by hand.
+        # Turned off again: nothing more by the clock or by hand. (The new item's first step acts as it is made: its
+        # outcome is chosen once that is over, or the answer is 409.)
+        h.wait(c2, rested)
         h.ok("POST", f"/api/tasks/{c2}/outcome", {"word": "done"})
         h.ok("POST", "/api/settings", {"key": "intake.schedules", "unset": True})
         check(h.call("POST", "/api/schedules/default/routine/tick/fire")[0] == 409 and h.ok("GET", "/api/schedules")["on"] is False,
