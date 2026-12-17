@@ -145,19 +145,10 @@ impl Engine {
         };
         self.budget_passed(&budget);
         self.meter_begin(turn_id, &task, &agent, by);
-        // The messages a wake took for this turn are its own before it can run, and so is their chain.
-        if !extra.woken.is_empty() {
-            let woken: Vec<&Value> = extra.woken.iter().collect();
-            self.given(task_id, turn_id, &woken, "wake");
-        }
-        // Messages from other agents that wait for this item are told before what started the turn.
-        if let Some(told) = self.messages_at_turn_start(task_id, turn_id) {
-            extra.messages = if extra.messages.is_empty() {
-                told
-            } else {
-                format!("{}\n\n{told}", extra.messages)
-            };
-        }
+        // Messages from other agents: those a wake took for this turn, and those that wait for the item, told before
+        // what started the turn. They are the turn's, with their chain, before it can run; that they were given is
+        // recorded once it has started, and they wait again if it does not.
+        let handed = self.messages_for_turn(task_id, turn_id, &mut extra);
         extra.mentions =
             composer::mentions_in(text, Path::new(task["worktree"].as_str().unwrap_or("")));
         let ctx = TurnCtx {
@@ -247,9 +238,11 @@ impl Engine {
                 }
             });
         if let Err(e) = started {
+            self.messages_back(turn_id, &handed);
             self.abandon_turn(&live2, &ctx2, "the turn's thread could not be started");
             return Err(no(500, format!("the turn could not be started: {e}")));
         }
+        self.messages_told(task_id, turn_id, &handed);
         Ok(turn_id)
     }
 

@@ -927,7 +927,16 @@ impl Engine {
     }
 
     /// Messages were given to a turn: they are marked so, in the record, and the turn takes their chain on.
-    pub(super) fn given(&self, task_id: i64, turn_id: i64, messages: &[&Value], how: &str) {
+    fn given(&self, task_id: i64, turn_id: i64, messages: &[&Value], how: &str) {
+        self.taken_by_turn(turn_id, messages);
+        for m in messages {
+            self.told_given(task_id, turn_id, m, how);
+        }
+    }
+
+    /// Messages are the turn's: marked given to it, and the turn takes their chain on (the furthest hop). Nothing is
+    /// said of it yet.
+    fn taken_by_turn(&self, turn_id: i64, messages: &[&Value]) {
         for m in messages {
             let id = m["id"].as_i64().unwrap_or(0);
             let (chain, hop) = (
@@ -948,25 +957,84 @@ impl Engine {
                     params![turn_id, chain, hop],
                 )
             });
-            self.note(
-                task_id,
-                "workroom",
-                "message.deliver",
-                json!({"message": id, "turn": turn_id, "how": how}),
-            );
-            self.emit(
-                task_id,
-                0,
-                "message_state",
-                json!({"id": id, "state": "delivered", "how": how}),
-            );
-            let from = m["from_task"].as_i64().unwrap_or(0);
-            self.emit(
-                from,
-                0,
-                "message_state",
-                json!({"id": id, "state": "delivered", "how": how}),
-            );
+        }
+    }
+
+    /// A message given to a turn, in the record and on both items' pages.
+    fn told_given(&self, task_id: i64, turn_id: i64, m: &Value, how: &str) {
+        let id = m["id"].as_i64().unwrap_or(0);
+        self.note(
+            task_id,
+            "workroom",
+            "message.deliver",
+            json!({"message": id, "turn": turn_id, "how": how}),
+        );
+        let state = json!({"id": id, "state": "delivered", "how": how});
+        self.emit(task_id, 0, "message_state", state.clone());
+        let from = m["from_task"].as_i64().unwrap_or(0);
+        self.emit(from, 0, "message_state", state);
+    }
+
+    /// The messages a turn that is being made is given: those a wake took for it ([`composer::Extra::woken`]), then
+    /// those that wait for the item, told before what started the turn. They are the turn's, chain and hop included,
+    /// before it can run. That they were given is said by [`Engine::messages_told`] once the turn has started; if it
+    /// does not start, [`Engine::messages_back`] puts them back to wait.
+    pub(super) fn messages_for_turn(
+        &self,
+        task_id: i64,
+        turn_id: i64,
+        extra: &mut composer::Extra,
+    ) -> Vec<(Value, &'static str)> {
+        let mut handed: Vec<(Value, &'static str)> = std::mem::take(&mut extra.woken)
+            .into_iter()
+            .map(|m| (m, "wake"))
+            .collect();
+        if let Some((told, waiting)) = self.messages_at_turn_start(task_id) {
+            extra.messages = if extra.messages.is_empty() {
+                told
+            } else {
+                format!("{}\n\n{told}", extra.messages)
+            };
+            handed.extend(waiting.into_iter().map(|m| (m, "turn_start")));
+        }
+        let all: Vec<&Value> = handed.iter().map(|(m, _)| m).collect();
+        self.taken_by_turn(turn_id, &all);
+        handed
+    }
+
+    /// The turn [`Engine::messages_for_turn`] gave messages to has started: each giving is in the record.
+    pub(super) fn messages_told(
+        &self,
+        task_id: i64,
+        turn_id: i64,
+        handed: &[(Value, &'static str)],
+    ) {
+        for (m, how) in handed {
+            self.told_given(task_id, turn_id, m, how);
+        }
+    }
+
+    /// The turn [`Engine::messages_for_turn`] gave messages to did not start: they wait again, for the next turn,
+    /// and the turn's chain is gone with it. Nothing was said of them.
+    pub(super) fn messages_back(&self, turn_id: i64, handed: &[(Value, &'static str)]) {
+        for (m, _) in handed {
+            let _ = self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE messages SET state = 'waiting', delivered_turn = 0, delivered_ts = 0 \
+                     WHERE id = ?1 AND state = 'delivered' AND delivered_turn = ?2",
+                    params![m["id"].as_i64().unwrap_or(0), turn_id],
+                )
+            });
+        }
+        if !handed.is_empty() {
+            let _ = self.db(|c| {
+                db::exec(
+                    c,
+                    "DELETE FROM message_turns WHERE turn_id = ?1",
+                    params![turn_id],
+                )
+            });
         }
     }
 
@@ -1022,9 +1090,9 @@ impl Engine {
         given.len()
     }
 
-    /// At the start of any turn: the messages that wait for the item are told to its agent before what started the
-    /// turn. Gives the text to put first, when there is one.
-    pub(super) fn messages_at_turn_start(&self, task_id: i64, turn_id: i64) -> Option<String> {
+    /// At the start of any turn: the messages that wait for the item are taken, to be told to its agent before
+    /// what started the turn. Gives the text to put first and the messages, when there are any.
+    fn messages_at_turn_start(&self, task_id: i64) -> Option<(String, Vec<Value>)> {
         if !self.messaging_for(task_id) {
             return None;
         }
@@ -1047,11 +1115,11 @@ impl Engine {
         if given.is_empty() {
             return None;
         }
-        self.given(task_id, turn_id, &given, "turn_start");
-        Some(format!(
+        let text = format!(
             "Other agents sent you messages while you were not working:\n\n{}",
             self.told_all(&given)
-        ))
+        );
+        Some((text, given.into_iter().cloned().collect()))
     }
 
     /// `read_messages`: every message that waits for the caller's item, given now.

@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Messages from other agents that a turn was to be given wait again when its thread cannot be started, as a wake's
+  already did, and `message.deliver` is written only once the turn has started. Before, they were marked given, and
+  recorded as given, to a turn that never ran.
 - A turn a message started takes that message's chain on before its agent can act. Before, it was written only
   after the turn had started, so an agent that answered at once started a new chain at its first hop, and a chain of
   agents starting each other could go past the four messages after which the next is held for you.
