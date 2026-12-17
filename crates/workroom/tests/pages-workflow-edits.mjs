@@ -192,5 +192,27 @@ try {
     const href = await b.evaluate("document.querySelector('#t-flow-step').getAttribute('href')");
     ok(href.startsWith(`#workflows/${org2}/letters`), "an item's step links to the workflow of the organization it was made in", href);
   });
+  await part("a link into another organization", async () => {
+    // A link to another organization's workflow, opened where this browser's organization was removed: it stays there.
+    // The organizations are read after the page is drawn, so the one shown changes from the removed one to the built-in.
+    await b.goto(w.url);
+    const stop = await b.onLoad(`(() => { const f = window.fetch; window.fetch = async (u, o) => {
+      const r = await f(u, o); if (String(u) === "/api/orgs" && (o?.method ?? "GET") === "GET") await new Promise((ok) => setTimeout(ok, 1500)); return r; }; })()`);
+    await b.evaluate(`location.hash = "workflows/${org2}/letters"`);
+    // Set after the page went there, which takes that organization as this browser's choice.
+    await sleep(500);
+    await b.evaluate("localStorage.setItem('workroom.org', 'removed-since')");
+    await b.reload();
+    await stop();
+    await b.wait(node("draft"), 20000).catch(() => {});
+    await sleep(2000);
+    ok((await hash()) === `#workflows/${org2}/letters` && await b.visible(node("draft")),
+      "a link to another organization's workflow opens it, also when the organization chosen before is gone", await hash());
+    // Another organization chosen in the left column takes the page back to its list.
+    await b.click("#org-switch");
+    await press("[data-org=default]", "Default");
+    await b.until("location.hash === '#workflows'", "the list", 5000).catch(() => {});
+    ok((await hash()) === "#workflows", "choosing another organization in the left column goes back to the list", await hash());
+  });
 } catch (e) { await w.done(e); }
 await w.done();

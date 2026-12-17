@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A link to a workflow or agent of another organization keeps it open when the organization this browser had chosen
+  was removed since. The page took the built-in one being shown, once the organizations were read, for a choice in
+  the left column, and went back to the list.
 - An item's step links to its workflow in the organization the item was made in. It linked to the one its project is
   in now, so after the project moved the link opened another organization's workflow, or none.
 - Workflows: Copy keeps the copied workflow's schedules as comments, and its dialog says so. Every workflow file's

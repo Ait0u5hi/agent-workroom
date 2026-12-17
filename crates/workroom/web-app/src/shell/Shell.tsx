@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button";
 import { logAction } from "@/components/workbench/log";
 import { cn } from "@/lib/utils";
 import { reloadSoon, useAppState } from "../lib/appState";
-import { setOrg, useOrg } from "../lib/org";
+import { chooseOrg, useOrg } from "../lib/org";
 import { go, useRoute, type View } from "../lib/route";
 import { isDark, setTheme } from "../lib/theme";
 import { stageOf, when } from "../lib/words";
@@ -394,7 +394,7 @@ function OrgSwitcher() {
         <DropdownMenuGroup>
           <DropdownMenuLabel>Organizations</DropdownMenuLabel>
           {orgs.map((o) => (
-            <DropdownMenuItem key={o.id} data-org={o.id} onClick={() => { logAction("org.switch", { id: o.id }); setOrg(o.id); }}>
+            <DropdownMenuItem key={o.id} data-org={o.id} onClick={() => { logAction("org.switch", { id: o.id }); chooseOrg(o.id); }}>
               <Building2 className="size-4" /><span className="flex-1 truncate">{o.name}</span>{o.id === org?.id ? <Check className="size-4 text-primary" /> : null}
             </DropdownMenuItem>
           ))}

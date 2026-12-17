@@ -25,6 +25,14 @@ export function setOrg(id: string) {
   for (const fn of fns) fn();
 }
 export const getOrg = () => current;
+// The person choosing an organization in the left column: counted, so a page of one organization's things can tell it
+// from the organization this browser looks at changing for another reason (the one it had chosen was removed, and the
+// built-in one is shown once the organizations are read; an address names another).
+let chosen = 0;
+export function chooseOrg(id: string) {
+  chosen++;
+  setOrg(id);
+}
 // The organization this browser looks at: the chosen one while it still exists, else the built-in one.
 export function useOrg(): { id: string; org: Org | undefined; orgs: Org[] } {
   const id = useSyncExternalStore((fn) => { fns.add(fn); return () => fns.delete(fn); }, () => current);
@@ -36,7 +44,7 @@ export function useOrg(): { id: string; org: Org | undefined; orgs: Org[] } {
 // A page of one organization's things, by its address: #VIEW/ORG/THING?... The organization the address names is the
 // one shown, and becomes this browser's choice, so a link to another organization's workflow opens it there. Another
 // organization picked in the left column takes the address back to the page itself: its list, not a thing of the one
-// before. `rest` is the parts after the organization; `query` what follows the `?`.
+// before; nothing else does. `rest` is the parts after the organization; `query` what follows the `?`.
 export function useOrgPlace(view: View): { org: string; orgs: Org[]; rest: string[]; query: Record<string, string> } {
   const route = useRoute();
   const { id, orgs } = useOrg();
@@ -44,11 +52,12 @@ export function useOrgPlace(view: View): { org: string; orgs: Org[]; rest: strin
   const named = here ? route.path[0] : undefined;
   // Taken as this browser's choice once the organizations are read and it is one of them.
   useEffect(() => { if (named && named !== current && orgs.some((o) => o.id === named)) setOrg(named); }, [named, orgs]);
-  const was = useRef(id);
+  const pick = useSyncExternalStore((fn) => { fns.add(fn); return () => fns.delete(fn); }, () => chosen);
+  const was = useRef(pick);
   useEffect(() => {
-    if (was.current === id) return;
-    was.current = id;
-    if (named && named !== id) replace(view);
-  }, [id, named, view]);
+    if (was.current === pick) return;
+    was.current = pick;
+    if (named && named !== current) replace(view);
+  }, [pick, named, view]);
   return { org: named ?? id, orgs, rest: here ? route.path.slice(1) : [], query: here ? route.query : {} };
 }
