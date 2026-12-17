@@ -11,6 +11,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   work and Keep planning, in place of "asks to use ExitPlanMode {}" with Allow, Always and Deny. Needs you, the bell
   and the record say it the same way. No rule or "always allow" answers it, and the plan file's write counts as
   planning, not as a changed file.
+- Start work on a plan takes the task out of plan mode (to "asks before edits"), as the agent program leaves its own:
+  until now every change the agent then tried in that turn was refused, because the task was still in plan mode.
 - The page's setup has an account step, "Your accounts", after the machine's checks: it lists the logins, API keys and
   model servers agents can run as, says whether each can run a turn now, adds one with the Accounts page's own form, and
   picks what new work runs as (offering the account first when it is not offered). `workroom setup` says what new work

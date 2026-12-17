@@ -159,7 +159,7 @@ export function PlanCard({ p }: { p: any }) {
       <AskNew p={p} />
       {plan ? <div className="say md-say plan-text"><Markdown text={plan} /></div>
         : <div className="ask-why plan-none">No plan text was sent with this request. Read what the agent said above before you let it start, or ask it for its plan.</div>}
-      <div className="note">Start work: the agent leaves planning. Keep planning: it changes nothing yet, and hears what you write.</div>
+      <div className="note">Start work: the task leaves plan mode and the agent goes on in this turn. Each change it makes then follows your rules for edits, and only this task's own copy of the project changes. Keep planning: it changes nothing yet, and hears what you write.</div>
       <div className="row ask-buttons">
         <button className="primary perm-allow plan-start" type="button" disabled={busy} onClick={() => ans({ decision: "allow" })}>Start work</button>
         <button className="plan-keep" type="button" disabled={busy} aria-expanded={open} onClick={() => setOpen(!open)}>Keep planning…</button>

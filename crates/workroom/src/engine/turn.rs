@@ -4,8 +4,13 @@ use super::*;
 use std::sync::atomic::AtomicU64;
 
 /// In plan mode the author changes no file, whatever the rules and grants say: the request is refused before them.
-pub(super) fn plan_refuses(ctx: &TurnCtx, tool: &str) -> Option<&'static str> {
-    (ctx.mode == "plan" && rules::Kind::of(tool) == rules::Kind::Edits).then_some(
+/// Once the person approved the agent's plan in this turn (`Live::plan_approved`), the task has left plan mode and
+/// its requests go to the rules and grants as in the mode it is in now.
+pub(super) fn plan_refuses(ctx: &TurnCtx, live: &Live, tool: &str) -> Option<&'static str> {
+    (ctx.mode == "plan"
+        && !live.plan_approved.load(Ordering::SeqCst)
+        && rules::Kind::of(tool) == rules::Kind::Edits)
+        .then_some(
         "The task is in plan mode: no file is changed until the person switches the mode. Propose the change instead.",
     )
 }
@@ -242,6 +247,7 @@ impl Engine {
         let live = self.live_for(sid, &task, read_only).map_err(give_back)?;
         live.stop_asked.store(false, Ordering::SeqCst);
         live.lingered.store(false, Ordering::SeqCst);
+        live.plan_approved.store(false, Ordering::SeqCst);
         let login = self.home.join("login").join(format!("s{sid}"));
         self.keep_login_link(&login, &agent);
         self.drop_agent_settings(&login, &agent, task_id, sid);
@@ -1181,7 +1187,7 @@ impl Engine {
                 )
             }
         };
-        if let Some(why) = plan_refuses(ctx, &tool) {
+        if let Some(why) = plan_refuses(ctx, live, &tool) {
             return auto(false, why);
         }
         let command = rules::command_of(&tool, &input);

@@ -12,7 +12,7 @@ const asked = async (id) => (await view(id)).permissions?.[0];
 
 try {
   const planned = (await post("/api/tasks", { project_id: pid, title: "Fix the parser", mode: "plan",
-    prompt: "plan # Fix the parser\\n\\n1. Read **parser.rs**\\n2. Add a test for an empty line" })).id;
+    prompt: "plan # Fix the parser\\n\\n1. Read **parser.rs**\\n2. Add a test for an empty line\nwrite parser.rs fixed" })).id;
   await post(`/api/tasks/${planned}/start`);
   const p = await waitFor(() => asked(planned), "the request to start work");
   ok(p.tool === "ExitPlanMode" && /Add a test for an empty line/.test(p.input?.plan ?? ""), "the request carries the plan the agent wrote", JSON.stringify(p));
@@ -40,10 +40,17 @@ try {
     "its steps say the plan was written and that the agent asks to start on it, with the plan", stream);
   await w.shot?.("plan-card.png");
   await b.click("#asks .plan-start");
+  // The task leaves plan mode: the agent's change, in the same turn, is asked about as the rules say, not refused.
+  const change = await waitFor(async () => { const q = await asked(planned); return q && q.id !== p.id ? q : null; }, "the agent's change after the plan");
+  const after = await view(planned);
+  ok(change.tool === "Write" && after.task.mode === "ask", "after Start work the task asks before edits, and the agent's change waits for the person", JSON.stringify([change.tool, after.task.mode]));
+  ok(after.events.some((e) => e.kind === "note" && /You approved the plan, so the task left plan mode/.test(e.data?.text ?? "")), "the conversation says the task left plan mode");
+  await post(`/api/permissions/${change.id}/answer`, { decision: "allow" });
   await waitFor(async () => (await view(planned)).task.state !== "working", "the turn to end");
   const events = (await view(planned)).events ?? [];
   ok(events.some((e) => e.kind === "answer" && e.data?.tool === "ExitPlanMode" && e.data?.decision === "allow"), "Start work allows the request");
-  ok(events.some((e) => e.kind === "say" && /the plan was approved/.test(e.data?.text ?? "")), "the agent goes on with its plan approved");
+  ok(events.some((e) => e.kind === "say" && /the plan was approved/.test(e.data?.text ?? "")) && events.some((e) => e.kind === "say" && /wrote parser.rs/.test(e.data?.text ?? "")),
+    "the agent goes on with its plan approved, and makes its change", JSON.stringify(events.filter((e) => e.kind === "say").map((e) => e.data?.text)));
 
   // A plan that could not be written: the request is empty, and the card says so.
   const blind = (await post("/api/tasks", { project_id: pid, title: "Tidy the docs", mode: "plan", prompt: "plannone" })).id;
@@ -58,6 +65,7 @@ try {
   await waitFor(async () => (await view(blind)).task.state !== "working", "the turn to end");
   const said = ((await view(blind)).events ?? []).filter((e) => e.kind === "say").map((e) => e.data?.text).join("\n");
   ok(/still planning: The person wants you to keep planning.*Start with the index page/.test(said), "Keep planning tells the agent, with the person's words", said);
+  ok((await view(blind)).task.mode === "plan", "Keep planning leaves the task in plan mode");
   // An "always allow" for a plan is taken as one answer: nothing stands for later plans.
   const again = (await post("/api/tasks", { project_id: pid, title: "Plan twice", mode: "plan", prompt: "plan One\nplan Two" })).id;
   await post(`/api/tasks/${again}/start`);

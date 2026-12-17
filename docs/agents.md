@@ -881,7 +881,9 @@ its tools write there), and then asks with `ExitPlanMode` to start work on it. T
 the file's text, and `planFilePath`), and the page shows it as "wants to start work on this plan", drawn as Markdown,
 with Start work and Keep planning; Needs you shows its first lines and opens the task to read it. No rule or "always
 allow" answers it: like a question, it is the person's every time. A request without a plan says that no plan text
-was sent.
+was sent. Start work takes the task out of plan mode, to "asks before edits", as the program leaves its own plan mode:
+the rest of the turn's requests to change files go to the rules and grants, and the next turns start out of plan mode.
+Keep planning leaves the mode as it is.
 
 ## What is different from Claude Code
 

@@ -453,6 +453,9 @@ pub struct Live {
     stop_asked: AtomicBool,
     /// The program kept running after its result and Workroom ended it.
     lingered: AtomicBool,
+    /// The person approved the agent's plan in the turn that runs (they allowed `rules::PLAN_TOOL`): the task left
+    /// plan mode, and the turn's requests to change files are no longer refused for it.
+    plan_approved: AtomicBool,
     /// A Claude Code turn that takes a person's message while it runs (it reads it in as soon as its tool calls
     /// end, as Claude Code does in a terminal): the turn's own context, until its last answer.
     steerable: Mutex<Option<TurnCtx>>,
