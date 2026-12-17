@@ -334,8 +334,11 @@ function CardView({ card, app, now, lanes, dragging, open, onDown, onOpen, onMov
     <li
       data-card={card.id}
       onPointerDown={onDown}
+      // The card follows the pointer itself: the browser's own drag of its links (or of a selection) would take the
+      // press away from it with a pointercancel.
+      onDragStart={(e) => e.preventDefault()}
       className={cn(
-        "group relative touch-pan-x touch-pan-y select-none rounded-xl border bg-card p-3 wb-lift",
+        "group relative touch-pan-x touch-pan-y select-none rounded-xl border bg-card p-3 wb-lift [-webkit-touch-callout:none]",
         "motion-safe:transition-[box-shadow,opacity,transform] motion-safe:duration-[var(--wb-dur-micro)] hover:border-primary/30",
         s === "running" && "border-l-2 border-l-primary",
         dragging && "opacity-40",
@@ -343,9 +346,9 @@ function CardView({ card, app, now, lanes, dragging, open, onDown, onOpen, onMov
       )}
     >
       {/* A link to the item, opened beside the board; with Ctrl, Cmd or the middle button, the whole item as usual. */}
-      <a href={`#task-${card.id}`} aria-haspopup="dialog" aria-expanded={open}
+      <a href={`#task-${card.id}`} aria-haspopup="dialog" aria-expanded={open} draggable={false}
         onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); onOpen(); }}
-        className="block w-full rounded-md text-left text-sm font-medium leading-snug text-foreground no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        className="block w-full rounded-md text-left text-sm font-medium leading-snug text-foreground no-underline [-webkit-touch-callout:none] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <span className="line-clamp-3 break-words pr-7">{card.title}</span>
       </a>
       {(card.status.needs_person || card.status.held) && card.status.why && (

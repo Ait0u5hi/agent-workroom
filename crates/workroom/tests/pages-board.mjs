@@ -59,6 +59,19 @@ try {
   await b.until(`!document.querySelector(${JSON.stringify(PANEL)})`, "the panel to close", 5000).catch(() => {});
   ok(!(await panelOpen()) && (await b.evaluate("location.hash")) === "#board?workflow=letters", "Escape closes it and the address loses the card", await b.evaluate("location.hash"));
 
+  // ----------------------------------------------------------------------------------- a card dragged by its title
+  // The title is a link: the browser's own drag of a link must not take the press, or the card never moves (and a
+  // finger's long press opens the link's menu).
+  const plants = (await post("/api/tasks", { project_id: pid, title: "Water the plants", prompt: "say watered", workflow: "letters" })).id;
+  await b.wait(`[data-lane=todo] [data-card="${plants}"] a[href="#task-${plants}"]`, 20000);
+  ok(await b.evaluate(`(() => { const a = document.querySelector('[data-card="${plants}"] a[href="#task-${plants}"]'); const s = getComputedStyle(a); return a.draggable === false && (!('webkitTouchCallout' in s) || s.webkitTouchCallout === 'none'); })()`),
+    "a card's title is no link the browser drags, nor one a long press opens a menu on");
+  await b.drag(`[data-card="${plants}"] a[href="#task-${plants}"]`, `[data-lane="drafting"]`);
+  await b.wait(`[data-lane="drafting"] [data-card="${plants}"]`, 5000).catch(() => {});
+  let plantsAt = "";
+  for (let i = 0; i < 20 && plantsAt !== "drafting"; i++) { plantsAt = (await view(plants)).task.step; if (plantsAt !== "drafting") await sleep(150); }
+  ok(plantsAt === "drafting" && !(await panelOpen()), "a card dragged by its title moves to the column it is let go on, and opens nothing", plantsAt);
+
   // ------------------------------------------------------------------------- a move with a note for the next agent
   await openCard(letter);
   await b.click("[aria-label=To]"); await choose("Drafting");

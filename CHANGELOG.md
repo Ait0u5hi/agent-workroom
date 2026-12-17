@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A board card can be dragged by its title with a mouse, and a long press on it on a phone picks it up instead of
+  opening the link's menu.
 - `GET /api/tasks/N` has `task.ended_in`, as the state's tasks do: the final step a task's workflow ended in, and
   whether there is work to finish.
 - `cargo test` leaves no folders behind in the temp folder.
