@@ -396,6 +396,24 @@ impl Engine {
             let (account, text) = self.account_in(&before, id)?;
             return Ok(json!({"ok": true, "same": true, "account": static_json(&account, &text)}));
         }
+        // Another program under the same id: a conversation of the old one would be resumed by the new one, and a
+        // named agent of the old kind would run the new one. Refused while anything uses the id.
+        let program_changed =
+            was.program != text.program && (was.kind == "acp" || text.kind == "acp");
+        if was.kind != text.kind || program_changed {
+            let users = self.account_users(id);
+            if !users.is_empty() {
+                return Err(no(
+                    409,
+                    format!(
+                        "the account {id} is used by {}: its {} is not changed while a conversation of the old \
+                         program could be resumed by the new one. Add a new account for the other program instead",
+                        users.join(", "),
+                        if was.kind != text.kind { "kind" } else { "program" }
+                    ),
+                ));
+            }
+        }
         let mut after = before.clone();
         after.put_account(id, Some(&text));
         let (account, text) = self.account_in(&after, id)?;
@@ -582,6 +600,39 @@ impl Engine {
     }
 
     /// An account's table as written, or why `id` names none that can be changed.
+    /// What uses the account `id`, in words: each item not merged or discarded that runs as it or has a
+    /// conversation of it that could be resumed, and each named agent whose file names it.
+    fn account_users(&self, id: &str) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT id FROM tasks WHERE state NOT IN ('merged', 'discarded') AND (kind = ?1 OR id IN \
+                     (SELECT task_id FROM sessions WHERE agent = ?1 AND agent_session != '')) ORDER BY id",
+                    params![id],
+                )
+            })
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|r| r["id"].as_i64())
+            .map(|t| format!("item {t}"))
+            .collect();
+        if let Some(root) = crate::orgs::root() {
+            for org in crate::orgs::list(&root) {
+                for listed in org.agents {
+                    if let Some(a) = listed.agent.ok().filter(|a| a.account == id) {
+                        out.push(if org.id == crate::orgs::DEFAULT {
+                            format!("the named agent {}", a.id)
+                        } else {
+                            format!("the named agent {}/{}", org.id, a.id)
+                        });
+                    }
+                }
+            }
+        }
+        out
+    }
+
     fn written(&self, s: &Settings, id: &str) -> R<AccountText> {
         if let Some(kind) = AgentKind::ALL.into_iter().find(|k| k.word() == id) {
             return Err(no(

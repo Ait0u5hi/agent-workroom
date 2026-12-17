@@ -1963,6 +1963,12 @@ def accounts(base, others):
         check(status == 400 and "the sign-in of one of your accounts" in said.get("error", ""),
               "a tool folder that holds a second account's sign-in file is refused", str(said))
 
+        # Another program under the same id would resume the old one's conversations: refused while items use it.
+        kept = cfg.read_text()
+        status, said = h.call("POST", "/api/accounts/b", {"kind": "copilot"})
+        check(status == 409 and f"item {tb['id']}" in said.get("error", "") and "kind" in said.get("error", "") and cfg.read_text() == kept,
+              "an account's kind is not changed while an item runs as it, and the file is left as it was", str(said))
+
         # Changed, then removed: the task made for it does not run, with the default login or any other.
         changed = h.ok("POST", "/api/accounts/b", {"label": "Team plan"})
         check(changed["account"]["label"] == "Team plan" and changed["account"]["login_dir"] == "~/logins/b" and 'label = "Team plan"' in cfg.read_text(),

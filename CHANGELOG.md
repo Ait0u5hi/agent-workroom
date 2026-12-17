@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An account's kind, or an ACP account's program, is no longer changed while an item runs as it or a named agent names
+  it: the new program would have been handed the old one's conversations to resume. Add another account instead.
 - An account of an open ACP agent (`kind = "acp"`) no longer runs its program with the words, sign-in file and
   network list set for `agent.kind = "acp"`, which belong to another program. It gets none of them until an
   account can name its own.
