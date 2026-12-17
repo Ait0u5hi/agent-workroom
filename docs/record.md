@@ -38,6 +38,7 @@ prints it as it is. Another document that names an action names one of these.
 | `project.rule_removed` | took back an "always allow" of {tool} in a project | Workroom |
 | `project.org` | put a project in the organization {org} | Workroom |
 | `project.workflow` | set the workflow of a project's new tasks to {workflow} | Workroom |
+| `project.intake` | set the intake word a project carries to {intake} | Workroom |
 | `chats.make` | made the project of quick chats | Workroom |
 | `chat.carry` | carried the chat into task {task} | Workroom |
 | `settings.set` | set {key} to {value} | Workroom |

@@ -109,6 +109,10 @@ pub const ACTIONS: &[Action] = &[
         "project.workflow",
         "set the workflow of a project's new tasks to {workflow}",
     ),
+    a(
+        "project.intake",
+        "set the intake word a project carries to {intake}",
+    ),
     a("chats.make", "made the project of quick chats"),
     a("chat.carry", "carried the chat into task {task}"),
     // Settings, accounts, tools and named agents.
