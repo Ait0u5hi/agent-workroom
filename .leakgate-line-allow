@@ -47,5 +47,5 @@ e11f64f1e1c6f3ead5359b71c7ce34a93df2c653bdc016093c8f750f12e55eae crates/workroom
 a22076690e056f56a429d627f0c31ad69b0094bd7f10893052f3b31b8f3c1799 docs/intake.md [credential] a documented placeholder, no secret
 1cfd4f34e41abff8d4070aee8845392ad779c57f743385d8f6ddbfdf5f9e1046 docs/intake.md [credential] a documented placeholder, no secret
 384d17b1d79699b14c3b5573bf11ff5f4b2cf41ca7f0bd52bf8238e7edcc517d crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
-156b5c75e5ad2c157613b43008eb6d45da2b27dd48bc45ba173d245c68706417 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
 18e8b54234c5962909f1d0894ee72c617c2c587837ea410fa97e4065ca4a69bd crates/workroom/src/api.rs [credential] a call that makes a random nonce, no key (rustfmt moves a trailing marker off this line)
+f509eddbf4af991e2464a622d00cf732c5aa577c84ac6f560b349e016fa65e59 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
