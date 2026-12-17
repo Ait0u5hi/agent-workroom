@@ -187,7 +187,8 @@ pub struct Roots {
 /// against the machine's certificate authorities and its name. `more` is a PEM file of certificate authorities to
 /// trust besides: it only adds, for a gateway whose authority the machine does not know, and for the tests.
 ///
-/// Nothing here can switch the check off.
+/// Nothing here can switch the check off. The machine's own store is found as OpenSSL finds it, so `SSL_CERT_FILE`
+/// and `SSL_CERT_DIR` put another in its place (`workroom doctor` says when they are set).
 pub fn tls_config(more: Option<&Path>) -> Result<(Arc<rustls::ClientConfig>, Roots), String> {
     use rustls::pki_types::pem::PemObject;
     let mut roots = rustls::RootCertStore::empty();

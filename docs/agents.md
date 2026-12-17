@@ -250,7 +250,8 @@ taken out. The answer goes back as its bytes arrive, so a streamed answer stream
   the check off. For a gateway signed by an authority of your own that the system does not know, start Workroom with
   `WORKROOM_EXTRA_ROOTS=/path/to/authorities.pem`: the certificates in that file are trusted as well. It only adds;
   it is a deliberate way in, also used by the tests, and `workroom doctor` says every time that it is set and which
-  file it names. (The system's store is found as OpenSSL finds it, so `SSL_CERT_FILE` and `SSL_CERT_DIR` move it.)
+  file it names. (The system's store is found as OpenSSL finds it, so `SSL_CERT_FILE` and `SSL_CERT_DIR` put
+  another in its place; `workroom doctor` says when either is set.)
 - Usage is `known: false` with why: no request says what is left of a key's budget without an administrator's key
   or spending from it, and Workroom sends the key only with a task's own requests. Look on the provider's own page.
 
