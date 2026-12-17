@@ -3789,6 +3789,16 @@ def local_models(base, others):
         check(status == 409 and "Workroom's own page" in said.get("error", "") and not h.ok("GET", f"/api/tasks/{tp}")["turns"],
               "a task whose account's base_url is this page's own port does not start", f"{status} {said}"[:400])
 
+        # A network list that names this page: the same, for the list the person wrote.
+        h.ok("POST", f"/api/projects/{project}/settings", {"key": "agent.egress", "value": f"localhost:{page_port}"})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        tq = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Out to the page", "prompt": "hello"})["id"]
+        status, said = h.call("POST", f"/api/tasks/{tq}/start")
+        check(status == 409 and "Workroom's own page" in said.get("error", "") and not h.ok("GET", f"/api/tasks/{tq}")["turns"],
+              "a task whose network list names this page's own port does not start", f"{status} {said}"[:400])
+        h.ok("POST", f"/api/projects/{project}/settings", {"key": "agent.egress", "unset": True})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+
         # A task on it: the stand-in sends a message as the real program does, and tries other ways out.
         envs = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
                 "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "ENABLE_TOOL_SEARCH"]
