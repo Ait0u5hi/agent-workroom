@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Copy, FolderGit2, MoreHorizontal, Plus, Save, Settings2, Trash2, Undo2, Workflow as WorkflowIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -177,6 +178,9 @@ function UseFor({ org, workflow, projects, onClose }: { org: string; workflow: L
   );
 }
 
+// An account as GET /api/accounts lists it, as much as New workflow needs.
+type RunsAs = { id: string; label: string; kind_name: string; found: boolean; offered: boolean; always_offered: boolean; signed_in: string; model: string | null };
+
 function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: string | null; open: boolean; onClose: () => void; onMade: (id: string) => void }) {
   const q = useWorkflows(org);
   const [name, setName] = useState("");
@@ -185,7 +189,7 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
   const examples = useWorkflowExamples().data?.examples ?? [];
   const agentsQ = useOrgAgents(org);
   // Read the agents afresh each time: what the example would add depends on them, and one may be made elsewhere.
-  useEffect(() => { if (open) { setName(""); setSource(from ?? ""); setWhy(""); void agentsQ.refetch(); } }, [open, from]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open) { setName(""); setSource(from ?? ""); setWhy(""); setRunsAs(""); void agentsQ.refetch(); } }, [open, from]); // eslint-disable-line react-hooks/exhaustive-deps
   const ids = (q.data?.workflows ?? []).map((w) => w.id);
   const options: PickOption[] = [
     { value: "", label: "Blank", description: "one step, nothing else" },
@@ -197,6 +201,16 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
   const have = new Set((agentsQ.data?.agents ?? []).map((a) => a.id));
   const newAgents = example ? example.agents.filter((a) => !have.has(a.id)) : [];
   const keptAgents = example ? example.agents.filter((a) => have.has(a.id)) : [];
+  // Which login the agents it adds run as: one a task can choose now. An example decides no provider for you; the
+  // first ready one is picked, the agent every project runs first.
+  const accountsQ = useQuery<{ accounts: RunsAs[] }>({ queryKey: ["accounts"], enabled: !!example && newAgents.length > 0, queryFn: () => api("GET", "/api/accounts") });
+  const logins = (accountsQ.data?.accounts ?? []).filter((a) => a.offered && a.found);
+  const ready = (a: RunsAs) => a.signed_in === "yes" || a.signed_in === "none";
+  const best = logins.find((a) => a.always_offered && ready(a)) ?? logins.find(ready) ?? logins[0];
+  const [runsAs, setRunsAs] = useState("");
+  const chosen = logins.find((a) => a.id === runsAs) ?? best;
+  const loginOptions: PickOption[] = logins.map((a) => ({ value: a.id, label: a.label,
+    description: `${a.kind_name}${a.signed_in === "yes" ? ", signed in" : a.signed_in === "no" ? ", not signed in" : a.signed_in === "none" ? `, ${a.model ?? "no sign-in needed"}` : ""}` }));
   // An example names the workflow it makes, unless a name of the person's own is written already: one click makes it.
   const exampleNames = new Set(examples.map((x) => x.name));
   const pick = (to: string) => {
@@ -211,7 +225,7 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
     let text = blankText(id, n);
     try {
       if (example) {
-        const r = await api("POST", `/api/orgs/${enc(org)}/workflow-examples/${enc(example.id)}`, { id, name: n });
+        const r = await api("POST", `/api/orgs/${enc(org)}/workflow-examples/${enc(example.id)}`, { id, name: n, ...(chosen && newAgents.length ? { account: chosen.id } : {}) });
         const made = [...(r.agents ?? []).filter((a: { made: boolean }) => a.made).map((a: { id: string }) => `agent ${a.id}`),
           ...(r.prompts ?? []).filter((p: { made: boolean }) => p.made).map((p: { path: string }) => p.path)];
         toast(made.length ? `Made ${n}, with ${made.join(", ")}.` : `Made ${n}.`);
@@ -251,6 +265,15 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
               </p>
             )}
           </div>
+          {example && newAgents.length > 0 && (
+            <div className="grid gap-1.5">
+              <Label>Its agents run as</Label>
+              {accountsQ.isPending ? <p className="text-xs text-muted-foreground">Asking your accounts…</p>
+                : logins.length ? <Picker name="wf-new-account" label="Its agents run as" value={chosen?.id ?? ""} onChange={setRunsAs} options={loginOptions} />
+                : <p className="text-xs text-muted-foreground">No account is offered for tasks yet: its agents use Claude Code’s own login until you change them.</p>}
+              {chosen && !ready(chosen) && <p className="text-xs text-muted-foreground">{chosen.label} is not signed in yet. Sign it in on the Accounts page before its first task.</p>}
+            </div>
+          )}
           {why && <p role="alert" className="text-sm text-destructive">{why}</p>}
           <DialogFooter className="gap-2">
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>

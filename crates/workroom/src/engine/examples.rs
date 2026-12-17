@@ -123,6 +123,17 @@ impl Engine {
                 format!("there is a workflow {id:?} already: give this one another name"),
             ));
         }
+        // Which login the agents it makes run as (`account`: a kind's word for that kind's own login, or an
+        // account's id), as the person chose it: an example decides no provider. Left out, its files say Claude
+        // Code's own login, as before.
+        let runs_as = match body["account"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            None => None,
+            Some(word) => Some(self.login_for_agents(word)?),
+        };
         let text = renamed(e.workflow, e, id, name);
         // Read the workflow before anything is written: an example that would be refused here adds nothing.
         workflows::parse(id, &text).map_err(|w| no(400, workflows::first(&w)))?;
@@ -141,7 +152,11 @@ impl Engine {
                 agents.push(json!({"id": aid, "made": false}));
                 continue;
             }
-            let a = agent_of(aid, t);
+            let mut a = agent_of(aid, t);
+            if let Some((kind, account)) = &runs_as {
+                a.kind = kind.clone();
+                a.account = account.clone();
+            }
             let made = self.add_named_agent(org, &a.json())?;
             let got = made["agent"]["id"].as_str().unwrap_or("").to_string();
             if got != *aid {
@@ -168,6 +183,32 @@ impl Engine {
         made["prompts"] = json!(prompts);
         made["example"] = json!(e.id);
         Ok(made)
+    }
+}
+
+impl Engine {
+    /// A login an example's agents may run as: `(kind, account)` for a named agent's file. A kind's word is that kind's
+    /// own login (no account); an account's id is that account, of its kind. Only one a task may choose now is taken,
+    /// the agent every project runs or one `agent.kinds` offers, so an example cannot widen what runs.
+    fn login_for_agents(&self, word: &str) -> R<(String, String)> {
+        let now = self.agents();
+        let offered = now.every.id == word
+            || now.projects.values().any(|a| a.id == word)
+            || now.choices.keys().any(|(_, k)| k == word);
+        if !offered {
+            return Err(no(
+                400,
+                format!("{word} is not offered for tasks: offer it on the Accounts page first, or choose another"),
+            ));
+        }
+        if let Some(a) = now.accounts.iter().find(|a| a.id == word) {
+            return Ok((a.kind.word().to_string(), a.id.clone()));
+        }
+        AgentKind::ALL
+            .into_iter()
+            .find(|k| k.word() == word)
+            .map(|k| (k.word().to_string(), String::new()))
+            .ok_or_else(|| no(400, format!("there is no account {word}")))
     }
 }
 

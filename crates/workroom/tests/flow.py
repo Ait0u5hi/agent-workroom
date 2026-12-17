@@ -1944,6 +1944,23 @@ def accounts(base, others):
         check(kinds == [{"word": "claude", "name": "Claude Code", "kind": "claude"}, {"word": "b", "name": "Second plan", "kind": "claude"}],
               "the project offers its own agent, then the account by its id and label", str(kinds))
 
+        # The Accounts page's switch: offer a login or stop, as agent.kinds; the agent every project runs is always offered.
+        off = h.ok("POST", "/api/accounts/b/offer", {"offer": False})
+        rows = {a["id"]: a for a in h.ok("GET", "/api/accounts")["accounts"]}
+        check("kinds" not in cfg.read_text() and rows["b"]["offered"] is False and rows["claude"]["always_offered"] is True
+              and rows["b"]["always_offered"] is False and "no longer offered" in off["said"],
+              "the switch stops offering an account: agent.kinds no longer names it", cfg.read_text())
+        on = h.ok("POST", "/api/accounts/b/offer", {"offer": True})
+        again = h.ok("GET", "/api/consent")
+        check('kinds = "b"' in cfg.read_text() and on["consent_needed"] is False and again["accepted"] is True
+              and [e["detail"]["key"] for e in h.ok("GET", "/api/record")["entries"] if e["action"] in ("settings.set", "settings.unset")][-2:] == ["agent.kinds", "agent.kinds"],
+              "offering it again names it in agent.kinds, in the record as a change of the setting; \"Before you start\", accepted with it offered, is not asked again",
+              json.dumps({"file": cfg.read_text()[-200:], "consent_needed": on.get("consent_needed"), "accepted": again["accepted"]}))
+        refused = [h.call("POST", "/api/accounts/claude/offer", {"offer": False}), h.call("POST", "/api/accounts/nobody/offer", {"offer": True}),
+                   h.call("POST", "/api/accounts/b/offer", {"offer": "yes"})]
+        check([r[0] for r in refused] == [409, 404, 400] and "always offered" in refused[0][1].get("error", ""),
+              "the agent every project runs is not switched off, an unknown login is not found, and the switch takes true or false", str(refused))
+
         # A task on the account, and one on the default login, each read their sign-in as the program does.
         prompt = "signinwait 1 sign-in\nbash cat /run/workroom-login/credentials.json"
         tb = h.ok("POST", "/api/tasks", {"project_id": project, "title": "On b", "prompt": prompt, "kind": "b"})

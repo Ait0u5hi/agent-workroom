@@ -4,6 +4,15 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An account added on the Accounts page is offered for new tasks at once, as most tools list a login once it is added;
+  "Offer it for new tasks" in the Add dialog turns that off, and each row has an "Offered for new tasks" switch (both
+  write `agent.kinds`, and "Before you start" asks again when it widens what runs). A model server you add is no
+  longer left unusable with nothing on its row saying so. API: `"offer": true` on `POST /api/accounts`, and
+  `POST /api/accounts/ID/offer`.
+- New workflow asks what an example's agents run as, among the logins offered for tasks, with the first ready one
+  chosen. Its agents were always Claude Code on its own login, which on a machine with only a model server is a login
+  that is not there. API: `"account"` on `POST /api/orgs/ORG/workflow-examples/EXAMPLE`.
+
 - An item that came in by a webhook can no longer be started while it waits to be let in. Start had run the
   request's text on an agent with the item still held, which the docs allowed; that is reversed. Held items are in
   Needs you and its count, and the item's page shows the request's data to read before Let it in.
