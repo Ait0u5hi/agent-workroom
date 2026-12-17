@@ -652,11 +652,13 @@ pub fn category_rank(category: &str) -> usize {
 /// A fixed word of a workflow: a step's id, an outcome, a workflow's own id. A lower-case letter, then
 /// lower-case letters, digits and dashes.
 pub fn word_ok(word: &str) -> bool {
-    word.len() <= MAX_WORD
-        && word.starts_with(|c: char| c.is_ascii_lowercase())
-        && word
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    let rule = agent::slug::SlugRule {
+        max: MAX_WORD,
+        letter_first: true,
+        trailing_dash: true,
+        underscore: false,
+    };
+    agent::slug::slug_ok(word, rule)
 }
 
 const WORD_RULE: &str = "a lower-case letter, then lower-case letters, digits and dashes";
@@ -1425,15 +1427,6 @@ pub fn builtin() -> Workflow {
         .unwrap_or_default()
 }
 
-/// The name a version of a workflow is kept under: the SHA-256 of the file's bytes, in hex.
-pub fn sha_of(text: &str) -> String {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
 /// The folder of an organization's workflows.
 pub fn folder_of(root: &Path, org: &str) -> PathBuf {
     orgs::folder_of(root, org).join("workflows")
@@ -1571,7 +1564,7 @@ fn the_builtin() -> Listed {
         id: BUILTIN.into(),
         file: None,
         text: BUILTIN_TEXT.into(),
-        sha: sha_of(BUILTIN_TEXT),
+        sha: ledger::hex::sha256_hex(BUILTIN_TEXT),
         read: parse(BUILTIN, BUILTIN_TEXT),
     }
 }
@@ -1619,7 +1612,7 @@ fn read_file(root: &Path, org: &str, file: PathBuf) -> Listed {
     };
     Listed {
         id,
-        sha: sha_of(&text),
+        sha: ledger::hex::sha256_hex(&text),
         text,
         file: Some(file),
         read,
@@ -1699,17 +1692,8 @@ pub fn default_of(root: &Path, org: &str) -> &'static str {
 pub fn write_whole(path: &Path, text: &str) -> Result<(), String> {
     let dir = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let new = dir.join(format!(".{name}.{}.new", std::process::id()));
-    std::fs::write(&new, text)
-        .and_then(|_| std::fs::rename(&new, path))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&new);
-            format!("cannot write {}: {e}", path.display())
-        })
+    crate::fsutil::write_atomic(path, text.as_bytes(), crate::fsutil::WriteOpts::PLAIN)
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
 /// Write a workflow's file with exactly the text given. The text is read first as it will be read from the
@@ -2368,7 +2352,7 @@ steps:
             assert!(w.step(builtin_step(state)).is_some());
         }
         assert_eq!(w.start, builtin_step("new"));
-        assert_eq!(sha_of(BUILTIN_TEXT).len(), 64);
+        assert_eq!(ledger::hex::sha256_hex(BUILTIN_TEXT).len(), 64);
     }
 
     #[test]
@@ -2935,7 +2919,7 @@ steps:
         assert!(why(2).contains("\"rules\" is not a key"), "{}", why(2));
         assert!(why(4).contains("not .yml"), "{}", why(4));
         assert!(why(6).contains("built-in"), "{}", why(6));
-        assert_eq!(all[5].sha, sha_of(PLAIN));
+        assert_eq!(all[5].sha, ledger::hex::sha256_hex(PLAIN));
         // By id: the built-in one is never the file of its name; a name that is no id finds nothing.
         assert!(load(&root, orgs::DEFAULT, BUILTIN).unwrap().builtin());
         assert!(load(&root, orgs::DEFAULT, "plain").unwrap().read.is_ok());

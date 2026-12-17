@@ -2,6 +2,7 @@
 
 mod agent_files;
 mod api;
+mod ask;
 mod backup;
 mod budgets;
 mod consent;
@@ -11,14 +12,18 @@ mod doctor;
 mod engine;
 mod first_project;
 mod folders;
+mod fsutil;
 mod hooks;
 mod keys;
 mod keys_cli;
 mod orgs;
 mod password;
+mod paths;
 mod record;
 mod settings;
 mod setup;
+#[cfg(test)]
+mod test_script;
 mod workflows;
 mod yaml;
 
@@ -33,10 +38,7 @@ pub fn home_folder(given: Option<String>) -> Result<PathBuf, String> {
         Some(_) => settings::Settings::load_from(None)?,
         None => settings::Settings::load()?,
     };
-    settings::home_folder(given, &settings).ok_or(
-        "no data folder: give --home DIR, set WORKROOM_HOME, or set home in the settings file"
-            .into(),
-    )
+    settings::home_folder(given, &settings).ok_or(paths::NO_DATA_FOLDER.into())
 }
 
 fn main() -> ExitCode {

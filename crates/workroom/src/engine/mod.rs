@@ -11,7 +11,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -53,6 +52,7 @@ mod mcp;
 mod messages;
 mod news;
 mod notices;
+mod org_files;
 mod orgs;
 mod probe;
 mod prompts;
@@ -143,7 +143,7 @@ fn task_state(c: &Connection, task_id: i64, state: &str, note: &str) -> Result<(
     workflows::follow_builtin(c, task_id, state)
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -348,19 +348,6 @@ fn has_conflict_markers(path: &Path) -> bool {
         && text.lines().any(|l| l.starts_with(">>>>>>> "))
 }
 
-/// A word of a command as a person can paste it into a shell.
-fn for_a_shell(word: &str) -> String {
-    if !word.is_empty()
-        && word
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "/._-+=,@%".contains(c))
-    {
-        word.to_string()
-    } else {
-        format!("'{}'", word.replace('\'', "'\\''"))
-    }
-}
-
 fn subject(task_id: i64) -> String {
     format!("task/{task_id}")
 }
@@ -378,16 +365,6 @@ fn slug(title: &str) -> String {
         }
     }
     out.trim_end_matches('-').to_string()
-}
-
-pub(crate) fn make_private_dir(dir: &Path) -> Result<(), String> {
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
-        .map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-        .map_err(|e| format!("cannot set {} to this user alone: {e}", dir.display()))
 }
 
 /// Write the settings that keep the sign-in from the agent's tools. The folder holds this one file and nothing else:
@@ -412,10 +389,13 @@ fn write_wall(home: &Path) -> Result<(), String> {
     {
         return Ok(());
     }
-    let new = home.join(".wall-settings.new");
-    std::fs::write(&new, text).map_err(fail)?;
-    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o600)).map_err(fail)?;
-    std::fs::rename(&new, &file).map_err(fail)
+    // Written beside the folder, not in it: the agent program reads every file it finds there.
+    let opts = crate::fsutil::WriteOpts {
+        private: true,
+        fsync: false,
+        temp_in: Some(home),
+    };
+    crate::fsutil::write_atomic(&file, text.as_bytes(), opts).map_err(fail)
 }
 
 /// What Workroom was started with.
@@ -428,7 +408,7 @@ pub struct Config {
     pub agents: crate::settings::Agents,
     /// The settings given on the command line (`--home`, `--port`), and every setting as this program started with
     /// it. The Settings panel compares the file with them to say what a restart would change: only where the page is
-    /// served from (`settings::AT_START`).
+    /// served from (`settings::Setting::at_start`).
     pub flags: Vec<(&'static str, String)>,
     pub settings_at_start: Vec<crate::settings::Resolved>,
 }
@@ -646,7 +626,7 @@ impl Engine {
             "commands",
             "sign-in",
         ] {
-            make_private_dir(&home.join(sub))?;
+            crate::fsutil::private_dir(&home.join(sub))?;
         }
         // A second name of an agent's sign-in that the last run left behind (it ended mid-turn) goes first.
         if let Ok(folders) = std::fs::read_dir(home.join("sign-in")) {
@@ -655,7 +635,7 @@ impl Engine {
             }
         }
         write_wall(&home)?;
-        let conn = db::open(&home.join("workroom.db"))?;
+        let conn = db::open(&crate::paths::db_file(&home))?;
         // The projects of the database, besides the file's own: no account's login folder is in one, or the start is
         // refused, as it is for a project of the file.
         let projects: Vec<PathBuf> = db::rows(&conn, "SELECT path FROM projects", [])?
@@ -663,8 +643,8 @@ impl Engine {
             .filter_map(|r| r["path"].as_str().map(PathBuf::from))
             .collect();
         crate::settings::logins_outside(&cfg.agents.accounts, &projects)?;
-        let store = Store::open(&home.join("workroom.db"))?;
-        let record = Record::new(home.join("record").join("ledger.ndjson"));
+        let store = Store::open(&crate::paths::db_file(&home))?;
+        let record = Record::new(crate::paths::record_file(&home));
         let agents = (
             Seen::of(&crate::settings::file_path().into_iter().collect::<Vec<_>>()),
             Arc::new(cfg.agents.clone()),
@@ -874,9 +854,7 @@ impl Engine {
         if now.0 == seen {
             return now.1.clone();
         }
-        let user_home = std::env::var_os("HOME")
-            .filter(|h| !h.is_empty())
-            .map(PathBuf::from);
+        let user_home = crate::paths::user_home();
         let read = crate::settings::Settings::load().and_then(|s| {
             crate::settings::check_all(&s, None)?;
             let agents = crate::settings::Agents::of(&s, user_home.as_deref(), &self.home)?;
@@ -1505,7 +1483,7 @@ impl Engine {
     }
 
     pub fn record_entries(&self, task_id: Option<i64>, limit: usize) -> R<Value> {
-        let path = self.home.join("record").join("ledger.ndjson");
+        let path = crate::paths::record_file(&self.home);
         let _lock = ledger::record::read_lock(&path);
         let text = match std::fs::read_to_string(&path) {
             Ok(t) => t,
@@ -1541,7 +1519,7 @@ impl Engine {
     /// The record's last word about consent. The record is read again only when it changed since the last reading:
     /// it is asked before every start of an agent, and it can be changed from a terminal while this program runs.
     fn consent_word(&self) -> Result<Option<crate::consent::Last>, String> {
-        let file = self.record_file();
+        let file = crate::paths::record_file(&self.home);
         let mut cached = lock(&self.consent_word);
         let seen = Seen::of(std::slice::from_ref(&file));
         if let Some((was, last)) = cached.as_ref() {
@@ -1588,18 +1566,7 @@ impl Engine {
     }
 
     fn facts(&self) -> crate::consent::Facts {
-        let agents = self.agents();
-        crate::consent::Facts::of(&agents.every, &self.home)
-            .with_sign_in_none(agents.sign_in_none)
-            .with_projects(&agents.projects, &agents.own)
-            .with_choices(&agents.choices)
-            .with_intake(agents.schedules_on, agents.hooks_run)
-            .with_messages(agents.messages_reach)
-            .with_mcp(&agents.mcp)
-    }
-
-    fn record_file(&self) -> PathBuf {
-        self.home.join("record").join("ledger.ndjson")
+        crate::consent::Facts::of_agents(&self.agents(), &self.home)
     }
 
     /// The same check as `workroom record verify`: the chain against itself and against the anchor copy. The page
@@ -1609,8 +1576,8 @@ impl Engine {
     /// entries added since are worked out (`whole` is false), and the answer is the one a check of everything gives.
     /// `fresh` checks every entry again, whatever.
     pub fn verify(&self, fresh: bool) -> R<Value> {
-        let file = self.record_file();
-        let db = self.home.join("workroom.db");
+        let file = crate::paths::record_file(&self.home);
+        let db = crate::paths::db_file(&self.home);
         let _lock = ledger::record::read_lock(&file);
         let seen = (
             Seen::of(std::slice::from_ref(&file)),
@@ -1653,8 +1620,8 @@ impl Engine {
     pub fn verify_command(&self) -> String {
         format!(
             "{} record verify --home {}",
-            for_a_shell(&self.cfg.program_bin.to_string_lossy()),
-            for_a_shell(&self.home.to_string_lossy())
+            agent::accounts::shell_word(&self.cfg.program_bin.to_string_lossy()),
+            agent::accounts::shell_word(&self.home.to_string_lossy())
         )
     }
 }
@@ -1725,6 +1692,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_walls_settings_are_private_and_written_beside_their_folder() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let home = std::env::temp_dir().join(format!("wr-wall-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("wall")).unwrap();
+        let file = home.join("wall").join("managed-settings.json");
+        // One that is wrong and open to others is replaced by one for this user alone.
+        std::fs::write(&file, "{}").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_wall(&home).unwrap();
+        assert_eq!(std::fs::metadata(&file).unwrap().mode() & 0o777, 0o600);
+        assert!(std::fs::read_to_string(&file).unwrap().contains("deny"));
+        // Nothing is left beside it, in its folder or in the data folder.
+        for dir in [home.join("wall"), home.clone()] {
+            let new: Vec<_> = std::fs::read_dir(&dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|n| n.ends_with(".new"))
+                .collect();
+            assert!(new.is_empty(), "{new:?}");
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
     fn a_name_whose_address_is_this_machine_is_the_page() {
         for host in [
             "localhost",
@@ -1777,14 +1769,6 @@ mod tests {
             subject_line("A verylongwordthatgoeson", 12),
             "A verylongwo…"
         );
-    }
-
-    #[test]
-    fn a_command_that_is_shown_can_be_pasted() {
-        assert_eq!(for_a_shell("/a/b-1.0/workroom"), "/a/b-1.0/workroom");
-        assert_eq!(for_a_shell("/a b/h"), "'/a b/h'");
-        assert_eq!(for_a_shell("/it's"), "'/it'\\''s'");
-        assert_eq!(for_a_shell(""), "''");
     }
 
     #[test]

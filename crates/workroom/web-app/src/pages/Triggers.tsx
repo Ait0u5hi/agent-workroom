@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  AlarmClock, AlertTriangle, Check, ChevronRight, CircleAlert, CircleCheck, Clock, Copy, Hand, KeyRound, Pencil, Play, Plus,
+  AlarmClock, AlertTriangle, ChevronRight, CircleAlert, CircleCheck, Clock, Hand, KeyRound, Pencil, Play, Plus,
   Settings as SettingsIcon, ShieldAlert, Trash2, Webhook, Workflow as WorkflowIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState, ErrorState, LoadingRows, Picker, useConfirm, type PickOption } from "@/components/workbench";
-import { act, api } from "@/lib/api";
+import { act, api, send } from "@/lib/api";
 import { queryClient } from "@/lib/query";
 import { useAppState } from "@/lib/appState";
 import { isChatProject } from "@/lib/chats";
@@ -18,7 +18,13 @@ import { useWorkflows, useWorkflowsLive, workflowPlace } from "@/lib/workflows";
 import { toast } from "@/shell/toast";
 import { openSettings } from "@/views/Settings";
 import { Page } from "./Page";
-import { Command, Field, FormDialog, ListCard, Pill, Refusal, RowMenu, TextInput, send, when, whole } from "./accounts-shared";
+import { ListCard, RowMenu } from "./accounts-shared";
+import { dateTime, rel, useNow } from "@/lib/time";
+import { whole } from "@/lib/figures";
+import { flowOf } from "@/lib/words";
+import { Pill } from "@/components/app/pill";
+import { CopyText } from "@/components/app/copy";
+import { Field, FormDialog, Refusal, TextInput } from "@/components/app/form";
 
 // Schedules and webhooks: what makes an item with nobody at the page (GET /api/schedules, GET /api/hooks). A schedule
 // is written in a workflow file and only shown here, with "Run now"; whether any fires is a setting of the machine.
@@ -55,7 +61,7 @@ export default function TriggersPage() {
   const schedules = useQuery<Schedules>({ queryKey: ["schedules"], refetchOnMount: "always", refetchInterval: 60_000, queryFn: () => api("GET", "/api/schedules") });
   const hooks = useQuery<Hooks>({ queryKey: ["hooks"], refetchOnMount: "always", queryFn: () => api("GET", "/api/hooks") });
   useWorkflowsLive(["schedules", "hooks"]);
-  const now = useNow();
+  const now = Math.floor(useNow(20_000) / 1000);
   const [all, setAll] = useState(false);
   const [editing, setEditing] = useState<{ hook: Hook | null } | null>(null);
   const [secret, setSecret] = useState<{ id: string; secret: string; said: string; replaced: boolean } | null>(null);
@@ -74,8 +80,7 @@ export default function TriggersPage() {
   const held: Held[] = useMemo(() => (st?.tasks ?? []).flatMap((t: Record<string, unknown>) => {
     const source = String(t.source ?? "");
     if (!source.startsWith("hook:") || ["merged", "discarded"].includes(String(t.state))) return [];
-    let flow: { waiting?: string; why?: string } = {};
-    try { flow = typeof t.flow === "string" && t.flow ? JSON.parse(t.flow) : (t.flow as typeof flow) ?? {}; } catch { flow = {}; }
+    const flow = flowOf(t);
     if (flow.waiting !== "held") return [];
     return [{ id: Number(t.id), title: String(t.title ?? ""), source, project_id: Number(t.project_id), org: String(t.org || "default"), created_ts: Number(t.created_ts), why: flow.why ?? "" }];
   }), [st]);
@@ -219,27 +224,8 @@ export default function TriggersPage() {
 
 // ------------------------------------------------------------------------------------------------- time
 
-/** The clock, read again every 20 seconds, for "in 3 h". */
-function useNow() {
-  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
-  useEffect(() => { const t = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 20_000); return () => clearInterval(t); }, []);
-  return now;
-}
-
-/** How far a time is from now, in short words: "in 3 h 20 min", "5 min ago". */
-export function rel(ts: number, now: number): string {
-  const d = ts - now, a = Math.abs(d);
-  if (a < 60) return d >= 0 ? "in under a minute" : "just now";
-  let words: string;
-  if (a < 3600) words = `${Math.floor(a / 60)} min`;
-  else if (a < 6 * 3600) { const h = Math.floor(a / 3600), m = Math.floor((a % 3600) / 60); words = m ? `${h} h ${m} min` : `${h} h`; }
-  else if (a < 48 * 3600) words = `${Math.round(a / 3600)} h`;
-  else words = `${Math.round(a / 86400)} days`;
-  return d >= 0 ? `in ${words}` : `${words} ago`;
-}
-
 /** A time in the person's own zone: "today, 09:00", "tomorrow, 09:00", or the day and the time. */
-export function localTime(ts: number): string {
+function localTime(ts: number): string {
   const t = new Date(ts * 1000), today = new Date();
   const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const hm = t.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
@@ -281,7 +267,7 @@ function ScheduleSwitch({ s }: { s: Schedules }) {
           <SettingsIcon className="size-4" /> Open Settings
         </Button>
         <span className="text-xs text-muted-foreground">or in a terminal:</span>
-        <Command text={`workroom config set ${s.setting} on`} className="min-w-0 max-w-full flex-1 sm:max-w-sm" />
+        <CopyText text={`workroom config set ${s.setting} on`} className="min-w-0 max-w-full flex-1 sm:max-w-sm" />
       </div>
     </div>
   );
@@ -343,7 +329,7 @@ function LastItem({ last }: { last: NonNullable<Last> }) {
       <a href={`#task-${last.id}`} className="min-w-0 max-w-full truncate font-medium text-foreground underline-offset-2 hover:underline focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title={last.title}>
         <span className="wb-num font-mono">#{last.id}</span> {last.title}
       </a>
-      <span>· {when(last.created_ts)} · {last.ended ? "ended" : "still open"}</span>
+      <span>· {dateTime(last.created_ts)} · {last.ended ? "ended" : "still open"}</span>
     </p>
   );
 }
@@ -446,23 +432,6 @@ function HookRow({ h, now, project, orgName, onEdit, onKey, onRemove }: {
         {h.last && <LastItem last={h.last} />}
       </div>
     </li>
-  );
-}
-
-/** A value to hand to another program, with a button that copies it. */
-function CopyText({ text, what, className, id }: { text: string; what: string; className?: string; id?: string }) {
-  const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1500); }
-    catch { toast(`The browser did not let the page copy. Select the ${what} and copy it yourself.`, true); }
-  };
-  return (
-    <div className={cn("flex min-w-0 items-center gap-2 rounded-lg bg-muted py-1 pl-3 pr-1", className)}>
-      <code id={id} data-slot="copy-text" className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap py-1 font-mono text-xs">{text}</code>
-      <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0 rounded-md" aria-label={copied ? "Copied" : `Copy the ${what}`} onClick={() => void copy()}>
-        {copied ? <Check className="size-4 text-wb-s-green" /> : <Copy className="size-4" />}
-      </Button>
-    </div>
   );
 }
 

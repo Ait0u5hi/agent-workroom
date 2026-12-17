@@ -106,131 +106,674 @@ use agent::mcp::McpServer;
 
 use toml_edit::{value, Array, DocumentMut, InlineTable, Item, Table};
 
-/// Every setting: its key in the file, the environment variable that wins over it, and what it is.
-pub const KEYS: [(&str, &str, &str); 22] = [
+/// What a setting's value is, and so how it is checked ([`check_value`]) and offered on the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    /// An absolute folder (`home`), checked when the data folder is found.
+    Folder,
+    /// An IP address of this machine ([`host`]).
+    Address,
+    /// A port number ([`port`]).
+    Port,
+    /// The word of an agent kind, read by [`AgentKind::parse`], which refuses another word with its own message when
+    /// [`check_all`] builds the agents. The page offers the kinds that run by themselves ([`Setting::choices`]).
+    Kind,
+    /// One of these words. The first word with no value set is the [`Setting::default`].
+    Word(&'static [&'static str]),
+    /// One of these words, read by the agent's rules (`agent::rules`), which refuse another word with their own
+    /// message when [`check_all`] builds the agents: the same message a start gives.
+    Rule(&'static [&'static str]),
+    /// A whole number from 0 to `most`, counted in `unit`; 0 means `zero`.
+    Count {
+        most: u64,
+        unit: &'static str,
+        zero: &'static str,
+    },
+    /// The ids of accounts, in order ([`fallback_ok`]).
+    Accounts,
+    /// A list, its items joined by this mark.
+    List(&'static str),
+    /// A word or a path, checked where it is used.
+    Text,
+}
+
+/// One setting: its key in the file, the environment variable that wins over it, what its value is, the value it has
+/// when nothing sets it, what it touches, its words on the page, and what it is in a sentence (`workroom config`,
+/// the page's help when it has none of its own, the README's table).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Setting {
+    pub key: &'static str,
+    pub var: &'static str,
+    pub shape: Shape,
+    /// The value it has when nothing sets it, where that is one value. Where it depends on something else (the
+    /// kind's program, the data folder's usual place) it is none, and `what` says it in words.
+    pub default: Option<&'static str>,
+    /// It changes what an agent can reach, run or do without asking: setting it shows "Before you start" again.
+    pub widening: bool,
+    /// A project can have its own value of it ([`PROJECT_KEYS`]).
+    pub project: bool,
+    /// It is set for one kind of agent program, and not taken by a project that runs another kind.
+    pub follows_kind: bool,
+    /// Its empty value means the default, not none.
+    pub empty_is_default: bool,
+    /// It is used only when Workroom starts: the data folder it opens and the address and port it listens on.
+    pub at_start: bool,
+    /// The page does not change it: the data folder holds the tasks and the record the page shows, and who may
+    /// reach the page is decided at the machine, not from a browser.
+    pub terminal_only: bool,
+    /// The page's section it is shown in ([`SECTIONS`]), its label there, and its line of help.
+    pub section: &'static str,
+    pub label: &'static str,
+    pub help: &'static str,
+    pub what: &'static str,
+}
+
+impl Setting {
+    const fn new(
+        key: &'static str,
+        var: &'static str,
+        shape: Shape,
+        what: &'static str,
+    ) -> Setting {
+        Setting {
+            key,
+            var,
+            shape,
+            default: None,
+            widening: false,
+            project: false,
+            follows_kind: false,
+            empty_is_default: false,
+            at_start: false,
+            terminal_only: false,
+            section: "general",
+            label: key,
+            help: what,
+            what,
+        }
+    }
+
+    const fn default(self, value: &'static str) -> Setting {
+        Setting {
+            default: Some(value),
+            ..self
+        }
+    }
+
+    const fn page(self, section: &'static str, label: &'static str, help: &'static str) -> Setting {
+        Setting {
+            section,
+            label,
+            help,
+            ..self
+        }
+    }
+
+    const fn widening(self) -> Setting {
+        Setting {
+            widening: true,
+            ..self
+        }
+    }
+
+    const fn project(self) -> Setting {
+        Setting {
+            project: true,
+            ..self
+        }
+    }
+
+    const fn follows_kind(self) -> Setting {
+        Setting {
+            follows_kind: true,
+            ..self
+        }
+    }
+
+    const fn empty_is_default(self) -> Setting {
+        Setting {
+            empty_is_default: true,
+            ..self
+        }
+    }
+
+    const fn at_start(self) -> Setting {
+        Setting {
+            at_start: true,
+            ..self
+        }
+    }
+
+    const fn terminal_only(self) -> Setting {
+        Setting {
+            terminal_only: true,
+            ..self
+        }
+    }
+
+    /// The words the page offers for it, when it has a few to choose from. For `agent.kind` they are the kinds that
+    /// run by themselves: Hermes Agent runs only as an account on a model server of the person's own, named in
+    /// `agent.kinds` (docs/agents.md), so `agent.kind` takes its word but the page does not offer it.
+    pub fn choices(&self) -> Option<Vec<&'static str>> {
+        match self.shape {
+            Shape::Word(words) | Shape::Rule(words) => Some(words.to_vec()),
+            Shape::Kind => Some(
+                AgentKind::ALL
+                    .into_iter()
+                    .filter(|k| !k.needs_model_server())
+                    .map(AgentKind::word)
+                    .collect(),
+            ),
+            _ => None,
+        }
+    }
+
+    /// Each choice's label on the page and its line of help, where the word alone would say little.
+    pub fn choice_labels(&self) -> Vec<(&'static str, &'static str, &'static str)> {
+        if self.shape == Shape::Kind {
+            return AgentKind::ALL
+                .into_iter()
+                .filter(|k| !k.needs_model_server())
+                .map(|k| match k {
+                    AgentKind::Claude => {
+                        (k.word(), k.name(), "The claude program, in its stream mode")
+                    }
+                    AgentKind::Antigravity => (k.word(), k.name(), "The agy program, through ACP"),
+                    AgentKind::Copilot => (k.word(), k.name(), "The copilot program, through ACP"),
+                    _ => (
+                        k.word(),
+                        "Another ACP agent",
+                        "Any program that speaks the Agent Client Protocol",
+                    ),
+                })
+                .collect();
+        }
+        CHOICE_LABELS
+            .iter()
+            .filter(|(key, _)| *key == self.key)
+            .flat_map(|(_, labels)| labels.iter().copied())
+            .collect()
+    }
+
+    /// A value's number, for a [`Shape::Count`]: a value that is not one, or is over the most, reads as the default.
+    fn count_of(&self, value: Option<&str>) -> u64 {
+        let most = match self.shape {
+            Shape::Count { most, .. } => most,
+            _ => 0,
+        };
+        let default = self.default.and_then(|d| d.parse().ok()).unwrap_or(0);
+        value
+            .filter(|v| !v.is_empty())
+            .map(|v| {
+                v.parse::<u64>()
+                    .ok()
+                    .filter(|n| *n <= most)
+                    .unwrap_or(default)
+            })
+            .unwrap_or(default)
+    }
+
+    /// A value's word, for a [`Shape::Word`]: unset or empty is the default, and a word that is not one of them is
+    /// none.
+    fn word_of(&self, value: Option<&str>) -> Option<&'static str> {
+        let words = match self.shape {
+            Shape::Word(words) => words,
+            _ => &[],
+        };
+        match value.filter(|v| !v.is_empty()) {
+            None => self
+                .default
+                .and_then(|d| words.iter().copied().find(|w| *w == d)),
+            Some(v) => words.iter().copied().find(|w| *w == v),
+        }
+    }
+}
+
+/// The sections of the page's Settings, in order: each one's name in [`Setting::section`] and its title.
+pub const SECTIONS: [(&str, &str); 5] = [
+    ("general", "General"),
+    ("agent", "Agent"),
+    ("network", "Network"),
+    ("rules", "Rules"),
+    ("advanced", "Files and projects"),
+];
+
+/// The labels and help of the words of a [`Shape::Word`] setting, as the page offers them.
+type Labels = &'static [(&'static str, &'static str, &'static str)];
+const CHOICE_LABELS: [(&str, Labels); 3] = [
     (
-        "home",
-        "WORKROOM_HOME",
-        "the data folder (default ~/.local/share/workroom)",
-    ),
-    (
-        "host",
-        "WORKROOM_HOST",
-        "the address the page listens on (default 127.0.0.1); any other asks browsers for a page password",
-    ),
-    (
-        "port",
-        "WORKROOM_PORT",
-        "the port of the page (default 7480)",
-    ),
-    (
-        "agent.kind",
-        "WORKROOM_AGENT_KIND",
-        "which agent program runs: claude, antigravity, copilot or acp (default claude)",
-    ),
-    (
-        "agent.kinds",
-        "WORKROOM_AGENT_KINDS",
-        "more agent programs a person may choose for a task, in place of agent.kind: claude, antigravity, copilot, or the id of an account ([accounts.ID]), split at commas (default none)",
-    ),
-    (
-        AGENT_DEFAULT,
-        "WORKROOM_AGENT_DEFAULT",
-        "what new work runs as when nobody chooses (a task, a quick chat, an item a webhook, a schedule or another item makes): agent.kind's program, or one agent.kinds names, by its word or account id (default: agent.kind's)",
-    ),
-    (
-        "agent.program",
-        "WORKROOM_AGENT_PROGRAM",
-        "the agent program (default: the kind's program found on PATH: claude, agy or copilot)",
-    ),
-    (
-        "agent.args",
-        "WORKROOM_AGENT_ARGS",
-        "for an ACP agent, the words that start its ACP mode, split at spaces (default: the kind's, such as `acp`)",
-    ),
-    (
-        "agent.login_file",
-        "WORKROOM_AGENT_LOGIN_FILE",
-        "its sign-in file, or `none` (default: the kind's, such as ~/.claude/.credentials.json, when it is there)",
-    ),
-    (
-        "agent.egress",
-        "WORKROOM_AGENT_EGRESS",
-        "the places an agent may reach, host:port,... (default: the kind's, api.anthropic.com:443 for claude; empty: none)",
-    ),
-    (
-        "agent.tools",
-        "WORKROOM_AGENT_TOOLS",
-        "folders with tools every agent may use, DIR:DIR..., shown read-only",
-    ),
-    (
-        "agent.extra_ro",
-        "WORKROOM_AGENT_EXTRA_RO",
-        "more read-only binds, SRC=DST,...",
-    ),
-    (
-        FALLBACK,
-        "WORKROOM_AGENT_FALLBACK",
-        "accounts in the order an item moves along when its account reaches its usage limit: an item on one of them goes on with the next that does not rest, in a new conversation in the same work; claude, antigravity, copilot or an account's id, split at commas (default none: an item waits for the reset)",
-    ),
-    (
-        QUIET_MINUTES,
-        "WORKROOM_AGENT_QUIET_MINUTES",
-        "how many minutes an agent's turn may go without a word from its program before Workroom ends it; time it waits for your answer does not count (default 30; 0: never)",
-    ),
-    (
-        BACKUP_KEEP,
-        "WORKROOM_BACKUP_KEEP",
-        "how many daily backups of Workroom's own data (its database, the record, the settings folder; not keys) to keep in the backups folder of the data folder (default 7; 0: none are made)",
-    ),
-    (
-        "rules.edits",
-        "WORKROOM_RULES_EDITS",
-        "when an agent asks to change a file: allow, ask or deny (default ask)",
-    ),
-    (
-        "rules.commands",
-        "WORKROOM_RULES_COMMANDS",
-        "when an agent asks to run a command: allow, ask or deny (default ask)",
-    ),
-    (
-        "rules.read_commands",
-        "WORKROOM_RULES_READ_COMMANDS",
-        "a command that only lists, reads or searches files (ls, cat, grep and the like): allow, or ask as rules.commands says (default allow)",
-    ),
-    (
-        "rules.other_tools",
-        "WORKROOM_RULES_OTHER_TOOLS",
-        "when an agent asks to use another tool: allow, ask or deny (default ask)",
-    ),
-    (
-        "intake.schedules",
-        "WORKROOM_INTAKE_SCHEDULES",
-        "whether the schedules written in workflow files make items by themselves: on or off (default off)",
-    ),
-    (
-        "intake.hooks_start",
-        "WORKROOM_INTAKE_HOOKS_START",
-        "an item a webhook made: wait (its first step's actions wait for you) or run (default wait)",
+        INTAKE_SCHEDULES,
+        &[
+            (
+                "off",
+                "Off",
+                "No schedule makes an item, at its time or by your hand",
+            ),
+            ("on", "On", "Each schedule makes its item at its time"),
+        ],
     ),
     (
         MESSAGES_REACH,
-        "WORKROOM_MESSAGES_REACH",
-        "which other items' agents an agent may message: project (every item of its project), family (the items its item made, made it, or were made beside it) or off (default project)",
+        &[
+            (
+                "project",
+                "Same project",
+                "The agent of every other open item of the same project",
+            ),
+            (
+                "family",
+                "Same family",
+                "Only the item that made this one, the items it made, and the items made beside it",
+            ),
+            ("off", "Off", "No agent is given the message tools"),
+        ],
+    ),
+    (
+        INTAKE_HOOKS_START,
+        &[
+            (
+                "wait",
+                "Wait for me",
+                "Its first step runs when you let it go",
+            ),
+            ("run", "Run", "Its first step runs at once, agents included"),
+        ],
     ),
 ];
 
-/// Settings with a few words to choose from, as the page offers them. The empty word is the default.
-pub const CHOICES: [(&str, &[&str]); 8] = [
-    ("agent.kind", &["claude", "antigravity", "copilot", "acp"]),
-    ("rules.edits", &["allow", "ask", "deny"]),
-    ("rules.commands", &["allow", "ask", "deny"]),
-    ("rules.read_commands", &["allow", "ask"]),
-    ("rules.other_tools", &["allow", "ask", "deny"]),
-    (INTAKE_SCHEDULES, &["off", "on"]),
-    (INTAKE_HOOKS_START, &["wait", "run"]),
-    (MESSAGES_REACH, &["project", "family", "off"]),
+const ALLOW_ASK_DENY: &[&str] = &["allow", "ask", "deny"];
+
+/// Every setting, in the order `workroom config list`, the page and the README show them.
+pub const SETTINGS: [Setting; 22] = [
+    Setting::new(
+        "home",
+        "WORKROOM_HOME",
+        Shape::Folder,
+        "the data folder (default $XDG_DATA_HOME/workroom, else ~/.local/share/workroom)",
+    )
+    .page(
+        "advanced",
+        "Data folder",
+        "Workroom's own data, one folder for all projects in the usual place on Linux: each task's working copy, the record of what happened, and its database.",
+    )
+    .empty_is_default()
+    .at_start()
+    .terminal_only(),
+    Setting::new(
+        "host",
+        "WORKROOM_HOST",
+        Shape::Address,
+        "the address the page listens on (default 127.0.0.1); any other asks browsers for a page password",
+    )
+    .default("127.0.0.1")
+    .page(
+        "general",
+        "Page address",
+        "Where the page listens. Any address other than this computer's own asks other browsers for the page password.",
+    )
+    .empty_is_default()
+    .at_start()
+    .terminal_only(),
+    Setting::new(
+        "port",
+        "WORKROOM_PORT",
+        Shape::Port,
+        "the port of the page (default 7480)",
+    )
+    .default("7480")
+    .page("general", "Port", "The port of the page.")
+    .empty_is_default()
+    .at_start(),
+    Setting::new(
+        "agent.kind",
+        "WORKROOM_AGENT_KIND",
+        Shape::Kind,
+        "which agent program runs: claude, antigravity, copilot or acp (default claude)",
+    )
+    .default("claude")
+    .page(
+        "agent",
+        "Kind of agent",
+        "Which agent program runs, and how Workroom talks to it.",
+    )
+    .widening()
+    .project()
+    .empty_is_default(),
+    Setting::new(
+        "agent.kinds",
+        "WORKROOM_AGENT_KINDS",
+        Shape::List(","),
+        "more agent programs a person may choose for a task, in place of agent.kind: claude, antigravity, copilot, or the id of an account ([accounts.ID]), split at commas (default none)",
+    )
+    .page(
+        "agent",
+        "More agents to choose for a task",
+        "Each one a person may pick in a new task instead, with its own sign-in and network list. Its program must be installed.",
+    )
+    .widening(),
+    Setting::new(
+        AGENT_DEFAULT,
+        "WORKROOM_AGENT_DEFAULT",
+        Shape::Text,
+        "what new work runs as when nobody chooses (a task, a quick chat, an item a webhook, a schedule or another item makes): agent.kind's program, or one agent.kinds names, by its word or account id (default: agent.kind's)",
+    )
+    .page(
+        "agent",
+        "New work runs as",
+        "What a task, quick chat, webhook or schedule item runs as when nobody chooses: the kind of agent above, or one of the more agents, by its word or account id. Empty: the kind of agent above. Accounts has a button for it.",
+    )
+    .empty_is_default(),
+    Setting::new(
+        "agent.program",
+        "WORKROOM_AGENT_PROGRAM",
+        Shape::Text,
+        "the agent program (default: the kind's program found on PATH: claude, agy or copilot)",
+    )
+    .page("agent", "Agent program", "The program each agent runs.")
+    .widening()
+    .follows_kind()
+    .empty_is_default(),
+    Setting::new(
+        "agent.args",
+        "WORKROOM_AGENT_ARGS",
+        Shape::List(" "),
+        "for an ACP agent, the words that start its ACP mode, split at spaces (default: the kind's, such as `acp`)",
+    )
+    .page(
+        "agent",
+        "Words that start its ACP mode",
+        "For an agent that speaks ACP. Split at spaces.",
+    )
+    .widening()
+    .follows_kind(),
+    Setting::new(
+        "agent.login_file",
+        "WORKROOM_AGENT_LOGIN_FILE",
+        Shape::Text,
+        "its sign-in file, or `none` (default: the kind's, such as ~/.claude/.credentials.json, when it is there)",
+    )
+    .page(
+        "agent",
+        "Sign-in file",
+        "The agent program's sign-in, shown to it read-only. none: no sign-in.",
+    )
+    .widening()
+    .follows_kind(),
+    Setting::new(
+        "agent.egress",
+        "WORKROOM_AGENT_EGRESS",
+        Shape::List(","),
+        "the places an agent may reach, host:port,... (default: the kind's, api.anthropic.com:443 for claude; empty: none)",
+    )
+    .page(
+        "network",
+        "Places agents may reach",
+        "Through a proxy run for each session. Everything else is refused.",
+    )
+    .widening()
+    .project()
+    .follows_kind(),
+    Setting::new(
+        "agent.tools",
+        "WORKROOM_AGENT_TOOLS",
+        Shape::List(":"),
+        "folders with tools every agent may use, DIR:DIR..., shown read-only",
+    )
+    .page(
+        "agent",
+        "Tool folders",
+        "Folders of tools every agent may use, read-only.",
+    )
+    .widening()
+    .project(),
+    Setting::new(
+        "agent.extra_ro",
+        "WORKROOM_AGENT_EXTRA_RO",
+        Shape::List(","),
+        "more read-only binds, SRC=DST,...",
+    )
+    .page(
+        "agent",
+        "More read-only folders",
+        "Other folders an agent sees, read-only, each as SOURCE=WHERE IT SEES IT.",
+    )
+    .widening()
+    .project(),
+    Setting::new(
+        FALLBACK,
+        "WORKROOM_AGENT_FALLBACK",
+        Shape::Accounts,
+        "accounts in the order an item moves along when its account reaches its usage limit: an item on one of them goes on with the next that does not rest, in a new conversation in the same work; claude, antigravity, copilot or an account's id, split at commas (default none: an item waits for the reset)",
+    )
+    .page(
+        "agent",
+        "Accounts to go on with at a usage limit",
+        "In order. An item whose account reached its usage limit goes on with the next one that is free, in a new conversation in the same work. None: it waits for the reset.",
+    ),
+    // Long enough by default for a build or a test run that prints nothing; a day at most.
+    Setting::new(
+        QUIET_MINUTES,
+        "WORKROOM_AGENT_QUIET_MINUTES",
+        Shape::Count {
+            most: 24 * 60,
+            unit: "minutes",
+            zero: "never",
+        },
+        "how many minutes an agent's turn may go without a word from its program before Workroom ends it; time it waits for your answer does not count (default 30; 0: never)",
+    )
+    .default("30")
+    .page(
+        "agent",
+        "Quiet turns end after",
+        "How many minutes an agent's turn may go without a word from its program before Workroom ends it. Time it waits for your answer does not count. 0: never.",
+    )
+    .empty_is_default(),
+    // A week by default; a year of days at most.
+    Setting::new(
+        BACKUP_KEEP,
+        "WORKROOM_BACKUP_KEEP",
+        Shape::Count {
+            most: 366,
+            unit: "backups",
+            zero: "none",
+        },
+        "how many daily backups of Workroom's own data (its database, the record, the settings folder; not keys) to keep in the backups folder of the data folder (default 7; 0: none are made)",
+    )
+    .default("7")
+    .page(
+        "advanced",
+        "Daily backups kept",
+        "How many daily backups of Workroom's own data (its database, the record and settings; not keys) stay in the backups folder of the data folder. 0: none are made.",
+    )
+    .empty_is_default(),
+    Setting::new(
+        "rules.edits",
+        "WORKROOM_RULES_EDITS",
+        Shape::Rule(ALLOW_ASK_DENY),
+        "when an agent asks to change a file: allow, ask or deny (default ask)",
+    )
+    .default("ask")
+    .page(
+        "rules",
+        "Changing a file",
+        "When an agent wants to change a file in its copy of the project.",
+    )
+    .widening()
+    .project()
+    .empty_is_default(),
+    Setting::new(
+        "rules.commands",
+        "WORKROOM_RULES_COMMANDS",
+        Shape::Rule(ALLOW_ASK_DENY),
+        "when an agent asks to run a command: allow, ask or deny (default ask)",
+    )
+    .default("ask")
+    .page(
+        "rules",
+        "Running a command",
+        "Tests, installs and scripts, inside the sandbox.",
+    )
+    .widening()
+    .project()
+    .empty_is_default(),
+    Setting::new(
+        "rules.read_commands",
+        "WORKROOM_RULES_READ_COMMANDS",
+        Shape::Rule(&["allow", "ask"]),
+        "a command that only lists, reads or searches files (ls, cat, grep and the like): allow, or ask as rules.commands says (default allow)",
+    )
+    .default("allow")
+    .page(
+        "rules",
+        "A command that only reads",
+        "Listing, reading and searching files (ls, cat, grep and the like). Ask: these follow the rule on commands.",
+    )
+    .widening()
+    .project()
+    .empty_is_default(),
+    Setting::new(
+        "rules.other_tools",
+        "WORKROOM_RULES_OTHER_TOOLS",
+        Shape::Rule(ALLOW_ASK_DENY),
+        "when an agent asks to use another tool: allow, ask or deny (default ask)",
+    )
+    .default("ask")
+    .page(
+        "rules",
+        "Other tools",
+        "Anything else an agent asks to use.",
+    )
+    .widening()
+    .project()
+    .empty_is_default(),
+    // The two of `intake` let work start with nobody at the page, so they widen.
+    Setting::new(
+        INTAKE_SCHEDULES,
+        "WORKROOM_INTAKE_SCHEDULES",
+        Shape::Word(&["off", "on"]),
+        "whether the schedules written in workflow files make items by themselves: on or off (default off)",
+    )
+    .default("off")
+    .page(
+        "general",
+        "Schedules",
+        "Whether the schedules written in workflow files make items by themselves on this machine.",
+    )
+    .widening()
+    .empty_is_default(),
+    Setting::new(
+        INTAKE_HOOKS_START,
+        "WORKROOM_INTAKE_HOOKS_START",
+        Shape::Word(&["wait", "run"]),
+        "an item a webhook made: wait (its first step's actions wait for you) or run (default wait)",
+    )
+    .default("wait")
+    .page(
+        "general",
+        "Items from webhooks",
+        "Whether an item a webhook made waits for you to let it go, or runs its first step by itself.",
+    )
+    .widening()
+    .empty_is_default(),
+    Setting::new(
+        MESSAGES_REACH,
+        "WORKROOM_MESSAGES_REACH",
+        Shape::Word(&["project", "family", "off"]),
+        "which other items' agents an agent may message: project (every item of its project), family (the items its item made, made it, or were made beside it) or off (default project)",
+    )
+    .default("project")
+    .page(
+        "agent",
+        "Messages between agents",
+        "Which other items' agents an agent at work may message. A message that asks for an answer starts that agent's turn; limits hold long chains for you. Widening it asks for your consent again.",
+    )
+    .widening()
+    .empty_is_default(),
 ];
+
+/// The setting of a key.
+pub fn setting(key: &str) -> Option<&'static Setting> {
+    SETTINGS.iter().find(|s| s.key == key)
+}
+
+/// What a list of [`SETTINGS`] is taken by: one of its flags.
+#[derive(Clone, Copy)]
+enum Flag {
+    Project,
+    FollowsKind,
+    EmptyIsDefault,
+}
+
+/// The keys (or, with `vars`, the variables) of the settings with a flag, in the order of [`SETTINGS`]. `N` is how
+/// many there are: a build with another number fails.
+const fn keys_where<const N: usize>(flag: Flag, vars: bool) -> [&'static str; N] {
+    let mut out = [""; N];
+    let (mut i, mut n) = (0, 0);
+    while i < SETTINGS.len() {
+        let s = &SETTINGS[i];
+        let has = match flag {
+            Flag::Project => s.project,
+            Flag::FollowsKind => s.follows_kind,
+            Flag::EmptyIsDefault => s.empty_is_default,
+        };
+        if has {
+            assert!(n < N, "more settings have this flag than the list holds");
+            out[n] = if vars { s.var } else { s.key };
+            n += 1;
+        }
+        i += 1;
+    }
+    assert!(n == N, "fewer settings have this flag than the list holds");
+    out
+}
+
+/// Settings a project can have of its own. Each takes the place of the setting of the same name for an agent that works
+/// on that project. The rest (the data folder, the port, the agent program and its sign-in) are the same for every
+/// project; a project that runs another kind of agent gets that kind's program and sign-in as they are found.
+pub const PROJECT_KEYS: [&str; 8] = keys_where(Flag::Project, false);
+
+/// What is set for one kind of agent program, and not taken by a project that runs another kind, by its variable.
+const FOLLOW_THE_KIND: [&str; 4] = keys_where(Flag::FollowsKind, true);
+
+/// Settings whose empty value means the default, not none.
+const EMPTY_IS_DEFAULT: [&str; 15] = keys_where(Flag::EmptyIsDefault, false);
+
+/// "a, b or c".
+fn or_list(words: &[&str]) -> String {
+    match words.split_last() {
+        Some((last, [])) => last.to_string(),
+        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+
+/// Is `v` a value the setting can have? Only what can be told from the value alone: a folder, a kind, a rule, a
+/// list of places is checked where it is used, in [`check_all`].
+fn check_value(s: &Setting, v: &str) -> Result<(), String> {
+    let key = s.key;
+    match s.shape {
+        Shape::Address => parse_host(v)
+            .map(|_| ())
+            .map_err(|why| format!("{key}: {why}")),
+        Shape::Port => v
+            .parse::<u16>()
+            .map(|_| ())
+            .map_err(|_| format!("{key} is not a port number: {v}")),
+        Shape::Accounts => fallback_ok(v).map_err(|why| format!("{key}: {why}")),
+        Shape::Count { most, unit, zero } => v
+            .parse::<u64>()
+            .ok()
+            .filter(|n| *n <= most)
+            .map(|_| ())
+            .ok_or(format!(
+                "{key} is a whole number of {unit} from 0 ({zero}) to {most}, not {v:?}"
+            )),
+        Shape::Word(words) if !words.contains(&v) => {
+            Err(format!("{key} is {}, not {v:?}", or_list(words)))
+        }
+        _ => Ok(()),
+    }
+}
 
 /// What new work runs as when nobody chooses ([`Agents::default_word`]): the agent every project runs, or one that
 /// `agent.kinds` offers. It widens nothing (each one it may name is offered already, and "Before you start" lists
@@ -249,17 +792,9 @@ pub const FALLBACK: &str = "agent.fallback";
 
 /// How long a turn may go without a line from its agent program before it is ended ([`Settings::quiet_secs`]).
 pub const QUIET_MINUTES: &str = "agent.quiet_minutes";
-/// What [`QUIET_MINUTES`] is when it is not set: long enough for a build or a test run that prints nothing.
-pub const QUIET_MINUTES_DEFAULT: u64 = 30;
-/// The most it may be: a day.
-pub const QUIET_MINUTES_MOST: u64 = 24 * 60;
 
 /// How many daily backups of Workroom's own data are kept ([`Settings::backup_keep`], `backup.rs`); 0 makes none.
 pub const BACKUP_KEEP: &str = "backup.keep";
-/// What [`BACKUP_KEEP`] is when it is not set: a week.
-pub const BACKUP_KEEP_DEFAULT: usize = 7;
-/// The most it may be: a year of days.
-pub const BACKUP_KEEP_MOST: usize = 366;
 
 /// Whether the schedules of workflow files fire. Off unless the person turns it on, on this machine: an
 /// organization's folder that was copied here starts nothing by being here.
@@ -267,48 +802,6 @@ pub const INTAKE_SCHEDULES: &str = "intake.schedules";
 /// Whether an item a webhook made runs its first step's actions by itself (`run`) or waits for the person
 /// (`wait`, the default): what such an item holds was written outside.
 pub const INTAKE_HOOKS_START: &str = "intake.hooks_start";
-
-/// Settings that change what an agent can reach, run or do without asking. Setting one shows "Before you start"
-/// again. The two of `intake` let work start with nobody at the page.
-pub const WIDENING: [&str; 15] = [
-    "agent.kind",
-    "agent.kinds",
-    "agent.program",
-    "agent.args",
-    "agent.login_file",
-    "agent.egress",
-    "agent.tools",
-    "agent.extra_ro",
-    "rules.edits",
-    "rules.commands",
-    "rules.read_commands",
-    "rules.other_tools",
-    INTAKE_SCHEDULES,
-    INTAKE_HOOKS_START,
-    MESSAGES_REACH,
-];
-
-/// Settings a project can have of its own. Each takes the place of the setting of the same name for an agent that works
-/// on that project. The rest (the data folder, the port, the agent program and its sign-in) are the same for every
-/// project; a project that runs another kind of agent gets that kind's program and sign-in as they are found.
-pub const PROJECT_KEYS: [&str; 8] = [
-    "agent.kind",
-    "agent.egress",
-    "agent.tools",
-    "agent.extra_ro",
-    "rules.edits",
-    "rules.commands",
-    "rules.read_commands",
-    "rules.other_tools",
-];
-
-/// What is set for one kind of agent program, and not taken by a project that runs another kind.
-const FOLLOW_THE_KIND: [&str; 4] = [
-    "WORKROOM_AGENT_PROGRAM",
-    "WORKROOM_AGENT_ARGS",
-    "WORKROOM_AGENT_LOGIN_FILE",
-    "WORKROOM_AGENT_EGRESS",
-];
 
 /// The table of the file that holds the projects' own settings, one table per project folder.
 const PROJECTS: &str = "projects";
@@ -402,35 +895,16 @@ const MCP: &str = "mcp";
 /// program in the sandbox, or `url` for a remote server. None of them is for a key or a header.
 pub const MCP_KEYS: [&str; 4] = ["command", "args", "env", "url"];
 
-/// Settings whose empty value means the default, not none.
-const EMPTY_IS_DEFAULT: [&str; 15] = [
-    QUIET_MINUTES,
-    AGENT_DEFAULT,
-    BACKUP_KEEP,
-    INTAKE_SCHEDULES,
-    MESSAGES_REACH,
-    INTAKE_HOOKS_START,
-    "agent.kind",
-    "home",
-    "host",
-    "port",
-    "agent.program",
-    "rules.edits",
-    "rules.commands",
-    "rules.read_commands",
-    "rules.other_tools",
-];
-
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }
 
 fn key_of_env(var: &str) -> Option<&'static str> {
-    KEYS.iter().find(|(_, v, _)| *v == var).map(|(k, _, _)| *k)
+    SETTINGS.iter().find(|s| s.var == var).map(|s| s.key)
 }
 
 fn env_of_key(key: &str) -> Option<&'static str> {
-    KEYS.iter().find(|(k, _, _)| *k == key).map(|(_, v, _)| *v)
+    setting(key).map(|s| s.var)
 }
 
 /// Where the settings file is.
@@ -489,7 +963,7 @@ pub const RETIRED: [&str; 1] = ["rules.finish_unreviewed"];
 /// A file with a key this program does not know, or a value that is not plain, is refused as a whole: a typo
 /// must not quietly leave a setting at its default.
 fn check_doc(doc: &DocumentMut, path: &Path) -> Result<(), String> {
-    let known = |k: &str| KEYS.iter().any(|(key, _, _)| *key == k) || RETIRED.contains(&k);
+    let known = |k: &str| setting(k).is_some() || RETIRED.contains(&k);
     for (name, item) in doc.iter() {
         if name == PROJECTS {
             check_projects(item, path)?;
@@ -904,11 +1378,12 @@ impl Settings {
         self.file_value(key).map(|v| (v, Source::File))
     }
 
-    /// Every setting in the order of `KEYS`, with what decided it. `flags` are the settings given on the command line
+    /// Every setting in the order of `SETTINGS`, with what decided it. `flags` are the settings given on the command line
     /// (`--home`, `--port`), which win over everything else.
     pub fn resolve(&self, flags: &[(&'static str, String)]) -> Vec<Resolved> {
-        KEYS.iter()
-            .map(|(key, _, _)| {
+        SETTINGS
+            .iter()
+            .map(|Setting { key, .. }| {
                 let (value, by) = match flags.iter().find(|(k, _)| k == key) {
                     Some((_, v)) => (Some(v.clone()), "flag"),
                     None => match self.get(key) {
@@ -1169,7 +1644,7 @@ impl Settings {
 
     /// Are the schedules of workflow files on, on this machine?
     pub fn schedules_on(&self) -> bool {
-        self.get(INTAKE_SCHEDULES).is_some_and(|(v, _)| v == "on")
+        self.word(INTAKE_SCHEDULES) == Some("on")
     }
 
     /// The accounts of [`FALLBACK`], in order. A list the file check would refuse reads as none.
@@ -1183,45 +1658,38 @@ impl Settings {
     /// How many seconds a turn may go without a line from its agent program before it is ended, 0 for never
     /// ([`QUIET_MINUTES`]). A value the file check would refuse reads as the default.
     pub fn quiet_secs(&self) -> u64 {
-        let minutes = match self.get(QUIET_MINUTES).map(|(v, _)| v) {
-            Some(v) if !v.is_empty() => v
-                .parse::<u64>()
-                .ok()
-                .filter(|m| *m <= QUIET_MINUTES_MOST)
-                .unwrap_or(QUIET_MINUTES_DEFAULT),
-            _ => QUIET_MINUTES_DEFAULT,
-        };
-        minutes * 60
+        self.count(QUIET_MINUTES) * 60
     }
 
     /// How many daily backups to keep, 0 for none ([`BACKUP_KEEP`]). A value the file check would refuse reads as
     /// the default.
     pub fn backup_keep(&self) -> usize {
-        match self.get(BACKUP_KEEP).map(|(v, _)| v) {
-            Some(v) if !v.is_empty() => v
-                .parse::<usize>()
-                .ok()
-                .filter(|n| *n <= BACKUP_KEEP_MOST)
-                .unwrap_or(BACKUP_KEEP_DEFAULT),
-            _ => BACKUP_KEEP_DEFAULT,
-        }
+        self.count(BACKUP_KEEP) as usize
+    }
+
+    /// The number a [`Shape::Count`] setting is: a value the file check would refuse reads as its default.
+    fn count(&self, key: &str) -> u64 {
+        let v = self.get(key).map(|(v, _)| v);
+        setting(key).map_or(0, |s| s.count_of(v.as_deref()))
+    }
+
+    /// The word a [`Shape::Word`] setting is, its default when it is not set; none for a word the file check would
+    /// refuse.
+    fn word(&self, key: &str) -> Option<&'static str> {
+        let v = self.get(key).map(|(v, _)| v);
+        setting(key).and_then(|s| s.word_of(v.as_deref()))
     }
 
     /// Which agents an agent may message: `project`, `family` or `off` ([`MESSAGES_REACH`]). A word that is not one
-    /// of them is refused where the file is checked; here it reads as `off`, the narrowest.
+    /// of them is refused where the file is checked ([`check_all`]); one written into the file by hand reads as
+    /// `off`, the narrowest.
     pub fn messages_reach(&self) -> &'static str {
-        match self.get(MESSAGES_REACH).map(|(v, _)| v) {
-            None => "project",
-            Some(v) if v.is_empty() || v == "project" => "project",
-            Some(v) if v == "family" => "family",
-            Some(_) => "off",
-        }
+        self.word(MESSAGES_REACH).unwrap_or("off")
     }
 
     /// Does an item a webhook made run its first step's actions by itself?
     pub fn hooks_run(&self) -> bool {
-        self.get(INTAKE_HOOKS_START)
-            .is_some_and(|(v, _)| v == "run")
+        self.word(INTAKE_HOOKS_START) == Some("run")
     }
 
     /// The word schedules name each project by, by the project's folder.
@@ -1612,10 +2080,12 @@ impl Settings {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
         }
-        let new = path.with_extension(format!("toml.{}.new", std::process::id()));
-        std::fs::write(&new, self.doc.to_string())
-            .and_then(|_| std::fs::rename(&new, &path))
-            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        crate::fsutil::write_atomic(
+            &path,
+            self.doc.to_string().as_bytes(),
+            crate::fsutil::WriteOpts::PLAIN,
+        )
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
         Ok(path)
     }
 }
@@ -1691,38 +2161,11 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
             settings.get(key).map(|(v, _)| v)
         }
     };
-    if let Some(h) = pick("host").filter(|h| !h.is_empty()) {
-        parse_host(&h).map_err(|why| format!("host: {why}"))?;
-    }
-    if let Some(p) = pick("port").filter(|p| !p.is_empty()) {
-        p.parse::<u16>()
-            .map_err(|_| format!("port is not a port number: {p}"))?;
-    }
-    if let Some(f) = pick(FALLBACK).filter(|f| !f.is_empty()) {
-        fallback_ok(&f).map_err(|why| format!("{FALLBACK}: {why}"))?;
-    }
-    if let Some(m) = pick(QUIET_MINUTES).filter(|m| !m.is_empty()) {
-        m.parse::<u64>()
-            .ok()
-            .filter(|m| *m <= QUIET_MINUTES_MOST)
-            .ok_or(format!(
-                "{QUIET_MINUTES} is a whole number of minutes from 0 (never) to {QUIET_MINUTES_MOST}, not {m:?}"
-            ))?;
-    }
-    if let Some(n) = pick(BACKUP_KEEP).filter(|n| !n.is_empty()) {
-        n.parse::<usize>()
-            .ok()
-            .filter(|n| *n <= BACKUP_KEEP_MOST)
-            .ok_or(format!(
-                "{BACKUP_KEEP} is a whole number of backups from 0 (none) to {BACKUP_KEEP_MOST}, not {n:?}"
-            ))?;
-    }
-    for (key, words) in [
-        (INTAKE_SCHEDULES, ["off", "on"]),
-        (INTAKE_HOOKS_START, ["wait", "run"]),
-    ] {
-        if let Some(v) = pick(key).filter(|v| !v.is_empty() && !words.contains(&v.as_str())) {
-            return Err(format!("{key} is {} or {}, not {v:?}", words[0], words[1]));
+    // What can be told from each value alone, in the order of the table. The data folder, the agent's kind and
+    // rules, and the lists of places are checked below, where they are used.
+    for s in &SETTINGS {
+        if let Some(v) = pick(s.key).filter(|v| !v.is_empty()) {
+            check_value(s, &v)?;
         }
     }
     let home = pick("home")
@@ -1736,7 +2179,7 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
             home.display()
         ));
     }
-    let user_home = env("HOME").filter(|s| !s.is_empty()).map(PathBuf::from);
+    let user_home = crate::paths::user_home();
     let global = |name: &str| match key_of_env(name) {
         Some(key) => pick(key),
         None => env(name),
@@ -2498,7 +2941,7 @@ fn usage() -> ExitCode {
     eprintln!("       workroom config schedules");
     eprintln!("       workroom config hooks");
     eprintln!("settings:");
-    for (key, var, what) in KEYS {
+    for Setting { key, var, what, .. } in SETTINGS {
         eprintln!("  {key:<18} {what}\n  {:<18} (environment: {var})", "");
     }
     eprintln!(
@@ -2558,7 +3001,7 @@ pub fn main(args: &[String]) -> ExitCode {
             }
         }
         ["list"] => {
-            for (key, var, _) in KEYS {
+            for Setting { key, var, .. } in SETTINGS {
                 match settings.get(key) {
                     Some((v, Source::Environment)) => {
                         println!("{key} = {}   (from {var})", shown(&v))
@@ -3018,7 +3461,7 @@ fn orgs_main(settings: &Settings) -> ExitCode {
         eprintln!("workroom config: no place for organizations: set HOME or WORKROOM_CONFIG");
         return ExitCode::FAILURE;
     };
-    let user_home = env("HOME").filter(|s| !s.is_empty()).map(PathBuf::from);
+    let user_home = crate::paths::user_home();
     let accounts = home_folder(None, settings)
         .ok_or_else(|| "no data folder: set home".to_string())
         .and_then(|data| {
@@ -3109,7 +3552,7 @@ fn change(settings: &mut Settings, key: &str, new: Option<&str>) -> ExitCode {
             {
                 println!("note: {var} is set in this environment, and it wins over the file");
             }
-            if ["home", "host", "port"].contains(&key) {
+            if setting(key).is_some_and(|s| s.at_start) {
                 println!("A running Workroom uses it from its next start.");
             } else {
                 println!("{LIVE_NOTE}");
@@ -3300,7 +3743,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(s.file_value("rules.edits"), None);
-        assert!(!KEYS.iter().any(|(k, _, _)| RETIRED.contains(k)));
+        assert!(!SETTINGS.iter().any(|s| RETIRED.contains(&s.key)));
         assert!(!PROJECT_KEYS.iter().any(|k| RETIRED.contains(k)));
     }
 
@@ -3455,7 +3898,7 @@ mod tests {
         assert!(!odd.schedules_on() && !odd.hooks_run());
         for key in [INTAKE_SCHEDULES, INTAKE_HOOKS_START] {
             assert!(
-                WIDENING.contains(&key),
+                setting(key).is_some_and(|s| s.widening),
                 "{key} shows Before you start again"
             );
             assert!(
@@ -3489,7 +3932,7 @@ mod tests {
     fn a_flag_wins_and_every_setting_says_what_decided_it() {
         let s = from("port = 7500\n[agent]\ntools = \"/opt/node\"\n").unwrap();
         let r = s.resolve(&[("home", "/srv/w".into())]);
-        assert_eq!(r.len(), KEYS.len());
+        assert_eq!(r.len(), SETTINGS.len());
         let at = |k: &str| r.iter().find(|x| x.key == k).unwrap().clone();
         assert_eq!(
             (at("home").value.as_deref(), at("home").by),
@@ -4384,8 +4827,8 @@ mod tests {
             schedules_on: false,
             hooks_run: false,
             messages_reach: "project",
-            quiet_secs: QUIET_MINUTES_DEFAULT * 60,
-            backup_keep: BACKUP_KEEP_DEFAULT,
+            quiet_secs: 30 * 60,
+            backup_keep: 7,
             fallback: Vec::new(),
             mcp: vec![],
             sign_in_none: false,
@@ -4883,18 +5326,21 @@ mod tests {
 
     #[test]
     fn every_key_has_one_variable() {
-        for (key, var, _) in KEYS {
+        for Setting { key, var, .. } in SETTINGS {
             assert_eq!(env_of_key(key), Some(var));
             assert_eq!(key_of_env(var), Some(key));
         }
-        for w in WIDENING {
-            assert!(env_of_key(w).is_some(), "{w}");
-        }
         for k in PROJECT_KEYS {
-            assert!(WIDENING.contains(&k), "a project's own setting widens: {k}");
+            assert!(
+                setting(k).is_some_and(|s| s.widening),
+                "a project's own setting widens: {k}"
+            );
         }
-        for (key, _) in CHOICES {
-            assert!(env_of_key(key).is_some(), "{key}");
+        for (key, _) in CHOICE_LABELS {
+            assert!(
+                setting(key).is_some_and(|s| matches!(s.shape, Shape::Word(_))),
+                "{key}"
+            );
         }
         // The agent's rules are read by these names.
         for kind in agent::rules::Kind::ALL {
@@ -4904,6 +5350,245 @@ mod tests {
         assert_eq!(
             env_of_key("rules.read_commands"),
             Some(agent::rules::READ_COMMANDS_VAR)
+        );
+    }
+
+    #[test]
+    fn the_lists_the_table_makes_are_the_ones_it_replaced() {
+        let keys = |f: fn(&Setting) -> bool| -> Vec<&str> {
+            SETTINGS.iter().filter(|s| f(s)).map(|s| s.key).collect()
+        };
+        assert_eq!(
+            keys(|s| s.widening),
+            [
+                "agent.kind",
+                "agent.kinds",
+                "agent.program",
+                "agent.args",
+                "agent.login_file",
+                "agent.egress",
+                "agent.tools",
+                "agent.extra_ro",
+                "rules.edits",
+                "rules.commands",
+                "rules.read_commands",
+                "rules.other_tools",
+                INTAKE_SCHEDULES,
+                INTAKE_HOOKS_START,
+                MESSAGES_REACH,
+            ]
+        );
+        assert_eq!(
+            PROJECT_KEYS.join(", "),
+            "agent.kind, agent.egress, agent.tools, agent.extra_ro, rules.edits, rules.commands, \
+             rules.read_commands, rules.other_tools"
+        );
+        assert_eq!(
+            FOLLOW_THE_KIND,
+            [
+                "WORKROOM_AGENT_PROGRAM",
+                "WORKROOM_AGENT_ARGS",
+                "WORKROOM_AGENT_LOGIN_FILE",
+                "WORKROOM_AGENT_EGRESS"
+            ]
+        );
+        let mut empty = EMPTY_IS_DEFAULT.to_vec();
+        empty.sort();
+        assert_eq!(
+            empty,
+            [
+                "agent.default",
+                "agent.kind",
+                "agent.program",
+                "agent.quiet_minutes",
+                "backup.keep",
+                "home",
+                "host",
+                "intake.hooks_start",
+                "intake.schedules",
+                "messages.reach",
+                "port",
+                "rules.commands",
+                "rules.edits",
+                "rules.other_tools",
+                "rules.read_commands",
+            ]
+        );
+        assert_eq!(keys(|s| s.at_start), ["home", "host", "port"]);
+        assert_eq!(keys(|s| s.terminal_only), ["home", "host"]);
+        let choices: Vec<(&str, Vec<&str>)> = SETTINGS
+            .iter()
+            .filter_map(|s| s.choices().map(|c| (s.key, c)))
+            .collect();
+        assert_eq!(
+            choices,
+            [
+                (
+                    "agent.kind",
+                    vec!["claude", "antigravity", "copilot", "acp"]
+                ),
+                ("rules.edits", vec!["allow", "ask", "deny"]),
+                ("rules.commands", vec!["allow", "ask", "deny"]),
+                ("rules.read_commands", vec!["allow", "ask"]),
+                ("rules.other_tools", vec!["allow", "ask", "deny"]),
+                (INTAKE_SCHEDULES, vec!["off", "on"]),
+                (INTAKE_HOOKS_START, vec!["wait", "run"]),
+                (MESSAGES_REACH, vec!["project", "family", "off"]),
+            ]
+        );
+        // Hermes Agent is a kind agent.kind takes, but runs only as an account: the page does not offer it.
+        assert!(AgentKind::parse(Some("hermes")).is_ok());
+        assert_eq!(
+            check_value(setting("agent.kind").unwrap(), "hermes"),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn every_default_is_a_value_its_setting_takes_and_its_sentence_says_it() {
+        for s in &SETTINGS {
+            let Some(d) = s.default else { continue };
+            check_value(s, d).unwrap_or_else(|why| panic!("{}: {why}", s.key));
+            if let Some(words) = s.choices() {
+                assert!(words.contains(&d), "{}: {d}", s.key);
+            }
+            assert!(
+                s.what.contains(&format!("(default {d}")),
+                "{}: its sentence says another default than {d}: {}",
+                s.key,
+                s.what
+            );
+            assert!(SECTIONS.iter().any(|(k, _)| *k == s.section), "{}", s.key);
+        }
+        assert_eq!(
+            setting("port").unwrap().default,
+            Some(crate::api::DEFAULT_PORT.to_string().as_str())
+        );
+        // The data folder's default is where `home_folder` looks: $XDG_DATA_HOME first.
+        assert!(setting("home")
+            .unwrap()
+            .what
+            .contains("$XDG_DATA_HOME/workroom, else ~/.local/share/workroom"));
+        // What the accessors read when nothing is set is the table's default.
+        let none = from("").unwrap();
+        if std::env::var_os("WORKROOM_AGENT_QUIET_MINUTES").is_none() {
+            assert_eq!(none.quiet_secs(), 30 * 60);
+        }
+        if std::env::var_os("WORKROOM_BACKUP_KEEP").is_none() {
+            assert_eq!(none.backup_keep(), 7);
+        }
+        // A number over the most reads as the default too, as the file check would refuse it.
+        let over = from("[agent]\nquiet_minutes = \"1441\"\n[backup]\nkeep = \"367\"\n").unwrap();
+        if std::env::var_os("WORKROOM_AGENT_QUIET_MINUTES").is_none() {
+            assert_eq!(over.quiet_secs(), 30 * 60);
+        }
+        if std::env::var_os("WORKROOM_BACKUP_KEEP").is_none() {
+            assert_eq!(over.backup_keep(), 7);
+        }
+    }
+
+    #[test]
+    fn messages_reach_is_one_of_its_words_and_another_is_refused() {
+        if std::env::var_os("WORKROOM_MESSAGES_REACH").is_some() {
+            return;
+        }
+        let t = AccountCli::new();
+        assert_eq!(t.settings().messages_reach(), "project");
+        // `workroom config set` refuses a word that is not one of them, and writes nothing.
+        let before = t.text();
+        let mut s = t.settings();
+        assert_eq!(
+            change(&mut s, MESSAGES_REACH, Some("everyone")),
+            ExitCode::FAILURE
+        );
+        assert_eq!(t.text(), before);
+        let mut s = t.settings();
+        s.put(MESSAGES_REACH, Some("everyone"));
+        assert_eq!(
+            check_all(&s, Some(MESSAGES_REACH)).unwrap_err(),
+            "messages.reach is project, family or off, not \"everyone\""
+        );
+        for word in ["project", "family", "off", ""] {
+            let mut s = t.settings();
+            s.put(MESSAGES_REACH, Some(word));
+            check_all(&s, Some(MESSAGES_REACH)).unwrap();
+        }
+        // One written into the file by hand is read as the narrowest.
+        let mut s = t.settings();
+        s.put(MESSAGES_REACH, Some("everyone"));
+        assert_eq!(s.messages_reach(), "off");
+        s.put(MESSAGES_REACH, Some("family"));
+        assert_eq!(s.messages_reach(), "family");
+        s.put(MESSAGES_REACH, Some(""));
+        assert_eq!(s.messages_reach(), "project");
+    }
+
+    #[test]
+    fn every_setting_with_words_to_choose_refuses_another_when_saved() {
+        let t = AccountCli::new();
+        for one in SETTINGS.iter().filter(|s| s.choices().is_some()) {
+            if std::env::var_os(one.var).is_some() {
+                continue;
+            }
+            let mut s = t.settings();
+            s.put(one.key, Some("sometimes"));
+            let why = check_all(&s, Some(one.key)).unwrap_err();
+            assert!(why.contains(one.key), "{}: {why}", one.key);
+        }
+        for one in SETTINGS
+            .iter()
+            .filter(|s| matches!(s.shape, Shape::Count { .. }))
+        {
+            let mut s = t.settings();
+            s.put(one.key, Some("many"));
+            let why = check_all(&s, Some(one.key)).unwrap_err();
+            assert!(why.contains("whole number"), "{}: {why}", one.key);
+        }
+    }
+
+    /// The README's table of settings, made from [`SETTINGS`].
+    fn readme_table() -> String {
+        let mut out = String::from(
+            "| Setting | Variable | What it is | A project may set it |\n|---|---|---|---|\n",
+        );
+        for s in &SETTINGS {
+            let mut what = s.what.chars();
+            let first = what.next().map(|c| c.to_uppercase().to_string());
+            out.push_str(&format!(
+                "| `{}` | `{}` | {}{} |{}|\n",
+                s.key,
+                s.var,
+                first.unwrap_or_default(),
+                what.as_str(),
+                if s.project { " yes " } else { " " }
+            ));
+        }
+        out
+    }
+
+    /// The README's table of settings is the one [`SETTINGS`] makes. `WORKROOM_WRITE_README=1 cargo test -p workroom
+    /// readme_says` writes it there.
+    #[test]
+    fn readme_says_every_setting_as_the_table_does() {
+        const START: &str = "<!-- settings: made from SETTINGS in crates/workroom/src/settings.rs; WORKROOM_WRITE_README=1 cargo test -p workroom readme_says writes it -->\n";
+        const END: &str = "<!-- end of settings -->";
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../README.md");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let (Some(a), Some(b)) = (text.find(START), text.find(END)) else {
+            panic!("README.md has no settings table between {START:?} and {END:?}");
+        };
+        // Blank lines around it, so the comments are blocks of their own beside the table.
+        let made = format!("\n{}\n", readme_table());
+        let now = &text[a + START.len()..b];
+        if now != made && std::env::var_os("WORKROOM_WRITE_README").is_some() {
+            let new = format!("{}{START}{made}{}", &text[..a], &text[b..]);
+            std::fs::write(&path, new).unwrap();
+            return;
+        }
+        assert_eq!(
+            now, made,
+            "README.md's settings table is not the one SETTINGS makes: WORKROOM_WRITE_README=1 cargo test -p workroom \
+             readme_says writes it"
         );
     }
 

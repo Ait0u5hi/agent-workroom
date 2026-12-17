@@ -3,11 +3,15 @@ import { useQuery } from "@tanstack/react-query";
 import { BarChart3, CircleAlert, CircleCheck, Gauge, Pencil, Plus, Trash2, Unlock, OctagonX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DataTable, EmptyState, ErrorState, LoadingRows, Picker, StatGrid, useConfirm, type Column, type PickOption } from "@/components/workbench";
-import { api } from "@/lib/api";
+import { api, send } from "@/lib/api";
 import { useOrgs } from "@/lib/org";
+import { useAccounts, useBudgets, type Budget, type BudgetStatus as Status } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
-import { compact, dollars, Field, FormDialog, ListCard, Pill, ProblemNote, Refusal, RowMenu, Segmented, TextInput, send, whole } from "./accounts-shared";
+import { ListCard, ProblemNote, RowMenu } from "./accounts-shared";
+import { amount, bare, compact, dollars, PERIOD_WORDS, scopeWords, whole } from "@/lib/figures";
+import { Pill } from "@/components/app/pill";
+import { Field, FormDialog, Refusal, Segmented, TextInput } from "@/components/app/form";
 
 // Usage and budgets: what the meter holds, added up (GET /api/usage), and the limits checked before each turn
 // (GET /api/budgets). Figures are what the agent programs reported: a turn that reported nothing is counted beside the
@@ -20,17 +24,6 @@ type Row = {
   turns_without_tokens: number;
 };
 type UsageAnswer = { by: string; since: number; tz?: string | null; usage: Row[]; note: string };
-type Unmeasured = { account: string; turns: number; why: string };
-type Status = {
-  spent: number | null; percent: number | null; state: "ok" | "warn" | "stopped" | "allowed"; turns: number;
-  period_end_shown?: string | null; period_start_shown?: string | null; allowed_turns_left: number; unmeasured: Unmeasured[];
-};
-type Budget = Partial<Status> & {
-  id: string; scope: string; measure: "usd" | "tokens" | "turns"; limit: number; period: "day" | "week" | "month" | "total";
-  tz: string | null; warn_at: number; in_words: string; cannot_measure?: string; problem?: string;
-  items?: (Status & { item: number })[];
-};
-type Budgets = { budgets: Budget[]; problem: string | null; keys: string[] };
 
 type Period = "today" | "7" | "30";
 type By = "account" | "org" | "model" | "item" | "day";
@@ -186,23 +179,8 @@ function Breakdown({ by, setBy, q, periodWords }: { by: By; setBy: (b: By) => vo
 
 // ------------------------------------------------------------------------------------------------- budgets
 
-/** A figure without its unit, for "X of Y units". */
-const bare = (m: Budget["measure"], n: number | null | undefined) =>
-  n === null || n === undefined ? "—" : m === "usd" ? dollars(n) : whole(Math.round(n));
-const amount = (m: Budget["measure"], n: number | null | undefined) =>
-  n === null || n === undefined ? "—" : m === "usd" ? dollars(n) : m === "tokens" ? `${whole(Math.round(n))} tokens` : `${whole(Math.round(n))} turns`;
-function scopeWords(scope: string, orgName: (id: string) => string): string {
-  if (scope === "item") return "Each work item";
-  const [kind, rest] = [scope.slice(0, scope.indexOf(":")), scope.slice(scope.indexOf(":") + 1)];
-  if (kind === "account") return `Account ${rest}`;
-  if (kind === "org") return `Organization ${orgName(rest)}`;
-  if (kind === "workflow") return `Workflow ${rest}`;
-  return scope;
-}
-const PERIOD_WORDS: Record<Budget["period"], string> = { day: "a day", week: "a week", month: "a month", total: "in all" };
-
 function BudgetList() {
-  const q = useQuery<Budgets>({ queryKey: ["budgets"], refetchOnMount: "always", queryFn: () => api("GET", "/api/budgets") });
+  const q = useBudgets({ refetchOnMount: "always" });
   const orgs = useOrgs().data?.orgs ?? [];
   const orgName = (id: string) => orgs.find((o) => o.id === id)?.name ?? id;
   const [editing, setEditing] = useState<{ budget: Budget | null } | null>(null);
@@ -360,7 +338,7 @@ function BudgetDialog({ budget, onClose }: { budget: Budget | null; onClose: () 
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const set = <K extends keyof BForm>(k: K, v: BForm[K]) => setF((s) => ({ ...s, [k]: v }));
-  const accounts = useQuery<{ accounts: { id: string; label: string; kind_name: string }[] }>({ queryKey: ["accounts"], queryFn: () => api("GET", "/api/accounts") });
+  const accounts = useAccounts();
   const orgs = useOrgs().data?.orgs ?? [];
   const workflows = useQuery<{ workflows: { id: string; name: string }[] }>({
     queryKey: ["budget-workflows", f.org], enabled: f.scopeKind === "workflow" && !!f.org,

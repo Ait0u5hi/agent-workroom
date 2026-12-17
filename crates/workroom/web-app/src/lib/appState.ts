@@ -1,10 +1,11 @@
 import { useSyncExternalStore } from "react";
 import { api } from "./api";
 import { getConsent, loadConsent } from "./consent";
+import { later } from "./soon";
 
 // /api/state: the projects, the tasks, the agent and its rules. Read when the page opens, again soon after each live
 // event that changes it, and again after each action the person takes.
-export type AppState = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+type AppState = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 let state: AppState = null;
 const fns = new Set<() => void>();
 export function setAppState(st: AppState) { state = st; for (const fn of fns) fn(); }
@@ -22,8 +23,4 @@ export async function loadState(): Promise<AppState> {
   return st;
 }
 // Several events in a row ask for the state once.
-let timer: ReturnType<typeof setTimeout> | undefined;
-export function reloadSoon() {
-  clearTimeout(timer);
-  timer = setTimeout(() => loadState().catch(() => {}), 120);
-}
+export const reloadSoon = later(() => loadState().catch(() => {}), { ms: 120, mode: "debounce" }).soon;

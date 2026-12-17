@@ -10,4 +10,5 @@ pub mod mcp;
 pub mod reading;
 pub mod rules;
 pub mod server;
+pub mod slug;
 pub mod wall;

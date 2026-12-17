@@ -1,59 +1,39 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { KeyRound, LogIn, Pencil, Plus, Server, ShieldCheck, ShieldOff, Trash2, CircleHelp, CircleCheck, CircleAlert, CircleDashed, Hourglass } from "lucide-react";
+import { KeyRound, LogIn, Pencil, Plus, Server, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { AgentAvatar, EmptyState, ErrorState, LoadingRows, Picker, useConfirm, type PickOption } from "@/components/workbench";
-import { api } from "@/lib/api";
+import { choiceLabel, settingWords, useSettingWords } from "@/lib/settingWords";
 import { useOrgs } from "@/lib/org";
+import { useAccounts, useAgentPrograms, useAgentsOf, type NamedAgent as Named, type Program } from "@/lib/queries";
+import { programOption, readiness, signedIn, wayOf, type Account, type Quota, type Way } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
-import {
-  Command, ConsentNote, Field, FormDialog, ListCard, Pill, ProblemNote, Refusal, RowMenu, Segmented, TextInput, restEnds, send, when, whole,
-} from "./accounts-shared";
+import { ListCard, ProblemNote, RowMenu } from "./accounts-shared";
+import { ConsentNote } from "@/components/app/consent";
+import { dateTime } from "@/lib/time";
+import { whole } from "@/lib/figures";
+import { Pill } from "@/components/app/pill";
+import { CopyText } from "@/components/app/copy";
+import { Field, FormDialog, NAME_FIRST, Refusal, Segmented, TextInput } from "@/components/app/form";
+import { send } from "@/lib/api";
 
 // Accounts: the logins, API keys and model servers agents run as (GET /api/accounts). A sign-in is the person's own, in
 // their own terminal: the page shows the command and never asks for a password. A key goes to /key and is never shown
 // back: only whether one is set, for which place, and its last four characters.
 
-type Key = { set: boolean; usable: boolean; last4?: string; set_at?: number; host?: string; port?: number; header?: string; why?: string };
-type Quota = { name?: string; used?: number; limit?: number; remaining?: number; used_percent?: number; remaining_fraction?: number; resets?: number | string };
-type Usage = {
-  known: boolean; why?: string; source?: string; signed_in?: boolean; method?: string | null; expires?: string | null;
-  quotas?: Quota[]; server_answers?: boolean; status?: number; ok?: boolean; connects?: boolean;
-};
-export type Account = {
-  id: string; label: string; kind: string; kind_name: string; default: boolean; program: string | null; found: boolean;
-  version: string | null; version_error: string | null; login_dir: string | null; sign_in_file: string | null;
-  signed_in: "yes" | "no" | "unknown" | "none"; base_url: string | null; model: string | null; api: string | null;
-  key_header: string | null; context_tokens: number | null; key: Key | null; usage: Usage; sign_in_method: string | null;
-  expires: string | null; sign_in_unknown_why: string | null; sign_in_command: string | null; offered: boolean;
-  always_offered: boolean;
-  /** What new work runs as when nobody chooses (agent.default, else the agent every project runs). */
-  new_work_default?: boolean;
-  /** Agents get no sign-in of it (agent.login_file is none), whatever its program says of this machine. */
-  sign_in_hidden?: boolean;
-  /** Until when it rests after reaching its usage limit (Unix seconds), and the limit's window; null when it does not. */
-  resting_until?: number | null; resting_kind?: string | null;
-};
-type Accounts = { accounts: Account[]; consent_needed: boolean; problem: string | null; kinds: { kind: string; name: string; login_dir_variable: string | null }[] };
-type Program = { kind: string; name: string; found: boolean; version: string | null };
-type NamedAgent = { id: string; name: string; kind: string; account: string; org: string };
+type NamedAgent = Pick<Named, "id" | "name" | "kind" | "account"> & { org: string };
 
-/** How an account reaches its model: a sign-in of the person's own, an API key, or a model server. */
-type Way = "signin" | "key" | "server";
-const wayOf = (a: Pick<Account, "api" | "key_header" | "key" | "base_url">): Way =>
-  a.api || a.key_header || a.key ? "key" : a.base_url ? "server" : "signin";
 const WAY: Record<Way, { words: string; icon: typeof LogIn; about: string }> = {
   signin: { words: "Sign-in", icon: LogIn, about: "A program you sign in to with your own plan, in your own terminal." },
   key: { words: "API key", icon: KeyRound, about: "A provider’s key, or a gateway of your own. The key is kept outside every sandbox." },
   server: { words: "Model server on this machine", icon: Server, about: "Your own server that speaks Anthropic’s Messages API, such as llama.cpp’s server." },
 };
-const KEYS = [["accounts"], ["agent-programs"], ["state"]];
+const KEYS = [["accounts"], ["agent-programs"]];
 
 export default function AccountsPage() {
-  const q = useQuery<Accounts>({ queryKey: ["accounts"], refetchOnMount: "always", queryFn: () => api("GET", "/api/accounts") });
-  const programs = useQuery<{ agents: Program[] }>({ queryKey: ["agent-programs"], queryFn: () => api("GET", "/api/agent-programs") });
+  const q = useAccounts({ refetchOnMount: "always" });
+  const programs = useAgentPrograms();
   const agents = useNamedAgents();
   const [dialog, confirm] = useConfirm();
   const [editing, setEditing] = useState<{ account: Account | null } | null>(null);
@@ -63,7 +43,7 @@ export default function AccountsPage() {
   const shown = all.filter((a) => !(a.default && !a.found));
   const missing = all.filter((a) => a.default && !a.found);
   const groups = (["signin", "key", "server"] as Way[]).map((w) => ({ way: w, rows: shown.filter((a) => wayOf(a) === w) })).filter((g) => g.rows.length);
-  const users = (a: Account) => (agents.data ?? []).filter((n) => n.account === a.id || (a.default && !n.account && n.kind === a.kind));
+  const users = (a: Account) => agents.filter((n) => n.account === a.id || (a.default && !n.account && n.kind === a.kind));
 
   const remove = async (a: Account) => {
     const yes = await confirm({
@@ -133,15 +113,7 @@ export default function AccountsPage() {
 
 /** Every named agent of every organization, with the account it runs as: who uses an account. */
 function useNamedAgents() {
-  const orgs = useOrgs().data?.orgs ?? [];
-  const ids = orgs.map((o) => o.id);
-  return useQuery<NamedAgent[]>({
-    queryKey: ["accounts-agents", ids], enabled: ids.length > 0, refetchOnMount: "always",
-    queryFn: async () => (await Promise.all(ids.map(async (org) => {
-      const r = await api<{ agents: NamedAgent[] }>("GET", `/api/orgs/${encodeURIComponent(org)}/agents`).catch(() => ({ agents: [] as NamedAgent[] }));
-      return r.agents.map((a) => ({ ...a, org }));
-    }))).flat(),
-  });
+  return useAgentsOf((useOrgs().data?.orgs ?? []).map((o) => o.id), { refetchOnMount: "always" });
 }
 
 function AccountRow({ a, users, onEdit, onRemove, onKey, onRemoveKey }: {
@@ -173,7 +145,7 @@ function AccountRow({ a, users, onEdit, onRemove, onKey, onRemoveKey }: {
           <Detail a={a} way={way} />
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-2 md:grid md:justify-items-start md:gap-1.5"><StateBadge a={a} way={way} /><Offered a={a} /></div>
+      <div className="flex flex-wrap items-center gap-2 md:grid md:justify-items-start md:gap-1.5"><StateBadge a={a} /><Offered a={a} /></div>
       <Reported a={a} way={way} />
       <UsedBy users={users} />
       {actions.length > 0 ? (
@@ -182,7 +154,7 @@ function AccountRow({ a, users, onEdit, onRemove, onKey, onRemoveKey }: {
       {needsSignIn && (
         <div className="md:col-span-5">
           <p className="mb-1.5 text-xs text-muted-foreground">Sign it in from a terminal on the machine Workroom runs on. Workroom never sees your password.</p>
-          <Command text={a.sign_in_command!} className="max-w-2xl" />
+          <CopyText text={a.sign_in_command!} className="max-w-2xl" />
         </div>
       )}
     </li>
@@ -240,25 +212,9 @@ function Detail({ a, way }: { a: Account; way: Way }) {
   return <div className="mt-1 truncate font-mono text-xs text-muted-foreground" title={bits.join(" · ")}>{bits.join(" · ")}</div>;
 }
 
-function StateBadge({ a, way }: { a: Account; way: Way }) {
-  if (!a.found) return <Pill icon={CircleDashed} title={a.version_error ?? undefined}>Program not found</Pill>;
-  if (a.resting_until) return <Pill tone="amber" icon={Hourglass} title={`It reached its usage limit${a.resting_kind ? ` (${a.resting_kind})` : ""}. No turn starts on it until then, and a turn the limit cut starts again by itself.`}>Resting until {restEnds(a.resting_until)}</Pill>;
-  if (way === "signin") {
-    if (a.sign_in_hidden) return <Pill tone="amber" icon={CircleAlert} title={a.sign_in_unknown_why ?? undefined}>No sign-in for agents</Pill>;
-    if (a.signed_in === "yes") return <Pill tone="green" icon={CircleCheck} title={a.sign_in_method ?? undefined}>Signed in</Pill>;
-    if (a.signed_in === "no") return <Pill tone="amber" icon={CircleAlert}>Not signed in</Pill>;
-    return <Pill icon={CircleHelp} title={a.sign_in_unknown_why ?? "The program has no command that says whether it is signed in."}>Can’t tell</Pill>;
-  }
-  if (way === "key") {
-    const k = a.key;
-    if (k?.usable) return <Pill tone="green" icon={ShieldCheck} title={k.set_at ? `Set ${when(k.set_at)}` : undefined}>Key set{k.last4 ? ` ··${k.last4}` : ""}</Pill>;
-    if (k?.set) return <Pill tone="red" icon={CircleAlert} title={k.why}>Key not usable</Pill>;
-    return <Pill tone="amber" icon={CircleAlert}>No key yet</Pill>;
-  }
-  const u = a.usage;
-  if (u.server_answers) return <Pill tone={u.ok ? "green" : "amber"} icon={u.ok ? CircleCheck : CircleAlert} title={u.source}>{u.ok ? "Server answers" : `Server said ${u.status}`}</Pill>;
-  if (u.connects !== undefined) return <Pill tone={u.connects ? "green" : "red"} icon={u.connects ? CircleCheck : CircleAlert} title={u.why}>{u.connects ? "Port open" : "No connection"}</Pill>;
-  return <Pill tone="red" icon={CircleAlert} title={u.why}>Not answering</Pill>;
+function StateBadge({ a }: { a: Account }) {
+  const r = readiness(a);
+  return <Pill tone={r.tone} icon={r.icon} title={r.why || undefined}>{r.words}</Pill>;
 }
 
 /** What the account says of its own use: a plan's quotas, a sign-in's expiry, or why nothing is known. */
@@ -298,7 +254,7 @@ function QuotaLine({ q }: { q: Quota }) {
           <div className={cn("h-full rounded-full", pct >= 100 ? "bg-wb-s-red" : pct >= 80 ? "bg-wb-s-amber" : "bg-primary")} style={{ width: `${Math.min(100, pct)}%` }} />
         </div>
       )}
-      {q.resets !== undefined && <div className="mt-0.5">Starts again {typeof q.resets === "number" ? when(q.resets) : q.resets}</div>}
+      {q.resets !== undefined && <div className="mt-0.5">Starts again {typeof q.resets === "number" ? dateTime(q.resets) : q.resets}</div>}
     </li>
   );
 }
@@ -353,7 +309,7 @@ function bodyOf(f: Form): Record<string, string | number> {
 /** What is missing before the server is asked, in words; the server still checks the rest and says what it refuses. */
 function missingIn(f: Form): Partial<Record<keyof Form, string>> {
   const out: Partial<Record<keyof Form, string>> = {};
-  if (!f.label.trim() && !f.id.trim()) out.label = "Give it a name.";
+  if (!f.label.trim() && !f.id.trim()) out.label = NAME_FIRST;
   if (f.way === "signin" && f.kind === "acp" && !f.program.trim()) out.program = "Say which program: an ACP agent has no usual name.";
   if (f.way === "server" || (f.way === "key" && f.keyMode === "gateway")) {
     if (!f.base_url.trim()) out.base_url = "Give the server’s address, such as http://127.0.0.1:8010.";
@@ -364,15 +320,18 @@ function missingIn(f: Form): Partial<Record<keyof Form, string>> {
   return out;
 }
 
+// An ACP agent of any other program, in the server's words for it, as Settings offers it.
+const acpKind = (): PickOption => {
+  const [label, help] = choiceLabel(settingWords("agent.kind"), "acp");
+  return { value: "acp", label, description: help || undefined };
+};
 const signinKinds = (programs: Program[]): PickOption[] => [
-  ...["claude", "copilot", "antigravity"].map((k) => {
-    const p = programs.find((x) => x.kind === k);
-    return { value: k, label: p?.name ?? k, description: p ? (p.found ? `Found${p.version ? `: ${p.version}` : ""}` : "Not found on this machine") : undefined };
-  }),
-  { value: "acp", label: "Another ACP agent", description: "Any program that speaks the Agent Client Protocol" },
+  ...["claude", "copilot", "antigravity"].map((k) => { const p = programs.find((x) => x.kind === k); return programOption(k, p?.name ?? k, p); }),
+  acpKind(),
 ];
 
 function AccountDialog({ account, programs, current, onClose }: { account: Account | null; programs: Program[]; current?: Account; onClose: () => void }) {
+  useSettingWords();
   const editing = account !== null;
   const start = useMemo(() => (account ? formOf(account) : blank), [account]);
   const [f, setF] = useState<Form>(start);
@@ -384,7 +343,7 @@ function AccountDialog({ account, programs, current, onClose }: { account: Accou
   const [offer, setOffer] = useState(true);
   // New work runs as it when what it runs as now cannot run: no account yet, or one that is not signed in for agents.
   // A person with a working sign-in keeps it unless they say otherwise.
-  const currentReady = !!current && (current.signed_in === "yes" || current.signed_in === "none");
+  const currentReady = !!current && signedIn(current);
   const [useIt, setUseIt] = useState(!currentReady);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((s) => ({ ...s, [k]: v }));
   const missing = tried ? missingIn(f) : {};
@@ -427,7 +386,7 @@ function AccountDialog({ account, programs, current, onClose }: { account: Accou
           <div className="grid gap-2">
             <p className="text-sm font-semibold">Now sign it in</p>
             <p className="text-sm text-muted-foreground">Run this in a terminal on the machine Workroom runs on. The program asks for your sign-in itself; Workroom never sees it.</p>
-            <Command text={done.command} />
+            <CopyText text={done.command} />
           </div>
         )}
         {done.keyNote && <p className="text-sm text-muted-foreground">{done.keyNote}</p>}
@@ -562,7 +521,7 @@ function KeyDialog({ account, onClose }: { account: Account; onClose: () => void
       title={`${k?.set ? "Replace" : "Set"} the key of ${account.label}`} submit="Keep key"
       description={<>It is sent only to <span className="font-mono">{k?.host ? `${k.host}:${k.port}` : account.base_url}</span>, by Workroom, outside the sandbox. The agent never holds it, and no page shows it again.</>}>
       {k?.set && (
-        <p className="text-sm text-muted-foreground">Now: a key{k.last4 ? <> ending in <span className="font-mono">{k.last4}</span></> : null}{k.set_at ? `, set ${when(k.set_at)}` : ""}{k.usable ? "." : `, not usable: ${k.why}`}</p>
+        <p className="text-sm text-muted-foreground">Now: a key{k.last4 ? <> ending in <span className="font-mono">{k.last4}</span></> : null}{k.set_at ? `, set ${dateTime(k.set_at)}` : ""}{k.usable ? "." : `, not usable: ${k.why}`}</p>
       )}
       <Field label="Key" error={tried && !key.trim() ? "Paste the key." : null} hint="One word of 8 to 512 characters. Give the account a key with a spending limit, made for this use.">
         {(p) => <TextInput {...p} name="key" type="password" mono autoComplete="new-password" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} />}

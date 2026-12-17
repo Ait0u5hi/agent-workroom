@@ -363,7 +363,7 @@ impl Engine {
             "workroom",
             "check.run",
             json!({"check": cid, "by": by, "command": command, "head": head, "state": end.state, "exit_code": end.exit_code,
-                   "duration_ms": ms, "why": clip(&end.why, 600), "output_sha256": ledger_sha(&output)}),
+                   "duration_ms": ms, "why": clip(&end.why, 600), "output_sha256": ledger::hex::sha256_hex(&output)}),
         );
         self.emit(
             task_id,
@@ -424,7 +424,7 @@ impl Engine {
             why,
         };
         let dir = self.home.join("checks").join(format!("c{cid}"));
-        if let Err(e) = make_private_dir(&dir) {
+        if let Err(e) = crate::fsutil::private_dir(&dir) {
             return failed(e);
         }
         let mut start = Start::new(Backend::Bwrap, "check", &dir, &self.cfg.fence_bin);
@@ -710,12 +710,12 @@ impl Engine {
             return Err("the worktree has no commit".into());
         }
         let (copy, index) = self.check_copy_paths(key);
-        make_private_dir(&copy)?;
+        crate::fsutil::private_dir(&copy)?;
         if worktree::check_copy(worktree, head, &copy, &index).is_ok() {
             return Ok(copy);
         }
         self.drop_check_copy(key);
-        make_private_dir(&copy)?;
+        crate::fsutil::private_dir(&copy)?;
         worktree::check_copy(worktree, head, &copy, &index)?;
         Ok(copy)
     }
@@ -861,14 +861,6 @@ fn carry_in(worktree: &Path, copy: &Path, carry: &[String]) -> Vec<String> {
         });
     }
     said
-}
-
-pub(super) fn ledger_sha(text: &str) -> String {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }
 
 #[cfg(test)]

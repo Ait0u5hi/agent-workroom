@@ -36,11 +36,7 @@ impl Engine {
             return Ok(row["id"].as_i64().unwrap_or(0));
         }
         let dir = self.home.join("chats");
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&dir)
-            .map_err(|e| no(500, format!("{}: {e}", dir.display())))?;
+        crate::fsutil::private_dir(&dir).map_err(|e| no(500, e))?;
         let repo = match worktree::inspect(&dir) {
             Ok(r) => r,
             Err(_) => worktree::start_tracking(&dir, "Quick chats start here").map_err(|e| {

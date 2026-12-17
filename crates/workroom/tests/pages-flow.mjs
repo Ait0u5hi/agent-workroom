@@ -2,10 +2,10 @@
 // again after its agent ended with no outcome; Move to another step; and an outcome chosen with a reason, which is
 // given to the next agent.
 //   node pages-flow.mjs WORKROOM [PICTURE-FOLDER]
-import { startWorkroom, sleep } from "./kitpage.mjs";
+import { startWorkroom, sleep, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-flow");
-const { b, ok, get, post } = w;
+const { b, ok, get, post, pick } = w;
 const pid = w.project.id;
 const FLOW = `schema: 1
 id: make-and-look
@@ -37,16 +37,6 @@ steps:
     category: done
 `;
 const flowOf = async (id) => (await get(`/api/tasks/${id}`)).workflow;
-const waitFor = async (fn, what, ms = 30000) => {
-  for (let t = 0; t < ms; t += 200) { if (await fn()) return; await sleep(200); }
-  throw new Error(`waited for ${what}`);
-};
-async function pick(css, words) {
-  await b.click(`${css} button`);
-  await b.until(`[...document.querySelectorAll('[data-slot=command-item]')].some((e) => e.innerText.split('\\n')[0].trim() === ${JSON.stringify(words)})`, `${words} in the menu`);
-  await b.evaluate(`[...document.querySelectorAll('[data-slot=command-item]')].find((e) => e.innerText.split('\\n')[0].trim() === ${JSON.stringify(words)}).click()`);
-  await sleep(200);
-}
 const moves = async (id) => (await get(`/api/record?task=${id}`)).entries.filter((e) => e.action === "task.move");
 
 try {

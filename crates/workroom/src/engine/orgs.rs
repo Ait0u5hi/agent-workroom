@@ -7,7 +7,7 @@
 
 use serde_json::{json, Value};
 
-use super::agents_page::SAVING;
+use super::agents_page::SAVING_ORG_FILES;
 use super::*;
 use crate::agent_files;
 use crate::orgs::{self, Org, DEFAULT};
@@ -41,14 +41,7 @@ pub(super) fn usable(id: &str) -> R<Org> {
     })
 }
 
-/// The record's `file` for a problem: the file's place inside the settings folder, which names nothing of the
-/// machine.
-fn inside(root: &Path, file: &Path) -> String {
-    file.strip_prefix(root)
-        .unwrap_or(file)
-        .to_string_lossy()
-        .into_owned()
-}
+use super::org_files::{cannot_remove, inside, FileEntry};
 
 impl Engine {
     /// The organization a project belongs to. The quick chats' own project is in the built-in one.
@@ -175,7 +168,7 @@ impl Engine {
             notes: text("notes").replace("\r\n", "\n"),
         };
         org.check().map_err(|why| no(400, why))?;
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_ORG_FILES);
         let dir = orgs::folder_of(&root, &id);
         // A folder with an org.md is an organization. One without is what a removal leaves when the person keeps
         // other files there (or a folder made by hand): the new organization is made in it, with those files.
@@ -188,17 +181,16 @@ impl Engine {
         detail["org"] = json!(id);
         detail["file"] = json!(inside(&root, &file));
         detail["reused"] = json!(reused);
-        if let Err(e) = self.rec("person", "org.add", &format!("org/{id}"), detail) {
-            let _ = std::fs::remove_file(&file);
+        let entry = FileEntry {
+            action: "org.add",
+            subject: &format!("org/{id}"),
+            detail,
+        };
+        if let Err(refused) = self.record_written(&file, None, entry) {
             for d in ["agents", "workflows", ""] {
                 let _ = std::fs::remove_dir(dir.join(d));
             }
-            return Err(no(
-                500,
-                format!(
-                    "the change could not be written to the record ({e}), so it was taken back"
-                ),
-            ));
+            return Err(refused);
         }
         Ok(json!({
             "ok": true,
@@ -216,7 +208,7 @@ impl Engine {
     /// left out stays as it is. The built-in organization gets its `org.md` the first time.
     pub fn change_org(&self, id: &str, body: &Value) -> R<Value> {
         let root = root()?;
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_ORG_FILES);
         let was = usable(id)?;
         let pick = |k: &str, was: &str| match body.get(k) {
             Some(v) => v.as_str().unwrap_or("").trim().replace("\r\n", "\n"),
@@ -238,23 +230,15 @@ impl Engine {
         let mut detail = org.json();
         detail["org"] = json!(id);
         detail["file"] = json!(inside(&root, &file));
-        if let Err(e) = self.rec("person", "org.change", &format!("org/{id}"), detail) {
-            let undone = match &before {
-                Some(text) => std::fs::write(&file, text).is_ok(),
-                None => std::fs::remove_file(&file).is_ok(),
-            };
-            return Err(no(
-                500,
-                format!(
-                    "the change could not be written to the record ({e}), so it {}",
-                    if undone {
-                        "was taken back"
-                    } else {
-                        "is in the file but NOT in the record"
-                    }
-                ),
-            ));
-        }
+        self.record_written(
+            &file,
+            before.as_deref(),
+            FileEntry {
+                action: "org.change",
+                subject: &format!("org/{id}"),
+                detail,
+            },
+        )?;
         Ok(json!({"ok": true, "org": org.json()}))
     }
 
@@ -272,7 +256,7 @@ impl Engine {
         if !orgs::id_ok(id) {
             return Err(no(404, format!("there is no organization {id:?}")));
         }
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_ORG_FILES);
         let dir = orgs::folder_of(&root, id);
         // One whose org.md is wrong can still be removed: only a folder that is not there is not found.
         if !dir.is_dir() {
@@ -307,18 +291,16 @@ impl Engine {
             "org": id,
             "files": kept.iter().map(|(f, text)| json!({"file": inside(&root, f), "text": text})).collect::<Vec<_>>(),
         });
-        // The record first: a removal that is not in it does not happen.
-        self.rec("person", "org.remove", &format!("org/{id}"), detail)
-            .map_err(|e| {
-                no(
-                    500,
-                    format!("the change could not be written to the record ({e}), so nothing was removed"),
-                )
-            })?;
-        for (file, _) in &kept {
-            std::fs::remove_file(file)
-                .map_err(|e| no(500, format!("cannot remove {}: {e}", file.display())))?;
-        }
+        let files: Vec<&PathBuf> = kept.iter().map(|(f, _)| f).collect();
+        self.remove_recorded(
+            &files,
+            FileEntry {
+                action: "org.remove",
+                subject: &format!("org/{id}"),
+                detail,
+            },
+            cannot_remove,
+        )?;
         for d in ["agents", "workflows", ""] {
             let _ = std::fs::remove_dir(dir.join(d));
         }
@@ -349,11 +331,9 @@ impl Engine {
         };
         // The organization's files first, then the settings file, as every change that needs both takes them: the
         // organization is not removed between the look below and the save.
-        let files = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let files = lock(&SAVING_ORG_FILES);
         usable(org)?;
-        let one = settings_page::SAVING
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let one = lock(&settings_page::SAVING_SETTINGS);
         let before = crate::settings::Settings::load().map_err(settings_page::unusable)?;
         if before.project_org(&dir) == org {
             drop((one, files));
@@ -363,27 +343,17 @@ impl Engine {
         crate::settings::workflow_goes_with(&before, &dir, org).map_err(|why| no(409, why))?;
         let mut after = before.clone();
         after.put_project_org(&dir, Some(org).filter(|o| *o != DEFAULT));
-        crate::settings::check_all(&after, None)
-            .map_err(|why| no(400, format!("not saved: {why}")))?;
-        let file = after
-            .save()
-            .map_err(|why| no(500, format!("not saved: {why}")))?;
         // Written as the organization the project is in from now on, and with the one it left.
-        if let Err(e) = self.rec(
-            "person",
-            "project.org",
-            &format!("project/{project_id}"),
-            json!({"project": dir, "org": org, "was": before.project_org(&dir), "file": file.display().to_string(), "via": "page"}),
-        ) {
-            let undone = before.save().is_ok();
-            return Err(no(
-                500,
-                format!(
-                    "the change could not be written to the record ({e}), so it {}",
-                    if undone { "was taken back" } else { "is in the file but NOT in the record" }
-                ),
-            ));
-        }
+        self.save_settings(
+            &before,
+            &after,
+            settings_page::SettingsChange {
+                check_key: None,
+                action: "project.org",
+                subject: &format!("project/{project_id}"),
+                detail: json!({"project": dir, "org": org, "was": before.project_org(&dir)}),
+            },
+        )?;
         drop((one, files));
         self.emit(0, 0, "state", json!({"project": project_id}));
         let mut view = self.project_settings_view(project_id)?;

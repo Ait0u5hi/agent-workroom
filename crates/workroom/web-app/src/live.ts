@@ -9,7 +9,7 @@ export type LiveEvent = {
   [key: string]: unknown;
 };
 export type LiveStatus = "connecting" | "live" | "offline";
-export type LiveHandlers = {
+type LiveHandlers = {
   event?: (e: LiveEvent) => void;
   status?: (s: LiveStatus) => void;
   // After the connection drops: catch up on what was missed (the page asks for the state again) before reconnecting.

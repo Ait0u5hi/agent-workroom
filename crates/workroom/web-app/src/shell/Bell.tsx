@@ -18,7 +18,7 @@ import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
 import { logAction } from "@/components/workbench/log";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
-import { live } from "../live";
+import { listenReread } from "../lib/soon";
 import { api } from "../lib/api";
 import { queryClient } from "../lib/query";
 import { go, useRoute } from "../lib/route";
@@ -47,15 +47,10 @@ let listening = false;
 function listenOnce() {
   if (listening) return;
   listening = true;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const soon = () => { clearTimeout(timer); timer = setTimeout(() => void queryClient.invalidateQueries({ queryKey: ["notices"] }), 150); };
-  live.listen({
-    // A notice comes, is marked, or what one tells of moves on (an ask answered, a message let go).
-    event: (e) => { if (["notice", "answer", "permission", "message"].includes(e.kind)) soon(); },
-    gap: async () => { soon(); },
-  });
+  // A notice comes, is marked, or what one tells of moves on (an ask answered, a message let go).
+  listenReread([["notices"]], (e) => ["notice", "answer", "permission", "message"].includes(e.kind), { ms: 150, mode: "debounce" });
 }
-export function useNotices() {
+function useNotices() {
   listenOnce();
   return useQuery<Notices>({ queryKey: ["notices"], queryFn: () => api("GET", "/api/notices") });
 }
@@ -127,7 +122,6 @@ function NoticeRow({ n, onOpen }: { n: Notice; onOpen: () => void }) {
 function NoticesPanel({ close, sheet }: { close: () => void; sheet?: boolean }) {
   const q = useNotices();
   const list = q.data?.notices ?? [];
-  const unread = q.data?.unread ?? 0;
   const open = (n: Notice) => {
     logAction("notice.open", { id: n.id, kind: n.kind });
     if (!n.read) void mark("read", { ids: [n.id] });
@@ -207,8 +201,8 @@ export function BellPhone() {
   const q = useNotices();
   // The top bar is always there, on a desktop too (where this button is hidden), so it is what marks as read.
   useReadWhatIsOpen(q.data?.notices);
-  const open = useSheet();
   const unread = q.data?.unread ?? 0;
+  const open = useSheet();
   return (
     <>
       <button id="bell-top" type="button" aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"}

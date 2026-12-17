@@ -31,7 +31,7 @@
 
 use serde_json::{json, Value};
 
-use super::settings_page::SAVING;
+use super::settings_page::SAVING_SETTINGS;
 use super::*;
 use crate::cron::{self, Cron};
 use crate::hooks::{self, Bad};
@@ -616,7 +616,7 @@ impl Engine {
 
     /// Write a hook's table to the settings file, or take it out, and say so in the record.
     fn hook_save(&self, id: &str, new: Option<&HookText>, action: &str) -> R<()> {
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(settings_page::unusable)?;
         let was = before.hook_text(id);
         match (action, &was) {
@@ -635,32 +635,18 @@ impl Engine {
         }
         let mut after = before.clone();
         after.put_hook(id, new);
-        crate::settings::check_all(&after, None)
-            .map_err(|why| no(400, format!("not saved: {why}")))?;
-        let file = after
-            .save()
-            .map_err(|why| no(500, format!("not saved: {why}")))?;
         let table = |h: &HookText| json!({"project": h.project, "workflow": h.workflow, "org": h.org, "title": h.title});
-        if let Err(e) = self.rec(
-            "person",
-            action,
-            &format!("hook/{id}"),
-            json!({"id": id, "hook": new.map(table), "was": was.as_ref().map(table),
-                "file": file.display().to_string(), "via": "page", "principal": "person"}),
-        ) {
-            let undone = before.save().is_ok();
-            return Err(no(
-                500,
-                format!(
-                    "the change could not be written to the record ({e}), so it {}",
-                    if undone {
-                        "was taken back"
-                    } else {
-                        "is in the file but NOT in the record"
-                    }
-                ),
-            ));
-        }
+        self.save_settings(
+            &before,
+            &after,
+            settings_page::SettingsChange {
+                check_key: None,
+                action,
+                subject: &format!("hook/{id}"),
+                detail: json!({"id": id, "hook": new.map(table), "was": was.as_ref().map(table),
+                    "principal": "person"}),
+            },
+        )?;
         Ok(())
     }
 
@@ -827,7 +813,7 @@ impl Engine {
                 "hook.refuse",
                 &format!("hook/{id}"),
                 json!({"id": id, "principal": who, "msg_id": msg_id, "sent_ts": sent, "bytes": body.len(),
-                    "body_sha256": check::ledger_sha(&String::from_utf8_lossy(body)), "why": clip(&why, 1500)}),
+                    "body_sha256": ledger::hex::sha256_hex(String::from_utf8_lossy(body).as_bytes()), "why": clip(&why, 1500)}),
             );
             (status, json!({"error": why}))
         };
@@ -835,9 +821,9 @@ impl Engine {
             Ok(p) => p,
             Err(why) => return unplaced(409, why),
         };
-        let mark = match crate::password::random::<8>() {
+        let mark = match crate::password::random_hex::<8>() {
             // leak-gate: allow password module call, no secret
-            Ok(bytes) => bytes.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            Ok(mark) => mark,
             Err(e) => return (500, json!({"error": e})),
         };
         let run = self.agents().hooks_run;
@@ -881,7 +867,7 @@ impl Engine {
             "hook.receive",
             &format!("hook/{id}"),
             json!({"id": id, "principal": who, "task": task["id"], "msg_id": msg_id, "sent_ts": sent,
-                "bytes": body.len(), "body_sha256": check::ledger_sha(&String::from_utf8_lossy(body)),
+                "bytes": body.len(), "body_sha256": ledger::hex::sha256_hex(String::from_utf8_lossy(body).as_bytes()),
                 "held": !run, "workflow": task["workflow"], "workflow_sha": task["workflow_sha"]}),
         ) {
             eprintln!("workroom: NOT RECORDED (hook.receive): {e}");

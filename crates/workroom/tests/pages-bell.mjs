@@ -3,20 +3,11 @@
 // counts as read; one is cleared alone, or all at once; what the person has open counts as read by itself. On a phone
 // the bell is in the top bar and opens from the bottom. Desktop and phone, light and dark: readable, inside the screen.
 //   node pages-bell.mjs WORKROOM [PICTURE-FOLDER]
-import { startWorkroom, sleep } from "./kitpage.mjs";
+import { startWorkroom, sleep, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-bell");
 const { b, ok, get, post } = w;
 const pid = w.project.id;
-async function waitFor(fn, what, ms = 60000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const v = await fn().catch(() => null);
-    if (v) return v;
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-    await sleep(200);
-  }
-}
 const notices = () => get("/api/notices");
 const view = (id) => get(`/api/tasks/${id}`);
 const PANEL = "#notices";

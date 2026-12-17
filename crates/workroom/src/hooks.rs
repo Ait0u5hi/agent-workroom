@@ -14,7 +14,6 @@
 //! the API but the one that made it.
 
 use std::collections::{HashMap, VecDeque};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use base64ct::{Base64, Encoding};
@@ -162,23 +161,15 @@ pub fn read_key(home: &Path, id: &str) -> Option<Vec<u8>> {
 
 /// Keep a hook's key: written to a new file that only its owner may read, then moved into place.
 pub fn write_key(home: &Path, id: &str, key: &str) -> Result<(), String> {
-    use std::io::Write;
     let file = key_file(home, id);
     let dir = file.parent().unwrap_or(home);
-    let fail = |e: std::io::Error| format!("cannot keep the hook's key in {}: {e}", dir.display());
-    std::fs::create_dir_all(dir).map_err(fail)?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(fail)?;
-    let new = dir.join(format!(".{id}.new"));
-    let _ = std::fs::remove_file(&new);
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&new)
-        .map_err(fail)?;
-    f.write_all(format!("{key}\n").as_bytes()).map_err(fail)?;
-    f.sync_all().map_err(fail)?;
-    std::fs::rename(&new, &file).map_err(fail)
+    crate::fsutil::private_dir(dir).map_err(|e| format!("cannot keep the hook's key: {e}"))?;
+    crate::fsutil::write_atomic(
+        &file,
+        format!("{key}\n").as_bytes(),
+        crate::fsutil::WriteOpts::PRIVATE,
+    )
+    .map_err(|e| format!("cannot keep the hook's key in {}: {e}", dir.display()))
 }
 
 pub fn remove_key(home: &Path, id: &str) {
@@ -488,7 +479,8 @@ mod tests {
         write_key(&home, "inbox", &second).unwrap();
         assert_eq!(read_key(&home, "inbox"), Some(key_bytes(&second).unwrap()));
         // A file others may read is not read as a key; neither is a link, nor an id that is no id.
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o644))
+            .unwrap();
         assert_eq!(read_key(&home, "inbox"), None);
         std::os::unix::fs::symlink(&file, key_file(&home, "linked")).unwrap();
         assert_eq!(read_key(&home, "linked"), None);

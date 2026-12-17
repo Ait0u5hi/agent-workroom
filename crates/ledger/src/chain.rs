@@ -3,7 +3,6 @@
 //! the entry before, and the literal `genesis` for the first.
 
 use crate::json::{self, Map, Value};
-use sha2::{Digest, Sha256};
 
 /// The first entry's `prev_hash`.
 pub const GENESIS: &str = "genesis";
@@ -12,8 +11,9 @@ pub const GENESIS: &str = "genesis";
 pub fn entry_hash(entry: &Map) -> Result<String, String> {
     let mut body = entry.clone();
     body.remove("hash");
-    let digest = Sha256::digest(json::canonical(&Value::Object(body))?.as_bytes());
-    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
+    Ok(crate::hex::sha256_hex(json::canonical(&Value::Object(
+        body,
+    ))?))
 }
 
 /// One canonical line of an entry, `hash` included.

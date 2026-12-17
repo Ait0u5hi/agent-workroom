@@ -1,7 +1,7 @@
 """The flow check's `org_edges` part, in a Workroom of its own: `flow.py WORKROOM --only org_edges` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
-from flowlib import check, new_repo, step_yaml, workflow_yaml, WORKROOM, Workroom
+import json, subprocess
+from flowlib import check, new_repo, step_yaml, workflow_yaml, Workroom, WORKROOM
 
 
 def org_edges(base, others):

@@ -6,12 +6,11 @@
 //! `workroom start` runs the checks of the machine (the ones that do not depend on settings) and will not start
 //! while one of them fails.
 
-use std::io::Read;
 use std::net::{Ipv4Addr, TcpListener};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use fence::bwrap::{Caps, DEFAULT_BWRAP, SYSTEMD_RUN};
 use fence::session::{Outcome, Session, Start, SYSTEMCTL};
@@ -85,53 +84,13 @@ pub(crate) fn check(
 
 /// Run a program with no input and read the first line it prints, waiting at most `wait`.
 fn first_line(program: &Path, args: &[&str], wait: Duration) -> Result<String, String> {
-    let mut child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    // The pipes are read while the program runs: one that prints more than a pipe holds would otherwise wait for
-    // a reader and be reported as not answering.
-    let read = |pipe: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut text = String::new();
-            if let Some(mut p) = pipe {
-                let _ = p.read_to_string(&mut text);
-            }
-            text
-        })
-    };
-    let stdout = read(
-        child
-            .stdout
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-    );
-    let stderr = read(
-        child
-            .stderr
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-    );
-    let started = Instant::now();
-    let status = loop {
-        if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
-            break s;
-        }
-        if started.elapsed() > wait {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!(
-                "it did not answer within {} seconds",
-                wait.as_secs()
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    let mut out = stdout.join().unwrap_or_default();
-    out.push_str(&stderr.join().unwrap_or_default());
+    let crate::ask::Printed {
+        status,
+        stdout,
+        stderr,
+    } = crate::ask::ask(program, args, wait, &[], None)?;
+    let mut out = stdout;
+    out.push_str(&stderr);
     let line = out
         .lines()
         .find(|l| !l.trim().is_empty())
@@ -477,7 +436,7 @@ fn sign_in_check(login_file: Option<&Path>, set: Option<&str>) -> Check {
 /// The checks that depend on the settings: the agent program, its sign-in, the data folder and the port.
 pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -> Vec<Check> {
     let mut out = Vec::new();
-    let user_home = std::env::var_os("HOME").map(PathBuf::from);
+    let user_home = crate::paths::user_home();
     let shown_home = home
         .map(Path::to_path_buf)
         .or_else(|| settings::home_folder(None, settings));
@@ -485,7 +444,7 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
         None => out.push(check(
             "data folder",
             Level::Fail,
-            "no data folder: set HOME, WORKROOM_HOME, or home in the settings file",
+            crate::paths::NO_DATA_FOLDER,
             vec![],
         )),
         Some(dir) => {
@@ -908,6 +867,7 @@ pub fn main(args: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_script::script;
 
     #[test]
     fn the_narrow_fix_comes_first_and_names_the_system_bubblewrap() {
@@ -992,12 +952,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
-    }
-
-    fn script(path: &Path, body: &str) {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::write(path, format!("#!/bin/sh\n{body}")).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     fn find<'a>(checks: &'a [Check], name: &str) -> &'a Check {

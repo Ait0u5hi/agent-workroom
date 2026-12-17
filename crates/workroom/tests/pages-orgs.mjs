@@ -5,24 +5,11 @@
 import { startWorkroom, sleep } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-orgs");
-const { b, ok, get, post } = w;
+const { b, ok, get, post, answer, fits, pick } = w;
 const ORG = "field-notes-desk";
 const orgOf = async (id) => (await get("/api/orgs")).orgs.find((o) => o.id === id);
 const agentsOf = async () => (await get(`/api/orgs/${ORG}/agents`)).agents;
 // A choice in one of the page's menus: its button, then the item with these words.
-async function pick(css, words) {
-  await b.click(`${css} button`);
-  await b.until(`[...document.querySelectorAll('[data-slot=command-item]')].some((e) => e.innerText.split('\\n')[0].trim() === ${JSON.stringify(words)})`, `${words} in the menu`);
-  await b.evaluate(`[...document.querySelectorAll('[data-slot=command-item]')].find((e) => e.innerText.split('\\n')[0].trim() === ${JSON.stringify(words)}).click()`);
-  await sleep(200);
-}
-// Presses the button of the confirm dialog that says these words.
-async function answer(words) {
-  await b.until(`[...document.querySelectorAll('[data-slot=alert-dialog-content] button')].some((e) => e.innerText.trim() === ${JSON.stringify(words)})`, `the ${words} button`);
-  await b.evaluate(`[...document.querySelectorAll('[data-slot=alert-dialog-content] button')].find((e) => e.innerText.trim() === ${JSON.stringify(words)}).click()`);
-  await sleep(300);
-}
-const fits = () => b.evaluate("document.scrollingElement.scrollWidth <= innerWidth && (document.querySelector('#app')?.scrollWidth ?? 0) <= innerWidth");
 
 try {
   // A tool of this machine, so an agent can be given one; "Before you start" is accepted again after it.

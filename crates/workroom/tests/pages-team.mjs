@@ -3,19 +3,10 @@
 // round; the agents' own chats are the room's, not quick chats; the room is in the address. Then the room on a
 // desktop and a phone, light and dark: readable, and nothing pushed out sideways.
 //   node pages-team.mjs WORKROOM [PICTURE-FOLDER]
-import { startWorkroom, sleep } from "./kitpage.mjs";
+import { startWorkroom, sleep, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-team");
 const { b, ok, get, post } = w;
-async function waitFor(fn, what, ms = 60000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const v = await fn().catch(() => null);
-    if (v) return v;
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-    await sleep(200);
-  }
-}
 const room = (id) => get(`/api/rooms/${id}`);
 const settled = (v) => v.answering === null && v.next.length === 0 && v.lines.length && v.lines.at(-1).who === "workroom";
 // Contrast of the room's title against the room: WCAG's ratio of their luminances.

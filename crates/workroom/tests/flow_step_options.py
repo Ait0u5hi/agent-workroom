@@ -1,6 +1,6 @@
 """The flow check's `step_options` part, in a Workroom of its own: `flow.py WORKROOM --only step_options` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import json, pathlib, signal
 from flowlib import check, git, idle, new_repo, rested, says, step_yaml, workflow_yaml, Workroom
 
 
@@ -19,8 +19,6 @@ def step_options(base, others):
         (repo / "CLAUDE.md").write_text("base-rule\n")
         git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "the project's instructions")
         pa = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
-        entries = lambda task, action: [e for e in h.ok("GET", f"/api/record?task={task}&limit=2000")["entries"] if e["action"] == action]
-        acted = lambda task, name: [e for e in entries(task, "workflow.action") if e["detail"]["action"] == name]
         row = lambda task: h.task(task)["task"]
         new = lambda title, workflow, prompt="say hi": h.ok("POST", "/api/tasks", {"project_id": pa, "title": title, "prompt": prompt, "workflow": workflow})["id"]
         move = lambda task, step: h.ok("POST", f"/api/tasks/{task}/move", {"step": step})
@@ -69,10 +67,10 @@ def step_options(base, others):
               and not [x for x in (h.home / "sessions").rglob("planted.txt")],
               "nothing the reading agent did reached the item's branch or its worktree: the branch has the one commit of the step that writes, with its file alone",
               f"{commits} {files} {git(wt, 'status', '--porcelain')}")
-        sandboxes = [e["detail"]["work"] for e in entries(r, "session.sandbox")]
-        read_only = entries(r, "work.read_only")
+        sandboxes = [e["detail"]["work"] for e in h.entries("session.sandbox", task=r)]
+        read_only = h.entries("work.read_only", task=r)
         check(sandboxes == ["read-only", "writable"] and [e["detail"]["turn"] for e in read_only] == [looked["id"]] and read_only[0]["detail"]["head"] == base_sha
-              and [e["detail"]["turn"] for e in entries(r, "work.takeback")] == [fixed["id"]] and [e["detail"]["access"] for e in acted(r, "start_agent")] == ["read", "write"]
+              and [e["detail"]["turn"] for e in h.entries("work.takeback", task=r)] == [fixed["id"]] and [e["detail"]["access"] for e in h.acted(r, "start_agent")] == ["read", "write"]
               and any("work copy: read-only in this session" in line for e in v["events"] if e["kind"] == "note" for line in e["data"].get("lines", [])),
               "the record says which sandbox had the work read-only and that nothing was brought back from it; the step that writes got a sandbox of its own, made anew",
               json.dumps({"sandboxes": sandboxes, "read_only": [e["detail"] for e in read_only]})[:500])
@@ -83,7 +81,7 @@ def step_options(base, others):
         h.ok("POST", f"/api/tasks/{r}/prompt", {"text": "writenow by-follow-up.txt x\nwrite asked-again.txt x"})
         v = h.wait(r, lambda v: len(v["turns"]) == 3 and rested(v), secs=60)
         check(v["turns"][2]["commit_sha"] == "" and head(wt) == fixed["commit_sha"] and not (wt / "by-follow-up.txt").exists() and not (wt / "asked-again.txt").exists()
-              and "could not write by-follow-up.txt" in " ".join(says(v)) and len(entries(r, "work.read_only")) == 2,
+              and "could not write by-follow-up.txt" in " ".join(says(v)) and len(h.entries("work.read_only", task=r)) == 2,
               "a turn a person starts while the item is in such a step only reads too: the step decides, not who started the turn", " | ".join(says(v))[-400:])
 
         # The project's own instructions (its CLAUDE.md) reach a reading agent as they were before the item's
@@ -119,7 +117,7 @@ def step_options(base, others):
             step_yaml("run", "Running", "active", on={"enter": ['run_command: { run: ["sleep", "4"], timeout: 30 }', "use_outcome"]}, outcomes={"ok": "end", "failed": "end"}),
             step_yaml("end", "End", "done")))
         who = "workflow:default/tied"
-        moves_by = lambda task: [(e["detail"]["from"], e["detail"]["to"]) for e in entries(task, "task.move") if e["actor"] == who]
+        moves_by = lambda task: [(e["detail"]["from"], e["detail"]["to"]) for e in h.entries("task.move", task=task) if e["actor"] == who]
         running = lambda action: (lambda v: (v["workflow"]["running"] or {}).get("action") == action and v["task"]["worktree"] != "")
         # An agent's turn takes the commit it starts on a moment after the step says it runs the agent: until the
         # turn is there, a commit by hand is one the agent starts from, not one made under it.
@@ -135,15 +133,15 @@ def step_options(base, others):
         c1, c2 = new("Looked at", "tied"), new("Built", "tied")
         move(c1, "look"); move(c2, "fix")
         v1, v2 = h.wait(c1, at("end"), secs=60), h.wait(c2, at("end"), secs=60)
-        s1, u1, m1 = acted(c1, "start_agent")[0]["detail"], acted(c1, "use_outcome")[0]["detail"], entries(c1, "task.move")[-1]["detail"]
-        s2, u2, m2 = acted(c2, "start_agent")[0]["detail"], acted(c2, "use_outcome")[0]["detail"], entries(c2, "task.move")[-1]["detail"]
+        s1, u1, m1 = h.acted(c1, "start_agent")[0]["detail"], h.acted(c1, "use_outcome")[0]["detail"], h.entries("task.move", task=c1)[-1]["detail"]
+        s2, u2, m2 = h.acted(c2, "start_agent")[0]["detail"], h.acted(c2, "use_outcome")[0]["detail"], h.entries("task.move", task=c2)[-1]["detail"]
         t1, t2 = v1["turns"][0], v2["turns"][0]
         base1, base2 = v1["task"]["base_sha"], v2["task"]["base_sha"]
         check((t1["head_start"], t1["head_end"], t1["commit_sha"]) == (base1, base1, "") and (s1["head"], u1["about"], u1["head"], m1["head"]) == (base1,) * 4 and u1["result"] == "followed",
               "a turn that only reads starts and ends on one commit: its outcome is about that commit, and the record names it at the start, at the outcome and at the move",
               json.dumps({"turn": {k: t1.get(k) for k in ("head_start", "head_end")}, "start": s1.get("head"), "outcome": u1, "move": m1.get("head")})[:600])
         check(t2["head_start"] == base2 and t2["head_end"] == t2["commit_sha"] != base2 and s2["head"] == base2 and (u2["about"], u2["head"], m2["head"]) == (t2["commit_sha"],) * 3
-              and entries(c2, "turn.end")[0]["detail"]["head_end"] == t2["commit_sha"] and entries(c2, "task.move")[0]["detail"]["head"] == "",
+              and h.entries("turn.end", task=c2)[0]["detail"]["head_end"] == t2["commit_sha"] and h.entries("task.move", task=c2)[0]["detail"]["head"] == "",
               "a turn that writes ends on its own commit: its outcome is about that one; a move made before the item had any work names no commit",
               json.dumps({"turn": {k: t2.get(k) for k in ("head_start", "head_end", "commit_sha")}, "outcome": u2})[:600])
 
@@ -152,15 +150,15 @@ def step_options(base, others):
         move(c3, "look")
         wt3, before3, after3 = by_hand(c3, "start_agent")
         v = h.wait(c3, lambda v: rested(v) and v["workflow"]["needs_person"], secs=60)
-        u3 = acted(c3, "use_outcome")
-        flag3 = entries(c3, "workflow.flag")
+        u3 = h.acted(c3, "use_outcome")
+        flag3 = h.entries("workflow.flag", task=c3)
         check(v["task"]["step"] == "look" and v["turns"][0]["state"] == "done" and moves_by(c3) == [] and v["workflow"]["why"].startswith("the work changed after the agent looked at it")
               and [(e["detail"]["result"], e["detail"]["word"]) for e in u3] == [("stale", "done")] and u3[0]["detail"]["head"] == after3 and len(flag3) == 1
               and (v["turns"][0]["head_start"], v["turns"][0]["head_end"]) == (before3, after3) and "done" in says(v)[-1],
               "when the item's branch moved while an agent looked at the work, the outcome the agent reports is not followed: the item stays and waits for the person, with why",
               json.dumps({"why": v["workflow"]["why"], "outcome": [e["detail"] for e in u3]})[:700])
         s, picked = h.call("POST", f"/api/tasks/{c3}/outcome", {"word": "done"})
-        last = entries(c3, "task.move")[-1]
+        last = h.entries("task.move", task=c3)[-1]
         check(s == 200 and picked["step"] == "end" and (last["actor"], last["detail"]["head"]) == ("person", after3),
               "the person, who sees the work as it is, goes on by choosing the word; that move names the commit it was made on", f"{s} {picked}")
 
@@ -172,7 +170,7 @@ def step_options(base, others):
         t4 = v["turns"][0]
         check(v["task"]["step"] == "fix" and moves_by(c4) == [] and "the work changed after the agent looked at it" in v["workflow"]["why"] and "not the turn's own commit on the one it started from" in v["workflow"]["why"]
               and t4["head_start"] == before4 and t4["head_end"] == t4["commit_sha"] == head(wt4) and git(wt4, "rev-parse", "HEAD^").strip() == after4
-              and acted(c4, "use_outcome")[0]["detail"]["result"] == "stale",
+              and h.acted(c4, "use_outcome")[0]["detail"]["result"] == "stale",
               "the same for an agent that writes: a commit of its own made on a commit it did not start from carries no outcome", v["workflow"]["why"])
 
         # And for a command: ok and failed are about the commit the command ran on.
@@ -180,15 +178,15 @@ def step_options(base, others):
         move(c5, "run")
         wt5, before5, after5 = by_hand(c5, "run_command")
         v = h.wait(c5, lambda v: rested(v) and v["workflow"]["needs_person"], secs=60)
-        ran5 = acted(c5, "run_command")[0]["detail"]
+        ran5 = h.acted(c5, "run_command")[0]["detail"]
         check(v["task"]["step"] == "run" and moves_by(c5) == [] and v["workflow"]["why"].startswith("the work changed after the command looked at it") and "its result (ok) was not followed" in v["workflow"]["why"]
-              and (ran5["result"], ran5["head"], ran5["head_after"]) == ("ok", before5, after5) and acted(c5, "use_outcome") == [],
+              and (ran5["result"], ran5["head"], ran5["head_after"]) == ("ok", before5, after5) and h.acted(c5, "use_outcome") == [],
               "a command's ok is not followed either when the branch moved while it ran: the record has the commit it ran on and the commit the branch was at when it ended",
               json.dumps({"why": v["workflow"]["why"], "ran": {k: ran5.get(k) for k in ("result", "head", "head_after")}})[:600])
         c6 = new("Command left alone", "tied")
         move(c6, "run")
         v = h.wait(c6, at("end"), secs=60)
-        ran6, u6 = acted(c6, "run_command")[0]["detail"], acted(c6, "use_outcome")[0]["detail"]
+        ran6, u6 = h.acted(c6, "run_command")[0]["detail"], h.acted(c6, "use_outcome")[0]["detail"]
         check(ran6["head"] == ran6["head_after"] == u6["about"] == v["task"]["base_sha"] and u6["result"] == "followed",
               "left alone, the command's word is followed, and its outcome names the commit the command ran on", json.dumps(u6)[:300])
 
@@ -206,13 +204,13 @@ def step_options(base, others):
         v = h.wait(kt, lambda v: idle(v) and len(v["turns"]) == 2, secs=60)
         read = [e["data"]["text"] for e in v["events"] if e["kind"] == "tool_result"]
         check(v["turns"][1]["head_start"] == hand and read and "committed by hand" in read[-1]
-              and [e["detail"]["work"] for e in entries(kt, "session.sandbox")] == ["writable", "writable"],
+              and [e["detail"]["work"] for e in h.entries("session.sandbox", task=kt)] == ["writable", "writable"],
               "a turn after the branch moved by hand starts in a sandbox made anew, holding the commit it is said to start on",
               json.dumps({"head_start": v["turns"][1]["head_start"], "hand": hand, "read": read[-1:],
-                          "sandboxes": [e["detail"]["work"] for e in entries(kt, "session.sandbox")]})[:600])
+                          "sandboxes": [e["detail"]["work"] for e in h.entries("session.sandbox", task=kt)]})[:600])
         h.ok("POST", f"/api/tasks/{kt}/prompt", {"text": "writenow kept.txt two"})
         v = h.wait(kt, lambda v: idle(v) and len(v["turns"]) == 3, secs=60)
-        check(v["turns"][2]["head_start"] == v["turns"][1]["head_end"] and len(entries(kt, "session.sandbox")) == 2,
+        check(v["turns"][2]["head_start"] == v["turns"][1]["head_end"] and len(h.entries("session.sandbox", task=kt)) == 2,
               "a turn after the agent's own keeps its sandbox, and starts on the commit the turn before left", str(v["turns"][1:])[:600])
 
         # --- show: what a step has added to what its agent is told, and the note that carries one agent's last
@@ -240,8 +238,8 @@ def step_options(base, others):
         v = h.wait(sh, at("end"), secs=180)
         wt = pathlib.Path(v["task"]["worktree"])
         told = prompts_of(v)
-        starts = [e["detail"] for e in acted(sh, "start_agent")]
-        notes = [e["detail"] for e in entries(sh, "workflow.note")]
+        starts = [e["detail"] for e in h.acted(sh, "start_agent")]
+        notes = [e["detail"] for e in h.entries("workflow.note", task=sh)]
         turns = v["turns"]
         check(len(told) == 4 and "```diff" not in told[0] and "The last message of the agent" not in told[0] and "The command `" not in told[0] and starts[0]["shown"] == [{"what": "last_message", "turn": None, "step": None, "chars": 0}],
               "an agent with nothing before it is told nothing more: no change, no message, no command", told[0][:300] if told else "")
@@ -292,7 +290,7 @@ def step_options(base, others):
         h.kill()
         h.start()
         v = h.wait(pk, lambda v: v["turns"][0]["state"] != "running" and rested(v), secs=60)
-        recovered = entries(pk, "workroom.recover")
+        recovered = h.entries("workroom.recover", task=pk)
         work = h.home / "sessions" / f"s{sid}" / "work"
         check(v["turns"][0]["state"] == "interrupted" and v["turns"][0]["commit_sha"] == "" and head(wt) == before
               and git(wt, "status", "--porcelain").strip() == "?? by-the-person.txt"

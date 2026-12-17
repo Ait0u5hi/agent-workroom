@@ -254,11 +254,11 @@ fn kin(me: i64, my_parent: i64, other: i64, its_parent: i64) -> Option<&'static 
 /// telling, so the sender, who writes the text, cannot end the message early and go on in words that read as the
 /// person's or as Workroom's.
 fn told(m: &Value, from_title: &str) -> String {
-    let mark = match crate::password::random::<6>() {
+    let mark = match crate::password::random_hex::<6>() {
         // leak-gate: allow password module call, no secret
-        Ok(bytes) => bytes.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+        Ok(mark) => mark,
         // No random bytes: a word from the clock and the text, which the sender cannot know ahead either.
-        Err(_) => check::ledger_sha(&format!(
+        Err(_) => ledger::hex::sha256_hex(format!(
             "{:?}{}",
             std::time::SystemTime::now(),
             m["text"].as_str().unwrap_or("")
@@ -956,7 +956,7 @@ impl Engine {
                 "message": id, "from": {"item": caller.task_id, "turn": caller.turn_id, "name": caller.name},
                 "to": {"item": to}, "needs_reply": needs_reply, "reply_to": reply_to, "chain": chain, "hop": hop,
                 "state": state, "why": held_why.clone().unwrap_or_default(),
-                "text": text, "sha256": crate::workflows::sha_of(&text),
+                "text": text, "sha256": ledger::hex::sha256_hex(&text),
             }),
         )
         .map_err(|e| {

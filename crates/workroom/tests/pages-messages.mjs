@@ -6,21 +6,12 @@
 // the setting's words in Settings; the agent's messages choice where the API has it; and a phone's width with nothing
 // pushed out sideways.
 //   node pages-messages.mjs WORKROOM [PICTURE-FOLDER]
-import { startWorkroom, sleep } from "./kitpage.mjs";
+import { startWorkroom, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-messages");
-const { b, ok, get, post } = w;
+const { b, ok, get, post, answer, pick } = w;
 const pid = w.project.id;
 const box = (id) => get(`/api/tasks/${id}/messages`);
-async function waitFor(fn, what, ms = 60000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const v = await fn().catch(() => null);
-    if (v) return v;
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-    await sleep(200);
-  }
-}
 const idle = async (id) => (await get(`/api/tasks/${id}`)).task.state === "idle";
 async function turn(id, text) {
   const before = (await get(`/api/tasks/${id}`)).turns.length;
@@ -41,17 +32,6 @@ async function openTab(id) {
 }
 const rowState = (id) => b.evaluate(`document.querySelector('#pane-messages li[data-message="${id}"]')?.dataset.state ?? ''`);
 // Presses the button of the confirm dialog that says these words.
-async function answer(words) {
-  await b.until(`[...document.querySelectorAll('[data-slot=alert-dialog-content] button')].some((e) => e.innerText.trim() === ${JSON.stringify(words)})`, `the ${words} button`);
-  await b.evaluate(`[...document.querySelectorAll('[data-slot=alert-dialog-content] button')].find((e) => e.innerText.trim() === ${JSON.stringify(words)}).click()`);
-  await sleep(300);
-}
-async function pick(css, words) {
-  await b.click(`${css} button`);
-  await b.until(`[...document.querySelectorAll('[data-slot=command-item]')].some((e) => e.innerText.split('\\n')[0].trim() === ${JSON.stringify(words)})`, `${words} in the menu`);
-  await b.evaluate(`[...document.querySelectorAll('[data-slot=command-item]')].find((e) => e.innerText.split('\\n')[0].trim() === ${JSON.stringify(words)}).click()`);
-  await sleep(200);
-}
 const heldFor = async (id, not = 0) => (await box(id)).messages.find((m) => m.state === "held" && m.dir === "in" && m.id !== not) ?? null;
 
 try {

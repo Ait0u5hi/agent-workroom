@@ -11,13 +11,13 @@ usage: flow.py WORKROOM [--keep] [--jobs N] [--only PART]     exit 0 = every che
        --jobs N runs the later parts N - 1 at a time beside the first walk, each in a process and a Workroom of its own.
        `workroom-fence` must lie beside WORKROOM.
 """
-import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import os, pathlib, shutil, signal, subprocess, sys, tempfile, time
 
 # Each part is a file of its own beside this one (flow_PART.py, the first walk in flow_walk.py); what they share,
 # the check count with it, is in flowlib.py. The folder of this file is where they are found, also under `python3 -P`.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import flowlib
-from flowlib import failed, git, processes_of, report, WORKROOM, Workroom
+from flowlib import failed, new_repo, processes_of, report, Workroom, WORKROOM
 from flow_walk import flow
 from flow_adding import adding
 from flow_harder import harder
@@ -56,11 +56,7 @@ from flow_backups import backups
 def main():
     # Not under the checkout, where a unix socket's path can get too long, and not under /tmp, which the sandbox replaces.
     base = pathlib.Path(tempfile.mkdtemp(prefix="workroom-flow-", dir="/var/tmp")).resolve()
-    home, repo = base / "h", base / "repo"
-    repo.mkdir()
-    git(repo, "init", "-q", "-b", "main")
-    (repo / "README.md").write_text("# throwaway\n")
-    git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "first")
+    home, repo = base / "h", new_repo(base / "repo")
     h = Workroom(home)
     others = []
     # `--only NAME` runs one of the later parts alone, for whoever is working on it.

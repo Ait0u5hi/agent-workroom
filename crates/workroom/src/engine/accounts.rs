@@ -25,7 +25,7 @@ use std::sync::Arc;
 use agent::accounts::{self, Account};
 
 use super::agents_page::{from_home, sign_in_status, version};
-use super::settings_page::{unusable, SAVING};
+use super::settings_page::{unusable, SAVING_SETTINGS};
 use super::*;
 use crate::keys;
 use crate::keys_cli;
@@ -81,11 +81,7 @@ struct Row {
     server: Option<agent::server::ModelServer>,
 }
 
-fn user_home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from)
-}
+use crate::paths::user_home;
 
 /// "yes", "no" or "unknown" from what the program said of its sign-in.
 fn signed_in(status: &Value) -> &'static str {
@@ -356,32 +352,22 @@ impl Engine {
         before: &Settings,
         after: &Settings,
         action: &str,
-        mut detail: Value,
+        detail: Value,
         changed: Option<&str>,
     ) -> R<PathBuf> {
         let home = user_home();
         settings::accounts_of(after, home.as_deref(), &self.home, &self.project_folders())
             .map_err(|why| no(400, format!("not saved: {why}")))?;
-        settings::check_all(after, None).map_err(|why| no(400, format!("not saved: {why}")))?;
-        let file = after
-            .save()
-            .map_err(|why| no(500, format!("not saved: {why}")))?;
-        detail["file"] = json!(file.display().to_string());
-        detail["via"] = json!("page");
-        if let Err(e) = self.rec("person", action, "settings", detail) {
-            let undone = before.save().is_ok();
-            return Err(no(
-                500,
-                format!(
-                    "the change could not be written to the record ({e}), so it {}",
-                    if undone {
-                        "was taken back"
-                    } else {
-                        "is in the file but NOT in the record"
-                    }
-                ),
-            ));
-        }
+        let file = self.save_settings(
+            before,
+            after,
+            super::settings_page::SettingsChange {
+                check_key: None,
+                action,
+                subject: "settings",
+                detail,
+            },
+        )?;
         // An account's program is asked what it offers (models, modes), as at a start. With `changed`, the account
         // became another program or is gone: what its old program offered is forgotten first, as the asking skips
         // an id it has an answer for.
@@ -417,7 +403,7 @@ impl Engine {
                 .to_string(),
         };
         accounts::id_ok(&id).map_err(|why| no(400, why))?;
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         if before.account_text(&id).is_some() {
             return Err(no(409, format!("there is an account {id} already")));
@@ -477,7 +463,7 @@ impl Engine {
 
     /// An account changed in place. A key the body leaves out stays as it is; an empty value takes it out.
     pub fn change_account(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         let was = self.written(&before, id)?;
         let text = text_of(body, Some(&was));
@@ -601,7 +587,7 @@ impl Engine {
     /// An account taken out of the file, and out of `agent.kinds` there. Its login folder and the sign-in in it are
     /// not touched. A task made to run as it no longer runs: it is not given another login instead.
     pub fn remove_account(self: &Arc<Self>, id: &str) -> R<Value> {
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         let was = self.written(&before, id)?;
         if before
@@ -688,30 +674,17 @@ impl Engine {
     /// Keep a key account's key: `{"key": "..."}`. The answer says what is told of it, never the key. The record
     /// gets an entry that a key was set; a key the record could not take is not kept.
     pub fn set_account_key(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_SETTINGS);
         let bound = self.key_place(id)?;
         let key = body["key"]
             .as_str()
             .map(str::trim)
             .ok_or_else(|| no(400, "give the key as {\"key\": \"...\"}"))?;
         keys::acceptable(key).map_err(|why| no(400, why))?;
-        let was = keys::kept_bytes(&self.home, id);
-        let held = keys::set(&self.home, id, key, &bound, now()).map_err(|why| no(500, why))?;
-        let detail = keys_cli::detail(id, &bound, &held.last4, "page");
-        if let Err(e) = self.rec("person", "account.key.set", keys_cli::SUBJECT, detail) {
-            let back = keys::put_back(&self.home, id, was.as_deref()).is_ok();
-            return Err(no(
-                500,
-                format!(
-                    "the change could not be written to the record ({e}), so the key {}",
-                    if back {
-                        "was not kept"
-                    } else {
-                        "is kept but NOT in the record"
-                    }
-                ),
-            ));
-        }
+        let held = keys_cli::set_recorded(&self.home, id, key, &bound, "page", |detail| {
+            self.rec("person", "account.key.set", keys_cli::SUBJECT, detail)
+        })
+        .map_err(|why| no(500, why))?;
         let mut told = held.to_json();
         told["usable"] = json!(true);
         Ok(json!({
@@ -726,7 +699,7 @@ impl Engine {
 
     /// Take a key account's key away. Running tasks of the account get no key from their next connection on.
     pub fn remove_account_key(self: &Arc<Self>, id: &str) -> R<Value> {
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_SETTINGS);
         // A key left from when the account was a key account can be taken away too.
         let bound = match self.key_place(id) {
             Ok(bound) => Some(bound),
@@ -736,28 +709,22 @@ impl Engine {
                 Err(_) => None,
             },
         };
-        let last4 = keys::status(&self.home, id)
-            .ok()
-            .flatten()
-            .map(|h| h.last4)
-            .unwrap_or_default();
-        if !keys::remove(&self.home, id).map_err(|why| no(500, why))? {
+        let removed = keys_cli::remove_recorded(
+            &self.home,
+            id,
+            |last4| match &bound {
+                Some(bound) => keys_cli::detail(id, bound, last4, "page"),
+                None => json!({"account": id, "via": "page"}),
+            },
+            |detail| self.rec("person", "account.key.remove", keys_cli::SUBJECT, detail),
+        )
+        .map_err(|why| no(500, why))?;
+        if !removed {
             return Ok(
                 json!({"ok": true, "same": true, "key": {"set": false, "usable": false},
                 "said": format!("The account {id} had no key.")}),
             );
         }
-        let detail = match &bound {
-            Some(bound) => keys_cli::detail(id, bound, &last4, "page"),
-            None => json!({"account": id, "via": "page"}),
-        };
-        self.rec("person", "account.key.remove", keys_cli::SUBJECT, detail)
-            .map_err(|e| {
-                no(
-                    500,
-                    format!("the key is removed, but that could not be written to the record: {e}"),
-                )
-            })?;
         Ok(json!({
             "ok": true, "key": {"set": false, "usable": false},
             "said": format!(

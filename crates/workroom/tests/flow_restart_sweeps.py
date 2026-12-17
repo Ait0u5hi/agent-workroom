@@ -1,6 +1,6 @@
 """The flow check's `restart_sweeps` part, in a Workroom of its own: `flow.py WORKROOM --only restart_sweeps` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import signal, sqlite3, time
 from flowlib import check, idle, new_repo, rested, says, step_yaml, workflow_yaml, Workroom
 
 

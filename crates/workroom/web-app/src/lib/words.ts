@@ -1,16 +1,16 @@
-// Small helpers for the page's words: times, money, plurals, task states, the check.
+// Small helpers for the page's words: plurals, short times, task states, the check. Dates and times are in time.ts,
+// figures in figures.ts.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { getAppState } from "./appState";
+import { restEnds } from "./time";
 
 export const capital = (x: unknown) => String(x ?? "").replace(/^./, (c) => c.toUpperCase());
 export const lower1 = (s: unknown) => String(s ?? "").replace(/^./, (c) => c.toLowerCase());
 export const quoted = (s: unknown) => `“${String(s ?? "").length > 60 ? `${String(s).slice(0, 60)}…` : (s ?? "")}”`;
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-export const when = (ts?: number | null) => (ts ? new Date(ts * 1000).toLocaleTimeString() : "");
 export const hm = (ts?: number | null) => (ts ? new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "");
 export const short = (sha?: string | null) => (sha ?? "").slice(0, 10);
 export const seconds = (ms?: number | null) => `${Math.round((ms ?? 0) / 100) / 10} s`;
-export const money = (x?: number | null) => (x ? `$${Number(x).toFixed(4)}` : "");
 export const ordinal = (n: number) => ["first", "second", "third", "fourth", "fifth"][n - 1] ?? `${n}th`;
 export const kTokens = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : String(n));
 export const ago = (ts?: number | null) => {
@@ -38,7 +38,7 @@ export const STATE_WORDS: Record<string, [string, string]> = { new: ["not starte
 // at `resumes_at`. Nothing waits on the person meanwhile.
 export const isResting = (t: any) => t.state === "idle" && !!t.resumes_at;
 export const turnFailed = (t: any) => t.state === "idle" && t.last_turn?.state === "failed" && !t.resumes_at;
-export const restWords = (t: any) => `resting until ${hm(t.resumes_at)}`;
+export const restWords = (t: any) => `resting until ${restEnds(t.resumes_at)}`;
 // What a task's own workflow says of it now (the `flow` column, as the state sends it): empty on the built-in one.
 export function flowOf(t: any): { waiting?: string; why?: string } {
   if (t?.flow && typeof t.flow === "object") return t.flow;

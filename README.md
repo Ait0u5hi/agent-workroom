@@ -123,23 +123,37 @@ page password.
 `workroom config set KEY VALUE` writes `~/.config/workroom/config.toml`; `workroom config list` shows every setting and
 where it comes from. An environment variable of the same meaning wins over the file, and a flag wins over both.
 
-| Setting | Variable | What it is |
-|---|---|---|
-| `home` | `WORKROOM_HOME` | The data folder (default `~/.local/share/workroom`) |
-| `host` | `WORKROOM_HOST` | The address the page listens on (default `127.0.0.1`). On any other, other browsers need a page password |
-| `port` | `WORKROOM_PORT` | The page's port (default 7480) |
-| `agent.program` | `WORKROOM_AGENT_PROGRAM` | The agent program (default: `claude` on PATH) |
-| `agent.login_file` | `WORKROOM_AGENT_LOGIN_FILE` | Its sign-in file, or `none` |
-| `agent.egress` | `WORKROOM_AGENT_EGRESS` | Where an agent may connect, `host:port,...` (default `api.anthropic.com:443`) |
-| `agent.tools` | `WORKROOM_AGENT_TOOLS` | Folders of tools an agent may use, `DIR:DIR`, shown read-only |
-| `agent.extra_ro` | `WORKROOM_AGENT_EXTRA_RO` | More read-only folders, `SRC=DST,...` |
-| `agent.fallback` | `WORKROOM_AGENT_FALLBACK` | Accounts in the order an item moves along when its account reaches its usage limit: it goes on with the next that does not rest, in a new conversation in the same work (default none: an item waits for its account's reset) |
-| `agent.quiet_minutes` | `WORKROOM_AGENT_QUIET_MINUTES` | How many minutes an agent's turn may go without a word from its program before Workroom ends it; time it waits for your answer does not count (default 30; `0`: never) |
-| `backup.keep` | `WORKROOM_BACKUP_KEEP` | How many daily backups of Workroom's own data (database, record, settings folder; not keys, which stay in one file each) stay in `backups/` of the data folder (default 7; `0`: none are made). Each is a data folder of its own: `workroom record verify --home` it checks it, and its `README.txt` says how to go back to it |
-| `rules.edits` | `WORKROOM_RULES_EDITS` | When an agent asks to change a file: `allow`, `ask` or `deny` (default `ask`) |
-| `rules.commands` | `WORKROOM_RULES_COMMANDS` | When it asks to run a command: `allow`, `ask` or `deny` (default `ask`) |
-| `rules.read_commands` | `WORKROOM_RULES_READ_COMMANDS` | A command that only lists, reads or searches files (`ls`, `cat`, `grep`, `sed -n`, `find` without `-exec`...): `allow`, or `ask` to treat it as any other command (default `allow`) |
-| `rules.other_tools` | `WORKROOM_RULES_OTHER_TOOLS` | When it asks to use another tool: `allow`, `ask` or `deny` (default `ask`) |
+<!-- settings: made from SETTINGS in crates/workroom/src/settings.rs; WORKROOM_WRITE_README=1 cargo test -p workroom readme_says writes it -->
+
+| Setting | Variable | What it is | A project may set it |
+|---|---|---|---|
+| `home` | `WORKROOM_HOME` | The data folder (default $XDG_DATA_HOME/workroom, else ~/.local/share/workroom) | |
+| `host` | `WORKROOM_HOST` | The address the page listens on (default 127.0.0.1); any other asks browsers for a page password | |
+| `port` | `WORKROOM_PORT` | The port of the page (default 7480) | |
+| `agent.kind` | `WORKROOM_AGENT_KIND` | Which agent program runs: claude, antigravity, copilot or acp (default claude) | yes |
+| `agent.kinds` | `WORKROOM_AGENT_KINDS` | More agent programs a person may choose for a task, in place of agent.kind: claude, antigravity, copilot, or the id of an account ([accounts.ID]), split at commas (default none) | |
+| `agent.default` | `WORKROOM_AGENT_DEFAULT` | What new work runs as when nobody chooses (a task, a quick chat, an item a webhook, a schedule or another item makes): agent.kind's program, or one agent.kinds names, by its word or account id (default: agent.kind's) | |
+| `agent.program` | `WORKROOM_AGENT_PROGRAM` | The agent program (default: the kind's program found on PATH: claude, agy or copilot) | |
+| `agent.args` | `WORKROOM_AGENT_ARGS` | For an ACP agent, the words that start its ACP mode, split at spaces (default: the kind's, such as `acp`) | |
+| `agent.login_file` | `WORKROOM_AGENT_LOGIN_FILE` | Its sign-in file, or `none` (default: the kind's, such as ~/.claude/.credentials.json, when it is there) | |
+| `agent.egress` | `WORKROOM_AGENT_EGRESS` | The places an agent may reach, host:port,... (default: the kind's, api.anthropic.com:443 for claude; empty: none) | yes |
+| `agent.tools` | `WORKROOM_AGENT_TOOLS` | Folders with tools every agent may use, DIR:DIR..., shown read-only | yes |
+| `agent.extra_ro` | `WORKROOM_AGENT_EXTRA_RO` | More read-only binds, SRC=DST,... | yes |
+| `agent.fallback` | `WORKROOM_AGENT_FALLBACK` | Accounts in the order an item moves along when its account reaches its usage limit: an item on one of them goes on with the next that does not rest, in a new conversation in the same work; claude, antigravity, copilot or an account's id, split at commas (default none: an item waits for the reset) | |
+| `agent.quiet_minutes` | `WORKROOM_AGENT_QUIET_MINUTES` | How many minutes an agent's turn may go without a word from its program before Workroom ends it; time it waits for your answer does not count (default 30; 0: never) | |
+| `backup.keep` | `WORKROOM_BACKUP_KEEP` | How many daily backups of Workroom's own data (its database, the record, the settings folder; not keys) to keep in the backups folder of the data folder (default 7; 0: none are made) | |
+| `rules.edits` | `WORKROOM_RULES_EDITS` | When an agent asks to change a file: allow, ask or deny (default ask) | yes |
+| `rules.commands` | `WORKROOM_RULES_COMMANDS` | When an agent asks to run a command: allow, ask or deny (default ask) | yes |
+| `rules.read_commands` | `WORKROOM_RULES_READ_COMMANDS` | A command that only lists, reads or searches files (ls, cat, grep and the like): allow, or ask as rules.commands says (default allow) | yes |
+| `rules.other_tools` | `WORKROOM_RULES_OTHER_TOOLS` | When an agent asks to use another tool: allow, ask or deny (default ask) | yes |
+| `intake.schedules` | `WORKROOM_INTAKE_SCHEDULES` | Whether the schedules written in workflow files make items by themselves: on or off (default off) | |
+| `intake.hooks_start` | `WORKROOM_INTAKE_HOOKS_START` | An item a webhook made: wait (its first step's actions wait for you) or run (default wait) | |
+| `messages.reach` | `WORKROOM_MESSAGES_REACH` | Which other items' agents an agent may message: project (every item of its project), family (the items its item made, made it, or were made beside it) or off (default project) | |
+
+<!-- end of settings -->
+
+Each daily backup (`backup.keep`) is a data folder of its own: `workroom record verify --home` it checks it, and its
+`README.txt` says how to go back to it.
 
 The `rules.*` settings are yours: Workroom ships no rules of its own beyond the defaults above, which ask you about
 everything but a command that only reads files, as the agent's own reading tools do not ask either. That command is
@@ -154,8 +168,8 @@ cannot change your rules, since the settings file is outside its sandbox. A rule
 agent's next request, even in a turn that runs; a rule that lets agents do more is used from their next turn, and
 "Before you start" asks you again first.
 
-A project can have its own `agent.egress`, `agent.tools`, `agent.extra_ro` and `rules.*`, used for its agents in place
-of the ones above, whatever decided those. They go in the same file, under the project's folder:
+A project can have its own value of each setting the table marks, used for its agents in place of the one above,
+whatever decided that. They go in the same file, under the project's folder:
 
 ```
 [projects."/srv/work/game"]
@@ -236,6 +250,8 @@ as you: `curl -fsS http://127.0.0.1:7480/api/health`.
 - [docs/workflows.md](docs/workflows.md): writing a workflow, how one runs, and schedules
 - [docs/intake.md](docs/intake.md): webhooks, work that starts from outside
 - [docs/messages.md](docs/messages.md): messages between agents
+- [docs/team-chats.md](docs/team-chats.md): you and several agents in one conversation
+- [docs/notices.md](docs/notices.md): the notifications behind the bell, and What's new
 - [docs/budgets.md](docs/budgets.md): what agents use, and the limits you set on it
 - [docs/roadmap.md](docs/roadmap.md): what is here, what is next, and what the first version leaves out
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to set up a clone and propose a change

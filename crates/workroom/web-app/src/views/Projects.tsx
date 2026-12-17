@@ -5,7 +5,8 @@ import { act, api } from "../lib/api";
 import { loadState } from "../lib/appState";
 import { queryClient } from "../lib/query";
 import { openProjectDialog } from "./AddProject";
-import { EmptyState } from "./Overview";
+import { FolderGit2 } from "lucide-react";
+import { NothingYet } from "@/components/app/nothing-yet";
 import { openProjectSettings } from "./Settings";
 
 // The command Workroom runs on a task's work after each turn of the agent, set per project. Any command that ends
@@ -39,7 +40,7 @@ function CheckCommandRow({ p }: { p: any }) {
 
 export function ProjectTable({ st }: { st: any }) {
   if (!st) return null;
-  if (!st.projects.length) return <EmptyState text="No project yet." label="Add a project" run={openProjectDialog} />;
+  if (!st.projects.length) return <NothingYet icon={FolderGit2} title="No project yet" body="A project is a folder agents work in, on copies of their own." label="Add a project" run={openProjectDialog} />;
   return (
     <table className="projects">
       <thead><tr>{["project", "folder", "base", "check command", "its own settings"].map((x) => <th key={x}>{x}</th>)}</tr></thead>

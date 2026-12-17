@@ -3,31 +3,16 @@
 // agent; a message from it goes to the agent, and while a turn runs it waits and can be sent now; the whole item is one
 // click away. Then the panel on a desktop and a phone, light and dark: readable, and nothing pushed out sideways.
 //   node pages-board.mjs WORKROOM [PICTURE-FOLDER]
-import { startWorkroom, sleep } from "./kitpage.mjs";
+import { startWorkroom, sleep, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-board");
-const { b, ok, get, post } = w;
+const { b, ok, get, post, choose } = w;
 const pid = w.project.id;
-async function waitFor(fn, what, ms = 60000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const v = await fn().catch(() => null);
-    if (v) return v;
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-    await sleep(200);
-  }
-}
 const view = (id) => get(`/api/tasks/${id}`);
 const said = (v) => v.events.filter((e) => e.kind === "say").map((e) => e.data.text);
 const PANEL = "[data-slot=sheet-content]#card-panel";
 const panelOpen = () => b.evaluate(`!!document.querySelector(${JSON.stringify(PANEL)})`);
 // What the panel's picker offers, picked by its words.
-async function pick(css, words) {
-  await b.click(`${css}`);
-  await b.until(`[...document.querySelectorAll('[data-slot=command-item]')].some((e) => e.innerText.split('\\n')[0].trim() === ${JSON.stringify(words)})`, `${words} in the menu`);
-  await b.evaluate(`[...document.querySelectorAll('[data-slot=command-item]')].find((e) => e.innerText.split('\\n')[0].trim() === ${JSON.stringify(words)}).click()`);
-  await sleep(250);
-}
 async function openCard(id) {
   await b.wait(`[data-card="${id}"] a[href="#task-${id}"]`, 20000);
   await b.click(`[data-card="${id}"] a[href="#task-${id}"]`);
@@ -76,7 +61,7 @@ try {
 
   // ------------------------------------------------------------------------- a move with a note for the next agent
   await openCard(letter);
-  await pick("[aria-label=To]", "Drafting");
+  await b.click("[aria-label=To]"); await choose("Drafting");
   await b.type("#cp-note", "Keep it under a page.\nsay I will keep it under a page.");
   ok(/Move with the note/.test(await b.text("#cp-move-go")), "with a note written, the button says it moves with the note", await b.text("#cp-move-go"));
   await b.click("#cp-move-go");

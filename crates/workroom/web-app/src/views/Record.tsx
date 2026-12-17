@@ -6,10 +6,11 @@ import { api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { actionWords, detailWords, whoWords } from "../lib/recordWords";
 import { showConsent, useConsent } from "../lib/consent";
-import { CHOICE_WORDS, RULE_WORDS } from "../lib/settingWords";
+import { CHOICE_WORDS, RULE_WORDS, useSettingWords } from "../lib/settingWords";
 import { ConsentBody } from "./Consent";
 import { openProjectSettings, openSettings } from "./Settings";
-import { local, when } from "../lib/words";
+import { local } from "../lib/words";
+import { clockTime } from "../lib/time";
 
 export function VerifyBanner({ ver, id }: { ver: any; id: string }) {
   return (
@@ -22,6 +23,7 @@ export function VerifyBanner({ ver, id }: { ver: any; id: string }) {
 }
 // The record as sentences ("You allowed Bash · Fix the login page"); each entry's own words, as written, fold out under it.
 export function RecordTable({ entries }: { entries: any[] }) {
+  useSettingWords();
   const st = useAppState();
   const titleOf = (id: string) => st?.tasks?.find((t: any) => String(t.id) === id)?.title ?? "a task no longer listed";
   return (
@@ -32,7 +34,7 @@ export function RecordTable({ entries }: { entries: any[] }) {
         const words = local(actionWords(e));
         return (
           <tr key={e.seq} data-action={e.action}>
-            <td className="r-seq">{e.seq}</td><td className="r-when">{when(e.ts)}</td><td className="r-who">{whoWords(e)}</td>
+            <td className="r-seq">{e.seq}</td><td className="r-when">{clockTime(e.ts)}</td><td className="r-who">{whoWords(e)}</td>
             <td className="detail r-what"><details>
               <summary>{words.charAt(0).toUpperCase() + words.slice(1)}{task ? <span className="dim">{` · ${titleOf(task)}`}</span> : null}</summary>
               <div className="r-raw"><div><span className="dim">entry </span>{e.action}{e.subject ? <span className="dim">{` · ${e.subject}`}</span> : null}</div>{detailWords(e.detail)}</div>

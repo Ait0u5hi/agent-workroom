@@ -1,6 +1,6 @@
 """The flow check's `mcp_tools` part, in a Workroom of its own: `flow.py WORKROOM --only mcp_tools` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import json, pathlib, shutil, signal, sqlite3, subprocess, time
 from flowlib import answer_all, check, FAKE, FAKE_ACP, git, idle, new_repo, OWN_SERVER, record_of, says, Workroom
 
 
@@ -67,7 +67,7 @@ def mcp_tools(base, others):
             refused.append(status == 400 and why in said.get("error", "") or (body, status, said))
         check(all(r is True for r in refused) and not cfg.exists(), "a tool that may not be had is refused, and nothing is written",
               str([r for r in refused if r is not True])[:700])
-        check(made_up not in json.dumps(h.ok("GET", "/api/record")), "a refused value that looks like a key is not in the record")
+        check(made_up not in json.dumps(h.entries()), "a refused value that looks like a key is not in the record")
         added = h.ok("POST", "/api/mcp", {"id": "echo", "command": str(server), "args": ["--as", "echo"], "env": {"FAKE_MCP_GREETING": "hello"}})
         h.ok("POST", "/api/mcp", {"id": "far", "url": url})
         h.ok("POST", "/api/mcp", {"id": "other", "command": str(server)})
@@ -75,7 +75,7 @@ def mcp_tools(base, others):
         check(f'[mcp.echo]\ncommand = "{server}"\nargs = ["--as", "echo"]\nenv = {{ FAKE_MCP_GREETING = "hello" }}\n' in text
               and f'[mcp.far]\nurl = "{url}"\n' in text and added["tool"]["kind"] == "stdio" and added["consent_needed"] is True,
               "a new tool is a table of the settings file", text)
-        entries = [e for e in h.ok("GET", "/api/record")["entries"] if e["action"] == "settings.mcp.add"]
+        entries = h.entries("settings.mcp.add")
         check([e["detail"]["id"] for e in entries] == ["echo", "far", "other"] and all(e["actor"] == "person" for e in entries)
               and entries[1]["detail"]["place"] == f"127.0.0.1:{port}", "each new tool is in the record, by the person", str(entries)[:400])
         status, said = h.call("POST", "/api/mcp", {"id": "echo", "command": str(server)})
@@ -198,7 +198,7 @@ def mcp_tools(base, others):
         changed = h.ok("POST", "/api/mcp/echo", {"args": ["--as", "echo2"]})
         after = grants()
         db.close()
-        change = [e for e in h.ok("GET", "/api/record")["entries"] if e["action"] == "settings.mcp.change"]
+        change = h.entries("settings.mcp.change")
         check(before.count("mcp__echo__echo") == 2 and after == sorted(["mcp__echo-two__t", "Bash"])
               and change and change[-1]["detail"]["grants_dropped"] == 2,
               "a changed tool's \"always allow\" answers, of its tasks and its project, are taken out, and the record says how many",
@@ -214,7 +214,7 @@ def mcp_tools(base, others):
         h.ok("POST", "/api/mcp/other/remove")
         check(h.ok("GET", "/api/consent")["accepted"] is True and "[mcp.other]" not in cfg.read_text(),
               "removing a tool takes it out of the file and asks nothing")
-        actions = [e["action"] for e in h.ok("GET", "/api/record")["entries"] if e["action"].startswith("settings.mcp.")]
+        actions = [e["action"] for e in h.entries(prefix="settings.mcp.")]
         check(actions == ["settings.mcp.add"] * 3 + ["settings.mcp.change", "settings.mcp.remove"], "each change of a tool is in the record", str(actions))
         # Taken out in a text editor, where nothing refuses: the agent that names it is left out, and its task does not run.
         kept = cfg.read_text()

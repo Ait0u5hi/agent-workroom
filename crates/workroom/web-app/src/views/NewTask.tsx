@@ -11,6 +11,7 @@ import { byId, hide, show, useOpen } from "../lib/overlay";
 import { Bot, Cpu, FolderGit2, MessageSquare, ShieldCheck, Users } from "lucide-react";
 import { Choose, type Option } from "../lib/Choose";
 import { go } from "../lib/route";
+import { modelsOf } from "../task/chatView";
 
 // The choices on file edits for a new task, as the person's rules leave them.
 export const editsOptions = (rule: string): Option[] => (rule === "allow" ? [["accept-edits", "Allowed by your rules", "Your rules let agents change files without asking"]]
@@ -18,13 +19,12 @@ export const editsOptions = (rule: string): Option[] => (rule === "allow" ? [["a
   : [["ask", "Ask me each time", "Every edit waits for you in Needs you"], ["accept-edits", "Allow in the sandbox", "Edits its copy freely; you still review before anything is finished"]]);
 // The model a task's agent uses. The empty value leaves it to the agent program. These are Claude Code's usual ones, for
 // before it has said which it offers.
-export const MODEL_OPTIONS: Option[] = [["", "Agent's default", "Whatever the agent program is set to use"], ["haiku", "Haiku", "Fastest and cheapest"], ["sonnet", "Sonnet", "Balanced, for everyday work"], ["opus", "Opus", "Most capable, slowest"]];
-const modelsOf = (report: any) => (report?.models ?? []).filter((m: any) => m.value && m.value !== "default");
+const MODEL_OPTIONS: Option[] = [["", "Agent's default", "Whatever the agent program is set to use"], ["haiku", "Haiku", "Fastest and cheapest"], ["sonnet", "Sonnet", "Balanced, for everyday work"], ["opus", "Opus", "Most capable, slowest"]];
 // The rule on edits for a task of this project: its own, when it has one, else the one every project has.
-export const editsRuleOf = (st: any, projectId: string) => st?.projects?.find((p: any) => String(p.id) === projectId)?.agent?.rules?.edits ?? st?.agent?.rules?.edits ?? "ask";
+const editsRuleOf = (st: any, projectId: string) => st?.projects?.find((p: any) => String(p.id) === projectId)?.agent?.rules?.edits ?? st?.agent?.rules?.edits ?? "ask";
 // The agents a task on this project can run: what it runs when nobody chooses first (agent.default, else the project's
 // own), then the others agent.kinds adds. An agent's id is its kind's word or an account's id.
-export function kindsOf(st: any, projectId: string): { word: string; name: string; default?: boolean; own?: boolean; server?: boolean }[] {
+function kindsOf(st: any, projectId: string): { word: string; name: string; default?: boolean; own?: boolean; server?: boolean }[] {
   if (projectId === CHAT && st?.chat_kinds?.length) return st.chat_kinds;
   const p = st?.projects?.find((x: any) => String(x.id) === projectId);
   if (p?.kinds?.length) return p.kinds;
@@ -33,12 +33,12 @@ export function kindsOf(st: any, projectId: string): { word: string; name: strin
 }
 // The agent menu: what runs when nobody chooses first, then the others, each said for what it is. A model server of
 // the person's own has no sign-in to speak of.
-export const kindOptionsFor = (st: any, projectId: string): Option[] => kindsOf(st, projectId).map((k, i): Option =>
+const kindOptionsFor = (st: any, projectId: string): Option[] => kindsOf(st, projectId).map((k, i): Option =>
   [k.word, k.name || k.word, i === 0 ? (k.own === false ? "New work runs this unless you choose another" : "What this project runs")
     : `Instead, for this task only${k.server ? ", on your model server" : ", with its own sign-in and network list"}`]);
 // The models a new task can name: those its agent reported last, or Claude Code's usual ones before it has. The first
 // choice is the agent's default, named by the model it stands for when the agent said so ("Default (Opus 5.5)").
-export function modelOptionsFor(st: any, projectId: string, kind = ""): Option[] {
+function modelOptionsFor(st: any, projectId: string, kind = ""): Option[] {
   const kinds = kindsOf(st, projectId);
   const k = kinds.find((x) => x.word === kind) ?? kinds[0];
   const report = st?.agent_reports?.[k?.word ?? ""];
@@ -85,7 +85,7 @@ export function useNamedAgents(projectId: string): any[] {
   return on ? (q.data?.agents ?? []).filter((a: any) => a.ok) : [];
 }
 // The named-agent menu's choices: none first, then each by its name, with what it is for.
-export const namedOptions = (agents: any[]): Option[] => [["", "None", "Choose the agent and model yourself"],
+const namedOptions = (agents: any[]): Option[] => [["", "None", "Choose the agent and model yourself"],
   ...agents.map((a): Option => [a.id, a.name, a.about || "A named agent from the Agents page"])];
 // The edits menu with the named agent's own choice of planning first, when it has it.
 const PLAN: Option = ["plan", "Plan first", "The named agent starts in plan mode: it says what it would do before changing anything"];

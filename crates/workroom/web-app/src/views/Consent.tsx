@@ -4,7 +4,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect } from "react";
 import { Icon } from "../lib/icons";
-import { acceptConsent, loadConsent, showConsent, useConsent } from "../lib/consent";
+import { acceptConsent, NOT_READ, openConsent, useConsent } from "../lib/consent";
 import { hide } from "../lib/overlay";
 import { toast } from "../shell/toast";
 
@@ -74,5 +74,5 @@ export function ConsentBanner({ el }: { el: HTMLElement }) {
   const c = useConsent();
   const accepted = c ? !!c.accepted : true;
   useEffect(() => { el.hidden = accepted; }, [el, accepted]);
-  return <>No agent starts until you read "Before you start". <button id="consent-open" type="button" onClick={() => loadConsent().then(showConsent).catch((e) => toast(e.message, true))}>Read it</button></>;
+  return <>{NOT_READ} <button id="consent-open" type="button" onClick={() => openConsent().catch((e) => toast(e.message, true))}>Read it now</button></>;
 }

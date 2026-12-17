@@ -344,9 +344,9 @@ impl Engine {
             fence::remove::empty_dir(&top)
                 .map_err(|e| fail("the old session folder cannot be emptied", e.to_string()))?;
         }
-        make_private_dir(&dir).map_err(|e| no(500, e))?;
+        crate::fsutil::private_dir(&dir).map_err(|e| no(500, e))?;
         let login = self.home.join("login").join(format!("s{sid}"));
-        make_private_dir(&login).map_err(|e| no(500, e))?;
+        crate::fsutil::private_dir(&login).map_err(|e| no(500, e))?;
         self.keep_login_link(&login, &agent);
         let claude = agent.protocol() == Protocol::ClaudeStream;
 
@@ -373,7 +373,7 @@ impl Engine {
         let mut not_taken_out = None;
         if let Some(file) = agent.login_file.as_ref().filter(|f| f.exists()) {
             let shown_dir = self.home.join("sign-in").join(format!("s{sid}"));
-            match make_private_dir(&shown_dir)
+            match crate::fsutil::private_dir(&shown_dir)
                 .and_then(|()| entry::SignInShown::try_new(file, &shown_dir))
             {
                 Ok(shown) => sign_in = Some(shown),
@@ -421,7 +421,7 @@ impl Engine {
         if claude && (!agent.mcp.is_empty() || messages) {
             let shown = self.home.join("mcp").join(format!("s{sid}"));
             let list = agent::mcp::claude_config(&agent.mcp, messages).to_string();
-            make_private_dir(&shown)
+            crate::fsutil::private_dir(&shown)
                 .and_then(|()| {
                     std::fs::write(shown.join("servers.json"), list)
                         .map_err(|e| format!("cannot write {}: {e}", shown.display()))
@@ -470,7 +470,7 @@ impl Engine {
                     ))
                 }
             };
-            make_private_dir(&managed)
+            crate::fsutil::private_dir(&managed)
                 .and_then(|()| {
                     std::fs::write(managed.join("config.yaml"), text)
                         .map_err(|e| format!("cannot write {}: {e}", managed.display()))
@@ -480,7 +480,7 @@ impl Engine {
                 managed.to_string_lossy().into_owned(),
                 agent::hermes::FENCED_MANAGED_DIR.to_string(),
             ));
-            make_private_dir(&hermes_state).map_err(|e| no(500, e))?;
+            crate::fsutil::private_dir(&hermes_state).map_err(|e| no(500, e))?;
         }
         let mut env = BTreeMap::new();
         // The agent's own folder: Claude Code's settings folder, or another program's home folder. It is kept with
@@ -759,10 +759,7 @@ impl Engine {
             std::fs::read_link(&link).is_ok_and(|to| to == Path::new(entry::FENCED_LOGIN_FILE));
         if !right {
             if let Some(up) = link.parent() {
-                let _ = std::fs::DirBuilder::new()
-                    .recursive(true)
-                    .mode(0o700)
-                    .create(up);
+                let _ = crate::fsutil::private_dir(up);
             }
             let _ = std::fs::remove_file(&link);
             let _ = std::os::unix::fs::symlink(entry::FENCED_LOGIN_FILE, &link);

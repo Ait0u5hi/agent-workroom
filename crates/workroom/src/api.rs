@@ -253,7 +253,7 @@ fn kept(body: &'static str) -> &'static Kept {
     all.entry(body.as_ptr() as usize).or_insert_with(|| {
         use sha2::{Digest, Sha256};
         let sum = Sha256::digest(body.as_bytes());
-        let tag = sum.iter().take(12).map(|b| format!("{b:02x}")).collect();
+        let tag = ledger::hex::hex(&sum[..12]);
         Box::leak(Box::new(Kept {
             tag,
             gz: gzip(body.as_bytes()),
@@ -373,7 +373,7 @@ fn page_with_nonce(nonce: &str) -> (String, String) {
 }
 
 fn respond_page(stream: &mut TcpStream) {
-    let Ok(bytes) = password::random::<16>() else {
+    let Ok(nonce) = password::random_hex::<16>() else {
         return respond(
             stream,
             500,
@@ -381,7 +381,6 @@ fn respond_page(stream: &mut TcpStream) {
             b"no random bytes for the page\n",
         );
     };
-    let nonce: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     let (page, rules) = page_with_nonce(&nonce);
     respond_cached(
         stream,
@@ -837,9 +836,7 @@ fn cookie_in(headers: &HashMap<String, String>) -> Option<&str> {
     })
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
+use ledger::hex::hex;
 
 impl Gate {
     pub(crate) fn new(settings_file: Option<PathBuf>) -> Gate {
@@ -1382,10 +1379,6 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
     Ok(out)
 }
 
-fn env(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|s| !s.is_empty())
-}
-
 /// How this program was started: the words after `start`, and the port it listens on. A restart from the page starts it
 /// again with them.
 static STARTED: OnceLock<(Vec<String>, u16)> = OnceLock::new();
@@ -1473,13 +1466,8 @@ fn start(words: &[String]) -> Result<(), String> {
     .flatten()
     .collect();
     let settings_at_start = settings.resolve(&flags);
-    let user_home = env("HOME").map(PathBuf::from);
-    let home = settings::home_folder(args.home, &settings).ok_or(
-        "no home folder: give --home DIR, set WORKROOM_HOME, or set home in the settings file",
-    )?;
-    std::fs::create_dir_all(&home).map_err(|e| format!("cannot make {}: {e}", home.display()))?;
-    let home =
-        std::fs::canonicalize(&home).map_err(|e| format!("cannot use {}: {e}", home.display()))?;
+    let user_home = crate::paths::user_home();
+    let home = crate::paths::data_folder(args.home, &settings)?;
     let port = settings::port(args.port, &settings)?;
     // Another address than this machine's own asks every other browser for the page password, with no flag to go
     // without one. With none set yet, the start prints a one-time link to choose it.

@@ -1,9 +1,8 @@
-import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { queryClient } from "./query";
 import { place } from "./route";
-import { live } from "../live";
+import { useLiveReread } from "./soon";
 import type { Edge, Step } from "./workflowText";
 
 // An organization's workflows as the program reads its files (GET /api/orgs/ORG/workflows and /ID): the file is
@@ -14,7 +13,7 @@ export type Listed = {
   id: string; builtin: boolean; file: string | null; sha: string; ok: boolean; default: boolean;
   name?: string; about?: string; start?: string; steps?: number; warnings?: Said[]; problem?: string; problems?: Said[];
 };
-export type WorkflowList = { org: string; folder: string; default: string; categories: string[]; workflows: Listed[] };
+type WorkflowList = { org: string; folder: string; default: string; categories: string[]; workflows: Listed[] };
 export type WorkflowView = Listed & {
   org: string; text: string; projects: number[];
   workflow: { id: string; name: string; about: string; start: string; steps: Step[]; schedules?: unknown[] } | null;
@@ -22,7 +21,6 @@ export type WorkflowView = Listed & {
   layout: { schema: 1; positions: Record<string, { x: number; y: number }>; problem: string | null };
 };
 export type Checked = { ok: boolean; problem?: string; problems?: Said[]; warnings?: Said[]; workflow?: { name: string; about: string; start: string; steps: Step[] } };
-export type NamedAgent = { id: string; name: string; about: string; ok: boolean };
 
 export const useWorkflows = (org: string) =>
   useQuery<WorkflowList>({ queryKey: ["workflows", org], queryFn: () => api("GET", `/api/orgs/${encodeURIComponent(org)}/workflows`) });
@@ -36,9 +34,6 @@ export type Example = { id: string; name: string; about: string; steps: number; 
 export const useWorkflowExamples = () =>
   useQuery<{ examples: Example[] }>({ queryKey: ["workflow-examples"], queryFn: () => api("GET", "/api/workflow-examples"), staleTime: Infinity });
 
-export const useOrgAgents = (org: string) =>
-  useQuery<{ agents: NamedAgent[] }>({ queryKey: ["org-agents", org], queryFn: () => api("GET", `/api/orgs/${encodeURIComponent(org)}/agents`) });
-
 // What a project's new tasks get: the workflow it names (none: its organization's default), and the one that is.
 export type ProjectWorkflow = { id: number; name: string; workflow: string | null; now: string };
 export const useProjectWorkflows = (org: string, projects: { id: number; name: string }[]) =>
@@ -50,25 +45,16 @@ export const useProjectWorkflows = (org: string, projects: { id: number; name: s
     })),
   });
 
+// What shows a workflow, read again after one is changed.
+export const WORKFLOW_KEYS = [["workflows"], ["workflow"], ["project-workflows"], ["board"]];
 export const againWorkflows = () => {
-  for (const key of ["workflows", "workflow", "project-workflows", "board"]) void queryClient.invalidateQueries({ queryKey: [key] });
+  for (const queryKey of WORKFLOW_KEYS) void queryClient.invalidateQueries({ queryKey });
 };
 
 // A change the program announces (a file written, a task moved, a project's workflow named) reads these again: at
 // most once in 400 ms however many events come, so a busy agent does not keep the board from being read.
 export function useWorkflowsLive(keys: string[]) {
-  const k = keys.join(",");
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const off = live.listen({
-    event: (e) => {
-      if ((e.kind !== "state" && !e.task_id) || timer) return;
-      timer = setTimeout(() => { timer = undefined; for (const key of k.split(",")) void queryClient.invalidateQueries({ queryKey: [key] }); }, 400);
-    },
-    gap: async () => { for (const key of k.split(",")) await queryClient.invalidateQueries({ queryKey: [key] }); },
-    });
-    return () => { off(); clearTimeout(timer); };
-  }, [k]);
+  useLiveReread(keys.map((k) => [k]), (e) => e.kind === "state" || !!e.task_id, { ms: 400, mode: "throttle" });
 }
 
 // The program's words for what is wrong, one line each.

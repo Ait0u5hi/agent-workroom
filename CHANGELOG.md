@@ -4,6 +4,82 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Contributors: the engine takes its locks through `engine::lock` everywhere, and the turn's clock is the record's.
+- Contributors: the ids of accounts, tools, named agents, organizations, workflows, hooks and budgets are checked by
+  one function, `agent::slug::slug_ok`, with each kind's rule as before.
+- `workroom doctor` reads at most 64 KiB of what each program it asks prints, as the Agents page does; and neither
+  leaves a program that prints more waiting until its time runs out.
+- Contributors: hashes and random marks are written in hexadecimal by `ledger::hex` (`hex`, `sha256_hex`) and
+  `password::random_hex`, in place of a dozen hand-written loops.
+- Contributors: `workroom config account ID key` and the Accounts page set and remove a key through the same two
+  functions (`keys_cli::set_recorded`, `keys_cli::remove_recorded`).
+- Removing a named agent is written to the record before its file goes, as every other removal is: when the record
+  cannot take it, nothing is removed. A change the record could not take is put back whole. Record format: the
+  `file` of `named_agent.add`, `.change` and `.remove` entries is now the file's place in the settings folder
+  (`agents/NAME.md`, `orgs/ORG/agents/NAME.md`), as for organizations and workflows, not an absolute path.
+- Contributors: the page's changes to the settings file (settings, a project's settings, budgets, MCP tools, accounts,
+  hooks, a project's organization and workflow) are saved, recorded and taken back by one function,
+  `Engine::save_settings`.
+- `workroom setup` and `workroom consent` take an empty `HOME` for no home folder, as `workroom start` does, so they
+  work out the same "Before you start" as the page. Until now they could accept a text the page then refused.
+  Every command now gives the same words when no data folder can be found.
+- The sandbox's settings file (`wall/managed-settings.json`) is made readable by its owner alone from the moment it is
+  written, not after; every file Workroom writes whole now goes through one function, and every private folder through
+  another.
+- The README's table of settings has all 22 and says which a project may set (`agent.kind` too); it is made from the
+  program's own table, and a test fails when the two differ. docs/first-run.md points to it.
+- Settings reads each setting's section, label, help and choices from the server instead of a copy of its own, so
+  `agent.quiet_minutes` has a label and help of its own ("Quiet turns end after"), and the kinds of agent are named as
+  everywhere else (Antigravity CLI, GitHub Copilot CLI).
+- Every setting is one row of one table (`SETTINGS` in `settings.rs`): its key, variable, default, the kind of value,
+  what it touches and its words on the page. `check_all` checks every setting with words or a number to choose from
+  it, the accessors read their defaults from it, and `GET /api/settings` gives each setting's section, label, help,
+  default and its choices' labels.
+- `workroom config` and the Settings page say where the data folder is by default as Workroom looks for it:
+  `$XDG_DATA_HOME/workroom`, else `~/.local/share/workroom`.
+- `messages.reach` takes only `project`, `family` or `off`: `workroom config set` and the Settings page refuse another
+  word, as they do for the other settings with words to choose. Until now such a word was saved, and read as `off`.
+- docs/first-run.md shows what `workroom doctor` and `workroom setup` print now. It named a `--fix-text` flag that
+  does not exist.
+- The page checks share their helpers for the kit's menus and dialogs, for waiting and for a page that fits the
+  window (kitpage.mjs), instead of a copy in each file.
+- `make test-page` makes its throwaway repositories as the flow check does, without the git settings of whoever runs
+  it (signing, hooks, a template), which could stop it. page.mjs and phone.mjs start Workroom as the kit pages'
+  checks do (`bootWorkroom` in kitpage.mjs), and phone.mjs looks for a browser in the same order as the others.
+- The flow check's parts wait with one helper, `flowlib.until`, which fails naming what it waited for, in place of
+  a dozen loops of their own. Some of those went on with their last answer when the time was up, so the check after
+  them failed far from the cause, or not at all.
+- The flow check reads the record of a task whole (`Workroom.entries`, `Workroom.acted`, `record_of`). Most of its
+  reads asked for the API's default, the newest 500 entries, so an older entry a check looked for could be missed
+  without a word.
+- Restart Workroom, refused while an agent or a check is at work, names those tasks by their titles ("an agent is
+  working in “Fix the login”"). It named them by numbers such as T3, which the page no longer shows.
+- Workroom's unit tests write a program they then run through a child process, as the sandbox's tests do. Written
+  and made runnable by the test itself, the file could still be open in a process another test was starting at that
+  moment, and running it failed now and then with "Text file busy".
+- The setup steps no longer add a network place that is already on the list, as Settings already did not.
+- The Overview, Tasks and Projects views say they are empty with the same card as the other pages: an icon, "No tasks
+  yet" or "No project yet", a line of what one is, and the one button.
+- "Before you start" asking again reads the same on Settings, a project's settings, Accounts and Tools: "What agents
+  may do has changed, so “Before you start” asks you again before the next agent starts.", with "Read it now"; the
+  banner shown before it was ever read says "Read it now" too.
+- An account's state reads the same on Accounts, on an agent's card and panel, and in New workflow's choice of what
+  an example's agents run as: "Signed in", "Not signed in", "Sign-in not known" (Accounts said "Can't tell"),
+  "Key set ··1234", "Key not usable", "No key yet" (Agents said "No key"), the model server's answer, "Not installed"
+  (Accounts said "Program not found"), "Resting until …". An agent's card said "Ready" for any of the good ones.
+- A rest that ends on another day says the day ("resting until Fri, Dec 18 9:00 AM") on an item, its details and the
+  lists, as Accounts and Agents already did. A cost is written as Usage writes it ($0.12; four decimals under ten
+  cents). An agent's budget lines on Agents read like Usage's ("$5.00 a day for organization Newsroom"), and Add a
+  project says when a folder was last worked on as Triggers says times ("3 h 20 min ago").
+- A held item's Details say "waits to be let in", as its head does, not "not started". The state pills of Accounts,
+  Agents, Usage and budgets, Tools, Triggers and an item's messages are drawn alike, in the theme's status colours.
+- Every copy button (a sign-in or install command, a webhook's address or key) says "Copied the …" in a toast, and
+  says so when the browser refuses to copy; on Agents a refusal was silent.
+- The dialogs for a new organization, a new team chat, a new workflow, using a workflow for a project and a step's
+  prompt are drawn like the Accounts and Tools dialogs: the same field labels, the same Cancel, and a refusal said
+  inside the dialog as well as in a toast. A missing name reads "Give it a name first." everywhere.
+- An agent added, changed or removed on Agents shows at once in a workflow step's choice of agent and on the board,
+  with no reload: the page read the built-in organization's agents under two names and refreshed only one of them.
 - `agent.default` says what new work runs as when nobody chooses: a task, a quick chat, a webhook's, a schedule's or
   another item's new item, a new named agent, an example workflow's agents. Until now every one of them ran as the
   program's own login, a paid plan on most machines, even after a model server of your own was added. The Accounts

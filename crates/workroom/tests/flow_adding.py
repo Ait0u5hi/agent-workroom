@@ -1,5 +1,5 @@
 """The flow check's `adding`, run by flow.py after its first walk, in the same Workroom. What the parts share is in flowlib.py."""
-import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import pathlib
 from flowlib import check, git
 
 

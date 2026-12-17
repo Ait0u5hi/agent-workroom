@@ -14,7 +14,7 @@
 
 use std::sync::Arc;
 
-use super::settings_page::{unusable, SAVING};
+use super::settings_page::{unusable, SAVING_SETTINGS};
 use super::*;
 use crate::settings::{self, McpText, Settings, MCP_KEYS};
 
@@ -35,11 +35,7 @@ fn users() -> Vec<(User, PathBuf)> {
     for org in crate::orgs::list(&root) {
         for listed in org.agents {
             if let Ok(a) = listed.agent {
-                let file = listed
-                    .file
-                    .strip_prefix(&root)
-                    .unwrap_or(&listed.file)
-                    .to_path_buf();
+                let file = super::org_files::relative(&root, &listed.file).to_path_buf();
                 out.push((
                     User {
                         org: org.id.clone(),
@@ -189,45 +185,31 @@ impl Engine {
         before: &Settings,
         after: &Settings,
         action: &str,
-        mut detail: Value,
+        detail: Value,
         changed: Option<&str>,
     ) -> R<PathBuf> {
         // With this Workroom's own data folder, which a flag may have named: a program is not shown from inside it.
-        let user_home = std::env::var_os("HOME")
-            .filter(|h| !h.is_empty())
-            .map(PathBuf::from);
+        let user_home = crate::paths::user_home();
         settings::accounts_of(after, user_home.as_deref(), &self.home, &[])
             .and_then(|accounts| {
                 let kept = settings::kept_places(&accounts, &|name| after.var(name));
                 settings::mcp_of(after, user_home.as_deref(), &self.home, &kept)
             })
             .map_err(|why| no(400, format!("not saved: {why}")))?;
-        settings::check_all(after, None).map_err(|why| no(400, format!("not saved: {why}")))?;
+        let change = super::settings_page::SettingsChange {
+            check_key: None,
+            action,
+            subject: "settings",
+            detail,
+        };
         // Before the file: an answer that cannot be taken out keeps the tool as it was. One taken out for a change
         // the file then does not take asks again, which is the safe side.
-        if let Some(id) = changed {
-            detail["grants_dropped"] = json!(self.drop_tool_grants(id)?);
-        }
-        let file = after
-            .save()
-            .map_err(|why| no(500, format!("not saved: {why}")))?;
-        detail["file"] = json!(file.display().to_string());
-        detail["via"] = json!("page");
-        if let Err(e) = self.rec("person", action, "settings", detail) {
-            let undone = before.save().is_ok();
-            return Err(no(
-                500,
-                format!(
-                    "the change could not be written to the record ({e}), so it {}",
-                    if undone {
-                        "was taken back"
-                    } else {
-                        "is in the file but NOT in the record"
-                    }
-                ),
-            ));
-        }
-        Ok(file)
+        self.save_settings_with(before, after, change, |detail| {
+            if let Some(id) = changed {
+                detail["grants_dropped"] = json!(self.drop_tool_grants(id)?);
+            }
+            Ok(())
+        })
     }
 
     /// Take out every "always allow" answer for a tool of the server `id`, of every task and every project. Its
@@ -271,7 +253,7 @@ impl Engine {
         let id = body["id"].as_str().unwrap_or("").trim().to_string();
         agent::mcp::id_ok(&id).map_err(|why| no(400, why))?;
         let text = text_of(body, None)?;
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         if before.mcp_text(&id).is_some() {
             return Err(no(409, format!("there is a tool {id} already")));
@@ -293,7 +275,7 @@ impl Engine {
 
     /// A tool changed in place. A key the body leaves out stays as it is.
     pub fn change_mcp(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         let was = before
             .mcp_text(id)
@@ -326,7 +308,7 @@ impl Engine {
     /// A tool taken out of the file. Refused while a named agent's file names it: that agent would be left out, and
     /// its tasks would not start.
     pub fn remove_mcp(self: &Arc<Self>, id: &str) -> R<Value> {
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         if before.mcp_text(id).is_none() {
             return Err(no(404, format!("there is no tool {id:?}")));

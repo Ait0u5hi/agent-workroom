@@ -5,15 +5,8 @@
 import { startWorkroom, sleep } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-accounts");
-const { b, ok, get, post } = w;
+const { b, ok, get, post, answer, dialogText, noDialog, press } = w;
 // A button by the words on it, inside what `within` names (the open dialog by default).
-const press = async (words, within = "[data-slot=dialog-content], [data-slot=alert-dialog-content]") => {
-  await b.until(`[...document.querySelectorAll(${JSON.stringify(within)})].some((d) => [...d.querySelectorAll('button')].some((x) => x.innerText.trim() === ${JSON.stringify(words)}))`, `a button "${words}"`);
-  await b.evaluate(`[...document.querySelectorAll(${JSON.stringify(within)})].flatMap((d) => [...d.querySelectorAll('button')]).find((x) => x.innerText.trim() === ${JSON.stringify(words)}).click()`);
-  await sleep(300);
-};
-const dialogText = () => b.text("[data-slot=dialog-content]");
-const noDialog = () => b.until("!document.querySelector('[data-slot=dialog-content]')", "the dialog to close");
 // The menu's Allow more turns, by its words.
 const ALLOW_ITEM = "[...document.querySelectorAll('[role=menuitem]')].find((e) => e.innerText.trim() === 'Allow more turns')";
 // The row menu of a budget, opened as a finger opens it.
@@ -118,7 +111,7 @@ try {
   await b.tap("#account-list li[data-account=work-plan] button[aria-label^='More for']");
   await b.click("#account-remove-work-plan");
   await b.wait("[data-slot=alert-dialog-content]");
-  await press("Remove account", "[data-slot=alert-dialog-content]");
+  await answer("Remove account");
   await b.until("!document.querySelector('#account-list li[data-account=work-plan]')", "the removed account to go");
   ok(!(await get("/api/accounts")).accounts.some((a) => a.id === "work-plan"), "an account removed through the page is gone from the API");
 
@@ -199,7 +192,7 @@ try {
   await b.tap("#tool-list li[data-tool=docs] button[aria-label^='More for']");
   await b.click("#tool-remove-docs");
   await b.wait("[data-slot=alert-dialog-content]");
-  await press("Remove tool", "[data-slot=alert-dialog-content]");
+  await answer("Remove tool");
   await b.until("!document.querySelector('#tool-list li[data-tool=docs]')", "the removed tool to go");
   ok(!(await get("/api/mcp")).tools.some((t) => t.id === "docs"), "a tool removed through the page is gone from the API");
 

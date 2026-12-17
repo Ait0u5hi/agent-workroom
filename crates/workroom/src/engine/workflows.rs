@@ -13,7 +13,7 @@
 
 use serde_json::{json, Value};
 
-use super::agents_page::SAVING;
+use super::agents_page::SAVING_ORG_FILES;
 use super::orgs::{root, usable};
 use super::*;
 use crate::workflows::{self, Listed, Said, BUILTIN};
@@ -28,13 +28,7 @@ fn refused(said: &[Said]) -> Refusal {
     no(400, format!("not saved: {}", lines.join("; ")))
 }
 
-/// The record's `file`: the file's place inside the settings folder, which names nothing of the machine.
-fn inside(root: &Path, file: &Path) -> String {
-    file.strip_prefix(root)
-        .unwrap_or(file)
-        .to_string_lossy()
-        .into_owned()
-}
+use super::org_files::{cannot_remove, inside, FileEntry};
 
 fn subject_of(org: &str, id: &str) -> String {
     format!("workflow/{org}/{id}")
@@ -202,12 +196,12 @@ impl Engine {
         }
         // The lock a change through the API is written under: its file is not taken for a hand's work between
         // the write and the record.
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_ORG_FILES);
         let Ok(row) = self.db(known) else {
             return;
         };
         // Read again under the lock: the look that brought us here may be older than a change through the API.
-        let now_sha = std::fs::read_to_string(file).map(|t| workflows::sha_of(&t));
+        let now_sha = std::fs::read_to_string(file).map(|t| ledger::hex::sha256_hex(&t));
         if same(&row) || now_sha.as_deref().ok() != Some(l.sha.as_str()) {
             return;
         }
@@ -430,7 +424,7 @@ impl Engine {
             });
             return Ok(match read {
                 Ok(p) => json!({
-                    "ok": true, "written": false, "id": id, "sha": workflows::sha_of(text),
+                    "ok": true, "written": false, "id": id, "sha": ledger::hex::sha256_hex(text),
                     "workflow": p.workflow.json(), "edges": p.workflow.edges_json(), "warnings": said_json(&p.warnings),
                 }),
                 Err(wrong) => json!({
@@ -446,7 +440,7 @@ impl Engine {
                 Ok(_) => no(400, "not saved: the text has no id"),
             });
         }
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_ORG_FILES);
         // Looked at again under the lock an organization is removed under.
         usable(org)?;
         if id != BUILTIN && workflows::word_ok(&id) && workflows::file_of(&root, org, &id).exists()
@@ -459,17 +453,17 @@ impl Engine {
             ));
         }
         let (file, parsed) = workflows::save(&root, org, &id, text).map_err(|w| refused(&w))?;
-        let sha = workflows::sha_of(text);
+        let sha = ledger::hex::sha256_hex(text);
         let detail = json!({"org": org, "id": id, "name": parsed.workflow.name, "file": inside(&root, &file), "sha": sha, "text": text});
-        if let Err(e) = self.rec("person", "workflow.add", &subject_of(org, &id), detail) {
-            let _ = std::fs::remove_file(&file);
-            return Err(no(
-                500,
-                format!(
-                    "the change could not be written to the record ({e}), so it was taken back"
-                ),
-            ));
-        }
+        self.record_written(
+            &file,
+            None,
+            FileEntry {
+                action: "workflow.add",
+                subject: &subject_of(org, &id),
+                detail,
+            },
+        )?;
         self.file_kept(org, &id, Some(&sha));
         self.emit(0, 0, "state", json!({"workflow": id, "org": org}));
         Ok(
@@ -494,39 +488,34 @@ impl Engine {
         let text = body["text"]
             .as_str()
             .ok_or_else(|| no(400, "send the workflow's text as {\"text\": \"...\"}"))?;
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_ORG_FILES);
         // Looked at again under the lock an organization is removed under.
         usable(org)?;
         let file = workflows::file_of(&root, org, id);
         let before = std::fs::read_to_string(&file)
             .map_err(|_| no(404, format!("there is no workflow {id:?}")))?;
-        let was = workflows::sha_of(&before);
+        let was = ledger::hex::sha256_hex(&before);
         if body["base_sha"].as_str().is_some_and(|base| base != was) {
             return Err(no(
                 409,
                 "not saved: the file was changed since you read it. Read it again, then change it.",
             ));
         }
-        let sha = workflows::sha_of(text);
+        let sha = ledger::hex::sha256_hex(text);
         if before == text {
             return Ok(json!({"ok": true, "id": id, "sha": sha, "same": true}));
         }
         let (_, parsed) = workflows::save(&root, org, id, text).map_err(|w| refused(&w))?;
         let detail = json!({"org": org, "id": id, "name": parsed.workflow.name, "file": inside(&root, &file), "sha": sha, "was": was, "text": text});
-        if let Err(e) = self.rec("person", "workflow.change", &subject_of(org, id), detail) {
-            let undone = std::fs::write(&file, &before).is_ok();
-            return Err(no(
-                500,
-                format!(
-                    "the change could not be written to the record ({e}), so it {}",
-                    if undone {
-                        "was taken back"
-                    } else {
-                        "is in the file but NOT in the record"
-                    }
-                ),
-            ));
-        }
+        self.record_written(
+            &file,
+            Some(&before),
+            FileEntry {
+                action: "workflow.change",
+                subject: &subject_of(org, id),
+                detail,
+            },
+        )?;
         self.file_kept(org, id, Some(&sha));
         self.emit(0, 0, "state", json!({"workflow": id, "org": org}));
         Ok(
@@ -551,30 +540,22 @@ impl Engine {
         })?;
         let positions =
             workflows::positions_of(w, &body["positions"]).map_err(|why| no(400, why))?;
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_ORG_FILES);
         // Looked at again under the lock an organization is removed under.
         usable(org)?;
         let file = workflows::layout_file(&root, org, id);
         let before = std::fs::read_to_string(&file).ok();
         workflows::write_layout(&root, org, id, &positions).map_err(|why| no(500, why))?;
         let detail = json!({"org": org, "id": id, "file": inside(&root, &file), "positions": workflows::positions_json(&positions)});
-        if let Err(e) = self.rec("person", "workflow.layout", &subject_of(org, id), detail) {
-            let undone = match &before {
-                Some(text) => std::fs::write(&file, text).is_ok(),
-                None => std::fs::remove_file(&file).is_ok(),
-            };
-            return Err(no(
-                500,
-                format!(
-                    "the change could not be written to the record ({e}), so it {}",
-                    if undone {
-                        "was taken back"
-                    } else {
-                        "is in the file but NOT in the record"
-                    }
-                ),
-            ));
-        }
+        self.record_written(
+            &file,
+            before.as_deref(),
+            FileEntry {
+                action: "workflow.layout",
+                subject: &subject_of(org, id),
+                detail,
+            },
+        )?;
         Ok(
             json!({"ok": true, "layout": {"schema": 1, "positions": workflows::positions_json(&positions), "problem": null}}),
         )
@@ -592,7 +573,7 @@ impl Engine {
                 "simple is the built-in workflow and is not removed",
             ));
         }
-        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_ORG_FILES);
         // Looked at again under the lock an organization is removed under.
         usable(org)?;
         let file = workflows::file_of(&root, org, id);
@@ -616,19 +597,18 @@ impl Engine {
         }
         let layout = workflows::layout_file(&root, org, id);
         let detail = json!({
-            "org": org, "id": id, "file": inside(&root, &file), "sha": workflows::sha_of(&text), "text": text,
+            "org": org, "id": id, "file": inside(&root, &file), "sha": ledger::hex::sha256_hex(&text), "text": text,
             "layout": std::fs::read_to_string(&layout).ok(),
         });
-        // The record first: a removal that is not in it does not happen.
-        self.rec("person", "workflow.remove", &subject_of(org, id), detail)
-            .map_err(|e| {
-                no(
-                    500,
-                    format!("the change could not be written to the record ({e}), so nothing was removed"),
-                )
-            })?;
-        std::fs::remove_file(&file)
-            .map_err(|e| no(500, format!("cannot remove {}: {e}", file.display())))?;
+        self.remove_recorded(
+            &[&file],
+            FileEntry {
+                action: "workflow.remove",
+                subject: &subject_of(org, id),
+                detail,
+            },
+            cannot_remove,
+        )?;
         self.file_kept(org, id, None);
         let _ = std::fs::remove_file(&layout);
         let _ = std::fs::remove_dir(layout.parent().unwrap_or(&layout));
@@ -677,10 +657,8 @@ impl Engine {
         // The organization's files first, then the settings file, as every change that needs both takes them: the
         // workflow is not removed, nor the project moved to another organization, between the look and the save.
         // Looked at again under them.
-        let files = SAVING.lock().unwrap_or_else(|e| e.into_inner());
-        let one = settings_page::SAVING
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let files = lock(&SAVING_ORG_FILES);
+        let one = lock(&settings_page::SAVING_SETTINGS);
         let before = crate::settings::Settings::load().map_err(settings_page::unusable)?;
         let org = before.project_org(&dir);
         if let Some(id) = new {
@@ -694,26 +672,16 @@ impl Engine {
         }
         let mut after = before.clone();
         after.put_project_workflow(&dir, new);
-        crate::settings::check_all(&after, None)
-            .map_err(|why| no(400, format!("not saved: {why}")))?;
-        let file = after
-            .save()
-            .map_err(|why| no(500, format!("not saved: {why}")))?;
-        if let Err(e) = self.rec(
-            "person",
-            "project.workflow",
-            &format!("project/{project_id}"),
-            json!({"project": dir, "org": org, "workflow": new, "was": was, "file": file.display().to_string(), "via": "page"}),
-        ) {
-            let undone = before.save().is_ok();
-            return Err(no(
-                500,
-                format!(
-                    "the change could not be written to the record ({e}), so it {}",
-                    if undone { "was taken back" } else { "is in the file but NOT in the record" }
-                ),
-            ));
-        }
+        self.save_settings(
+            &before,
+            &after,
+            settings_page::SettingsChange {
+                check_key: None,
+                action: "project.workflow",
+                subject: &format!("project/{project_id}"),
+                detail: json!({"project": dir, "org": org, "workflow": new, "was": was}),
+            },
+        )?;
         drop((one, files));
         self.emit(0, 0, "state", json!({"project": project_id}));
         let mut view = self.project_settings_view(project_id)?;

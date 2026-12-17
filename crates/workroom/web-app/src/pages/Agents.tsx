@@ -4,9 +4,8 @@
 // sign-in, which stays each program's own: the page shows the command to run in a terminal on this machine.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
 import {
-  AlertTriangle, Bot, Brain, Check, CircleDashed, Copy, Globe, KeyRound, MessageSquarePlus, Plus, RotateCw, Shield, Terminal, Trash2, Wrench, X,
+  AlertTriangle, Bot, Brain, Check, CircleDashed, Globe, KeyRound, MessageSquarePlus, Plus, RotateCw, Shield, Terminal, Trash2, Wrench, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,7 +14,10 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { AgentAvatar } from "@/components/workbench/agent-avatar";
-import { restEnds } from "./accounts-shared";
+import { amount, PERIOD_WORDS, scopeWords } from "@/lib/figures";
+import { programOption, readiness, type Account, type Readiness } from "@/lib/accounts";
+import { lower1 } from "../lib/words";
+import { isChatProject } from "../lib/chats";
 import { useConfirm } from "@/components/workbench/confirm";
 import { EmptyState } from "@/components/workbench/empty-state";
 import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
@@ -23,21 +25,20 @@ import { logAction } from "@/components/workbench/log";
 import { Picker, type PickOption } from "@/components/workbench/picker";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
+import { NAME_FIRST } from "@/components/app/form";
+import { CopyText } from "@/components/app/copy";
+import { Pill } from "@/components/app/pill";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { useOrgPlace } from "../lib/org";
 import { queryClient } from "../lib/query";
+import { againAgents, agentsPath, useAccounts, useAgentPrograms, useBudgets, useOrgAgents, useTools, type NamedAgent } from "../lib/queries";
 import { go, place } from "../lib/route";
 import { toast } from "../shell/toast";
 import { newTask } from "../views/NewTask";
 import { Page } from "./Page";
 
-type Agent = {
-  id: string; ok: boolean; file?: string; problem?: string;
-  name: string; about: string; kind: string; account: string; model: string; effort: string; mode: string; tools: string[]; instructions: string;
-  // What it may do with messages between agents (docs/messages.md); "" is both. Absent where Workroom has no such key yet.
-  messages?: string;
-};
+type Agent = NamedAgent;
 type Draft = Omit<Agent, "ok" | "file" | "problem" | "id"> & { id?: string };
 const BLANK: Draft = { name: "", about: "", kind: "claude", account: "", model: "", effort: "", mode: "", tools: [], instructions: "", messages: "" };
 const draftOf = (a: Agent): Draft => ({ id: a.id, name: a.name, about: a.about ?? "", kind: a.kind, account: a.account ?? "", model: a.model ?? "",
@@ -56,27 +57,13 @@ const MESSAGES: PickOption[] = [
   { value: "receive", label: "Is messaged only", description: "Other agents may message it; it sends none" },
   { value: "off", label: "No messages", description: "It is given no message tools" },
 ];
-const MODE_WORDS: Record<string, string> = { "": "Asks first", ask: "Asks first", "accept-edits": "Edits without asking", plan: "Plans first" };
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 // ------------------------------------------------------------------ what the page reads
 
-// The built-in organization's agents keep the key they have always had; New task reads each project's own (below).
-const agentsKey = (org: string) => (org === "default" ? ["named-agents"] : ["org-agents", org]);
-function useAgents(org: string) {
-  return useQuery<any>({ queryKey: agentsKey(org), refetchOnMount: "always",
-    queryFn: () => api("GET", org === "default" ? "/api/agents" : `/api/orgs/${org}/agents`) });
-}
-const usePrograms = () => useQuery<any>({ queryKey: ["agent-programs"], staleTime: 60_000, queryFn: () => api("GET", "/api/agent-programs") });
-const useAccounts = () => useQuery<any>({ queryKey: ["accounts"], staleTime: 10_000, queryFn: () => api("GET", "/api/accounts") });
-const useTools = () => useQuery<any>({ queryKey: ["mcp"], staleTime: 10_000, queryFn: () => api("GET", "/api/mcp") });
-const useBudgets = () => useQuery<any>({ queryKey: ["budgets"], staleTime: 10_000, queryFn: () => api("GET", "/api/budgets") });
-
 // Everything that shows an agent is read again; the page waits for its own list before it shows the saved agent.
 const again = (org: string) => {
-  const mine = queryClient.invalidateQueries({ queryKey: agentsKey(org) });
-  // New task's list for a project of any organization starts with the same word, so it is read again too.
-  if (org !== "default") void queryClient.invalidateQueries({ queryKey: ["named-agents"] });
+  const mine = againAgents(org);
   void queryClient.invalidateQueries({ queryKey: ["orgs"] });
   void queryClient.invalidateQueries({ queryKey: ["mcp"] });
   return mine;
@@ -86,36 +73,24 @@ const again = (org: string) => {
 const accountOf = (a: { kind: string; account: string }, accounts: any[]) => accounts.find((x) => x.id === (a.account || a.kind));
 const kindName = (kind: string, kinds: any[]) => kinds.find((k) => k.kind === kind)?.name ?? kind;
 
-type Ready = { tone: "ok" | "warn" | "bad" | "quiet"; words: string; why: string };
-function readyOf(a: { kind: string; account: string }, accounts: any[] | undefined): Ready | null {
+type Ready = Pick<Readiness, "tone" | "words" | "why">;
+// How the account an agent runs as stands, in Accounts' words; an account this machine does not list is said so.
+function readyOf(a: { kind: string; account: string }, accounts: Account[] | undefined): Ready | null {
   if (!accounts) return null;
   const acct = accountOf(a, accounts);
-  if (!acct) return { tone: "quiet", words: "Account not known", why: "This machine's settings do not list the account it runs as." };
-  if (!acct.found) return { tone: "bad", words: "Not installed", why: `${acct.kind_name} is not installed on this machine.` };
-  if (acct.resting_until) return { tone: "warn", words: `Resting until ${restEnds(acct.resting_until)}`, why: "Its account reached its usage limit. No turn starts on it until then." };
-  if (acct.key && !acct.key.usable) return { tone: "warn", words: "No key", why: acct.key.why ?? "Its account has no API key set yet: set one on Accounts." };
-  if (acct.signed_in === "yes") return { tone: "ok", words: "Ready", why: `${acct.label} is signed in.` };
-  if (acct.signed_in === "none") return { tone: "ok", words: "Ready", why: `${acct.label} needs no sign-in.` };
-  if (acct.signed_in === "no") return { tone: "warn", words: "Not signed in", why: `Sign it in: ${acct.sign_in_command}` };
-  return { tone: "quiet", words: "Sign-in not known", why: acct.sign_in_unknown_why ?? "The program cannot say; a turn says if its sign-in does not work." };
+  if (!acct) return { tone: "muted", words: "Account not known", why: "This machine's settings do not list the account it runs as." };
+  return readiness(acct);
 }
 function ReadyChip({ r, className }: { r: Ready | null; className?: string }) {
   if (!r) return <span role="status" aria-busy="true" className={cn("h-5 w-16 animate-pulse rounded-full bg-muted", className)}><span className="sr-only">Asking whether it is signed in…</span></span>;
-  const Ic = r.tone === "ok" ? Check : r.tone === "quiet" ? CircleDashed : AlertTriangle;
-  return (
-    <span title={r.why} className={cn("ag-ready inline-flex flex-none items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap",
-      r.tone === "ok" && "bg-wb-s-green-bg text-wb-s-green", r.tone === "warn" && "bg-wb-s-amber-bg text-wb-s-amber",
-      r.tone === "bad" && "bg-destructive/10 text-destructive", r.tone === "quiet" && "bg-muted font-medium text-muted-foreground", className)}>
-      <Ic className="size-3" aria-hidden />{r.words}
-    </span>
-  );
+  return <Pill tone={r.tone} title={r.why} className={cn("ag-ready", className)} icon={r.tone === "green" ? Check : r.tone === "muted" ? CircleDashed : AlertTriangle}>{r.words}</Pill>;
 }
 
 // ------------------------------------------------------------------ the list
 
 // A task started as an agent goes in a project of the agent's organization: the first one, as the list has them.
 function projectOf(st: any, org: string): number | undefined {
-  return st?.projects?.find((p: any) => p.kind !== "chats" && (p.org ?? "default") === org)?.id;
+  return st?.projects?.find((p: any) => !isChatProject(st, p.id) && (p.org ?? "default") === org)?.id;
 }
 const noProject = (org: string, orgName: string) => org === "default" ? "Add a project first" : `Put a project in ${orgName} first`;
 
@@ -190,22 +165,15 @@ function Fact({ icon: Ic, children }: { icon: typeof Bot; children: ReactNode })
   return <li className="flex min-w-0 items-start gap-2 text-sm"><Ic className="mt-0.5 size-4 flex-none text-muted-foreground" aria-hidden /><span className="min-w-0 break-words">{children}</span></li>;
 }
 
-function money(b: any) {
-  const n = Number(b.limit);
-  const amount = b.measure === "usd" ? `$${n.toFixed(2)}` : b.measure === "tokens" ? `${n.toLocaleString()} tokens` : `${n.toLocaleString()} turns`;
-  const per = { day: "a day", week: "a week", month: "a month", total: "in all" }[b.period as string] ?? b.period;
-  return `${amount} ${per}`;
-}
-
 function AgentPanel({ org, orgName, start, kinds, messagesKnown, onClose, onSaved }: {
   org: string; orgName: string; start: Agent | null; kinds: any[]; messagesKnown: boolean; onClose: () => void; onSaved: (id: string) => void;
 }) {
   const st = useAppState();
-  const programs: any[] = usePrograms().data?.agents ?? [];
-  const accountsQ = useAccounts();
+  const programs: any[] = useAgentPrograms({ staleTime: 60_000 }).data?.agents ?? [];
+  const accountsQ = useAccounts({ staleTime: 10_000 });
   const accounts: any[] | undefined = accountsQ.data?.accounts;
-  const toolsQ = useTools();
-  const budgetsQ = useBudgets();
+  const toolsQ = useTools({ staleTime: 10_000 });
+  const budgetsQ = useBudgets({ staleTime: 10_000 });
   const defaultKind: string | undefined = programs.find((p) => p.default)?.kind;
   // A new agent runs as what new work runs as when nobody chooses (agent.default), until the person picks another.
   // (The agent every project runs is the default with nothing set: that is the machine's default program below.)
@@ -247,11 +215,7 @@ function AgentPanel({ org, orgName, start, kinds, messagesKnown, onClose, onSave
   }
 
   const prog = programs.find((p) => p.kind === d.kind);
-  const progOptions: PickOption[] = kinds.map((k) => {
-    const p = programs.find((x) => x.kind === k.kind);
-    return { value: k.kind, label: k.name, icon: Terminal,
-      description: !p ? (k.kind === "acp" ? "Needs a program named in the settings" : undefined) : p.found ? (p.version ?? "Installed") : "Not installed on this machine" };
-  });
+  const progOptions: PickOption[] = kinds.map((k) => programOption(k.kind, k.name, programs.find((x) => x.kind === k.kind)));
   const own = accounts?.find((x) => x.id === d.kind);
   const acctOptions: PickOption[] = [
     { value: "", label: own ? `${own.label}’s own login` : "The program’s own login", description: own?.login_dir ?? "Its default sign-in on this machine", icon: KeyRound },
@@ -271,14 +235,15 @@ function AgentPanel({ org, orgName, start, kinds, messagesKnown, onClose, onSave
   const tools: any[] = toolsQ.data?.tools ?? [];
   const toolPlaces: string[] = tools.filter((t) => d.tools.includes(t.id) && t.place).map((t) => String(t.place).replace(/:443$/, ""));
   const service: string[] = (prog?.network ?? []).map((x: string) => x.replace(/:443$/, ""));
-  const budgets: any[] = (budgetsQ.data?.budgets ?? []).filter((b: any) => b.scope === `account:${d.account || d.kind}` || b.scope === `org:${org}` || b.scope === "item");
+  const budgets = (budgetsQ.data?.budgets ?? []).filter((b) => b.scope === `account:${d.account || d.kind}` || b.scope === `org:${org}` || b.scope === "item");
+  const orgNameOf = (id: string) => (id === org ? orgName : id);
 
   const save = async () => {
     if (busy) return;
     if (!d.name.trim()) { setMissing(true); document.getElementById("ag-name")?.focus(); return; }
     if (start && !dirty) { toast("Nothing has changed."); return; }
     setBusy(true);
-    const base = org === "default" ? "/api/agents" : `/api/orgs/${org}/agents`;
+    const base = agentsPath(org);
     const body = { name: d.name.trim(), about: d.about.trim(), kind: d.kind, account: d.account, model: d.model.trim(), effort: d.effort, mode: d.mode, tools: d.tools, instructions: d.instructions,
       ...(messagesKnown ? { messages: d.messages ?? "" } : {}) };
     const r = await act(() => api<{ agent: Agent }>("POST", start ? `${base}/${start.id}` : base, body), start ? `Saved ${body.name}.` : `Added ${body.name} to ${orgName}.`);
@@ -304,7 +269,7 @@ function AgentPanel({ org, orgName, start, kinds, messagesKnown, onClose, onSave
         <Row label="Name" htmlFor="ag-name">
           <Input id="ag-name" value={d.name} maxLength={60} autoComplete="off" placeholder="e.g. Careful reviewer" aria-invalid={missing || undefined}
             onChange={(e) => { set("name", e.target.value); setMissing(false); }} />
-          {missing ? <p className="text-xs text-destructive">Give it a name first.</p> : null}
+          {missing ? <p role="alert" className="text-xs font-medium text-destructive">{NAME_FIRST}</p> : null}
         </Row>
         <Row label="What it is for" htmlFor="ag-about">
           <Input id="ag-about" value={d.about} maxLength={300} autoComplete="off" placeholder="One line: when to pick this agent" onChange={(e) => set("about", e.target.value)} />
@@ -385,7 +350,7 @@ function AgentPanel({ org, orgName, start, kinds, messagesKnown, onClose, onSave
             : !budgetsQ.data ? <span role="status" aria-busy="true" className="mt-2 h-4 w-48 animate-pulse rounded bg-muted"><span className="sr-only">Reading the budgets…</span></span>
             : budgets.length ? (
               <ul className="flex flex-col gap-1 pt-2">
-                {budgets.map((b) => <li key={b.id} data-budget={b.id} className="text-sm"><span className="wb-num font-semibold">{money(b)}</span> <span className="text-muted-foreground">for {b.scope === "item" ? "each work item" : b.scope.replace(/^account:/, "the account ").replace(/^org:/, "the organization ")}</span></li>)}
+                {budgets.map((b) => <li key={b.id} data-budget={b.id} className="text-sm"><span className="wb-num font-semibold">{amount(b.measure, b.limit)} {PERIOD_WORDS[b.period]}</span> <span className="text-muted-foreground">for {lower1(scopeWords(b.scope, orgNameOf))}</span></li>)}
               </ul>
             ) : (
               <div className="flex flex-wrap items-center gap-2 pt-1 text-sm text-muted-foreground">
@@ -431,7 +396,7 @@ function RemoveButton({ org, id, name, confirm, onGone }: { org: string; id: str
     const yes = await confirm({ name: "agent-remove", danger: true, yes: "Remove it", no: "Keep it", title: `Remove ${name}?`,
       body: "Its file is deleted; the record keeps what it said. Tasks already started as it keep its name and instructions as they were." });
     if (!yes) return;
-    const base = org === "default" ? "/api/agents" : `/api/orgs/${org}/agents`;
+    const base = agentsPath(org);
     if (await act(() => api("POST", `${base}/${id}/remove`), `Removed ${name}.`)) { void again(org); onGone(); }
   };
   return <Button type="button" variant="ghost" className="ag-remove wb-press h-9 rounded-full text-destructive hover:text-destructive" onClick={() => void remove()}><Trash2 />Remove</Button>;
@@ -439,30 +404,17 @@ function RemoveButton({ org, id, name, confirm, onGone }: { org: string; id: str
 
 // ------------------------------------------------------------------ agent programs
 
-function CopyLine({ text }: { text: string }) {
-  const [done, setDone] = useState(false);
-  return (
-    <span className="flex min-w-0 items-center gap-1 rounded-lg bg-muted py-1 pl-2.5 pr-1">
-      <code className="min-w-0 flex-1 truncate font-mono text-xs" title={text}>{text}</code>
-      <Button type="button" variant="ghost" size="icon-sm" aria-label={`Copy ${text}`} className="rounded-md"
-        onClick={() => void navigator.clipboard?.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1500); })}>
-        {done ? <Check className="text-primary" /> : <Copy />}
-      </Button>
-    </span>
-  );
-}
-
 function programState(p: any): Ready {
-  if (!p.found) return { tone: "bad", words: "Not installed", why: "Not found on this machine’s PATH." };
+  if (!p.found) return { tone: "red", words: "Not installed", why: "Not found on this machine’s PATH." };
   const s = p.sign_in ?? {};
-  if (s.known) return s.signed_in ? { tone: "ok", words: "Signed in", why: s.method ?? "" } : { tone: "warn", words: "Not signed in", why: "" };
-  if (p.sign_in_file_there === true) return { tone: "quiet", words: "Sign-in file there", why: "The program cannot be asked; its sign-in file is there." };
-  if (p.sign_in_file_there === false) return { tone: "warn", words: "Not signed in", why: "" };
-  return { tone: "quiet", words: "Sign-in not known", why: "" };
+  if (s.known) return s.signed_in ? { tone: "green", words: "Signed in", why: s.method ?? "" } : { tone: "amber", words: "Not signed in", why: "" };
+  if (p.sign_in_file_there === true) return { tone: "muted", words: "Sign-in file there", why: "The program cannot be asked; its sign-in file is there." };
+  if (p.sign_in_file_there === false) return { tone: "amber", words: "Not signed in", why: "" };
+  return { tone: "muted", words: "Sign-in not known", why: "" };
 }
 
 function Programs() {
-  const q = usePrograms();
+  const q = useAgentPrograms({ staleTime: 60_000 });
   const programs: any[] = q.data?.agents ?? [];
   return (
     <section id="agent-programs" className="flex flex-col gap-3">
@@ -481,7 +433,7 @@ function Programs() {
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {programs.map((p) => {
               const s = programState(p);
-              const signIn = p.found && s.tone === "warn" && p.sign_in_command;
+              const signIn = p.found && s.tone === "amber" && p.sign_in_command;
               return (
                 <div key={p.kind} data-program={p.kind} className="flex min-w-0 flex-col gap-2 rounded-2xl border bg-card p-4">
                   <div className="flex min-w-0 items-center gap-2">
@@ -490,9 +442,9 @@ function Programs() {
                     <ReadyChip r={s} />
                   </div>
                   <p className="truncate font-mono text-xs text-muted-foreground" title={p.version ?? p.version_error ?? ""}>{p.found ? (p.version ?? p.version_error ?? "") : "Not found on this machine’s PATH"}</p>
-                  {!p.found ? (p.install ?? []).filter((x: string) => /^(curl|npm|or:)/.test(x)).slice(0, 1).map((x: string) => <CopyLine key={x} text={x.replace(/^or: /, "")} />) : null}
+                  {!p.found ? (p.install ?? []).filter((x: string) => /^(curl|npm|or:)/.test(x)).slice(0, 1).map((x: string) => <CopyText key={x} className="py-0.5" text={x.replace(/^or: /, "")} />) : null}
                   {!p.found && !(p.install ?? []).some((x: string) => /^(curl|npm|or:)/.test(x)) && p.docs ? <a className="text-xs text-primary underline-offset-4 hover:underline" href={p.docs} target="_blank" rel="noreferrer">How to install it</a> : null}
-                  {signIn ? <><p className="text-xs text-muted-foreground">Sign in: run this in a terminal on this machine, then check again.</p><CopyLine text={p.sign_in_command} /></> : null}
+                  {signIn ? <><p className="text-xs text-muted-foreground">Sign in: run this in a terminal on this machine, then check again.</p><CopyText className="py-0.5" text={p.sign_in_command} /></> : null}
                 </div>
               );
             })}
@@ -510,8 +462,8 @@ export default function AgentsPage() {
   const { org, orgs, rest, placeHere } = useOrgPlace("agents");
   const orgRow = orgs.find((o) => o.id === org);
   const orgName = orgRow?.name ?? (org === "default" ? "Default" : org);
-  const q = useAgents(org);
-  const accounts: any[] | undefined = useAccounts().data?.accounts;
+  const q = useOrgAgents(org, { refetchOnMount: "always" });
+  const accounts: any[] | undefined = useAccounts({ staleTime: 10_000 }).data?.accounts;
   const st = useAppState();
   const isMobile = useIsMobile();
   // What the panel shows: an agent by its id, a new one ("" ), or nothing (null).

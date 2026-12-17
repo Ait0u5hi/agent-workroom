@@ -149,7 +149,7 @@ fn run(args: &[String]) -> Result<bool, String> {
 
     println!("\n3. Before you start\n");
     let (home, facts) = consent::facts_here(home)?;
-    let file = consent::record_file(&home);
+    let file = crate::paths::record_file(&home);
     if consent::is_accepted(&file, &facts)? {
         println!("  Accepted already, as it reads now. `workroom consent show` prints it.");
     } else {
