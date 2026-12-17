@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An account's state reads the same on Accounts, on an agent's card and panel, and in New workflow's choice of what
+  an example's agents run as: "Signed in", "Not signed in", "Sign-in not known" (Accounts said "Can't tell"),
+  "Key set ··1234", "Key not usable", "No key yet" (Agents said "No key"), the model server's answer, "Not installed"
+  (Accounts said "Program not found"), "Resting until …". An agent's card said "Ready" for any of the good ones.
 - A rest that ends on another day says the day ("resting until Fri, Dec 18 9:00 AM") on an item, its details and the
   lists, as Accounts and Agents already did. A cost is written as Usage writes it ($0.12; four decimals under ten
   cents). An agent's budget lines on Agents read like Usage's ("$5.00 a day for organization Newsroom"), and Add a

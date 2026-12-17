@@ -14,8 +14,8 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { AgentAvatar } from "@/components/workbench/agent-avatar";
-import { restEnds } from "@/lib/time";
 import { amount, PERIOD_WORDS, scopeWords } from "@/lib/figures";
+import { programOption, readiness, type Account, type Readiness } from "@/lib/accounts";
 import { lower1 } from "../lib/words";
 import { useConfirm } from "@/components/workbench/confirm";
 import { EmptyState } from "@/components/workbench/empty-state";
@@ -26,7 +26,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { NAME_FIRST } from "@/components/app/form";
 import { CopyText } from "@/components/app/copy";
-import { Pill, type Tone } from "@/components/app/pill";
+import { Pill } from "@/components/app/pill";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { useOrgPlace } from "../lib/org";
@@ -73,23 +73,17 @@ const again = (org: string) => {
 const accountOf = (a: { kind: string; account: string }, accounts: any[]) => accounts.find((x) => x.id === (a.account || a.kind));
 const kindName = (kind: string, kinds: any[]) => kinds.find((k) => k.kind === kind)?.name ?? kind;
 
-type Ready = { tone: "ok" | "warn" | "bad" | "quiet"; words: string; why: string };
-function readyOf(a: { kind: string; account: string }, accounts: any[] | undefined): Ready | null {
+type Ready = Pick<Readiness, "tone" | "words" | "why">;
+// How the account an agent runs as stands, in Accounts' words; an account this machine does not list is said so.
+function readyOf(a: { kind: string; account: string }, accounts: Account[] | undefined): Ready | null {
   if (!accounts) return null;
   const acct = accountOf(a, accounts);
-  if (!acct) return { tone: "quiet", words: "Account not known", why: "This machine's settings do not list the account it runs as." };
-  if (!acct.found) return { tone: "bad", words: "Not installed", why: `${acct.kind_name} is not installed on this machine.` };
-  if (acct.resting_until) return { tone: "warn", words: `Resting until ${restEnds(acct.resting_until)}`, why: "Its account reached its usage limit. No turn starts on it until then." };
-  if (acct.key && !acct.key.usable) return { tone: "warn", words: "No key", why: acct.key.why ?? "Its account has no API key set yet: set one on Accounts." };
-  if (acct.signed_in === "yes") return { tone: "ok", words: "Ready", why: `${acct.label} is signed in.` };
-  if (acct.signed_in === "none") return { tone: "ok", words: "Ready", why: `${acct.label} needs no sign-in.` };
-  if (acct.signed_in === "no") return { tone: "warn", words: "Not signed in", why: `Sign it in: ${acct.sign_in_command}` };
-  return { tone: "quiet", words: "Sign-in not known", why: acct.sign_in_unknown_why ?? "The program cannot say; a turn says if its sign-in does not work." };
+  if (!acct) return { tone: "muted", words: "Account not known", why: "This machine's settings do not list the account it runs as." };
+  return readiness(acct);
 }
-const READY_TONE: Record<Ready["tone"], Tone> = { ok: "green", warn: "amber", bad: "red", quiet: "muted" };
 function ReadyChip({ r, className }: { r: Ready | null; className?: string }) {
   if (!r) return <span role="status" aria-busy="true" className={cn("h-5 w-16 animate-pulse rounded-full bg-muted", className)}><span className="sr-only">Asking whether it is signed in…</span></span>;
-  return <Pill tone={READY_TONE[r.tone]} title={r.why} className={cn("ag-ready", className)} icon={r.tone === "ok" ? Check : r.tone === "quiet" ? CircleDashed : AlertTriangle}>{r.words}</Pill>;
+  return <Pill tone={r.tone} title={r.why} className={cn("ag-ready", className)} icon={r.tone === "green" ? Check : r.tone === "muted" ? CircleDashed : AlertTriangle}>{r.words}</Pill>;
 }
 
 // ------------------------------------------------------------------ the list
@@ -221,11 +215,7 @@ function AgentPanel({ org, orgName, start, kinds, messagesKnown, onClose, onSave
   }
 
   const prog = programs.find((p) => p.kind === d.kind);
-  const progOptions: PickOption[] = kinds.map((k) => {
-    const p = programs.find((x) => x.kind === k.kind);
-    return { value: k.kind, label: k.name, icon: Terminal,
-      description: !p ? (k.kind === "acp" ? "Needs a program named in the settings" : undefined) : p.found ? (p.version ?? "Installed") : "Not installed on this machine" };
-  });
+  const progOptions: PickOption[] = kinds.map((k) => programOption(k.kind, k.name, programs.find((x) => x.kind === k.kind)));
   const own = accounts?.find((x) => x.id === d.kind);
   const acctOptions: PickOption[] = [
     { value: "", label: own ? `${own.label}’s own login` : "The program’s own login", description: own?.login_dir ?? "Its default sign-in on this machine", icon: KeyRound },
@@ -415,12 +405,12 @@ function RemoveButton({ org, id, name, confirm, onGone }: { org: string; id: str
 // ------------------------------------------------------------------ agent programs
 
 function programState(p: any): Ready {
-  if (!p.found) return { tone: "bad", words: "Not installed", why: "Not found on this machine’s PATH." };
+  if (!p.found) return { tone: "red", words: "Not installed", why: "Not found on this machine’s PATH." };
   const s = p.sign_in ?? {};
-  if (s.known) return s.signed_in ? { tone: "ok", words: "Signed in", why: s.method ?? "" } : { tone: "warn", words: "Not signed in", why: "" };
-  if (p.sign_in_file_there === true) return { tone: "quiet", words: "Sign-in file there", why: "The program cannot be asked; its sign-in file is there." };
-  if (p.sign_in_file_there === false) return { tone: "warn", words: "Not signed in", why: "" };
-  return { tone: "quiet", words: "Sign-in not known", why: "" };
+  if (s.known) return s.signed_in ? { tone: "green", words: "Signed in", why: s.method ?? "" } : { tone: "amber", words: "Not signed in", why: "" };
+  if (p.sign_in_file_there === true) return { tone: "muted", words: "Sign-in file there", why: "The program cannot be asked; its sign-in file is there." };
+  if (p.sign_in_file_there === false) return { tone: "amber", words: "Not signed in", why: "" };
+  return { tone: "muted", words: "Sign-in not known", why: "" };
 }
 
 function Programs() {
@@ -443,7 +433,7 @@ function Programs() {
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {programs.map((p) => {
               const s = programState(p);
-              const signIn = p.found && s.tone === "warn" && p.sign_in_command;
+              const signIn = p.found && s.tone === "amber" && p.sign_in_command;
               return (
                 <div key={p.kind} data-program={p.kind} className="flex min-w-0 flex-col gap-2 rounded-2xl border bg-card p-4">
                   <div className="flex min-w-0 items-center gap-2">

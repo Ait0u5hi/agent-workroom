@@ -1,4 +1,9 @@
-// Accounts: the logins, API keys and model servers agents run as, as GET /api/accounts lists them.
+// Accounts: the logins, API keys and model servers agents run as, as GET /api/accounts lists them, and how each stands.
+import type { ComponentType } from "react";
+import { CircleAlert, CircleCheck, CircleDashed, CircleHelp, Hourglass, ShieldCheck, Terminal } from "lucide-react";
+import type { Tone } from "@/components/app/pill";
+import type { PickOption } from "@/components/workbench/picker";
+import { dateTime, restEnds } from "./time";
 
 export type Key = { set: boolean; usable: boolean; last4?: string; set_at?: number; host?: string; port?: number; header?: string; why?: string };
 export type Quota = { name?: string; used?: number; limit?: number; remaining?: number; used_percent?: number; remaining_fraction?: number; resets?: number | string };
@@ -21,3 +26,46 @@ export type Account = {
   resting_until?: number | null; resting_kind?: string | null;
 };
 export type Accounts = { accounts: Account[]; consent_needed: boolean; problem: string | null; kinds: { kind: string; name: string; login_dir_variable: string | null }[] };
+
+// ------------------------------------------------------------------ how an account stands
+
+/** How an account reaches its model: a sign-in of the person's own, an API key, or a model server. */
+export type Way = "signin" | "key" | "server";
+export const wayOf = (a: Pick<Account, "api" | "key_header" | "key" | "base_url">): Way =>
+  a.api || a.key_header || a.key ? "key" : a.base_url ? "server" : "signin";
+
+/** Signed in, or needs no sign-in: what new work can run as without the person doing more. */
+export const signedIn = (a: Pick<Account, "signed_in">) => a.signed_in === "yes" || a.signed_in === "none";
+
+export type Readiness = { tone: Tone; icon: ComponentType<{ className?: string }>; words: string; why: string };
+
+/** Whether an account can run a turn now, in the same words wherever it is shown: Accounts' rows, an agent's card and
+ *  panel, the choice of what an example's agents run as. */
+export function readiness(a: Account): Readiness {
+  if (!a.found) return { tone: "muted", icon: CircleDashed, words: "Not installed", why: a.version_error ?? `${a.kind_name} is not installed on this machine.` };
+  if (a.resting_until) return { tone: "amber", icon: Hourglass, words: `Resting until ${restEnds(a.resting_until)}`,
+    why: `It reached its usage limit${a.resting_kind ? ` (${a.resting_kind})` : ""}. No turn starts on it until then, and a turn the limit cut starts again by itself.` };
+  const way = wayOf(a);
+  if (way === "signin") {
+    if (a.sign_in_hidden) return { tone: "amber", icon: CircleAlert, words: "No sign-in for agents", why: a.sign_in_unknown_why ?? "" };
+    if (a.signed_in === "yes") return { tone: "green", icon: CircleCheck, words: "Signed in", why: a.sign_in_method ?? `${a.label} is signed in.` };
+    if (a.signed_in === "no") return { tone: "amber", icon: CircleAlert, words: "Not signed in", why: a.sign_in_command ? `Sign it in: ${a.sign_in_command}` : "" };
+    return { tone: "muted", icon: CircleHelp, words: "Sign-in not known", why: a.sign_in_unknown_why ?? "The program cannot say; a turn says if its sign-in does not work." };
+  }
+  if (way === "key") {
+    const k = a.key;
+    if (k?.usable) return { tone: "green", icon: ShieldCheck, words: `Key set${k.last4 ? ` ··${k.last4}` : ""}`, why: k.set_at ? `Set ${dateTime(k.set_at)}` : "" };
+    if (k?.set) return { tone: "red", icon: CircleAlert, words: "Key not usable", why: k.why ?? "" };
+    return { tone: "amber", icon: CircleAlert, words: "No key yet", why: "Its account has no API key set yet: set one on Accounts." };
+  }
+  const u = a.usage;
+  if (u.server_answers) return { tone: u.ok ? "green" : "amber", icon: u.ok ? CircleCheck : CircleAlert, words: u.ok ? "Server answers" : `Server said ${u.status}`, why: u.source ?? "" };
+  if (u.connects !== undefined) return { tone: u.connects ? "green" : "red", icon: u.connects ? CircleCheck : CircleAlert, words: u.connects ? "Port open" : "No connection", why: u.why ?? "" };
+  return { tone: "red", icon: CircleAlert, words: "Not answering", why: u.why ?? "" };
+}
+
+/** An agent program as a choice in a picker: its name, and whether this machine has it. */
+export function programOption(kind: string, name: string, p: { found: boolean; version: string | null } | undefined): PickOption {
+  return { value: kind, label: name, icon: Terminal,
+    description: !p ? (kind === "acp" ? "Needs a program named in the settings" : undefined) : p.found ? (p.version ?? "Installed") : "Not installed on this machine" };
+}

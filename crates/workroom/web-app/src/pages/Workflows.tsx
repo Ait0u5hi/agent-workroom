@@ -18,7 +18,8 @@ import { isChatProject } from "../lib/chats";
 import { useOrgPlace } from "../lib/org";
 import { queryClient } from "../lib/query";
 import { againAgents, useAccounts, useOrgAgents } from "../lib/queries";
-import type { Account } from "../lib/accounts";
+import { readiness, signedIn } from "../lib/accounts";
+import { lower1 } from "../lib/words";
 import { getRoute, replace, useRoute } from "../lib/route";
 import { toast } from "../shell/toast";
 import {
@@ -193,13 +194,12 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
   // first ready one is picked, the agent every project runs first.
   const accountsQ = useAccounts({ enabled: !!example && newAgents.length > 0 });
   const logins = (accountsQ.data?.accounts ?? []).filter((a) => a.offered && a.found);
-  const ready = (a: Account) => a.signed_in === "yes" || a.signed_in === "none";
   // What new work runs as when nobody chooses (agent.default) is the person's own pick, ready or not.
-  const best = logins.find((a) => a.new_work_default) ?? logins.find((a) => a.always_offered && ready(a)) ?? logins.find(ready) ?? logins[0];
+  const best = logins.find((a) => a.new_work_default) ?? logins.find((a) => a.always_offered && signedIn(a)) ?? logins.find(signedIn) ?? logins[0];
   const [runsAs, setRunsAs] = useState("");
   const chosen = logins.find((a) => a.id === runsAs) ?? best;
   const loginOptions: PickOption[] = logins.map((a) => ({ value: a.id, label: a.label,
-    description: `${a.kind_name}${a.signed_in === "yes" ? ", signed in" : a.signed_in === "no" ? ", not signed in" : a.signed_in === "none" ? `, ${a.model ?? "no sign-in needed"}` : ""}` }));
+    description: `${a.kind_name}, ${lower1(readiness(a).words)}` }));
   // An example names the workflow it makes, unless a name of the person's own is written already: one click makes it.
   const exampleNames = new Set(examples.map((x) => x.name));
   const pick = (to: string) => {
@@ -266,7 +266,7 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
           {accountsQ.isPending ? <p className="text-xs text-muted-foreground">Asking your accounts…</p>
             : logins.length ? <Picker name="wf-new-account" label="Its agents run as" value={chosen?.id ?? ""} onChange={setRunsAs} options={loginOptions} />
             : <p className="text-xs text-muted-foreground">No account is offered for tasks yet: its agents use Claude Code’s own login until you change them.</p>}
-          {chosen && !ready(chosen) && <p className="text-xs text-muted-foreground">{chosen.label} is not signed in yet. Sign it in on the Accounts page before its first task.</p>}
+          {chosen && !signedIn(chosen) && <p className="text-xs text-muted-foreground">{chosen.label} is not signed in yet. Sign it in on the Accounts page before its first task.</p>}
         </div>
       )}
       <Refusal text={why} />

@@ -1,15 +1,15 @@
 import { useMemo, useState } from "react";
-import { KeyRound, LogIn, Pencil, Plus, Server, ShieldCheck, ShieldOff, Trash2, CircleHelp, CircleCheck, CircleAlert, CircleDashed, Hourglass } from "lucide-react";
+import { KeyRound, LogIn, Pencil, Plus, Server, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { AgentAvatar, EmptyState, ErrorState, LoadingRows, Picker, useConfirm, type PickOption } from "@/components/workbench";
 import { useOrgs } from "@/lib/org";
 import { useAccounts, useAgentPrograms, useAgentsOf, type NamedAgent as Named, type Program } from "@/lib/queries";
-import type { Account, Quota } from "@/lib/accounts";
+import { programOption, readiness, signedIn, wayOf, type Account, type Quota, type Way } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
 import { ConsentNote, ListCard, ProblemNote, RowMenu } from "./accounts-shared";
-import { dateTime, restEnds } from "@/lib/time";
+import { dateTime } from "@/lib/time";
 import { whole } from "@/lib/figures";
 import { Pill } from "@/components/app/pill";
 import { CopyText } from "@/components/app/copy";
@@ -22,10 +22,6 @@ import { send } from "@/lib/api";
 
 type NamedAgent = Pick<Named, "id" | "name" | "kind" | "account"> & { org: string };
 
-/** How an account reaches its model: a sign-in of the person's own, an API key, or a model server. */
-type Way = "signin" | "key" | "server";
-const wayOf = (a: Pick<Account, "api" | "key_header" | "key" | "base_url">): Way =>
-  a.api || a.key_header || a.key ? "key" : a.base_url ? "server" : "signin";
 const WAY: Record<Way, { words: string; icon: typeof LogIn; about: string }> = {
   signin: { words: "Sign-in", icon: LogIn, about: "A program you sign in to with your own plan, in your own terminal." },
   key: { words: "API key", icon: KeyRound, about: "A provider’s key, or a gateway of your own. The key is kept outside every sandbox." },
@@ -147,7 +143,7 @@ function AccountRow({ a, users, onEdit, onRemove, onKey, onRemoveKey }: {
           <Detail a={a} way={way} />
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-2 md:grid md:justify-items-start md:gap-1.5"><StateBadge a={a} way={way} /><Offered a={a} /></div>
+      <div className="flex flex-wrap items-center gap-2 md:grid md:justify-items-start md:gap-1.5"><StateBadge a={a} /><Offered a={a} /></div>
       <Reported a={a} way={way} />
       <UsedBy users={users} />
       {actions.length > 0 ? (
@@ -214,25 +210,9 @@ function Detail({ a, way }: { a: Account; way: Way }) {
   return <div className="mt-1 truncate font-mono text-xs text-muted-foreground" title={bits.join(" · ")}>{bits.join(" · ")}</div>;
 }
 
-function StateBadge({ a, way }: { a: Account; way: Way }) {
-  if (!a.found) return <Pill icon={CircleDashed} title={a.version_error ?? undefined}>Program not found</Pill>;
-  if (a.resting_until) return <Pill tone="amber" icon={Hourglass} title={`It reached its usage limit${a.resting_kind ? ` (${a.resting_kind})` : ""}. No turn starts on it until then, and a turn the limit cut starts again by itself.`}>Resting until {restEnds(a.resting_until)}</Pill>;
-  if (way === "signin") {
-    if (a.sign_in_hidden) return <Pill tone="amber" icon={CircleAlert} title={a.sign_in_unknown_why ?? undefined}>No sign-in for agents</Pill>;
-    if (a.signed_in === "yes") return <Pill tone="green" icon={CircleCheck} title={a.sign_in_method ?? undefined}>Signed in</Pill>;
-    if (a.signed_in === "no") return <Pill tone="amber" icon={CircleAlert}>Not signed in</Pill>;
-    return <Pill icon={CircleHelp} title={a.sign_in_unknown_why ?? "The program has no command that says whether it is signed in."}>Can’t tell</Pill>;
-  }
-  if (way === "key") {
-    const k = a.key;
-    if (k?.usable) return <Pill tone="green" icon={ShieldCheck} title={k.set_at ? `Set ${dateTime(k.set_at)}` : undefined}>Key set{k.last4 ? ` ··${k.last4}` : ""}</Pill>;
-    if (k?.set) return <Pill tone="red" icon={CircleAlert} title={k.why}>Key not usable</Pill>;
-    return <Pill tone="amber" icon={CircleAlert}>No key yet</Pill>;
-  }
-  const u = a.usage;
-  if (u.server_answers) return <Pill tone={u.ok ? "green" : "amber"} icon={u.ok ? CircleCheck : CircleAlert} title={u.source}>{u.ok ? "Server answers" : `Server said ${u.status}`}</Pill>;
-  if (u.connects !== undefined) return <Pill tone={u.connects ? "green" : "red"} icon={u.connects ? CircleCheck : CircleAlert} title={u.why}>{u.connects ? "Port open" : "No connection"}</Pill>;
-  return <Pill tone="red" icon={CircleAlert} title={u.why}>Not answering</Pill>;
+function StateBadge({ a }: { a: Account }) {
+  const r = readiness(a);
+  return <Pill tone={r.tone} icon={r.icon} title={r.why || undefined}>{r.words}</Pill>;
 }
 
 /** What the account says of its own use: a plan's quotas, a sign-in's expiry, or why nothing is known. */
@@ -339,10 +319,7 @@ function missingIn(f: Form): Partial<Record<keyof Form, string>> {
 }
 
 const signinKinds = (programs: Program[]): PickOption[] => [
-  ...["claude", "copilot", "antigravity"].map((k) => {
-    const p = programs.find((x) => x.kind === k);
-    return { value: k, label: p?.name ?? k, description: p ? (p.found ? `Found${p.version ? `: ${p.version}` : ""}` : "Not found on this machine") : undefined };
-  }),
+  ...["claude", "copilot", "antigravity"].map((k) => { const p = programs.find((x) => x.kind === k); return programOption(k, p?.name ?? k, p); }),
   { value: "acp", label: "Another ACP agent", description: "Any program that speaks the Agent Client Protocol" },
 ];
 
@@ -358,7 +335,7 @@ function AccountDialog({ account, programs, current, onClose }: { account: Accou
   const [offer, setOffer] = useState(true);
   // New work runs as it when what it runs as now cannot run: no account yet, or one that is not signed in for agents.
   // A person with a working sign-in keeps it unless they say otherwise.
-  const currentReady = !!current && (current.signed_in === "yes" || current.signed_in === "none");
+  const currentReady = !!current && signedIn(current);
   const [useIt, setUseIt] = useState(!currentReady);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((s) => ({ ...s, [k]: v }));
   const missing = tried ? missingIn(f) : {};
