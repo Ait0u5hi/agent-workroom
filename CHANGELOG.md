@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Workroom's unit tests write a program they then run through a child process, as the sandbox's tests do. Written
+  and made runnable by the test itself, the file could still be open in a process another test was starting at that
+  moment, and running it failed now and then with "Text file busy".
 - `agent.default` says what new work runs as when nobody chooses: a task, a quick chat, a webhook's, a schedule's or
   another item's new item, a new named agent, an example workflow's agents. Until now every one of them ran as the
   program's own login, a paid plan on most machines, even after a model server of your own was added. The Accounts

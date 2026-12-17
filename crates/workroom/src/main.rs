@@ -19,6 +19,8 @@ mod password;
 mod record;
 mod settings;
 mod setup;
+#[cfg(test)]
+mod test_script;
 mod workflows;
 mod yaml;
 
