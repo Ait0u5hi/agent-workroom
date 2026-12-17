@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The new-agent form shows the file the agent will get as you type its name, and a field you move to is no longer
+  hidden under the Cancel and Add agent buttons.
 - Setup's settings card wraps the file's path after its slashes, not in the middle of a name.
 - Setup marks the folder you picked for your first project and says "Added" once it is.
 - A chat whose last turn you stopped shows "stopped", not "answered".
