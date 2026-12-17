@@ -44,7 +44,7 @@ fn four_writers_at_once_leave_one_chain() {
         .map(|_| {
             Command::new(&exe)
                 .args(["--exact", "append_child", "--test-threads", "1"])
-                .env("WORKROOM_APPEND_CHILD", &home)
+                .env("WORKROOM_APPEND_CHILD", home.path())
                 .spawn()
                 .unwrap()
         })

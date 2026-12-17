@@ -31,6 +31,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - Security: a link an agent leaves in its own folder (its home folder in the sandbox) is removed before the next
   turn, never followed. Before, Workroom's cleaning there between turns followed such a link and could remove or
   change files of yours where it led (an ACP or Hermes agent could point `.hermes` or `.copilot` at your own).
+- `GET /api/tasks/N` has `task.ended_in`, as the state's tasks do: the final step a task's workflow ended in, and
+  whether there is work to finish.
+- `cargo test` leaves no folders behind in the temp folder.
+
 - A finished task asked something stays finished when its turn leaves only build output that commits leave out (a
   `__pycache__` a test run wrote); it no longer waits on you with nothing to merge.
 - A project's folder can be typed from your home folder (`~/code/app`) in Add a project and in setup, as the folder
