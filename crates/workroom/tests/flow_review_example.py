@@ -117,6 +117,20 @@ def review_example(base, others):
         check((listed_a["named_agent"], listed_a["agent_name"], card["named_agent"], card["agent_name"]) == ("", "", "", "") and "own_agent" not in card,
               "a merged item that a reviewer worked on does not list the reviewer as its agent", json.dumps([listed_a.get("agent_name"), card])[:400])
 
+        # A message reopens the merged item. It goes back to the step where its work is done as its workflow has it
+        # (the last one it was in whose agent changes the work: not the reviewer's, which only reads), so the steps
+        # after that one run again on the new change.
+        n_moves = len(h.entries("task.move", task=a))
+        h.ok("POST", f"/api/tasks/{a}/prompt", {"text": "Add the notes file\nwritenow notes.txt more"})
+        v = h.wait(a, at("approval"), secs=120)
+        mv = [(e["actor"], e["detail"]["from"], e["detail"]["to"], e["detail"].get("by", "")) for e in h.entries("task.move", task=a)][n_moves:]
+        starts = [e["detail"]["agent"] for e in h.acted(a, "start_agent")][2:]
+        check(mv == [("person", "finished", "build", "reopen"), (who, "build", "review", "turn_end"), (who, "review", "approval", "turn_end")]
+              and starts == ["builder", "reviewer"] and len(v["turns"]) == 5 and (wt / "notes.txt").read_text().strip() == "more"
+              and any("back to Building" in e["data"].get("text", "") for e in v["events"] if e["kind"] == "note") and v["task"]["state"] == "idle",
+              "a message to a merged item of a workflow goes back to the step where its work is done, as a move in the record, and the steps after it run on the new change",
+              json.dumps({"moves": mv, "starts": starts, "turns": len(v["turns"])})[:900])
+
         # A review that reports no word leaves the item in the reading step: there a message goes to the step's
         # agent, the reviewer, and its turn only reads, as the view says.
         (root / "prompts" / "review.md").write_text("say the reviewer is not sure\n")

@@ -791,7 +791,9 @@ impl Engine {
     /// Take a finished or discarded task up again, for a message the person sends it. A finished task's branch starts
     /// again from the tip of the base branch, which holds its earlier work, so what comes now is a new change on top
     /// of it; a discarded task gets its worktree back, on its branch, with the work it had. The agent's conversation
-    /// goes on where it ended. Gives what the agent is told about it, or nothing when the task was not closed.
+    /// goes on where it ended. An item of a workflow of the person's own that stands in a final step goes back to the
+    /// step where its work is done (`reopen_in_workflow`), so the steps after that one run on the new change.
+    /// Gives what the agent is told about it, or nothing when the task was not closed.
     pub(super) fn reopen(self: &Arc<Self>, task_id: i64) -> R<Option<String>> {
         let _one_at_a_time = lock(&self.starting);
         let task = self.row("tasks", task_id)?;
@@ -894,6 +896,12 @@ impl Engine {
         )
         .map_err(|e| no(500, e))?;
         self.emit(task_id, 0, "note", json!({"text": note, "reopened": true}));
+        let mut preface = preface;
+        if let Some(step) = self.reopen_in_workflow(task_id)? {
+            preface.push_str(&format!(
+                " The item is back in the step \"{step}\" of its workflow, and goes on from there as the workflow says."
+            ));
+        }
         self.set_task(task_id, "idle", "reopened");
         Ok(Some(preface))
     }

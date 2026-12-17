@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A follow-up to a merged or discarded task of a workflow of your own takes it out of its final step, back to the step
+  where its work is done (the final step's `reopen` word, else the last step it was in whose agent changes the work,
+  else the first such step), so the steps after it run on the new change. The move is in the record as `task.move`
+  with `"by": "reopen"`.
 - The page's setup has an account step, "Your accounts", after the machine's checks: it lists the logins, API keys and
   model servers agents can run as, says whether each can run a turn now, adds one with the Accounts page's own form, and
   picks what new work runs as (offering the account first when it is not offered). `workroom setup` says what new work
