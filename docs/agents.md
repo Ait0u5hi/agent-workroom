@@ -339,12 +339,17 @@ account either way. The list of accounts says `always_offered` for that one.
 |---|---|---|
 | Claude Code, with a sign-in | `claude auth status`, with the account's folder set | `signed_in`, `method`, `expires`. The program has no command that says how much of a plan is used |
 | Antigravity CLI | `agy usage --json`, from version 1.5.22 on; an older one is not asked | `quotas`: for each, its numbers (`used`, `limit`, `remaining`, or the same as a share), `resets`, and its short `name`. The account and everything else in the answer are dropped. The answer's shape was not seen from a real program yet: the reader goes by the names of its fields |
-| A local-model account | `GET /v1/models` on its server, from this machine, for at most 3 seconds | `server_answers`, and the `status` of the answer. An HTTPS server is not asked (this check speaks no TLS): only `connects`, whether its port takes a connection |
+| A local-model account | `GET /v1/models` on its server, from this machine, for at most 3 seconds | `server_answers`, and the `status` of the answer; from a list in an answer of 2xx, `models` (the names it lists, at most 50) and `model_listed` (whether the account's model is one of them). An HTTPS server is not asked (this check speaks no TLS): only `connects`, whether its port takes a connection |
 | An account with an API key | Nothing: no request says what is left of a key without spending from it | |
 | Copilot CLI, another ACP agent | Nothing: they have no such command | |
 
 No sign-in file or token is read for this, and Workroom does nothing with it by itself: a task stays on its account
 when a quota is used up.
+
+The same list is asked for when a local-model account is added, or its server or model is changed. A model the server
+does not list is said then, with the models it does list (`model_check` in the answer: `{"model", "listed": false,
+"offers"}`), and the row says "Model not listed". The account is saved as typed all the same: llama.cpp's server
+answers whatever model name it is asked for, and some servers load a model only when it is asked for.
 
 What your own turns used is another thing: Workroom keeps what each program reported for every turn (tokens, and a
 cost where the program names one), and you can set limits on it for an account, an organization, a workflow or

@@ -47,6 +47,14 @@ function Diff({ files, file, patch }: { files: DiffFile[]; file: string | null; 
   return <div id="diff" className="diff numbered">{rows}</div>;
 }
 
+/** Where a finish puts the work: the base branch as it is now. When it has moved on since the task started, the
+ *  commit the task started from is said too, since the change shown is against that one. */
+export function baseNow(diff: { base?: string; base_tip?: string }, branch: string): string {
+  const from = short(diff.base ?? "").slice(0, 7);
+  const tip = short(diff.base_tip ?? "").slice(0, 7);
+  return tip && diff.base_tip !== diff.base ? `${branch} @ ${tip}, where it is now (the task started from ${from})` : `${branch} @ ${from}`;
+}
+
 export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, words, actions, looked }: {
   id: number; v: any; diff: any; diffError: Error | null; files: DiffFile[]; setLooked: (head: string | null) => void;
   show: Record<string, boolean>; words: Record<string, string>; actions: Record<string, () => unknown>; looked: string | null;
@@ -89,7 +97,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
       </div> : <div className="box finish-bar">
         <div className="fb-text">
           <div>Finishing takes <b>the commit you read</b>, not whatever the branch is at later.</div>
-          <div id="diff-head" className="mono small dim">{diffError ? diffError.message : !diff ? "" : diff.head ? `${diff.branch} @ ${short(diff.head).slice(0, 7)} → ${project.base_branch} @ ${short(diff.base).slice(0, 7)} · ${count} file${count === 1 ? "" : "s"} +${add} −${del}` : "The task has no worktree yet."}</div>
+          <div id="diff-head" className="mono small dim">{diffError ? diffError.message : !diff ? "" : diff.head ? `${diff.branch} @ ${short(diff.head).slice(0, 7)} → ${baseNow(diff, project.base_branch)} · ${count} file${count === 1 ? "" : "s"} +${add} −${del}` : "The task has no worktree yet."}</div>
         </div>
         <div className="row">
           {bar("update", "", words.update)}

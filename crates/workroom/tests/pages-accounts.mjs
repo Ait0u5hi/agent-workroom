@@ -2,6 +2,7 @@
 // API, see a refusal in the server's own words, keep a key that no page then shows, add a budget, add and remove a
 // tool, and a phone's width with nothing pushed out sideways.
 //   node pages-accounts.mjs WORKROOM [PICTURE-FOLDER]
+import http from "node:http";
 import { startWorkroom, sleep } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-accounts");
@@ -114,6 +115,29 @@ try {
   await answer("Remove account");
   await b.until("!document.querySelector('#account-list li[data-account=work-plan]')", "the removed account to go");
   ok(!(await get("/api/accounts")).accounts.some((a) => a.id === "work-plan"), "an account removed through the page is gone from the API");
+
+  // A model the server does not list: said when the account is added, with the models the server offers, and on
+  // its row. The account is kept as typed.
+  const models = http.createServer((req, res) => {
+    res.writeHead(req.url === "/v1/models" ? 200 : 404, { "content-type": "application/json" });
+    res.end(JSON.stringify(req.url === "/v1/models" ? { object: "list", data: [{ id: "qwen3-coder" }] } : {}));
+  });
+  await new Promise((r) => models.listen(0, "127.0.0.1", r));
+  await b.click("#account-add");
+  await b.wait("#account-form");
+  await b.click("[data-way=server]");
+  await b.type("#account-form input[name=label]", "Qwen typo");
+  await b.type("#account-form input[name=base_url]", `http://127.0.0.1:${models.address().port}`);
+  await b.type("#account-form input[name=model]", "qwen-4");
+  await b.click("#account-form-save");
+  await b.until("!!document.querySelector('#account-model-note')", "the note on the model");
+  ok(/does not list qwen-4; it offers qwen3-coder/.test(await b.text("#account-model-note")) && /Account added/.test(await dialogText()),
+    "an account whose model its server does not list is added with a note naming the models the server offers", await dialogText());
+  await press("Done"); await noDialog();
+  await b.until("/Model not listed/.test(document.querySelector('#account-list li[data-account=qwen-typo]')?.innerText ?? '')", "the row to say the model is not listed");
+  ok(/it offers qwen3-coder/.test(await b.text("#account-list li[data-account=qwen-typo]")), "its row says the server does not list its model, and what it offers", await b.text("#account-list li[data-account=qwen-typo]"));
+  await post("/api/accounts/qwen-typo/remove");
+  models.close();
 
   // ---------------------------------------------------------------------------------------------- usage
   await w.open("usage");
