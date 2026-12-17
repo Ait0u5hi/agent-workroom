@@ -5545,6 +5545,20 @@ def messages(base, others):
     answer_all(h, answerer)
     h.wait(answerer, idle)
 
+    # A call its program gives up on (the stand-in's own limit is 20 seconds, as Claude Code's is 60 when it is not
+    # told more), while its turn goes on, is not given the answer that comes after: that answer would go into a call
+    # nobody reads. It goes into the turn, as any message does.
+    v = turn(asker, f'wr send_message {{"to": {answerer}, "text": "sleep 24\\nanswer the late answer came", "needs_reply": true, "wait_seconds": 60}}\nsleep 12')
+    check(any("not reached" in x for x in says(v)), "the stand-in gives up on its waiting call at its own limit", str(says(v)[-3:]))
+    v = h.wait(asker, lambda v: idle(v) and any("the late answer came" in x for x in says(v)), secs=90)
+    late = [m for m in h.ok("GET", f"/api/tasks/{asker}/messages")["messages"] if m["dir"] == "in" and "the late answer came" in m["text"]]
+    hows = [e["detail"].get("how") for e in h.ok("GET", "/api/record")["entries"]
+            if late and e["action"] == "message.deliver" and e["detail"].get("message") == late[0]["id"]]
+    check(any("the late answer came" in x for x in says(v)) and late and late[0]["state"] == "delivered" and hows and "reply_wait" not in hows,
+          "an answer that comes after the program gave up on its call is not taken by that call: the asking agent reads it",
+          str(hows) + str(late)[:300])
+    h.wait(answerer, idle)
+
     # The agent file says what each agent may do: send, be messaged, both (the default) or neither.
     for name, word in (("Teller", "send"), ("Listener", "receive"), ("Quiet", "off")):
         h.ok("POST", "/api/agents", {"name": name, "kind": "claude", "messages": word})

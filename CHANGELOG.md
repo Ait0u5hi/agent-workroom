@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Messages: an answer to a `send_message` call that its program had given up on (its own time ran out, or you
+  stopped the tool call) is no longer lost in that call; it goes into the agent's turn, or starts its next one.
 - Messages: a `send_message` call that waits for an answer no longer gives up at once on an agent that has just ended
   a turn and is about to start on the question; it waits up to 3 seconds from when that agent went idle.
 - Messages: two agents that ask each other with `wait_seconds` at the same moment, or three or more that ask round

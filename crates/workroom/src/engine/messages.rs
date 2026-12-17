@@ -156,6 +156,8 @@ struct Caller {
     turn_id: i64,
     actor: String,
     name: String,
+    /// The program's call, which it may give up on while it waits.
+    call: proxy::Caller,
 }
 
 /// An answer for the agent, as a tool's result.
@@ -312,6 +314,8 @@ enum Recipient {
 
 /// What a waiting call looks at, each step ([`wait_loop`]).
 trait Watch {
+    /// Why the call can take no answer any more: the caller's turn has ended, or its program gave up on the call.
+    fn caller_gone(&self) -> Option<String>;
     /// The answer, taken for the call, when it has come. An error is a look that could not be made this time.
     fn take_answer(&self) -> Result<Option<Value>, String>;
     /// How the recipient stands.
@@ -322,13 +326,19 @@ trait Watch {
 /// wait, in words. A recipient that has been idle for `pace.grace` with the question not given to it is waited for no
 /// longer; the time counts from the first look that found it idle, not from the start of the wait, so a recipient
 /// that has just ended a turn, before the turn the question starts, is not given up on at once. A look the database
-/// refuses is a look that found nothing: the call waits a step, and still ends when its time is up.
+/// refuses is a look that found nothing: the call waits a step, and still ends when its time is up. Once the caller is
+/// gone (its turn ended, or its program gave up on the call) no answer is taken: it waits for the caller as any
+/// message does.
 fn wait_loop(watch: &impl Watch, wait: Duration, pace: &Pace) -> (Option<Value>, String) {
     let started = std::time::Instant::now();
     let until = started + wait;
     let mut idle_since: Option<std::time::Instant> = None;
     let mut failed = false;
     loop {
+        // Nobody to give it to: the answer is left to wait, for the caller's turn or its next.
+        if let Some(why) = watch.caller_gone() {
+            return (None, why);
+        }
         match watch.take_answer() {
             Ok(Some(m)) => {
                 let secs = started.elapsed().as_secs();
@@ -374,6 +384,20 @@ struct ReplyWatch<'a> {
 }
 
 impl Watch for ReplyWatch<'_> {
+    fn caller_gone(&self) -> Option<String> {
+        if !self.caller.call.waits() {
+            return Some("stopped waiting: the call was given up; the answer comes to you later, as a message".into());
+        }
+        let ended = self
+            .engine
+            .row("turns", self.caller.turn_id)
+            .is_ok_and(|t| t["state"] != "running");
+        ended.then(|| {
+            "stopped waiting: your turn has ended; the answer comes to you later, as a message"
+                .into()
+        })
+    }
+
     fn take_answer(&self) -> Result<Option<Value>, String> {
         let (e, caller, to, id) = (self.engine, self.caller, self.to, self.id);
         loop {
@@ -530,6 +554,7 @@ impl Engine {
                 sent: proxy::Sent::default(),
             };
         }
+        let mut then = proxy::Sent::default();
         let result = match method {
             "initialize" => {
                 let asked = msg["params"]["protocolVersion"].as_str().unwrap_or("");
@@ -554,14 +579,26 @@ impl Engine {
             }
             "tools/call" => {
                 let args = &msg["params"]["arguments"];
-                match self.caller(sid) {
+                match self.caller(sid, req.caller) {
                     Err(e) => said(e.text, true),
                     Ok(caller) => {
                         let done = match msg["params"]["name"].as_str().unwrap_or("") {
                             "list_peers" => self
                                 .peers(caller.task_id)
                                 .map(|p| json!({"peers": p}).to_string()),
-                            "send_message" => self.send_message(&caller, args),
+                            "send_message" => {
+                                self.send_message(&caller, args).map(|(text, reply)| {
+                                    // The answer a waiting call took is given only once the program has it.
+                                    if let Some(m) = reply {
+                                        let (engine, task, turn) =
+                                            (Arc::clone(self), caller.task_id, caller.turn_id);
+                                        then = proxy::Sent::then(move |written| {
+                                            engine.reply_sent(task, turn, &m, written)
+                                        });
+                                    }
+                                    text
+                                })
+                            }
                             "read_messages" => self.read_messages(&caller),
                             other => Err(no(404, format!("there is no tool {other:?} here"))),
                         };
@@ -574,12 +611,38 @@ impl Engine {
             }
             _ => return answer_json(200, &rpc_error(&id, -32601, "no such method")),
         };
-        answer_json(200, &rpc_result(&id, result))
+        let mut answer = answer_json(200, &rpc_result(&id, result));
+        answer.sent = then;
+        answer
+    }
+
+    /// The answer a waiting `send_message` call took was sent to the program. Written: it is given to the caller's
+    /// turn, in the record. Not written (the program had given up on the call): it was not given, so it waits
+    /// again, and goes as any message does: into the caller's turn if one runs, else it starts the caller's agent.
+    fn reply_sent(self: &Arc<Self>, task_id: i64, turn_id: i64, m: &Value, written: bool) {
+        if written {
+            self.given(task_id, turn_id, &[m], "reply_wait");
+            return;
+        }
+        let id = m["id"].as_i64().unwrap_or(0);
+        let back = self
+            .db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE messages SET state = 'waiting', delivered_ts = 0 WHERE id = ?1 AND state = 'delivered' AND delivered_turn = 0",
+                    params![id],
+                )
+            })
+            .unwrap_or(0);
+        if back == 1 {
+            let said = self.deliver(id);
+            eprintln!("workroom: the answer {id} was not taken by its waiting call, which had ended: {said}");
+        }
     }
 
     /// The session's task and the turn running in it. A call with no turn running is refused: tools are called in a
     /// turn.
-    fn caller(&self, sid: i64) -> R<Caller> {
+    fn caller(&self, sid: i64, call: proxy::Caller) -> R<Caller> {
         let s = self.row("sessions", sid)?;
         let task_id = s["task_id"].as_i64().unwrap_or(0);
         let turn = self.db(|c| {
@@ -603,6 +666,7 @@ impl Engine {
             turn_id,
             actor: self.agent_actor(task_id),
             name: self.name_on(task_id),
+            call,
         })
     }
 
@@ -683,7 +747,8 @@ impl Engine {
     }
 
     /// `send_message`: check it, keep it, record it, and give it to the recipient where it can be given.
-    fn send_message(self: &Arc<Self>, caller: &Caller, args: &Value) -> R<String> {
+    /// Gives what to say, and the answer a waiting call took, which is given once the program has it.
+    fn send_message(self: &Arc<Self>, caller: &Caller, args: &Value) -> R<(String, Option<Value>)> {
         let to = args["to"]
             .as_i64()
             .ok_or_else(|| no(400, "to: the item's number, from list_peers"))?;
@@ -870,7 +935,10 @@ impl Engine {
         in_event["dir"] = json!("in");
         self.emit(to, 0, "message", in_event);
         if let Some(why) = held_why {
-            return Ok(json!({"id": id, "state": "held", "said": why}).to_string());
+            return Ok((
+                json!({"id": id, "state": "held", "said": why}).to_string(),
+                None,
+            ));
         }
         let said = self.deliver(id);
         let state = self
@@ -879,41 +947,40 @@ impl Engine {
             .unwrap_or(json!(state));
         if wait > 0 {
             let (answer, why) = self.wait_for_reply(caller, id, to, wait);
-            return Ok(
-                json!({"id": id, "state": state, "said": said, "waited": why, "reply": answer})
+            let told = answer.as_ref().map(|m| self.told_all(&[m]));
+            return Ok((
+                json!({"id": id, "state": state, "said": said, "waited": why, "reply": told})
                     .to_string(),
-            );
+                answer,
+            ));
         }
-        Ok(json!({"id": id, "state": state, "said": said}).to_string())
+        Ok((
+            json!({"id": id, "state": state, "said": said}).to_string(),
+            None,
+        ))
     }
 
     /// `send_message` with `wait_seconds`: wait for the recipient's answer to message `id`, and give it to the caller
     /// as the call's result. Comes back sooner when the recipient waits for the person, has ended, or ended its turn
     /// with the message given and no answer, or when the recipient itself waits for an answer from the caller (each
     /// would otherwise wait for the other). Gives the answer, as the agent is told a message, and what ended the
-    /// wait, in words.
+    /// wait, in words. The answer is taken for the call, not yet given: it is given once the program has it
+    /// ([`Engine::reply_sent`]).
     fn wait_for_reply(
         &self,
         caller: &Caller,
         id: i64,
         to: i64,
         wait: i64,
-    ) -> (Option<String>, String) {
+    ) -> (Option<Value>, String) {
         // The recipient waits for the caller, itself or through others: none may wait for another for good.
         let begun = lock(&self.awaiting).begin(caller.task_id, id, to);
         if let Err(ring) = begun {
             return (None, not_waited(to, &ring));
         }
         let watch = self.reply_watch(caller, id, to);
-        let (answer, why) = wait_loop(&watch, Duration::from_secs(wait as u64), &PACE);
+        let out = wait_loop(&watch, Duration::from_secs(wait as u64), &PACE);
         lock(&self.awaiting).end(caller.task_id, id);
-        let out = match answer {
-            Some(m) => {
-                self.given(caller.task_id, caller.turn_id, &[&m], "reply_wait");
-                (Some(self.told_all(&[&m])), why)
-            }
-            None => (None, why),
-        };
         // An answer that came as the wait ended is not lost: it waits for the caller's next step or turn.
         if out.0.is_none() {
             if let Some(live) = self
@@ -1657,6 +1724,7 @@ mod tests {
         states: Vec<Recipient>,
         answer_at: Option<usize>,
         fail_until: usize,
+        gone_at: Option<usize>,
         looks: std::cell::Cell<usize>,
     }
 
@@ -1666,12 +1734,19 @@ mod tests {
                 states,
                 answer_at: None,
                 fail_until: 0,
+                gone_at: None,
                 looks: std::cell::Cell::new(0),
             }
         }
     }
 
     impl Watch for Script {
+        fn caller_gone(&self) -> Option<String> {
+            self.gone_at
+                .filter(|at| self.looks.get() >= *at)
+                .map(|_| "gone".into())
+        }
+
         fn take_answer(&self) -> Result<Option<Value>, String> {
             let n = self.looks.get();
             self.looks.set(n + 1);
@@ -1760,6 +1835,22 @@ mod tests {
         script.answer_at = Some(0);
         let (answer, _) = wait_loop(&script, Duration::from_secs(5), &QUICK);
         assert!(answer.is_some() && script.looks.get() == 6);
+    }
+
+    /// A caller that is gone, its turn ended or its call given up, takes no answer: one that came is left for the
+    /// caller's turn or its next, not taken into a call nobody reads.
+    #[test]
+    fn a_gone_caller_takes_no_answer() {
+        let mut script = Script::new(vec![Recipient::Working]);
+        script.answer_at = Some(3);
+        script.gone_at = Some(3);
+        let (answer, why) = wait_loop(&script, Duration::from_secs(5), &QUICK);
+        assert_eq!((answer, why.as_str()), (None, "gone"));
+        assert_eq!(
+            script.looks.get(),
+            3,
+            "no look was made for the answer once the caller was gone"
+        );
     }
 
     #[test]
