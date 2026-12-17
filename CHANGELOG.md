@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A turn you allowed past a budget's stop is given back when the turn's program never starts (its sandbox refused
+  it), with `budget.return` in the record and a note on the item. Such a turn was not counted by the budget, but it
+  used up the allowed turn.
 - That note is no longer lost when the turn after the one with the files put back never started (its sandbox
   refused the program): it is given at the next turn that runs.
 - A turn you allowed past a budget's stop is given back when the turn's program never starts (its sandbox refused

@@ -114,7 +114,9 @@ Only you lift a stop:
 
 - `POST /api/budgets/ID/allow {"turns": 3}` lets three more turns that the budget counts start in the period it
   is in now (for an `item` budget, add `"item": N`). It is in the record (`budget.allow`), and so is each turn that
-  uses one (`budget.pass`). Then send your message again, or move the item again.
+  uses one (`budget.pass`). A turn that uses one and whose program then never starts (`not_started`, above) gives
+  it back, and says so on the item and in the record (`budget.return`). Then send your message again, or move the
+  item again.
 - Or raise the limit: `POST /api/budgets/ID {"limit": 80}`, or in the file. It holds from the next turn, with no
   restart.
 
@@ -131,7 +133,8 @@ Only you lift a stop:
 
 In the record: `settings.budget.add`, `settings.budget.change` and `settings.budget.remove` and `budget.allow` by
 `person`; `budget.warn`, `budget.stop`, `budget.pass` and `budget.unmeasured` by `workroom`, each with the budget,
-what it had counted, its limit and period, the account, and who asked for the turn.
+what it had counted, its limit and period, the account, and who asked for the turn; and `budget.return` by
+`workroom`, with the budget, its period, the turn whose program never started and the allowed turns left.
 
 `workroom doctor` lists each budget, and warns of one in `usd` or `tokens` on an account whose program may not
 report that.

@@ -17,7 +17,8 @@
 //! - **A person lifts a stop, nobody else.** `POST /api/budgets/ID/allow {"turns": n}` lets `n` more turns
 //!   through in the period (`budget.allow`; each turn that uses one writes `budget.pass`), or the person raises
 //!   the limit. An allowed turn is used only by a turn that is made: one let through that then cannot start (its
-//!   sandbox cannot be made) keeps it, and writes no `budget.pass` or warning. Workroom never raises one, and never moves work to another account because one is used up.
+//!   sandbox cannot be made) keeps it, and writes no `budget.pass` or warning; one that is made and whose program
+//!   never starts (the meter's `not_started`) gives it back, with `budget.return` beside its `budget.pass`. Workroom never raises one, and never moves work to another account because one is used up.
 //! - **A command of a workflow is not a turn**: `run_command` calls no model, so no budget counts it, not one in
 //!   `turns` either.
 //!
@@ -78,22 +79,33 @@ impl BudgetPass {
     }
 
     /// Use one allowed turn of each budget the turn goes past, in the same step that makes the turn: an allowance is
-    /// used only by a turn that is there. A failure here makes no turn.
-    pub(super) fn take_allowed(&self, c: &Connection) -> Result<(), String> {
+    /// used only by a turn that is there. A failure here makes no turn. Returns the rows of `budget_allowed` it
+    /// used, so that a turn whose program then never starts gives them back ([`Engine::budget_give_back`]).
+    pub(super) fn take_allowed(&self, c: &Connection) -> Result<Vec<i64>, String> {
+        let mut used = Vec::new();
         for (b, s) in &self.lifted {
             let item = if b.scope == budgets::Scope::Item {
                 self.task_id
             } else {
                 0
             };
-            db::exec(
+            let row = db::one(
                 c,
-                "UPDATE budget_allowed SET used = used + 1 WHERE id = (SELECT id FROM budget_allowed \
-                 WHERE budget = ?1 AND period_start = ?2 AND item = ?3 AND used < turns ORDER BY id LIMIT 1)",
+                "SELECT id FROM budget_allowed WHERE budget = ?1 AND period_start = ?2 AND item = ?3 AND used < turns \
+                 ORDER BY id LIMIT 1",
                 params![b.id, s.start, item],
-            )?;
+            )?
+            .and_then(|r| r["id"].as_i64());
+            if let Some(id) = row {
+                db::exec(
+                    c,
+                    "UPDATE budget_allowed SET used = used + 1 WHERE id = ?1",
+                    params![id],
+                )?;
+                used.push(id);
+            }
         }
-        Ok(())
+        Ok(used)
     }
 }
 
@@ -399,6 +411,59 @@ impl Engine {
                     ), "budget": {"unmeasured": b.id}}),
                 );
             }
+        }
+    }
+
+    /// A turn whose program never started (the meter's `not_started`) used nothing, and no budget counts it: the
+    /// turns a person allowed past a stop that it took ([`BudgetPass::take_allowed`]) are given back, each with
+    /// `budget.return` in the record beside the `budget.pass` its start wrote, and a note on the item.
+    pub(super) fn budget_give_back(&self, task_id: i64, turn_id: i64, rows: &[i64]) {
+        for id in rows {
+            let back = self.db(|c| {
+                let n = db::exec(
+                    c,
+                    "UPDATE budget_allowed SET used = used - 1 WHERE id = ?1 AND used > 0",
+                    params![id],
+                )?;
+                if n == 0 {
+                    return Ok(None);
+                }
+                db::one(
+                    c,
+                    "SELECT a.budget, a.period_start, a.item, (SELECT COALESCE(SUM(turns - used), 0) FROM budget_allowed o \
+                     WHERE o.budget = a.budget AND o.period_start = a.period_start AND o.item = a.item) AS left \
+                     FROM budget_allowed a WHERE a.id = ?1",
+                    params![id],
+                )
+            });
+            let row = match back {
+                Ok(Some(row)) => row,
+                Ok(None) => continue,
+                Err(e) => {
+                    eprintln!(
+                        "workroom: the turn allowed past a budget that turn {turn_id} took could not be given back: {}",
+                        e.text
+                    );
+                    continue;
+                }
+            };
+            let budget = row["budget"].as_str().unwrap_or("").to_string();
+            let left = row["left"].as_i64().unwrap_or(0);
+            self.note(
+                task_id,
+                "workroom",
+                "budget.return",
+                json!({"budget": budget, "period_start": row["period_start"], "turn": turn_id,
+                    "allowed_turns_left": left, "why": budgets::NOT_STARTED}),
+            );
+            self.emit(
+                task_id,
+                0,
+                "note",
+                json!({"text": format!(
+                    "The turn's program never started, so it is not one of the turns you allowed past budget {budget}: {left} more may start."
+                ), "budget": {"return": budget}}),
+            );
         }
     }
 

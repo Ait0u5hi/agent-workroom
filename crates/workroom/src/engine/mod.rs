@@ -507,6 +507,9 @@ struct TurnCtx {
     worktree: PathBuf,
     /// Files and images that go with the prompt, and files of the work copy it points at.
     extra: composer::Extra,
+    /// The rows of `budget_allowed` whose turns a person allowed past a stop this turn used: given back when its
+    /// program never starts.
+    allowed: Vec<i64>,
 }
 
 #[derive(Default)]

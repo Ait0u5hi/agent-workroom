@@ -140,7 +140,7 @@ impl Engine {
                     return Ok(None);
                 }
             }
-            budget.take_allowed(c)?;
+            let allowed = budget.take_allowed(c)?;
             let id = db::insert(
                 c,
                 "INSERT INTO turns (session_id, prompt, state, started_ts, head_start, read_only) VALUES (?1, ?2, 'running', ?3, ?4, ?5)",
@@ -149,9 +149,9 @@ impl Engine {
             db::exec(c, "UPDATE sessions SET state = 'running' WHERE id = ?1", params![sid])?;
             super::task_state(c, task_id, "working", "")?;
             let n = db::one(c, "SELECT COUNT(*) AS n FROM turns WHERE session_id = ?1", params![sid])?;
-            Ok(Some((id, n.map_or(1, |n| n["n"].as_i64().unwrap_or(1)))))
+            Ok(Some((id, n.map_or(1, |n| n["n"].as_i64().unwrap_or(1)), allowed)))
         })?;
-        let Some((turn_id, turn_no)) = begun else {
+        let Some((turn_id, turn_no, allowed)) = begun else {
             return Err(no(404, "that message is not waiting any more"));
         };
         self.budget_passed(&budget);
@@ -197,6 +197,7 @@ impl Engine {
             head: head.clone(),
             worktree: PathBuf::from(task["worktree"].as_str().unwrap_or("")),
             extra,
+            allowed,
         };
         let attached = ctx.extra.shown();
         self.emit(
@@ -1484,6 +1485,9 @@ impl Engine {
             },
             &reported,
         );
+        if never_started {
+            self.budget_give_back(task_id, ctx.turn_id, &ctx.allowed);
+        }
         if state == "failed" && problem.is_none() {
             self.emit(
                 task_id,
