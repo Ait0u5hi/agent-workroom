@@ -155,7 +155,7 @@ class InstallScript(unittest.TestCase):
         r = self.run_script("--from-source", "--dry-run")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(f"Building Workroom from this clone: {ROOT}", r.stdout)
-        self.assertIn(f"would run: cargo build --locked --release --manifest-path {ROOT}/Cargo.toml --workspace", r.stdout)
+        self.assertIn(f"would run: cd {ROOT} && cargo build --locked --release --workspace", r.stdout)
 
     def test_without_rust_or_a_compiler_it_says_what_to_install(self):
         # A PATH with no cargo and no cc: the script must name both, and stop before building.
@@ -171,6 +171,8 @@ class InstallScript(unittest.TestCase):
         self.assertIn("rustup", r.stderr)
         self.assertIn("a C compiler", r.stderr)
         self.assertFalse((self.bin / "workroom").exists())
+        # Said before anything is fetched: nothing was cloned for a build that could not run.
+        self.assertFalse((self.home / ".cache" / "workroom").exists())
 
     def test_help_names_every_option(self):
         r = self.run_script("--help")

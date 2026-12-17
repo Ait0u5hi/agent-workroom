@@ -184,25 +184,6 @@ from_release() { # VERSION
 }
 
 from_source() {
-	# Run as a file from a clone's scripts folder, build that clone; piped into sh, there is no file to go by.
-	here=
-	case $0 in *scripts/install.sh) here=$(cd "$(dirname "$0")/.." 2>/dev/null && pwd) || here= ;; esac
-	if [ -n "$here" ] && [ -f "$here/Cargo.toml" ] && [ -d "$here/crates/workroom" ]; then
-		src=$here
-		say "Building Workroom from this clone: $src"
-	else
-		src=${XDG_CACHE_HOME:-$HOME/.cache}/workroom/source
-		command -v git >/dev/null 2>&1 || die "git is needed to fetch the source: $(package_tool) git"
-		if [ -d "$src/.git" ]; then
-			say "Updating the source in $src to $REF"
-			run git -C "$src" fetch -q --depth 1 origin "$REF"
-			run git -C "$src" checkout -q --detach FETCH_HEAD
-		else
-			say "Fetching the source ($REF) into $src"
-			run mkdir -p "$(dirname "$src")"
-			run git clone -q --depth 1 --branch "$REF" "$REPO_URL" "$src"
-		fi
-	fi
 	# Rust through rustup, which fetches the toolchain rust-toolchain.toml names; and a C compiler for the linker.
 	if ! command -v cargo >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ]; then PATH=$HOME/.cargo/bin:$PATH; fi
 	need=
@@ -224,8 +205,32 @@ from_source() {
 		esac
 		die "install those, then run this again"
 	fi
+	# Run as a file from a clone's scripts folder, build that clone; piped into sh, there is no file to go by.
+	here=
+	case $0 in *scripts/install.sh) here=$(cd "$(dirname "$0")/.." 2>/dev/null && pwd) || here= ;; esac
+	if [ -n "$here" ] && [ -f "$here/Cargo.toml" ] && [ -d "$here/crates/workroom" ]; then
+		src=$here
+		say "Building Workroom from this clone: $src"
+	else
+		src=${XDG_CACHE_HOME:-$HOME/.cache}/workroom/source
+		command -v git >/dev/null 2>&1 || die "git is needed to fetch the source: $(package_tool) git"
+		if [ -d "$src/.git" ]; then
+			say "Updating the source in $src to $REF"
+			run git -C "$src" fetch -q --depth 1 origin "$REF"
+			run git -C "$src" checkout -q --detach FETCH_HEAD
+		else
+			say "Fetching the source ($REF) into $src"
+			run mkdir -p "$(dirname "$src")"
+			run git clone -q --depth 1 --branch "$REF" "$REPO_URL" "$src"
+		fi
+	fi
 	say "Building (the first build takes a few minutes)"
-	run cargo build --locked --release --manifest-path "$src/Cargo.toml" --workspace
+	# From inside the source, where rustup reads rust-toolchain.toml for the version to build with.
+	if [ -n "$DRY" ]; then
+		say "  would run: cd $src && cargo build --locked --release --workspace"
+	else
+		(cd "$src" && cargo build --locked --release --workspace)
+	fi
 	put "$src/target/release"
 }
 
