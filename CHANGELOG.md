@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Team chats: talk with two to six agents of an organization in one conversation. A message goes to the agents it
+  @mentions, or to all of them in turn; each answers in a quick chat of its own, told what was said since it last
+  spoke, and can ask a teammate by @mentioning it. A round ends when nobody else was asked, when you press Stop,
+  or after 12 answers. On the page under Team chats in the left column; API `/api/rooms` (docs/team-chats.md).
 - The flow check's `intake` part takes seconds instead of about three minutes. A debug build can be told to move
   the schedules' clock (`WORKROOM_TEST_CLOCK_FILE` names a file holding the seconds it is ahead), so the part jumps
   to just before a whole minute instead of waiting for one; its checks are the same. A release build has no such

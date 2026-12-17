@@ -9,7 +9,7 @@ to you.
 **What is built so far.** The tools, the setting, each agent's own say, delivery, waiting for an answer, the
 limits, the record, the API for you to see, release and drop messages, and the page: each item's Messages tab, and
 held messages in Needs you. **What is not built yet:** a workflow cannot yet start on a message, and there are no
-messages to a team or a channel.
+messages to a channel. To talk with several agents at once, use a team chat ([team-chats.md](team-chats.md)).
 
 ## What an agent is given
 

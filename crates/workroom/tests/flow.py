@@ -40,6 +40,7 @@ from flow_acp_flow import acp_flow
 from flow_hermes_flow import hermes_flow
 from flow_messages import messages
 from flow_prompt_files import prompt_files
+from flow_team_chat import team_chat
 
 
 def main():
@@ -86,7 +87,7 @@ def main():
 
 # The parts after the first walk. Each starts a Workroom of its own, so each can also run alone (`--only NAME`).
 LATER = ["harder", "renewal", "account_limits", "quiet_turns", "accounts", "orgs", "workflows", "workflow_actions", "restart_sweeps", "intake", "step_options", "review_example",
-         "local_models", "budgets", "mcp_tools", "api_keys", "acp_flow", "hermes_flow", "messages", "prompt_files"]
+         "local_models", "budgets", "mcp_tools", "api_keys", "acp_flow", "hermes_flow", "messages", "prompt_files", "team_chat"]
 # The slowest parts, started first when they run side by side.
 SLOWEST = ["harder", "step_options", "messages", "intake"]
 

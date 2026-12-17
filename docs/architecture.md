@@ -47,6 +47,11 @@ empty. Step 7 is not there: a chat is never checked, updated or merged. A chat t
 into a new task on one of the person's projects, whose prompt holds what was said in the chat; the files stay with
 the chat.
 
+A team chat is one conversation between the person and two to six named agents ([team-chats.md](team-chats.md)).
+Each of its agents speaks in a quick chat of its own, so each runs with the same sandbox, network and rules as any
+chat; the team chat only decides whose turn it is (the agents a message @mentions, in order) and tells each agent
+what was said since it last spoke. It gives no agent anything a quick chat does not have.
+
 ## The parts
 
 | Where | What it does |
