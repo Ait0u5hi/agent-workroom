@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Turning schedules or webhooks on names them as what changed in "Before you start", and Settings says when such a
+  switch is used (the next schedule due, the next webhook item, the next daily backup), not "the next turn".
 - The new-agent form shows the file the agent will get as you type its name, and a field you move to is no longer
   hidden under the Cancel and Add agent buttons.
 - Setup's settings card wraps the file's path after its slashes, not in the middle of a name.

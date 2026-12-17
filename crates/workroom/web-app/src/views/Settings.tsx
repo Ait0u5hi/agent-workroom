@@ -97,9 +97,11 @@ function TextControl({ own, inherited, label, fid, save }: { own: string | null;
     onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />;
 }
 
-// When a saved change is used, in a few words after "Saved". The server says it in full in its answer.
+// When a saved change is used, in a few words after "Saved", as the server words it for the setting (a switch of
+// schedules is not used "from the next turn"). The server says it in full in its answer.
 function savedWhen(r: any): string {
   if (r.at_start) return "";
+  if (typeof r.used === "string") return r.used ? `, ${r.used}` : "";
   if (r.key.startsWith("rules.")) return ", used now";
   return ", used from the next turn";
 }

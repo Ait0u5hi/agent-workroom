@@ -531,7 +531,7 @@ impl Way {
 }
 
 /// The names of the facts, as the page shows a change.
-const FACT_NAMES: [(&str, &str); 11] = [
+const FACT_NAMES: [(&str, &str); 12] = [
     ("kind", "which agent program runs"),
     ("program", "the agent program"),
     ("network", "where an agent can connect"),
@@ -543,6 +543,10 @@ const FACT_NAMES: [(&str, &str); 11] = [
     ("projects", "the settings of a project"),
     ("choices", "the other agents a task can run"),
     ("mcp", "the tools (MCP servers) an agent can be given"),
+    (
+        "intake",
+        "what starts work with nobody at the page (schedules, webhooks, messages between agents)",
+    ),
 ];
 
 /// The line under the title, in the terminal and on the page.
@@ -1100,7 +1104,7 @@ pub fn status_of(last: Option<&Last>, f: &Facts) -> Value {
         for (key, name) in FACT_NAMES {
             // An acceptance from before projects had settings of their own was of none.
             let then = match l.facts.get(key) {
-                None if key == "projects" || key == "choices" || key == "mcp" => Some(json!([])),
+                None if ["projects", "choices", "mcp", "intake"].contains(&key) => Some(json!([])),
                 then => then.cloned(),
             };
             if then.is_some_and(|then| then != current[key]) {
@@ -1840,6 +1844,33 @@ mod tests {
             "a new name for an account asks nothing again"
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn schedules_turned_on_are_named_as_what_changed() {
+        let accepted = |f: &Facts, drop_intake: bool| Last {
+            action: "consent.accept".into(),
+            ts: 1,
+            hash: hash(f),
+            version: VERSION,
+            facts: {
+                let mut v = f.to_json();
+                if drop_intake {
+                    v.as_object_mut().unwrap().remove("intake");
+                }
+                v
+            },
+        };
+        let on = facts().with_intake(true, false);
+        for last in [accepted(&facts(), false), accepted(&facts(), true)] {
+            let s = status_of(Some(&last), &on);
+            assert_eq!(s["accepted"], false);
+            assert_eq!(
+                s["changed"],
+                json!(["what starts work with nobody at the page (schedules, webhooks, messages between agents)"]),
+                "schedules turned on are named, not \"the text itself\""
+            );
+        }
     }
 
     #[test]
