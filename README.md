@@ -102,6 +102,11 @@ terminal instead, `workroom password clear` removes it and signs every browser o
 whether one is set. `workroom config set host 0.0.0.0` keeps the address for every start. The password is kept as a
 hash in `page-password`, beside the settings file.
 
+Wrong passwords are counted for each address they come from: five in a minute or 30 in an hour, and that address
+waits; 300 an hour from all addresses together, and every sign-in waits. Until a browser has signed in, a request may
+carry at most 16 KB, and the page serves at most 256 connections at once. Behind a proxy every browser comes from the
+proxy's address, so they share one count.
+
 The page itself is plain HTTP, so on a network you do not trust, put HTTPS in front of it with what you already use:
 a reverse proxy (Caddy, nginx, a load balancer) or a VPN. Workroom does not bring its own. Behind a proxy:
 
@@ -128,6 +133,7 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `agent.egress` | `WORKROOM_AGENT_EGRESS` | Where an agent may connect, `host:port,...` (default `api.anthropic.com:443`) |
 | `agent.tools` | `WORKROOM_AGENT_TOOLS` | Folders of tools an agent may use, `DIR:DIR`, shown read-only |
 | `agent.extra_ro` | `WORKROOM_AGENT_EXTRA_RO` | More read-only folders, `SRC=DST,...` |
+| `agent.quiet_minutes` | `WORKROOM_AGENT_QUIET_MINUTES` | How many minutes an agent's turn may go without a word from its program before Workroom ends it; time it waits for your answer does not count (default 30; `0`: never) |
 | `rules.edits` | `WORKROOM_RULES_EDITS` | When an agent asks to change a file: `allow`, `ask` or `deny` (default `ask`) |
 | `rules.commands` | `WORKROOM_RULES_COMMANDS` | When it asks to run a command: `allow`, `ask` or `deny` (default `ask`) |
 | `rules.read_commands` | `WORKROOM_RULES_READ_COMMANDS` | A command that only lists, reads or searches files (`ls`, `cat`, `grep`, `sed -n`, `find` without `-exec`...): `allow`, or `ask` to treat it as any other command (default `allow`) |
