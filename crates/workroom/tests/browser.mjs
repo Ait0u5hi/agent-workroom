@@ -135,6 +135,12 @@ async function openBrowserOnce(profileParent) {
     // The person's settings the page reads from the browser, such as [{ name: "prefers-reduced-motion", value: "reduce" }];
     // with none, the browser's own again.
     media: (features = []) => send("Emulation.setEmulatedMedia", { features }),
+    // A script run in each page loaded from now on, before the page's own (to hold back an answer the page asks for
+    // as it starts); the function returned stops it for the pages loaded after.
+    async onLoad(source) {
+      const { identifier } = await send("Page.addScriptToEvaluateOnNewDocument", { source });
+      return () => send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+    },
     async close() { try { await Promise.race([send("Browser.close"), sleep(1000)]); } catch { /* closing */ } ws.close(); cleanup(); },
   };
 }

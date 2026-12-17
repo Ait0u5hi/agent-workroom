@@ -23,10 +23,10 @@ import { getRoute, replace, useRoute } from "../lib/route";
 import { toast } from "../shell/toast";
 import {
   againWorkflows, useWorkflowExamples, saidLine, useOrgAgents, useProjectWorkflows, useWorkflow, useWorkflows, useWorkflowsLive,
-  workflowPlace, type Checked, type Listed, type ProjectWorkflow, type WorkflowTab,
+  workflowPlace, type Checked, type Listed, type ProjectWorkflow, type WorkflowTab, type WorkflowView,
 } from "../lib/workflows";
 import {
-  apply, blankText, copyText, edgesOf, edit, FlowForm, freeWord, newId, workflowId, type Model, type Op, type Step,
+  apply, blankText, copyText, DEFAULT_ID, edgesOf, edit, FlowForm, freeWord, newId, workflowId, type Model, type Op, type Step,
 } from "../lib/workflowText";
 import { Page } from "./Page";
 import { GAP_X, GAP_Y, Graph, placeMissing, type Positions } from "./workflows/Graph";
@@ -45,12 +45,13 @@ function useOrgProjects(org: string): Project[] {
 // Which workflow is open, at which step and in which tab, is said by the address (#workflows/ORG/ID?step=S&view=text),
 // so a link opens it there and a reload keeps it. Each pick here is written over the address before it.
 export default function WorkflowsPage() {
-  const { org, orgs, rest } = useOrgPlace("workflows");
+  const { org, orgs, rest, placeHere } = useOrgPlace("workflows");
   const o = orgs.find((x) => x.id === org);
   const open = rest[0] ?? null;
   const [making, setMaking] = useState<{ from: string } | null>(null);
   useWorkflowsLive(["workflows", "workflow", "project-workflows", "prompts", "prompt"]);
-  const openOne = (id: string | null) => replace(id ? workflowPlace(org, id) : "workflows");
+  // Also called when an answer comes back (a workflow made, one removed): not once the person is elsewhere.
+  const openOne = (id: string | null) => placeHere(org, id ? workflowPlace(org, id) : "workflows");
   return (
     <>
       {open
@@ -197,6 +198,11 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
     ...(q.data?.workflows ?? []).filter((w) => w.ok).map((w) => ({ value: w.id, label: `Copy of ${w.name ?? w.id}`, description: `${w.steps} steps` })),
   ];
   const example = source.startsWith("example:") ? examples.find((x) => `example:${x.id}` === source) : undefined;
+  // A copy keeps the schedules of the one it is copied from as comments (copyText): the dialog says so.
+  const copying = !!source && !example;
+  const sourceQ = useQuery<WorkflowView>({ queryKey: ["workflow", org, source], enabled: open && copying,
+    queryFn: () => api("GET", `/api/orgs/${enc(org)}/workflows/${enc(source)}`) });
+  const schedules = copying ? sourceQ.data?.workflow?.schedules?.length ?? 0 : 0;
   // What choosing the example adds besides the workflow: the agents and prompt files the organization has not got.
   const have = new Set((agentsQ.data?.agents ?? []).map((a) => a.id));
   const newAgents = example ? example.agents.filter((a) => !have.has(a.id)) : [];
@@ -253,6 +259,9 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
             <Label htmlFor="wf-new-name">Name</Label>
             <Input id="wf-new-name" className="h-9" value={name} autoFocus onChange={(e) => { setName(e.target.value); setWhy(""); }} placeholder="Draft and check" />
             {name.trim() && <p className="font-mono text-xs text-muted-foreground">{workflowId(name.trim(), ids)}.yaml</p>}
+            {name.trim() && newId(name.trim(), []) === DEFAULT_ID && (
+              <p id="wf-new-default" className="text-xs text-muted-foreground">Not default.yaml: that file is what every new task of this organization gets, in each project that names no workflow. To make a workflow the default, name its file default.yaml in the workflows folder.</p>
+            )}
           </div>
           <div className="grid gap-1.5">
             <Label>Start from</Label>
@@ -265,6 +274,11 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
               </p>
             )}
           </div>
+          {schedules > 0 && (
+            <p id="wf-new-schedules" className="text-xs text-muted-foreground">
+              {`Its ${schedules === 1 ? "schedule is" : `${schedules} schedules are`} copied as comments, off: each would fire from both files. Take the # off in the copy to fire ${schedules === 1 ? "it" : "them"} from there instead.`}
+            </p>
+          )}
           {example && newAgents.length > 0 && (
             <div className="grid gap-1.5">
               <Label>Its agents run as</Label>
@@ -293,7 +307,10 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
   const agentsQ = useOrgAgents(org);
   const mobile = useIsMobile();
   const [dialog, confirm] = useConfirm();
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraftText] = useState<string | null>(null);
+  // The version of the file the draft was made from: Save is refused (409) when the file is not that one any more,
+  // also after the page read someone else's save live.
+  const [from, setFrom] = useState<string | null>(null);
   const [checked, setChecked] = useState<Checked | null>(null);
   const [positions, setPositions] = useState<Positions>({});
   // The step picked and the tab are the address's (`?step=`, `?view=text`): each change is written there.
@@ -309,6 +326,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
   const [details, setDetails] = useState(false);
   const [saving, setSaving] = useState(false);
   const v = q.data;
+  const setDraft = (t: string | null) => { setDraftText(t); setFrom(t === null ? null : (f) => f ?? v?.sha ?? null); };
   const text = draft ?? v?.text ?? "";
   const dirty = draft !== null && draft !== v?.text;
   // The steps as last read: the program's reading of the file, each change made here applied at once, and the
@@ -325,15 +343,19 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
   }, [v]);
 
   // A text that was changed here is checked by the program as it is typed: what it says is wrong shows before Save.
+  // A reading that comes back after the text changed again is of a text that is gone: it is dropped, or it would put
+  // back the steps as they were before the later change (and a step added next could take an id already used).
   useEffect(() => {
     if (!dirty) { setChecked(null); return; }
+    let current = true;
     const t = setTimeout(() => {
       api<Checked>("POST", `/api/orgs/${enc(org)}/workflows`, { text, check: true }).then((c) => {
+        if (!current) return;
         setChecked(c);
         if (c.ok && c.workflow) setOwn({ name: c.workflow.name, about: c.workflow.about, start: c.workflow.start, steps: c.workflow.steps });
-      }, (e: Error) => setChecked({ ok: false, problems: [{ line: 0, step: "", text: e.message }] }));
+      }, (e: Error) => { if (current) setChecked({ ok: false, problems: [{ line: 0, step: "", text: e.message }] }); });
     }, 350);
-    return () => clearTimeout(t);
+    return () => { current = false; clearTimeout(t); };
   }, [text, dirty, org]);
   const problems = dirty ? checked?.problems ?? [] : v?.problems ?? [];
   const warnings = dirty ? checked?.warnings ?? [] : v?.warnings ?? [];
@@ -358,7 +380,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
     if (!v) return;
     setSaving(true);
     try {
-      const r = await api("POST", `/api/orgs/${enc(org)}/workflows/${enc(id)}`, { text, base_sha: v.sha });
+      const r = await api("POST", `/api/orgs/${enc(org)}/workflows/${enc(id)}`, { text, base_sha: from ?? v.sha });
       await saveLayout(positions).catch(() => {});
       await queryClient.refetchQueries({ queryKey: ["workflow", org, id] });
       setDraft(null); setOwn(null);
@@ -429,7 +451,8 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
       onStart={() => change({ op: "top", key: "start", value: step.id })}
       onOutcome={(w, to) => change({ op: "outcome", step: step.id, word: w, to })}
       onRename={(w, to) => {
-        if (!/^[a-z][a-z0-9_-]*$/.test(to)) { toast("An outcome word is lower-case letters, digits, - and _, starting with a letter.", true); return; }
+        // The program's rule for a word of a workflow (workflows.rs, word_ok), said in its words.
+        if (!/^[a-z][a-z0-9-]*$/.test(to) || to.length > 40) { toast("An outcome word is a lower-case letter, then lower-case letters, digits and dashes, 40 at most.", true); return; }
         if (to !== w && step.outcomes && to in step.outcomes) { toast(`This step has the word ${to} already.`, true); return; }
         change({ op: "rename-outcome", step: step.id, word: w, to });
       }}

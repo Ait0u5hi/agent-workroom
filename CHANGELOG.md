@@ -4,6 +4,31 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Workflows and Agents: a workflow made or removed, or an agent saved or removed, after you went to another page
+  while it was being done, no longer takes you back to it, nor writes over the address you went to.
+- A link to a workflow or agent of another organization keeps it open when the organization this browser had chosen
+  was removed since. The page took the built-in one being shown, once the organizations were read, for a choice in
+  the left column, and went back to the list.
+- An item's step links to its workflow in the organization the item was made in. It linked to the one its project is
+  in now, so after the project moved the link opened another organization's workflow, or none.
+- Workflows: Copy keeps the copied workflow's schedules as comments, and its dialog says so. Every workflow file's
+  schedules fire, so a copy that kept them made each scheduled item twice.
+- Workflows: Save is over the version your change was made from. When someone else saved the file while you were
+  changing it, and the page had read their version, Save wrote over theirs; it is now refused, as the prompt
+  editor's is.
+- Workflows: New workflow no longer writes `default.yaml` when the name is Default (it becomes `default-2.yaml`, and
+  the dialog says why). That file is what every project naming no workflow gets, so making it from the dialog
+  switched all of them without a word.
+- Workflows: removing a step that another step's only `turn_end` (or other trigger) action moved to takes the
+  trigger away with the action, and `on:` when nothing is left under it. The trigger was left empty, which the
+  program refuses, so the workflow could not be saved.
+- Workflows: a value set from the graph on a line that had no value but a comment (`name:   # later`) is kept
+  apart from the comment. It was written against it (`Checking# later`), which reads as one value.
+- Workflows: renaming an outcome in a step's panel takes the words the program takes: a lower-case letter, then
+  lower-case letters, digits and dashes, 40 at most. It took `_` and any length, and the file was then refused.
+- Workflows: a check of the text that comes back after a later change is dropped. It put back the steps as they
+  were before that change, so a step you had just added left the graph, and the next one added could take the same
+  id and be refused on Save.
 - Team chats: talk with two to six agents of an organization in one conversation. A message goes to the agents it
   @mentions, or to all of them in turn; each answers in a quick chat of its own, told what was said since it last
   spoke, and can ask a teammate by @mentioning it. A round ends when nobody else was asked, when you press Stop,

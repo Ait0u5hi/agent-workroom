@@ -27,7 +27,7 @@ import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { useOrgPlace } from "../lib/org";
 import { queryClient } from "../lib/query";
-import { go, place, replace } from "../lib/route";
+import { go, place } from "../lib/route";
 import { toast } from "../shell/toast";
 import { newTask } from "../views/NewTask";
 import { Page } from "./Page";
@@ -493,7 +493,7 @@ function Programs() {
 export default function AgentsPage() {
   // The agent open in the panel is the address's (#agents/ORG/ID), so a link opens it and a reload keeps it. A new
   // one, not yet a file, has no address of its own.
-  const { org, orgs, rest } = useOrgPlace("agents");
+  const { org, orgs, rest, placeHere } = useOrgPlace("agents");
   const orgRow = orgs.find((o) => o.id === org);
   const orgName = orgRow?.name ?? (org === "default" ? "Default" : org);
   const q = useAgents(org);
@@ -503,7 +503,8 @@ export default function AgentsPage() {
   // What the panel shows: an agent by its id, a new one ("" ), or nothing (null).
   const [making, setMaking] = useState(false);
   const open = making ? "" : rest[0] ?? null;
-  const setOpen = (id: string | null) => { setMaking(id === ""); replace(id ? place("agents", [org, id]) : "agents"); };
+  // Also called when an answer comes back (an agent saved, one removed): not once the person is elsewhere.
+  const setOpen = (id: string | null) => { setMaking(id === ""); placeHere(org, id ? place("agents", [org, id]) : "agents"); };
   const [n, setN] = useState(0);
   const agents: Agent[] = q.data?.agents ?? [];
   // The messages choice shows only where Workroom's agents carry the key.
