@@ -4,6 +4,14 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A merged task no longer keeps its worktree and branch on disk. At the merge the worktree is removed, with whatever
+  build output the agent made in it, and the branch is deleted when the base branch holds its last commit; a
+  worktree with something in it that is not committed stays, and the task says why. Tasks merged before are cleared
+  the same way after the next start, and once a day (`workroom.tidy` in the record). The merged change is still
+  shown, read in the project folder, and a message to the task makes its worktree and branch again, as before.
+- The raw lines that went to and came from agents' programs (the `frames` table, read by nothing in Workroom) are
+  kept for 30 days, then forgotten by the same daily look; the database no longer grows with every turn forever.
+  What each turn said, its events, stays.
 - Workflows and Agents: a workflow made or removed, or an agent saved or removed, after you went to another page
   while it was being done, no longer takes you back to it, nor writes over the address you went to.
 - A link to a workflow or agent of another organization keeps it open when the organization this browser had chosen

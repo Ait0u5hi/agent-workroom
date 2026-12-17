@@ -61,6 +61,7 @@ mod rooms;
 mod session;
 mod settings_page;
 mod tasks;
+mod tidy;
 mod turn;
 mod usage;
 mod workflows;
@@ -575,6 +576,8 @@ pub struct Engine {
     /// The calls of `send_message` that wait for the answer to their message (`messages.rs`): the answer goes to the
     /// waiting call, not into the turn.
     awaiting: Mutex<messages::Awaiting>,
+    /// When merged tasks' worktrees and branches were last looked at (`tidy.rs`); 0 before the first look.
+    tidied: Mutex<i64>,
 }
 
 /// What a set of files looked like: which file each is, its size and its modification and status-change times.
@@ -675,6 +678,7 @@ impl Engine {
             firing: Mutex::new(()),
             me: std::sync::OnceLock::new(),
             awaiting: Mutex::new(messages::Awaiting::default()),
+            tidied: Mutex::new(0),
         });
         let _ = engine.me.set(Arc::downgrade(&engine));
         engine.rec(
@@ -1429,10 +1433,31 @@ impl Engine {
             );
         }
         let wt = Path::new(worktree);
-        let d = worktree::diff(wt, base, MAX_PATCH).map_err(|e| no(500, e))?;
+        let (d, head) = if wt.is_dir() {
+            let d = worktree::diff(wt, base, MAX_PATCH).map_err(|e| no(500, e))?;
+            (d, worktree::head(wt).unwrap_or_default())
+        } else {
+            // A merged task's worktree is removed (`tidy.rs`), a discarded one's too: the change is read in the
+            // project folder, to the branch's tip while it is there, else to the last commit the task kept.
+            let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+            let repo = Path::new(project["path"].as_str().unwrap_or(""));
+            let branch = task["branch"].as_str().unwrap_or("");
+            let head = if !branch.is_empty() && worktree::branch_exists(repo, branch) {
+                worktree::head_of(repo, branch).unwrap_or_default()
+            } else {
+                task["head_sha"].as_str().unwrap_or("").to_string()
+            };
+            if head.is_empty() || base.is_empty() {
+                return Ok(
+                    json!({"base": base, "head": head, "branch": task["branch"], "stat": "", "files": [], "patch": "", "cut": false}),
+                );
+            }
+            let d = worktree::diff_to(repo, base, &head, MAX_PATCH).map_err(|e| no(500, e))?;
+            (d, head)
+        };
         Ok(json!({
             "base": base,
-            "head": worktree::head(wt).unwrap_or_default(),
+            "head": head,
             "branch": task["branch"],
             "stat": d.stat,
             "files": d.files.iter().map(|(s, f)| json!({"status": s, "path": f})).collect::<Vec<_>>(),

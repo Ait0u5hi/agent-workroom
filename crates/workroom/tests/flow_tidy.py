@@ -1,0 +1,82 @@
+"""The flow check's `tidy` part, in a Workroom of its own: `flow.py WORKROOM --only tidy` runs it alone.
+What the parts share is in flowlib.py."""
+import pathlib, signal, sqlite3, time
+from flowlib import check, git, idle, new_repo, record_of, Workroom
+
+
+def tidy(base, others):
+    """A merged task's worktree and branch are cleared away where nothing is lost by it: at the merge, and for tasks
+    merged before, at the look Workroom takes after a start and once a day. A message to the task makes them again."""
+    try:
+        home, repo = base / "h-tidy", new_repo(base / "repo-tidy")
+        h = Workroom(home).start(); others.append(h)
+        project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
+
+        def made(title, prompt):
+            t = h.ok("POST", "/api/tasks", {"project_id": project, "title": title, "mode": "accept-edits", "prompt": prompt})["id"]
+            h.ok("POST", f"/api/tasks/{t}/start")
+            return t, h.wait(t, lambda v: idle(v) and v["turns"])
+
+        def notes(t):
+            return [e["data"].get("text", "") for e in h.task(t)["events"] if e["kind"] == "note"]
+
+        def has_branch(b):
+            return git(repo, "branch", "--list", b).strip() != ""
+
+        a, va = made("Cleared", "writenow a.txt a")
+        wt_a, br_a = pathlib.Path(va["task"]["worktree"]), va["task"]["branch"]
+        status, _ = h.finish(a)
+        merged = record_of(h, a, "task.merge")
+        check(status == 200 and not wt_a.exists() and not has_branch(br_a) and merged and merged[0]["worktree_removed"] and merged[0]["branch_removed"]
+              and any("worktree is removed" in n and f"branch {br_a} is deleted" in n for n in notes(a)),
+              "at the merge the task's worktree is removed and its branch, which the base branch now holds, deleted; the task says so",
+              f"{status} {wt_a.exists()} {has_branch(br_a)} {merged} {notes(a)[-1:]}")
+        d = h.ok("GET", f"/api/tasks/{a}/diff")
+        check([f["path"] for f in d["files"]] == ["a.txt"] and d["head"] == merged[0]["head"] and "+a" in d["patch"],
+              "the change of a merged task is still shown, read in the project folder", str(d)[:300])
+
+        b, vb = made("Kept", "writenow b.txt b")
+        wt_b, br_b = pathlib.Path(vb["task"]["worktree"]), vb["task"]["branch"]
+        (wt_b / "by-hand.txt").write_text("mine\n")
+        status, _ = h.finish(b)
+        merged_b = record_of(h, b, "task.merge")
+        check(status == 200 and (wt_b / "by-hand.txt").exists() and has_branch(br_b) and merged_b
+              and not merged_b[0]["worktree_removed"] and not merged_b[0]["branch_removed"]
+              and any("Its worktree stays: a file in it is not committed." in n for n in notes(b)),
+              "a worktree with something in it that is not committed stays, with its branch, and the task says why", str(merged_b) + str(notes(b)[-1:]))
+
+        h.ok("POST", f"/api/tasks/{a}/prompt", {"text": "writenow more.txt more"})
+        v = h.wait(a, lambda v: idle(v) and len(v["turns"]) == 2)
+        d = h.ok("GET", f"/api/tasks/{a}/diff")
+        reopened = record_of(h, a, "task.reopen")
+        check(wt_a.is_dir() and (wt_a / "a.txt").exists() and (wt_a / "more.txt").exists() and [f["path"] for f in d["files"]] == ["more.txt"]
+              and reopened and reopened[0]["worktree_made_again"] and has_branch(br_a),
+              "a message to the merged task makes its worktree and branch again from the base branch, and the work goes on", str(reopened) + str(d["files"]))
+
+        # Once the file is gone, the look after the next start clears what the merge kept.
+        (wt_b / "by-hand.txt").unlink()
+        h.kill(signal.SIGTERM)
+        # Lines of an agent's program from 31 days ago, and from now.
+        con = sqlite3.connect(home / "workroom.db")
+        old_ts = int(time.time()) - 31 * 24 * 3600
+        con.execute("INSERT INTO frames (ts, session_id, turn_id, dir, body) VALUES (?, 1, 1, 'in', 'old line')", (old_ts,))
+        con.execute("INSERT INTO frames (ts, session_id, turn_id, dir, body) VALUES (?, 1, 1, 'in', 'new line')", (int(time.time()),))
+        before = con.execute("SELECT COUNT(*) FROM frames").fetchone()[0]
+        con.commit(); con.close()
+        h2 = Workroom(home).start(); others.append(h2)
+        h.proc, h.url = h2.proc, h2.url
+        end, swept = time.time() + 60, []
+        while time.time() < end and not swept:
+            swept = [e["detail"] for e in h.ok("GET", "/api/record?limit=100000")["entries"] if e["action"] == "workroom.tidy"]
+            time.sleep(0.5)
+        check(swept and swept[0]["tasks"] == [{"task": b, "worktree_removed": True, "branch_removed": True}] and not wt_b.exists() and not has_branch(br_b)
+              and wt_a.is_dir(), "after a start, Workroom clears a merged task's worktree and branch that were left, and writes what it cleared; an open task keeps its own",
+              str(swept))
+        con = sqlite3.connect(home / "workroom.db")
+        bodies = [r[0] for r in con.execute("SELECT body FROM frames")]
+        con.close()
+        check(swept and swept[0]["frames_removed"] >= 1 and "old line" not in bodies and "new line" in bodies and len(bodies) >= before - swept[0]["frames_removed"],
+              "and it forgets the lines of agents' programs older than 30 days, keeping the newer ones", f"{swept} {len(bodies)} of {before}")
+        h.kill(signal.SIGTERM)
+    except Exception as e:
+        check(False, "the tidy checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")
