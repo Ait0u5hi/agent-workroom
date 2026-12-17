@@ -1,0 +1,233 @@
+//! Notices: what happened that the person may want to know about, kept until they clear it. The page shows them
+//! behind the bell at the bottom of the left column, newest first, with a count of the unread ones.
+//!
+//! A notice is a pointer, not a decision: it never answers, moves or starts anything, and clearing one changes
+//! nothing else. Each is written once (its `key` is unique), where the thing happens:
+//!
+//! - `asks`: an agent asks a permission or a question (one per request)
+//! - `ready`: an item's turn ended and nothing more runs on it, so it waits for the person
+//! - `failed`: an item's turn failed
+//! - `held`: a message between agents is held for the person
+//! - `budget`: a budget passed its warning mark (once per budget and period)
+//! - `made`: a schedule or a webhook made an item
+//! - `room`: a team chat's round ended (settled, stopped at its cap, or an agent could not answer)
+//! - `news`: Workroom was updated, and what is new since the last start (`news.rs`)
+//!
+//! Read and cleared are marks on the notice alone. The newest MAX_KEPT are kept.
+
+use super::*;
+
+const MAX_KEPT: i64 = 500;
+const MAX_SHOWN: i64 = 100;
+const MAX_BODY: usize = 300;
+
+/// One notice, as it is written.
+pub(super) struct Notice<'a> {
+    pub key: String,
+    pub kind: &'a str,
+    pub task_id: i64,
+    pub room_id: i64,
+    pub title: String,
+    pub body: String,
+}
+
+impl Engine {
+    /// Write a notice, once for its key. A failure to write one is not the caller's: what it tells of is in the
+    /// record and on the item already.
+    pub(super) fn notice(&self, n: Notice) {
+        let made = self.db(|c| {
+            let id = db::insert(
+                c,
+                "INSERT OR IGNORE INTO notices (key, kind, task_id, room_id, title, body, ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![n.key, n.kind, n.task_id, n.room_id, clip(&n.title, 200), clip(&n.body, MAX_BODY), now()],
+            )?;
+            db::exec(
+                c,
+                "DELETE FROM notices WHERE id <= (SELECT id FROM notices ORDER BY id DESC LIMIT 1 OFFSET ?1)",
+                params![MAX_KEPT],
+            )?;
+            Ok(id)
+        });
+        if let Ok(id) = made {
+            if id != 0 {
+                self.emit(0, 0, "notice", json!({"id": id, "kind": n.kind}));
+            }
+        }
+    }
+
+    /// The title an item goes by in a notice.
+    fn notice_title(&self, task_id: i64) -> String {
+        self.row("tasks", task_id)
+            .ok()
+            .and_then(|t| t["title"].as_str().map(str::to_string))
+            .unwrap_or_else(|| format!("Item {task_id}"))
+    }
+
+    /// An agent asks the person something: a permission, or a question.
+    pub(super) fn notice_ask(&self, task_id: i64, permission: i64, tool: &str, what: &str) {
+        let title = self.notice_title(task_id);
+        let asks = if tool == rules::QUESTION_TOOL {
+            "asks you a question".to_string()
+        } else {
+            format!("asks to use {tool}")
+        };
+        self.notice(Notice {
+            key: format!("ask-{permission}"),
+            kind: "asks",
+            task_id,
+            room_id: 0,
+            title: format!("{title} {asks}"),
+            body: what.to_string(),
+        });
+    }
+
+    /// A turn has ended and everything that follows it has run: when nothing more runs on the item, it waits for
+    /// the person, or its turn failed. A turn the person stopped tells them nothing new; a team chat's agent tells
+    /// of its room instead (`room_round_ended`).
+    pub(super) fn notice_after_turn(&self, task_id: i64, turn_id: i64, said: &str) {
+        let Ok(task) = self.row("tasks", task_id) else {
+            return;
+        };
+        if task["room"].as_str().is_some_and(|r| !r.is_empty()) {
+            return;
+        }
+        if matches!(self.running_session(task_id), Ok(Some(_))) {
+            return;
+        }
+        let turn = self.row("turns", turn_id).unwrap_or(Value::Null);
+        let title = task["title"].as_str().unwrap_or("An item").to_string();
+        match turn["state"].as_str() {
+            Some("failed") => self.notice(Notice {
+                key: format!("failed-{turn_id}"),
+                kind: "failed",
+                task_id,
+                room_id: 0,
+                title: format!("{title}: the turn failed"),
+                body: turn["outcome"].as_str().unwrap_or("").to_string(),
+            }),
+            Some("done") => {
+                let chat = self.is_chat(task_id);
+                // A step that waits for the person says why; that is what they need to read first.
+                let why = actions::Flow::of(&task).why();
+                let first = said
+                    .trim()
+                    .lines()
+                    .find(|l| !l.trim().is_empty())
+                    .unwrap_or("")
+                    .trim();
+                self.notice(Notice {
+                    key: format!("ready-{turn_id}"),
+                    kind: "ready",
+                    task_id,
+                    room_id: 0,
+                    title: if chat {
+                        format!("{title}: the agent answered")
+                    } else {
+                        format!("{title} is ready for you")
+                    },
+                    body: why.unwrap_or_else(|| first.to_string()),
+                })
+            }
+            _ => {}
+        }
+    }
+
+    /// GET /api/notices: the notices not cleared, newest first, each with where it opens and whether what it tells
+    /// of still waits; and how many are unread.
+    pub fn notices_view(&self) -> R<Value> {
+        let rows = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT * FROM notices WHERE cleared_ts = 0 ORDER BY id DESC LIMIT ?1",
+                params![MAX_SHOWN],
+            )
+        })?;
+        let unread = self
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT COUNT(*) AS n FROM notices WHERE cleared_ts = 0 AND read_ts = 0",
+                    [],
+                )
+            })?
+            .and_then(|r| r["n"].as_i64())
+            .unwrap_or(0);
+        let notices: Vec<Value> = rows
+            .into_iter()
+            .map(|mut n| {
+                let task = n["task_id"].as_i64().unwrap_or(0);
+                let room = n["room_id"].as_i64().unwrap_or(0);
+                n["open"] = json!(if n["kind"] == "news" {
+                    "news".to_string()
+                } else if room != 0 {
+                    format!("team/{room}")
+                } else if task != 0 {
+                    format!("task-{task}")
+                } else {
+                    "needs".to_string()
+                });
+                n["read"] = json!(n["read_ts"].as_i64().unwrap_or(0) != 0);
+                // Whether what it tells of still waits for the person: an ask still unanswered, a held message
+                // still held. Null where there is nothing to wait for.
+                let key = n["key"].as_str().unwrap_or("").to_string();
+                n["waiting"] = match (n["kind"].as_str(), key.split_once('-')) {
+                    (Some("asks"), Some((_, id))) => json!(self
+                        .db(|c| db::one(
+                            c,
+                            "SELECT state FROM permissions WHERE id = ?1",
+                            params![id.parse::<i64>().unwrap_or(0)]
+                        ))
+                        .ok()
+                        .flatten()
+                        .is_some_and(|p| p["state"] == "pending")),
+                    (Some("held"), Some((_, id))) => json!(self
+                        .row("messages", id.parse::<i64>().unwrap_or(0))
+                        .is_ok_and(|m| m["state"] == "held")),
+                    _ => Value::Null,
+                };
+                n
+            })
+            .collect();
+        Ok(json!({"notices": notices, "unread": unread}))
+    }
+
+    /// POST /api/notices/read and /clear: `{"ids": [N, ...]}` or `{"all": true}`.
+    pub fn notices_mark(&self, body: &Value, what: &str) -> R<Value> {
+        let column = match what {
+            "read" => "read_ts",
+            "clear" => "cleared_ts",
+            _ => return Err(no(404, "a notice is read or cleared")),
+        };
+        let at = now();
+        if body["all"] == json!(true) {
+            self.db(|c| {
+                db::exec(
+                    c,
+                    &format!("UPDATE notices SET {column} = ?1 WHERE {column} = 0"),
+                    params![at],
+                )
+            })?;
+        } else {
+            let ids = body["ids"].as_array().ok_or_else(|| {
+                no(
+                    400,
+                    "say which notices: {\"ids\": [N, ...]} or {\"all\": true}",
+                )
+            })?;
+            for id in ids {
+                let id = id
+                    .as_i64()
+                    .ok_or_else(|| no(400, "a notice is named by its number"))?;
+                self.db(|c| {
+                    db::exec(
+                        c,
+                        &format!("UPDATE notices SET {column} = ?1 WHERE id = ?2 AND {column} = 0"),
+                        params![at, id],
+                    )
+                })?;
+            }
+        }
+        self.emit(0, 0, "notice", json!({"marked": what}));
+        self.notices_view()
+    }
+}

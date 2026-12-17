@@ -19,6 +19,7 @@ steps:
     on:
       enter: [start_agent]
       turn_end: [use_outcome]
+      comment: [wait_for_person]
     outcomes:
       done: look
 
@@ -76,6 +77,14 @@ try {
   await b.until("!!document.querySelector('#t-flow [data-outcome=good]')", "the waiting step's outcomes");
   await w.shot?.("flow-waiting.png");
 
+  // While the item's agent works (here on a message the person sent it), no outcome is offered: the program would
+  // refuse the choice. They come back when the turn ends.
+  await post(`/api/tasks/${id}/prompt`, { text: "sleep 4" });
+  await waitFor(async () => (await get(`/api/tasks/${id}`)).task.state === "working", "the agent to work");
+  await b.until("!document.querySelector('#t-flow [data-outcome]')", "the outcomes to go while the agent works", 3000);
+  ok(true, "no outcome is offered while the item's agent works");
+  await b.until("!!document.querySelector('#t-flow [data-outcome=good]')", "the outcomes back after the turn", 30000);
+
   // An outcome chosen with a reason.
   await b.click("#t-flow [data-outcome=good]");
   await b.wait("#t-flow-reason");
@@ -86,6 +95,18 @@ try {
   ok((await flowOf(id)).step.id === "finished", "choosing an outcome moves the item where it leads", JSON.stringify(chosen).slice(0, 300));
   await b.until("document.querySelector('#t-flow-step')?.innerText === 'Finished'", "the page to show the last step");
   ok(!(await b.evaluate("!!document.querySelector('#t-flow-again') || !!document.querySelector('#t-flow [data-outcome]')")), "a final step offers nothing to run or choose");
+
+  // A stop of the workflow stays marked in the conversation when the person writes to the item afterwards: their
+  // message does not make it go on, so the group's line still says the stop, as a failure.
+  const stopped = (await post("/api/tasks", { project_id: pid, title: "Stops then hears", prompt: "say hi", workflow: "make-and-look" })).id;
+  await waitFor(async () => (await flowOf(stopped)).needs_person, "the second item's workflow to stop");
+  await post(`/api/tasks/${stopped}/prompt`, { text: "Have another look." });
+  await waitFor(async () => (await get(`/api/tasks/${stopped}`)).events.some((e) => e.kind === "note" && /^You wrote/.test(e.data?.text ?? "")), "the message in the item");
+  await b.goto(`${w.url}#task-${stopped}`);
+  const group = "[...document.querySelectorAll('details.setup')].find((d) => d.textContent.includes('The workflow stopped'))";
+  await b.until(`(() => { const d = ${group}; return !!d && d.textContent.includes('You wrote'); })()`, "the stop and the message in one group", 20000);
+  ok(await b.evaluate(`(() => { const d = ${group}; return d.classList.contains('bad') && d.querySelector('.setup-sum').innerText.startsWith('The workflow stopped'); })()`),
+    "the workflow's stop stays the marked line of its group after the person writes", await b.evaluate(`${group}?.outerHTML.slice(0, 600)`));
 
   // A task on the built-in workflow has no bar.
   const plain = (await post("/api/tasks", { project_id: pid, title: "Plain one", prompt: "say hi", workflow: "simple" })).id;

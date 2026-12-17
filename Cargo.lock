@@ -592,6 +592,7 @@ name = "proxy"
 version = "0.0.0"
 dependencies = [
  "rcgen",
+ "rustix",
  "rustls",
  "rustls-native-certs",
 ]

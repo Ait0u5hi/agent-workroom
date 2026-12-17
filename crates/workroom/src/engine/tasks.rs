@@ -35,7 +35,13 @@ impl Engine {
     pub fn check_project(&self, body: &Value) -> R<Value> {
         let real = project_folder(body)?;
         let track = self.may_track(&real);
-        let checks = crate::first_project::checks(&real, &track);
+        let mut checks = crate::first_project::checks(&real, &track);
+        if let Err(why) = self.login_in(&real) {
+            checks.insert(
+                0,
+                crate::doctor::check("login", crate::doctor::Level::Fail, why, vec![]),
+            );
+        }
         let shown = real.to_string_lossy().into_owned();
         let already =
             self.db(|c| db::one(c, "SELECT id FROM projects WHERE path = ?1", params![shown]))?;
@@ -56,6 +62,9 @@ impl Engine {
     /// written to the record before the project is.
     pub fn add_project(&self, body: &Value) -> R<Value> {
         let real = project_folder(body)?;
+        // Before git is started in it: a first commit would take an account's sign-in with the rest.
+        self.login_in(&real)
+            .map_err(|why| no(400, format!("this folder is not added as a project: {why}")))?;
         let repo = match worktree::inspect(&real) {
             Ok(r) => r,
             Err(e) if body["start_tracking"].as_bool() != Some(true) => {
@@ -572,11 +581,18 @@ impl Engine {
 
     // ------------------------------------------------------------------ merge
 
-    /// Merge the task into its base branch. `seen` is the commit the page showed the person, when it says one: a merge of
-    /// anything else is refused. Nothing else stands between the person and the merge: whether a change is read by a
-    /// second agent first is a step of the person's own workflow, not a rule of this program.
+    /// Merge the task into its base branch. `seen` is the commit the page showed the person: it must be said, and a
+    /// merge of anything else is refused, so what is merged is always what was looked at. Nothing else stands between
+    /// the person and the merge: whether a change is read by a second agent first is a step of the person's own
+    /// workflow, not a rule of this program.
     pub fn merge(&self, task_id: i64, seen: Option<&str>) -> R<Value> {
         self.not_for_a_chat(task_id, "finish")?;
+        let Some(seen) = seen.filter(|s| !s.trim().is_empty()) else {
+            return Err(no(
+                400,
+                "Not merged: the request must name `head`, the commit you looked at (GET /api/tasks/N/diff gives it).",
+            ));
+        };
         // The same lock a turn starts under: no turn of this task starts while it is being merged.
         let _one_at_a_time = lock(&self.starting);
         let task = self.row("tasks", task_id)?;
@@ -602,7 +618,7 @@ impl Engine {
             ));
         }
         let head = worktree::head(wt).map_err(|e| no(500, e))?;
-        if seen.is_some_and(|s| s != head) {
+        if seen != head {
             return Err(no(
                 409,
                 "Not merged: the change is not the one you were looking at any more. Look at it again, then merge.",
@@ -651,7 +667,7 @@ impl Engine {
         );
         self.set_task(task_id, "merged", "merged");
         self.drop_task_lives(task_id);
-        self.drop_check_copy(&format!("t{task_id}"));
+        self.drop_task_copies(task_id);
         recorded.map_err(|e| {
             no(
                 500,
@@ -907,8 +923,7 @@ impl Engine {
                 .map_err(|e| no(409, format!("the worktree could not be removed: {e}")))?;
             removed = true;
         }
-        self.drop_check_copy(&format!("t{task_id}"));
-        self.drop_check_copy(&actions::command_copy(task_id));
+        self.drop_task_copies(task_id);
         self.rec(
             "person",
             "task.discard",

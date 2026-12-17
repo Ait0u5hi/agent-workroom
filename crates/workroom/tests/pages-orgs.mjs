@@ -102,6 +102,31 @@ try {
   a = (await agentsOf()).find((x) => x.id === "weekly-writer");
   ok(a.model === "opus" && a.mode === "plan" && JSON.stringify(a.tools) === '["notes"]', "Save changes its model and keeps the rest", JSON.stringify(a));
 
+  // The built-in organization has an agent of the same id. Opened by its address while this one has a change not
+  // saved, the panel is that agent's own, not this one's draft over it (which Save would have written into it).
+  // Both lists are read once first, so neither is loading when the address changes.
+  await post("/api/agents", { name: "Weekly writer", about: "The built-in organization's own", kind: "claude" });
+  await b.evaluate("location.hash = '#agents/default'");
+  await b.until("/built-in organization's own/.test(document.querySelector('#view-agents [data-agent=\"weekly-writer\"]')?.innerText ?? '')", "the built-in organization's list");
+  await b.evaluate(`location.hash = '#agents/${ORG}/weekly-writer'`);
+  await b.until("document.querySelector('#ag-form #ag-about')?.value === 'Turns the visit notes into a letter'", "this organization's agent again");
+  await b.type("#ag-about", "Words not saved");
+  await b.evaluate("location.hash = '#agents/default/weekly-writer'");
+  const builtIn = "document.querySelector('#ag-form #ag-about')?.value === \"The built-in organization's own\"";
+  await b.until(builtIn, "the built-in organization's agent in the panel").catch(() => {});
+  ok(await b.evaluate(builtIn), "an agent of the same id in another organization opens with its own values, not the draft of the one before",
+    await b.evaluate("document.querySelector('#ag-form #ag-about')?.value"));
+  await post("/api/agents/weekly-writer/remove");
+  // A new agent's draft closes when another organization is picked in the side column.
+  await b.evaluate(`location.hash = '#agents/${ORG}'`);
+  await b.click("#ag-new", 10000); await b.wait("#ag-form #ag-name", 5000);
+  await b.type("#ag-name", "Draft of the desk");
+  await b.click("#org-switch"); await b.click("[role=menuitem][data-org=default]", 5000);
+  await b.until("/Default/.test(document.querySelector('#org-switch').innerText)", "the built-in organization"); await sleep(300);
+  ok(!(await b.evaluate("!!document.querySelector('#ag-form')")), "a new agent's draft closes when another organization is picked in the side column");
+  await b.evaluate(`location.hash = '#agents/${ORG}/weekly-writer'`);
+  await b.until("document.querySelector('#ag-form #ag-about')?.value === 'Turns the visit notes into a letter'", "the organization's own agent again");
+
   // New task as this agent goes in the organization's own project, with the agent picked from that organization's list.
   await b.wait("#ag-form .ag-task:not([disabled])", 5000);
   await b.click("#ag-form .ag-task"); await b.wait("#task-dialog:not([hidden])", 5000);
@@ -129,6 +154,34 @@ try {
   await b.click("#ag-form .ag-remove"); await answer("Remove it");
   await b.until(`fetch('/api/orgs/${ORG}/agents').then((r) => r.json()).then((v) => v.agents.length === 0)`, "the agent to go");
   ok(!(await b.evaluate("!!document.querySelector('[data-agent=\"weekly-writer\"]')")), "Remove takes the agent away, on the page and in the API");
+
+  // New agent opened before this machine's programs have answered: once they do, it runs the machine's default
+  // program, not the "claude" it was drawn with. The answer is held back in the page, and says another program is
+  // the default, as a machine whose default is not Claude Code says it.
+  const other = (await get("/api/agent-programs")).agents.find((p) => p.kind !== "claude");
+  const otherName = (await get(`/api/orgs/${ORG}/agents`)).kinds.find((k) => k.kind === other.kind).name;
+  await b.goto(w.url);
+  await b.evaluate(`(() => {
+    const real = window.fetch;
+    let go; const gate = new Promise((r) => (go = r));
+    window.__programsGo = go;
+    window.fetch = async (url, init) => {
+      const r = await real(url, init);
+      if (!String(url).startsWith('/api/agent-programs')) return r;
+      const v = await r.json(); await gate;
+      for (const p of v.agents) p.default = p.kind === ${JSON.stringify(other.kind)};
+      return new Response(JSON.stringify(v), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+  })()`);
+  await b.evaluate(`location.hash = '#agents/${ORG}'`);
+  await b.click("#ag-new", 20000); await b.wait("#ag-form #ag-kind button", 5000);
+  const drawn = await b.text("#ag-kind button");
+  await b.evaluate("window.__programsGo()");
+  await b.wait("#agent-programs [data-program]", 10000); await sleep(300);
+  ok((await b.text("#ag-kind button")).includes(otherName) && !/Not saved yet/.test(await b.text("#ag-form")),
+    "a new agent opened before the programs answered takes the machine's default program once they do", `${drawn} -> ${await b.text("#ag-kind button")}`);
+  await b.evaluate("[...document.querySelectorAll('#ag-form button')].find((x) => x.innerText.trim() === 'Cancel').click()");
+  await b.gone("#ag-form", 5000);
 
   // Removing the organization while the project is in it is refused in words; once the project is back, it goes.
   await w.open("orgs"); await b.wait(`[data-org=${ORG}] .org-remove`, 10000);

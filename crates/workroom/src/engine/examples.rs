@@ -1,7 +1,8 @@
 //! Example workflows a person may start from: a workflow file with the prompt files and named agents it names,
 //! the same files `docs/examples/workflows` shows. Nothing of them is built in: choosing one writes ordinary files
 //! into the organization's folder, each as the page's own forms would, and each in the record. A named agent or a
-//! prompt file the organization has already is kept as it is and used, never written over.
+//! prompt file the organization has already is kept as it is and used, never written over. An example is written
+//! whole or not at all: one refused after some of its files were written takes them back, each in the record.
 
 use serde_json::{json, Value};
 
@@ -60,6 +61,24 @@ fn agent_of(id: &str, text: &str) -> NamedAgent {
     NamedAgent::parse(id, text).expect("an example's named agent reads")
 }
 
+/// A name as one YAML scalar in double quotes, read back as exactly that text: `Ship #2`, `Fix: crash`, `2025`
+/// and `true` stay text. A name has no control characters (refused before this), so a backslash and `"` are all
+/// there is to escape.
+fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// A workflow's name as a person gives it: one line of text.
+fn name_ok(name: &str) -> R<()> {
+    if name.chars().any(char::is_control) {
+        return Err(no(
+            400,
+            "a workflow's name is one line, with no control characters",
+        ));
+    }
+    Ok(())
+}
+
 /// The example's text with another id and name, for a second copy in one organization.
 fn renamed(text: &str, from: &Example, id: &str, name: &str) -> String {
     text.lines()
@@ -67,7 +86,7 @@ fn renamed(text: &str, from: &Example, id: &str, name: &str) -> String {
             if l == format!("id: {}", from.id) {
                 format!("id: {id}")
             } else if l == format!("name: {}", from.name) {
-                format!("name: {name}")
+                format!("name: {}", quoted(name))
             } else {
                 l.to_string()
             }
@@ -114,6 +133,7 @@ impl Engine {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or(e.name);
+        name_ok(name)?;
         if !workflows::word_ok(id) || id == workflows::BUILTIN {
             return Err(no(400, format!("{id:?} cannot be a workflow's id")));
         }
@@ -138,47 +158,120 @@ impl Engine {
         // Read the workflow before anything is written: an example that would be refused here adds nothing.
         workflows::parse(id, &text).map_err(|w| no(400, workflows::first(&w)))?;
 
-        let have: Vec<String> = self.named_agents(org)?["agents"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v["id"].as_str().map(String::from))
-                    .collect()
-            })
-            .unwrap_or_default();
+        // Which of its files the organization has already, decided as a step that names them would read them,
+        // before anything is written: a file of that name that could not be used is refused here, not found out
+        // after the others were written.
+        let folder = crate::orgs::folder_of(&root, org);
+        let agents_dir = crate::orgs::agents_of(&root, org);
+        let listed = self.named_agents(org)?;
         let mut agents = Vec::new();
-        for (aid, t) in e.agents {
-            if have.iter().any(|h| h == aid) {
-                agents.push(json!({"id": aid, "made": false}));
-                continue;
+        for (aid, _) in e.agents {
+            let file = agents_dir.join(format!("{aid}.md"));
+            let mine = listed["agents"]
+                .as_array()
+                .and_then(|a| a.iter().find(|v| v["id"] == json!(aid)));
+            match mine {
+                Some(v) if v["ok"] == json!(true) => {
+                    agents.push(json!({"id": aid, "made": false}));
+                }
+                Some(v) => {
+                    return Err(no(
+                        409,
+                        format!(
+                            "your agent {aid:?} is there but cannot be used ({}): fix it or remove it on the Agents page, then add the example",
+                            v["problem"].as_str().unwrap_or("it does not read")
+                        ),
+                    ))
+                }
+                None if std::fs::symlink_metadata(&file).is_ok() => {
+                    return Err(no(
+                        409,
+                        format!("there is a file agents/{aid}.md that is not a named agent: move it away, then add the example"),
+                    ))
+                }
+                None => agents.push(json!({"id": aid, "made": true})),
             }
-            let mut a = agent_of(aid, t);
-            if let Some((kind, account)) = &runs_as {
-                a.kind = kind.clone();
-                a.account = account.clone();
-            }
-            let made = self.add_named_agent(org, &a.json())?;
-            let got = made["agent"]["id"].as_str().unwrap_or("").to_string();
-            if got != *aid {
-                // Another file took the name meanwhile: the workflow would name the wrong agent.
+        }
+        let mut prompts = Vec::new();
+        for (path, _) in e.prompts {
+            if workflows::prompt_in(&folder, org, path).is_ok() {
+                prompts.push(json!({"path": path, "made": false}));
+            } else if std::fs::symlink_metadata(folder.join(path)).is_ok() {
+                let why = workflows::prompt_in(&folder, org, path).unwrap_err();
                 return Err(no(
                     409,
-                    format!("the agent {aid:?} was made as {got:?}: make the workflow again"),
+                    format!("{why}: the example's workflow names it, so move it away or make it a prompt file, then add the example"),
                 ));
+            } else {
+                prompts.push(json!({"path": path, "made": true}));
             }
-            agents.push(json!({"id": aid, "made": true}));
         }
-        let folder = crate::orgs::folder_of(&root, org);
-        let mut prompts = Vec::new();
-        for (path, t) in e.prompts {
-            if folder.join(path).exists() {
-                prompts.push(json!({"path": path, "made": false}));
-                continue;
+
+        // Then each file the organization lacks, through the door the page uses. A step that fails after some
+        // were written (a write that cannot be made, a name taken meanwhile) takes back the files this call made,
+        // through the same doors, so a refused example adds nothing; the record has both.
+        let mut made_agents: Vec<String> = Vec::new();
+        let mut made_prompts: Vec<&str> = Vec::new();
+        let written = (|| {
+            for (aid, t) in e.agents {
+                if !agents
+                    .iter()
+                    .any(|a| a["id"] == json!(aid) && a["made"] == json!(true))
+                {
+                    continue;
+                }
+                let mut a = agent_of(aid, t);
+                if let Some((kind, account)) = &runs_as {
+                    a.kind = kind.clone();
+                    a.account = account.clone();
+                }
+                let made = self.add_named_agent(org, &a.json())?;
+                let got = made["agent"]["id"].as_str().unwrap_or("").to_string();
+                made_agents.push(got.clone());
+                if got != *aid {
+                    // Another file took the name meanwhile: the workflow would name the wrong agent.
+                    return Err(no(
+                        409,
+                        format!("the agent {aid:?} was made as {got:?}: make the workflow again"),
+                    ));
+                }
             }
-            self.write_prompt(org, &json!({"path": path, "text": t, "new": true}))?;
-            prompts.push(json!({"path": path, "made": true}));
-        }
-        let mut made = self.add_workflow(org, &json!({"text": text, "id": id}))?;
+            for (path, t) in e.prompts {
+                if !prompts
+                    .iter()
+                    .any(|p| p["path"] == json!(path) && p["made"] == json!(true))
+                {
+                    continue;
+                }
+                self.write_prompt(org, &json!({"path": path, "text": t, "new": true}))?;
+                made_prompts.push(path);
+            }
+            self.add_workflow(org, &json!({"text": text, "id": id}))
+        })();
+        let mut made = match written {
+            Ok(made) => made,
+            Err(mut refused) => {
+                let mut left = Vec::new();
+                for path in made_prompts.iter().rev() {
+                    if let Err(e) = self.remove_prompt(org, &json!({"path": path})) {
+                        left.push(format!("{path} ({})", e.text));
+                    }
+                }
+                for aid in made_agents.iter().rev() {
+                    if let Err(e) = self.remove_named_agent(org, aid) {
+                        left.push(format!("agents/{aid}.md ({})", e.text));
+                    }
+                }
+                if !left.is_empty() {
+                    refused.text = format!(
+                        "{}; and what was written before could not all be taken back: {}",
+                        refused.text,
+                        left.join(", ")
+                    );
+                }
+                return Err(refused);
+            }
+        };
         made["agents"] = json!(agents);
         made["prompts"] = json!(prompts);
         made["example"] = json!(e.id);
@@ -249,5 +342,34 @@ mod tests {
         let p = workflows::parse("build-and-review-2", &t).unwrap();
         assert_eq!(p.workflow.name, "Build and review 2");
         assert!(!t.contains(&format!("\nid: {}\n", e.id)));
+    }
+
+    #[test]
+    fn a_name_is_kept_as_written_whatever_yaml_would_make_of_it() {
+        let e = &EXAMPLES[0];
+        for name in [
+            "Ship #2",
+            "Fix: crash",
+            "2025",
+            "true",
+            "null",
+            "- a list",
+            "[x]",
+            "say \"hi\" \\ there",
+            "'single'",
+            "Ünïcödé — names",
+        ] {
+            let t = renamed(e.workflow, e, "copy", name);
+            let p = workflows::parse("copy", &t).unwrap_or_else(|w| panic!("{name:?}: {w:?}"));
+            assert_eq!(p.workflow.name, name, "{t}");
+        }
+    }
+
+    #[test]
+    fn a_name_with_a_new_line_is_refused() {
+        for name in ["Ship\nstart: other", "a\rb", "tab\there", "\u{1b}[31m"] {
+            assert_eq!(name_ok(name).unwrap_err().status, 400, "{name:?}");
+        }
+        assert!(name_ok("Ship #2: the fix").is_ok());
     }
 }

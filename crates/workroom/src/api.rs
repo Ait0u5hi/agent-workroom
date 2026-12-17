@@ -547,6 +547,16 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "tasks", id, "messages"]) => engine.task_messages(id_of(id)?),
         ("POST", ["api", "messages", id, "release"]) => engine.release_message(id_of(id)?),
         ("POST", ["api", "messages", id, "drop"]) => engine.drop_message(id_of(id)?),
+        // The bell's notices (`engine::notices`): read, cleared, nothing else.
+        ("GET", ["api", "notices"]) => engine.notices_view(),
+        ("GET", ["api", "news"]) => engine.news_view(),
+        ("POST", ["api", "notices", what]) => engine.notices_mark(&body, what),
+        // Team chats (`engine::rooms`): the person and two to six named agents in one conversation.
+        ("GET", ["api", "rooms"]) => engine.rooms_view(),
+        ("POST", ["api", "rooms"]) => engine.create_room(&body),
+        ("GET", ["api", "rooms", id]) => engine.room_view(id_of(id)?),
+        ("POST", ["api", "rooms", id, "say"]) => engine.room_say(id_of(id)?, &body),
+        ("POST", ["api", "rooms", id, "stop"]) => engine.room_stop(id_of(id)?),
         ("POST", ["api", "tasks", id, "merge"]) => engine.merge(id_of(id)?, body["head"].as_str()),
         ("POST", ["api", "tasks", id, "update"]) => engine.update(id_of(id)?),
         ("POST", ["api", "tasks", id, "discard"]) => engine.discard(id_of(id)?),
@@ -656,6 +666,7 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "usage"]) => engine.usage_view(
             req.query.get("by").map(String::as_str),
             req.query.get("since").map(String::as_str),
+            req.query.get("tz").map(String::as_str),
         ),
         // Tools: the MCP servers of this machine, which a named agent's file names by their ids.
         ("GET", ["api", "mcp"]) => engine.mcp_view(),

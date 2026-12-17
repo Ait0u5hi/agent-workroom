@@ -120,6 +120,9 @@ pub fn verify(
     if (now - at).abs() > TOLERANCE {
         return Err(Bad::Time);
     }
+    // The body is hashed once, however many signatures the header holds: each is checked against a copy of the
+    // state, which only finishes the hash.
+    let signed = mac(key, id, timestamp, body);
     let mut matched = false;
     for one in signatures.split(' ').filter(|s| !s.is_empty()).take(8) {
         let Some(sum) = one
@@ -128,7 +131,7 @@ pub fn verify(
         else {
             continue;
         };
-        matched |= mac(key, id, timestamp, body).verify_slice(&sum).is_ok();
+        matched |= signed.clone().verify_slice(&sum).is_ok();
     }
     if matched {
         Ok(at)

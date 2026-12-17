@@ -77,6 +77,15 @@ pub fn id_ok(id: &str) -> Result<(), String> {
             "{id:?} is not a tool's id: lower-case letters, digits and dashes, at most {MAX_ID}"
         ));
     }
+    if id == WORKROOM {
+        // A tool of this name was the person's own before Workroom took the name for its message tools: say how to
+        // move it, not only that the name is taken.
+        return Err(format!(
+            "{id:?} is the name of Workroom's own server now (its tools for messages between agents); give your tool \
+             another id: rename its table in the settings file (as [mcp.{id}-tools]) and the id in the tools list of \
+             each agent file that names it"
+        ));
+    }
     if RESERVED.contains(&id) {
         return Err(format!(
             "{id:?} is a name the agent program or Workroom keeps for a server of its own; give another id"
@@ -342,19 +351,24 @@ impl McpServer {
     }
 
     /// The server in words, for "Before you start": what runs, or what is reached. The same server reads the
-    /// same; a change of any part reads differently.
+    /// same; a change of any part reads differently, so the line stands for the server (`consent::covers` compares
+    /// lines): a word or value that is empty or holds anything but letters, digits and `/ . _ - + : @ % ~ ^ =` is
+    /// written in quotes, so `["a b"]` and `["a", "b"]` do not read alike, nor do one variable and two.
     pub fn line(&self) -> String {
         match &self.transport {
             Transport::Stdio { command, args, env } => {
-                let mut words = vec![command.clone()];
-                words.extend(args.iter().cloned());
+                let mut words = vec![quoted(command)];
+                words.extend(args.iter().map(|a| quoted(a)));
                 let mut line = format!(
                     "{}: the program {} in the sandbox",
                     self.id,
                     words.join(" ")
                 );
                 if !env.is_empty() {
-                    let set: Vec<String> = env.iter().map(|(n, v)| format!("{n}={v}")).collect();
+                    let set: Vec<String> = env
+                        .iter()
+                        .map(|(n, v)| format!("{n}={}", quoted(v)))
+                        .collect();
                     line.push_str(&format!("; with {}", set.join(", ")));
                 }
                 line
@@ -376,6 +390,23 @@ impl McpServer {
                 "id": self.id, "kind": "http", "url": url, "place": format!("{host}:{port}"),
             }),
         }
+    }
+}
+
+/// A word of [`McpServer::line`]: as it is when it is plain, else in quotes with its quotes and backslashes escaped.
+fn quoted(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(
+                    c,
+                    '/' | '.' | '_' | '-' | '+' | ':' | '@' | '%' | '~' | '^' | '='
+                )
+        });
+    if plain {
+        word.to_string()
+    } else {
+        format!("{word:?}")
     }
 }
 
@@ -506,6 +537,31 @@ mod tests {
     }
 
     #[test]
+    fn a_line_stands_for_one_server_only() {
+        let line =
+            |args: &[&str], env: &[(&str, &str)]| stdio("/opt/mcp/docs", args, env).unwrap().line();
+        assert_eq!(
+            line(&["--root", "/srv/docs"], &[("DOCS_LANG", "en")]),
+            "docs: the program /opt/mcp/docs --root /srv/docs in the sandbox; with DOCS_LANG=en"
+        );
+        // Words or variables that would read alike when joined do not.
+        assert_ne!(line(&["a b"], &[]), line(&["a", "b"], &[]));
+        assert_ne!(line(&["a", ""], &[]), line(&["a"], &[]));
+        assert_ne!(
+            line(&[], &[("A", "1, B=2")]),
+            line(&[], &[("A", "1"), ("B", "2")])
+        );
+        assert_ne!(
+            line(&["x in the sandbox; with A=1"], &[]),
+            line(&["x"], &[("A", "1")])
+        );
+        assert_eq!(
+            line(&["a b", "say \"hi\""], &[]),
+            "docs: the program /opt/mcp/docs \"a b\" \"say \\\"hi\\\"\" in the sandbox"
+        );
+    }
+
+    #[test]
     fn an_id_is_short_and_plain_and_not_one_the_agent_program_keeps() {
         for id in ["docs", "search-2", "7zip"] {
             assert!(id_ok(id).is_ok(), "{id}");
@@ -521,12 +577,21 @@ mod tests {
         ] {
             assert!(id_ok(id).is_err(), "{id:?}");
         }
-        for id in RESERVED {
+        for id in RESERVED.iter().filter(|id| **id != WORKROOM) {
             assert!(
                 id_ok(id).unwrap_err().contains("keeps for a server"),
                 "{id}"
             );
         }
+        // A tool of the person's that had Workroom's name is told how to move.
+        let why = id_ok(WORKROOM).unwrap_err();
+        assert!(
+            why.contains("Workroom's own server")
+                && why.contains("rename its table")
+                && why.contains("[mcp.workroom-tools]")
+                && why.contains("tools list of each agent file"),
+            "{why}"
+        );
     }
 
     #[test]

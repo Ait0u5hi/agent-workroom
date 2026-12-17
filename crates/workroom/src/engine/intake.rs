@@ -395,6 +395,21 @@ impl Engine {
             hold: None,
         };
         let task = self.create_task_by(&body, &who, Some(by))?;
+        if principal != "person" {
+            let tid = task["id"].as_i64().unwrap_or(0);
+            self.notice(notices::Notice {
+                key: format!("made-{tid}"),
+                kind: "made",
+                task_id: tid,
+                room_id: 0,
+                title: format!(
+                    "The schedule {} made “{}”",
+                    f.s.id,
+                    task["title"].as_str().unwrap_or("")
+                ),
+                body: format!("Workflow {}", f.workflow),
+            });
+        }
         let detail = json!({
             "org": f.org, "workflow": f.workflow, "workflow_sha": f.sha, "schedule": f.s.id, "principal": principal,
             "task": task["id"], "project": project["id"], "cron": f.s.cron,
@@ -866,19 +881,34 @@ impl Engine {
         ) {
             eprintln!("workroom: NOT RECORDED (hook.receive): {e}");
         }
+        let tid = task["id"].as_i64().unwrap_or(0);
+        self.notice(notices::Notice {
+            key: format!("made-{tid}"),
+            kind: "made",
+            task_id: tid,
+            room_id: 0,
+            title: format!(
+                "The webhook {id} made “{}”",
+                task["title"].as_str().unwrap_or("")
+            ),
+            body: if run {
+                String::new()
+            } else {
+                "It waits for you to read it and let it in.".to_string()
+            },
+        });
         lock(&self.intake).counters.taken(id);
         (200, json!({"ok": true, "task": task["id"], "held": !run}))
     }
 
-    /// A request to a hook declared more than a hook takes, and was not read: counted, as any refused one.
+    /// A request to a hook declared more than a hook takes, and was not read: counted, as any refused one. It is
+    /// not signed as far as anyone knows, so it uses up nothing of the hook's limit, which is for signed requests.
     pub(crate) fn hook_too_large(&self, id: &str) {
         let known = hooks::id_ok(id) && self.agents().hooks.contains_key(id);
         let name = if known { id } else { hooks::UNKNOWN };
-        let mut intake = lock(&self.intake);
-        let at = now();
-        if intake.counters.admit(name, at) {
-            intake.counters.refused(name, "too large", at);
-        }
+        lock(&self.intake)
+            .counters
+            .refused(name, "too large", now());
     }
 
     /// Are there hooks at all? Asked before a request from another account of this machine is read.

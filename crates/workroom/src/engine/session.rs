@@ -211,7 +211,7 @@ impl Engine {
     pub(super) fn live_for(&self, sid: i64, task: &Value, read_only: bool) -> R<Arc<Live>> {
         // The agent chosen for the task, with the project's own network list, tool folders and folders shown, when it
         // has them.
-        let agent = self.agent_of_task(task["id"].as_i64().unwrap_or(0))?;
+        let agent = self.task_agent(task["id"].as_i64().unwrap_or(0))?;
         // Workroom's message tools (`messages.rs`): reached through the sandbox's proxy, so the sandbox has the proxy
         // when they are on, with no place on its list if the agent has none.
         let messages = self.messaging_for(task["id"].as_i64().unwrap_or(0));
@@ -225,11 +225,17 @@ impl Engine {
         }
         let kept = lock(&self.live).get(&sid).cloned();
         if let Some(live) = kept {
-            if live.built_for == built_for && !read_only {
+            let at = task["worktree"]
+                .as_str()
+                .filter(|w| !w.is_empty())
+                .and_then(|w| worktree::head(Path::new(w)).ok())
+                .unwrap_or_default();
+            if live.built_for == built_for && !read_only && *lock(&live.handed_from) == at {
                 return Ok(live);
             }
             // The settings changed what this sandbox is made of since it was made (the program, its network, its
-            // folders): it ends between turns, as a restart would end it, and the new one is made below. A turn
+            // folders), or the task's branch moved to a commit its work copy does not hold (a commit by hand in the
+            // worktree): it ends between turns, as a restart would end it, and the new one is made below. A turn
             // never runs here (the caller starts no turn in a session that has one), so nothing is cut off.
             let pending = self.row("sessions", sid)?["work_pending"] != "";
             self.drop_live(sid, !pending);
@@ -337,10 +343,17 @@ impl Engine {
         let mut start = Start::new(Backend::Bwrap, &agent.id, &dir, &self.cfg.fence_bin);
         start.login_dir = Some(login.clone());
         start.work_read_only = read_only;
-        // A way out is needed for a place on the network list, and for a local-model account's own server.
-        let net = !agent.egress.is_empty() || agent.server.is_some() || messages;
+        // A way out is needed for a place on the network list, and for a local-model account's own server. An ACP
+        // agent's remote tools need one too: their places are held back from the list until the program says at
+        // `initialize` that it takes remote servers (`acp.rs`), and opened on this proxy only then.
+        let held = agent.held_places();
+        let net =
+            !agent.egress.is_empty() || agent.server.is_some() || messages || !held.is_empty();
         start.relay = net;
         start.socat_bridge = net;
+        // The bridge's second port only for the message tools, which are reached on it: without them a program of
+        // the agent's own may listen on 127.0.0.1:8081.
+        start.workroom_port = messages;
         start.ro_binds.extend(agent.program_binds());
         // The sign-in is shown through a folder of Workroom's (`entry::SignInShown`). An agent other than Claude Code
         // has no wall of its own, so for it the file is there only until its conversation is open. Claude Code's stays
@@ -491,7 +504,7 @@ impl Engine {
         if let Some(path) = agent.fenced_path() {
             env.insert("PATH".into(), path);
         }
-        if !agent.egress.is_empty() {
+        if !agent.egress.is_empty() || !held.is_empty() {
             for name in ["HTTPS_PROXY", "https_proxy"] {
                 env.insert(
                     name.to_string(),
@@ -520,19 +533,12 @@ impl Engine {
                 }
             }
         }
-        // The message tools are reached on the bridge itself, never through a proxy: a program that would send `http://`
-        // to one is told not to for the bridge's address.
+        // The message tools are reached on the bridge's second port itself, never through a proxy: a program that
+        // would send `http://` there through one is told not to, for that one address.
         if messages {
             for name in ["NO_PROXY", "no_proxy"] {
                 let have = env.get(name).cloned().unwrap_or_default();
-                if !have.split(',').any(|h| h == "127.0.0.1") {
-                    let both = if have.is_empty() {
-                        "127.0.0.1,localhost".to_string()
-                    } else {
-                        format!("{have},127.0.0.1")
-                    };
-                    env.insert(name.to_string(), both);
-                }
+                env.insert(name.to_string(), no_proxy_with_messages(&have));
             }
         }
         start.env = env;
@@ -549,14 +555,16 @@ impl Engine {
         start.now = now();
         let mut fence = Session::start(start)
             .map_err(|e| fail("the sandbox could not be made", e.to_string()))?;
-        let handed = fence
-            .hand_in(Path::new(task["worktree"].as_str().unwrap_or("")))
-            .map_err(|e| {
-                fail(
-                    "the worktree could not be handed to the sandbox",
-                    e.to_string(),
-                )
-            })?;
+        // The commit the copy is made of, read before it is made: a commit made by hand while it is made is not
+        // one the agent is said to start from.
+        let worktree_dir = Path::new(task["worktree"].as_str().unwrap_or(""));
+        let handed_from = worktree::head(worktree_dir).unwrap_or_default();
+        let handed = fence.hand_in(worktree_dir).map_err(|e| {
+            fail(
+                "the worktree could not be handed to the sandbox",
+                e.to_string(),
+            )
+        })?;
         let egress = if net {
             let sock = fence
                 .sock_dir()
@@ -585,6 +593,15 @@ impl Engine {
             .mcp
             .iter()
             .map(|m| match (&m.server.transport, &m.bind) {
+                (agent::mcp::Transport::Http { url, host, port }, _)
+                    if held.contains(&(host.clone(), *port)) =>
+                {
+                    format!(
+                        "tool (MCP server) {}: the remote server {url}; {host}:{port} is opened for it only once the \
+                         agent program says it takes remote tools",
+                        m.server.id
+                    )
+                }
                 (agent::mcp::Transport::Http { url, host, port }, _) => format!(
                     "tool (MCP server) {}: the remote server {url}; {host}:{port} is on this task's network list for it",
                     m.server.id
@@ -673,6 +690,7 @@ impl Engine {
             steerable: Mutex::new(None),
             sign_in,
             built_for,
+            handed_from: Mutex::new(handed_from),
         });
         lock(&self.live).insert(sid, live.clone());
         Ok(live)
@@ -810,6 +828,21 @@ fn ptrace_scope() -> Option<String> {
     std::fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope").ok()
 }
 
+/// A `NO_PROXY` list with Workroom's own address in it (`proxy::LOCAL_AUTHORITY`, the bridge's second port), so the
+/// message tools are reached on their own connection. Only that address: a bare `127.0.0.1` or `localhost` would send
+/// a program straight to every place of this machine on the network list (a model server on `localhost:11434`),
+/// where nothing listens inside the sandbox, instead of through the proxy that reaches it.
+pub(super) fn no_proxy_with_messages(have: &str) -> String {
+    let own = proxy::LOCAL_AUTHORITY;
+    if have.split(',').any(|h| h == own || h == "127.0.0.1") {
+        have.to_string()
+    } else if have.is_empty() {
+        own.to_string()
+    } else {
+        format!("{have},{own}")
+    }
+}
+
 /// What a session's sandbox is made of, from the agent's settings: everything but its rules, which are asked at each
 /// request and need no new sandbox.
 pub(super) fn fence_of(agent: &AgentEntry) -> String {
@@ -820,9 +853,27 @@ pub(super) fn fence_of(agent: &AgentEntry) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{acp_wall_lines, fence_of};
+    use super::{acp_wall_lines, fence_of, no_proxy_with_messages};
     use agent::kinds::AgentKind;
     use agent::rules::{Answer, Rules};
+
+    /// The message tools' address goes past the proxy, and nothing else of this machine does: a place on the network
+    /// list at `localhost` or `127.0.0.1` is reached through the proxy, as it was before messages.
+    #[test]
+    fn only_the_message_address_goes_past_the_proxy() {
+        assert_eq!(no_proxy_with_messages(""), "127.0.0.1:8081");
+        assert_eq!(
+            no_proxy_with_messages("models.example"),
+            "models.example,127.0.0.1:8081"
+        );
+        // A model server behind the bridge already names the bridge's address: nothing is added.
+        assert_eq!(
+            no_proxy_with_messages("127.0.0.1,localhost"),
+            "127.0.0.1,localhost"
+        );
+        assert_eq!(no_proxy_with_messages("127.0.0.1:8081"), "127.0.0.1:8081");
+        assert_eq!(proxy::LOCAL_AUTHORITY, "127.0.0.1:8081");
+    }
 
     #[test]
     fn a_rule_needs_no_new_sandbox_and_a_place_on_the_network_does() {

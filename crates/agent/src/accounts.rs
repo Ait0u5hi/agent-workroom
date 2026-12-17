@@ -62,7 +62,7 @@ pub fn id_ok(id: &str) -> Result<(), String> {
             "an account is named with at most {MAX_ID} lower-case letters, digits and dashes (got {id:?})"
         ));
     }
-    if let Some(kind) = AgentKind::ALL.into_iter().find(|k| k.word() == id) {
+    if let Some(kind) = AgentKind::of_default_login(id) {
         return Err(format!(
             "{id} is the name of {}'s own default login, which is there without being written; give the account \
              another name",
@@ -198,11 +198,7 @@ pub fn login_dir(
     if std::fs::symlink_metadata(&real).is_ok_and(|m| !m.is_dir()) {
         return bad("is not a folder");
     }
-    let meets = |place: &Path| {
-        [place, &settled(place)].iter().any(|p| {
-            p.starts_with(&real) || real.starts_with(p) || p.starts_with(&dir) || dir.starts_with(p)
-        })
-    };
+    let meets = |place: &Path| folders_meet(&dir, place);
     if meets(data) {
         return bad("meets Workroom's data folder; give the account a folder of its own");
     }
@@ -220,6 +216,17 @@ pub fn login_dir(
         ));
     }
     Ok(dir)
+}
+
+/// Do two folders meet: is one of them the other, or inside it? Each is taken by its name and by where it leads, so
+/// a link to a folder meets what the folder meets.
+pub fn folders_meet(a: &Path, b: &Path) -> bool {
+    let (a_real, b_real) = (settled(a), settled(b));
+    [a, a_real.as_path()].iter().any(|x| {
+        [b, b_real.as_path()]
+            .iter()
+            .any(|y| x.starts_with(y) || y.starts_with(x))
+    })
 }
 
 #[cfg(test)]
@@ -260,6 +267,11 @@ mod tests {
             assert!(id_ok(id).is_err(), "{id}");
         }
         for kind in AgentKind::ALL {
+            if kind.needs_model_server() {
+                // No default login of its own: an account of another kind may have been named so before.
+                assert_eq!(id_ok(kind.word()), Ok(()), "{}", kind.word());
+                continue;
+            }
             let said = id_ok(kind.word()).unwrap_err();
             assert!(said.contains("default login"), "{said}");
         }

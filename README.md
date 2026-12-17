@@ -144,9 +144,10 @@ The `rules.*` settings are yours: Workroom ships no rules of its own beyond the 
 everything but a command that only reads files, as the agent's own reading tools do not ask either. That command is
 judged by its shape (each program in it, joined by `|`, `;`, `&&` or `||`, with no redirection but to `/dev/null`, no
 `$`, no backquote) and it still runs in the sandbox; a refusal of commands refuses it too. "Always allow" on a
-command holds for the commands that start with the words you give (`cargo test`); a line of several commands joined
-the same way goes ahead when each of them is one you allowed by its words or only reads (`cd crates/x && cargo test
-2>&1 | tail` does, `cargo test; curl ...` asks). A rule that refuses a kind of request wins over "always allow" given in a task. One thing is not a rule
+command holds for the commands that start with the words you give (`cargo test`, also `cargo test 2>&1`); a line of
+several commands joined the same way goes ahead when each of them is one you allowed by its words or only reads (`cd
+crates/x && cargo test 2>&1 | tail` does, `cargo test; curl ...` asks). The words offered are ones that, allowed, let
+that very line through under your rules; when none would, none are offered. A rule that refuses a kind of request wins over "always allow" given in a task. One thing is not a rule
 and does not change: a question an agent puts to you is yours to answer. An agent
 cannot change your rules, since the settings file is outside its sandbox. A rule made stricter holds at once, from the
 agent's next request, even in a turn that runs; a rule that lets agents do more is used from their next turn, and

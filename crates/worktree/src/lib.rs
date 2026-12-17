@@ -65,6 +65,42 @@ fn run(dir: &Path, args: &[&str]) -> Result<(i32, String, String), String> {
     ))
 }
 
+/// Run git with `input` on its standard input, and give its output, or what it said when it failed. A commit message
+/// goes this way (`-F -`): a message of any length is text git reads, not an argument the system may refuse as too
+/// long.
+fn git_with_input(dir: &Path, args: &[&str], input: &str) -> Result<String, String> {
+    use std::io::Write;
+    let mut child = command(dir, args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("git could not be started: {e}"))?;
+    // Written from another thread, so git never waits on a full output while its input waits on it.
+    let stdin = child.stdin.take();
+    let input = input.as_bytes().to_vec();
+    let writer = std::thread::spawn(move || {
+        if let Some(mut stdin) = stdin {
+            let _ = stdin.write_all(&input);
+        }
+    });
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("git could not be started: {e}"))?;
+    let _ = writer.join();
+    let (code, out, err) = (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    );
+    if code == 0 {
+        Ok(out)
+    } else {
+        let said = if err.trim().is_empty() { out } else { err };
+        Err(format!("git {} failed: {}", verb(args), said.trim()))
+    }
+}
+
 /// Run git and give its output, or what it said when it failed.
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let (code, out, err) = run(dir, args)?;
@@ -514,7 +550,8 @@ pub fn commit_work(worktree: &Path, message: &str, author: &str) -> Result<Commi
         0 | 1 => {}
         _ => return Err(format!("git diff failed: {}", err.trim())),
     }
-    git(
+    // The message is read from the standard input: one as long as a task's title may make it is never an argument.
+    git_with_input(
         worktree,
         &[
             "-c",
@@ -525,9 +562,10 @@ pub fn commit_work(worktree: &Path, message: &str, author: &str) -> Result<Commi
             "-q",
             "--no-verify",
             &format!("--author={author} <{AGENT_EMAIL}>"),
-            "-m",
-            message,
+            "-F",
+            "-",
         ],
+        message,
     )?;
     let commit = one_line(worktree, &["rev-parse", "HEAD"])?;
     Ok(Committed {
@@ -1156,6 +1194,23 @@ mod tests {
             None
         );
         assert_eq!(parent(&dir, "not a commit"), None);
+    }
+
+    #[test]
+    fn a_commit_message_of_any_length_is_committed_whole() {
+        let (_temp, dir, _wt) = Temp::repo("longmessage");
+        // Longer than the one argument Linux takes (128 KiB): as `-m` it was refused, and the work stayed staged.
+        let title = "a long title ".repeat(20_000).trim_end().to_string();
+        let message = format!("Short subject\n\n{title}\n\nWorkroom item T1, turn 1.");
+        std::fs::write(dir.join("b.txt"), "two\n").unwrap();
+        let sha = commit_all(&dir, &message, "agent").unwrap().unwrap();
+        let body = git(&dir, &["log", "-1", "--format=%B", &sha]).unwrap();
+        assert_eq!(body.trim_end(), message.trim_end());
+        assert_eq!(
+            git(&dir, &["status", "--porcelain"]).unwrap(),
+            "",
+            "the work is committed"
+        );
     }
 
     #[test]

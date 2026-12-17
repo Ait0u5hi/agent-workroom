@@ -9,8 +9,9 @@ This repository is public from the first push, and it is being filled piece by p
 ## Commands
 
 - `make setup` once in a clone: it turns the git hooks on.
-- `make ci` before every push. CI runs the same targets, in four jobs at once. To work on one part of the flow check:
-  `python3 crates/workroom/tests/flow.py target/debug/workroom --only PART`.
+- `make ci` before every push. CI runs the same targets, in four jobs at once. Each part of the flow check is a file
+  of its own, `crates/workroom/tests/flow_PART.py` (the first walk is `flow_walk.py`), beside what they share in
+  `flowlib.py`. To run one part: `python3 crates/workroom/tests/flow.py target/debug/workroom --only PART`.
 - `make pr TEXT=FILE` opens a draft pull request after checking its text (first line: title; rest: body).
 - `scripts/merge_main.sh` brings the newest `main` into your branch (the rules for `main` want branches up to date). The
   changelog merges by union, and the page's built files are built again instead of merged by hand.
@@ -29,6 +30,9 @@ This repository is public from the first push, and it is being filled piece by p
 - Reverse an earlier design choice openly: say so in the pull request, not silently in code.
 - Say what was run and what it printed. A check that was not run is reported as not run.
 - Add a line to `CHANGELOG.md` for a change a user or contributor would notice.
+- A change someone who used Workroom yesterday would notice on the page today (a new place, something that moved) also
+  gets an entry, newest first, in `crates/workroom/src/news.json`: the What's new window and its one notification
+  after an update read it (docs/notices.md).
 - For any change to the page, follow `crates/workroom/web/design/AI_RULES.md`: build from the kit in
   `web-app/src/components/workbench` and shadcn/ui, style with semantic classes, no literal colours. The theme and the
   kit are copies from the design source; change them there and export again (`crates/workroom/web/design/README.md`).

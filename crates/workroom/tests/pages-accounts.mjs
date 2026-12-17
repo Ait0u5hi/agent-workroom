@@ -14,7 +14,24 @@ const press = async (words, within = "[data-slot=dialog-content], [data-slot=ale
 };
 const dialogText = () => b.text("[data-slot=dialog-content]");
 const noDialog = () => b.until("!document.querySelector('[data-slot=dialog-content]')", "the dialog to close");
+// The menu's Allow more turns, by its words.
+const ALLOW_ITEM = "[...document.querySelectorAll('[role=menuitem]')].find((e) => e.innerText.trim() === 'Allow more turns')";
+// The row menu of a budget, opened as a finger opens it.
+const budgetMenu = async (id) => {
+  await b.evaluate(`document.querySelector('#budget-list li[data-budget=${id}]').scrollIntoView({ block: 'center' })`); await sleep(300);
+  await b.tap(`#budget-list li[data-budget=${id}] button[aria-label^='More for']`);
+  await b.wait(`#budget-edit-${id}`, 5000);
+};
 try {
+  // A budget of each item, before any turn has run: there is no item to let past it, so its menu offers no "Allow
+  // more turns" (which could only have sent item 0).
+  await post("/api/budgets", { id: "each-item", scope: "item", measure: "turns", limit: "5", period: "day" });
+  await w.open("usage");
+  await b.wait("#budget-list li[data-budget=each-item]", 20000);
+  await budgetMenu("each-item");
+  ok(!(await b.evaluate(`!!${ALLOW_ITEM}`)), "a budget of each item with no item counted yet offers no Allow more turns", await b.text("[role=menu]"));
+  await b.key("Escape"); await sleep(300);
+
   // ---------------------------------------------------------------------------------------------- accounts
   await w.open("accounts");
   await b.wait("#account-list li[data-account=claude]", 20000);
@@ -90,8 +107,33 @@ try {
   // ---------------------------------------------------------------------------------------------- usage
   await w.open("usage");
   ok((await b.text("#view-usage")).startsWith("Usage and budgets"), "the Usage page opens with its title");
-  await b.until("/No usage yet|Nothing yet/.test(document.querySelector('#view-usage').innerText)", "the empty state");
-  ok(/No usage yet/.test(await b.text("#view-usage")), "with nothing metered, the page says plainly there is no usage yet");
+  // The turn cut by the limit above is the one turn metered, and its program reported nothing above 0: the days say
+  // that a turn ran, not that there is no usage yet.
+  const metered = (await get("/api/usage?by=day")).usage;
+  await b.until("/No usage yet|with nothing to draw/.test(document.querySelector('#view-usage').innerText)", "the days' empty state");
+  ok(metered.length === 1 && metered[0].turns === 1 && /1 turn ran in these days/.test(await b.text("#view-usage")) && !/No usage yet/.test(await b.text("#view-usage")),
+    "with a turn that reported nothing to draw, the page says the turn ran, not that there is no usage", `${JSON.stringify(metered)} ${await b.text("#view-usage")}`);
+  // The days are the browser's own calendar, on the page and in what the server counts: in a zone 14 hours ahead of
+  // UTC and in one 11 hours behind (one of which is on another date than UTC at any hour), the turn is on the
+  // browser's today, by day.
+  await post("/api/consent", { hash: (await get("/api/consent")).hash }); // the accounts added above changed it
+  for (const zone of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
+    await b.timezone(zone); await b.reload(); await w.open("usage");
+    await b.click("#usage-breakdown button[aria-label=Group]");
+    await b.until("[...document.querySelectorAll('[data-slot=command-item]')].some((e) => e.innerText.trim() === 'By day')", "By day in the menu");
+    await b.evaluate("[...document.querySelectorAll('[data-slot=command-item]')].find((e) => e.innerText.trim() === 'By day').click()");
+    const today = await b.evaluate("(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })()");
+    await b.until(`document.querySelector('#usage-breakdown').innerText.includes('${today}')`, "the turn's day").catch(() => {});
+    ok((await b.text("#usage-breakdown")).includes(today), `in ${zone}, the turn is counted on the browser's own day`, `${today}: ${await b.text("#usage-breakdown")}`);
+  }
+  await b.timezone(); await b.reload(); await w.open("usage");
+  // By model is by the model of each turn's last answer, and says so: a turn is not split between models.
+  await b.click("#usage-breakdown button[aria-label=Group]");
+  await b.until("[...document.querySelectorAll('[data-slot=command-item]')].some((e) => e.innerText.split('\\n')[0].trim() === 'By last model')", "By last model in the menu");
+  await b.evaluate("[...document.querySelectorAll('[data-slot=command-item]')].find((e) => e.innerText.split('\\n')[0].trim() === 'By last model').click()");
+  await b.until("/Last model/.test(document.querySelector('#usage-breakdown').innerText)", "the grouping by last model").catch(() => {});
+  ok(/Last model/.test(await b.text("#usage-breakdown")) && /model of its last answer/.test(await b.text("#usage-breakdown")),
+    "the grouping by model is named the last model, and says a turn is not split", await b.text("#usage-breakdown"));
   await b.click("#budget-add"); await b.wait("#budget-form");
   await b.type("#budget-form input[name=id]", "default-day");
   await b.click("[data-name=scope][data-value=org]");
@@ -107,6 +149,18 @@ try {
   ok(bud && bud.scope === "org:default" && bud.measure === "turns" && bud.limit === 25 && bud.period === "day", "a budget added through the page is in GET /api/budgets", JSON.stringify(bud));
   await b.wait("#budget-list li[data-budget=default-day]");
   ok(/Within limit/.test(await b.text("#budget-list li[data-budget=default-day]")), "the budget is listed with its meter and state");
+  // Allow more turns on a budget of each item: an item must be chosen, and nothing is sent until it is.
+  await budgetMenu("each-item");
+  await b.until(`!!${ALLOW_ITEM}`, "Allow more turns in the menu");
+  await b.evaluate(`${ALLOW_ITEM}.click()`); await b.wait("#allow-form", 5000);
+  await b.click("#allow-form-save");
+  const left = async () => (await get("/api/budgets")).budgets.find((x) => x.id === "each-item").items?.[0]?.allowed_turns_left;
+  ok(/Choose the item to let past it/.test(await dialogText()) && (await left()) === 0, "Allow on a budget of each item asks which item first, and allows nothing", await dialogText());
+  await b.click("#allow-form button[aria-label=Item]");
+  await b.until(`[...document.querySelectorAll('[data-slot=command-item]')].some((e) => e.innerText.includes('Item #${cut.id}'))`, "the item in the menu");
+  await b.evaluate(`[...document.querySelectorAll('[data-slot=command-item]')].find((e) => e.innerText.includes('Item #${cut.id}')).click()`); await sleep(200);
+  await b.click("#allow-form-save"); await noDialog();
+  ok((await left()) === 3, "with the item chosen, its turns are allowed", String(await left()));
 
   // ---------------------------------------------------------------------------------------------- tools
   await w.open("tools");
@@ -117,7 +171,8 @@ try {
   await b.type("#tool-form textarea[name=args]", "--root\n/srv/docs");
   await b.type("#tool-form textarea[name=env]", "DOCS_LANG=en");
   await b.click("#tool-form-save");
-  await b.until("/Before you start/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the note that Before you start asks again");
+  // The form itself names “Before you start” too: wait for the note that comes after saving, not for those words.
+  await b.until("/asks you again/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the note that Before you start asks again").catch(() => {});
   ok(/asks you again/.test(await dialogText()), "saving a tool says that “Before you start” asks again", await dialogText());
   await press("Cancel"); await noDialog();
   const tool = (await get("/api/mcp")).tools.find((t) => t.id === "docs");
@@ -129,6 +184,34 @@ try {
   await press("Remove tool", "[data-slot=alert-dialog-content]");
   await b.until("!document.querySelector('#tool-list li[data-tool=docs]')", "the removed tool to go");
   ok(!(await get("/api/mcp")).tools.some((t) => t.id === "docs"), "a tool removed through the page is gone from the API");
+
+  // An edit sends only what changed: a tool whose last argument is empty and whose variable has spaces keeps both
+  // when only its program is changed; arguments typed on the page are kept as written, empty lines included.
+  await post("/api/mcp", { id: "padded", command: "/bin/cat", args: ["--prefix", ""], env: { PAD: " two words " } });
+  await post("/api/consent", { hash: (await get("/api/consent")).hash });
+  await b.reload(); await w.open("tools");
+  await b.wait("#tool-list li[data-tool=padded]", 10000);
+  const editPadded = async () => {
+    await b.evaluate("document.querySelector('#tool-list li[data-tool=padded]').scrollIntoView({ block: 'center' })"); await sleep(300);
+    await b.tap("#tool-list li[data-tool=padded] button[aria-label^='More for']");
+    await b.click("#tool-edit-padded"); await b.wait("#tool-form");
+  };
+  await editPadded();
+  await b.type("#tool-form input[name=command]", "/bin/ls");
+  await b.click("#tool-form-save");
+  await b.until("/Before you start/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '') || !document.querySelector('[data-slot=dialog-content]')", "the tool to be saved");
+  if (await b.evaluate("!!document.querySelector('[data-slot=dialog-content]')")) { await press("Cancel"); await noDialog(); }
+  let padded = (await get("/api/mcp")).tools.find((t) => t.id === "padded");
+  ok(padded?.command === "/bin/ls" && JSON.stringify(padded.args) === '["--prefix",""]' && padded.env.PAD === " two words ",
+    "changing a tool's program on the page keeps its arguments and variables as they were", JSON.stringify(padded));
+  await editPadded();
+  await b.type("#tool-form textarea[name=args]", "--a\n\n --b");
+  await b.click("#tool-form-save");
+  await b.until("/Before you start/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '') || !document.querySelector('[data-slot=dialog-content]')", "the tool to be saved");
+  if (await b.evaluate("!!document.querySelector('[data-slot=dialog-content]')")) { await press("Cancel"); await noDialog(); }
+  padded = (await get("/api/mcp")).tools.find((t) => t.id === "padded");
+  ok(JSON.stringify(padded?.args) === '["--a",""," --b"]' && padded.command === "/bin/ls", "arguments typed on the page are kept as written", JSON.stringify(padded));
+  await post("/api/mcp/padded/remove");
 
   // ---------------------------------------------------------------------------------------------- a phone
   await b.viewport(390, 844);

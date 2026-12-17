@@ -16,7 +16,9 @@
 //!   its limit by what was reported refuses.
 //! - **A person lifts a stop, nobody else.** `POST /api/budgets/ID/allow {"turns": n}` lets `n` more turns
 //!   through in the period (`budget.allow`; each turn that uses one writes `budget.pass`), or the person raises
-//!   the limit. Workroom never raises one, and never moves work to another account because one is used up
+//!   the limit. An allowed turn is used only by a turn that is made: one let through that then cannot start (its
+//!   sandbox cannot be made) keeps it, and writes no `budget.pass` or warning; one that is made and whose program
+//!   never starts (the meter's `not_started`) gives it back, with `budget.return` beside its `budget.pass`. Workroom never raises one, and never moves work to another account because one is used up
 //!   (only an account's own usage limit can, and only with `agent.fallback`: `rest.rs`).
 //! - **A command of a workflow is not a turn**: `run_command` calls no model, so no budget counts it, not one in
 //!   `turns` either.
@@ -55,6 +57,57 @@ fn no_acp_tokens(name: &str) -> String {
         "{name} reports no tokens for a turn: the Agent Client Protocol's settled part says how full the \
          conversation is, not what a turn used"
     )
+}
+
+/// What [`Engine::budget_gate`] let through, for the turn it was asked about: the budgets the turn goes past on a
+/// turn the person allowed, those past their warning, and those that cannot count it, each with its status then.
+#[derive(Debug, Default)]
+pub(super) struct BudgetPass {
+    task_id: i64,
+    account: String,
+    by: String,
+    lifted: Vec<(Budget, budgets::Status)>,
+    warned: Vec<(Budget, budgets::Status)>,
+    unmeasured: Vec<(Budget, budgets::Status, String)>,
+}
+
+impl BudgetPass {
+    /// A budget's line in the record.
+    fn detail(&self, b: &Budget, s: &budgets::Status) -> Value {
+        json!({"budget": b.id, "scope": b.scope.text(), "measure": b.measure.word(), "limit": b.limit,
+            "period": b.period.word(), "period_start": s.start, "period_end": s.end, "spent": s.spent,
+            "percent": (s.percent(b) * 10.0).round() / 10.0, "account": self.account, "by": self.by})
+    }
+
+    /// Use one allowed turn of each budget the turn goes past, in the same step that makes the turn: an allowance is
+    /// used only by a turn that is there. A failure here makes no turn. Returns the rows of `budget_allowed` it
+    /// used, so that a turn whose program then never starts gives them back ([`Engine::budget_give_back`]).
+    pub(super) fn take_allowed(&self, c: &Connection) -> Result<Vec<i64>, String> {
+        let mut used = Vec::new();
+        for (b, s) in &self.lifted {
+            let item = if b.scope == budgets::Scope::Item {
+                self.task_id
+            } else {
+                0
+            };
+            let row = db::one(
+                c,
+                "SELECT id FROM budget_allowed WHERE budget = ?1 AND period_start = ?2 AND item = ?3 AND used < turns \
+                 ORDER BY id LIMIT 1",
+                params![b.id, s.start, item],
+            )?
+            .and_then(|r| r["id"].as_i64());
+            if let Some(id) = row {
+                db::exec(
+                    c,
+                    "UPDATE budget_allowed SET used = used + 1 WHERE id = ?1",
+                    params![id],
+                )?;
+                used.push(id);
+            }
+        }
+        Ok(used)
+    }
 }
 
 /// A currency's name as an agent gave it, when it is short and plain.
@@ -196,18 +249,31 @@ impl Engine {
     /// Before a turn starts: every budget that counts it is asked. One at or past its limit, with no turn the
     /// person allowed left, refuses the turn. Called under the lock that starts turns one at a time, so two turns
     /// cannot both take the last allowed one.
-    pub(super) fn budget_gate(&self, task: &Value, agent: &AgentEntry, by: &str) -> R<()> {
+    ///
+    /// What lets the turn start is only decided here: the turn may still not start (its sandbox cannot be made,
+    /// the message it was to send has gone), so an allowed turn is used, and `budget.pass`, `budget.warn` and
+    /// `budget.unmeasured` are written, by [`Engine::budget_passed`] once the turn is there.
+    pub(super) fn budget_gate(&self, task: &Value, agent: &AgentEntry, by: &str) -> R<BudgetPass> {
         let all = self.agents().budgets.clone();
-        if all.is_empty() {
-            return Ok(());
-        }
         let turn = Self::budget_turn(task, agent);
         let task_id = turn.task_id;
+        let mut pass = BudgetPass {
+            task_id,
+            account: turn.account.clone(),
+            by: by.to_string(),
+            ..BudgetPass::default()
+        };
+        if all.is_empty() {
+            return Ok(pass);
+        }
         let now = now();
         let mut stops: Vec<(Budget, budgets::Status)> = Vec::new();
-        let mut lifted = Vec::new();
-        let mut warned = Vec::new();
-        let mut unmeasured = Vec::new();
+        let BudgetPass {
+            lifted,
+            warned,
+            unmeasured,
+            ..
+        } = &mut pass;
         for b in all.iter().filter(|b| b.scope.matches(&turn)) {
             let item = (b.scope == budgets::Scope::Item).then_some(task_id);
             let s = self.db(|c| budgets::status(c, b, item, now)).map_err(|e| {
@@ -246,15 +312,6 @@ impl Engine {
                 unmeasured.push((b.clone(), s, why));
             }
         }
-        let key = |b: &Budget| match b.scope {
-            budgets::Scope::Item => task_id.to_string(),
-            _ => String::new(),
-        };
-        let detail = |b: &Budget, s: &budgets::Status| {
-            json!({"budget": b.id, "scope": b.scope.text(), "measure": b.measure.word(), "limit": b.limit,
-                "period": b.period.word(), "period_start": s.start, "period_end": s.end, "spent": s.spent,
-                "percent": (s.percent(b) * 10.0).round() / 10.0, "account": turn.account, "by": by})
-        };
         if !stops.is_empty() {
             let why: Vec<String> = stops
                 .iter()
@@ -283,7 +340,7 @@ impl Engine {
             );
             let api = stop_api(&stops[0].0, task_id);
             for (b, s) in &stops {
-                self.note(task_id, "workroom", "budget.stop", detail(b, s));
+                self.note(task_id, "workroom", "budget.stop", pass.detail(b, s));
             }
             self.emit(
                 task_id,
@@ -296,21 +353,19 @@ impl Engine {
             refusal.api = Some(api);
             return Err(refusal);
         }
-        for (b, s) in &lifted {
-            let item = if b.scope == budgets::Scope::Item {
-                task_id
-            } else {
-                0
-            };
-            self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE budget_allowed SET used = used + 1 WHERE id = (SELECT id FROM budget_allowed \
-                     WHERE budget = ?1 AND period_start = ?2 AND item = ?3 AND used < turns ORDER BY id LIMIT 1)",
-                    params![b.id, s.start, item],
-                )
-            })?;
-            let mut d = detail(b, s);
+        Ok(pass)
+    }
+
+    /// What [`Engine::budget_gate`] decided, said once the turn it let through is there: `budget.pass` for each
+    /// allowed turn it used ([`BudgetPass::take_allowed`], in the step that makes the turn), and the budgets' warnings.
+    pub(super) fn budget_passed(&self, pass: &BudgetPass) {
+        let task_id = pass.task_id;
+        let key = |b: &Budget| match b.scope {
+            budgets::Scope::Item => task_id.to_string(),
+            _ => String::new(),
+        };
+        for (b, s) in &pass.lifted {
+            let mut d = pass.detail(b, s);
             d["allowed_turns_left"] = json!(s.allowed_left - 1);
             self.note(task_id, "workroom", "budget.pass", d);
             self.emit(
@@ -323,9 +378,22 @@ impl Engine {
                 ), "budget": {"pass": b.id}}),
             );
         }
-        for (b, s) in &warned {
+        for (b, s) in &pass.warned {
             if self.budget_mark(b, s.start, "warn", &key(b)) {
-                self.note(task_id, "workroom", "budget.warn", detail(b, s));
+                self.note(task_id, "workroom", "budget.warn", pass.detail(b, s));
+                self.notice(notices::Notice {
+                    key: format!("budget-{}-{}-{}", b.id, s.start, key(b)),
+                    kind: "budget",
+                    task_id,
+                    room_id: 0,
+                    title: format!("Budget {} is {:.0}% used", b.id, s.percent(b)),
+                    body: format!(
+                        "{} of {} ({}). At the limit no turn it counts starts.",
+                        b.measure.amount(s.spent),
+                        b.measure.amount(b.limit),
+                        b.in_words()
+                    ),
+                });
                 self.emit(
                     task_id,
                     0,
@@ -337,14 +405,14 @@ impl Engine {
                 );
             }
         }
-        for (b, s, why) in &unmeasured {
+        for (b, s, why) in &pass.unmeasured {
             if self.budget_mark(
                 b,
                 s.start,
                 "unmeasured",
-                &format!("{}/{}", key(b), turn.account),
+                &format!("{}/{}", key(b), pass.account),
             ) {
-                let mut d = detail(b, s);
+                let mut d = pass.detail(b, s);
                 d["why"] = json!(why);
                 self.note(task_id, "workroom", "budget.unmeasured", d);
                 self.emit(
@@ -358,7 +426,59 @@ impl Engine {
                 );
             }
         }
-        Ok(())
+    }
+
+    /// A turn whose program never started (the meter's `not_started`) used nothing, and no budget counts it: the
+    /// turns a person allowed past a stop that it took ([`BudgetPass::take_allowed`]) are given back, each with
+    /// `budget.return` in the record beside the `budget.pass` its start wrote, and a note on the item.
+    pub(super) fn budget_give_back(&self, task_id: i64, turn_id: i64, rows: &[i64]) {
+        for id in rows {
+            let back = self.db(|c| {
+                let n = db::exec(
+                    c,
+                    "UPDATE budget_allowed SET used = used - 1 WHERE id = ?1 AND used > 0",
+                    params![id],
+                )?;
+                if n == 0 {
+                    return Ok(None);
+                }
+                db::one(
+                    c,
+                    "SELECT a.budget, a.period_start, a.item, (SELECT COALESCE(SUM(turns - used), 0) FROM budget_allowed o \
+                     WHERE o.budget = a.budget AND o.period_start = a.period_start AND o.item = a.item) AS left \
+                     FROM budget_allowed a WHERE a.id = ?1",
+                    params![id],
+                )
+            });
+            let row = match back {
+                Ok(Some(row)) => row,
+                Ok(None) => continue,
+                Err(e) => {
+                    eprintln!(
+                        "workroom: the turn allowed past a budget that turn {turn_id} took could not be given back: {}",
+                        e.text
+                    );
+                    continue;
+                }
+            };
+            let budget = row["budget"].as_str().unwrap_or("").to_string();
+            let left = row["left"].as_i64().unwrap_or(0);
+            self.note(
+                task_id,
+                "workroom",
+                "budget.return",
+                json!({"budget": budget, "period_start": row["period_start"], "turn": turn_id,
+                    "allowed_turns_left": left, "why": budgets::NOT_STARTED}),
+            );
+            self.emit(
+                task_id,
+                0,
+                "note",
+                json!({"text": format!(
+                    "The turn's program never started, so it is not one of the turns you allowed past budget {budget}: {left} more may start."
+                ), "budget": {"return": budget}}),
+            );
+        }
     }
 
     /// The meter's row of a turn that has started.
@@ -408,7 +528,7 @@ impl Engine {
                     .find(|a| a.id == *id);
                 let known = agent.is_some()
                     || agents.account(id).is_some()
-                    || AgentKind::ALL.iter().any(|k| k.word() == id);
+                    || AgentKind::of_default_login(id).is_some();
                 if !known {
                     v["problem"] = json!(format!(
                         "there is no account {id}: this budget counts nothing"
@@ -440,8 +560,13 @@ impl Engine {
 
     /// `GET /api/usage?by=account|org|item|model|day&since=`: what the meter holds, added up. Without `since`, this
     /// month in the machine's time zone.
-    pub fn usage_view(&self, by: Option<&str>, since: Option<&str>) -> R<Value> {
-        let tz = jiff::tz::TimeZone::system();
+    /// `tz` is the zone whose calendar `since` (a day) and the days of `by=day` are in: the page sends the browser's,
+    /// so its days are the person's own. Without it, the machine's.
+    pub fn usage_view(&self, by: Option<&str>, since: Option<&str>, tz: Option<&str>) -> R<Value> {
+        let tz = match tz.filter(|t| !t.is_empty()) {
+            Some(name) => budgets::zone(Some(name)).map_err(|e| no(400, e))?,
+            None => jiff::tz::TimeZone::system(),
+        };
         let by = by.unwrap_or("account");
         let since = match since {
             Some(text) => budgets::since_of(text, &tz).map_err(|e| no(400, e))?,
@@ -455,7 +580,8 @@ impl Engine {
             let conn = lock(&self.db);
             budgets::usage(&conn, by, since, &tz).map_err(|e| no(400, e))?
         };
-        Ok(json!({"by": by, "since": since, "usage": rows,
+        let zone = tz.iana_name();
+        Ok(json!({"by": by, "since": since, "tz": zone, "usage": rows,
             "note": "Sums are of what the agent programs reported. A turn that reported no cost or no tokens is counted beside them, not as 0."}))
     }
 

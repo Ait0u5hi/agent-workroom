@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type Compon
 import { createPortal } from "react-dom";
 import {
   Bot, Building2, Check, ChevronsUpDown, Columns3, Gauge, KeyRound, Settings2, Timer, Workflow, Wrench, FolderGit2, FolderPlus, Inbox, LayoutDashboard, ListChecks, Menu, MessageSquare,
-  Moon, MoreHorizontal, Plus, Search, Settings as SettingsIcon, ShieldCheck, ShieldAlert, ScrollText, Sun, Wand2,
+  Moon, MoreHorizontal, Plus, Megaphone, Search, Settings as SettingsIcon, ShieldCheck, ShieldAlert, ScrollText, Sun, Users, Wand2,
 } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupLabel, SidebarHeader,
@@ -19,12 +19,14 @@ import { Button } from "@/components/ui/button";
 import { logAction } from "@/components/workbench/log";
 import { cn } from "@/lib/utils";
 import { reloadSoon, useAppState } from "../lib/appState";
-import { setOrg, useOrg } from "../lib/org";
-import { go, useRoute, type View } from "../lib/route";
+import { chooseOrg, useOrg } from "../lib/org";
+import { go, place, useRoute, type View } from "../lib/route";
 import { isDark, setTheme } from "../lib/theme";
 import { stageOf, when } from "../lib/words";
 import { live, type LiveStatus } from "../live";
 import { StatePill, TaskView, type Tab } from "../task/TaskView";
+import { BellPhone, BellRow } from "./Bell";
+import { openNews, WhatsNew } from "./WhatsNew";
 import { useNoticeWaiting } from "./notify";
 import { checkRecord, recordSoon, useVerified } from "./record";
 import { Toast } from "./toast";
@@ -37,6 +39,7 @@ import { placeName } from "../lib/chats";
 import { openSettings, ProjectSettingsDialog, SettingsDialog } from "../views/Settings";
 import { openSetup, Setup } from "../views/Setup";
 import { KIT_PAGES } from "../pages/registry";
+import { useRooms } from "../pages/Team";
 
 type Task = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Icon = ComponentType<{ className?: string }>;
@@ -49,13 +52,19 @@ const readyFns = new Set<() => void>();
 export function markReady() { ready = true; for (const fn of readyFns) fn(); }
 const useReady = () => useSyncExternalStore((fn) => { readyFns.add(fn); return () => readyFns.delete(fn); }, () => ready);
 
-// A tab asked for along with a task (a Needs-you card opens a task on its Changes tab).
-let want: { tab: Tab; n: number } | undefined;
+// A tab asked for along with a task (a Needs-you card opens a task on its Changes tab). It is for that task only, and
+// only until the page goes somewhere else: a task opened later opens on its conversation.
+let want: { tab: Tab; n: number; id: number } | undefined;
 let wantN = 0;
 export function openTask(id: number, tab?: Tab) {
-  if (tab) want = { tab, n: ++wantN };
+  want = tab ? { tab, n: ++wantN, id } : undefined;
   go(`task-${id}`);
 }
+
+// The menus and confirms that close on their own Escape. Only these: the sidebar's and a tooltip's parts are named
+// "-content" too (as are tabs), and focus there must not keep Escape from closing a dialog.
+const POPUP_SLOTS = ["popover", "dropdown-menu", "dropdown-menu-sub", "select", "alert-dialog", "dialog", "sheet"].map((s) => `[data-slot="${s}-content"]`);
+const POPUPS = POPUP_SLOTS.join(","), OPEN_POPUPS = POPUP_SLOTS.map((s) => `${s}[data-open]`).join(",");
 
 // An element the shell draws, kept once it is there, for the parts that are handed their own frame.
 function usePlace(): [HTMLElement | null, (el: HTMLElement | null) => void] {
@@ -80,6 +89,7 @@ export function Shell() {
   // The record is checked again a few seconds after a step that writes to it.
   useEffect(() => live.listen({ event: (e) => { if (["state", "ask", "answer", "check"].includes(e.kind)) recordSoon(); } }), []);
   useEffect(() => { if (isReady && route.view === "task") reloadSoon(); }, [isReady, route]);
+  useEffect(() => { if (want && !(route.view === "task" && route.task === want.id)) want = undefined; }, [route]);
 
   // Escape closes the open dialogs, but not "Before you start" or the setup steps, which are closed by their buttons.
   // A menu or a confirm open over a dialog takes its own Escape: it closes, and the dialog under it stays.
@@ -87,7 +97,7 @@ export function Shell() {
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       const from = e.target instanceof Element ? e.target : null;
-      if (from?.closest('[data-slot$="-content"]') || document.querySelector('[data-slot$="-content"][data-open]')) return;
+      if (from?.closest(POPUPS) || document.querySelector(OPEN_POPUPS)) return;
       for (const o of document.querySelectorAll<HTMLElement>(".overlay:not([hidden])")) if (o.id !== "consent" && o.id !== "setup") o.hidden = true;
     };
     // Heard before the menus hear it (they close on it), so an open one is still seen as open.
@@ -104,7 +114,7 @@ export function Shell() {
 
   // One view at a time: the address says which. Until the state is read the first time, the Cockpit's place shows.
   const shows = (v: View) => (isReady ? route.view === v : v === "cockpit");
-  const taskWant = want && route.view === "task" ? want : undefined;
+  const taskWant = want && route.view === "task" && route.task === want.id ? want : undefined;
   return (
     <SidebarProvider className="min-h-0 flex-1">
       <Side st={st} view={route.view} openId={openId} />
@@ -137,6 +147,7 @@ export function Shell() {
       {els.projectSettings && createPortal(<ProjectSettingsDialog />, els.projectSettings)}
       {els.consent && createPortal(<ConsentDialog />, els.consent)}
       {els.setup && createPortal(<Setup />, els.setup)}
+      <WhatsNew />
     </SidebarProvider>
   );
 }
@@ -152,6 +163,7 @@ function Top({ st, projectName }: { st: any; projectName: (id: number) => string
       <WallButton st={st} />
       <RecordButton />
       <LiveChip />
+      <BellPhone />
     </header>
   );
 }
@@ -394,7 +406,7 @@ function OrgSwitcher() {
         <DropdownMenuGroup>
           <DropdownMenuLabel>Organizations</DropdownMenuLabel>
           {orgs.map((o) => (
-            <DropdownMenuItem key={o.id} data-org={o.id} onClick={() => { logAction("org.switch", { id: o.id }); setOrg(o.id); }}>
+            <DropdownMenuItem key={o.id} data-org={o.id} onClick={() => { logAction("org.switch", { id: o.id }); chooseOrg(o.id); }}>
               <Building2 className="size-4" /><span className="flex-1 truncate">{o.name}</span>{o.id === org?.id ? <Check className="size-4 text-primary" /> : null}
             </DropdownMenuItem>
           ))}
@@ -415,7 +427,8 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
   const needs = needsOf(st);
   const projects: any[] = st?.projects ?? []; // eslint-disable-line @typescript-eslint/no-explicit-any
   const tasks: Task[] = st?.tasks ?? [];
-  const chats = tasks.filter((t) => t.chat).slice(0, 8);
+  // A team chat's agents speak in quick chats of their own: those are the team chat's, listed with it, not here.
+  const chats = tasks.filter((t) => t.chat && !t.room).slice(0, 8);
   const close = () => setOpenMobile(false);
   return (
     <Sidebar id="side" aria-label="Workroom" className="border-r-0">
@@ -468,6 +481,7 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
                 : <li className="px-2 py-1 text-xs text-muted-foreground">None yet. Chat starts one.</li>}
             </SidebarMenu>
           </SidebarGroup>
+          <TeamChats view={view} close={close} />
           <SidebarGroup>
             <SidebarGroupLabel className="font-mono text-[11px]">Projects</SidebarGroupLabel>
             <SidebarGroupAction id="project-new" title="Add a project" aria-label="Add a project" onClick={() => { close(); openProjectDialog(); }}><Plus /></SidebarGroupAction>
@@ -488,11 +502,41 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
             </div>
           </SidebarGroup>
         </SidebarContent>
-        <SidebarFooter className="border-t border-border/60 p-2">
+        <SidebarFooter className="gap-0.5 border-t border-border/60 p-2">
+          <BellRow />
           <Corner view={view} />
         </SidebarFooter>
       </div>
     </Sidebar>
+  );
+}
+
+// The team chats, newest first, with a dot on one where an agent is answering; + makes a new one.
+function TeamChats({ view, close }: { view: View; close: () => void }) {
+  const rooms = useRooms().data?.rooms ?? [];
+  const route = useRoute();
+  const open = view === "team" ? Number(route.path[0] ?? 0) : 0;
+  return (
+    <SidebarGroup id="team-chats">
+      <SidebarGroupLabel className="font-mono text-[11px]">Team chats</SidebarGroupLabel>
+      <SidebarGroupAction id="team-new-side" title="New team chat" aria-label="New team chat" onClick={() => { close(); go(place("team", [], { new: "1" })); }}><Plus /></SidebarGroupAction>
+      <SidebarMenu>
+        {rooms.length ? rooms.slice(0, 6).map((r) => (
+          <SidebarMenuItem key={r.id}>
+            <SidebarMenuButton isActive={r.id === open} data-room={r.id} onClick={() => { close(); go(place("team", [String(r.id)])); }}>
+              <Users className="size-4" /><span className="truncate">{r.name}</span>
+              {r.busy ? <span className="wb-live ml-auto size-2 flex-none rounded-full bg-primary" aria-label="An agent is answering" /> : null}
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        )) : (
+          <SidebarMenuItem>
+            <SidebarMenuButton isActive={view === "team"} onClick={() => { close(); go("team"); }} className="text-muted-foreground">
+              <Users className="size-4" /><span className="truncate">Talk with several agents</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        )}
+      </SidebarMenu>
+    </SidebarGroup>
   );
 }
 
@@ -549,6 +593,7 @@ function Corner({ view }: { view: View }) {
             {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}{dark ? "Light" : "Dark"}
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => { logAction("account.setup"); setOpenMobile(false); openSetup(); }}><Wand2 className="size-4" />Run setup again</DropdownMenuItem>
+          <DropdownMenuItem id="news-open" onClick={() => { setOpenMobile(false); openNews(); }}><Megaphone className="size-4" />What’s new</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
