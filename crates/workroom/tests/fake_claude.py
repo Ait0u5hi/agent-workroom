@@ -14,6 +14,11 @@ What it does is written in the prompt, one command a line; other lines are ignor
   grep PATTERN             search the work copy with Grep, without asking
   quiet                    from here on, say nothing after each step (the real program mostly does not)
   ask QUESTION|A|B         ask the person a question with options A and B
+  plan TEXT                as in plan mode (Claude Code 2.1.352): write TEXT (each \\n a line break) to the plan file,
+                           plans/NAME.md in its settings folder, without asking, then call ExitPlanMode with no input;
+                           the request to start work carries the file's text as `plan` and its path as `planFilePath`
+  plannone                 call ExitPlanMode with no plan file, as when the plan could not be written: the request's
+                           input is empty
   sleep SECONDS
   net HOST PORT            try to reach HOST:PORT through the proxy and say what came back
   plain TARGET             send the proxy a plain request, `GET TARGET HTTP/1.1`, and say the first line that came back
@@ -215,14 +220,16 @@ def say(text):
     out({"type": "assistant", "message": {"role": "assistant", "model": MODEL_ID, "usage": usage(), "content": [{"type": "text", "text": text}]},
          "parent_tool_use_id": None, "session_id": sid})
 
-def tool(name, tool_input, ask):
-    """Show the tool call; when `ask`, wait for the host's answer. Returns (allowed, input or message)."""
+def tool(name, tool_input, ask, asked_input=None):
+    """Show the tool call; when `ask`, wait for the host's answer. Returns (allowed, input or message). `asked_input`
+    is what the request carries when the program adds to what the model sent (ExitPlanMode's plan)."""
     tid = "toolu_" + uuid.uuid4().hex[:16]
     out({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": tid, "name": name, "input": tool_input}]}, "session_id": sid})
     if not ask:
         return tid, True, tool_input
     rid = str(uuid.uuid4())
-    out({"type": "control_request", "request_id": rid, "request": {"subtype": "can_use_tool", "tool_name": name, "display_name": name, "input": tool_input, "tool_use_id": tid}})
+    asked = tool_input if asked_input is None else asked_input
+    out({"type": "control_request", "request_id": rid, "request": {"subtype": "can_use_tool", "tool_name": name, "display_name": name, "input": asked, "tool_use_id": tid}})
     while True:
         msg = read()
         if msg is None:
@@ -322,6 +329,22 @@ for raw in prompt.split("\n"):
             result_of(tid, f"Your questions have been answered: \"{parts[0]}\"=\"{answer}\""); last = f"the answer was: {answer}"
         else:
             result_of(tid, got, True); last = f"no answer: {got}"
+        say(last)
+    elif verb in ("plan", "plannone"):
+        asked = {}
+        if verb == "plan":
+            path = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "plans", "stand-in-plan.md")
+            text = rest.replace("\\n", "\n") + "\n"
+            tid, _, _ = tool("Write", {"file_path": path, "content": text}, ask=False)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "w").write(text)
+            result_of(tid, f"File created successfully at: {path}")
+            asked = {"plan": text, "planFilePath": path}
+        tid, ok, got = tool("ExitPlanMode", {}, ask=True, asked_input=asked)
+        if ok:
+            result_of(tid, "User has approved your plan. You can now start coding."); last = "the plan was approved"
+        else:
+            result_of(tid, got, True); last = f"still planning: {got}"
         say(last)
     elif verb in ("sleep", "sleeplate"):
         # Asleep, it still takes in what the host sends, as the real program does while a tool runs.

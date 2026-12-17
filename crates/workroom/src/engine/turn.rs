@@ -30,6 +30,8 @@ pub(super) fn reading_refuses(
 const TOKENS_NOT_KEPT: &str = "these files hold what looks like a sign-in token and were not kept";
 
 const OFFER_REQUEST: &str = "workroom-offer";
+/// How much of a plan the person is shown with the request to start work on it.
+const PLAN_SHOWN: usize = 60_000;
 /// After its answer Claude Code is asked how full the conversation is, measured as it measures it itself: against
 /// the point where it compacts the conversation, which on a model with a 1M window is well before 1M.
 const CONTEXT_REQUEST: &str = "workroom-context";
@@ -1195,7 +1197,15 @@ impl Engine {
             Decision::Allow(why) => auto(true, why),
             Decision::Deny(why) => auto(false, why),
             Decision::Ask => {
-                let shown = clip_value(&input, 6000);
+                // A plan is read whole before it is approved; other input shows its start.
+                let shown = clip_value(
+                    &input,
+                    if tool == rules::PLAN_TOOL {
+                        PLAN_SHOWN
+                    } else {
+                        6000
+                    },
+                );
                 let stored = shown.to_string();
                 let Ok(perm_id) = self.db(|c| {
                     db::insert(

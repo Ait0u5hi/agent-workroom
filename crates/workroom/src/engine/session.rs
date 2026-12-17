@@ -28,7 +28,9 @@ impl Engine {
         let tool = p["tool"].as_str().unwrap_or("").to_string();
         // An "always allow" holds for the rest of the task, or for every task of its project; on a command, it may
         // hold only for commands that start with the words given, which this command must itself start with.
-        let always = decision == "allow_always" && tool != rules::QUESTION_TOOL;
+        // A question, and a plan to start work on, are answered one at a time.
+        let always =
+            decision == "allow_always" && tool != rules::QUESTION_TOOL && tool != rules::PLAN_TOOL;
         let scope = body["scope"].as_str().unwrap_or("task");
         if !["task", "project"].contains(&scope) {
             return Err(no(400, "scope is task or project"));

@@ -52,10 +52,16 @@ function commandWords(command: unknown, description?: string): [string, string] 
   const sub = words[1] && /^[a-z][\w:-]*$/.test(words[1]) ? ` ${words[1]}` : "";
   return program ? [`Ran ${program}${sub}`, `running ${program}${sub}`] : ["Ran a command", "running a command"];
 }
+// Plan mode's plan file, in the session's own settings folder (Workroom's data folder, login/s7/plans/NAME.md): the
+// agent's plan, not a change to the project.
+const PLAN_FILE = /\/login\/s\d+\/plans\/[^/]+\.md$/;
 export function stepWords(name: string | undefined, input: any, kind?: string | null): { done: string; doing: string; cat: string; same?: string } {
   const i = input ?? {};
   const path = local(i.file_path ?? i.notebook_path ?? i.path ?? "") || ".";
   if (kind?.startsWith("acp:")) return { done: capital(name), doing: lower1(name), cat: ACP_CATS[kind] ?? "other", same: name };
+  if (["Write", "Edit", "MultiEdit"].includes(name ?? "") && PLAN_FILE.test(String(i.file_path ?? ""))) {
+    return name === "Write" ? { done: "Wrote its plan", doing: "writing its plan", cat: "plan" } : { done: "Updated its plan", doing: "updating its plan", cat: "plan" };
+  }
   switch (name) {
     case "Read": return { done: `Read ${path}`, doing: `reading ${path}`, cat: "read", same: path };
     case "Write": return { done: `Wrote ${path}`, doing: `writing ${path}`, cat: "edit", same: path };
@@ -74,7 +80,7 @@ export function stepWords(name: string | undefined, input: any, kind?: string | 
     case "mcp__workroom__send_message": return { done: `Sent a message to item ${i.to ?? "?"}${i.needs_reply ? ", asking for an answer" : ""}`, doing: "sending a message", cat: "other" };
     case "mcp__workroom__list_peers": return { done: "Looked at the items it can message", doing: "looking at the items it can message", cat: "other" };
     case "mcp__workroom__read_messages": return { done: "Read its messages", doing: "reading its messages", cat: "other" };
-    case "ExitPlanMode": return { done: "Wrote a plan", doing: "planning", cat: "plan" };
+    case "ExitPlanMode": return { done: "Asked to start work on its plan", doing: "starting work on its plan", cat: "plan" };
     default: return { done: `Used ${name ?? "a tool"}`, doing: `using ${name ?? "a tool"}`, cat: "other" };
   }
 }
@@ -84,6 +90,8 @@ function stepDetail(name: string | undefined, input: any, kind?: string | null) 
   if (name === "Bash" || kind === "acp:execute") return i.command ? `$ ${local(Array.isArray(i.command) ? i.command.join(" ") : i.command)}` : "";
   if (name === "TodoWrite") return (i.todos ?? []).map((t: any) => `${t.status === "completed" ? "✓" : t.status === "in_progress" ? "›" : "○"} ${t.content ?? ""}`).join("\n");
   if (name === "Grep" && (i.glob || i.type)) return `only ${i.glob ?? i.type}`;
+  // The plan comes with the request to start on it (Claude Code adds the plan file's text), not with the call.
+  if (name === "ExitPlanMode") return typeof i.plan === "string" ? i.plan.trim() : "";
   return "";
 }
 
@@ -95,7 +103,7 @@ export function stepText(s: Step) {
   return m && VERB[m[1]] ? `Asks to ${VERB[m[1]]}${m[2]}` : `Asks to go on: ${s.doing}`;
 }
 const VERB: Record<string, string> = { writ: "write", edit: "edit", runn: "run", read: "read", search: "search", list: "list", look: "look", us: "use", fetch: "fetch",
-  check: "check", stopp: "stop", plann: "plan", count: "count", send: "send", work: "work" };
+  check: "check", stopp: "stop", plann: "plan", count: "count", send: "send", work: "work", start: "start", updat: "update" };
 
 // The line over a group of steps: what they did, counted.
 export function sumSteps(steps: Step[]) {
@@ -210,6 +218,7 @@ export function buildConversation(events: Ev[], roles: Record<string, string>): 
       } else {
         const s = stepFor(e, d);
         permCall.set(d.permission_id, s);
+        if (d.tool === "ExitPlanMode") s.detail = stepDetail(d.tool, d.input) || "No plan text was sent with this request.";
         setState(s, "waiting", "waiting for you");
       }
     } else if (k === "answer") {

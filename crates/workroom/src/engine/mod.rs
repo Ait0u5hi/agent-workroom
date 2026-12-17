@@ -238,6 +238,15 @@ fn summarize(tool: &str, input: &Value) -> String {
         "AskUserQuestion" => input["questions"][0]["question"]
             .as_str()
             .map(str::to_string),
+        // The plan's first line that says something, usually its title.
+        rules::PLAN_TOOL => Some(
+            input["plan"]
+                .as_str()
+                .and_then(|p| p.lines().map(str::trim).find(|l| !l.is_empty()))
+                .map_or("plan (no plan text was sent)".to_string(), |l| {
+                    format!("plan: {}", l.trim_start_matches('#').trim())
+                }),
+        ),
         _ => None,
     };
     clip(&text.unwrap_or_else(|| input.to_string()), 300)

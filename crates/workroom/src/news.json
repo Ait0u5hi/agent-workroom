@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-17-plan-card",
+    "date": "2026-12-17",
+    "title": "Read a plan before work starts",
+    "body": "An agent that starts by planning now shows you its plan when it asks to start work, on the task's page, with Start work and Keep planning. Needs you shows the plan's first lines and opens the task to read it.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-17-setup-accounts",
     "date": "2026-12-17",
     "title": "Setup asks what your agents run as",

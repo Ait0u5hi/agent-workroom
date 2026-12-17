@@ -14,7 +14,7 @@ import { ago, failWords, flowOf, local, stageOf } from "../lib/words";
 import { clockTime } from "../lib/time";
 import { actionWords, whoWords } from "../lib/recordWords";
 import { useSettingWords } from "../lib/settingWords";
-import { AskNew, AskWrites, COMMAND_TOOLS, useAnswer } from "../task/Asks";
+import { AskNew, AskWrites, COMMAND_TOOLS, PLAN_TOOL, planOf, useAnswer } from "../task/Asks";
 import { taskAgentName } from "../task/chatView";
 import { stepWords } from "../task/conversation";
 import { CheckPill, StatePill } from "../task/pills";
@@ -69,6 +69,10 @@ function activityWords(a: any) {
 function askWhat(p: any): [string, ReactNode] {
   const i = p.input ?? {};
   if (p.tool === "AskUserQuestion") return ["has a question", <div className="what">{`“${i.questions?.[0]?.question ?? "a question"}”`}</div>];
+  if (p.tool === PLAN_TOOL) {
+    const plan = planOf(p);
+    return ["wants to start on its plan", <div className="what plan-what">{plan ? plan.split("\n").filter((l) => l.trim()).slice(0, 4).join("\n") : "No plan text was sent with this request."}</div>];
+  }
   if (p.tool === "Bash") return ["asks to run", <pre>{`$ ${local(i.command ?? "")}`}</pre>];
   if (i.file_path) return [`asks to ${p.tool === "Read" ? "read" : "edit"}`, <pre>{local(i.file_path)}</pre>];
   return [`asks to use ${p.tool}`, <pre>{JSON.stringify(i).slice(0, 300)}</pre>];
@@ -123,6 +127,8 @@ function AskCard({ t, p, head, open }: { t: Task; p: any; head: (tag: string, cl
   const [tag, what] = askWhat(p);
   const more = t.pending > 1 ? <div className="dim small">{`and ${t.pending - 1} more`}</div> : null;
   if (p.tool === "AskUserQuestion") return <div className="need" data-task={t.id} data-perm={p.id}>{head(tag)}<h3 className="text-balance">{t.title}</h3>{what}{more}<div className="row">{open("Answer")}</div></div>;
+  // A plan is read whole, on the task's page, before work starts on it: no answer from here.
+  if (p.tool === PLAN_TOOL) return <div className="need" data-task={t.id} data-perm={p.id}>{head(tag)}<h3 className="text-balance">{t.title}</h3>{what}{more}<div className="row">{open("Read the plan")}</div></div>;
   return (
     <div className="need" data-task={t.id} data-perm={p.id}>{head(tag)}<h3 className="text-balance">{t.title}</h3><AskNew p={p} />{what}<AskWrites p={p} busy={busy} ans={ans} />{more}
       <div className="row">

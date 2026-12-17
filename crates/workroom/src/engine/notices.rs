@@ -68,6 +68,8 @@ impl Engine {
         let title = self.notice_title(task_id);
         let asks = if tool == rules::QUESTION_TOOL {
             "asks you a question".to_string()
+        } else if tool == rules::PLAN_TOOL {
+            "wants to start work on its plan".to_string()
         } else {
             format!("asks to use {tool}")
         };

@@ -1,6 +1,7 @@
 // What the agent waits on: a permission to use a tool, or a question for the person. One card a request.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { CHAT_WORDS } from "../lib/chats";
+import { Markdown } from "../lib/Markdown";
 import { useEffect, useRef, useState } from "react";
 import { act, api } from "../lib/api";
 import { getAppState } from "../lib/appState";
@@ -137,6 +138,38 @@ function AlwaysRow({ p, hidden, projectName, busy, ans }: { p: any; hidden: bool
       <button className="link perm-always-all" type="button" disabled={busy} title="Every command, whatever it is, for the rest of this task" onClick={() => send("task", "")}>or every command, in this task</button>
     </div>
   </div>;
+}
+
+// Plan mode's last step: the agent asks to start work on its plan (Claude Code's ExitPlanMode). The request carries
+// the plan, the text of the file the agent wrote it in, so the person reads what they approve. A request without one
+// (the agent could not write its plan, or an older program) says so instead of showing an empty request.
+export const PLAN_TOOL = "ExitPlanMode";
+export const planOf = (p: any): string => (typeof p?.input?.plan === "string" ? p.input.plan.trim() : "");
+const KEEP_PLANNING = "The person wants you to keep planning: change nothing yet.";
+export function PlanCard({ p }: { p: any }) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [busy, ans] = useAnswer(p.id);
+  const noteRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (open) noteRef.current?.focus(); }, [open]);
+  const plan = planOf(p);
+  return (
+    <div className="ask-card perm plan" data-perm={p.id}>
+      <div className="head"><h4>{`${agentName("author")} wants to start work on this plan`}</h4><span className="wait">{`waiting ${ago(p.asked_ts)}`}</span></div>
+      <AskNew p={p} />
+      {plan ? <div className="say md-say plan-text"><Markdown text={plan} /></div>
+        : <div className="ask-why plan-none">No plan text was sent with this request. Read what the agent said above before you let it start, or ask it for its plan.</div>}
+      <div className="note">Start work: the agent leaves planning. Keep planning: it changes nothing yet, and hears what you write.</div>
+      <div className="row ask-buttons">
+        <button className="primary perm-allow plan-start" type="button" disabled={busy} onClick={() => ans({ decision: "allow" })}>Start work</button>
+        <button className="plan-keep" type="button" disabled={busy} aria-expanded={open} onClick={() => setOpen(!open)}>Keep planning…</button>
+      </div>
+      <div className="row deny-row" hidden={!open}>
+        <input ref={noteRef} type="text" className="perm-why" aria-label="What to change in the plan" placeholder="What should change in the plan? (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+        <button className="danger perm-deny plan-keep-send" type="button" disabled={busy} onClick={() => ans({ decision: "deny", message: note.trim() ? `${KEEP_PLANNING} ${note.trim()}` : KEEP_PLANNING })}>Keep planning</button>
+      </div>
+    </div>
+  );
 }
 
 // One question with one answer to pick: a tap on an option is the answer, sent at once. Several questions, or several

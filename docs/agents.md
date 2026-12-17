@@ -876,6 +876,12 @@ messages go one a turn, and Send now stops the turn first.
 
 In plan mode Workroom refuses every request to change a file (`Write`, `Edit` and an ACP `edit`, `delete` or `move`)
 before the rules and grants are read, whatever the agent's own mode. Commands follow the rules as in any mode.
+Claude Code writes its plan without asking, to `plans/NAME.md` in its own settings folder (the one file the wall lets
+its tools write there), and then asks with `ExitPlanMode` to start work on it. That request carries the plan (`plan`,
+the file's text, and `planFilePath`), and the page shows it as "wants to start work on this plan", drawn as Markdown,
+with Start work and Keep planning; Needs you shows its first lines and opens the task to read it. No rule or "always
+allow" answers it: like a question, it is the person's every time. A request without a plan says that no plan text
+was sent.
 
 ## What is different from Claude Code
 

@@ -55,7 +55,7 @@ export function useNoticeWaiting(st: any, openId: number | null) { // eslint-dis
     if (seen.asks && seen.states) {
       for (const w of waiting) {
         if (seen.asks.has(w.permission_id)) continue;
-        const what = w.tool === "AskUserQuestion" ? "asks you a question" : `asks to use ${w.tool}`;
+        const what = w.tool === "AskUserQuestion" ? "asks you a question" : w.tool === "ExitPlanMode" ? "wants to start work on its plan" : `asks to use ${w.tool}`;
         notify(`${w.title} ${what}`, w.what, w.task_id, `ask-${w.permission_id}`, openId);
       }
       for (const [id, state] of states) {
