@@ -6,7 +6,8 @@
 //! - keeps the account as resting until that time (`account_rest`), says so on the item and in the record
 //!   (`account.rest`), and shows it with the account (`/api/accounts`);
 //! - refuses, with that time, to start another turn on the account while it rests, as a used-up budget does, so no
-//!   turn is sent only to be turned away;
+//!   turn is sent only to be turned away; a person's message to an item on it waits in the item's line instead, and
+//!   goes by itself once the limit has reset;
 //! - starts the cut turn again by itself once the limit has reset (`resume_after_limit`, looked at with the
 //!   schedules), on the same account and in the same conversation, once. Until then nothing that follows a turn
 //!   runs for the cut one: no check, no workflow outcome, no queued or waiting message. A person who starts a turn
@@ -236,6 +237,13 @@ impl Engine {
                     json!({"text": format!("The account's usage limit has reset, but the cut turn could not start again: {}", e.text), "error": true}),
                 ),
             };
+        }
+        // Messages that waited for a reset: each item's first goes now, as after a turn.
+        let waiting = self
+            .db(|c| db::rows(c, "SELECT DISTINCT task_id FROM queued", params![]))
+            .unwrap_or_default();
+        for w in waiting {
+            self.send_queued(w["task_id"].as_i64().unwrap_or(0));
         }
     }
 }

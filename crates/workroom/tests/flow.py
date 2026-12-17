@@ -1902,6 +1902,9 @@ def account_limits(base, others):
         home, repo = base / "h-limit", new_repo(base / "repo-limit")
         h = Workroom(home).start(); others.append(h)
         project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
+        t3 = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Talks later", "prompt": "say first"})["id"]
+        h.ok("POST", f"/api/tasks/{t3}/start")
+        h.wait(t3, lambda v: idle(v) and v["turns"])
         t = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Cut by the limit", "prompt": "limit 12\nwritenow after.txt ok"})["id"]
         h.ok("POST", f"/api/tasks/{t}/start")
         v = h.wait(t, lambda v: idle(v) and v["turns"])
@@ -1918,10 +1921,16 @@ def account_limits(base, others):
         status, said = h.call("POST", f"/api/tasks/{t2}/start")
         check(status == 409 and "rests until" in said.get("error", "") and not h.task(t2)["turns"],
               "no other turn starts on the resting account, and the refusal says until when", str(said))
+        q = h.ok("POST", f"/api/tasks/{t3}/prompt", {"text": "say later"})
+        check(q.get("queued_now") and len(h.task(t3)["turns"]) == 1,
+              "a message to an item on the resting account waits in its line instead of being refused", str(q.get("queued")))
         v = h.wait(t, lambda v: len(v["turns"]) == 2 and idle(v), secs=90)
         check(v["turns"][-1]["state"] == "done" and "usage limit" in v["turns"][-1]["prompt"]
               and [f["path"] for f in h.ok("GET", f"/api/tasks/{t}/diff")["files"]] == ["after.txt"],
               "once the limit has reset, the cut turn starts again by itself and finishes the work", str([x["state"] for x in v["turns"]]))
+        v3 = h.wait(t3, lambda v: len(v["turns"]) == 2 and idle(v), secs=30)
+        check(v3["turns"][-1]["state"] == "done" and "later" in says(v3)[-1],
+              "once the limit has reset, the message that waited goes by itself", str(says(v3)[-2:]))
         h.ok("POST", f"/api/tasks/{t2}/start")
         v2 = h.wait(t2, lambda v: idle(v) and v["turns"])
         check(v2["turns"][-1]["state"] == "done" and not [a for a in h.ok("GET", "/api/accounts")["accounts"] if a["resting_until"]],
