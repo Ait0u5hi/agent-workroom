@@ -799,12 +799,45 @@ fn rewrite_head(head: &[u8], keyed: &Keyed, value: &str) -> Result<(Vec<u8>, Bod
 
 /// The far side of a connection to a place with a key: TLS, or for this crate's tests a plain connection.
 ///
-/// One thread writes requests and another reads answers. The TLS state is shared behind a lock; the socket is read
-/// outside it, so an answer that is slow to come never holds a request back.
+/// One thread writes requests and another reads answers. The TLS state is shared behind a lock that is held only to
+/// move bytes in and out of it, never while the socket is read or written: a place that answers early and stops
+/// reading a long request blocks the thread that writes, and its answer still reaches the program.
 #[derive(Clone)]
 enum Far {
     Plain(Arc<TcpStream>),
-    Tls(Arc<Mutex<rustls::ClientConnection>>, Arc<TcpStream>),
+    Tls(Arc<TlsFar>),
+}
+
+/// The TLS side of a [`Far`].
+struct TlsFar {
+    /// The TLS state, and the records it made that are not yet on the socket, in the order they were made.
+    tls: Mutex<(rustls::ClientConnection, Vec<u8>)>,
+    /// Held by whoever writes to the socket, so records go out in the order they were made.
+    writing: Mutex<()>,
+    tcp: TcpStream,
+}
+
+impl TlsFar {
+    /// Write the records that are waiting, in order. The caller holds `writing`; the TLS lock is let go before the
+    /// socket is written to.
+    fn send_waiting(&self) -> std::io::Result<()> {
+        loop {
+            let out = std::mem::take(&mut self.tls.lock().unwrap_or_else(|e| e.into_inner()).1);
+            if out.is_empty() {
+                return Ok(());
+            }
+            (&self.tcp).write_all(&out)?;
+        }
+    }
+}
+
+/// Move what TLS has to send into the records that wait for the socket.
+fn take_records(tls: &mut (rustls::ClientConnection, Vec<u8>)) -> std::io::Result<()> {
+    let (conn, out) = tls;
+    while conn.wants_write() {
+        conn.write_tls(out)?;
+    }
+    Ok(())
 }
 
 impl Far {
@@ -825,20 +858,26 @@ impl Far {
         let _ = tcp.set_read_timeout(None);
         // A place that stops reading for a minute while it is written to ends the connection.
         let _ = tcp.set_write_timeout(Some(Duration::from_secs(60)));
-        Ok(Far::Tls(Arc::new(Mutex::new(tls)), Arc::new(tcp)))
+        Ok(Far::Tls(Arc::new(TlsFar {
+            tls: Mutex::new((tls, Vec::new())),
+            writing: Mutex::new(()),
+            tcp,
+        })))
     }
 
     fn write_all(&self, mut data: &[u8]) -> std::io::Result<()> {
         match self {
             Far::Plain(tcp) => (&**tcp).write_all(data),
-            Far::Tls(tls, tcp) => {
+            Far::Tls(far) => {
+                let _writing = far.writing.lock().unwrap_or_else(|e| e.into_inner());
                 while !data.is_empty() {
-                    let mut tls = tls.lock().unwrap_or_else(|e| e.into_inner());
-                    let n = tls.writer().write(data)?;
-                    data = &data[n..];
-                    while tls.wants_write() {
-                        tls.write_tls(&mut &**tcp)?;
+                    {
+                        let mut tls = far.tls.lock().unwrap_or_else(|e| e.into_inner());
+                        let n = tls.0.writer().write(data)?;
+                        data = &data[n..];
+                        take_records(&mut tls)?;
                     }
+                    far.send_waiting()?;
                 }
                 Ok(())
             }
@@ -851,30 +890,33 @@ impl Far {
             Far::Plain(tcp) => {
                 let _ = tcp.shutdown(Shutdown::Write);
             }
-            Far::Tls(tls, tcp) => {
-                let mut tls = tls.lock().unwrap_or_else(|e| e.into_inner());
-                tls.send_close_notify();
-                while tls.wants_write() {
-                    if tls.write_tls(&mut &**tcp).is_err() {
-                        break;
-                    }
+            Far::Tls(far) => {
+                let _writing = far.writing.lock().unwrap_or_else(|e| e.into_inner());
+                {
+                    let mut tls = far.tls.lock().unwrap_or_else(|e| e.into_inner());
+                    tls.0.send_close_notify();
+                    let _ = take_records(&mut tls);
                 }
-                let _ = tcp.shutdown(Shutdown::Write);
+                let _ = far.send_waiting();
+                let _ = far.tcp.shutdown(Shutdown::Write);
             }
         }
     }
 
     /// End the connection both ways, so a thread that waits on it stops waiting.
     fn close(&self) {
-        let (Far::Plain(tcp) | Far::Tls(_, tcp)) = self;
+        let tcp = match self {
+            Far::Plain(tcp) => &**tcp,
+            Far::Tls(far) => &far.tcp,
+        };
         let _ = tcp.shutdown(Shutdown::Both);
     }
 
     /// Pass what the far side sends to the fenced side until one of them closes. Each read is written on at once.
     fn pump_down(&self, mut to: &UnixStream) {
-        let (tls, tcp) = match self {
+        let far = match self {
             Far::Plain(tcp) => return pump(&**tcp, to),
-            Far::Tls(tls, tcp) => (tls, tcp),
+            Far::Tls(far) => far,
         };
         let mut raw = [0u8; 16384];
         let mut plain = Vec::new();
@@ -882,21 +924,21 @@ impl Far {
         loop {
             let mut open = true;
             {
-                let mut tls = tls.lock().unwrap_or_else(|e| e.into_inner());
+                let mut tls = far.tls.lock().unwrap_or_else(|e| e.into_inner());
                 let mut taken = &raw[..read];
                 loop {
                     if !taken.is_empty() {
-                        match tls.read_tls(&mut taken) {
+                        match tls.0.read_tls(&mut taken) {
                             Ok(n) if n > 0 => {}
                             _ => open = false,
                         }
                     }
-                    if tls.process_new_packets().is_err() {
+                    if tls.0.process_new_packets().is_err() {
                         open = false;
                     }
                     let mut buf = [0u8; 16384];
                     loop {
-                        match tls.reader().read(&mut buf) {
+                        match tls.0.reader().read(&mut buf) {
                             Ok(0) => {
                                 // The far side said it is done.
                                 open = false;
@@ -914,12 +956,12 @@ impl Far {
                         break;
                     }
                 }
-                // What TLS itself answers (an alert, a new key) goes out here.
-                while tls.wants_write() {
-                    if tls.write_tls(&mut &**tcp).is_err() {
-                        break;
-                    }
-                }
+                // What TLS itself answers (an alert, a new key) waits behind the records made before it.
+                let _ = take_records(&mut tls);
+            }
+            // It goes out now unless the writing thread holds the socket: that thread sends it after its own.
+            if let Ok(_writing) = far.writing.try_lock() {
+                let _ = far.send_waiting();
             }
             if !plain.is_empty() {
                 if to.write_all(&plain).is_err() {
@@ -930,7 +972,7 @@ impl Far {
             if !open {
                 return;
             }
-            read = match (&**tcp).read(&mut raw) {
+            read = match (&far.tcp).read(&mut raw) {
                 Ok(0) | Err(_) => return,
                 Ok(n) => n,
             };
@@ -2003,6 +2045,91 @@ mod tests {
             .unwrap_err()
             .contains("no certificate"));
         assert!(tls_config(Some(&place.0.join("gone.pem"))).is_err());
+    }
+
+    #[test]
+    fn an_answer_comes_back_while_a_long_request_is_still_being_sent_to_a_place_that_stopped_reading(
+    ) {
+        const ANSWER: usize = 4 << 20;
+        let place = Place::new("keyed-early");
+        let ours = authority(&place.0, "127.0.0.1");
+        // A stand-in that reads the head and nothing more, holding the connection open, and answers once every buffer
+        // on the way is full.
+        // Its receive buffer is small and fixed, so what it has not read closes the window and keeps it closed.
+        let far = TcpListener::bind("127.0.0.1:0").unwrap();
+        rustix::net::sockopt::set_socket_recv_buffer_size(&far, 4096).unwrap();
+        let port = far.local_addr().unwrap().port();
+        let server = ours.server.clone();
+        std::thread::spawn(move || {
+            let Some(Ok(conn)) = far.incoming().next() else {
+                return;
+            };
+            let tls = rustls::ServerConnection::new(server).unwrap();
+            let mut stream = rustls::StreamOwned::new(tls, conn);
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                if stream.read(&mut byte).unwrap_or(0) == 0 {
+                    return;
+                }
+                head.push(byte[0]);
+            }
+            std::thread::sleep(Duration::from_secs(2));
+            // A long answer, written without reading a byte more (a rustls stream would read while it writes).
+            let mut answer =
+                format!("HTTP/1.1 413 Content Too Large\r\nContent-Length: {ANSWER}\r\n\r\n")
+                    .into_bytes();
+            answer.resize(answer.len() + ANSWER, b'a');
+            for piece in answer.chunks(4096) {
+                let _ = stream.conn.writer().write_all(piece);
+                while stream.conn.wants_write() {
+                    if stream.conn.write_tls(&mut stream.sock).is_err() {
+                        return;
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_secs(30));
+        });
+        let (config, _) = tls_config(Some(&ours.roots_file)).unwrap();
+        let sock = place.0.join("relay.sock");
+        let _proxy = Proxy::start_keyed(&sock, Vec::new(), keyed(port, Some(config))).unwrap();
+
+        let conn = UnixStream::connect(&sock).unwrap();
+        // Far more than every buffer on the way holds: the thread that sends it is left blocked.
+        let size: usize = 64 << 20;
+        let mut up = conn.try_clone().unwrap();
+        up.set_write_timeout(Some(Duration::from_secs(20))).unwrap();
+        std::thread::spawn(move || {
+            let _ = up.write_all(
+                format!("POST /v1/messages HTTP/1.1\r\nContent-Length: {size}\r\n\r\n").as_bytes(),
+            );
+            let chunk = vec![b'x'; 1 << 20];
+            for _ in 0..size >> 20 {
+                if up.write_all(&chunk).is_err() {
+                    return;
+                }
+            }
+        });
+        // The answer is here long before the proxy would give up writing (a minute).
+        let mut reader = BufReader::new(conn);
+        reader
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let mut status = String::new();
+        reader
+            .read_line(&mut status)
+            .expect("the place's answer arrives while the request is still being sent");
+        assert_eq!(status.trim(), "HTTP/1.1 413 Content Too Large");
+        // And the rest of it, which takes the proxy's TLS state many times over, while the request waits.
+        let (mut got, mut buf) = (0, vec![0u8; 65536]);
+        while got < ANSWER {
+            let n = reader
+                .read(&mut buf)
+                .expect("the whole answer arrives while the request is still being sent");
+            assert!(n > 0, "the answer was cut short");
+            got += n;
+        }
     }
 
     fn local_echo() -> Local {

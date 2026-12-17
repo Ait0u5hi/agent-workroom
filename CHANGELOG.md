@@ -14,6 +14,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   check runs its later parts side by side, each with a Workroom of its own (`make test-flow FLOW_JOBS=4`, the default;
   `FLOW_JOBS=1` for one after another), and the page checks run three at a time (`PAGE_JOBS`). A pull request's title
   and body are checked first, so a refused word is said in seconds. Only main writes the Rust cache.
+- A key account's answer no longer waits behind a long request that its place stopped reading. The proxy held the
+  connection's TLS state while it wrote to the place, and the thread that reads the answer needs that state, so a
+  place that answered early (an error before the end of a large upload) was not heard until the write gave up a
+  minute later. The state is now held only to move bytes in and out of it.
 - The network proxy no longer joins a listed name to an address of this machine, a link-local address (a cloud's
   metadata service) or a multicast one. Before, a listed domain whose DNS answer became 127.0.0.1 opened a tunnel to
   this machine, Workroom's own page included, which trusts this user's programs without a password. An address
