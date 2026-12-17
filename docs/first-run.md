@@ -49,7 +49,8 @@ workroom doctor
   ok    data folder    ~/.local/share/workroom (will be made), 40.0 GB free
   ok    agent program  /usr/local/bin/claude (2.x.y (Claude Code))
   warn  sign-in        no sign-in file for the agent program was found
-          Run `claude` once and sign in. Workroom never asks for your sign-in and never reads it.
+          Either sign in: run `claude` once in a terminal. Workroom never asks for your sign-in and never reads it.
+          Or add an account that needs no sign-in, a model server of your own or an API key, and run new work as it: on the page, setup's step Your accounts, or Accounts.
           If the agent signs in another way, this is not a problem. To say that no sign-in is meant: workroom config set agent.login_file none
   ok    certificate authorities a key's place is checked against this machine's 140 certificate authorities
   ok    port           127.0.0.1:7480 is free
@@ -69,7 +70,7 @@ What is checked, in this order, and why each is blocking or not:
 | `socat` | `socat -V` | Yes. The agent's one socket to the proxy needs it |
 | systemd user session | The user's systemd manager answers | A warning without one: agents then run without a scope, so no memory or process limit holds them. A failure when `XDG_RUNTIME_DIR` is set and the manager does not answer, because scopes would be tried and fail |
 | The agent program | `WORKROOM_AGENT_PROGRAM` or `claude` on PATH, and `--version` | Yes |
-| A sign-in exists | That the sign-in file exists, without opening it | Warning only. The person may use another way the program supports. No warning when the settings say that none is meant (`workroom config set agent.login_file none`), as for an agent on a model server of your own or with an API key |
+| A sign-in exists | That the sign-in file exists, without opening it | Warning only. The person may use another way the program supports, or an account that needs none, which the fix names beside signing in. No warning when the settings say that none is meant (`workroom config set agent.login_file none`), or when new work runs as an account on a model server of your own or with an API key (`agent.default`) |
 | Data folder | Can be made and written; free space | Yes if it cannot be written |
 | Port | Free on 127.0.0.1 | Yes for `start`, with the flag to pick another |
 

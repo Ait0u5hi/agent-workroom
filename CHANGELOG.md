@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `workroom doctor` and setup's checks: with no sign-in found, the fix says that an account with no sign-in (a model
+  server of your own or an API key) will do as well as signing in, and it is no warning once new work runs as one.
 - Settings: the row for `agent.kind` is called "Default login's program" and, when new work runs as another account,
   says so.
 - A note at the foot of the page goes after its time also when it came in under a pointer at rest; a note that says
