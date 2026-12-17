@@ -546,8 +546,13 @@ impl Engine {
 
     /// `GET /api/usage?by=account|org|item|model|day&since=`: what the meter holds, added up. Without `since`, this
     /// month in the machine's time zone.
-    pub fn usage_view(&self, by: Option<&str>, since: Option<&str>) -> R<Value> {
-        let tz = jiff::tz::TimeZone::system();
+    /// `tz` is the zone whose calendar `since` (a day) and the days of `by=day` are in: the page sends the browser's,
+    /// so its days are the person's own. Without it, the machine's.
+    pub fn usage_view(&self, by: Option<&str>, since: Option<&str>, tz: Option<&str>) -> R<Value> {
+        let tz = match tz.filter(|t| !t.is_empty()) {
+            Some(name) => budgets::zone(Some(name)).map_err(|e| no(400, e))?,
+            None => jiff::tz::TimeZone::system(),
+        };
         let by = by.unwrap_or("account");
         let since = match since {
             Some(text) => budgets::since_of(text, &tz).map_err(|e| no(400, e))?,
@@ -561,7 +566,8 @@ impl Engine {
             let conn = lock(&self.db);
             budgets::usage(&conn, by, since, &tz).map_err(|e| no(400, e))?
         };
-        Ok(json!({"by": by, "since": since, "usage": rows,
+        let zone = tz.iana_name();
+        Ok(json!({"by": by, "since": since, "tz": zone, "usage": rows,
             "note": "Sums are of what the agent programs reported. A turn that reported no cost or no tokens is counted beside them, not as 0."}))
     }
 

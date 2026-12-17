@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Usage and budgets: the days of the page are counted in the browser's time zone, by the server too. The page drew
+  its days from the browser's calendar while the server counted the machine's, so "today" and each day's bar could
+  hold another day's turns. `GET /api/usage` takes `tz=ZONE` for this; without it, the machine's zone as before.
 - Usage and budgets: "Allow more turns" on a budget of each item asks which item, and sends nothing until one is
   chosen; a budget of each item that has counted no item yet does not offer it. It had sent item 0, which the server
   refused.

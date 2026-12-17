@@ -135,6 +135,8 @@ async function openBrowserOnce(profileParent) {
     // The person's settings the page reads from the browser, such as [{ name: "prefers-reduced-motion", value: "reduce" }];
     // with none, the browser's own again.
     media: (features = []) => send("Emulation.setEmulatedMedia", { features }),
+    // The browser's own time zone, such as "Pacific/Kiritimati"; with none, the machine's again.
+    timezone: (id = "") => send("Emulation.setTimezoneOverride", { timezoneId: id }),
     async close() { try { await Promise.race([send("Browser.close"), sleep(1000)]); } catch { /* closing */ } ws.close(); cleanup(); },
   };
 }

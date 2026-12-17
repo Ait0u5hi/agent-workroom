@@ -19,7 +19,7 @@ type Row = {
   input_tokens: number | null; output_tokens: number | null; cache_read_tokens: number | null; cache_write_tokens: number | null;
   turns_without_tokens: number;
 };
-type UsageAnswer = { by: string; since: number; usage: Row[]; note: string };
+type UsageAnswer = { by: string; since: number; tz?: string | null; usage: Row[]; note: string };
 type Unmeasured = { account: string; turns: number; why: string };
 type Status = {
   spent: number | null; percent: number | null; state: "ok" | "warn" | "stopped" | "allowed"; turns: number;
@@ -42,8 +42,16 @@ const BY: PickOption[] = [
 const BY_HEAD: Record<By, string> = { account: "Account", org: "Organization", model: "Model", item: "Work item", day: "Day" };
 const KEYS = [["budgets"], ["usage"]];
 
+// The browser's time zone: the server counts the days in it too, so "today" and each day's bar are the person's own
+// calendar, not the machine's.
+function zoneQuery(): string {
+  let zone = "";
+  try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone ?? ""; } catch { /* the machine's own, then */ }
+  return zone ? `&tz=${encodeURIComponent(zone)}` : "";
+}
 const dayText = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-/** The days of a period, oldest first, as the server writes them: the first one is `since`. */
+/** The days of a period, oldest first, in the browser's calendar, which the server is asked to count in: the first
+ *  one is `since`. */
 function daysOf(p: Period): string[] {
   const n = p === "today" ? 1 : Number(p);
   const out: string[] = [];
@@ -57,8 +65,9 @@ export default function UsagePage() {
   const [by, setBy] = useState<By>("account");
   const days = useMemo(() => daysOf(period), [period]);
   const since = days[0];
-  const daily = useQuery<UsageAnswer>({ queryKey: ["usage", "day", since], refetchOnMount: "always", queryFn: () => api("GET", `/api/usage?by=day&since=${since}`) });
-  const grouped = useQuery<UsageAnswer>({ queryKey: ["usage", by, since], refetchOnMount: "always", queryFn: () => api("GET", `/api/usage?by=${by}&since=${since}`) });
+  const zone = useMemo(zoneQuery, []);
+  const daily = useQuery<UsageAnswer>({ queryKey: ["usage", "day", since, zone], refetchOnMount: "always", queryFn: () => api("GET", `/api/usage?by=day&since=${since}${zone}`) });
+  const grouped = useQuery<UsageAnswer>({ queryKey: ["usage", by, since, zone], refetchOnMount: "always", queryFn: () => api("GET", `/api/usage?by=${by}&since=${since}${zone}`) });
   const rows = daily.data?.usage ?? [];
   const sum = (f: (r: Row) => number | null) => rows.reduce<number | null>((a, r) => { const v = f(r); return v === null ? a : (a ?? 0) + v; }, null);
   const cost = sum((r) => r.cost_usd), tokens = sum(tokensOf), turns = sum((r) => r.turns) ?? 0;

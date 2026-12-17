@@ -113,6 +113,20 @@ try {
   await b.until("/No usage yet|with nothing to draw/.test(document.querySelector('#view-usage').innerText)", "the days' empty state");
   ok(metered.length === 1 && metered[0].turns === 1 && /1 turn ran in these days/.test(await b.text("#view-usage")) && !/No usage yet/.test(await b.text("#view-usage")),
     "with a turn that reported nothing to draw, the page says the turn ran, not that there is no usage", `${JSON.stringify(metered)} ${await b.text("#view-usage")}`);
+  // The days are the browser's own calendar, on the page and in what the server counts: in a zone 14 hours ahead of
+  // UTC and in one 11 hours behind (one of which is on another date than UTC at any hour), the turn is on the
+  // browser's today, by day.
+  await post("/api/consent", { hash: (await get("/api/consent")).hash }); // the accounts added above changed it
+  for (const zone of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
+    await b.timezone(zone); await b.reload(); await w.open("usage");
+    await b.click("#usage-breakdown button[aria-label=Group]");
+    await b.until("[...document.querySelectorAll('[data-slot=command-item]')].some((e) => e.innerText.trim() === 'By day')", "By day in the menu");
+    await b.evaluate("[...document.querySelectorAll('[data-slot=command-item]')].find((e) => e.innerText.trim() === 'By day').click()");
+    const today = await b.evaluate("(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })()");
+    await b.until(`document.querySelector('#usage-breakdown').innerText.includes('${today}')`, "the turn's day").catch(() => {});
+    ok((await b.text("#usage-breakdown")).includes(today), `in ${zone}, the turn is counted on the browser's own day`, `${today}: ${await b.text("#usage-breakdown")}`);
+  }
+  await b.timezone(); await b.reload(); await w.open("usage");
   await b.click("#budget-add"); await b.wait("#budget-form");
   await b.type("#budget-form input[name=id]", "default-day");
   await b.click("[data-name=scope][data-value=org]");

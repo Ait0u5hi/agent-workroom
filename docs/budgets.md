@@ -41,8 +41,11 @@ What each program reports (read from their documentation on 2026-12-15):
 
 A turn that ran before this version is not in the meter: the meter starts empty.
 
-`GET /api/usage?by=account|org|item|model|day&since=DAY` adds the meter up (`since` is a day as `2026-12-01` or
-seconds since 1970; without it, this month). By `model` is by the model the program said it used; a turn that said
+`GET /api/usage?by=account|org|item|model|day&since=DAY&tz=ZONE` adds the meter up (`since` is a day as `2026-12-01`
+or seconds since 1970; without it, this month). `tz` is the time zone whose calendar the day of `since` and the days
+of `by=day` are in, by its name in the system's time zone database (`Europe/Berlin`); without it, the machine's own,
+and a name this machine does not know is refused. The page sends the browser's, so its days are the person's own; the
+answer says the zone it counted in (`tz`). By `model` is by the model the program said it used; a turn that said
 none (one still running, or one that failed first) is under an empty name. Each row has `turns`, `cost_usd`, the four token sums, and beside them
 `turns_without_cost` and `turns_without_tokens`: a sum is of what was reported, and a row where nothing was
 reported has `null`, not 0. `workroom usage [--by ...] [--since DAY] [--json] [--home DIR]` prints the same as a
