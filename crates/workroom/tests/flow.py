@@ -5696,6 +5696,9 @@ def prompt_files(base, others):
     got, said = h.call("POST", "/api/orgs/default/prompts", {"path": "prompts/make.md", "text": "Late.\n", "base_sha": sha("old")})
     check(got == 409 and "changed since you read it" in said.get("error", "") and (root / "prompts" / "make.md").read_text() == "Make it.\n",
           "a change made from an old reading is refused", str(said))
+    got, said = h.call("POST", "/api/orgs/default/prompts", {"path": "prompts/make.md", "text": "Blind.\n"})
+    check(got == 409 and "base_sha" in said.get("error", "") and (root / "prompts" / "make.md").read_text() == "Make it.\n",
+          "a file that is there is not written over by a change that names no version it was read at", str(said))
     same = h.ok("POST", "/api/orgs/default/prompts", {"path": "prompts/make.md", "text": "Make it.\n", "base_sha": one["sha"]})
     changed = h.ok("POST", "/api/orgs/default/prompts", {"path": "prompts/make.md", "text": "Make it well.\n", "base_sha": one["sha"]})
     writes = record("prompt.write")

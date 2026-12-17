@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A prompt file that is there is no longer written over by a `POST /api/orgs/ORG/prompts` that names no version it was
+  read at: send the `sha` you read as `base_sha`, or `"new": true` for a file that is not there yet.
 - An account added on the Accounts page is offered for new tasks at once, as most tools list a login once it is added;
   "Offer it for new tasks" in the Add dialog turns that off, and each row has an "Offered for new tasks" switch (both
   write `agent.kinds`, and "Before you start" asks again when it widens what runs). A model server you add is no

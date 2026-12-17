@@ -190,9 +190,9 @@ impl Engine {
         }))
     }
 
-    /// A prompt written whole, made where it was not. With `base_sha`, refused when the file is another version
-    /// by now; with `"new": true`, refused when there is a file there already. The record has the text, and the
-    /// text it replaced by its hash.
+    /// A prompt written whole, made where it was not. A file that is there is changed only with `base_sha`, and
+    /// refused when the file is another version by now; with `"new": true`, refused when there is a file there
+    /// already. The record has the text, and the text it replaced by its hash.
     pub fn write_prompt(&self, org: &str, body: &Value) -> R<Value> {
         let root = root()?;
         usable(org)?;
@@ -242,13 +242,23 @@ impl Engine {
                 format!("there is a prompt {path:?} already: open it to change it, or give this one another name"),
             ));
         }
-        if let Some(base) = body["base_sha"].as_str() {
-            if was.as_deref() != Some(base) {
+        match body["base_sha"].as_str() {
+            Some(base) if was.as_deref() != Some(base) => {
                 return Err(no(
                     409,
                     "not saved: the file was changed since you read it. Read it again, then change it.",
                 ));
             }
+            Some(_) => {}
+            // A file that is there is changed only from a reading of it: a write that names no version would put
+            // its text over whatever someone else saved meanwhile.
+            None if before.is_some() => {
+                return Err(no(
+                    409,
+                    format!("not saved: there is a prompt {path:?} already. Read it, then send its sha as base_sha to change it"),
+                ));
+            }
+            None => {}
         }
         let sha = workflows::sha_of(text);
         if before.as_deref() == Some(text) {
