@@ -84,7 +84,7 @@ try {
       await page.goto(`${url}#needs`);
       await page.waitForSelector("#tabbar button[data-view=needs].on", { timeout: 20000 });
       ok(await shown("#tabbar"), `${at}: the tab bar shows`);
-      for (const view of ["cockpit", "tasks", "needs"]) {
+      for (const view of ["overview", "tasks", "needs"]) {
         await tap(`#tabbar [data-view=${view}]`);
         const there = await page.evaluate((v) => location.hash === `#${v}` && !document.querySelector(`#view-${v}`)?.hidden, view);
         ok(there, `${at}: tapping ${view} in the tab bar opens it`, await page.evaluate(() => location.hash));

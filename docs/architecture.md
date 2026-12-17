@@ -486,10 +486,11 @@ again, and CI fails when the committed files are not what the source builds, or 
 the Makefile. The program owns the page's one live connection (`/api/events`) and reads `/api/state` again after each
 event that changes it. The page's shell (`web-app/src/shell`) is the top bar with the jump box and the record and
 sandbox buttons, the left column, a phone's tab bar and More sheet, the toast, the tab's title and notifications, and
-which view shows. The address says which view (`#cockpit`, `#task-7`), read as it is, so links people keep still work.
+which view shows. The address says which view (`#overview`, `#task-7`), read as it is, so links people keep still work;
+a view that was renamed keeps its old address too (`#cockpit` opens the Overview and puts the address right).
 A view with places of its own says them after its name: `#workflows/ORG/ID?step=STEP&view=text` and `#agents/ORG/ID`
 (`lib/route.ts`); a pick made inside the view replaces the address rather than adding to the history.
-The Cockpit, Needs you, Tasks, the Record, the Sandbox page, Settings, a project's settings, Add a project,
+The Overview, Needs you, Tasks, the Record, the Sandbox page, Settings, a project's settings, Add a project,
 New task, "Before you start" and the setup steps are in `web-app/src/views`; a task's whole view (its head,
 conversation, requests, reply box, Review & finish, record and details) is in `web-app/src/task` and reads the task
 with [TanStack Query](https://tanstack.com/query). The sign-in page (`web/signin.html`, `signin.js`) stays a small page

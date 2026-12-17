@@ -129,9 +129,9 @@ try {
   ok(/Login broken/.test(await b.text("#held-list")), "the held item is listed under Waiting for you");
   // It waits on the person, so it is in Needs you, and its own page shows what it brought, with no Start to go round
   // the hold.
-  await w.open("cockpit");
+  await w.open("overview");
   await b.wait(`.need[data-task="${made.task}"]`, 10000);
-  ok(/let it in/.test(await b.text(`.need[data-task="${made.task}"]`)), "the held item is in the Cockpit's Needs you", await b.text(`.need[data-task="${made.task}"]`));
+  ok(/let it in/.test(await b.text(`.need[data-task="${made.task}"]`)), "the held item is in the Overview's Needs you", await b.text(`.need[data-task="${made.task}"]`));
   await b.goto(`${w.url}#task-${made.task}`);
   await b.wait("#t-flow-release", 20000);
   ok(/Login broken/.test(await b.text("#stream .prompt-preview")) && /waits for you to let it in/.test(await b.text("#stream .chat-empty")),
@@ -206,7 +206,7 @@ try {
   // ---------------------------------------------------------------------------------------------- a phone
   await post("/api/hooks", { id: "monitor-alerts-from-the-staging-machines", project_id: w.project.id });
   await b.viewport(390, 844);
-  await w.open("cockpit"); await w.open("triggers"); await b.wait("#hook-list li[data-hook]"); await sleep(800);
+  await w.open("overview"); await w.open("triggers"); await b.wait("#hook-list li[data-hook]"); await sleep(800);
   const over = await b.evaluate("Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, document.querySelector('#view-triggers').scrollWidth - document.querySelector('#view-triggers').clientWidth)");
   ok(over <= 0, "on a phone, the page is not wider than the screen", `${over}px too wide`);
   await w.shot("triggers-phone.png");

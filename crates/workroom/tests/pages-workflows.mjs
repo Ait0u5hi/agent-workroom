@@ -152,7 +152,7 @@ try {
   ok((await b.evaluate("document.querySelector('#wf-step-name')?.value")) === "Checking" && (await hash()) === `${here}?step=new-step-2`,
     "after the reload the step picked is still the one shown", await hash());
   // A link to a step, opened from elsewhere in the page and freshly loaded.
-  await w.open("cockpit");
+  await w.open("overview");
   await b.evaluate(`location.hash = ${JSON.stringify(`${here.slice(1)}?step=new-step`)}`);
   await b.until(`document.querySelector('#wf-step-name')?.value === 'Drafting'`, "the linked step", 10000).catch(() => {});
   ok(await b.visible("#view-workflows") && (await b.evaluate("document.querySelector('#wf-step-name')?.value")) === "Drafting",

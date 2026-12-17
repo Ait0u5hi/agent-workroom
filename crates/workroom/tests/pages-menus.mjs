@@ -22,7 +22,7 @@ const shown = (css) => b.evaluate(`(() => { const e = document.querySelector(${J
 
 try {
   // Escape closes a dialog also when focus is in the left column: the sidebar's own parts are not a menu that takes it.
-  await w.open("cockpit");
+  await w.open("overview");
   await b.click("#project-new"); await b.wait("#project-dialog:not([hidden])", 5000);
   await b.evaluate("document.querySelector('#project-new').focus()");
   const inSidebar = await b.evaluate("!!document.activeElement?.closest('[data-slot=sidebar-content]')");
@@ -121,7 +121,7 @@ try {
 
   // At a phone's width the New task menus open inside the screen.
   await b.viewport(390, 844);
-  await w.open("cockpit");
+  await w.open("overview");
   await b.evaluate("document.querySelector('#toast').hidden = true");
   await b.click("#tab-new"); await b.wait("#task-dialog:not([hidden])", 5000);
   await b.click("#task-project button"); await b.wait(ITEM, 5000);

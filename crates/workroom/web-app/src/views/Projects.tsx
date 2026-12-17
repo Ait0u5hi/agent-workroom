@@ -5,7 +5,7 @@ import { act, api } from "../lib/api";
 import { loadState } from "../lib/appState";
 import { queryClient } from "../lib/query";
 import { openProjectDialog } from "./AddProject";
-import { EmptyState } from "./Cockpit";
+import { EmptyState } from "./Overview";
 import { openProjectSettings } from "./Settings";
 
 // The command Workroom runs on a task's work after each turn of the agent, set per project. Any command that ends

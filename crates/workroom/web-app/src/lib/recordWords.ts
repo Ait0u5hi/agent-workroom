@@ -1,5 +1,5 @@
 // The record as sentences: who did a step ("You", "Workroom", the agent) and what ("allowed Bash", "finished into
-// main"). The Record page, a task's Record tab and the Cockpit's "What just happened" read these.
+// main"). The Record page, a task's Record tab and the Overview's "What just happened" read these.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { AUTONOMY_WORDS, CHOICE_WORDS, choiceLabel, SETTING_WORDS } from "./settingWords";
 import { agentName, capital, local, short } from "./words";

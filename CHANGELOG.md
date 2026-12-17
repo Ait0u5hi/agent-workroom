@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The Cockpit is called the Overview, everywhere on the page: the left column, the phone's tab bar, the jump box,
+  a task's way back and the last setup step. Its address is `#overview`; a kept `#cockpit` link still opens it. Its
+  Overview/Board switch reads Summary/Board.
 - Workroom backs up its own data once a day, soon after a start when no backup is a day old: its database (a
   consistent copy, `VACUUM INTO`), the record (taken at the same moment) and the settings folder (not keys, each of
   which stays in one file only),
@@ -403,7 +406,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   `POST /api/orgs/ORG/workflow-examples/EXAMPLE` with `{"id", "name"}`.
 - A step that waits for your answer says what it asks to do ("Asks to write sub.py"), not that it was done ("Wrote
   sub.py") before you allowed it.
-- The Cockpit counts every project, so a project just added is no longer "0 projects" until it has a task.
+- The Overview counts every project, so a project just added is no longer "0 projects" until it has a task.
 - "Before you start" opens at its top. Focusing its button had scrolled the text away to the end.
 - The page's address says where you are on the Workflows and Agents pages, so a link opens it there and a reload
   keeps it: `#workflows/ORG/ID` is one workflow of one organization, with `?step=STEP` for a step picked and
@@ -737,7 +740,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   is yours to say, so it is a step of a workflow now and not a part of every task.
   - The review is gone: "Ask for review", `/review`, the reviewer and its read-only tools, its verdict, "Send back
     to the author", "Finish without a review", the task states `reviewing` and `reviewed`, the Reviewed column of
-    the Cockpit, and `POST /api/tasks/N/review` and `/sendback` (both answer 404). Finish merges the commit you
+    the Overview, and `POST /api/tasks/N/review` and `/sendback` (both answer 404). Finish merges the commit you
     see; `anyway` in its body is read by nothing, and a `task.merge` entry no longer has `verdict`,
     `reviewed_head` or `merged_anyway`. A review as a step of your own:
     [docs/examples/workflows/build-and-review.yaml](docs/examples/workflows/build-and-review.yaml), described in
@@ -896,7 +899,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   what it does now is a new change to review and finish. A question that changes nothing leaves the task finished. A
   discarded task takes a message too: its worktree comes back on its branch, with its work. Both are in the record as
   `task.reopen`. Before, the reply box locked once a task was finished or discarded.
-- Tasks are called by their titles. The "T2" numbers are gone from the page: the Cockpit, the board, the left column,
+- Tasks are called by their titles. The "T2" numbers are gone from the page: the Overview, the board, the left column,
   the task list, the jump box, notifications and the record name the task instead, and a task's header shows its
   project. Addresses (`#task-7`) and branch names keep the number.
 - The whole page is now React: Settings, a project's settings, Add a project, New task, "Before you start" and the
@@ -904,12 +907,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   `app.js` is gone and its styles are built with the rest into `ui.css`; the sign-in page stays a small page of its own.
 - Decisions, the Record and the Sandbox page are drawn by the page's React program, the fifth step of moving the page
   to React. They look and read as before, and each reads afresh when it is opened.
-- The Cockpit, Needs you and Tasks are drawn by the page's React program, the fourth step of moving the page to React.
-  They look and read as before. A request card in the Cockpit reads what the agent asks once per set of open requests,
+- The Overview, Needs you and Tasks are drawn by the page's React program, the fourth step of moving the page to React.
+  They look and read as before. A request card in the Overview reads what the agent asks once per set of open requests,
   and its buttons stay off while an answer is on its way, as in the task view.
 - The page's shell (the top bar, the jump box, the left column, a phone's tab bar and More sheet, the toast, the tab's
   title and notifications) is drawn by the page's React program, the third step of moving the page to React. It looks
-  and reads as before, and the page's addresses (`#cockpit`, `#task-7`) are unchanged.
+  and reads as before, and the page's addresses (`#overview`, `#task-7`) are unchanged.
 - A task's view (its conversation, the agent's requests and questions, the reply box, Review & finish, the record and
   the details) is drawn by the page's React program, the second step of moving the page to React. It looks and reads as
   before.
@@ -1036,7 +1039,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   now, for how long, and Stop. The tab's title and icon count what runs and what waits on you.
 - "Before you start" opens with a picture: your machine, the sandbox in it, and the one door to the network. The
   record reads as sentences ("You set commands to Deny"), each entry folding out to what was written, as written.
-- Empty views say so with one button (Cockpit, Tasks, the board's columns). A question with one answer to pick is
+- Empty views say so with one button (Overview, Tasks, the board's columns). A question with one answer to pick is
   answered with one click. On the board a failed turn is marked as failed.
 - On a phone: a More tab with a task finder, the record, the sandbox, settings and Add project; a task's details are
   a sheet behind an Info button instead of a long scroll below the conversation.
@@ -1089,7 +1092,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   The text is version 3, so it is asked once more. `GET /api/consent` gives `text` (`intro`, `can`, `cannot`, `rules`,
   `rules_note`, `projects`, `good_to_know`, `details`) in place of `intro` and `sections`.
 - A turn that fails no longer looks like one that finished: the task says "turn failed" in red with the reason, the
-  Cockpit card offers "Retry the turn" (sends the turn's prompt again), and Finish and Ask for review are not offered
+  Overview card offers "Retry the turn" (sends the turn's prompt again), and Finish and Ask for review are not offered
   while the task's branch holds no change. `/api/state` and `/api/tasks/ID` give each task's `last_turn` (`state`,
   `outcome`, `ended_ts` of the author's last turn).
 - Choose the page password in the browser: `workroom start --host ADDRESS` with no password set no longer refuses to
@@ -1106,7 +1109,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   can open the steps again. `GET /api/doctor` gives the machine's checks to the page, as `workroom doctor --json`
   does. The page password is not a step yet.
 - The page on a phone: it opens on Needs you, with big buttons to answer each request, what is running below, and a
-  tab bar (Needs you, Cockpit, Tasks, Record) instead of the left column.
+  tab bar (Needs you, Overview, Tasks, Record) instead of the left column.
 - A project's own settings: its network list, tool folders, other read-only folders and rules, in place of the ones
   every project has. They live in the same settings file under `[projects."/path/to/project"]`, are changed with
   `workroom config project DIR set KEY VALUE` or beside the project in the page's Tasks view, are written to the record,
@@ -1121,8 +1124,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   Verbose say how much shows. A panel beside it shows the task's facts, where it stands, the files changed so far,
   the wall around the agent, and the task's buttons. `/stop`, `/review`, `/finish` and `/update` work in the
   follow-up box.
-- The page has a new shell: a dark theme, a left column (Cockpit, Needs you, Tasks, Record, Sandbox, Settings, and
-  every task under its project) and a Cockpit home: what each waiting agent asks, answered in place, what is running
+- The page has a new shell: a dark theme, a left column (Overview, Needs you, Tasks, Record, Sandbox, Settings, and
+  every task under its project) and an Overview home: what each waiting agent asks, answered in place, what is running
   and what it did last, the last steps from the record, and a board. Finishing a task is called "Finish" on the page.
   `GET /api/state` now gives each task `state_ts` and `activity`. A project's check command is set in the Tasks view,
   under Projects; "notify me" sits in the top bar.

@@ -1,5 +1,15 @@
 [
   {
+    "id": "2026-12-17-overview",
+    "date": "2026-12-17",
+    "title": "The Cockpit is now the Overview",
+    "body": "The home view that shows what runs, what waits on you and what just happened is called the Overview. Nothing in it moved; old #cockpit links still open it.",
+    "open": "overview",
+    "moved": [
+      {"was": "Cockpit, in the left column and the phone's tab bar", "now": "Overview, in the same place"}
+    ]
+  },
+  {
     "id": "2026-12-17-notifications",
     "date": "2026-12-17",
     "title": "Notifications",
