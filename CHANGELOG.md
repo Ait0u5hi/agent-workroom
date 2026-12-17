@@ -4,6 +4,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Accounts says when a limit resets as a date and time, not as raw ISO text.
 - Turning schedules or webhooks on names them as what changed in "Before you start", and Settings says when such a
   switch is used (the next schedule due, the next webhook item, the next daily backup), not "the next turn".
 - The new-agent form shows the file the agent will get as you type its name, and a field you move to is no longer
