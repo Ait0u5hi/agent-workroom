@@ -60,9 +60,25 @@ def local_models(base, others):
         check(local["signed_in"] == "none" and local["sign_in_file"] is None and local["login_dir"] is None and local["sign_in_command"] is None
               and local["base_url"] == url and local["model"] == "stand-in-qwen" and local["found"] is True,
               "a local-model account is listed with its server and model, and with no sign-in", json.dumps(local)[:600])
-        check(local["usage"] == {"known": True, "source": f"GET {url}/v1/models", "server_answers": True, "status": 200, "ok": True}
-              and [(a["method"], a["path"]) for a in server.asked] == [("GET", "/v1/models")],
-              "its usage says that its server answers, from one request for the list of models", json.dumps(local["usage"]) + str(server.asked)[:300])
+        check(local["usage"] == {"known": True, "source": f"GET {url}/v1/models", "server_answers": True, "status": 200, "ok": True,
+                                 "models": ["stand-in-qwen"], "model_listed": True}
+              and added["model_check"] is None and [(a["method"], a["path"]) for a in server.asked] == [("GET", "/v1/models")] * 2,
+              "its usage says that its server answers and lists its model, from one request for the list of models when it is added and one when it is listed",
+              json.dumps(local["usage"]) + str(server.asked)[:300])
+        # A model the server does not list is said when the account is added, with the models it does list, and on
+        # its row; the account is kept as typed, since a server may serve one model whatever name is asked.
+        typo = h.ok("POST", "/api/accounts", {"id": "typo", "kind": "claude", "base_url": url, "model": "qwen-4"})
+        typo_row = next(a for a in h.ok("GET", "/api/accounts")["accounts"] if a["id"] == "typo")
+        check(typo["model_check"] == {"model": "qwen-4", "listed": False, "offers": ["stand-in-qwen"]}
+              and f'{url} does not list the model "qwen-4"; it offers: stand-in-qwen.' in typo["said"] and "[accounts.typo]" in cfg.read_text()
+              and typo_row["usage"]["model_listed"] is False and typo_row["usage"]["models"] == ["stand-in-qwen"],
+              "an account whose model the server does not list is saved with a warning that names the models the server offers",
+              json.dumps([typo, typo_row["usage"]])[:700])
+        changed = h.ok("POST", "/api/accounts/typo", {"model": "qwen-5"})
+        labelled = h.ok("POST", "/api/accounts/typo", {"label": "Typo"})
+        check(changed["model_check"] == {"model": "qwen-5", "listed": False, "offers": ["stand-in-qwen"]} and labelled["model_check"] is None,
+              "a change of its model is checked the same way, and a change of anything else asks the server nothing", str([changed, labelled])[:500])
+        h.ok("POST", "/api/accounts/typo/remove")
         check(down["usage"]["known"] is True and down["usage"]["server_answers"] is False and "status" not in down["usage"],
               "a server that does not answer is said so", json.dumps(down["usage"]))
         check(rows["claude"]["usage"] == {"known": True, "source": "claude auth status", "signed_in": True, "method": "claude.ai", "expires": "2031-01-01T00:00:00Z"},

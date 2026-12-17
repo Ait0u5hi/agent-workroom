@@ -4,7 +4,8 @@
 //! it, and its branch are of no more use then, and a Workroom that runs for months would keep every one. So at the
 //! merge, and once a day (from the start on) for tasks merged before:
 //! - the worktree is removed, unless something in it is not committed (a file a person wrote there by hand, say) or
-//!   a merge is in progress in it: then it stays, and the task says why;
+//!   a merge is in progress in it: then it stays, and the task says why. Build output that a task's commits leave out
+//!   (`worktree::BUILD_OUTPUT`: the `__pycache__` a test run wrote, say) is nobody's work and does not keep it;
 //! - the task's branch is deleted, but only when the base branch holds its last commit and no worktree has it
 //!   checked out.
 //!
@@ -65,7 +66,7 @@ impl Engine {
         let branch = task["branch"].as_str().unwrap_or("");
         let wt = Path::new(worktree);
         if !worktree.is_empty() && wt.is_dir() {
-            match worktree::uncommitted(wt) {
+            match worktree::uncommitted_work(wt) {
                 Ok(0) if worktree::merge_head(wt).is_some() => {
                     t.kept = Some("a merge is in progress in it".to_string());
                 }

@@ -85,6 +85,41 @@ struct Row {
 
 use crate::paths::user_home;
 
+/// Whether a model server offers the model an account names, asked when the account is added or its server or model
+/// changes: a warning, not a refusal, since a server may serve one model whatever name is asked (llama.cpp's does) or
+/// fetch one on demand. Gives the words to say and what the page shows, or nothing where the server's answer holds
+/// no list or lists the model. Only a server of the person's own is asked, not a provider a key account names.
+fn model_check(server: &agent::server::ModelServer) -> Option<(String, Value)> {
+    if server.key.is_some() || server.model.is_empty() {
+        return None;
+    }
+    let asked = usage::server_answers(server);
+    if asked["model_listed"] != json!(false) {
+        return None;
+    }
+    let offers: Vec<&str> = asked["models"]
+        .as_array()
+        .map(|m| m.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let model = &server.model;
+    let said = if offers.is_empty() {
+        format!(
+            "{} lists no model, so {model:?} may not be one it serves: check the name.",
+            server.base_url()
+        )
+    } else {
+        format!(
+            "{} does not list the model {model:?}; it offers: {}. A task that asks for {model:?} may be refused: check the name.",
+            server.base_url(),
+            offers.join(", ")
+        )
+    };
+    Some((
+        said,
+        json!({"model": model, "listed": false, "offers": offers}),
+    ))
+}
+
 /// "yes", "no" or "unknown" from what the program said of its sign-in.
 fn signed_in(status: &Value) -> &'static str {
     match (status["known"].as_bool(), status["signed_in"].as_bool()) {
@@ -253,7 +288,7 @@ impl Engine {
                             (None, AgentKind::Claude, _) => usage::claude_usage(&status),
                             // Antigravity CLI has the one login of this machine, whichever account names it.
                             (None, AgentKind::Antigravity, Some(p)) => {
-                                usage::agy_usage(p, said.as_deref().ok())
+                                usage::agy_usage(p, said.as_ref().ok().map(String::as_str))
                             }
                             (None, _, None) => json!({"known": false, "why": "its program was not found"}),
                             (None, kind, _) => json!({
@@ -271,7 +306,8 @@ impl Engine {
                             "program": row.program.as_ref().map(|p| p.display().to_string()),
                             "found": row.program.is_some(),
                             "version": said.as_ref().ok(),
-                            "version_error": said.as_ref().err(),
+                            "version_error": said.as_ref().err().map(|e| e.headline.clone()),
+                            "version_output": said.as_ref().err().map(|e| e.output_from(home.as_deref())).filter(|o| !o.is_empty()),
                             "login_dir": at(&row.login_dir),
                             "sign_in_file": at(&row.login_file),
                             // Whether the file is there: a look at its folder; the file itself is not opened.
@@ -385,7 +421,7 @@ impl Engine {
                 .to_string(),
         };
         accounts::id_ok(&id).map_err(|why| no(400, why))?;
-        let _one = lock(&SAVING_SETTINGS);
+        let one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         if before.account_text(&id).is_some() {
             return Err(no(409, format!("there is an account {id} already")));
@@ -411,7 +447,10 @@ impl Engine {
         detail["offered"] = json!(offer);
         detail["default"] = json!(default);
         let file = self.save_accounts(&before, &after, "settings.account.add", detail, None)?;
+        drop(one);
         let mut said = vec![format!("Account {id} saved to {}.", file.display())];
+        // The server is asked once the file is saved, outside the lock: it may take a few seconds to answer.
+        let checked = account.server.as_ref().and_then(model_check);
         if let Some(command) = account.sign_in_command() {
             said.push(format!(
                 "Sign it in in a terminal on this machine: {command}"
@@ -429,6 +468,9 @@ impl Engine {
             )),
             None => {}
         }
+        if let Some((words, _)) = &checked {
+            said.push(words.clone());
+        }
         if default {
             said.push("New work runs as it unless you choose another.".to_string());
         }
@@ -440,12 +482,13 @@ impl Engine {
         Ok(json!({
             "ok": true, "account": shown, "said": said.join(" "), "offered": offer, "default": default,
             "consent_needed": self.require_consent().is_err(),
+            "model_check": checked.map(|(_, v)| v),
         }))
     }
 
     /// An account changed in place. A key the body leaves out stays as it is; an empty value takes it out.
     pub fn change_account(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
-        let _one = lock(&SAVING_SETTINGS);
+        let one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         let was = self.written(&before, id)?;
         let text = text_of(body, Some(&was));
@@ -483,7 +526,9 @@ impl Engine {
             shown.clone(),
             other_program,
         )?;
+        drop(one);
         let mut said = vec![format!("Account {id} saved to {}.", file.display())];
+        let mut checked = None;
         if was.base_url != text.base_url
             || was.model != text.model
             || was.api != text.api
@@ -491,6 +536,12 @@ impl Engine {
             || was.context_tokens != text.context_tokens
         {
             said.push("Its tasks reach the server and ask for the model it names now, from their next turn.".into());
+            if was.base_url != text.base_url || was.model != text.model {
+                checked = account.server.as_ref().and_then(model_check);
+            }
+        }
+        if let Some((words, _)) = &checked {
+            said.push(words.clone());
         }
         if let Some(bound) = account.server.as_ref().and_then(keys::Bound::of) {
             if keys::status(&self.home, id).is_ok_and(|held| held.is_some_and(|h| h.bound != bound))
@@ -512,7 +563,8 @@ impl Engine {
             said.push("\"Before you start\" asks you again before the next agent starts.".into());
         }
         Ok(
-            json!({"ok": true, "account": shown, "said": said.join(" "), "consent_needed": consent_needed}),
+            json!({"ok": true, "account": shown, "said": said.join(" "), "consent_needed": consent_needed,
+                "model_check": checked.map(|(_, v)| v)}),
         )
     }
 

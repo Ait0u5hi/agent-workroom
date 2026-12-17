@@ -38,7 +38,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    of a workflow the person writes ([workflows.md](workflows.md)), an agent like any other, with no boundary of its
    own.
    After a merge the task's worktree is removed, and its branch deleted only when the base branch holds its last
-   commit and no worktree has it out (`engine/tidy.rs`); a worktree with anything not committed in it stays. Tasks
+   commit and no worktree has it out (`engine/tidy.rs`); a worktree with anything not committed in it stays, but
+   for build output that a task's commits leave out anyway (a `__pycache__` a test run wrote, say). Tasks
    merged earlier are looked at the same way after a start and once a day (`workroom.tidy`). The diff of a task
    whose worktree is gone is read in the project folder; a message to it makes worktree and branch again from the
    base branch. A discarded task's worktree is removed and its branch kept, since its work is nowhere else.
@@ -483,7 +484,7 @@ is added. This is the one place where the proxy reads what passes and adds to it
 `GET /api/accounts` also says what each account says of its own use (`engine/usage.rs`): Claude Code's sign-in and
 its expiry from `claude auth status`, Antigravity CLI's plan quota from `agy usage --json` (the quota numbers, reset
 times and quota names only), and for a local-model account whether its server answers `GET /v1/models` within three
-seconds, asked from outside the sandbox. Of an account with an API key nothing is asked: no request says what is
+seconds, and whether the list it answers names the account's model, asked from outside the sandbox. Of an account with an API key nothing is asked: no request says what is
 left of a key without spending from it, and the key is sent only with a task's own requests. Each is asked when the list is asked for, as the Agents page asks, and
 nothing of it is stored. No sign-in file or token is read for it, and nothing acts on it: Workroom does not move a
 task to another account because one is used up.

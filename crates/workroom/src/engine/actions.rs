@@ -547,7 +547,7 @@ impl Engine {
         });
     }
 
-    fn flow_kept(&self, task_id: i64, kind: &str) -> Value {
+    pub(super) fn flow_kept(&self, task_id: i64, kind: &str) -> Value {
         self.db(|c| {
             db::one(
                 c,
