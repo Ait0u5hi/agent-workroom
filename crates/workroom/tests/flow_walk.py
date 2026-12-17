@@ -118,6 +118,11 @@ def flow(h, home, repo):
           and any(n.startswith("Reopened.") for n in notes) and any("stays finished" in n for n in notes)
           and git(wt_r, "rev-parse", "HEAD").strip() == tip and (wt_r / "hello.txt").exists(),
           "a message to a finished task reopens it from the base branch's tip; when nothing changed it is finished again", str(notes[-3:]))
+    h.ok("POST", f"/api/tasks/{t_r}/prompt", {"text": "writenow __pycache__/r.cpython-312.pyc built"})
+    v = h.wait(t_r, lambda v: v["task"]["state"] in ("merged", "idle") and len(v["turns"]) == turns_before + 2 and v["turns"][-1]["state"] != "running")
+    check(v["task"]["state"] == "merged" and git(wt_r, "rev-parse", "HEAD").strip() == tip,
+          "a turn that leaves only build output its commits leave out (a __pycache__ a test run wrote) leaves the finished task finished",
+          v["task"]["state"])
     h.ok("POST", f"/api/tasks/{t_r}/prompt", {"text": "writenow more.txt more"})
     v = h.wait(t_r, idle)
     d = h.ok("GET", f"/api/tasks/{t_r}/diff")
