@@ -135,7 +135,7 @@ impl Engine {
         let project_id = body["project_id"]
             .as_i64()
             .ok_or_else(|| no(400, "a task belongs to a project"))?;
-        let project = self.row("projects", project_id)?;
+        let project = self.row("projects", project_id).map_err(named_in_body)?;
         // A chat is made by create_chat, which names the chats' project itself; the page names a person's project.
         let chat = project["kind"] == chats::CHATS;
         if chat && body["chat"] != json!(true) {

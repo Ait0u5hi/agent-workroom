@@ -21,8 +21,8 @@ export type NamedAgent = {
 };
 type OrgAgents = { agents: NamedAgent[]; kinds: { kind: string; name: string }[] };
 
-/** Where an organization's agents are read and written: the built-in organization's under /api/agents. */
-export const agentsPath = (org: string) => (org === "default" ? "/api/agents" : `/api/orgs/${enc(org)}/agents`);
+/** Where an organization's agents are read and written. */
+export const agentsPath = (org: string) => `/api/orgs/${enc(org)}/agents`;
 const agentsQuery = (org: string) => ({ queryKey: ["org-agents", org], queryFn: () => api<OrgAgents>("GET", agentsPath(org)) });
 export const useOrgAgents = (org: string, eager: Eager = {}) => useQuery<OrgAgents>({ ...agentsQuery(org), ...eager });
 

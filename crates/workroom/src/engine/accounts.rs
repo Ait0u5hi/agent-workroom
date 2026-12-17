@@ -549,7 +549,7 @@ impl Engine {
             .find(|k| k.word() == id)
             .filter(|k| *k != AgentKind::Acp && !k.needs_model_server());
         if !account && kind.is_none() {
-            return Err(no(404, format!("there is no account {id}")));
+            return Err(not_found("account", id));
         }
         if now.every.id == id {
             return Err(no(
@@ -778,8 +778,7 @@ impl Engine {
                 ),
             ));
         }
-        s.account_text(id)
-            .ok_or_else(|| no(404, format!("there is no account {id:?}")))
+        s.account_text(id).ok_or_else(|| not_found("account", id))
     }
 }
 

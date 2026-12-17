@@ -465,27 +465,27 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(c["found"] and c["sign_in"]["known"] is False and c["sign_in_file_there"] is True and c["sign_in_file"] == "~/.copilot/config.json",
               "a program that cannot say is described by whether its sign-in file is there, written from the home folder", json.dumps(c)[:400])
         folder = cfg.parent / "agents"
-        check(w.ok("GET", "/api/agents") == {"org": "default", "folder": str(folder), "agents": [], "kinds": w.ok("GET", "/api/agents")["kinds"], "modes": ["ask", "accept-edits", "plan"]},
+        check(w.ok("GET", "/api/orgs/default/agents") == {"org": "default", "folder": str(folder), "agents": [], "kinds": w.ok("GET", "/api/orgs/default/agents")["kinds"], "modes": ["ask", "accept-edits", "plan"]},
               "with no folder there are no named agents")
-        status, d = w.call("POST", "/api/agents", {"name": "Odd", "kind": "gemini"})
+        status, d = w.call("POST", "/api/orgs/default/agents", {"name": "Odd", "kind": "gemini"})
         check(status == 400 and "agent.kind is one of" in d.get("error", "") and not folder.exists(), "a named agent of a program Workroom does not know is refused", str(d))
-        status, d = w.call("POST", "/api/agents", {"name": "Odd", "kind": "claude", "mode": "yolo"})
+        status, d = w.call("POST", "/api/orgs/default/agents", {"name": "Odd", "kind": "claude", "mode": "yolo"})
         check(status == 400 and "mode is one of" in d.get("error", ""), "and one with a mode that is not one of Workroom's", str(d))
-        got = w.ok("POST", "/api/agents", {"name": "Careful reviewer", "kind": "claude", "model": "opus", "instructions": "Look for what breaks.\r\n"})
+        got = w.ok("POST", "/api/orgs/default/agents", {"name": "Careful reviewer", "kind": "claude", "model": "opus", "instructions": "Look for what breaks.\r\n"})
         f = folder / "careful-reviewer.md"
         check(got["agent"]["id"] == "careful-reviewer" and f.read_text() == "---\nname: Careful reviewer\nkind: claude\nmodel: opus\n---\n\nLook for what breaks.\n",
               "a named agent is a file named after it, its choices in a header and its instructions after", f.read_text() if f.exists() else "no file")
-        again = w.ok("POST", "/api/agents", {"name": "Careful reviewer", "kind": "copilot"})
+        again = w.ok("POST", "/api/orgs/default/agents", {"name": "Careful reviewer", "kind": "copilot"})
         check(again["agent"]["id"] == "careful-reviewer-2", "a second with the same name gets a file of its own", str(again))
-        w.ok("POST", "/api/agents/careful-reviewer", {"name": "Careful reviewer", "kind": "claude", "model": "fable", "effort": "high", "instructions": "Look for what breaks."})
+        w.ok("POST", "/api/orgs/default/agents/careful-reviewer", {"name": "Careful reviewer", "kind": "claude", "model": "fable", "effort": "high", "instructions": "Look for what breaks."})
         check("model: fable" in f.read_text() and "effort: high" in f.read_text(), "a change writes the file again", f.read_text())
         (folder / "by-hand.md").write_text("---\nname: By hand\nkind: copilot\nnetwork: all\n---\n")
-        listed = {x["id"]: x for x in w.ok("GET", "/api/agents")["agents"]}
+        listed = {x["id"]: x for x in w.ok("GET", "/api/orgs/default/agents")["agents"]}
         check(listed["by-hand"]["ok"] is False and "network" in listed["by-hand"]["problem"] and listed["careful-reviewer"]["model"] == "fable",
               "a file written by hand is read as it is; one with a key Workroom does not know is shown with what is wrong, not quietly used", str(listed.get("by-hand")))
-        w.ok("POST", "/api/agents/careful-reviewer-2/remove")
+        w.ok("POST", "/api/orgs/default/agents/careful-reviewer-2/remove")
         check(not (folder / "careful-reviewer-2.md").exists(), "a named agent can be removed")
-        check(w.call("POST", "/api/agents/..%2Fconfig/remove")[0] == 404 and w.call("POST", "/api/agents/nobody", {"name": "x", "kind": "claude"})[0] == 404 and cfg.parent.exists(),
+        check(w.call("POST", "/api/orgs/default/agents/..%2Fconfig/remove")[0] == 404 and w.call("POST", "/api/orgs/default/agents/nobody", {"name": "x", "kind": "claude"})[0] == 404 and cfg.parent.exists(),
               "a name that is not a file of the folder is not found")
         acts = [(e["action"], e["detail"].get("id")) for e in w.entries(prefix="named_agent.")]
         check(acts == [("named_agent.add", "careful-reviewer"), ("named_agent.add", "careful-reviewer-2"), ("named_agent.change", "careful-reviewer"), ("named_agent.remove", "careful-reviewer-2")],
@@ -498,7 +498,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               str([added["detail"]["file"], removed["detail"]["file"]]))
 
         # a task started as a named agent: its program, its choices where the form leaves them, its instructions
-        w.ok("POST", "/api/agents", {"name": "Writer", "kind": "claude", "model": "opus", "effort": "high", "mode": "plan", "instructions": "named-rule-one"})
+        w.ok("POST", "/api/orgs/default/agents", {"name": "Writer", "kind": "claude", "model": "opus", "effort": "high", "mode": "plan", "instructions": "named-rule-one"})
         p35 = w.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo35"))})["id"]
         t = w.ok("POST", "/api/tasks", {"project_id": p35, "title": "As writer", "prompt": "argv", "agent": "writer", "effort": "low"})
         check(t["named_agent"] == "writer" and t["agent_name"] == "Writer" and t["model"] == "opus" and t["mode"] == "plan" and t["effort"] == "low" and t["agent_notes"] == "named-rule-one",
@@ -844,8 +844,8 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
             status, page, _ = raw("GET", "/", host=f"{other[0]}:{port}", addr=other[0])
             check(status == 200 and "Page password" in page and raw("GET", "/api/state", host=f"{other[0]}:{port}", addr=other[0])[0] == 401,
                   "a browser at this machine's other address is asked to sign in")
-        status, _, gone = raw("POST", "/api/signout", host=away, cookie=token, body={}, extra={"Origin": f"http://{away}"})
-        check(status == 200 and "Max-Age=0" in gone and raw("GET", "/api/state", host=away, cookie=token)[0] == 401, "signing out ends the session")
+        status, out, gone = raw("POST", "/api/signout", host=away, cookie=token, body={}, extra={"Origin": f"http://{away}"})
+        check(status == 200 and json.loads(out) == {"ok": True, "signed_in": False} and "Max-Age=0" in gone and raw("GET", "/api/state", host=away, cookie=token)[0] == 401, "signing out ends the session")
         _, _, cookie = raw("POST", "/api/signin", host=away, body={"password": pw})
         token = cookie.split(";")[0]
         r = run("password", "clear")

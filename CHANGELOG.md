@@ -10,6 +10,32 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   runs as and lists the accounts of the file.
 - Contributors: the account form and the key form are in `web-app/src/pages/account-dialog.tsx`, and "Use for new
   work" is `runNewWorkAs` in `lib/accounts.ts`, for Accounts and setup alike.
+- API: one rule for refusals, written in docs/architecture.md ("The HTTP API's answers"). Every refusal is
+  `{"error": WORDS}`; a thing the path names that is not there is 404 and said one way, `there is no task 5` (before:
+  `no such entry in tasks: 5`), `there is no organization "news"`; a thing the body names that is not there is 400.
+  Changed: an id in the path that is not a number is 400 (was 404, `not an id: "nine"`); `POST /api/tasks` with a
+  `project_id` that is not there, a hook's or a budget allowance's `project_id` or `item`, the organization or
+  workflow given to a project, and `POST /api/orgs/ORG/prompts/remove` with a `path` that is not there are 400 (were
+  404); the account given to a workflow example says `there is no account "x"` as everywhere else. Whether an
+  organization is missing (404) or cannot be used (409) is no longer told from the words of its error. Every change
+  (a POST) answers `ok: true` beside what it changed: the settings requests (`POST /api/settings`,
+  `POST /api/projects/N/settings`, `POST /api/accounts/ID/offer`), sign-in, setup and sign-out among them, which did
+  not before. A named agent's id is still made from its name with `-2` when taken; every other id that is taken is
+  409.
+- API: a project's organization, workflow and intake word are keys of `POST /api/projects/N/settings`, which takes
+  `{"key", "value"}` or `{"key", "unset": true}` as for every project setting: `POST /api/projects/N/org` `{"org"}` is
+  now `{"key": "org", "value": ...}`, and `POST /api/projects/N/workflow` `{"workflow"}` is now
+  `{"key": "workflow", "value": ...}` (or `"unset": true` for the organization's default). Both old routes are gone;
+  this reverses the earlier choice of a route of their own for each, which wrote the same table of the settings file.
+  `intake` had no request at all and is new; its change is recorded as `project.intake`, the others keep
+  `project.org` and `project.workflow`. `GET /api/projects/N/settings` gives `intake` beside `org` and `workflow`.
+  `POST /api/settings` and the project's request read their body with one function, so both refuse a wrong body
+  with the same words.
+- API: named agents are read and written only under their organization, `/api/orgs/ORG/agents...` (`default` for the
+  built-in one). The alias `/api/agents`, `/api/agents/ID` and `/api/agents/ID/remove` is gone, and
+  `GET /api/agents?project=N` is now `GET /api/projects/N/agents`. This reverses the earlier choice of a short path
+  for the built-in organization: no other resource of an organization had one, and the page had to choose between
+  the two.
 - Contributors: the engine takes its locks through `engine::lock` everywhere, and the turn's clock is the record's.
 - Contributors: the ids of accounts, tools, named agents, organizations, workflows, hooks and budgets are checked by
   one function, `agent::slug::slug_ok`, with each kind's rule as before.

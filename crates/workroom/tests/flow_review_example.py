@@ -30,7 +30,7 @@ def review_example(base, others):
         steps = {s["id"]: s for s in got["workflow"]["steps"]}
         edges = {(e["from"], e["to"], e["word"], e["kind"]) for e in got["edges"]}
         check(listed["build-and-review"]["ok"] and not listed["build-and-review"].get("problems") and listed["build-and-review"]["warnings"] == [] and got["text"] == text
-              and [a["id"] for a in h.ok("GET", "/api/agents")["agents"]] == ["builder", "reviewer"]
+              and [a["id"] for a in h.ok("GET", "/api/orgs/default/agents")["agents"]] == ["builder", "reviewer"]
               and (steps["build"]["agent"], steps["build"]["prompt"], steps["review"]["agent"], steps["review"]["prompt"]) == ("builder", "prompts/build.md", "reviewer", "prompts/review.md")
               and (steps["review"]["access"], steps["review"]["show"], steps["build"]["access"], steps["build"]["show"]) == ("read", ["diff", "last_message", "command_output"], "write", ["last_message"])
               and "cannot run commands" in (root / "prompts" / "review.md").read_text() and "test results" in (root / "prompts" / "review.md").read_text()

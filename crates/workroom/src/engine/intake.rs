@@ -585,7 +585,7 @@ impl Engine {
         };
         let mut hook = before.cloned().unwrap_or_default();
         if let Some(n) = body["project_id"].as_i64() {
-            let project = self.row("projects", n)?;
+            let project = self.row("projects", n).map_err(named_in_body)?;
             if project["kind"] == chats::CHATS {
                 return Err(no(400, "a hook makes its items in a project of yours"));
             }
@@ -628,9 +628,7 @@ impl Engine {
                     ),
                 ))
             }
-            ("hook.change" | "hook.remove", None) => {
-                return Err(no(404, format!("there is no hook {id:?}")))
-            }
+            ("hook.change" | "hook.remove", None) => return Err(not_found("hook", id)),
             _ => {}
         }
         let mut after = before.clone();
@@ -685,7 +683,7 @@ impl Engine {
             .hooks
             .get(id)
             .cloned()
-            .ok_or_else(|| no(404, format!("there is no hook {id:?}")))?;
+            .ok_or_else(|| not_found("hook", id))?;
         let hook = self.hook_from(body, Some(&before))?;
         if hook != before {
             self.hook_save(id, Some(&hook), "hook.change")?;
@@ -710,7 +708,7 @@ impl Engine {
     pub fn new_hook_key(&self, id: &str) -> R<Value> {
         let id = Self::hook_id(id)?;
         if !self.agents().hooks.contains_key(id) {
-            return Err(no(404, format!("there is no hook {id:?}")));
+            return Err(not_found("hook", id));
         }
         let had = hooks::read_key(&self.home, id).is_some();
         let key = hooks::new_key().map_err(|e| no(500, e))?;

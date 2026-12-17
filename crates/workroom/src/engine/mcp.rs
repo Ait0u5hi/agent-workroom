@@ -277,9 +277,7 @@ impl Engine {
     pub fn change_mcp(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
         let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
-        let was = before
-            .mcp_text(id)
-            .ok_or_else(|| no(404, format!("there is no tool {id:?}")))?;
+        let was = before.mcp_text(id).ok_or_else(|| not_found("tool", id))?;
         let text = text_of(body, Some(&was))?;
         if text == was {
             return Ok(json!({"ok": true, "same": true, "tool": self.mcp_in(&before, id)?}));
@@ -311,7 +309,7 @@ impl Engine {
         let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         if before.mcp_text(id).is_none() {
-            return Err(no(404, format!("there is no tool {id:?}")));
+            return Err(not_found("tool", id));
         }
         let named: Vec<String> = users()
             .into_iter()

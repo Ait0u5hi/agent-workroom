@@ -290,6 +290,16 @@ def intake(base, others):
         r2 = run("config", "project", str(repo), "set", "intake", str(repo))
         check(r.returncode == 0 and r2.returncode != 0 and 'intake = "letters"' in cfg.read_text() and run("config", "project", str(repo), "get", "intake").stdout.strip() == "letters",
               "the word a schedule names a project by is given to the project in the machine's settings; a folder is not a word", r.stdout + r.stderr + r2.stderr)
+        # The same word from the page: a key of the project's settings, with an entry of its own in the record.
+        h.ok("POST", f"/api/projects/{pa}/settings", {"key": "intake", "unset": True})
+        gone, gone_text = h.ok("GET", f"/api/projects/{pa}/settings"), cfg.read_text()
+        s_bad, bad = h.call("POST", f"/api/projects/{pa}/settings", {"key": "intake", "value": "Not A Word"})
+        back = h.ok("POST", f"/api/projects/{pa}/settings", {"key": "intake", "value": "letters"})
+        check(gone["intake"] is None and "intake =" not in gone_text and s_bad == 400 and "not a word" in bad.get("error", "")
+              and back["intake"] == "letters" and 'intake = "letters"' in cfg.read_text()
+              and [(e["detail"]["intake"], e["detail"]["was"]) for e in h.entries("project.intake")] == [(None, "letters"), ("letters", None)],
+              "a project's intake word is set and taken out with POST /api/projects/N/settings, shown by its GET, refused when it is not a word, and recorded as project.intake",
+              f"{gone.get('intake')} {s_bad} {bad} {back.get('intake')}")
         on_at = schedules_now()
         fired = h.ok("POST", "/api/schedules/default/routine/twice/fire")
         f1 = fired["task"]["id"]

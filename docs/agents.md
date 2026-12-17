@@ -494,13 +494,13 @@ Over the API, each change in the record, by the person:
 
 | Request | What it does |
 |---|---|
-| `GET /api/orgs` | Every organization: `id`, `name`, `about`, `notes`, its `agents` as `GET /api/agents` gives them, each without a `file`, the ids of the `projects` in it, its `folder`, whether it is the built-in one, and `problems`: each file that is not used (`file`, from the settings folder, and `problem`) |
+| `GET /api/orgs` | Every organization: `id`, `name`, `about`, `notes`, its `agents` as `GET /api/orgs/ID/agents` gives them, each without a `file`, the ids of the `projects` in it, its `folder`, whether it is the built-in one, and `problems`: each file that is not used (`file`, from the settings folder, and `problem`) |
 | `POST /api/orgs` | Make one: `{"id", "name", "about", "notes"}`. Without an id it is named after its name. Writes `orgs/ID/org.md` and makes `agents/` and `workflows/` beside it |
 | `POST /api/orgs/ID` | Change `name`, `about` or `notes`; a key left out stays. For `default` this writes its `org.md` the first time |
 | `POST /api/orgs/ID/remove` | Remove its `org.md` and its named agents' files; the record keeps what each said. Refused while a project is in it, and for `default`. Other files you keep in the folder are left, and the folder with them; `POST /api/orgs` with the same id makes the organization there again, with them |
-| `GET /api/orgs/ID/agents`, `POST /api/orgs/ID/agents`, `POST /api/orgs/ID/agents/AGENT`, `POST /api/orgs/ID/agents/AGENT/remove` | The organization's named agents, as the [`/api/agents` requests below](#named-agents) are for the built-in one |
-| `GET /api/agents?project=N` | The named agents a task on project N can be started as: those of its organization |
-| `POST /api/projects/N/org` | Put project N in an organization: `{"org": "newsroom"}`, or `default`. Refused (409) when the project names a workflow that organization does not have or cannot use |
+| `GET /api/orgs/ID/agents`, `POST /api/orgs/ID/agents`, `POST /api/orgs/ID/agents/AGENT`, `POST /api/orgs/ID/agents/AGENT/remove` | The organization's named agents: the [requests below](#named-agents) |
+| `GET /api/projects/N/agents` | The named agents a task on project N can be started as: those of its organization |
+| `POST /api/projects/N/settings` | Put project N in an organization: `{"key": "org", "value": "newsroom"}`, or `default` (or `"unset": true`); recorded as `project.org`. Refused (409) when the project names a workflow that organization does not have or cannot use. `GET /api/projects/N/settings` gives it as `org` |
 
 `workroom config` writes only which organization a project is in; to make or change an organization without the API,
 make the folder and write the files. A change made in a text editor is not in the record; what a task was made with
@@ -555,15 +555,15 @@ Over the API, each change in the record, by the person (`named_agent.add`, `name
 
 | Request | What it does |
 |---|---|
-| `GET /api/agents` | The named agents of the built-in organization: `agents`, each an agent as `id`, `name`, `about`, `kind`, `account`, `model`, `effort`, `mode`, `tools` and `instructions`, with its `file` and `ok: true`; one that cannot be used is there as only `id`, `file`, `ok: false` and `problem`, saying why; with the `org` whose agents these are, the `folder`, the `kinds` (each kind's word and name) and the `modes` |
-| `GET /api/agents?project=N` | The same of the named agents a task on project N can be started as: those of its [organization](#organizations) |
-| `POST /api/agents` | Make one: `{"name", "about", "kind", "account", "model", "effort", "mode", "tools", "messages", "instructions"}`, `tools` a list of ids, `messages` one of `both`, `send`, `receive`, `off` (empty is `both`). `name` and `kind` are needed; the others may be left out and are then empty |
-| `POST /api/agents/ID` | Change one, `ID` being its id; a key left out is emptied, except `account`, which stays while its `kind` stays, `tools`, which stays whatever the kind, and `messages`, which stays too when left out or `null`, so a page that does not know it widens nothing (a value that is not a word is refused). An `id` in the JSON is not read. The answer says `same` when the file would not change |
-| `POST /api/agents/ID/remove` | Take one out: its file is removed and the record keeps its whole text |
+| `GET /api/orgs/ORG/agents` | The named agents of organization `ORG` (`default` for the built-in one): `agents`, each an agent as `id`, `name`, `about`, `kind`, `account`, `model`, `effort`, `mode`, `tools` and `instructions`, with its `file` and `ok: true`; one that cannot be used is there as only `id`, `file`, `ok: false` and `problem`, saying why; with the `org` whose agents these are, the `folder`, the `kinds` (each kind's word and name) and the `modes` |
+| `GET /api/projects/N/agents` | The same of the named agents a task on project N can be started as: those of its [organization](#organizations) |
+| `POST /api/orgs/ORG/agents` | Make one: `{"name", "about", "kind", "account", "model", "effort", "mode", "tools", "messages", "instructions"}`, `tools` a list of ids, `messages` one of `both`, `send`, `receive`, `off` (empty is `both`). `name` and `kind` are needed; the others may be left out and are then empty |
+| `POST /api/orgs/ORG/agents/ID` | Change one, `ID` being its id; a key left out is emptied, except `account`, which stays while its `kind` stays, `tools`, which stays whatever the kind, and `messages`, which stays too when left out or `null`, so a page that does not know it widens nothing (a value that is not a word is refused). An `id` in the JSON is not read. The answer says `same` when the file would not change |
+| `POST /api/orgs/ORG/agents/ID/remove` | Take one out: its file is removed and the record keeps its whole text |
 
 A new agent's id is made from its `name`: lower-case letters, digits and dashes, at most 40 characters, and when a
 file of that name is already there, `-2`, `-3` and so on. Every answer that gives an agent holds the whole of it
-under `agent`, as `GET /api/agents` lists it, without `file` and `ok`; the change in the record is made beside that.
+under `agent`, as `GET /api/orgs/ORG/agents` lists it, without `file` and `ok`; the change in the record is made beside that.
 A `.md` file in the folder that cannot be used is listed too, with `ok: false` and the `problem`: one whose name is
 not lower-case letters, digits and dashes, one too long to be a named agent, one that cannot be read, one that does
 not parse, and one whose account or a tool is not in the settings file.
@@ -611,7 +611,7 @@ tools: [docs, search]
 ```
 
 The file holds nothing else of a tool: no program, no address. An id that is not a table of this machine's settings
-leaves that agent out, with what is wrong said (`GET /api/agents`, `GET /api/mcp`, `workroom config orgs`), as a
+leaves that agent out, with what is wrong said (`GET /api/orgs/ORG/agents`, `GET /api/mcp`, `workroom config orgs`), as a
 missing account does. The task keeps the ids its agent had when it was made; what each id is comes from the settings
 as they are when a turn starts. A task whose tool has gone from the settings, or whose program is not there, does not
 start: it is not run with fewer tools than its agent names.

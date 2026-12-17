@@ -302,6 +302,8 @@ impl Engine {
             // they get as the files are now.
             "workflow": workflow,
             "workflow_now": workflow_now,
+            // The word a workflow's schedule names this project by, if it has one.
+            "intake": s.project_intakes().remove(&dir),
             "path": dir,
             "allowed": self.project_allowed(project_id)?,
             "file": s.path.as_ref().map(|p| p.display().to_string()),
@@ -315,12 +317,25 @@ impl Engine {
 
     /// Give a project its own value of a setting, or take it out so the project has the one every project has.
     /// Checked as the next start would check it, written to the file and to the record.
+    ///
+    /// Three more keys of the project's table are changed here too, each with its own checks and its own entry in
+    /// the record: `org`, the organization it is in (`project.org`), `workflow`, the one its new tasks get
+    /// (`project.workflow`), and `intake`, the word schedules name it by (`project.intake`). They are not
+    /// `PROJECT_KEYS`: none changes what an agent can reach or do.
     pub fn change_project_setting(
         self: &Arc<Self>,
         project_id: i64,
         key: &str,
         value: Option<&str>,
     ) -> R<Value> {
+        match key {
+            settings::PROJECT_ORG => return self.set_project_org(project_id, value.unwrap_or("")),
+            settings::PROJECT_WORKFLOW => {
+                return self.set_project_workflow(project_id, value.unwrap_or(""))
+            }
+            settings::PROJECT_INTAKE => return self.set_project_intake(project_id, value),
+            _ => {}
+        }
         let project = self.row("projects", project_id)?;
         let dir = project["path"].as_str().unwrap_or("").to_string();
         // An empty rule is no rule of its own: the project has the one every project has.
@@ -329,8 +344,11 @@ impl Engine {
             return Err(no(
                 400,
                 format!(
-                    "{key} is not a setting a project can have of its own ({})",
-                    PROJECT_KEYS.join(", ")
+                    "{key} is not a setting a project can have of its own ({}, {}, {}, {})",
+                    PROJECT_KEYS.join(", "),
+                    settings::PROJECT_ORG,
+                    settings::PROJECT_WORKFLOW,
+                    settings::PROJECT_INTAKE,
                 ),
             ));
         }
@@ -377,6 +395,47 @@ impl Engine {
             said.push("Agents may now do more than \"Before you start\" said when you accepted it, so it asks you again before the next agent starts.".into());
         }
         view["said"] = json!(said.join(" "));
+        Ok(view)
+    }
+
+    /// Give a project the word a workflow's schedule names it by (`intake = "WORD"` in its table), or (none) take
+    /// it away, as `workroom config project DIR set intake WORD` does.
+    fn set_project_intake(self: &Arc<Self>, project_id: i64, word: Option<&str>) -> R<Value> {
+        let project = self.row("projects", project_id)?;
+        if project["kind"] == super::chats::CHATS {
+            return Err(no(400, "quick chats are not made by a schedule"));
+        }
+        let dir = project["path"].as_str().unwrap_or("").to_string();
+        let new = word.map(str::trim).filter(|w| !w.is_empty());
+        if let Some(w) = new.filter(|w| !crate::workflows::word_ok(w)) {
+            return Err(no(
+                400,
+                format!("{w:?} is not a word: a lower-case letter, then lower-case letters, digits and dashes"),
+            ));
+        }
+        let _one = lock(&SAVING_SETTINGS);
+        let before = Settings::load().map_err(unusable)?;
+        let was = before.project_intakes().remove(&dir);
+        if was.as_deref() == new {
+            return self.project_settings_view(project_id);
+        }
+        let mut after = before.clone();
+        after.put_project_intake(&dir, new);
+        self.save_settings(
+            &before,
+            &after,
+            SettingsChange {
+                check_key: None,
+                action: "project.intake",
+                subject: &format!("project/{project_id}"),
+                detail: json!({"project": dir, "intake": new, "was": was}),
+            },
+        )?;
+        let mut view = self.project_settings_view(project_id)?;
+        view["said"] = json!(match new {
+            Some(w) => format!("A schedule of this project's organization that says `project: {w}` makes its items in this project. Schedules fire only while intake.schedules is on."),
+            None => "No schedule names this project now.".to_string(),
+        });
         Ok(view)
     }
 }

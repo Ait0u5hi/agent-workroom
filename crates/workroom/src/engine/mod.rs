@@ -133,6 +133,37 @@ pub fn no(status: u16, text: impl Into<String>) -> Refusal {
     }
 }
 
+// The statuses of a refusal, by what is wrong (docs/architecture.md, "The HTTP API's answers"):
+// - 400 (`bad_input`): the request itself is wrong: its body, its query, an id in its path that is not a number, or
+//   a thing its body or query names that is not there.
+// - 404 (`not_found`): the thing its path names is not there, or the path is no request of the API.
+// - 409 (`conflict`): the request is right, but cannot be done as things are now: a name taken, a thing in use, a
+//   file that cannot be used.
+
+/// The thing a request's path names is not there: "there is no KIND ID", with a text id in quotes.
+pub fn not_found(kind: &str, id: impl std::fmt::Debug) -> Refusal {
+    no(404, format!("there is no {kind} {id:?}"))
+}
+
+/// The request is wrong as it was sent: its body, its query, or a thing either names that is not there.
+pub fn bad_input(text: impl Into<String>) -> Refusal {
+    no(400, text)
+}
+
+/// The request cannot be done as things are now.
+pub fn conflict(text: impl Into<String>) -> Refusal {
+    no(409, text)
+}
+
+/// A refusal of a thing that the request's body or query named, not its path: not there is a wrong request (400),
+/// not a missing address (404). Every other refusal is as it was.
+pub fn named_in_body(r: Refusal) -> Refusal {
+    match r.status {
+        404 => Refusal { status: 400, ..r },
+        _ => r,
+    }
+}
+
 /// A task's state and note, written: the step a task on the built-in workflow is in follows its state.
 fn task_state(c: &Connection, task_id: i64, state: &str, note: &str) -> Result<(), String> {
     db::exec(
@@ -715,7 +746,7 @@ impl Engine {
                 params![id],
             )
         })?
-        .ok_or_else(|| no(404, format!("no such entry in {table}: {id}")))
+        .ok_or_else(|| not_found(table.strip_suffix('s').unwrap_or(table), id))
     }
 
     fn set_task(&self, task_id: i64, state: &str, note: &str) {
@@ -1362,7 +1393,7 @@ impl Engine {
                 composer::queued_in(c, task_id)?,
             ))
         })?;
-        let mut task = task.ok_or_else(|| no(404, format!("no such entry in tasks: {task_id}")))?;
+        let mut task = task.ok_or_else(|| not_found("task", task_id))?;
         // A turn its account's usage limit cut starts again by itself at this time; the page says so, not "failed".
         task["resumes_at"] = self
             .db(|c| {
@@ -1690,6 +1721,28 @@ fn names_the_page(host: &str, port: u16, started: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refusals_say_what_is_missing_one_way_and_by_where_it_was_named() {
+        let task = not_found("task", 5);
+        assert_eq!(
+            (task.status, task.text.as_str()),
+            (404, "there is no task 5")
+        );
+        let org = not_found("organization", "news");
+        assert_eq!(
+            (org.status, org.text.as_str()),
+            (404, "there is no organization \"news\"")
+        );
+        // Named in the body, not the path: a wrong request.
+        let in_body = named_in_body(not_found("project", 9));
+        assert_eq!(
+            (in_body.status, in_body.text.as_str()),
+            (400, "there is no project 9")
+        );
+        assert_eq!(named_in_body(conflict("in use")).status, 409);
+        assert_eq!(bad_input("x").status, 400);
+    }
 
     #[test]
     fn the_walls_settings_are_private_and_written_beside_their_folder() {

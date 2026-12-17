@@ -175,9 +175,9 @@ def workflows(base, others):
         h.ok("POST", "/api/orgs/default/workflows/build/layout", {"positions": {"todo": {"x": 5, "y": 6}}})
 
         # Which workflow a task gets: the one it names, the project's, the organization's default.yaml, the built-in one.
-        status, said = h.call("POST", f"/api/projects/{pb}/workflow", {"workflow": "nobody"})
-        check(status == 404 and "no workflow" in said.get("error", "") and not cfg.exists(), "a project does not name a workflow that is not there", str(said))
-        v = h.ok("POST", f"/api/projects/{pb}/workflow", {"workflow": "build"})
+        status, said = h.call("POST", f"/api/projects/{pb}/settings", {"key": "workflow", "value": "nobody"})
+        check(status == 400 and "no workflow" in said.get("error", "") and not cfg.exists(), "a project does not name a workflow that is not there (named in the body: 400)", str(said))
+        v = h.ok("POST", f"/api/projects/{pb}/settings", {"key": "workflow", "value": "build"})
         state = {p["id"]: p for p in h.ok("GET", "/api/state")["projects"]}
         check((v["workflow"], v["workflow_now"]) == ("build", "build") and 'workflow = "build"' in cfg.read_text() and state[pb]["own_settings"] == []
               and h.ok("GET", f"/api/projects/{pa}/settings")["workflow_now"] == "simple" and h.ok("GET", "/api/orgs/default/workflows/build")["projects"] == [pb],
@@ -313,7 +313,7 @@ def workflows(base, others):
         status, said = h.call("POST", "/api/orgs/default/workflows/simple/remove")
         status2, said2 = h.call("POST", "/api/orgs/default/workflows/simple", {"text": WORKFLOW})
         check(status == 409 and status2 == 409 and "built-in" in said.get("error", "") and "built-in" in said2.get("error", ""), "the built-in workflow is neither removed nor changed", f"{said} {said2}")
-        v = h.ok("POST", f"/api/projects/{pb}/workflow", {"workflow": ""})
+        v = h.ok("POST", f"/api/projects/{pb}/settings", {"key": "workflow", "value": ""})
         check(v["workflow"] is None and v["workflow_now"] == "default" and "workflow" not in cfg.read_text(), "a project that names none gets its organization's default again", cfg.read_text())
         removed = h.ok("POST", "/api/orgs/default/workflows/build/remove")
         check(not (folder / "build.yaml").exists() and not (folder / ".layout").exists() and "keep the version" in removed["said"]
