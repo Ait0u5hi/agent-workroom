@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The page's record check, every 20 seconds, works out only the entries added since the last check that found the
+  record intact, when every earlier byte and anchor is unchanged; otherwise it checks everything, as before. Its answer
+  is the same either way. At 100,000 entries a check took about a second and held writes back meanwhile.
 - `agent.fallback` lists accounts in order. An item whose account reaches its usage limit goes on at once with the
   next account of the list that does not rest, in a new conversation in the same work, and the record and the item
   say so. Off by default, when an item waits for its account's reset. This reverses "Workroom never moves work
