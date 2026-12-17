@@ -15,7 +15,7 @@ def harder(base, others):
     h = Workroom(home, {"WORKROOM_AGENT_EGRESS": f"127.0.0.1:{port}"}).start(); others.append(h)
     project = h.ok("POST", "/api/projects", {"path": str(repo)})
     shared = {}
-    new = lambda title, prompt, mode="accept-edits", proj=None: h.ok("POST", "/api/tasks", {"project_id": (proj or project)["id"], "title": title, "prompt": prompt, "mode": mode})["id"]
+    new = lambda title, prompt, mode="accept-edits", proj=None: h.new_task((proj or project)["id"], prompt, title=title, mode=mode)
 
 
     def part1():
@@ -231,8 +231,7 @@ def harder(base, others):
         home3, repo3 = base / "h3", new_repo(base / "repo3")
         h3 = Workroom(home3, {"WORKROOM_AGENT_PROGRAM": str(noread)}).start(); others.append(h3)
         p3 = h3.ok("POST", "/api/projects", {"path": str(repo3)})
-        t = h3.ok("POST", "/api/tasks", {"project_id": p3["id"], "title": "Does not read", "prompt": "x" * 400_000})["id"]
-        h3.ok("POST", f"/api/tasks/{t}/start")
+        t = h3.new_task(p3["id"], "x" * 400_000, title="Does not read", start=True)
         time.sleep(1.0)
         began = time.time()
         status, _ = h3.call("POST", f"/api/tasks/{t}/stop")
@@ -259,8 +258,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         def look(h4, tid_title):
             p4 = h4.ok("GET", "/api/state")["projects"]
             pid = p4[0]["id"] if p4 else h4.ok("POST", "/api/projects", {"path": str(repo4)})["id"]
-            t = h4.ok("POST", "/api/tasks", {"project_id": pid, "title": tid_title, "prompt": f"bash sh wall.sh /opt/workroom/wall/workroom {home4}/login"})["id"]
-            h4.ok("POST", f"/api/tasks/{t}/start")
+            t = h4.new_task(pid, f"bash sh wall.sh /opt/workroom/wall/workroom {home4}/login", title=tid_title, start=True)
             v = answer_all(h4, t)
             wt = pathlib.Path(v["task"]["worktree"])
             return t, v, (wt / "seen.json").read_text(), (wt / "seen.txt").read_text().splitlines()
@@ -315,8 +313,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
             h6 = Workroom(home6, env).start(); others.append(h6)
             p6 = h6.ok("GET", "/api/state")["projects"]
             pid = p6[0]["id"] if p6 else h6.ok("POST", "/api/projects", {"path": str(repo6)})["id"]
-            t = h6.ok("POST", "/api/tasks", {"project_id": pid, "title": title, "prompt": "bash sh tool.sh"})["id"]
-            h6.ok("POST", f"/api/tasks/{t}/start")
+            t = h6.new_task(pid, "bash sh tool.sh", title=title, start=True)
             v = answer_all(h6, t)
             said = record_of(h6, t, "session.sandbox")[0]["tools"]
             h6.kill(signal.SIGTERM)
@@ -334,7 +331,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(said == [f"tools: {kit / 'tool'}, read-only at /opt/workroom/tools/1"], "the record says which tool folders the sandbox showed", str(said))
         # a folder that goes away while Workroom runs: the next turn says what to do, and runs once the folder is back
         h6 = Workroom(home6, {"WORKROOM_AGENT_TOOLS": str(kit / "tool")}).start(); others.append(h6)
-        t = h6.ok("POST", "/api/tasks", {"project_id": 1, "title": "Gone", "prompt": "say hello"})["id"]
+        t = h6.new_task(1, "say hello", title="Gone")
         (kit / "tool").rename(kit / "away")
         status, said = h6.call("POST", f"/api/tasks/{t}/start")
         check(status == 409 and "WORKROOM_AGENT_TOOLS" in said["error"] and "start the program again" in said["error"], "a tool folder that is gone stops the turn with words to act on", str(said))
@@ -351,8 +348,8 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
     def part17():
         """a merge takes the commit the person looked at"""
         h2 = others[-1]
-        t = h2.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Seen", "prompt": "writenow seen.txt seen"})["id"]
-        h2.ok("POST", f"/api/tasks/{t}/start"); h2.wait(t, idle)
+        t = h2.new_task(project["id"], "writenow seen.txt seen", title="Seen", start=True)
+        h2.wait(t, idle)
         seen = h2.ok("GET", f"/api/tasks/{t}/diff")["head"]
         h2.ok("POST", f"/api/tasks/{t}/prompt", {"text": "writenow unseen.txt unseen"}); h2.wait(t, idle)
         status, data = h2.call("POST", f"/api/tasks/{t}/merge", {"anyway": True, "head": seen})
@@ -367,8 +364,8 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         (repo7 / "CLAUDE.md").write_text("project-rule-one\n"); git(repo7, "add", "-A"); git(repo7, "commit", "-q", "-m", "rules")
         h7 = Workroom(home7).start(); others.append(h7)
         p7 = h7.ok("POST", "/api/projects", {"path": str(repo7)})["id"]
-        t = h7.ok("POST", "/api/tasks", {"project_id": p7, "title": "Rules", "prompt": "argv\nwritenow CLAUDE.md task-rule-two"})["id"]
-        h7.ok("POST", f"/api/tasks/{t}/start"); v = h7.wait(t, idle)
+        t = h7.new_task(p7, "argv\nwritenow CLAUDE.md task-rule-two", title="Rules", start=True)
+        v = h7.wait(t, idle)
         first = [x for x in says(v) if x.startswith("args: ")]
         h7.ok("POST", f"/api/tasks/{t}/prompt", {"text": "argv"}); v = h7.wait(t, idle)
         second = [x for x in says(v) if x.startswith("args: ")][len(first):]
@@ -376,16 +373,16 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               "an agent is given the project's CLAUDE.md as the task's worktree has it: the base branch's at first, and the task's own once the task changed it", str(second)[-300:])
 
         # killed in the middle of a turn: what comes back goes through the same checks as at a turn's end
-        t = h7.ok("POST", "/api/tasks", {"project_id": p7, "title": "Killed with a token", "prompt": "leak leak.txt\nwritenow good.txt good\nsleep 120"})["id"]
-        h7.ok("POST", f"/api/tasks/{t}/start"); h7.wait(t, lambda v: any(e["kind"] == "tool_result" for e in v["events"]))
+        t = h7.new_task(p7, "leak leak.txt\nwritenow good.txt good\nsleep 120", title="Killed with a token", start=True)
+        h7.wait(t, lambda v: any(e["kind"] == "tool_result" for e in v["events"]))
         h7.kill(); h8 = Workroom(home7).start(); others.append(h8)
         v = h8.task(t); wt = pathlib.Path(v["task"]["worktree"])
         check((wt / "good.txt").exists() and not (wt / "leak.txt").exists() and git(wt, "ls-files", "leak.txt") == "" and v["turns"][-1]["commit_sha"] != "",
               "after a kill, a file that holds a token is not kept and not committed either", str(v["turns"][-1]))
 
         # and a conflict that was not resolved yet is not committed
-        t = h8.ok("POST", "/api/tasks", {"project_id": p7, "title": "Killed in a conflict", "prompt": "writenow caf\u00e9.txt task-side"})["id"]
-        h8.ok("POST", f"/api/tasks/{t}/start"); v = h8.wait(t, idle); wt = pathlib.Path(v["task"]["worktree"])
+        t = h8.new_task(p7, "writenow caf\u00e9.txt task-side", title="Killed in a conflict", start=True)
+        v = h8.wait(t, idle); wt = pathlib.Path(v["task"]["worktree"])
         (repo7 / "caf\u00e9.txt").write_text("main-side\n"); git(repo7, "add", "-A"); git(repo7, "commit", "-q", "-m", "same file")
         before = git(wt, "rev-parse", "HEAD")
         h8.ok("POST", f"/api/tasks/{t}/update"); v = h8.wait(t, idle)
@@ -403,7 +400,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         home0, repo0 = base / "h0", new_repo(base / "repo0")
         h0 = Workroom(home0, accept=False).start(); others.append(h0)
         pid = h0.ok("POST", "/api/projects", {"path": str(repo0)})["id"]
-        t = h0.ok("POST", "/api/tasks", {"project_id": pid, "title": "Early", "prompt": "say hello"})["id"]
+        t = h0.new_task(pid, "say hello", title="Early")
         status, said = h0.call("POST", f"/api/tasks/{t}/start")
         check(status == 409 and "Before you start" in said.get("error", ""), "no agent starts before \"Before you start\" is accepted", str(said))
         check(not (home0 / "worktrees" / f"t{t}").exists(), "and nothing was made for it in the project")
@@ -884,8 +881,8 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(w.ok("GET", "/api/state")["agent"]["rules"] == {"edits": "allow", "commands": "deny", "other_tools": "ask", "read_commands": "ask"},
               "the page is told the rules")
         pid = w.ok("POST", "/api/projects", {"path": str(repo22)})["id"]
-        t = w.ok("POST", "/api/tasks", {"project_id": pid, "title": "Rules", "prompt": "write a.txt hello\nbash echo ran > b.txt\nsay done"})["id"]
-        w.ok("POST", f"/api/tasks/{t}/start"); v = w.wait(t, idle)
+        t = w.new_task(pid, "write a.txt hello\nbash echo ran > b.txt\nsay done", title="Rules", start=True)
+        v = w.wait(t, idle)
         answers = {(e["data"]["tool"], e["data"]["decision"], e["data"]["by"]) for e in v["events"] if e["kind"] == "answer"}
         wt = pathlib.Path(v["task"]["worktree"])
         check(("Write", "allow", "rule") in answers and ("Bash", "deny", "rule") in answers and not v["permissions"]
@@ -958,8 +955,8 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               and st[po]["own_settings"] == [] and st[po]["agent"]["rules"]["commands"] == "ask" and st[po]["agent"]["network"] == [],
               "the page is told each project's own settings and what its agents run with", json.dumps(st)[:500])
         prompt = "bash echo ran > b.txt\nsay done"
-        tg = w.ok("POST", "/api/tasks", {"project_id": pg, "title": "Game", "prompt": prompt})["id"]
-        w.ok("POST", f"/api/tasks/{tg}/start"); v = w.wait(tg, idle)
+        tg = w.new_task(pg, prompt, title="Game", start=True)
+        v = w.wait(tg, idle)
         answers = {(e["data"]["tool"], e["data"]["decision"], e["data"]["by"]) for e in v["events"] if e["kind"] == "answer"}
         notes = [e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"]
         check(("Bash", "allow", "rule") in answers and not v["permissions"] and (pathlib.Path(v["task"]["worktree"]) / "b.txt").exists(),
@@ -970,8 +967,8 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         v = w.wait(tg, lambda v: v.get("check") and v["check"]["by"] == "person" and v["check"]["state"] != "running")
         check(v["check"]["state"] == "passed" and "hello from the project tools" in v["check"].get("output", ""),
               "the project's check runs with the project's own tool folders", json.dumps(v["check"])[:400])
-        to = w.ok("POST", "/api/tasks", {"project_id": po, "title": "Other", "prompt": prompt})["id"]
-        w.ok("POST", f"/api/tasks/{to}/start"); v = w.wait(to, lambda v: v["permissions"])
+        to = w.new_task(po, prompt, title="Other", start=True)
+        v = w.wait(to, lambda v: v["permissions"])
         notes = [e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"]
         check(v["permissions"][0]["tool"] == "Bash" and any("Network: none" in n for n in notes),
               "in another project the same command asks, and there is no network", str(notes)[-400:])
@@ -1014,8 +1011,8 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         w = Workroom(base / "h28", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(w)
         pid, url = w.proc.pid, w.url
         p = w.ok("POST", "/api/projects", {"path": str(repo)})["id"]
-        t = w.ok("POST", "/api/tasks", {"project_id": p, "title": "Slow", "prompt": "sleep 4\nsay done", "mode": "accept-edits"})["id"]
-        w.ok("POST", f"/api/tasks/{t}/start"); w.wait(t, lambda v: v["task"]["state"] == "working" and any(x["state"] == "running" for x in v["turns"]))
+        t = w.new_task(p, "sleep 4\nsay done", title="Slow", mode="accept-edits", start=True)
+        w.wait(t, lambda v: v["task"]["state"] == "working" and any(x["state"] == "running" for x in v["turns"]))
         status, d = w.call("POST", "/api/restart")
         check(status == 409 and "working in “Slow”" in d.get("error", "") and f"T{t}" not in d.get("error", ""),
               "a restart is refused while an agent works, and names the task by its title", str(d))
@@ -1150,8 +1147,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         # Set to ask, a command that only reads is a command like any other.
         a = Workroom(base / "h32b", {"WORKROOM_RULES_READ_COMMANDS": "ask"}).start(); others.append(a)
         p = a.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo32b"))})["id"]
-        t = a.ok("POST", "/api/tasks", {"project_id": p, "title": "Asks", "mode": "ask", "prompt": "bash ls"})["id"]
-        a.ok("POST", f"/api/tasks/{t}/start")
+        t = a.new_task(p, "bash ls", title="Asks", mode="ask", start=True)
         v = a.wait(t, lambda v: v["permissions"])
         check(a.ok("GET", "/api/state")["agent"]["rules"]["read_commands"] == "ask" and v["permissions"][0]["input"]["command"] == "ls",
               "with rules.read_commands set to ask, a command that only reads asks", str(v["permissions"]))

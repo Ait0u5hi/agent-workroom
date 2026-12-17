@@ -4,9 +4,9 @@ import { CHAT_WORDS } from "../lib/chats";
 import { Markdown } from "../lib/Markdown";
 import { useEffect, useRef, useState } from "react";
 import { act, api } from "../lib/api";
-import { ago, agentName, capital, local, ordinal } from "../lib/words";
+import { agentName, capital, local, ordinal } from "../lib/words";
 import { toast } from "../shell/toast";
-import { useNow } from "../lib/time";
+import { ago, useNow } from "../lib/time";
 
 const EDIT_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
 export const COMMAND_TOOLS = ["Bash", "acp:execute"];

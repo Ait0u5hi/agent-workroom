@@ -244,8 +244,7 @@ def intake(base, others):
               "the agent is told the step's own prompt first and the request's body inside its fence", told[0][:300] if told else "")
 
         # An agent's sandbox is not shown where the keys are kept.
-        peek = h.ok("POST", "/api/tasks", {"project_id": pa, "title": "Peek", "prompt": f"bash cat {kfile}; ls {kfile.parent}"})["id"]
-        h.ok("POST", f"/api/tasks/{peek}/start")
+        peek = h.new_task(pa, f"bash cat {kfile}; ls {kfile.parent}", title="Peek", start=True)
         answer_all(h, peek)
         seen = json.dumps(h.wait(peek, idle))
         check(secret not in seen and secret[6:] not in seen and "No such file or directory" in seen,

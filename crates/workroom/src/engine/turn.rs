@@ -1762,8 +1762,8 @@ impl Engine {
     }
 
     /// Whether a task that was merged and reopened holds nothing beyond what was merged: no commit since it started again
-    /// from the base, no merge under way, nothing left uncommitted, and no message
-    /// waiting.
+    /// from the base, no merge under way, nothing left uncommitted but build output its commits leave out (a
+    /// `__pycache__` a test run wrote: the same rule as tidying a merged task's worktree), and no message waiting.
     fn nothing_since_merge(&self, task_id: i64) -> bool {
         let Ok(task) = self.row("tasks", task_id) else {
             return false;
@@ -1774,7 +1774,7 @@ impl Engine {
             && !base.is_empty()
             && worktree::head(wt).is_ok_and(|h| h == base)
             && worktree::merge_head(wt).is_none()
-            && worktree::uncommitted(wt).is_ok_and(|n| n == 0)
+            && worktree::uncommitted_work(wt).is_ok_and(|n| n == 0)
             // A message that waits goes next, into a task that is open.
             && self.queued(task_id).is_ok_and(|q| q.is_empty())
     }

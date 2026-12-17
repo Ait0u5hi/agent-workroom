@@ -7,7 +7,7 @@ request and a question, send a follow-up, read the diff, merge; two tasks at onc
 stop; kill the program and start it again; resume. After each part it reads what is on disk (the project folder, the
 worktrees, the processes, the record) and not only what the API says.
 
-usage: flow.py WORKROOM [--keep] [--jobs N] [--only PART]     exit 0 = every check held; the last line is the count
+usage: flow.py WORKROOM [--keep] [--jobs N] [--only PART|walk]     exit 0 = every check held; the last line is the count
        --jobs N runs the later parts N - 1 at a time beside the first walk, each in a process and a Workroom of its own.
        `workroom-fence` must lie beside WORKROOM.
 """
@@ -60,14 +60,16 @@ def main():
     home, repo = base / "h", new_repo(base / "repo")
     h = Workroom(home)
     others = []
-    # `--only NAME` runs one of the later parts alone, for whoever is working on it.
+    # `--only NAME` runs one part alone, for whoever is working on it: one of the later parts, or `walk`, the first
+    # walk with the adding part that goes on from it.
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
     try:
-        if only:
+        if only and only != "walk":
             globals()[only](base, others)
             return report(base)
         jobs = int(sys.argv[sys.argv.index("--jobs") + 1]) if "--jobs" in sys.argv else 1
-        beside = in_parallel(LATER, jobs - 1) if jobs > 1 else None
+        parts = [] if only else LATER
+        beside = in_parallel(parts, jobs - 1) if jobs > 1 else None
         h.start()
         flow(h, home, repo)
         adding(h, base, home, repo)
@@ -75,7 +77,7 @@ def main():
             for part in beside:
                 part.result()
         else:
-            for part in LATER:
+            for part in parts:
                 globals()[part](base, others)
     finally:
         for one in [h] + others:

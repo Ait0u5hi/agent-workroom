@@ -20,7 +20,7 @@ def step_options(base, others):
         git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "the project's instructions")
         pa = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
         row = lambda task: h.task(task)["task"]
-        new = lambda title, workflow, prompt="say hi": h.ok("POST", "/api/tasks", {"project_id": pa, "title": title, "prompt": prompt, "workflow": workflow})["id"]
+        new = lambda title, workflow, prompt="say hi": h.new_task(pa, prompt, title=title, workflow=workflow)
         move = lambda task, step: h.ok("POST", f"/api/tasks/{task}/move", {"step": step})
         at = lambda step: (lambda v: v["task"]["step"] == step and rested(v))
         prompts_of = lambda v: [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"]
@@ -193,8 +193,7 @@ def step_options(base, others):
         # A sandbox kept between an item's turns holds the work as it was handed in, and as the agent's own turns
         # left it. When the branch moves by hand between turns, the next turn gets a new one: the commit it is said
         # to start on is one its agent sees, so an outcome tied to that commit is about work the agent had.
-        kt = h.ok("POST", "/api/tasks", {"project_id": pa, "title": "Kept sandbox", "prompt": "writenow kept.txt one", "mode": "accept-edits"})["id"]
-        h.ok("POST", f"/api/tasks/{kt}/start")
+        kt = h.new_task(pa, "writenow kept.txt one", title="Kept sandbox", mode="accept-edits", start=True)
         v = h.wait(kt, idle, secs=60)
         wtk = pathlib.Path(v["task"]["worktree"])
         (wtk / "by-hand.txt").write_text("committed by hand\n")

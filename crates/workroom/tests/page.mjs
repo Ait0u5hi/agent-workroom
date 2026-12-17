@@ -378,7 +378,7 @@ try {
   await b.until("/other_tools = \"deny\"/.test(document.querySelector('#su-file').textContent)", "the rule to be saved");
   ok(/other_tools = "deny"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "a rule chosen in setup is saved to the settings file");
   await b.click("#su-next"); await b.wait("#su-egress", 5000);
-  await b.type("#su-egress", "example.org"); await b.click("#su-egress-add"); await b.wait("#su-network [data-host='example.org:443']", 5000);
+  await b.type("#su-egress", "example.org"); await b.click("#su-egress-add"); await b.wait("#su-network [data-item='example.org:443']", 5000);
   ok(/agent\.egress = "example\.org:443"/.test(await b.text("#su-file")) && /wins over the file/.test(await b.text("#su-network")) && !/\bnull\b/.test(await b.text("#su-network")), "the network step adds a place to the list, and says what wins over the file", await b.text("#su-network"));
   await shot("setup-network.png");
   await b.click("#su-next"); await b.until("/You have accepted this/.test(document.querySelector('#su-consent').textContent) && !document.querySelector('#su-consent-later').hidden", "the consent step");

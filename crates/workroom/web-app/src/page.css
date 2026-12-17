@@ -741,7 +741,7 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 .su-rule:first-child { border-top:0; }
 .su-rule select { min-width:150px; }
 .warn-text { color:var(--warn); }
-.su-hosts { gap:8px; }
+#su-network .setting-list { align-items:stretch; max-width:none; } #su-network .setting-list .chips { justify-content:flex-start; gap:8px; } #su-network .setting-list input { flex:1; width:auto; }
 .chip.host { color:var(--wb-ink); font-family:var(--mono); font-size:12px; padding:3px 4px 3px 10px; }
 .chip.host .x { border:0; background:none; color:var(--wb-muted); padding:0 6px; font-size:14px; line-height:1; }
 .chip.host .x:hover { color:var(--bad); }

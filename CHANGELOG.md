@@ -33,6 +33,18 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   carry out there, so it reads and reports, and the task keeps plan mode for the next step that writes. A plan request
   that comes in such a step all the same says the agent can only read here ("Go on, reading only"), not that it will
   make changes, and letting it go on switches no mode.
+- A finished task asked something stays finished when its turn leaves only build output that commits leave out (a
+  `__pycache__` a test run wrote); it no longer waits on you with nothing to merge.
+- A project's folder can be typed from your home folder (`~/code/app`) in Add a project and in setup, as the folder
+  list already took it. When two folders are checked one after the other, the answer for the last one is the one
+  shown, however slowly the first comes back.
+- The first-project check's command for taking committed build output out of git puts `--` before the folder, so a
+  folder whose name starts with a dash is not read as an option.
+- A second step or workflow with a long name gets an id of at most 40 characters, which the program takes, instead
+  of one it refused on saving.
+- Setup's first task follows the project's own rule on file edits, where it has one, as New task does.
+- A model server that answers with an impossible chunk size no longer stops the reading of its model list.
+
 - A schedule can be finished on the page: a schedule whose word no project of its organization carries offers to
   give the word to one of its projects (Schedules page), and a project's settings show and change its word under
   Schedules. Each schedule's row says where its items are made and whether that step starts on them, waits for you,

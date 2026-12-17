@@ -27,7 +27,7 @@ import { useOrgAgents } from "../lib/queries";
 import { queryClient } from "../lib/query";
 import { listenReread } from "../lib/soon";
 import { go, place, replace, useRoute } from "../lib/route";
-import { ago, hm } from "../lib/words";
+import { ago, hm } from "../lib/time";
 import { askedReading, PermissionCard, PLAN_TOOL, PlanCard, placeOf, QuestionCard } from "../task/Asks";
 import { Page } from "./Page";
 
