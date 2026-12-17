@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type Compon
 import { createPortal } from "react-dom";
 import {
   Bot, Building2, Check, ChevronsUpDown, Columns3, Gauge, KeyRound, Settings2, Timer, Workflow, Wrench, FolderGit2, FolderPlus, Inbox, LayoutDashboard, ListChecks, Menu, MessageSquare,
-  Moon, MoreHorizontal, Plus, Search, Settings as SettingsIcon, ShieldCheck, ShieldAlert, ScrollText, Sun, Users, Wand2,
+  Moon, MoreHorizontal, Plus, Megaphone, Search, Settings as SettingsIcon, ShieldCheck, ShieldAlert, ScrollText, Sun, Users, Wand2,
 } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupLabel, SidebarHeader,
@@ -25,6 +25,8 @@ import { isDark, setTheme } from "../lib/theme";
 import { stageOf, when } from "../lib/words";
 import { live, type LiveStatus } from "../live";
 import { StatePill, TaskView, type Tab } from "../task/TaskView";
+import { BellPhone, BellRow } from "./Bell";
+import { openNews, WhatsNew } from "./WhatsNew";
 import { useNoticeWaiting } from "./notify";
 import { checkRecord, recordSoon, useVerified } from "./record";
 import { Toast } from "./toast";
@@ -145,6 +147,7 @@ export function Shell() {
       {els.projectSettings && createPortal(<ProjectSettingsDialog />, els.projectSettings)}
       {els.consent && createPortal(<ConsentDialog />, els.consent)}
       {els.setup && createPortal(<Setup />, els.setup)}
+      <WhatsNew />
     </SidebarProvider>
   );
 }
@@ -160,6 +163,7 @@ function Top({ st, projectName }: { st: any; projectName: (id: number) => string
       <WallButton st={st} />
       <RecordButton />
       <LiveChip />
+      <BellPhone />
     </header>
   );
 }
@@ -498,7 +502,8 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
             </div>
           </SidebarGroup>
         </SidebarContent>
-        <SidebarFooter className="border-t border-border/60 p-2">
+        <SidebarFooter className="gap-0.5 border-t border-border/60 p-2">
+          <BellRow />
           <Corner view={view} />
         </SidebarFooter>
       </div>
@@ -588,6 +593,7 @@ function Corner({ view }: { view: View }) {
             {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}{dark ? "Light" : "Dark"}
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => { logAction("account.setup"); setOpenMobile(false); openSetup(); }}><Wand2 className="size-4" />Run setup again</DropdownMenuItem>
+          <DropdownMenuItem id="news-open" onClick={() => { setOpenMobile(false); openNews(); }}><Megaphone className="size-4" />What’s new</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

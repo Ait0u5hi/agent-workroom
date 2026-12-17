@@ -972,6 +972,22 @@ impl Engine {
         in_event["dir"] = json!("in");
         self.emit(to, 0, "message", in_event);
         if let Some(why) = held_why {
+            let to_title = self
+                .row("tasks", to)
+                .ok()
+                .and_then(|t| t["title"].as_str().map(str::to_string))
+                .unwrap_or_default();
+            self.notice(notices::Notice {
+                key: format!("held-{id}"),
+                kind: "held",
+                task_id: to,
+                room_id: 0,
+                title: format!(
+                    "A message from {} to “{to_title}” is held for you",
+                    caller.name
+                ),
+                body: why.trim_start_matches("held: ").to_string(),
+            });
             return Ok((
                 json!({"id": id, "state": "held", "said": why}).to_string(),
                 None,

@@ -784,6 +784,7 @@ impl Engine {
                     "permission.ask",
                     json!({"session": sid, "permission": perm_id, "tool": tool, "what": clip(&title, 300)}),
                 );
+                self.notice_ask(task_id, perm_id, &tool, &clip(&title, 300));
             }
         }
     }

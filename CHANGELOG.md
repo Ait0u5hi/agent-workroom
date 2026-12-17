@@ -16,6 +16,14 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - Finish (`POST /api/tasks/N/merge`) now needs `head`, the commit you looked at, and answers 400 naming it when
   it is left out. Without it, whatever the branch held at that moment was merged, which may not be the change you
   read. The page always sends it.
+- What's new: a window that lists the changes you will notice, newest first, where things you knew have moved, and a
+  way to open each. After an update, one notification behind the bell tells what is new since the last start; the
+  window also opens from the ··· menu beside Settings. A new install is told nothing. API `GET /api/news`
+  (docs/notices.md).
+- Notifications: a bell above Settings (and in a phone's top bar) lists what happened, newest first, with a count of
+  what is unread: an item ready for you, an ask, a failed turn, a held message, a budget warning, an item a schedule
+  or webhook made, a team chat's round. Each opens what it tells of and stays until you clear it; what you have open
+  counts as read. API `/api/notices` (docs/notices.md).
 - Team chats: talk with two to six agents of an organization in one conversation. A message goes to the agents it
   @mentions, or to all of them in turn; each answers in a quick chat of its own, told what was said since it last
   spoke, and can ask a teammate by @mentioning it. A round ends when nobody else was asked, when you press Stop,
