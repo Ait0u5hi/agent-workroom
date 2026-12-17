@@ -7,7 +7,8 @@ request and a question, send a follow-up, read the diff, merge; two tasks at onc
 stop; kill the program and start it again; resume. After each part it reads what is on disk (the project folder, the
 worktrees, the processes, the record) and not only what the API says.
 
-usage: flow.py WORKROOM [--keep]       exit 0 = every check held; the last line is the count
+usage: flow.py WORKROOM [--keep] [--jobs N] [--only PART]     exit 0 = every check held; the last line is the count
+       --jobs N runs the later parts N - 1 at a time beside the first walk, each in a process and a Workroom of its own.
        `workroom-fence` must lie beside WORKROOM.
 """
 import json, os, pathlib, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
@@ -152,26 +153,17 @@ def main():
         if only:
             globals()[only](base, others)
             return report(base)
+        jobs = int(sys.argv[sys.argv.index("--jobs") + 1]) if "--jobs" in sys.argv else 1
+        beside = in_parallel(LATER, jobs - 1) if jobs > 1 else None
         h.start()
         flow(h, home, repo)
         adding(h, base, home, repo)
-        harder(base, others)
-        renewal(base, others)
-        accounts(base, others)
-        orgs(base, others)
-        workflows(base, others)
-        workflow_actions(base, others)
-        intake(base, others)
-        step_options(base, others)
-        review_example(base, others)
-        local_models(base, others)
-        budgets(base, others)
-        mcp_tools(base, others)
-        api_keys(base, others)
-        acp_flow(base, others)
-        hermes_flow(base, others)
-        messages(base, others)
-        prompt_files(base, others)
+        if beside is not None:
+            for part in beside:
+                part.result()
+        else:
+            for part in LATER:
+                globals()[part](base, others)
     finally:
         for one in [h] + others:
             if one.proc and one.proc.poll() is None:
@@ -185,6 +177,40 @@ def main():
         else:
             shutil.rmtree(base, ignore_errors=True)
     return report(base)
+
+
+# The parts after the first walk. Each starts a Workroom of its own, so each can also run alone (`--only NAME`).
+LATER = ["harder", "renewal", "accounts", "orgs", "workflows", "workflow_actions", "intake", "step_options", "review_example",
+         "local_models", "budgets", "mcp_tools", "api_keys", "acp_flow", "hermes_flow", "messages", "prompt_files"]
+# The slowest parts, started first when they run side by side: intake waits on the clock for whole minutes.
+SLOWEST = ["intake", "harder", "step_options", "messages"]
+
+
+def in_parallel(parts, jobs):
+    """Run `parts`, `jobs` at a time, each as its own `flow.py WORKROOM --only PART` beside the first walk, which goes on
+    in this process. Each part's lines are printed whole when it ends, and its checks are counted here. Returns one
+    future for each part."""
+    import concurrent.futures, threading
+    lock = threading.Lock()
+    order = [p for p in SLOWEST if p in parts] + [p for p in parts if p not in SLOWEST]
+    extra = ["--keep"] if "--keep" in sys.argv else []
+
+    def one(part):
+        global checks
+        began = time.time()
+        r = subprocess.run([sys.executable, __file__, WORKROOM, "--only", part, *extra], capture_output=True, text=True)
+        lines = r.stdout.splitlines()
+        with lock:
+            print(f"---- {part} ({time.time() - began:.0f} s)\n" + r.stdout + r.stderr, end="", flush=True)
+            checks += sum(1 for line in lines if line.startswith(("ok     ", "FAILED ")))
+            failed.extend(f"{part}: {line[7:]}" for line in lines if line.startswith("FAILED "))
+            if r.returncode != 0 and not any(line.startswith("FAILED ") for line in lines):
+                failed.append(f"{part}: ended with exit code {r.returncode} before any check failed")
+
+    pool = concurrent.futures.ThreadPoolExecutor(jobs)
+    futures = [pool.submit(one, p) for p in order]
+    pool.shutdown(wait=False)
+    return futures
 
 
 def report(base):
@@ -3331,9 +3357,12 @@ def step_options(base, others):
         who = "workflow:default/tied"
         moves_by = lambda task: [(e["detail"]["from"], e["detail"]["to"]) for e in entries(task, "task.move") if e["actor"] == who]
         running = lambda action: (lambda v: (v["workflow"]["running"] or {}).get("action") == action and v["task"]["worktree"] != "")
+        # An agent's turn takes the commit it starts on a moment after the step says it runs the agent: until the
+        # turn is there, a commit by hand is one the agent starts from, not one made under it.
+        started = lambda action: (lambda v: running(action)(v) and (action != "start_agent" or any(t["state"] == "running" for t in v["turns"])))
         def by_hand(task, action):
             """Commit on the item's branch by hand while `action` runs on it; the commits before and after."""
-            wt = pathlib.Path(h.wait(task, running(action))["task"]["worktree"])
+            wt = pathlib.Path(h.wait(task, started(action))["task"]["worktree"])
             before = head(wt)
             git(wt, "commit", "-q", "--allow-empty", "-m", "by hand, under the workflow")
             return wt, before, head(wt)
@@ -3759,6 +3788,16 @@ def local_models(base, others):
         status, said = h.call("POST", f"/api/tasks/{tp}/start")
         check(status == 409 and "Workroom's own page" in said.get("error", "") and not h.ok("GET", f"/api/tasks/{tp}")["turns"],
               "a task whose account's base_url is this page's own port does not start", f"{status} {said}"[:400])
+
+        # A network list that names this page: the same, for the list the person wrote.
+        h.ok("POST", f"/api/projects/{project}/settings", {"key": "agent.egress", "value": f"localhost:{page_port}"})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        tq = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Out to the page", "prompt": "hello"})["id"]
+        status, said = h.call("POST", f"/api/tasks/{tq}/start")
+        check(status == 409 and "Workroom's own page" in said.get("error", "") and not h.ok("GET", f"/api/tasks/{tq}")["turns"],
+              "a task whose network list names this page's own port does not start", f"{status} {said}"[:400])
+        h.ok("POST", f"/api/projects/{project}/settings", {"key": "agent.egress", "unset": True})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
 
         # A task on it: the stand-in sends a message as the real program does, and tries other ways out.
         envs = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",

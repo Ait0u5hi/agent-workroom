@@ -252,6 +252,21 @@ impl Engine {
                 ));
             }
         }
+        // A place on the network list that is this page: the same, for the list the person wrote. (The proxy itself
+        // joins no other listed name to this machine: `proxy::is_inner`.)
+        if let Some((host, port)) = agent
+            .egress
+            .iter()
+            .find(|(host, port)| self.is_this_page(host, *port))
+        {
+            return Err(no(
+                409,
+                format!(
+                    "the network list names Workroom's own page ({host}:{port}): an agent must not reach the page \
+                     that answers its requests. Take it out of agent.egress."
+                ),
+            ));
+        }
         // A key account: its key is there and is for the place the account names now, and TLS can be checked,
         // before anything is made. The key itself is not kept here: the proxy asks for it at each connection.
         let keyed = match agent.server.as_ref().and_then(keys::Bound::of) {
