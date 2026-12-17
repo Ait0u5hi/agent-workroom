@@ -9,7 +9,8 @@ This repository is public from the first push, and it is being filled piece by p
 ## Commands
 
 - `make setup` once in a clone: it turns the git hooks on.
-- `make ci` before every push. CI runs the same command.
+- `make ci` before every push. CI runs the same targets, in four jobs at once. To work on one part of the flow check:
+  `python3 crates/workroom/tests/flow.py target/debug/workroom --only PART`.
 - `make pr TEXT=FILE` opens a draft pull request after checking its text (first line: title; rest: body).
 
 ## Rules

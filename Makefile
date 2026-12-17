@@ -81,17 +81,20 @@ test-fence:
 	$(PYTHON) crates/fence/tests/live.py target/debug/workroom-fence
 
 # What a person does with a task, from the start to the merge, with a stand-in for the agent program. Needs bubblewrap and
-# socat.
+# socat. Its later parts run FLOW_JOBS - 1 at a time beside the first walk, each with a Workroom of its own; most of
+# their time is spent waiting, not computing. FLOW_JOBS=1 runs everything one after another, in one process.
+FLOW_JOBS ?= 4
 test-flow:
 	cargo build --locked --workspace
-	$(PYTHON) crates/workroom/tests/flow.py target/debug/workroom
+	$(PYTHON) crates/workroom/tests/flow.py target/debug/workroom --jobs $(FLOW_JOBS)
 
-# The page in a real browser, with the same stand-in, then each kit page's own checks (tests/pages-*.mjs). Needs
-# Node.js 22 and Chromium or Chrome; without a browser it says so and passes, but not in CI.
+# The page in a real browser, with the same stand-in, and each kit page's own checks (tests/pages-*.mjs), PAGE_JOBS at a
+# time, each with a Workroom and a browser of its own. Needs Node.js 22 and Chromium or Chrome; without a browser it says
+# so and passes, but not in CI.
+PAGE_JOBS ?= 3
 test-page:
 	cargo build --locked --workspace
-	node crates/workroom/tests/page.mjs target/debug/workroom
-	@for f in crates/workroom/tests/pages-*.mjs; do echo "node $$f"; node $$f target/debug/workroom || exit 1; done
+	$(PYTHON) scripts/side_by_side.py --jobs $(PAGE_JOBS) $(foreach f,crates/workroom/tests/page.mjs $(sort $(wildcard crates/workroom/tests/pages-*.mjs)),"node $(f) target/debug/workroom")
 
 # Every tab, button and menu of the page tapped as a finger taps it, on phone sizes, in Chromium and, where it is
 # installed, WebKit (Safari's engine). CI installs WebKit; elsewhere a missing WebKit is said and skipped.
