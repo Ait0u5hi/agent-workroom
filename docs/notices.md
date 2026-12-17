@@ -11,7 +11,7 @@ one changes nothing else.
 
 | Kind | When | Opens |
 |---|---|---|
-| Ready for you | An item's turn ended and nothing more runs on it now. A step that waits for you says why; otherwise the notification shows the first line of what the agent said last. A quick chat says that the agent answered. | The item |
+| Ready for you | An item's turn ended and nothing more runs on it now. A step that waits for you says why; otherwise the notification shows the first line of what the agent said last. A quick chat says that the agent answered. An item its workflow brought to a final `done` step says it is done in its workflow, and that Finish is left. Later, the notification says where the item stands when that changed: merged, discarded, or done in its workflow with Finish left to do. | The item |
 | Asks you | An agent asks a permission or a question. The notification says whether it still waits. | The item |
 | Failed | An item's turn failed, with why. | The item |
 | Held for you | A message between agents is held for you ([messages.md](messages.md)). The notification says whether it is still held. | The item it was sent to |
@@ -41,7 +41,7 @@ open in a tab you are not looking at.
 
 | Call | What it does |
 |---|---|
-| `GET /api/notices` | The notifications not cleared, newest first (at most 100): `kind`, `title`, `body`, `ts`, `read`, `open` (the page address it opens), `waiting` (for an ask or a held message: whether it still waits; otherwise null); and `unread`, the count |
+| `GET /api/notices` | The notifications not cleared, newest first (at most 100): `kind`, `title`, `body`, `ts`, `read`, `open` (the page address it opens), `waiting` (for an ask or a held message: whether it still waits; otherwise null), `now` (for a ready item: `merged`, `discarded`, or `finish` with `into`, the base branch, when its workflow ended with Finish left; otherwise null); and `unread`, the count |
 | `POST /api/notices/read` | Mark read: `{"ids": [N, ...]}` or `{"all": true}` |
 | `POST /api/notices/clear` | Clear: the same body |
 | `GET /api/news` | What's new: `entries`, newest first, each with `id`, `date`, `title`, `body`, `open` (a page address, or empty) and `moved` (`was`, `now`) |

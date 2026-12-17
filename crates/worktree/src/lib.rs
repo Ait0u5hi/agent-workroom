@@ -630,6 +630,13 @@ pub fn head(worktree: &Path) -> Result<String, String> {
     one_line(worktree, &["rev-parse", "HEAD"])
 }
 
+/// How many commits `head` has that `base` does not: what a merge of `head` brings.
+pub fn commits_between(dir: &Path, base: &str, head: &str) -> Result<u64, String> {
+    one_line(dir, &["rev-list", "--count", &format!("{base}..{head}")])?
+        .parse()
+        .map_err(|e| format!("git rev-list gave no count: {e}"))
+}
+
 /// The commit a commit was made on: its first parent. `None` for a first commit, and for a name that is no commit.
 pub fn parent(worktree: &Path, commit: &str) -> Option<String> {
     one_line(

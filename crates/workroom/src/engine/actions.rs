@@ -2523,6 +2523,38 @@ impl Engine {
         })
     }
 
+    /// The final step a task on a workflow of the person's own has come to while its work is neither merged nor
+    /// discarded: `{"step", "name", "category", "changed"}` (`done` or `stopped`; whether its branch holds work since
+    /// it left the base), else null. Its workflow has ended with it; its branch has not, for merging is the person's
+    /// Finish and no step does it (docs/workflows.md). `versions` keeps the parsed versions read, for a caller that
+    /// asks about many tasks.
+    pub(super) fn ended_in_flow(
+        &self,
+        task: &Value,
+        versions: &mut HashMap<String, Option<Value>>,
+    ) -> Value {
+        let open = !["merged", "discarded"].contains(&task["state"].as_str().unwrap_or(""));
+        if !open || !Self::on_own_workflow(task) {
+            return Value::Null;
+        }
+        let sha = task["workflow_sha"].as_str().unwrap_or("").to_string();
+        let parsed = versions
+            .entry(sha.clone())
+            .or_insert_with(|| self.version(&sha).ok());
+        match parsed
+            .as_ref()
+            .and_then(|p| step_of(p, task["step"].as_str().unwrap_or("")))
+        {
+            Some(s) if s["final"] == json!(true) => {
+                // Whether its branch holds work since it left the base: else there is nothing to merge.
+                let head = task["head_sha"].as_str().unwrap_or("");
+                let changed = !head.is_empty() && task["base_sha"].as_str() != Some(head);
+                json!({"step": s["id"], "name": s["name"], "category": s["category"], "changed": changed})
+            }
+            _ => Value::Null,
+        }
+    }
+
     /// The same for a task's own view, with its workflow, the item that made it and the items it made.
     pub(super) fn flow_view(&self, task: &Value) -> Value {
         let mut v = self.flow_status(task);

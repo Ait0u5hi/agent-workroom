@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The bell: an item its workflow brings to a `done` step is told as "done in its workflow" with Finish left to do,
+  and a "ready for you" notification says afterwards when its item was merged or discarded, or that Finish is left
+  (`GET /api/notices` has `now` and `into`; `GET /api/state` has each item's `ended_in`).
 - Adding a project says when build output (`__pycache__`, `node_modules` and the like) is committed already, and how to
   take it out of git (`git rm -r --cached FOLDER` and a `.gitignore` line); the check no longer promises that a task
   leaves such output out of its commits, which is true only while nothing in the folder is committed.

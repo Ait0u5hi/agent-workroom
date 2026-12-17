@@ -1222,8 +1222,11 @@ impl Engine {
                 )
             })
             .unwrap_or_default();
+        let mut versions = HashMap::new();
         for task in tasks.iter_mut() {
             let id = task["id"].clone();
+            // The final step of its own workflow it has come to, its work not merged yet: Finish is left to do.
+            task["ended_in"] = self.ended_in_flow(task, &mut versions);
             task["resumes_at"] = resumes
                 .iter()
                 .find(|r| r["task_id"] == id)
@@ -1449,9 +1452,9 @@ impl Engine {
             );
         }
         let wt = Path::new(worktree);
-        let (d, head) = if wt.is_dir() {
+        let (d, head, dir) = if wt.is_dir() {
             let d = worktree::diff(wt, base, MAX_PATCH).map_err(|e| no(500, e))?;
-            (d, worktree::head(wt).unwrap_or_default())
+            (d, worktree::head(wt).unwrap_or_default(), wt.to_path_buf())
         } else {
             // A merged task's worktree is removed (`tidy.rs`), a discarded one's too: the change is read in the
             // project folder, to the branch's tip while it is there, else to the last commit the task kept.
@@ -1469,12 +1472,15 @@ impl Engine {
                 );
             }
             let d = worktree::diff_to(repo, base, &head, MAX_PATCH).map_err(|e| no(500, e))?;
-            (d, head)
+            (d, head, repo.to_path_buf())
         };
+        // How many commits the branch has since it left the base: what Finish would bring, as its confirmation says.
+        let commits = worktree::commits_between(&dir, base, &head).ok();
         Ok(json!({
             "base": base,
             "head": head,
             "branch": task["branch"],
+            "commits": commits,
             "stat": d.stat,
             "files": d.files.iter().map(|(s, f)| json!({"status": s, "path": f})).collect::<Vec<_>>(),
             "patch": d.patch,
