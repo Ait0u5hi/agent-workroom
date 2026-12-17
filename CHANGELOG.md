@@ -8,6 +8,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   next account of the list that does not rest, in a new conversation in the same work, and the record and the item
   say so. Off by default, when an item waits for its account's reset. This reverses "Workroom never moves work
   between accounts" for that one case, which you set up.
+- The flow check's `intake` part takes seconds instead of about three minutes. A debug build can be told to move
+  the schedules' clock (`WORKROOM_TEST_CLOCK_FILE` names a file holding the seconds it is ahead), so the part jumps
+  to just before a whole minute instead of waiting for one; its checks are the same. A release build has no such
+  code, and `make dist` checks that.
 - Agent pull requests merge on their own when green up to 60 files and 4000 changed lines (was 5 files and 100
   lines). Workflows, the Makefile, dependency and lock files, and security-named paths still wait for a person.
 - A message to an item whose account rests after its usage limit waits in the item's line and goes by itself once

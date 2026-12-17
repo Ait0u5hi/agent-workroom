@@ -227,7 +227,10 @@ above. What is promised of it:
   that show "Before you start" again when they are turned on, and its text names them.
 - **A schedule makes a new item, never runs an old one**, and a time that passed while Workroom was not running,
   or more than five minutes before it next looked at the clock, is let pass. While the item a schedule made last
-  has not ended it makes no other, unless its file says `overlap: allow`.
+  has not ended it makes no other, unless its file says `overlap: allow`. The clock is the machine's. A debug build
+  alone can be told to move it, so that the flow check sees whole minutes pass in seconds
+  (`WORKROOM_TEST_CLOCK_FILE`); a release build is compiled without that code (`cfg(debug_assertions)`), and
+  `make dist` refuses a release program that holds the variable's name.
 - **One address is answered without the page password: `POST /hooks/ID`.** It is handled before the password is
   asked for (`api.rs`, `handle`), for any sender that reaches the port, and reaches only `Engine::hook_receive`:
   no route of `/api/`, no file of the page. What guards it, in order: a body over 256 KB is refused before it is
