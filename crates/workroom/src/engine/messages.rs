@@ -145,6 +145,21 @@ fn tools(send: bool, wait: i64) -> Value {
     Value::Array(out)
 }
 
+/// How item `other` (made by `its_parent`, 0 for none) is of the family of item `me` (made by `my_parent`): it made
+/// `me`, `me` made it, or the same item made both. Nothing further: not the item that made the one that made it, not
+/// an item made by one made beside it. None when it is not of the family.
+fn kin(me: i64, my_parent: i64, other: i64, its_parent: i64) -> Option<&'static str> {
+    if its_parent == me {
+        Some("made by your item")
+    } else if my_parent != 0 && my_parent == other {
+        Some("made your item")
+    } else if my_parent != 0 && my_parent == its_parent {
+        Some("made beside your item")
+    } else {
+        None
+    }
+}
+
 /// A message as an agent is given it.
 fn told(m: &Value, from_title: &str) -> String {
     let id = m["id"].as_i64().unwrap_or(0);
@@ -373,22 +388,6 @@ impl Engine {
             .unwrap_or(false)
     }
 
-    /// The first item of a task's family: the one that made it, or the one that made that.
-    fn root_of(&self, task_id: i64) -> i64 {
-        let mut id = task_id;
-        for _ in 0..4 {
-            match self
-                .row("tasks", id)
-                .ok()
-                .and_then(|t| t["parent_id"].as_i64())
-            {
-                Some(parent) if parent != 0 => id = parent,
-                _ => break,
-            }
-        }
-        id
-    }
-
     /// The other items a task's agent may message, as `messages.reach` says: open ones only, each with its title,
     /// step, agent and whether a turn runs in it.
     pub(super) fn peers(&self, task_id: i64) -> R<Vec<Value>> {
@@ -405,7 +404,7 @@ impl Engine {
                 params![project, task_id],
             )
         })?;
-        let root = self.root_of(task_id);
+        let my_parent = task["parent_id"].as_i64().unwrap_or(0);
         let mut out = Vec::new();
         for t in rows {
             let id = t["id"].as_i64().unwrap_or(0);
@@ -413,19 +412,11 @@ impl Engine {
             if self.ended(&t) || self.is_chat(id) || !self.may(id).1 {
                 continue;
             }
-            if reach == "family" && self.root_of(id) != root {
+            let kin = kin(task_id, my_parent, id, t["parent_id"].as_i64().unwrap_or(0));
+            if reach == "family" && kin.is_none() {
                 continue;
             }
-            let parent = t["parent_id"].as_i64().unwrap_or(0);
-            let relation = if parent == task_id {
-                "made by your item"
-            } else if task["parent_id"].as_i64() == Some(id) {
-                "made your item"
-            } else if parent != 0 && task["parent_id"].as_i64() == Some(parent) {
-                "made beside your item"
-            } else {
-                "in your project"
-            };
+            let relation = kin.unwrap_or("in your project");
             out.push(json!({
                 "item": id,
                 "title": t["title"],
@@ -812,8 +803,9 @@ impl Engine {
     }
 
     /// Start a turn of the recipient's agent with every message that waits for it, when one of them wakes it and
-    /// nothing holds the item. The messages are marked given before the turn starts, so the turn's own start does
-    /// not give them twice, and put back when it does not start.
+    /// nothing holds the item. The messages are taken before the turn starts, so the turn's own start does not give
+    /// them twice; the turn takes them, and their chain, as it is made ([`composer::Extra::woken`]); they are put
+    /// back when it does not start.
     fn wake(self: &Arc<Self>, task_id: i64) -> Result<(), String> {
         let task = self.row("tasks", task_id).map_err(|e| e.text)?;
         if task["state"] == "new" {
@@ -855,8 +847,11 @@ impl Engine {
         if given.is_empty() {
             return Err("its messages were given meanwhile".into());
         }
+        // The turn takes the messages' chain on as it is made, before it can run: a message its agent sends at once
+        // must find it, or it would start a new chain and the hop limit would never hold.
         let extra = composer::Extra {
             messages: self.told_all(&given),
+            woken: given.iter().map(|m| (*m).clone()).collect(),
             ..Default::default()
         };
         let first = given[0]["id"].as_i64().unwrap_or(0);
@@ -885,10 +880,7 @@ impl Engine {
             })
         });
         match started {
-            Ok(turn_id) => {
-                self.given(task_id, turn_id, &given, "wake");
-                Ok(())
-            }
+            Ok(_) => Ok(()),
             Err(e) => {
                 for id in &taken {
                     let _ = self.db(|c| {
@@ -936,6 +928,15 @@ impl Engine {
 
     /// Messages were given to a turn: they are marked so, in the record, and the turn takes their chain on.
     fn given(&self, task_id: i64, turn_id: i64, messages: &[&Value], how: &str) {
+        self.taken_by_turn(turn_id, messages);
+        for m in messages {
+            self.told_given(task_id, turn_id, m, how);
+        }
+    }
+
+    /// Messages are the turn's: marked given to it, and the turn takes their chain on (the furthest hop). Nothing is
+    /// said of it yet.
+    fn taken_by_turn(&self, turn_id: i64, messages: &[&Value]) {
         for m in messages {
             let id = m["id"].as_i64().unwrap_or(0);
             let (chain, hop) = (
@@ -956,25 +957,84 @@ impl Engine {
                     params![turn_id, chain, hop],
                 )
             });
-            self.note(
-                task_id,
-                "workroom",
-                "message.deliver",
-                json!({"message": id, "turn": turn_id, "how": how}),
-            );
-            self.emit(
-                task_id,
-                0,
-                "message_state",
-                json!({"id": id, "state": "delivered", "how": how}),
-            );
-            let from = m["from_task"].as_i64().unwrap_or(0);
-            self.emit(
-                from,
-                0,
-                "message_state",
-                json!({"id": id, "state": "delivered", "how": how}),
-            );
+        }
+    }
+
+    /// A message given to a turn, in the record and on both items' pages.
+    fn told_given(&self, task_id: i64, turn_id: i64, m: &Value, how: &str) {
+        let id = m["id"].as_i64().unwrap_or(0);
+        self.note(
+            task_id,
+            "workroom",
+            "message.deliver",
+            json!({"message": id, "turn": turn_id, "how": how}),
+        );
+        let state = json!({"id": id, "state": "delivered", "how": how});
+        self.emit(task_id, 0, "message_state", state.clone());
+        let from = m["from_task"].as_i64().unwrap_or(0);
+        self.emit(from, 0, "message_state", state);
+    }
+
+    /// The messages a turn that is being made is given: those a wake took for it ([`composer::Extra::woken`]), then
+    /// those that wait for the item, told before what started the turn. They are the turn's, chain and hop included,
+    /// before it can run. That they were given is said by [`Engine::messages_told`] once the turn has started; if it
+    /// does not start, [`Engine::messages_back`] puts them back to wait.
+    pub(super) fn messages_for_turn(
+        &self,
+        task_id: i64,
+        turn_id: i64,
+        extra: &mut composer::Extra,
+    ) -> Vec<(Value, &'static str)> {
+        let mut handed: Vec<(Value, &'static str)> = std::mem::take(&mut extra.woken)
+            .into_iter()
+            .map(|m| (m, "wake"))
+            .collect();
+        if let Some((told, waiting)) = self.messages_at_turn_start(task_id) {
+            extra.messages = if extra.messages.is_empty() {
+                told
+            } else {
+                format!("{}\n\n{told}", extra.messages)
+            };
+            handed.extend(waiting.into_iter().map(|m| (m, "turn_start")));
+        }
+        let all: Vec<&Value> = handed.iter().map(|(m, _)| m).collect();
+        self.taken_by_turn(turn_id, &all);
+        handed
+    }
+
+    /// The turn [`Engine::messages_for_turn`] gave messages to has started: each giving is in the record.
+    pub(super) fn messages_told(
+        &self,
+        task_id: i64,
+        turn_id: i64,
+        handed: &[(Value, &'static str)],
+    ) {
+        for (m, how) in handed {
+            self.told_given(task_id, turn_id, m, how);
+        }
+    }
+
+    /// The turn [`Engine::messages_for_turn`] gave messages to did not start: they wait again, for the next turn,
+    /// and the turn's chain is gone with it. Nothing was said of them.
+    pub(super) fn messages_back(&self, turn_id: i64, handed: &[(Value, &'static str)]) {
+        for (m, _) in handed {
+            let _ = self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE messages SET state = 'waiting', delivered_turn = 0, delivered_ts = 0 \
+                     WHERE id = ?1 AND state = 'delivered' AND delivered_turn = ?2",
+                    params![m["id"].as_i64().unwrap_or(0), turn_id],
+                )
+            });
+        }
+        if !handed.is_empty() {
+            let _ = self.db(|c| {
+                db::exec(
+                    c,
+                    "DELETE FROM message_turns WHERE turn_id = ?1",
+                    params![turn_id],
+                )
+            });
         }
     }
 
@@ -1030,9 +1090,9 @@ impl Engine {
         given.len()
     }
 
-    /// At the start of any turn: the messages that wait for the item are told to its agent before what started the
-    /// turn. Gives the text to put first, when there is one.
-    pub(super) fn messages_at_turn_start(&self, task_id: i64, turn_id: i64) -> Option<String> {
+    /// At the start of any turn: the messages that wait for the item are taken, to be told to its agent before
+    /// what started the turn. Gives the text to put first and the messages, when there are any.
+    fn messages_at_turn_start(&self, task_id: i64) -> Option<(String, Vec<Value>)> {
         if !self.messaging_for(task_id) {
             return None;
         }
@@ -1055,11 +1115,11 @@ impl Engine {
         if given.is_empty() {
             return None;
         }
-        self.given(task_id, turn_id, &given, "turn_start");
-        Some(format!(
+        let text = format!(
             "Other agents sent you messages while you were not working:\n\n{}",
             self.told_all(&given)
-        ))
+        );
+        Some((text, given.into_iter().cloned().collect()))
     }
 
     /// `read_messages`: every message that waits for the caller's item, given now.
@@ -1288,6 +1348,28 @@ mod tests {
         let text = told(&note, "Audit");
         assert!(text.contains(", in answer to message 7."));
         assert!(text.ends_with("[End of message 8]"));
+    }
+
+    /// `family` is the item that made this one, the ones it made, and the ones made beside it: what "Before you start"
+    /// and docs/messages.md say, at any depth, and nothing further up or across.
+    #[test]
+    fn a_family_is_parent_children_and_siblings_only() {
+        // 1 made 2 and 3; 2 made 4; 3 made 5; 1 has no parent.
+        assert_eq!(kin(2, 1, 1, 0), Some("made your item"));
+        assert_eq!(kin(1, 0, 2, 1), Some("made by your item"));
+        assert_eq!(kin(2, 1, 3, 1), Some("made beside your item"));
+        assert_eq!(kin(4, 2, 2, 1), Some("made your item"));
+        // A grandparent, a grandchild, an aunt, a niece and a cousin are not of the family.
+        assert_eq!(kin(4, 2, 1, 0), None);
+        assert_eq!(kin(1, 0, 4, 2), None);
+        assert_eq!(kin(4, 2, 3, 1), None);
+        assert_eq!(kin(2, 1, 5, 3), None);
+        assert_eq!(kin(4, 2, 5, 3), None);
+        // Two items that nothing made are not siblings.
+        assert_eq!(kin(6, 0, 7, 0), None);
+        // Deep down, a parent and its child still are.
+        assert_eq!(kin(10, 9, 9, 8), Some("made your item"));
+        assert_eq!(kin(9, 8, 10, 9), Some("made by your item"));
     }
 
     #[test]

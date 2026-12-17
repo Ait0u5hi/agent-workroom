@@ -4085,6 +4085,20 @@ def budgets(base, others):
         check(allowed["allowed_turns_left"] == 1 and len(e) == 1 and e[0]["actor"] == "person" and e[0]["detail"]["budget"] == "org-usd" and e[0]["detail"]["turns"] == 1
               and e[0]["detail"]["period_start"] == b["period_start"] and budget("org-usd")["state"] == "allowed",
               "POST /api/budgets/ID/allow lets more turns through in this period, and is in the record by the person", str(allowed) + str(e)[:300])
+        # A turn the budget lets through that then cannot start (here its sandbox is refused: the network list names
+        # this page) uses no allowed turn, and nothing says one passed.
+        page_port = int(h.url.rsplit(":", 1)[1])
+        h.ok("POST", f"/api/projects/{project}/settings", {"key": "agent.egress", "value": f"localhost:{page_port}"})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        status, said = h.call("POST", f"/api/tasks/{t}/prompt", {"text": "say not started"})
+        v = h.task(t)
+        check(status == 409 and "Workroom's own page" in said.get("error", "") and len(v["turns"]) == 5
+              and budget("org-usd")["allowed_turns_left"] == 1 and entries("budget.pass", t) == []
+              and not [n for n in notes(v) if n["budget"].get("pass")],
+              "a turn let through that cannot start keeps the allowed turn, and no pass is in the record or on the item",
+              f"{status} {said} {budget('org-usd')} {entries('budget.pass', t)}"[:600])
+        h.ok("POST", f"/api/projects/{project}/settings", {"key": "agent.egress", "unset": True})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
         v = say(t, "say allowed")
         passed = [n for n in notes(v) if n["budget"].get("pass")]
         e = entries("budget.pass", t)
@@ -5146,6 +5160,12 @@ def messages(base, others):
     check(sandbox["messages"] is True and any(line.startswith("messages: ") for line in sandbox["fence"]),
           "the record says the session has the message tools", str(sandbox.get("fence"))[:500])
 
+    # Only the message tools' own address goes past the proxy: a place of this machine on a network list (a model
+    # server at localhost) is still reached through it, not straight, where nothing listens in the sandbox.
+    v = turn(sec, "env NO_PROXY\nenv no_proxy")
+    check("NO_PROXY=127.0.0.1:8081" in says(v) and "no_proxy=127.0.0.1:8081" in says(v),
+          "the sandbox's NO_PROXY names the message tools' address and nothing else of this machine", str(says(v)[-2:]))
+
     # Peers: the open items of the same project, not this one and not another project's.
     v = turn(sec, "wr list_peers {}")
     peers = said_json(v).get("peers", [])
@@ -5329,6 +5349,31 @@ def messages(base, others):
     check(m and m[0]["state"] == "dropped" and "ended before" in m[0]["why"] and h.ok("GET", f"/api/tasks/{ends}/messages")["waiting"] == 0
           and closed and closed[0]["actor"] == "workroom",
           "a message that waits for an item that is discarded is closed as dropped, with why, in the record as Workroom's", str(m)[:300] + str(closed)[:300])
+
+    # Family: the item that made the caller's, the ones it made and the ones made beside it; at any depth, and no
+    # grandparent, aunt, niece or cousin. Made by: root -> b -> c -> x1 -> x2 -> x3 -> x4, and root -> d -> e.
+    fam = {n: h.ok("POST", "/api/tasks", {"project_id": project, "title": f"Family {n}", "prompt": "say ready"})["id"]
+           for n in ("root", "b", "c", "x1", "x2", "x3", "x4", "d", "e")}
+    con = sqlite3.connect(home / "workroom.db")
+    for child, parent in (("b", "root"), ("c", "b"), ("x1", "c"), ("x2", "x1"), ("x3", "x2"), ("x4", "x3"), ("d", "root"), ("e", "d")):
+        con.execute("UPDATE tasks SET parent_id = ? WHERE id = ?", (fam[parent], fam[child]))
+    con.commit(); con.close()
+    h.ok("POST", "/api/settings", {"key": "messages.reach", "value": "family"})
+    h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+    for n in ("c", "x4"):
+        h.ok("POST", f"/api/tasks/{fam[n]}/start"); h.wait(fam[n], idle)
+    v = turn(fam["c"], "wr list_peers {}")
+    seen = sorted((p["item"], p["relation"]) for p in said_json(v).get("peers", []))
+    check(seen == sorted([(fam["b"], "made your item"), (fam["x1"], "made by your item")]),
+          "with messages.reach family an agent reaches the item that made its own and the ones its own made, not a grandparent, aunt, cousin or grandchild",
+          f"{seen} {fam}")
+    v = turn(fam["x4"], "wr list_peers {}")
+    seen = [p["item"] for p in said_json(v).get("peers", [])]
+    check(seen == [fam["x3"]], "deep down, an item's agent still reaches the item that made its own", f"{seen} {fam}")
+    v = turn(fam["c"], f'wr send_message {{"to": {fam["root"]}, "text": "say hi grandparent"}}')
+    check(any("not one you can message" in x for x in says(v)), "a message to an item outside the family is refused", str(says(v)[-1:]))
+    h.ok("POST", "/api/settings", {"key": "messages.reach", "value": "project"})
+    h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
 
     # Off: no server, no tools.
     h.ok("POST", "/api/settings", {"key": "messages.reach", "value": "off"})

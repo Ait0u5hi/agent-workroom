@@ -43,6 +43,29 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   `cd x && cargo test | tail` is offered no words, where "cargo test" was offered and never applied. A command with
   a brace, a quote or a carriage return after its second word (`cargo run -- '{}'`) no longer stops Workroom when a
   request to run it is shown.
+- Upgrading: a tool of your own named `workroom` (`[mcp.workroom]`) must be renamed, since Workroom's message tools
+  take that name. The settings file is refused until it is, and the refusal now says how: rename the table (as
+  `[mcp.workroom-tools]`) and the id in the `tools` list of each agent file that names it.
+- The sandbox listens on `127.0.0.1:8081` only when its agent has the message tools, which are reached there. Before,
+  every sandbox with a way out took the port, so a program the agent ran could not listen on it even with messages
+  off. `workroom-fence` has `--workroom-port` for it.
+- With messages between agents on (the default), a place of this machine on the network list (a model server at
+  `localhost:11434`, say) is reached again through the proxy. The sandbox's `NO_PROXY` had `127.0.0.1` and
+  `localhost` added, so programs went straight to such a place, where nothing listens inside the sandbox, and got
+  "connection refused". Now only the message tools' own address, `127.0.0.1:8081`, is named there.
+- Messages from other agents that a turn was to be given wait again when its thread cannot be started, as a wake's
+  already did, and `message.deliver` is written only once the turn has started. Before, they were marked given, and
+  recorded as given, to a turn that never ran.
+- A turn a message started takes that message's chain on before its agent can act. Before, it was written only
+  after the turn had started, so an agent that answered at once started a new chain at its first hop, and a chain of
+  agents starting each other could go past the four messages after which the next is held for you.
+- `messages.reach = family` reaches what it says: the item that made the agent's item, the items it made, and the
+  items made beside it. Before, every item under the same first item counted, so an agent could message a
+  grandparent, an aunt or a cousin item, and five or more levels down an item and the one that made it could not
+  reach each other.
+- A turn you allowed past a used-up budget is used only by a turn that starts. Before, a turn the budget let
+  through that then could not start (its sandbox refused, the message it was to send gone) used up the allowance and
+  wrote `budget.pass`, and a warning, for a turn that never ran.
 - The network proxy no longer joins a listed name to an address of this machine, a link-local address (a cloud's
   metadata service) or a multicast one. Before, a listed domain whose DNS answer became 127.0.0.1 opened a tunnel to
   this machine, Workroom's own page included, which trusts this user's programs without a password. An address

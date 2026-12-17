@@ -107,8 +107,9 @@ impl Engine {
         write_wall(&self.home).map_err(|e| no(500, e))?;
         let agent = self.agent_of_task(task_id)?.clone();
         agent.check_tools(&self.home).map_err(|e| no(409, e))?;
-        // The person's budgets, before anything is made for the turn: one that is used up refuses it here.
-        self.budget_gate(&task, &agent, by)?;
+        // The person's budgets, before anything is made for the turn: one that is used up refuses it here. What
+        // lets it through is used and said only once the turn is there, below.
+        let budget = self.budget_gate(&task, &agent, by)?;
         let live = self.live_for(sid, &task, read_only)?;
         live.stop_asked.store(false, Ordering::SeqCst);
         live.lingered.store(false, Ordering::SeqCst);
@@ -128,6 +129,7 @@ impl Engine {
                     return Ok(None);
                 }
             }
+            budget.take_allowed(c)?;
             let id = db::insert(
                 c,
                 "INSERT INTO turns (session_id, prompt, state, started_ts, head_start) VALUES (?1, ?2, 'running', ?3, ?4)",
@@ -141,15 +143,12 @@ impl Engine {
         let Some((turn_id, turn_no)) = begun else {
             return Err(no(404, "that message is not waiting any more"));
         };
+        self.budget_passed(&budget);
         self.meter_begin(turn_id, &task, &agent, by);
-        // Messages from other agents that wait for this item are told before what started the turn.
-        if let Some(told) = self.messages_at_turn_start(task_id, turn_id) {
-            extra.messages = if extra.messages.is_empty() {
-                told
-            } else {
-                format!("{}\n\n{told}", extra.messages)
-            };
-        }
+        // Messages from other agents: those a wake took for this turn, and those that wait for the item, told before
+        // what started the turn. They are the turn's, with their chain, before it can run; that they were given is
+        // recorded once it has started, and they wait again if it does not.
+        let handed = self.messages_for_turn(task_id, turn_id, &mut extra);
         extra.mentions =
             composer::mentions_in(text, Path::new(task["worktree"].as_str().unwrap_or("")));
         let ctx = TurnCtx {
@@ -239,9 +238,11 @@ impl Engine {
                 }
             });
         if let Err(e) = started {
+            self.messages_back(turn_id, &handed);
             self.abandon_turn(&live2, &ctx2, "the turn's thread could not be started");
             return Err(no(500, format!("the turn could not be started: {e}")));
         }
+        self.messages_told(task_id, turn_id, &handed);
         Ok(turn_id)
     }
 
