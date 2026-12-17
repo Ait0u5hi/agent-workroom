@@ -2,7 +2,7 @@
 // phone it opens over the task from Info.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { ReactNode } from "react";
-import { CHECK_WORDS, endedInOf, local, restWords, short, stageOf } from "../lib/words";
+import { CHECK_WORDS, local, restWords, short, stageOf } from "../lib/words";
 import { TaskStatePill } from "./finish";
 import { cost } from "../lib/figures";
 import { CHAT_WORDS } from "../lib/chats";
@@ -38,7 +38,7 @@ export function Details({ v, st, files, diffPending, fileCount, onClose, childre
   const mins = Math.round(spent / 60);
   const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
   const pending = v.permissions.length;
-  const ended = { ...task, pending, chat: !!v.chat, ended_in: endedInOf(v) };
+  const ended = { ...task, pending, chat: !!v.chat };
   const stage = stageOf(ended);
   const agentWords: [string, string] = ({ asks: ["waiting on you", "warn"], held: ["waits to be let in", "warn"], failed: ["turn failed", "bad"], resting: [restWords(task), ""], running: ["working", "ok"], yours: ["your turn", "warn"], finish: ["done in its workflow", ""], ended: ["done in its workflow", ""], finished: ["finished", ""], chat: ["answered", ""], new: ["not started", ""], other: [task.state, ""] } as Record<string, [string, string]>)[stage];
   const denied = v.events.filter((e: any) => e.kind === "answer" && e.data?.decision === "deny").length;

@@ -132,11 +132,8 @@ impl AnchorCopy for Store {
 mod tests {
     use super::*;
 
-    fn tmp(name: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("store-test-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+    fn tmp(name: &str) -> testdir::TestDir {
+        testdir::TestDir::new("store-test", name)
     }
 
     #[test]

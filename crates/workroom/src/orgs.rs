@@ -318,11 +318,8 @@ mod tests {
         }
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("workroom-orgs-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch(name: &str) -> testdir::TestDir {
+        testdir::TestDir::new("workroom-orgs", name)
     }
 
     #[test]
@@ -405,7 +402,7 @@ mod tests {
         let agent = "---\nname: Writer\nkind: claude\n---\nWrite.\n";
         std::fs::create_dir_all(root.join("agents")).unwrap();
         std::fs::write(root.join("agents/writer.md"), agent).unwrap();
-        assert_eq!(folder_of(&root, DEFAULT), root);
+        assert_eq!(folder_of(&root, DEFAULT), root.path());
         assert_eq!(agents_of(&root, DEFAULT), root.join("agents"));
         assert_eq!(load(&root, DEFAULT), Ok(Org::builtin()));
         let all = list(&root);

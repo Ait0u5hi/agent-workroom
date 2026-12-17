@@ -92,13 +92,7 @@ fn kinds(dir: &Path) -> Vec<&'static Kind> {
         .collect()
 }
 
-fn list(words: &[String]) -> String {
-    match words {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
-}
+use crate::words::and_list as list;
 
 /// A folder that is not a repository with a commit. Adding it can start tracking it, so say what a first commit would
 /// hold: every file but build output, secrets included unless they are moved out or ignored first.
@@ -243,7 +237,7 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
             .filter(|(_, o)| !worktree::ignores(dir, &format!("{o}x")))
             .map(|(_, o)| *o)
             .collect();
-        let shown = |v: &[&str]| list(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let shown = |v: &[&str]| list(v);
         out.push(if missing.is_empty() {
             let all: Vec<&str> = wanted.iter().map(|(_, o)| *o).collect();
             check(
@@ -346,15 +340,9 @@ fn check_packages(kinds: &[&Kind]) -> Vec<Check> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
     use std::process::Command;
 
-    struct Temp(PathBuf);
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use testdir::TestDir as Temp;
 
     fn git(dir: &Path, args: &[&str]) {
         let ok = Command::new("/usr/bin/git")
@@ -375,19 +363,14 @@ mod tests {
 
     /// A repository with the given files, all committed.
     fn repo(name: &str, files: &[(&str, &str)]) -> Temp {
-        let dir = std::env::temp_dir().join(format!(
-            "workroom-first-project-{name}-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Temp::new("workroom-first-project", name);
         git(&dir, &["init", "-q", "-b", "main"]);
         for (f, body) in files {
             std::fs::write(dir.join(f), body).unwrap();
         }
         git(&dir, &["add", "-A"]);
         git(&dir, &["commit", "-q", "-m", "first"]);
-        Temp(dir)
+        dir
     }
 
     fn find<'a>(checks: &'a [Check], name: &str) -> Option<&'a Check> {
@@ -397,7 +380,7 @@ mod tests {
     #[test]
     fn a_python_project_without_a_gitignore_is_told_its_build_output_would_be_committed() {
         let t = repo("py", &[("app.py", "print(1)\n")]);
-        let checks = checks(&t.0, &Ok(()));
+        let checks = checks(t.path(), &Ok(()));
         let out = find(&checks, "build output").expect("a Python project gets the check");
         assert_eq!(out.status, Status::Warn);
         assert!(out.words.contains("__pycache__/"), "{}", out.words);
@@ -410,8 +393,8 @@ mod tests {
             pk.words
         );
         // Ignored, it passes.
-        std::fs::write(t.0.join(".gitignore"), "__pycache__/\n").unwrap();
-        let checks = super::checks(&t.0, &Ok(()));
+        std::fs::write(t.join(".gitignore"), "__pycache__/\n").unwrap();
+        let checks = super::checks(t.path(), &Ok(()));
         assert_eq!(find(&checks, "build output").unwrap().status, Status::Pass);
         // The new .gitignore is not committed yet, and that is said too.
         let unc = find(&checks, "uncommitted").unwrap();
@@ -427,13 +410,13 @@ mod tests {
     fn build_output_that_is_committed_already_is_said_with_how_to_take_it_out() {
         let t = repo("py-tracked", &[("app.py", "print(1)\n")]);
         for d in ["__pycache__", "tests/__pycache__"] {
-            std::fs::create_dir_all(t.0.join(d)).unwrap();
-            std::fs::write(t.0.join(d).join("app.cpython-312.pyc"), "x").unwrap();
+            std::fs::create_dir_all(t.join(d)).unwrap();
+            std::fs::write(t.join(d).join("app.cpython-312.pyc"), "x").unwrap();
         }
-        std::fs::write(t.0.join("tests/__pycache__/more.pyc"), "x").unwrap();
-        git(&t.0, &["add", "-A"]);
-        git(&t.0, &["commit", "-q", "-m", "with pyc"]);
-        let checks = checks(&t.0, &Ok(()));
+        std::fs::write(t.join("tests/__pycache__/more.pyc"), "x").unwrap();
+        git(t.path(), &["add", "-A"]);
+        git(t.path(), &["commit", "-q", "-m", "with pyc"]);
+        let checks = checks(t.path(), &Ok(()));
         let out = find(&checks, "build output").unwrap();
         assert_eq!(out.status, Status::Warn);
         assert!(
@@ -453,14 +436,14 @@ mod tests {
             ]
         );
         // With the ignore rules already leaving them out, only the commit is left to do.
-        std::fs::write(t.0.join(".gitignore"), "__pycache__/\n").unwrap();
-        let checks = super::checks(&t.0, &Ok(()));
+        std::fs::write(t.join(".gitignore"), "__pycache__/\n").unwrap();
+        let checks = super::checks(t.path(), &Ok(()));
         let out = find(&checks, "build output").unwrap();
         assert_eq!(out.status, Status::Warn, "{}", out.words);
         assert_eq!(out.fix.last().unwrap(), "Then commit.");
         // Taken out as it says, the check passes.
         git(
-            &t.0,
+            t.path(),
             &[
                 "rm",
                 "-r",
@@ -470,9 +453,9 @@ mod tests {
                 "tests/__pycache__",
             ],
         );
-        git(&t.0, &["add", ".gitignore"]);
-        git(&t.0, &["commit", "-q", "-m", "no pyc"]);
-        let checks = super::checks(&t.0, &Ok(()));
+        git(t.path(), &["add", ".gitignore"]);
+        git(t.path(), &["commit", "-q", "-m", "no pyc"]);
+        let checks = super::checks(t.path(), &Ok(()));
         assert_eq!(find(&checks, "build output").unwrap().status, Status::Pass);
     }
 
@@ -480,19 +463,19 @@ mod tests {
     fn the_commands_to_take_committed_build_output_out_work_on_a_folder_whose_name_starts_with_a_dash(
     ) {
         let t = repo("py-dash", &[("app.py", "print(1)\n")]);
-        let d = t.0.join("-odd dir/__pycache__");
+        let d = t.join("-odd dir/__pycache__");
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("m.pyc"), "x").unwrap();
-        git(&t.0, &["add", "-A"]);
-        git(&t.0, &["commit", "-q", "-m", "with pyc"]);
-        let checks = checks(&t.0, &Ok(()));
+        git(t.path(), &["add", "-A"]);
+        git(t.path(), &["commit", "-q", "-m", "with pyc"]);
+        let checks = checks(t.path(), &Ok(()));
         let out = find(&checks, "build output").unwrap();
         let commands: Vec<&String> = out.fix.iter().filter(|l| l.starts_with("git ")).collect();
         assert_eq!(commands.len(), 1, "{:?}", out.fix);
         // Run as the person would paste it: without `--` git reads the name as an option.
         let ran = std::process::Command::new("sh")
             .args(["-c", commands[0]])
-            .current_dir(&t.0)
+            .current_dir(t.path())
             .output()
             .unwrap();
         assert!(
@@ -508,7 +491,7 @@ mod tests {
     fn the_promise_about_build_output_is_what_a_task_commit_does() {
         // Not ignored and not committed: a task's commit leaves it out, as the check says.
         let t = repo("py-promise", &[("app.py", "print(1)\n")]);
-        let said = find(&checks(&t.0, &Ok(())), "build output")
+        let said = find(&checks(t.path(), &Ok(())), "build output")
             .unwrap()
             .words
             .clone();
@@ -516,25 +499,19 @@ mod tests {
             said.contains("A task leaves it out of its commits while nothing in it is committed"),
             "{said}"
         );
-        std::fs::create_dir(t.0.join("__pycache__")).unwrap();
-        std::fs::write(t.0.join("__pycache__/app.pyc"), "x").unwrap();
-        std::fs::write(t.0.join("app.py"), "print(2)\n").unwrap();
-        let done = worktree::commit_work(&t.0, "work", "agent").unwrap();
+        std::fs::create_dir(t.join("__pycache__")).unwrap();
+        std::fs::write(t.join("__pycache__/app.pyc"), "x").unwrap();
+        std::fs::write(t.join("app.py"), "print(2)\n").unwrap();
+        let done = worktree::commit_work(t.path(), "work", "agent").unwrap();
         assert_eq!(done.left_out, vec!["__pycache__".to_string()]);
     }
 
     #[test]
     fn a_plain_folder_is_offered_tracking_with_what_its_first_commit_would_take() {
-        let dir = std::env::temp_dir().join(format!(
-            "workroom-first-project-plain-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let t = Temp(dir);
-        std::fs::write(t.0.join("chapter1.md"), "It was a dark night.\n").unwrap();
-        std::fs::write(t.0.join(".env"), "KEY=1\n").unwrap();
-        let checks = checks(&t.0, &Ok(()));
+        let t = Temp::new("workroom-first-project", "plain");
+        std::fs::write(t.join("chapter1.md"), "It was a dark night.\n").unwrap();
+        std::fs::write(t.join(".env"), "KEY=1\n").unwrap();
+        let checks = checks(t.path(), &Ok(()));
         let repo = find(&checks, "repository").unwrap();
         assert_eq!(repo.status, Status::Warn);
         assert!(repo.words.contains("starts tracking"), "{}", repo.words);
@@ -544,9 +521,9 @@ mod tests {
         // Nothing of git is asked of it yet.
         assert!(find(&checks, "uncommitted").is_none());
         assert!(find(&checks, "size").is_none());
-        assert!(!t.0.join(".git").exists(), "checking changes nothing");
+        assert!(!t.join(".git").exists(), "checking changes nothing");
         // Where Workroom will not start tracking, it cannot be added, and the reason is the fix.
-        let refused = super::checks(&t.0, &Err("it is your home folder".into()));
+        let refused = super::checks(t.path(), &Err("it is your home folder".into()));
         let repo = find(&refused, "repository").unwrap();
         assert_eq!(repo.status, Status::Fail);
         assert!(repo.fix[0].contains("home folder"), "{:?}", repo.fix);
@@ -559,7 +536,7 @@ mod tests {
             "size",
             &[("README", "hello\n"), ("CLAUDE.md", "one\ntwo\n")],
         );
-        let checks = checks(&t.0, &Ok(()));
+        let checks = checks(t.path(), &Ok(()));
         let size = find(&checks, "size").unwrap();
         assert!(size.words.starts_with("2 files, 1 KB"), "{}", size.words);
         let md = find(&checks, "CLAUDE.md").unwrap();

@@ -273,18 +273,8 @@ pub fn contents(dir: &Path, max_entries: usize, time: Duration) -> Contents {
 mod tests {
     use super::*;
 
-    struct Temp(PathBuf);
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-    fn temp(name: &str) -> Temp {
-        let dir =
-            std::env::temp_dir().join(format!("workroom-folders-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Temp(dir)
+    fn temp(name: &str) -> testdir::TestDir {
+        testdir::TestDir::new("workroom-folders", name)
     }
     fn repo_at(dir: &Path, origin: Option<&str>) {
         std::fs::create_dir_all(dir.join(".git")).unwrap();
@@ -302,21 +292,21 @@ mod tests {
     fn a_scan_finds_repositories_but_not_in_hidden_or_tool_folders_or_inside_one() {
         let t = temp("scan");
         repo_at(
-            &t.0.join("code/app"),
+            &t.join("code/app"),
             Some("https://me:tok@example.com/me/app.git"),
         );
-        repo_at(&t.0.join("code/app/vendor-lib"), None);
-        repo_at(&t.0.join("writing/book"), None);
-        repo_at(&t.0.join(".cache/thing"), None);
-        repo_at(&t.0.join("web/node_modules/pkg"), None);
-        repo_at(&t.0.join("a/b/c/d/e/deep"), None);
+        repo_at(&t.join("code/app/vendor-lib"), None);
+        repo_at(&t.join("writing/book"), None);
+        repo_at(&t.join(".cache/thing"), None);
+        repo_at(&t.join("web/node_modules/pkg"), None);
+        repo_at(&t.join("a/b/c/d/e/deep"), None);
         let budget = Budget {
             depth: 4,
             folders: 1000,
             found: 100,
             time: Duration::from_secs(5),
         };
-        let s = scan(&t.0, &budget);
+        let s = scan(t.path(), &budget);
         let mut names: Vec<&str> = s.found.iter().map(|f| f.name.as_str()).collect();
         names.sort();
         assert_eq!(names, ["app", "book"]);
@@ -332,36 +322,36 @@ mod tests {
             folders: 2,
             ..budget
         };
-        assert!(scan(&t.0, &small).cut);
+        assert!(scan(t.path(), &small).cut);
     }
 
     #[test]
     fn a_listing_has_folders_only_marks_repositories_and_counts_hidden_ones() {
         let t = temp("list");
-        repo_at(&t.0.join("Repo"), None);
-        std::fs::create_dir(t.0.join("apple")).unwrap();
-        std::fs::create_dir(t.0.join(".secret")).unwrap();
-        std::fs::write(t.0.join("file.txt"), "x").unwrap();
-        let l = list(&t.0, false, 100).unwrap();
+        repo_at(&t.join("Repo"), None);
+        std::fs::create_dir(t.join("apple")).unwrap();
+        std::fs::create_dir(t.join(".secret")).unwrap();
+        std::fs::write(t.join("file.txt"), "x").unwrap();
+        let l = list(t.path(), false, 100).unwrap();
         let names: Vec<(&str, bool)> = l.entries.iter().map(|e| (e.name.as_str(), e.git)).collect();
         assert_eq!(names, [("apple", false), ("Repo", true)]);
         assert_eq!(l.hidden, 1);
-        assert_eq!(list(&t.0, true, 100).unwrap().entries.len(), 3);
-        assert!(list(&t.0, false, 1).unwrap().cut);
-        assert!(list(&t.0.join("nope"), false, 10).is_err());
+        assert_eq!(list(t.path(), true, 100).unwrap().entries.len(), 3);
+        assert!(list(t.path(), false, 1).unwrap().cut);
+        assert!(list(&t.join("nope"), false, 10).is_err());
     }
 
     #[test]
     fn contents_count_files_leave_out_build_output_and_name_secrets() {
         let t = temp("contents");
-        std::fs::create_dir_all(t.0.join("node_modules/x")).unwrap();
-        std::fs::create_dir_all(t.0.join("docs")).unwrap();
-        std::fs::write(t.0.join("node_modules/x/big.js"), vec![b'x'; 5000]).unwrap();
-        std::fs::write(t.0.join("docs/a.md"), "abc").unwrap();
-        std::fs::write(t.0.join(".env"), "TOKEN=1").unwrap();
-        std::fs::write(t.0.join(".env.example"), "TOKEN=").unwrap(); // leak-gate: allow empty test value, no secret
-        std::fs::write(t.0.join("docs/server.pem"), "k").unwrap();
-        let c = contents(&t.0, 10_000, Duration::from_secs(5));
+        std::fs::create_dir_all(t.join("node_modules/x")).unwrap();
+        std::fs::create_dir_all(t.join("docs")).unwrap();
+        std::fs::write(t.join("node_modules/x/big.js"), vec![b'x'; 5000]).unwrap();
+        std::fs::write(t.join("docs/a.md"), "abc").unwrap();
+        std::fs::write(t.join(".env"), "TOKEN=1").unwrap();
+        std::fs::write(t.join(".env.example"), "TOKEN=").unwrap(); // leak-gate: allow empty test value, no secret
+        std::fs::write(t.join("docs/server.pem"), "k").unwrap();
+        let c = contents(t.path(), 10_000, Duration::from_secs(5));
         assert_eq!(c.files, 4);
         assert_eq!(c.bytes, 3 + 7 + 6 + 1);
         let mut s = c.secrets.clone();
