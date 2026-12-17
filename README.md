@@ -75,7 +75,9 @@ options after `sh -s --` (or after `sh install.sh`):
 | `--uninstall` | Take the programs (and the service) out; your data and settings stay |
 
 With a release, the script downloads this machine's archive and the release's `SHA256SUMS`, and installs nothing
-unless they match. The same by hand, for version `X.Y.Z` on x86-64 (`aarch64` for ARM64), with the
+unless they match. It builds the source only when the releases page says there is no release, or with
+`--from-source`; when it cannot tell, it stops. It installs only into a folder that is yours and that nobody else can
+write in. The same by hand, for version `X.Y.Z` on x86-64 (`aarch64` for ARM64), with the
 [releases page](https://github.com/Ait0u5hi/agent-workroom/releases):
 
 ```
@@ -135,6 +137,10 @@ sudo loginctl enable-linger $USER
 | `workroom service stop` / `start` | Stop it or start it, until the next login |
 | `workroom service uninstall` | Stop it and remove the unit; your data and settings stay |
 | `workroom service install --dry-run` | Print the unit it would write, and do nothing |
+
+With `host` set to an address other machines reach, choose the page password first (`workroom password set`):
+`service install` refuses until there is one, since a service would print the one-time setup link into the journal,
+where you would not see it.
 
 Each takes `--name NAME` for a second service, such as one with another data folder and port. Without systemd's user
 manager (in most containers, and WSL without systemd), `service install` says so and changes nothing; run

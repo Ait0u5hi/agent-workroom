@@ -105,7 +105,7 @@ class InstallScript(unittest.TestCase):
         archive, sums = self.archive()
         r = self.run_script("--archive", str(archive), "--sha256sums", str(sums), "--dry-run")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("would run: mv -f", r.stdout)
+        self.assertIn("then mv -f it to", r.stdout)
         self.assertIn("Nothing was changed", r.stdout)
         self.assertFalse(self.bin.exists())
 
@@ -173,6 +173,88 @@ class InstallScript(unittest.TestCase):
         self.assertFalse((self.bin / "workroom").exists())
         # Said before anything is fetched: nothing was cloned for a build that could not run.
         self.assertFalse((self.home / ".cache" / "workroom").exists())
+
+    def fake_curl(self, answer):
+        """A curl that says /releases/latest leads to ANSWER, and fails for anything else."""
+        (self.fakes / "curl").write_text(
+            "#!/bin/sh\n"
+            'for a in "$@"; do case $a in */releases/latest) printf %s "' + answer + '"; exit 0 ;; esac; done\n'
+            "exit 22\n"
+        )
+        (self.fakes / "curl").chmod(0o755)
+        for tool in ("cargo", "cc"):
+            (self.fakes / tool).write_text("#!/bin/sh\nexit 0\n")
+            (self.fakes / tool).chmod(0o755)
+
+    def run_piped(self, *words):
+        """The script as `curl ... | sh` runs it: from its text, with no file name to find a clone by."""
+        env = {"HOME": str(self.home), "PATH": os.pathsep.join([str(self.fakes), "/usr/bin", "/bin"]),
+               "WORKROOM_RELEASES_URL": "https://example.invalid/releases"}
+        return subprocess.run(["sh", "-s", "--", *words], input=SCRIPT.read_text(), env=env, capture_output=True,
+                              text=True, timeout=60)
+
+    def test_with_a_release_it_downloads_that_release(self):
+        self.fake_curl("https://example.invalid/releases/tag/v1.2.3")
+        r = self.run_piped("--dry-run")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("would download https://example.invalid/releases/download/v1.2.3/workroom-1.2.3-", r.stdout)
+
+    def test_only_a_page_that_says_there_is_no_release_leads_to_a_build(self):
+        self.fake_curl("https://example.invalid/releases")
+        r = self.run_piped("--dry-run")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("There is no release of Workroom yet", r.stdout)
+        self.assertIn("cargo build --locked --release --workspace", r.stdout)
+
+    def test_a_lookup_that_fails_stops_and_builds_nothing(self):
+        for answer in ("", "https://example.invalid/login?return_to=releases", "https://example.invalid/releases/tag/x"):
+            self.fake_curl(answer)
+            r = self.run_piped("--dry-run")
+            self.assertNotEqual(r.returncode, 0, answer)
+            self.assertIn("could not find out whether there is a release", r.stderr)
+            self.assertNotIn("cargo build", r.stdout)
+
+    def test_a_folder_others_can_write_in_is_refused(self):
+        archive, sums = self.archive()
+        self.bin.mkdir(parents=True)
+        self.bin.chmod(0o777)
+        r = self.run_script("--archive", str(archive), "--sha256sums", str(sums))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("others can write in", r.stderr)
+        self.assertFalse((self.bin / "workroom").exists())
+        # Sticky, as /tmp is, only whoever owns a file may replace it.
+        self.bin.chmod(0o1777)
+        self.assertEqual(self.run_script("--archive", str(archive), "--sha256sums", str(sums)).returncode, 0)
+
+    def test_a_file_planted_where_a_copy_is_made_is_not_written_through(self):
+        archive, sums = self.archive()
+        self.bin.mkdir(parents=True)
+        target = self.tmp / "target.txt"
+        target.write_text("untouched")
+        target.chmod(0o600)
+        (self.bin / ".workroom.new").symlink_to(target)
+        r = self.run_script("--archive", str(archive), "--sha256sums", str(sums))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(target.read_text(), "untouched")
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+
+    def test_an_archive_whose_program_is_a_link_is_refused(self):
+        archive, sums = self.archive()
+        folder = self.tmp / "build" / "workroom-0.1.0-x86_64-linux"
+        (folder / "workroom-fence").unlink()
+        (folder / "workroom-fence").symlink_to("/bin/sh")
+        linked = self.tmp / "linked.tar.gz"
+        with tarfile.open(linked, "w:gz") as t:
+            t.add(folder, arcname=folder.name)
+        r = self.run_script("--archive", str(linked))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("or it is a link", r.stderr)
+        self.assertFalse((self.bin / "workroom").exists())
+
+    def test_a_ref_is_never_read_as_an_option(self):
+        r = self.run_script("--from-source", "--ref", "--upload-pack=touch")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("--ref takes a branch or tag name", r.stderr)
 
     def test_help_names_every_option(self):
         r = self.run_script("--help")

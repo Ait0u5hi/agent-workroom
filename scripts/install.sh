@@ -56,7 +56,8 @@ while [ $# -gt 0 ]; do
 	--dir) [ $# -ge 2 ] || die "--dir needs a folder"; DIR=$2; shift ;;
 	--version) [ $# -ge 2 ] || die "--version needs a version, such as 0.1.0"; VERSION=${2#v}; shift ;;
 	--from-source) MODE=source ;;
-	--ref) [ $# -ge 2 ] || die "--ref needs a branch or tag"; REF=$2; shift ;;
+	--ref) [ $# -ge 2 ] || die "--ref needs a branch or tag"; REF=$2; shift
+		case $REF in -* | "") die "--ref takes a branch or tag name, not $REF" ;; esac ;;
 	--archive) [ $# -ge 2 ] || die "--archive needs a file"; ARCHIVE=$2; MODE=archive; shift ;;
 	--sha256sums) [ $# -ge 2 ] || die "--sha256sums needs a file"; SUMS=$2; shift ;;
 	--service) SERVICE=1 ;;
@@ -114,22 +115,38 @@ for p in bwrap:bubblewrap socat:socat git:git; do
 	[ -x "/usr/bin/${p%%:*}" ] || missing="$missing ${p#*:}"
 done
 
+# Downloads go over HTTPS only, redirects included, with TLS 1.2 or newer.
 fetch() { # URL FILE
 	if command -v curl >/dev/null 2>&1; then
-		curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$2" "$1"
+		curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 -o "$2" "$1"
 	elif command -v wget >/dev/null 2>&1; then
-		wget --https-only -q -O "$2" "$1"
+		wget --https-only --secure-protocol=TLSv1_2 -q -O "$2" "$1"
 	else
 		die "neither curl nor wget is here to download with: $(package_tool) curl"
 	fi
 }
 
-# Where the newest release is, as a version number; empty when there is none. GitHub's /releases/latest goes to
-# /releases/tag/vX.Y.Z when there is one, and to /releases when there is none.
+# Where GitHub's /releases/latest leads: /releases/tag/vX.Y.Z when there is a release, /releases when there is none.
+where_latest() {
+	if command -v curl >/dev/null 2>&1; then
+		curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL -o /dev/null -w '%{url_effective}' "$RELEASES/latest"
+	elif command -v wget >/dev/null 2>&1; then
+		wget --https-only --secure-protocol=TLSv1_2 -q -S -O /dev/null "$RELEASES/latest" 2>&1 |
+			sed -n 's/^ *[Ll]ocation: *//p' | tr -d '\r' | tail -n 1
+	else
+		die "neither curl nor wget is here to download with: $(package_tool) curl"
+	fi
+}
+
+# The newest release's version; empty only when the releases page says there is none. Any other answer, or none, stops
+# the install: a lookup that failed must not turn into a build of the newest source.
 latest_version() {
-	command -v curl >/dev/null 2>&1 || return 0
-	url=$(curl --proto '=https' --tlsv1.2 -fsSL -o /dev/null -w '%{url_effective}' "$RELEASES/latest" 2>/dev/null) || return 0
-	case $url in */tag/v*) say "${url##*/tag/v}" ;; esac
+	url=$(where_latest) || url=
+	case $url in
+	*/releases/tag/v*) say "${url##*/tag/v}" ;;
+	"$RELEASES" | "$RELEASES/") ;;
+	*) die "could not find out whether there is a release (asked $RELEASES/latest, got ${url:-no answer}). Try again, pin one with --version X.Y.Z, or build the source on purpose with --from-source" ;;
+	esac
 }
 
 TMP=$(mktemp -d)
@@ -147,17 +164,34 @@ check_sum() { # ARCHIVE SUMS
 	say "  $name matches SHA256SUMS"
 }
 
-# Put the two programs from FOLDER into DIR. Each is copied beside its place and then renamed over it, so a running
-# Workroom keeps the program it started with and nothing is ever half-written.
+# A folder only this user can change: owned by them, and not writable by others unless sticky. Programs put where
+# someone else can replace them would run as you.
+check_dir() {
+	[ -d "$DIR" ] || return 0
+	[ -O "$DIR" ] || die "$DIR belongs to someone else; install somewhere of your own with --dir"
+	if [ -n "$(find "$DIR" -maxdepth 0 \( -perm -0002 -o -perm -0020 \) ! -perm -1000 2>/dev/null)" ]; then
+		die "others can write in $DIR, so they could replace the programs; install somewhere of your own with --dir"
+	fi
+}
+
+# Put the two programs from FOLDER into DIR. Each is copied to a new file of its own beside its place, made here and
+# never one already there, and renamed over it, so a running Workroom keeps the program it started with and nothing
+# is ever half-written.
 put() { # FOLDER
 	for p in workroom workroom-fence; do
-		[ -n "$DRY" ] || [ -f "$1/$p" ] || die "$1 has no $p"
+		[ -n "$DRY" ] || { [ -f "$1/$p" ] && [ ! -L "$1/$p" ]; } || die "$1 has no $p, or it is a link"
 	done
 	run mkdir -p "$DIR"
+	check_dir
 	for p in workroom workroom-fence; do
-		run cp "$1/$p" "$DIR/.$p.new"
-		run chmod 755 "$DIR/.$p.new"
-		run mv -f "$DIR/.$p.new" "$DIR/$p"
+		if [ -n "$DRY" ]; then
+			say "  would copy $1/$p to a new file in $DIR, then mv -f it to $DIR/$p"
+			continue
+		fi
+		new=$(mktemp "$DIR/.$p.XXXXXX")
+		cp "$1/$p" "$new"
+		chmod 755 "$new"
+		mv -f "$new" "$DIR/$p"
 	done
 }
 
@@ -216,7 +250,7 @@ from_source() {
 		command -v git >/dev/null 2>&1 || die "git is needed to fetch the source: $(package_tool) git"
 		if [ -d "$src/.git" ]; then
 			say "Updating the source in $src to $REF"
-			run git -C "$src" fetch -q --depth 1 origin "$REF"
+			run git -C "$src" fetch -q --depth 1 origin -- "$REF"
 			run git -C "$src" checkout -q --detach FETCH_HEAD
 		else
 			say "Fetching the source ($REF) into $src"

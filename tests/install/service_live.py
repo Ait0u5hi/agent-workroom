@@ -75,6 +75,11 @@ def main():
         dry = run("install", "--dry-run")
         if f"Environment=\"WORKROOM_PORT={port}\"" not in dry.stdout or unit_file.exists():
             failures.append(f"a dry run shows the unit and writes nothing:\n{dry.stdout}")
+        # Listening on the network with no page password: the one-time link would go to the journal, so it refuses.
+        bare = subprocess.run([str(program), "service", "install", "--name", name], env=dict(env, WORKROOM_HOST="0.0.0.0"),
+                              capture_output=True, text=True, timeout=90)
+        if bare.returncode == 0 or "no page password yet" not in bare.stderr or unit_file.exists():
+            failures.append(f"install on 0.0.0.0 with no password is refused:\n{bare.stdout}{bare.stderr}")
         r = run("install")
         text = unit_file.read_text() if unit_file.exists() else ""
         if f"ExecStart=\"{program}\" start" not in text or f"Environment=\"WORKROOM_HOME={tmp / 'data'}\"" not in text:

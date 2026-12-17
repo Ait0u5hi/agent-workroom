@@ -42,11 +42,14 @@ pub fn unit_dir() -> Option<PathBuf> {
         .or_else(|| set("HOME").map(|h| PathBuf::from(h).join(".config/systemd/user")))
 }
 
-/// A unit name of letters, digits, `-`, `_` and `.`, so that it is one file and one word to systemctl.
+/// A unit name of letters, digits, `-`, `_` and `.`, starting with a letter, digit or `_`, so that it is one file and
+/// one word to systemctl, and never read as an option.
 fn check_name(name: &str) -> Result<(), String> {
-    let ok = !name.is_empty()
+    let ok = name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
         && name.len() <= 64
-        && !name.starts_with('.')
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
@@ -54,19 +57,19 @@ fn check_name(name: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "{name:?} cannot be a service's name: use letters, digits, - and _ (without .service)"
+            "{name:?} cannot be a service's name: use letters, digits, - and _, starting with a letter or digit (without .service)"
         ))
     }
 }
 
-/// A word for a unit file, in double quotes: systemd reads `%` as the start of a specifier and `$` as a variable in
-/// a command line, and `\` and `"` as quoting, so each is written so that it stands for itself.
-fn quoted(word: &str) -> String {
+/// A word for a unit file, in double quotes: systemd reads `%` as the start of a specifier, `\\` and `"` as quoting,
+/// and, in a command line only (`command`), `$` as a variable; each is written so that it stands for itself.
+fn quoted(word: &str, command: bool) -> String {
     let mut out = String::from("\"");
     for c in word.chars() {
         match c {
             '%' => out.push_str("%%"),
-            '$' => out.push_str("$$"),
+            '$' if command => out.push_str("$$"),
             '\\' => out.push_str("\\\\"),
             '"' => out.push_str("\\\""),
             '\n' => out.push_str("\\n"),
@@ -94,12 +97,12 @@ pub fn unit_text(program: &Path, env: &[(String, String)]) -> String {
     text.push_str("Type=exec\n");
     text.push_str(&format!(
         "ExecStart={} start\n",
-        quoted(&program.to_string_lossy())
+        quoted(&program.to_string_lossy(), true)
     ));
     for (name, value) in env {
         text.push_str(&format!(
             "Environment={}\n",
-            quoted(&format!("{name}={value}"))
+            quoted(&format!("{name}={value}"), false)
         ));
     }
     text.push_str("Restart=on-failure\nRestartSec=5\n");
@@ -198,7 +201,7 @@ fn systemctl(words: &[&str]) -> Result<(), String> {
 fn state_of(verb: &str, unit: &str) -> String {
     crate::ask::ask(
         Path::new(SYSTEMCTL),
-        &["--user", verb, unit],
+        &["--user", verb, "--", unit],
         Duration::from_secs(10),
         &[],
         None,
@@ -407,6 +410,16 @@ fn install(w: &Words) -> Result<bool, String> {
     let settings = Settings::load()?;
     let mut checks = doctor::all(&settings, None, None)?;
     let (at, port) = page_place(&settings)?;
+    // On an address other machines reach, with no page password yet, `start` prints a one-time link that chooses it.
+    // Printed by a service, it would go to the journal, where its readers could use it first and you would not see it.
+    let host = settings::host(None, &settings)?;
+    if !host.is_loopback() && !crate::password::is_set(settings.path.as_deref()) {
+        return Err(format!(
+            "not installed: the page would listen on {host}, and there is no page password yet. A service would \
+             print the one-time link that chooses it into the journal, where you would not see it.\n  Choose one \
+             first, then run this again: workroom password set"
+        ));
+    }
     let ours_running = state_of("is-active", &unit) == "active";
     // The port check is a warning in `doctor`; for a service it decides, unless it is this service that holds it.
     if ours_running {
@@ -449,9 +462,9 @@ fn install(w: &Words) -> Result<bool, String> {
         );
     }
     systemctl(&["daemon-reload"])?;
-    systemctl(&["enable", "--quiet", &unit])?;
+    systemctl(&["enable", "--quiet", "--", &unit])?;
     // A restart, not a start: one that already runs then takes the program and unit as they are now.
-    systemctl(&["restart", &unit])?;
+    systemctl(&["restart", "--", &unit])?;
     let started = Instant::now();
     let mut answer = None;
     while started.elapsed() < READY_WAIT {
@@ -499,7 +512,7 @@ fn uninstall(w: &Words) -> Result<bool, String> {
         return Ok(true);
     }
     if manager_answers().is_ok() {
-        systemctl(&["disable", "--now", "--quiet", &unit])?;
+        systemctl(&["disable", "--now", "--quiet", "--", &unit])?;
     }
     std::fs::remove_file(&file).map_err(|e| format!("cannot remove {}: {e}", file.display()))?;
     if manager_answers().is_ok() {
@@ -604,7 +617,7 @@ fn pass_on(verb: &str, w: &Words) -> Result<bool, String> {
         ));
     }
     manager_answers()?;
-    systemctl(&[verb, &format!("{}.service", w.name)])?;
+    systemctl(&[verb, "--", &format!("{}.service", w.name)])?;
     Ok(true)
 }
 
@@ -654,10 +667,16 @@ mod tests {
 
     #[test]
     fn what_systemd_would_read_as_a_specifier_or_a_variable_stands_for_itself() {
-        assert_eq!(quoted("/opt/100%/bin"), "\"/opt/100%%/bin\"");
-        assert_eq!(quoted("a$HOME"), "\"a$$HOME\"");
-        assert_eq!(quoted("say \"hi\"\\"), "\"say \\\"hi\\\"\\\\\"");
-        assert_eq!(quoted("/my folder/workroom"), "\"/my folder/workroom\"");
+        assert_eq!(quoted("/opt/100%/bin", true), "\"/opt/100%%/bin\"");
+        assert_eq!(quoted("a$HOME", true), "\"a$$HOME\"");
+        // In Environment= a `$` means nothing to systemd, so it is written as it is.
+        assert_eq!(quoted("PATH=/opt/a$b", false), "\"PATH=/opt/a$b\"");
+        assert_eq!(quoted("100%", false), "\"100%%\"");
+        assert_eq!(quoted("say \"hi\"\\", true), "\"say \\\"hi\\\"\\\\\"");
+        assert_eq!(
+            quoted("/my folder/workroom", true),
+            "\"/my folder/workroom\""
+        );
     }
 
     #[test]
@@ -691,7 +710,18 @@ mod tests {
     fn a_name_is_one_plain_word() {
         assert!(check_name("workroom").is_ok());
         assert!(check_name("workroom-test_2").is_ok());
-        for bad in ["", "../x", "a b", "x.service", ".hidden", "a/b", "a;b"] {
+        for bad in [
+            "",
+            "../x",
+            "a b",
+            "x.service",
+            ".hidden",
+            "a/b",
+            "a;b",
+            "-Hhost",
+            "--user",
+            "-x",
+        ] {
             assert!(check_name(bad).is_err(), "{bad}");
         }
     }
