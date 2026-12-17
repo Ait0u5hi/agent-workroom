@@ -14,6 +14,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   check runs its later parts side by side, each with a Workroom of its own (`make test-flow FLOW_JOBS=4`, the default;
   `FLOW_JOBS=1` for one after another), and the page checks run three at a time (`PAGE_JOBS`). A pull request's title
   and body are checked first, so a refused word is said in seconds. Only main writes the Rust cache.
+- When a running task's key account has no usable key (it was removed, or its file cannot be used), the agent is
+  told only "no usable key for PLACE; see `workroom doctor`". Before, it was told why, which named the key file's
+  full path on this machine. `workroom doctor` and the page still say why.
 - The proxy of a key account refuses more requests whose framing a server could read another way: a header's name
   with `_` (CGI and WSGI servers read `Content_Length` as `Content-Length`), `Transfer-Encoding` on HTTP/1.0, a
   version other than HTTP/1.1 and 1.0, a chunk's line with a carriage return, a NUL or a space in it, and any

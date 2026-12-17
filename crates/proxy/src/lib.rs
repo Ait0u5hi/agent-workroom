@@ -102,7 +102,8 @@ fn host_is_plain(host: &str) -> bool {
 }
 
 /// Gives the value of the key's header, read when a connection opens, or why there is none. What it says on
-/// failure is shown to the fenced program: it must hold nothing of a key.
+/// failure is not shown to the fenced program, which is told only that there is no usable key: it may name files
+/// of this machine. It must hold nothing of a key all the same.
 pub type KeyValue = Arc<dyn Fn() -> Result<String, String> + Send + Sync>;
 
 /// A place with a key: the one provider or gateway a key account's program reaches, and how its key is added.
@@ -1095,7 +1096,14 @@ fn serve_keyed(conn: UnixStream, head: &[u8], keyed: &Keyed, counts: &Counts) {
                 &format!("the key kept for {place} is not one line of plain text"),
             )
         }
-        Err(why) => return fail("502 Bad Gateway", &format!("no key for {place}: {why}")),
+        // Why is not said here: it names the key's file and the account on this machine. `workroom doctor` and
+        // the page say it to the person.
+        Err(_) => {
+            return fail(
+                "502 Bad Gateway",
+                &format!("no usable key for {place}; see `workroom doctor`"),
+            )
+        }
     };
     let (first, body) = match rewrite_head(head, keyed, &value) {
         Ok(made) => made,
@@ -1929,8 +1937,9 @@ mod tests {
         let port = mirror();
         let place = Place::new("keyed-gone");
         let sock = place.0.join("relay.sock");
-        let held: Arc<Mutex<Result<String, String>>> =
-            Arc::new(Mutex::new(Err("none is set".into())));
+        let held: Arc<Mutex<Result<String, String>>> = Arc::new(Mutex::new(Err(
+            "the key file /srv/workroom-data/keys/work.json is not one Workroom wrote".into(),
+        )));
         let source = held.clone();
         let mut way = keyed(port, None);
         way.value = Arc::new(move || source.lock().unwrap().clone());
@@ -1941,7 +1950,14 @@ mod tests {
         };
         let (status, body) = ask(&sock);
         assert_eq!(status, "HTTP/1.1 502 Bad Gateway");
-        assert!(body.contains("none is set"), "{body}");
+        // Said without why: why names the key's file on this machine.
+        assert!(
+            body.contains(&format!(
+                "no usable key for 127.0.0.1:{port}; see `workroom doctor`"
+            )) && !body.contains("/srv/")
+                && !body.contains("key file"),
+            "{body}"
+        );
         // A value that would end the header's line is never written.
         *held.lock().unwrap() = Ok("two\r\nInjected: lines".into());
         let (status, body) = ask(&sock);
