@@ -581,11 +581,18 @@ impl Engine {
 
     // ------------------------------------------------------------------ merge
 
-    /// Merge the task into its base branch. `seen` is the commit the page showed the person, when it says one: a merge of
-    /// anything else is refused. Nothing else stands between the person and the merge: whether a change is read by a
-    /// second agent first is a step of the person's own workflow, not a rule of this program.
+    /// Merge the task into its base branch. `seen` is the commit the page showed the person: it must be said, and a
+    /// merge of anything else is refused, so what is merged is always what was looked at. Nothing else stands between
+    /// the person and the merge: whether a change is read by a second agent first is a step of the person's own
+    /// workflow, not a rule of this program.
     pub fn merge(&self, task_id: i64, seen: Option<&str>) -> R<Value> {
         self.not_for_a_chat(task_id, "finish")?;
+        let Some(seen) = seen.filter(|s| !s.trim().is_empty()) else {
+            return Err(no(
+                400,
+                "Not merged: the request must name `head`, the commit you looked at (GET /api/tasks/N/diff gives it).",
+            ));
+        };
         // The same lock a turn starts under: no turn of this task starts while it is being merged.
         let _one_at_a_time = lock(&self.starting);
         let task = self.row("tasks", task_id)?;
@@ -611,7 +618,7 @@ impl Engine {
             ));
         }
         let head = worktree::head(wt).map_err(|e| no(500, e))?;
-        if seen.is_some_and(|s| s != head) {
+        if seen != head {
             return Err(no(
                 409,
                 "Not merged: the change is not the one you were looking at any more. Look at it again, then merge.",

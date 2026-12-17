@@ -53,6 +53,18 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   without a word.
 - Schedules and webhooks: a webhook with no key whose project is gone or in another organization now says so on its
   row. It said only "No key yet", which hid the problem a key would not mend.
+- A message held or waiting for an item that has already ended (it ended while Workroom was stopped, or under an
+  earlier version that left its messages open) is closed as dropped, with why, at the next start. It stayed in
+  Needs you and in the counts, where Release was refused.
+- Open its messages (a held message in Needs you) opens only that item on its Messages tab. Every item opened after
+  it opened there too, and a quick chat, which has no Messages tab, showed an empty page.
+- A note in the strip at the bottom goes by itself again after the strip was closed with its × button. Where the
+  browser sent no word that focus had left the hidden strip, every later note stayed until it was closed by hand.
+- Escape closes a dialog again while focus is in the left column (on its + button, say). The page took the
+  left column's own parts for an open menu, which keeps its Escape, and the dialog stayed.
+- Finish (`POST /api/tasks/N/merge`) now needs `head`, the commit you looked at, and answers 400 naming it when
+  it is left out. Without it, whatever the branch held at that moment was merged, which may not be the change you
+  read. The page always sends it.
 - What's new: a window that lists the changes you will notice, newest first, where things you knew have moved, and a
   way to open each. After an update, one notification behind the bell tells what is new since the last start; the
   window also opens from the ··· menu beside Settings. A new install is told nothing. API `GET /api/news`

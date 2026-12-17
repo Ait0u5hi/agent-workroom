@@ -7,7 +7,7 @@ from flowlib import check, idle, new_repo, rested, says, step_yaml, workflow_yam
 def restart_sweeps(base, others):
     """What would have followed while Workroom was stopped, and never did, follows at the next start: a task whose
     items all ended gets its children_done, and an idle item with a message that asks it something is started on it.
-    A note that asks nothing still waits for the item's next turn."""
+    A note that asks nothing still waits for the item's next turn. A message held for an item that ended is closed."""
     try:
         cfg = base / "rs-settings" / "config.toml"
         cfg.parent.mkdir(parents=True)
@@ -43,11 +43,23 @@ def restart_sweeps(base, others):
         for to, text, needs in ((asked, "say asked after the restart", 1), (noted, "say told after the restart", 0)):
             con.execute("INSERT INTO messages (from_task, from_turn, from_actor, from_name, to_task, text, needs_reply, state, created_ts) "
                         "VALUES (?, ?, 'agent', 'Asker', ?, ?, ?, 'waiting', ?)", (asker, last_turn, to, text, needs, int(time.time())))
+        # And a message held for the person, for the item that has just ended: nobody closed it as it ended.
+        stale = con.execute("INSERT INTO messages (from_task, from_turn, from_actor, from_name, to_task, text, needs_reply, state, why, created_ts) "
+                            "VALUES (?, ?, 'agent', 'Asker', ?, 'say held for an ended item', 1, 'held', 'held: a long chain', ?)",
+                            (asker, last_turn, kids[1], int(time.time()))).lastrowid
         con.commit(); con.close()
 
         h.start()
         v = h.wait(p, at("all-done"))
         check(v["task"]["step"] == "all-done", "a task whose items all ended while Workroom was stopped gets its children_done at the next start", v["task"]["step"])
+        st = h.ok("GET", "/api/state")
+        sent = [m for m in h.ok("GET", f"/api/tasks/{asker}/messages")["messages"] if m["id"] == stale]
+        check(sent and sent[0]["state"] == "dropped" and "ended before" in sent[0]["why"]
+              and stale not in [m["id"] for m in st["held_messages"]]
+              and [t["messages_held"] for t in st["tasks"] if t["id"] == kids[1]] == [0]
+              and h.call("POST", f"/api/messages/{stale}/release")[0] == 409,
+              "a message held for an item that ended is closed at the next start, with why, and leaves Needs you",
+              str(sent)[:300] + str(st["held_messages"])[:300])
         v = h.wait(asked, lambda v: idle(v) and len(v["turns"]) >= 2, secs=60)
         check(any("asked after the restart" in x for x in says(v)),
               "an idle item with a waiting question is started on it at the next start", str(says(v)[-3:]))
