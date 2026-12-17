@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A note at the bottom of the page goes after 4 seconds, a refusal after 15, and both go when you move to another
+  page; they no longer stay for minutes and follow you.
 - New task says how a choice reaches its model: a model server of your own is "on your model server, with no
   sign-in", an account with a key "with an API key you stored".
 - A task is named after what it runs as: a turn on a model server of your own is "Qwen 4 on this machine", not
