@@ -107,7 +107,7 @@ use agent::mcp::McpServer;
 use toml_edit::{value, Array, DocumentMut, InlineTable, Item, Table};
 
 /// Every setting: its key in the file, the environment variable that wins over it, and what it is.
-pub const KEYS: [(&str, &str, &str); 18] = [
+pub const KEYS: [(&str, &str, &str); 19] = [
     (
         "home",
         "WORKROOM_HOME",
@@ -164,6 +164,11 @@ pub const KEYS: [(&str, &str, &str); 18] = [
         "more read-only binds, SRC=DST,...",
     ),
     (
+        QUIET_MINUTES,
+        "WORKROOM_AGENT_QUIET_MINUTES",
+        "how many minutes an agent's turn may go without a word from its program before Workroom ends it; time it waits for your answer does not count (default 30; 0: never)",
+    ),
+    (
         "rules.edits",
         "WORKROOM_RULES_EDITS",
         "when an agent asks to change a file: allow, ask or deny (default ask)",
@@ -216,6 +221,13 @@ pub const CHOICES: [(&str, &[&str]); 8] = [
 /// project (`project`, the default), of its item's family only (`family`), or none (`off`). A message from one agent
 /// can start another's turn, so this is one of the settings that ask "Before you start" again.
 pub const MESSAGES_REACH: &str = "messages.reach";
+
+/// How long a turn may go without a line from its agent program before it is ended ([`Settings::quiet_secs`]).
+pub const QUIET_MINUTES: &str = "agent.quiet_minutes";
+/// What [`QUIET_MINUTES`] is when it is not set: long enough for a build or a test run that prints nothing.
+pub const QUIET_MINUTES_DEFAULT: u64 = 30;
+/// The most it may be: a day.
+pub const QUIET_MINUTES_MOST: u64 = 24 * 60;
 
 /// Whether the schedules of workflow files fire. Off unless the person turns it on, on this machine: an
 /// organization's folder that was copied here starts nothing by being here.
@@ -327,7 +339,8 @@ const MCP: &str = "mcp";
 pub const MCP_KEYS: [&str; 4] = ["command", "args", "env", "url"];
 
 /// Settings whose empty value means the default, not none.
-const EMPTY_IS_DEFAULT: [&str; 12] = [
+const EMPTY_IS_DEFAULT: [&str; 13] = [
+    QUIET_MINUTES,
     INTAKE_SCHEDULES,
     MESSAGES_REACH,
     INTAKE_HOOKS_START,
@@ -1093,6 +1106,20 @@ impl Settings {
         self.get(INTAKE_SCHEDULES).is_some_and(|(v, _)| v == "on")
     }
 
+    /// How many seconds a turn may go without a line from its agent program before it is ended, 0 for never
+    /// ([`QUIET_MINUTES`]). A value the file check would refuse reads as the default.
+    pub fn quiet_secs(&self) -> u64 {
+        let minutes = match self.get(QUIET_MINUTES).map(|(v, _)| v) {
+            Some(v) if !v.is_empty() => v
+                .parse::<u64>()
+                .ok()
+                .filter(|m| *m <= QUIET_MINUTES_MOST)
+                .unwrap_or(QUIET_MINUTES_DEFAULT),
+            _ => QUIET_MINUTES_DEFAULT,
+        };
+        minutes * 60
+    }
+
     /// Which agents an agent may message: `project`, `family` or `off` ([`MESSAGES_REACH`]). A word that is not one
     /// of them is refused where the file is checked; here it reads as `off`, the narrowest.
     pub fn messages_reach(&self) -> &'static str {
@@ -1584,6 +1611,14 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
         p.parse::<u16>()
             .map_err(|_| format!("port is not a port number: {p}"))?;
     }
+    if let Some(m) = pick(QUIET_MINUTES).filter(|m| !m.is_empty()) {
+        m.parse::<u64>()
+            .ok()
+            .filter(|m| *m <= QUIET_MINUTES_MOST)
+            .ok_or(format!(
+                "{QUIET_MINUTES} is a whole number of minutes from 0 (never) to {QUIET_MINUTES_MOST}, not {m:?}"
+            ))?;
+    }
     for (key, words) in [
         (INTAKE_SCHEDULES, ["off", "on"]),
         (INTAKE_HOOKS_START, ["wait", "run"]),
@@ -1898,6 +1933,8 @@ pub struct Agents {
     pub hooks_run: bool,
     /// `messages.reach`: `project`, `family` or `off`.
     pub messages_reach: &'static str,
+    /// `agent.quiet_minutes`, in seconds: how long a turn may go without a line from its agent; 0 for never.
+    pub quiet_secs: u64,
     /// The tools (MCP servers) of the settings file, which a named agent names by their ids.
     pub mcp: Vec<McpServer>,
     /// The settings say the agent's sign-in file is none (`agent.login_file`, or WORKROOM_AGENT_LOGIN_FILE): a
@@ -1942,6 +1979,7 @@ impl Agents {
             schedules_on: settings.schedules_on(),
             hooks_run: settings.hooks_run(),
             messages_reach: settings.messages_reach(),
+            quiet_secs: settings.quiet_secs(),
             orgs,
             every,
             projects,
@@ -4014,6 +4052,7 @@ mod tests {
             schedules_on: false,
             hooks_run: false,
             messages_reach: "project",
+            quiet_secs: QUIET_MINUTES_DEFAULT * 60,
             mcp: vec![],
             sign_in_none: false,
         };

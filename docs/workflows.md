@@ -411,7 +411,8 @@ merged or discarded. A workflow never merges: finishing a task is still your but
 
 **After a restart nothing runs again.** What a workflow is doing on an item is written to the item before it
 starts. A Workroom that starts and finds an item mid-turn or mid-command leaves it in its step, waiting for you,
-and says so.
+and says so. What never ran is not held back: an item whose items all ended while Workroom was stopped, or just
+before it stopped, gets its `children_done` at the start.
 
 **In the record.** Everything a workflow does is there under the actor `workflow:ORG/ID`, with the person or the
 event that set it off as `principal` (`person`, `turn:N`, `item:N`, `children`, and for an item that was not made

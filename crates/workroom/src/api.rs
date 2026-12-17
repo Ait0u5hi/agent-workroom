@@ -18,6 +18,7 @@ use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -33,6 +34,13 @@ pub const DEFAULT_PORT: u16 = 7480;
 const DEFAULT_ORG: &str = crate::orgs::DEFAULT;
 const MAX_HEAD: usize = 64 * 1024;
 const MAX_BODY: usize = 2 * 1024 * 1024;
+/// The most a request may carry from a browser that has not signed in, or come from this user: a password or a setup
+/// code, and nothing larger. A body is read before the request is answered, so without this anyone who reaches the
+/// port could have the server hold [`MAX_BODY`] for each of their connections.
+const MAX_BODY_SIGNED_OUT: usize = 16 * 1024;
+/// The most connections served at once. One more is closed at once: a page and its live updates take a few, and
+/// anyone who reaches the port could otherwise open one thread each until the machine runs out.
+const MAX_OPEN: usize = 256;
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
 /// The page's React program (the whole page but its markup), built from `web-app/` and committed, so building Workroom
@@ -96,14 +104,19 @@ type Unread = (u16, &'static str, Option<String>);
 
 /// Read one request: the head up to the blank line, then as many body bytes as it declares. A request to a hook
 /// may declare less than the others (`hooks::MAX_BODY`), since anyone may send one.
-fn read_request(stream: &mut TcpStream) -> Result<Request, Unread> {
+fn read_request(
+    stream: &mut TcpStream,
+    most: &dyn Fn(&HashMap<String, String>) -> usize,
+) -> Result<Request, Unread> {
     let mut hook = None;
-    read_request_for(stream, &mut hook).map_err(|(status, why)| (status, why, hook))
+    read_request_for(stream, &mut hook, most).map_err(|(status, why)| (status, why, hook))
 }
 
+/// `most` says, from the head, how long a body this request may have ([`MAX_BODY`] at most).
 fn read_request_for(
     stream: &mut TcpStream,
     too_large_for: &mut Option<String>,
+    most: &dyn Fn(&HashMap<String, String>) -> usize,
 ) -> Result<Request, (u16, &'static str)> {
     let mut data = Vec::new();
     let mut buf = [0u8; 4096];
@@ -156,6 +169,9 @@ fn read_request_for(
     }
     if length > MAX_BODY {
         return Err((413, "the request is too large"));
+    }
+    if hook_of(path_of).is_none() && length > most(&headers).min(MAX_BODY) {
+        return Err((413, "the request is too large: sign in first"));
     }
     let mut body = data[head_end + 4..].to_vec();
     while body.len() < length {
@@ -766,8 +782,11 @@ const COOKIE: &str = "workroom_session";
 /// How long a sign-in lasts. Every session also ends when the program stops or the password changes.
 const SESSION_SECS: i64 = 7 * 24 * 3600;
 /// Wrong passwords taken before the page stops checking for a while: in a minute, and in an hour.
+/// They are counted for each address a guess comes from, so one address cannot lock out another; all addresses
+/// together get [`TRIES_PER_HOUR_ALL`], so many addresses cannot guess much faster than one.
 const TRIES_PER_MINUTE: usize = 5;
 const TRIES_PER_HOUR: usize = 30;
+const TRIES_PER_HOUR_ALL: usize = 300;
 
 struct Session {
     expires: i64,
@@ -781,7 +800,8 @@ pub(crate) struct Gate {
     /// so `workroom password set` or `clear` takes effect at once.
     settings_file: Option<PathBuf>,
     sessions: Mutex<HashMap<[u8; 32], Session>>,
-    wrong: Mutex<VecDeque<i64>>,
+    /// The times of recent wrong guesses, by the address they came from.
+    wrong: Mutex<HashMap<String, VecDeque<i64>>>,
     /// While no password is set on an address other machines reach: the fingerprint of the one-time setup code that
     /// was printed at the start. The browser that brings it chooses the password. Used up then, or gone at the stop.
     setup: Mutex<Option<[u8; 32]>>,
@@ -796,7 +816,11 @@ fn session_key(token: &str) -> [u8; 32] {
 }
 
 fn cookie_of(req: &Request) -> Option<&str> {
-    req.headers.get("cookie")?.split(';').find_map(|pair| {
+    cookie_in(&req.headers)
+}
+
+fn cookie_in(headers: &HashMap<String, String>) -> Option<&str> {
+    headers.get("cookie")?.split(';').find_map(|pair| {
         let (name, value) = pair.trim().split_once('=')?;
         (name == COOKIE).then_some(value)
     })
@@ -811,7 +835,7 @@ impl Gate {
         Gate {
             settings_file,
             sessions: Mutex::new(HashMap::new()),
-            wrong: Mutex::new(VecDeque::new()),
+            wrong: Mutex::new(HashMap::new()),
             setup: Mutex::new(None),
         }
     }
@@ -833,20 +857,30 @@ impl Gate {
             .is_some()
     }
 
-    /// Too many wrong passwords or codes lately? Then nothing is checked for a while.
-    fn too_many(&self, at: i64) -> bool {
+    /// Too many wrong passwords or codes lately, from this address or from all together? Then nothing is checked
+    /// for a while.
+    fn too_many(&self, from: &str, at: i64) -> bool {
         let mut wrong = self.wrong.lock().unwrap_or_else(|e| e.into_inner());
-        while wrong.front().is_some_and(|t| *t <= at - 3600) {
-            wrong.pop_front();
+        for times in wrong.values_mut() {
+            while times.front().is_some_and(|t| *t <= at - 3600) {
+                times.pop_front();
+            }
         }
-        let last_minute = wrong.iter().filter(|t| **t > at - 60).count();
-        last_minute >= TRIES_PER_MINUTE || wrong.len() >= TRIES_PER_HOUR
+        wrong.retain(|_, times| !times.is_empty());
+        let all: usize = wrong.values().map(VecDeque::len).sum();
+        let Some(here) = wrong.get(from) else {
+            return all >= TRIES_PER_HOUR_ALL;
+        };
+        let last_minute = here.iter().filter(|t| **t > at - 60).count();
+        last_minute >= TRIES_PER_MINUTE || here.len() >= TRIES_PER_HOUR || all >= TRIES_PER_HOUR_ALL
     }
 
-    fn guessed_wrong(&self, at: i64) {
+    fn guessed_wrong(&self, from: &str, at: i64) {
         self.wrong
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .entry(from.to_string())
+            .or_default()
             .push_back(at);
     }
 
@@ -873,6 +907,7 @@ impl Gate {
         &self,
         code: &str,
         given: &str,
+        from: &str,
         at: i64,
         record: impl FnOnce() -> Result<(), String>,
     ) -> Result<String, (u16, String)> {
@@ -887,7 +922,7 @@ impl Gate {
         let Some(expected) = *setup else {
             return Err((403, "the setup link was used already, or there is none: start Workroom again for a new one".into()));
         };
-        if self.too_many(at) {
+        if self.too_many(from, at) {
             return Err((
                 429,
                 "too many wrong tries: wait a minute and try again".into(),
@@ -895,7 +930,7 @@ impl Gate {
         }
         let given_print = password::fingerprint(code); // leak-gate: allow password module call, no secret
         if given_print != expected {
-            self.guessed_wrong(at);
+            self.guessed_wrong(from, at);
             return Err((
                 403,
                 "that is not this start's setup link: use the one printed in the terminal".into(),
@@ -921,7 +956,11 @@ impl Gate {
 
     /// Has this request's browser signed in under the password that is set now?
     fn signed_in(&self, req: &Request, hash: &str, at: i64) -> bool {
-        let Some(token) = cookie_of(req) else {
+        self.signed_in_with(&req.headers, hash, at)
+    }
+
+    fn signed_in_with(&self, headers: &HashMap<String, String>, hash: &str, at: i64) -> bool {
+        let Some(token) = cookie_in(headers) else {
             return false;
         };
         let under = password::fingerprint(hash); // leak-gate: allow password module call, no secret
@@ -932,8 +971,14 @@ impl Gate {
     }
 
     /// Check a password. Right: a new session's token. Too many wrong ones lately: refused without a check.
-    fn sign_in(&self, given: &str, hash: &str, at: i64) -> Result<String, (u16, String)> {
-        if self.too_many(at) {
+    fn sign_in(
+        &self,
+        given: &str,
+        hash: &str,
+        from: &str,
+        at: i64,
+    ) -> Result<String, (u16, String)> {
+        if self.too_many(from, at) {
             return Err((
                 429,
                 "too many wrong passwords: wait a minute and try again".into(),
@@ -941,7 +986,7 @@ impl Gate {
         }
         let right = password::verify(given, hash); // leak-gate: allow password module call, no secret
         if !right {
-            self.guessed_wrong(at);
+            self.guessed_wrong(from, at);
             return Err((401, "that is not the page password".into()));
         }
         self.new_session(hash, at)
@@ -1026,7 +1071,19 @@ fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, port: u16
         );
     }
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
-    let req = match read_request(&mut stream) {
+    // A body is read before anything is answered: only this user, or a browser signed in now, may send a large one.
+    let most = |headers: &HashMap<String, String>| {
+        let trusted = peer == Peer::Me
+            || gate
+                .password()
+                .is_some_and(|hash| gate.signed_in_with(headers, &hash, now()));
+        if trusted {
+            MAX_BODY
+        } else {
+            MAX_BODY_SIGNED_OUT
+        }
+    };
+    let req = match read_request(&mut stream, &most) {
         Ok(req) => req,
         Err((status, why, hook)) => {
             if let Some(id) = hook {
@@ -1155,7 +1212,7 @@ fn signed_out(
                 return respond_json(stream, status, &json!({"error": why}));
             }
             let given: Value = serde_json::from_slice(&req.body).unwrap_or_default();
-            match gate.sign_in(given["password"].as_str().unwrap_or(""), hash, now()) {
+            match gate.sign_in(given["password"].as_str().unwrap_or(""), hash, from, now()) {
                 Ok(token) => {
                     // A sign-in that is not in the record does not count.
                     if let Err(e) =
@@ -1216,6 +1273,7 @@ fn setting_up(
             let chosen = gate.set_up(
                 given["code"].as_str().unwrap_or(""),
                 given["password"].as_str().unwrap_or(""),
+                from,
                 now(),
                 || {
                     engine
@@ -1479,14 +1537,42 @@ fn start(words: &[String]) -> Result<(), String> {
     if engine.require_consent().is_err() {
         println!("  before an agent starts: read \"Before you start\" on the page, or run `workroom setup`");
     }
+    let open = Arc::new(AtomicUsize::new(0));
     for conn in listener.incoming() {
         let Ok(stream) = conn else { continue };
+        // Over the cap, the connection is closed unanswered: answering would take the thread it has no room for.
+        let Some(slot) = Slot::take(&open) else {
+            continue;
+        };
         let (engine, gate) = (engine.clone(), gate.clone());
         let _ = std::thread::Builder::new()
             .name("http".into())
-            .spawn(move || handle(engine, gate, stream, port));
+            .spawn(move || {
+                let _slot = slot;
+                handle(engine, gate, stream, port)
+            });
     }
     Ok(())
+}
+
+/// One of the [`MAX_OPEN`] connections served at once, given back when dropped.
+struct Slot(Arc<AtomicUsize>);
+
+impl Slot {
+    fn take(open: &Arc<AtomicUsize>) -> Option<Slot> {
+        let was = open.fetch_add(1, Ordering::SeqCst);
+        if was >= MAX_OPEN {
+            open.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        Some(Slot(open.clone()))
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// The address other machines most likely reach this one at, for the setup link: the address given, or for "every
@@ -1687,8 +1773,15 @@ mod tests {
         let gate = Gate::new(None);
         let hash = password::hash("the page password").unwrap();
         let t0 = 1_000_000;
-        assert_eq!(gate.sign_in("not it", &hash, t0).unwrap_err().0, 401);
-        let token = gate.sign_in("the page password", &hash, t0).unwrap();
+        assert_eq!(
+            gate.sign_in("not it", &hash, "192.0.2.1", t0)
+                .unwrap_err()
+                .0,
+            401
+        );
+        let token = gate
+            .sign_in("the page password", &hash, "192.0.2.1", t0)
+            .unwrap();
         assert_eq!(token.len(), 64);
         let mut with = req(
             "GET",
@@ -1720,21 +1813,108 @@ mod tests {
         let t0 = 1_000_000;
         for i in 0..TRIES_PER_MINUTE {
             assert_eq!(
-                gate.sign_in("guess", &hash, t0 + i as i64).unwrap_err().0,
+                gate.sign_in("guess", &hash, "192.0.2.1", t0 + i as i64)
+                    .unwrap_err()
+                    .0,
                 401
             );
         }
         assert_eq!(
-            gate.sign_in("the page password", &hash, t0 + 10)
+            gate.sign_in("the page password", &hash, "192.0.2.1", t0 + 10)
                 .unwrap_err()
                 .0,
             429,
             "not even the right one is checked for now"
         );
         assert!(
-            gate.sign_in("the page password", &hash, t0 + 70).is_ok(),
+            gate.sign_in("the page password", &hash, "192.0.2.1", t0 + 70)
+                .is_ok(),
             "a minute later it is"
         );
+    }
+
+    #[test]
+    fn one_address_guessing_wrong_does_not_lock_out_another() {
+        let gate = Gate::new(None);
+        let hash = password::hash("the page password").unwrap();
+        let t0 = 1_000_000;
+        for i in 0..TRIES_PER_MINUTE {
+            let _ = gate.sign_in("guess", &hash, "192.0.2.66", t0 + i as i64);
+        }
+        assert_eq!(
+            gate.sign_in("the page password", &hash, "192.0.2.66", t0 + 10)
+                .unwrap_err()
+                .0,
+            429,
+            "the guessing address waits"
+        );
+        assert!(
+            gate.sign_in("the page password", &hash, "192.0.2.7", t0 + 10)
+                .is_ok(),
+            "another address signs in"
+        );
+        // Many addresses together still get no more than so many guesses an hour.
+        let gate = Gate::new(None);
+        for i in 0..TRIES_PER_HOUR_ALL {
+            gate.guessed_wrong(&format!("guesser-{i}"), t0);
+        }
+        assert_eq!(
+            gate.sign_in("the page password", &hash, "192.0.2.7", t0 + 1)
+                .unwrap_err()
+                .0,
+            429
+        );
+        assert!(
+            gate.sign_in("the page password", &hash, "192.0.2.7", t0 + 3601)
+                .is_ok(),
+            "an hour later they are forgotten"
+        );
+    }
+
+    #[test]
+    fn a_browser_that_has_not_signed_in_may_send_only_a_small_body() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = listener.local_addr().unwrap();
+        let send = |len: usize, cookie: &str| {
+            let mut c = TcpStream::connect(at).unwrap();
+            let head = format!(
+                "POST /api/signin HTTP/1.1\r\nHost: x\r\nCookie: {cookie}\r\nContent-Length: {len}\r\n\r\n"
+            );
+            c.write_all(head.as_bytes()).unwrap();
+            c.shutdown(std::net::Shutdown::Write).unwrap();
+            // Only the head: a request refused for its length is refused before its body is read.
+            let (mut s, _) = listener.accept().unwrap();
+            let most = |h: &HashMap<String, String>| {
+                if cookie_in(h) == Some("good") {
+                    MAX_BODY
+                } else {
+                    MAX_BODY_SIGNED_OUT
+                }
+            };
+            read_request(&mut s, &most)
+                .err()
+                .map(|(status, why, _)| (status, why))
+        };
+        assert_eq!(
+            send(MAX_BODY_SIGNED_OUT + 1, &format!("{COOKIE}=bad")),
+            Some((413, "the request is too large: sign in first"))
+        );
+        let signed = send(MAX_BODY_SIGNED_OUT + 1, &format!("{COOKIE}=good"));
+        assert_ne!(
+            signed.map(|e| e.0),
+            Some(413),
+            "a signed-in browser may send more"
+        );
+    }
+
+    #[test]
+    fn only_so_many_connections_are_served_at_once() {
+        let open = Arc::new(AtomicUsize::new(0));
+        let slots: Vec<Slot> = (0..MAX_OPEN).map(|_| Slot::take(&open).unwrap()).collect();
+        assert!(Slot::take(&open).is_none(), "one more is closed");
+        drop(slots);
+        assert_eq!(open.load(Ordering::SeqCst), 0);
+        assert!(Slot::take(&open).is_some(), "and taken again once they end");
     }
 
     #[test]
@@ -1746,7 +1926,7 @@ mod tests {
         let ok = || Ok(());
         assert!(!gate.in_setup());
         assert_eq!(
-            gate.set_up("anything", "a long enough password", t0, ok)
+            gate.set_up("anything", "a long enough password", "192.0.2.1", t0, ok)
                 .unwrap_err()
                 .0,
             403,
@@ -1759,6 +1939,7 @@ mod tests {
             gate.set_up(
                 "0123456789abcdef0123456789abcdef",
                 "a long enough password",
+                "192.0.2.1",
                 t0,
                 ok
             )
@@ -1767,8 +1948,13 @@ mod tests {
             403,
             "a made-up code"
         );
-        assert_eq!(gate.set_up(&code, "short", t0, ok).unwrap_err().0, 400);
-        let refused = gate.set_up(&code, "a long enough password", t0, || {
+        assert_eq!(
+            gate.set_up(&code, "short", "192.0.2.1", t0, ok)
+                .unwrap_err()
+                .0,
+            400
+        );
+        let refused = gate.set_up(&code, "a long enough password", "192.0.2.1", t0, || {
             Err("disk full".into())
         });
         assert_eq!(refused.unwrap_err().0, 500);
@@ -1777,7 +1963,7 @@ mod tests {
             "a choice the record does not hold is not kept"
         );
         let token = gate
-            .set_up(&code, "a long enough password", t0, ok)
+            .set_up(&code, "a long enough password", "192.0.2.1", t0, ok)
             .unwrap();
         let hash = gate.password().expect("the password is kept");
         assert!(password::verify("a long enough password", &hash)); // leak-gate: allow test password, no secret
@@ -1787,7 +1973,7 @@ mod tests {
         );
         assert!(!gate.in_setup(), "the code is used up");
         assert_eq!(
-            gate.set_up(&code, "another long password", t0, ok)
+            gate.set_up(&code, "another long password", "192.0.2.1", t0, ok)
                 .unwrap_err()
                 .0,
             409
@@ -1802,16 +1988,28 @@ mod tests {
         let t0 = 1_000_000;
         for i in 0..TRIES_PER_MINUTE {
             assert_eq!(
-                gate.set_up("guess", "a long enough password", t0 + i as i64, || Ok(()))
-                    .unwrap_err()
-                    .0,
+                gate.set_up(
+                    "guess",
+                    "a long enough password",
+                    "192.0.2.1",
+                    t0 + i as i64,
+                    || Ok(())
+                )
+                .unwrap_err()
+                .0,
                 403
             );
         }
         assert_eq!(
-            gate.set_up(&code, "a long enough password", t0 + 10, || Ok(()))
-                .unwrap_err()
-                .0,
+            gate.set_up(
+                &code,
+                "a long enough password",
+                "192.0.2.1",
+                t0 + 10,
+                || Ok(())
+            )
+            .unwrap_err()
+            .0,
             429
         );
     }
