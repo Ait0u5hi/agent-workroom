@@ -625,10 +625,7 @@ impl Engine {
         let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         let was = self.written(&before, id)?;
-        if before
-            .var("WORKROOM_AGENT_DEFAULT")
-            .is_some_and(|w| w.trim() == id)
-        {
+        if before.agent_default().as_deref() == Some(id) {
             return Err(no(409, default_named(id)));
         }
         // agent.kinds as the program reads it: a list in its environment wins over the file's, and Workroom does not

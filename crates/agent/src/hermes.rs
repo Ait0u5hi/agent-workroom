@@ -661,12 +661,8 @@ mod tests {
         (home, program)
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let base =
-            std::env::temp_dir().join(format!("workroom-hermes-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
-        std::fs::canonicalize(base).unwrap()
+    fn scratch(name: &str) -> testdir::TestDir {
+        testdir::TestDir::new("workroom-hermes", name)
     }
 
     #[test]

@@ -121,6 +121,8 @@ def notices(base, others):
     check(told["now"] == "finish" and told["into"] == "main", "once its workflow ends in Done, the item's notice says Finish is left, and into which branch", str(told))
     check(in_state(chosen)["ended_in"] == {"step": "finished", "name": "Done", "category": "done", "changed": True} and in_state(chosen)["state"] == "idle",
           "the state says which final step the item's workflow ended in, while its work is not merged", str(in_state(chosen)))
+    check(h.task(chosen)["task"]["ended_in"] == in_state(chosen)["ended_in"],
+          "the item's own view says the same, so the page does not work it out a second time", str(h.task(chosen)["task"].get("ended_in")))
     check(h.finish(chosen)[0] == 200, "Finish merges it")
     told = [n for n in listed()["notices"] if n["id"] == told["id"]][0]
     check(told["now"] == "merged" and in_state(chosen)["ended_in"] is None, "once merged, the notice says so, and nothing is left to finish", str(told))

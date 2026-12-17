@@ -33,6 +33,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   carry out there, so it reads and reports, and the task keeps plan mode for the next step that writes. A plan request
   that comes in such a step all the same says the agent can only read here ("Go on, reading only"), not that it will
   make changes, and letting it go on switches no mode.
+- `GET /api/tasks/N` has `task.ended_in`, as the state's tasks do: the final step a task's workflow ended in, and
+  whether there is work to finish.
+- `cargo test` leaves no folders behind in the temp folder.
+
 - A finished task asked something stays finished when its turn leaves only build output that commits leave out (a
   `__pycache__` a test run wrote); it no longer waits on you with nothing to merge.
 - A project's folder can be typed from your home folder (`~/code/app`) in Add a project and in setup, as the folder
