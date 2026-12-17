@@ -125,6 +125,10 @@ your budgets refuse leaves the message waiting.
 The item's live events have a `message` event for each message sent or received, and `message_state` when one is
 given, released or dropped.
 
+A message that still waits, or is held, when its item ends (merged, discarded, or moved into a final step) is
+closed as dropped, with why, and `message.drop` by `workroom` is in the record: the item will read no more, and a
+sender that asked for an answer is not left waiting for one.
+
 ## On the page
 
 Each item has a **Messages** tab: what its agent sent and was sent, newest first, each with the other item (a link),

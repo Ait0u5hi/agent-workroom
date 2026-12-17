@@ -1181,6 +1181,57 @@ impl Engine {
         Ok(json!({"id": id, "state": state, "said": said}))
     }
 
+    /// An item that has ended (merged, discarded, or in a final step of its workflow) is given no more messages:
+    /// each one that waits for it, or is held for it, is closed as dropped, with why, in the record as Workroom's,
+    /// and both items' pages are told. Otherwise a sender that asked for an answer would wait for one that never
+    /// comes, and the message would count against the item for good.
+    pub(super) fn messages_to_ended(&self, task_id: i64) {
+        let open = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT * FROM messages WHERE to_task = ?1 AND state IN ('waiting', 'held') ORDER BY id",
+                    params![task_id],
+                )
+            })
+            .unwrap_or_default();
+        if open.is_empty() || !self.row("tasks", task_id).is_ok_and(|t| self.ended(&t)) {
+            return;
+        }
+        let why = format!("item {task_id} ended before it was given this message");
+        for m in open {
+            let id = m["id"].as_i64().unwrap_or(0);
+            let closed = self
+                .db(|c| {
+                    db::exec(
+                        c,
+                        "UPDATE messages SET state = 'dropped', why = ?2 WHERE id = ?1 AND state IN ('waiting', 'held')",
+                        params![id, why],
+                    )
+                })
+                .unwrap_or(0);
+            if closed == 0 {
+                continue;
+            }
+            if let Err(e) = self.rec(
+                "workroom",
+                "message.drop",
+                &subject(task_id),
+                json!({"message": id, "from": m["from_task"], "to": task_id, "was": m["state"], "why": why}),
+            ) {
+                eprintln!("workroom: message {id} was closed but the record could not take it: {e}");
+            }
+            for item in [task_id, m["from_task"].as_i64().unwrap_or(0)] {
+                self.emit(
+                    item,
+                    0,
+                    "message_state",
+                    json!({"id": id, "state": "dropped", "by": "workroom", "why": why}),
+                );
+            }
+        }
+    }
+
     /// The person drops a held or waiting message: it is kept, as dropped, and never given.
     pub fn drop_message(&self, id: i64) -> R<Value> {
         let m = self.row("messages", id)?;

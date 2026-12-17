@@ -646,6 +646,8 @@ impl Engine {
                 "state",
                 json!({"state": task["state"], "note": task["note"], "step": task["step"]}),
             );
+            // A move into a final step ends the item for the messages that wait for it.
+            self.messages_to_ended(task_id);
         }
     }
 

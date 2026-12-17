@@ -690,6 +690,7 @@ impl Engine {
         // An item that another made has ended: the one that made it may be waiting for that.
         if ["merged", "discarded"].contains(&state) {
             self.child_ended(task_id);
+            self.messages_to_ended(task_id);
         }
     }
 

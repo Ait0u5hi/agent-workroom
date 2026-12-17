@@ -2742,6 +2742,11 @@ def intake(base, others):
                   f"{taken} {unsigned} {state} {hooks_api}")
         h2.kill(signal.SIGTERM)
 
+        # Start is not a way round the hold: the item's text would go to an agent nobody let in.
+        s, said = h.call("POST", f"/api/tasks/{t2}/start")
+        check(s == 409 and "let it in" in said.get("error", "") and h.task(t2)["sessions"] == [] and h.task(t2)["workflow"]["held"] is True,
+              "a held item is not started by Start: it waits to be let in, with no agent and no worktree", f"{s} {said}")
+
         # The person lets a held item go: its step runs now, as the person's act.
         s, said = h.call("POST", f"/api/tasks/{t2}/release")
         v = h.wait(t2, lambda v: idle(v) and rested(v), secs=60)
@@ -5272,6 +5277,17 @@ def messages(base, others):
           "an agent that sends but is not messaged sends notes, and cannot ask for an answer", str(says(v)[-2:]))
     v = turn(listener, f'wr send_message {{"to": {qa}, "text": "say from the listener"}}')
     check(any("does not send messages" in x for x in says(v)), "an agent that is messaged but does not send is refused, though it calls the tool", str(says(v)[-1:]))
+
+    # An item that ends with a message still waiting for it: the message is closed, and the sender's item hears why.
+    ends = started(project, "Ends unread")
+    v = turn(sec, f'wr send_message {{"to": {ends}, "text": "say never read"}}')
+    unread = said_json(v).get("id")
+    h.ok("POST", f"/api/tasks/{ends}/discard")
+    m = [x for x in h.ok("GET", f"/api/tasks/{sec}/messages")["messages"] if x["id"] == unread]
+    closed = [e for e in h.ok("GET", "/api/record")["entries"] if e["action"] == "message.drop" and e["detail"].get("message") == unread]
+    check(m and m[0]["state"] == "dropped" and "ended before" in m[0]["why"] and h.ok("GET", f"/api/tasks/{ends}/messages")["waiting"] == 0
+          and closed and closed[0]["actor"] == "workroom",
+          "a message that waits for an item that is discarded is closed as dropped, with why, in the record as Workroom's", str(m)[:300] + str(closed)[:300])
 
     # Off: no server, no tools.
     h.ok("POST", "/api/settings", {"key": "messages.reach", "value": "off"})
