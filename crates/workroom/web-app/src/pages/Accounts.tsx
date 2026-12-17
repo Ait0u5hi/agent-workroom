@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { KeyRound, LogIn, Pencil, Plus, Server, ShieldCheck, ShieldOff, Trash2, CircleHelp, CircleCheck, CircleAlert, CircleDashed } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { AgentAvatar, EmptyState, ErrorState, LoadingRows, Picker, useConfirm, type PickOption } from "@/components/workbench";
 import { api } from "@/lib/api";
 import { useOrgs } from "@/lib/org";
@@ -27,6 +28,7 @@ export type Account = {
   signed_in: "yes" | "no" | "unknown" | "none"; base_url: string | null; model: string | null; api: string | null;
   key_header: string | null; context_tokens: number | null; key: Key | null; usage: Usage; sign_in_method: string | null;
   expires: string | null; sign_in_unknown_why: string | null; sign_in_command: string | null; offered: boolean;
+  always_offered: boolean;
 };
 type Accounts = { accounts: Account[]; consent_needed: boolean; problem: string | null; kinds: { kind: string; name: string; login_dir_variable: string | null }[] };
 type Program = { kind: string; name: string; found: boolean; version: string | null };
@@ -41,7 +43,7 @@ const WAY: Record<Way, { words: string; icon: typeof LogIn; about: string }> = {
   key: { words: "API key", icon: KeyRound, about: "A provider’s key, or a gateway of your own. The key is kept outside every sandbox." },
   server: { words: "Model server on this machine", icon: Server, about: "Your own server that speaks Anthropic’s Messages API, such as llama.cpp’s server." },
 };
-const KEYS = [["accounts"], ["agent-programs"]];
+const KEYS = [["accounts"], ["agent-programs"], ["state"]];
 
 export default function AccountsPage() {
   const q = useQuery<Accounts>({ queryKey: ["accounts"], refetchOnMount: "always", queryFn: () => api("GET", "/api/accounts") });
@@ -165,7 +167,7 @@ function AccountRow({ a, users, onEdit, onRemove, onKey, onRemoveKey }: {
           <Detail a={a} way={way} />
         </div>
       </div>
-      <div className="flex flex-wrap gap-2 md:block"><StateBadge a={a} way={way} /></div>
+      <div className="flex flex-wrap items-center gap-2 md:grid md:justify-items-start md:gap-1.5"><StateBadge a={a} way={way} /><Offered a={a} /></div>
       <Reported a={a} way={way} />
       <UsedBy users={users} />
       {actions.length > 0 ? (
@@ -178,6 +180,26 @@ function AccountRow({ a, users, onEdit, onRemove, onKey, onRemoveKey }: {
         </div>
       )}
     </li>
+  );
+}
+
+/** Whether a new task can choose it: a switch that puts it in agent.kinds or takes it out. The agent every project runs is
+ *  offered always. A task already made keeps its account either way. */
+function Offered({ a }: { a: Account }) {
+  const [busy, setBusy] = useState(false);
+  if (a.always_offered) return <span className="text-xs text-muted-foreground" data-offered="always">Every project runs it</span>;
+  const id = `account-offer-${a.id}`;
+  const flip = async (on: boolean) => {
+    setBusy(true);
+    await send(`/api/accounts/${encodeURIComponent(a.id)}/offer`, { offer: on }, KEYS);
+    setBusy(false);
+  };
+  return (
+    <label htmlFor={id} className="flex items-center gap-2 text-xs text-muted-foreground" data-offered={a.offered ? "yes" : "no"}
+      title="Whether New task offers it. Offering one asks you again in “Before you start” before an agent starts.">
+      <Switch id={id} checked={a.offered} disabled={busy} onCheckedChange={(v: boolean) => void flip(v)} />
+      Offered for new tasks
+    </label>
   );
 }
 
@@ -330,7 +352,9 @@ function AccountDialog({ account, programs, onClose }: { account: Account | null
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
-  const [done, setDone] = useState<{ id: string; command: string | null; said: string; keyNote: string | null } | null>(null);
+  const [done, setDone] = useState<{ id: string; command: string | null; said: string; keyNote: string | null; offered: boolean } | null>(null);
+  // A new account is offered for new tasks unless the person says not: what most tools do once a login is added.
+  const [offer, setOffer] = useState(true);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((s) => ({ ...s, [k]: v }));
   const missing = tried ? missingIn(f) : {};
 
@@ -348,7 +372,7 @@ function AccountDialog({ account, programs, onClose }: { account: Account | null
     } else {
       const fresh = Object.fromEntries(Object.entries(body).filter(([, v]) => v !== ""));
       if (f.id.trim()) fresh.id = f.id.trim();
-      ({ r, error } = await send("/api/accounts", fresh, KEYS, null));
+      ({ r, error } = await send("/api/accounts", { ...fresh, offer }, KEYS, null));
     }
     if (!r) { setBusy(false); setRefused(error); return; }
     let keyNote: string | null = null;
@@ -359,13 +383,15 @@ function AccountDialog({ account, programs, onClose }: { account: Account | null
     }
     setBusy(false);
     if (editing) { onClose(); return; }
-    setDone({ id, command: r.account?.sign_in_command ?? null, said: r.said ?? "", keyNote });
+    setDone({ id, command: r.account?.sign_in_command ?? null, said: r.said ?? "", keyNote, offered: offer });
   };
 
   if (done) {
     return (
       <FormDialog id="account-form" open onOpenChange={(o) => !o && onClose()} title="Account added" submit="Done" onSubmit={onClose}
-        description={<>Saved as <span className="font-mono">{done.id}</span>. A task can run as it once <span className="font-mono">agent.kinds</span> names it; “Before you start” asks you again then.</>}>
+        description={<>Saved as <span className="font-mono">{done.id}</span>. {done.offered
+          ? <>New task offers it now; “Before you start” asks you again before an agent starts.</>
+          : <>New task does not offer it until you switch on “Offered for new tasks” in its row.</>}</>}>
         {done.command && (
           <div className="grid gap-2">
             <p className="text-sm font-semibold">Now sign it in</p>
@@ -466,6 +492,13 @@ function AccountDialog({ account, programs, onClose }: { account: Account | null
           {field("context_tokens", { label: "Context size in tokens", optional: true, mono: true, inputMode: "numeric", placeholder: "131072",
             hint: "What the server was started with (llama.cpp: --ctx-size). From 1024 to 10000000." })}
         </>
+      )}
+      {!editing && (
+        <label htmlFor="account-offer" className="flex items-start gap-3 rounded-lg border px-3 py-2.5 text-sm">
+          <Switch id="account-offer" className="mt-0.5" checked={offer} onCheckedChange={(v: boolean) => setOffer(v)} />
+          <span className="grid gap-0.5"><span className="font-medium">Offer it for new tasks</span>
+            <span className="text-xs text-muted-foreground">New task lists it as an agent to run as. “Before you start” asks you again before an agent starts.</span></span>
+        </label>
       )}
       <Refusal text={refused} />
     </FormDialog>

@@ -31,6 +31,28 @@ use crate::keys;
 use crate::keys_cli;
 use crate::settings::{self, AccountText, Settings, ACCOUNT_KEYS};
 
+/// `agent.kinds` as the file names it, with `id` put in (`offer`) or taken out; `None` when that changes nothing.
+/// The value is `Some(None)` when nothing is left to name.
+fn kinds_with(named: Option<String>, id: &str, offer: bool) -> Option<Option<String>> {
+    let mut words: Vec<String> = named
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|w| !w.is_empty())
+        .map(String::from)
+        .collect();
+    let there = words.iter().any(|w| w == id);
+    if there == offer {
+        return None;
+    }
+    if offer {
+        words.push(id.to_string());
+    } else {
+        words.retain(|w| w != id);
+    }
+    Some((!words.is_empty()).then(|| words.join(",")))
+}
+
 /// One login as the list shows it, before its program is asked.
 struct Row {
     id: String,
@@ -45,6 +67,8 @@ struct Row {
     env: Vec<(&'static str, String)>,
     sign_in_command: Option<String>,
     offered: bool,
+    /// The agent every project runs (`agent.kind`'s login): offered always, not by `agent.kinds`.
+    always: bool,
     /// The person's own model server, for a local-model account: it has no sign-in to ask about.
     server: Option<agent::server::ModelServer>,
 }
@@ -137,6 +161,7 @@ impl Engine {
                 env: vec![],
                 sign_in_command: accounts::sign_in_command(kind, None),
                 offered: offered(kind.word()),
+                always: now.every.id == kind.word(),
                 server: None,
             });
         }
@@ -172,6 +197,7 @@ impl Engine {
                 env: a.env().into_iter().collect(),
                 sign_in_command: a.sign_in_command(),
                 offered: offered(&a.id),
+                always: now.every.id == a.id,
                 server: a.server.clone(),
             });
         }
@@ -258,6 +284,8 @@ impl Engine {
                             "sign_in_command": row.sign_in_command,
                             // Whether a task can run as it now: it is the agent of the settings, or agent.kinds names it.
                             "offered": row.offered,
+                            // The agent every project runs: offered always, so it has no switch.
+                            "always_offered": row.always,
                         })
                     })
                 })
@@ -350,9 +378,19 @@ impl Engine {
         }
         let mut after = before.clone();
         after.put_account(&id, Some(&text));
+        // Offered for new tasks in the same write, as an account is in most tools once it is added: `agent.kinds`
+        // names it, and "Before you start" asks again before an agent starts.
+        let offer = body["offer"] == json!(true);
+        if offer {
+            if let Some(kinds) = kinds_with(before.file_value("agent.kinds"), &id, true) {
+                after.put("agent.kinds", kinds.as_deref());
+            }
+        }
         let (account, text) = self.account_in(&after, &id)?;
         let shown = static_json(&account, &text);
-        let file = self.save_accounts(&before, &after, "settings.account.add", shown.clone())?;
+        let mut detail = shown.clone();
+        detail["offered"] = json!(offer);
+        let file = self.save_accounts(&before, &after, "settings.account.add", detail)?;
         let mut said = vec![format!("Account {id} saved to {}.", file.display())];
         if let Some(command) = account.sign_in_command() {
             said.push(format!(
@@ -371,11 +409,13 @@ impl Engine {
             )),
             None => {}
         }
-        said.push(format!(
-            "A task can run as it once agent.kinds names {id}; \"Before you start\" asks you again then."
-        ));
+        said.push(if offer {
+            "It is offered for new tasks; \"Before you start\" asks you again before an agent starts.".to_string()
+        } else {
+            format!("A task can run as it once it is offered (agent.kinds names {id}); \"Before you start\" asks you again then.")
+        });
         Ok(json!({
-            "ok": true, "account": shown, "said": said.join(" "),
+            "ok": true, "account": shown, "said": said.join(" "), "offered": offer,
             "consent_needed": self.require_consent().is_err(),
         }))
     }
@@ -426,6 +466,53 @@ impl Engine {
         Ok(
             json!({"ok": true, "account": shown, "said": said.join(" "), "consent_needed": consent_needed}),
         )
+    }
+
+    /// Offer a login for new tasks, or stop offering it: `{"offer": true|false}` puts its id in `agent.kinds` or takes
+    /// it out, as the setting is changed on the page, so the change is checked, in the record and asked about again
+    /// in "Before you start" when it widens what runs. A kind's own default login is named by the kind's word. The
+    /// agent every project runs is offered always, and a task already made keeps the login it was made with.
+    pub fn offer_account(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
+        let offer = body["offer"]
+            .as_bool()
+            .ok_or_else(|| no(400, "send {\"offer\": true} or {\"offer\": false}"))?;
+        let now = self.agents();
+        let account = now.accounts.iter().any(|a| a.id == id);
+        let kind = AgentKind::ALL
+            .into_iter()
+            .find(|k| k.word() == id)
+            .filter(|k| *k != AgentKind::Acp && !k.needs_model_server());
+        if !account && kind.is_none() {
+            return Err(no(404, format!("there is no account {id}")));
+        }
+        if now.every.id == id {
+            return Err(no(
+                409,
+                format!("{id} is the agent every project runs, so it is always offered"),
+            ));
+        }
+        let named = Settings::load()
+            .map_err(unusable)?
+            .file_value("agent.kinds");
+        let Some(value) = kinds_with(named, id, offer) else {
+            let mut v = self.settings_view()?;
+            v["said"] = json!(if offer {
+                format!("{id} is offered already.")
+            } else {
+                format!("{id} is not offered.")
+            });
+            return Ok(v);
+        };
+        let mut v = self.change_setting("agent.kinds", value.as_deref())?;
+        let first = if offer {
+            format!("{id} is offered for new tasks.")
+        } else {
+            format!("{id} is no longer offered for new tasks; a task made with it keeps it.")
+        };
+        v["said"] = json!(format!("{first} {}", v["said"].as_str().unwrap_or(""))
+            .trim()
+            .to_string());
+        Ok(v)
     }
 
     /// An account taken out of the file, and out of `agent.kinds` there. Its login folder and the sign-in in it are
@@ -642,6 +729,26 @@ mod tests {
                 kind: "copilot".into(),
                 ..AccountText::default()
             }
+        );
+    }
+
+    #[test]
+    fn offering_puts_the_id_in_agent_kinds_once_and_taking_it_back_leaves_the_rest() {
+        assert_eq!(kinds_with(None, "local", true), Some(Some("local".into())));
+        assert_eq!(
+            kinds_with(Some("copilot, local".into()), "local", true),
+            None
+        );
+        assert_eq!(
+            kinds_with(Some("copilot,local".into()), "local", false),
+            Some(Some("copilot".into()))
+        );
+        assert_eq!(kinds_with(Some("local".into()), "local", false), Some(None));
+        assert_eq!(kinds_with(Some("copilot".into()), "local", false), None);
+        // A name that only starts like another is another name.
+        assert_eq!(
+            kinds_with(Some("local-2".into()), "local", true),
+            Some(Some("local-2,local".into()))
         );
     }
 
