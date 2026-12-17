@@ -268,7 +268,9 @@ not moved, merged or discarded by hand (the answer is 409); stopping the item st
   what an agent was told even after the file changed. A step with no `agent` runs as the agent the item was made
   to run as: its project's, unless you chose another when you made it. An agent other than the one that ran last
   starts a conversation of its own; the work is in the item's worktree either way. **If a turn is already running
-  in the item, no second one is started**: the action is refused and the item waits for you. `start_agent` ends
+  in the item, no second one is started**: the action is refused and the item waits for you. A start that fails
+  (the prompt file cannot be read, "Before you start" is not accepted, the turn is refused) leaves the item with
+  the agent, model and conversation it had. `start_agent` ends
   its list: what should follow the turn belongs under `turn_end`.
 - `use_outcome` takes the word that was reported and goes where the step's `outcomes` say it leads. See below.
 - `wait_for_person` marks the item as waiting for you and ends its list. The step's outcome words are your

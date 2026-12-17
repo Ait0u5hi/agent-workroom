@@ -5478,6 +5478,25 @@ def workflow_edges(base, others):
         check(kept == (1, ["say late note"], True) and any("late note" in t for t in says(v)),
               "a message that waited is not sent by itself into an item whose step waits for the person: it stays in the line, and goes when the person sends it",
               str(kept))
+
+        # A step's agent that cannot start leaves nothing of itself on the item: its agent and conversation stay.
+        (root / "prompts").mkdir(exist_ok=True)
+        (root / "prompts" / "gone.md").write_text("Review it.\n")
+        add(workflow_yaml("gone", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("review", "Reviewing", "active", agent="builder", prompt="prompts/gone.md", on={"enter": ["start_agent"]}),
+            step_yaml("end", "End", "done")))
+        n = new("Keeps its agent", "gone", "say mine")
+        (root / "prompts" / "gone.md").unlink()
+        h.ok("POST", f"/api/tasks/{n}/start")
+        before = h.wait(n, lambda v: idle(v) and v["turns"] and v["sessions"][0]["agent_session"])
+        move(n, "review")
+        v = h.wait(n, lambda v: rested(v) and v["workflow"]["needs_person"])
+        keys = ("kind", "named_agent", "agent_name", "agent_notes", "model", "effort", "mode", "agent_on")
+        check("prompts/gone.md" in v["workflow"]["why"] and [v["task"][k] for k in keys] == [before["task"][k] for k in keys]
+              and v["sessions"][0]["agent_session"] == before["sessions"][0]["agent_session"] and len(v["turns"]) == 1,
+              "a step's agent whose prompt cannot be read is not started, and the item keeps the agent, model and conversation it had",
+              json.dumps([v["workflow"]["why"], {k: v["task"][k] for k in keys}])[:600])
     except Exception as e:
         import traceback
         check(False, "the workflow edge checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")

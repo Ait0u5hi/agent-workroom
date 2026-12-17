@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A step's agent that cannot start (its prompt file is gone, "Before you start" is not accepted, the turn is
+  refused) no longer stays on the item. Before, the item named that agent, with its model and mode, and its own
+  agent's conversation was dropped, though no turn had run.
 - A message you write while a workflow's agent is at work goes, when the turn ends, the way one written then would:
   through the step's `comment` list where it has one, not while the workflow's actions still run, and not by itself
   into an item that waits for you, where it stays in the line until you send it. Before, it always started a plain

@@ -232,6 +232,19 @@ impl At {
     }
 }
 
+/// What of an item's row says which agent runs it and how: what a step of its workflow puts on it.
+const AGENT_KEYS: [&str; 9] = [
+    "kind",
+    "named_agent",
+    "agent_name",
+    "agent_notes",
+    "agent_tools",
+    "agent_messages",
+    "model",
+    "effort",
+    "mode",
+];
+
 /// The agent `put_step_agent` put on an item: what the item's row says of it now (`kind`, `named_agent`,
 /// `agent_name` and the rest), and whether it is another agent than the one that ran last.
 pub(super) struct AgentPut {
@@ -997,19 +1010,8 @@ impl Engine {
         let org = self.org_of_task(task_id);
         let text = |k: &str| task[k].as_str().unwrap_or("").to_string();
         let was = (text("kind"), text("named_agent"));
-        const KEPT: [&str; 9] = [
-            "kind",
-            "named_agent",
-            "agent_name",
-            "agent_notes",
-            "agent_tools",
-            "agent_messages",
-            "model",
-            "effort",
-            "mode",
-        ];
         let step_agent = step["agent"].as_str().unwrap_or("");
-        let mut now_is: BTreeMap<&str, String> = KEPT.iter().map(|k| (*k, text(k))).collect();
+        let mut now_is: BTreeMap<&str, String> = AGENT_KEYS.iter().map(|k| (*k, text(k))).collect();
         if !step_agent.is_empty() {
             let unusable =
                 |why: String| format!("the step's agent {step_agent:?} cannot be used: {why}");
@@ -1033,7 +1035,7 @@ impl Engine {
             };
             // What the task was made to run as is kept the first time a step names another.
             if text("own_agent").is_empty() {
-                let own: Value = KEPT
+                let own: Value = AGENT_KEYS
                     .iter()
                     .map(|k| (k.to_string(), json!(text(k))))
                     .collect::<serde_json::Map<_, _>>()
@@ -1070,7 +1072,7 @@ impl Engine {
                 ),
             ]);
         } else if let Ok(own) = serde_json::from_str::<Value>(&text("own_agent")) {
-            for k in KEPT {
+            for k in AGENT_KEYS {
                 now_is.insert(k, own[k].as_str().unwrap_or("").to_string());
             }
         }
@@ -1227,8 +1229,48 @@ impl Engine {
 
     /// Put the step's agent on the task and begin a turn, as a person's start or follow-up does. Whoever the step
     /// names is one of the organization's named agents as its file is now; a step that names none runs as the
-    /// agent the task was made to run as.
+    /// agent the task was made to run as. When no turn starts (its prompt file cannot be read, "Before you start"
+    /// is not accepted, the turn is refused), the item's agent and its conversation are given back as they were:
+    /// nothing of an agent that never ran stays on the item.
     fn act_start_agent(self: &Arc<Self>, at: &At, chain: &mut Chain) -> Result<(), String> {
+        let task = self.row("tasks", at.task_id).map_err(|r| r.text)?;
+        let session = self.author_session(at.task_id).ok();
+        let started = self.start_step_agent(at, chain);
+        if started.is_err() {
+            self.agent_back(&task, session.as_ref());
+        }
+        started
+    }
+
+    /// Give an item back the agent its row named, and its conversation, as they were before a start that failed.
+    fn agent_back(&self, task: &Value, session: Option<&Value>) {
+        let task_id = task["id"].as_i64().unwrap_or(0);
+        let text = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_string();
+        let _ = self.db(|c| {
+            for k in AGENT_KEYS.iter().chain(&["own_agent"]) {
+                db::exec(
+                    c,
+                    &format!("UPDATE tasks SET {k} = ?1 WHERE id = ?2"),
+                    params![text(task, k), task_id],
+                )?;
+            }
+            if let Some(s) = session {
+                db::exec(
+                    c,
+                    "UPDATE sessions SET agent_session = ?1, agent_cost = ?2, agent = ?3 WHERE id = ?4",
+                    params![
+                        text(s, "agent_session"),
+                        text(s, "agent_cost"),
+                        text(s, "agent"),
+                        s["id"].as_i64().unwrap_or(0)
+                    ],
+                )?;
+            }
+            Ok(())
+        });
+    }
+
+    fn start_step_agent(self: &Arc<Self>, at: &At, chain: &mut Chain) -> Result<(), String> {
         let task_id = at.task_id;
         let task = self.row("tasks", task_id).map_err(|r| r.text)?;
         if self.running_session(task_id).map_err(|r| r.text)?.is_some() {
