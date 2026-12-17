@@ -52,9 +52,17 @@ export function apply(m: Model, o: Op): Model {
     case "add": steps.push({ id: o.step, name: o.name, category: o.category }); return { ...m, steps, start: m.start || o.step };
     case "remove": {
       const left = steps.filter((s) => s.id !== o.step);
+      const into = (a: unknown) => !!a && typeof a === "object" && (a as Record<string, unknown>).move_to === o.step;
       for (const s of left) {
         if (s.outcomes) for (const [w, to] of Object.entries(s.outcomes)) if (to === o.step) delete s.outcomes[w];
         if (s.on_cap === o.step) s.on_cap = undefined;
+        // Its move_to actions go as the text's do, and a trigger left with none with them.
+        if (s.on) {
+          const on = Object.fromEntries(Object.entries(s.on)
+            .map(([t, list]) => [t, Array.isArray(list) ? list.filter((a) => !into(a)) : list] as const)
+            .filter(([t, list]) => !Array.isArray(list) || list.length > 0 || (s.on![t] as unknown[]).length === 0));
+          s.on = Object.keys(on).length ? on : undefined;
+        }
       }
       return { ...m, steps: left, start: m.start === o.step ? left[0]?.id ?? "" : m.start };
     }
@@ -209,11 +217,48 @@ function dropArrowInto(lines: string[], id: string): boolean {
       if (hit) { if (c.list.length === 1) lines.splice(outs.line, outs.end - outs.line); else lines.splice(hit.line, 1); return true; }
     }
     for (let i = x.start; i < x.end; i++) {
-      if (moveFlow.test(lines[i])) { lines[i] = lines[i].replace(moveFlow, "").replace(/,\s*\]/, "]"); return true; }
-      if (moveBlock.test(lines[i])) { lines.splice(i, 1); return true; }
+      if (moveFlow.test(lines[i])) {
+        lines[i] = lines[i].replace(moveFlow, "").replace(/,\s*\]/, "]");
+        if (/^\s*-\s*$/.test(lines[i])) dropAction(lines, i); // `- {move_to: x}`: the item is gone
+        return true;
+      }
+      if (moveBlock.test(lines[i])) { dropAction(lines, i); return true; }
     }
   }
   return false;
+}
+
+// The line before `i` that it is written under: less deep, or as deep and not an item when `i` is an item
+// (`turn_end:` then `- move_to: x` at the same depth is a list too).
+function parentOf(lines: string[], i: number): number {
+  const d = ind(lines[i]), item = /^\s*-(\s|$)/.test(lines[i]);
+  for (let p = i - 1; p >= 0; p--) {
+    if (quiet(lines[p])) continue;
+    if (ind(lines[p]) < d || (item && ind(lines[p]) === d && !/^\s*-(\s|$)/.test(lines[p]))) return p;
+  }
+  return -1;
+}
+function hasChildren(lines: string[], p: number): boolean {
+  for (let j = p + 1; j < lines.length; j++) {
+    if (quiet(lines[j])) continue;
+    return ind(lines[j]) > ind(lines[p]) || (ind(lines[j]) === ind(lines[p]) && /^\s*-(\s|$)/.test(lines[j]));
+  }
+  return false;
+}
+const TRIGGER_KEYS = ["on", "enter", "turn_end", "comment", "children_done"];
+
+// An action of a step's `on:` list taken away. A trigger left with no action would read as null, which the program
+// refuses (on.turn_end must be a list), so it goes too, and `on:` when it was the last.
+function dropAction(lines: string[], i: number) {
+  let p = parentOf(lines, i);
+  lines.splice(i, 1);
+  while (p >= 0) {
+    const k = /^\s*-(\s|$)/.test(lines[p]) ? null : kv(lines[p], ind(lines[p]));
+    if (!k || k.value !== "" || !TRIGGER_KEYS.includes(k.key) || hasChildren(lines, p)) return;
+    const up = parentOf(lines, p);
+    lines.splice(p, 1);
+    p = up;
+  }
 }
 
 function textOp(lines: string[], o: Op) {

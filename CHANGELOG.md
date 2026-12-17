@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Workflows: removing a step that another step's only `turn_end` (or other trigger) action moved to takes the
+  trigger away with the action, and `on:` when nothing is left under it. The trigger was left empty, which the
+  program refuses, so the workflow could not be saved.
 - Workflows: a value set from the graph on a line that had no value but a comment (`name:   # later`) is kept
   apart from the comment. It was written against it (`Checking# later`), which reads as one value.
 - Workflows: renaming an outcome in a step's panel takes the words the program takes: a lower-case letter, then

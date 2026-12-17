@@ -115,5 +115,19 @@ try {
     ok(vc.workflow?.steps.find((s) => s.id === "check")?.name === "Checking" && vc.text.includes("name:   Checking # named later"),
       "a name given in the panel to a key with only a comment keeps the comment apart", vc.text);
   });
+  await part("a step removed", async () => {
+    // A step removed that a step's only action moves to: the action goes, and the trigger left with none with it.
+    await fresh("remove-target");
+    await b.evaluate(`document.querySelector(${JSON.stringify(node("gone"))}).click()`);
+    await press("#wf-panel button", "Remove step");
+    await press("[role=alertdialog] button", "Remove");
+    await b.gone(node("gone"));
+    await b.click("#wf-save");
+    await saved().catch(() => {});
+    const rt = await view("remove-target");
+    const tidy = rt.workflow?.steps.find((s) => s.id === "tidy");
+    ok(rt.ok && rt.workflow.steps.length === 3 && tidy && !Object.keys(tidy.on ?? {}).length && !/^\s*(on|turn_end):/m.test(rt.text),
+      "removing a step takes the move_to into it, and the trigger and on: it leaves empty, so the file saves", rt.text);
+  });
 } catch (e) { await w.done(e); }
 await w.done();
