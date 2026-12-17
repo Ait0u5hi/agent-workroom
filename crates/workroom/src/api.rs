@@ -31,7 +31,6 @@ use crate::password;
 use crate::settings::{self, Settings};
 
 pub const DEFAULT_PORT: u16 = 7480;
-const DEFAULT_ORG: &str = crate::orgs::DEFAULT;
 const MAX_HEAD: usize = 64 * 1024;
 const MAX_BODY: usize = 2 * 1024 * 1024;
 /// The most a request may carry from a browser that has not signed in, or come from this user: a password or a setup
@@ -579,15 +578,8 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "restart"]) => restart(engine),
         ("GET", ["api", "doctor"]) => engine.doctor_view(),
         ("GET", ["api", "agent-programs"]) => engine.agents_view(),
-        // Named agents: of the built-in organization, of the one a project is in (`?project=ID`), or of the
-        // one named in the path.
-        ("GET", ["api", "agents"]) => match req.query.get("project") {
-            Some(project) => engine.named_agents_of_project(id_of(project)?),
-            None => engine.named_agents(DEFAULT_ORG),
-        },
-        ("POST", ["api", "agents"]) => engine.add_named_agent(DEFAULT_ORG, &body),
-        ("POST", ["api", "agents", id]) => engine.change_named_agent(DEFAULT_ORG, id, &body),
-        ("POST", ["api", "agents", id, "remove"]) => engine.remove_named_agent(DEFAULT_ORG, id),
+        // Named agents live in an organization, under its path; a project's are those of the organization it is in.
+        ("GET", ["api", "projects", id, "agents"]) => engine.named_agents_of_project(id_of(id)?),
         ("GET", ["api", "orgs"]) => engine.orgs_view(),
         ("POST", ["api", "orgs"]) => engine.add_org(&body),
         ("POST", ["api", "orgs", org]) => engine.change_org(org, &body),

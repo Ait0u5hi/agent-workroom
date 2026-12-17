@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- API: named agents are read and written only under their organization, `/api/orgs/ORG/agents...` (`default` for the
+  built-in one). The alias `/api/agents`, `/api/agents/ID` and `/api/agents/ID/remove` is gone, and
+  `GET /api/agents?project=N` is now `GET /api/projects/N/agents`. This reverses the earlier choice of a short path
+  for the built-in organization: no other resource of an organization had one, and the page had to choose between
+  the two.
 - Contributors: the engine takes its locks through `engine::lock` everywhere, and the turn's clock is the record's.
 - Contributors: the ids of accounts, tools, named agents, organizations, workflows, hooks and budgets are checked by
   one function, `agent::slug::slug_ok`, with each kind's rule as before.

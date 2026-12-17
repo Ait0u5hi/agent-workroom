@@ -13,7 +13,7 @@ def team_chat(base, others):
     h = Workroom(home)
     h.start(); others.append(h)
     for name in ("Alpha", "Beta", "Gamma"):
-        h.ok("POST", "/api/agents", {"name": name, "kind": "claude", "instructions": f"{name.lower()}-rule"})
+        h.ok("POST", "/api/orgs/default/agents", {"name": name, "kind": "claude", "instructions": f"{name.lower()}-rule"})
 
     def room_wait(rid, want, secs=40):
         return until(lambda: [v for v in [h.ok("GET", f"/api/rooms/{rid}")] if want(v)], f"team chat {rid}", secs)[0]

@@ -51,9 +51,12 @@ def orgs(base, others):
         check(v["org"] == "newsroom" and 'org = "newsroom"' in cfg.read_text() and state[pb]["org"] == "newsroom" and state[pa]["org"] == "default"
               and state[pb]["own_settings"] == [],
               "a project is put in an organization with one key of its table in the settings file, and has no settings of its own for it", cfg.read_text())
-        offered = lambda project: [a["id"] for a in h.ok("GET", f"/api/agents?project={project}")["agents"]]
-        check(offered(pb) == ["editor"] and offered(pa) == ["writer"] and [a["id"] for a in h.ok("GET", "/api/agents")["agents"]] == ["writer"],
+        offered = lambda project: [a["id"] for a in h.ok("GET", f"/api/projects/{project}/agents")["agents"]]
+        check(offered(pb) == ["editor"] and offered(pa) == ["writer"] and [a["id"] for a in h.ok("GET", "/api/orgs/default/agents")["agents"]] == ["writer"],
               "a project offers the named agents of its own organization and not another's", f"{offered(pa)} {offered(pb)}")
+        check(h.call("GET", "/api/agents")[0] == 404 and h.call("GET", f"/api/agents?project={pa}")[0] == 404
+              and h.call("POST", "/api/agents", {"name": "Stray", "kind": "claude"})[0] == 404,
+              "named agents are read and written only under their organization's path; the old /api/agents alias is gone")
         s1, d1 = h.call("POST", "/api/tasks", {"project_id": pb, "title": "x", "prompt": "x", "agent": "writer"})
         s2, d2 = h.call("POST", "/api/tasks", {"project_id": pa, "title": "x", "prompt": "x", "agent": "editor"})
         check(s1 == 400 and "no named agent" in d1.get("error", "") and "newsroom" in d1.get("error", "") and s2 == 400 and "no named agent" in d2.get("error", ""),
@@ -132,7 +135,7 @@ def orgs(base, others):
         good = (folder / "org.md").read_text()
         (folder / "org.md").write_text(good.replace("name: Newsroom\n", "name: Newsroom\ntools: /opt/tools\n"))
         s1, d1 = h.call("POST", "/api/tasks", {"project_id": pb, "title": "x", "prompt": "x"})
-        s2, _ = h.call("GET", f"/api/agents?project={pb}")
+        s2, _ = h.call("GET", f"/api/projects/{pb}/agents")
         check(s1 == 400 and "cannot be used" in d1.get("error", "") and "tools" in d1.get("error", "") and s2 == 409
               and h.call("POST", "/api/tasks", {"project_id": pa, "title": "x", "prompt": "x"})[0] == 200,
               "while an organization's org.md is wrong no task is made in it, with or without a named agent; other organizations go on", str(d1))

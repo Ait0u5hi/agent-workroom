@@ -80,7 +80,7 @@ export function useNamedAgents(projectId: string): any[] {
   const on = !!projectId && projectId !== CHAT;
   const q = useQuery({
     queryKey: ["named-agents", "project", projectId], enabled: on, staleTime: 10_000,
-    queryFn: () => api("GET", `/api/agents?project=${encodeURIComponent(projectId)}`),
+    queryFn: () => api("GET", `/api/projects/${encodeURIComponent(projectId)}/agents`),
   });
   return on ? (q.data?.agents ?? []).filter((a: any) => a.ok) : [];
 }

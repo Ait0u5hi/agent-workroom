@@ -225,11 +225,11 @@ try {
     await b.click("#ag-new");
     await b.wait("#ag-form", 5000);
     await b.type("#ag-name", "Saved meanwhile");
-    await slow(`(u, m) => m === 'POST' && u.endsWith('/api/agents')`, 1500);
+    await slow(`(u, m) => m === 'POST' && u.endsWith('/api/orgs/default/agents')`, 1500);
     await b.click("#ag-save");
     await b.evaluate("location.hash = 'board'");
     await sleep(2500);
-    ok((await hash()) === "#board" && (await get("/api/agents")).agents.some((a) => a.id === "saved-meanwhile"),
+    ok((await hash()) === "#board" && (await get("/api/orgs/default/agents")).agents.some((a) => a.id === "saved-meanwhile"),
       "an agent saved while the person went to another page is saved, and the page stays where they went", await hash());
   });
 } catch (e) { await w.done(e); }
