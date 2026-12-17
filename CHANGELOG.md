@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Messages: a `send_message` call that waits for an answer no longer gives up at once on an agent that has just ended
+  a turn and is about to start on the question; it waits up to 3 seconds from when that agent went idle.
 - Messages: two agents that ask each other with `wait_seconds` at the same moment, or three or more that ask round
   in a ring, no longer all wait to the end of their waits; the call that would close the ring comes back at once.
 - Messages: two `send_message` calls of one agent that wait for answers side by side no longer undo each other; the

@@ -284,6 +284,157 @@ fn told_with(m: &Value, from_title: &str, mark: &str) -> String {
     text
 }
 
+/// How a waiting call looks for its answer: how often, and how long the recipient may be idle, with the question not
+/// yet given to a turn of its, before the call stops waiting (the turn a question starts begins a moment after the
+/// recipient's last one ends).
+struct Pace {
+    step: Duration,
+    grace: Duration,
+}
+
+const PACE: Pace = Pace {
+    step: Duration::from_millis(WAIT_STEP_MS),
+    grace: Duration::from_secs(3),
+};
+
+/// How the recipient of a waiting call's question stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Recipient {
+    /// A turn of its runs: the answer may still come.
+    Working,
+    /// No turn of its runs, and none has had the question: one may start on it. What to say when the call stops
+    /// waiting for that.
+    Idle(String),
+    /// No answer will come while the call waits, for this reason.
+    Done(String),
+}
+
+/// What a waiting call looks at, each step ([`wait_loop`]).
+trait Watch {
+    /// The answer, taken for the call, when it has come. An error is a look that could not be made this time.
+    fn take_answer(&self) -> Result<Option<Value>, String>;
+    /// How the recipient stands.
+    fn recipient(&self) -> Recipient;
+}
+
+/// Wait up to `wait` for the answer, looking every `pace.step`. Gives the answer, when it came, and what ended the
+/// wait, in words. A recipient that has been idle for `pace.grace` with the question not given to it is waited for no
+/// longer; the time counts from the first look that found it idle, not from the start of the wait, so a recipient
+/// that has just ended a turn, before the turn the question starts, is not given up on at once. A look the database
+/// refuses is a look that found nothing: the call waits a step, and still ends when its time is up.
+fn wait_loop(watch: &impl Watch, wait: Duration, pace: &Pace) -> (Option<Value>, String) {
+    let started = std::time::Instant::now();
+    let until = started + wait;
+    let mut idle_since: Option<std::time::Instant> = None;
+    let mut failed = false;
+    loop {
+        match watch.take_answer() {
+            Ok(Some(m)) => {
+                let secs = started.elapsed().as_secs();
+                return (Some(m), format!("answered after {secs} s"));
+            }
+            Ok(None) => {}
+            Err(e) => {
+                if !failed {
+                    eprintln!("workroom: a waiting call could not look for its answer: {e}");
+                    failed = true;
+                }
+            }
+        }
+        match watch.recipient() {
+            Recipient::Done(why) => return (None, why),
+            Recipient::Working => idle_since = None,
+            Recipient::Idle(why) => {
+                let since = *idle_since.get_or_insert_with(std::time::Instant::now);
+                if since.elapsed() >= pace.grace {
+                    return (None, why);
+                }
+            }
+        }
+        if std::time::Instant::now() >= until {
+            return (
+                None,
+                format!(
+                    "no answer within {} s; it comes to you later, as a message",
+                    wait.as_secs()
+                ),
+            );
+        }
+        std::thread::sleep(pace.step);
+    }
+}
+
+/// A waiting call's [`Watch`] on the database: the caller, its question `id`, and the item `to` it asked.
+struct ReplyWatch<'a> {
+    engine: &'a Engine,
+    caller: &'a Caller,
+    id: i64,
+    to: i64,
+}
+
+impl Watch for ReplyWatch<'_> {
+    fn take_answer(&self) -> Result<Option<Value>, String> {
+        let (e, caller, to, id) = (self.engine, self.caller, self.to, self.id);
+        loop {
+            let found = e
+                .db(|c| {
+                    db::one(
+                        c,
+                        "SELECT * FROM messages WHERE to_task = ?1 AND from_task = ?2 AND reply_to = ?3 AND state = 'waiting' ORDER BY id LIMIT 1",
+                        params![caller.task_id, to, id],
+                    )
+                })
+                .map_err(|e| e.text)?;
+            let Some(m) = found else {
+                return Ok(None);
+            };
+            let taken = e
+                .db(|c| {
+                    db::exec(
+                        c,
+                        "UPDATE messages SET state = 'delivered', delivered_ts = ?1 WHERE id = ?2 AND state = 'waiting'",
+                        params![now(), m["id"].as_i64().unwrap_or(0)],
+                    )
+                })
+                .map_err(|e| e.text)?;
+            if taken == 1 {
+                return Ok(Some(m));
+            }
+            // Another giving took it first: it is no longer there to find, so look again.
+        }
+    }
+
+    fn recipient(&self) -> Recipient {
+        let (e, to) = (self.engine, self.to);
+        if let Some(why) = e.waits_for_person(to) {
+            return Recipient::Done(format!("stopped waiting: item {to}'s agent {why}; the answer comes to you later, as a message"));
+        }
+        let task = e.row("tasks", to).unwrap_or_default();
+        if e.ended(&task) {
+            return Recipient::Done(format!("stopped waiting: item {to} has ended"));
+        }
+        if matches!(e.running_session(to), Ok(Some(_))) {
+            return Recipient::Working;
+        }
+        // The question was given to a turn of the recipient's, and that turn has ended: it did not answer. Taken for
+        // a turn that has not begun yet (a wake marks it before the turn is made) is not yet given.
+        let given_to = e
+            .row("messages", self.id)
+            .ok()
+            .filter(|m| m["state"] == "delivered")
+            .and_then(|m| m["delivered_turn"].as_i64())
+            .filter(|t| *t != 0);
+        if let Some(turn) = given_to {
+            if e.row("turns", turn).is_ok_and(|t| t["state"] != "running") {
+                return Recipient::Done(format!(
+                    "stopped waiting: item {to}'s agent ended its turn without answering"
+                ));
+            }
+        }
+        Recipient::Idle(format!("stopped waiting: item {to}'s agent did not start on your message; it is given it at its next turn"))
+    }
+}
+
 impl Engine {
     /// Does an agent at work on this task get the message tools? Only when `messages.reach` is not `off`, and never
     /// in a quick chat.
@@ -751,8 +902,16 @@ impl Engine {
         if let Err(ring) = begun {
             return (None, not_waited(to, &ring));
         }
-        let out = self.wait_loop(caller, id, to, wait);
+        let watch = self.reply_watch(caller, id, to);
+        let (answer, why) = wait_loop(&watch, Duration::from_secs(wait as u64), &PACE);
         lock(&self.awaiting).end(caller.task_id, id);
+        let out = match answer {
+            Some(m) => {
+                self.given(caller.task_id, caller.turn_id, &[&m], "reply_wait");
+                (Some(self.told_all(&[&m])), why)
+            }
+            None => (None, why),
+        };
         // An answer that came as the wait ended is not lost: it waits for the caller's next step or turn.
         if out.0.is_none() {
             if let Some(live) = self
@@ -771,78 +930,13 @@ impl Engine {
         out
     }
 
-    fn wait_loop(&self, caller: &Caller, id: i64, to: i64, wait: i64) -> (Option<String>, String) {
-        let until = std::time::Instant::now() + Duration::from_secs(wait as u64);
-        let started = std::time::Instant::now();
-        let mut failed = false;
-        loop {
-            let answer = self
-                .db(|c| {
-                    db::one(
-                        c,
-                        "SELECT * FROM messages WHERE to_task = ?1 AND from_task = ?2 AND reply_to = ?3 AND state = 'waiting' ORDER BY id LIMIT 1",
-                        params![caller.task_id, to, id],
-                    )
-                })
-                .ok()
-                .flatten();
-            if let Some(m) = answer {
-                let taken = self
-                    .db(|c| {
-                        db::exec(
-                            c,
-                            "UPDATE messages SET state = 'delivered', delivered_ts = ?1 WHERE id = ?2 AND state = 'waiting'",
-                            params![now(), m["id"].as_i64().unwrap_or(0)],
-                        )
-                    });
-                match taken {
-                    Ok(1) => {
-                        self.given(caller.task_id, caller.turn_id, &[&m], "reply_wait");
-                        let secs = started.elapsed().as_secs();
-                        return (
-                            Some(self.told_all(&[&m])),
-                            format!("answered after {secs} s"),
-                        );
-                    }
-                    // Another giving took it first: it is no longer there to find, so look again at once.
-                    Ok(_) => continue,
-                    // The database would not take it: wait a step and look again, as when nothing had come, and
-                    // the wait still ends when its time is up.
-                    Err(e) => {
-                        if !failed {
-                            eprintln!("workroom: an answer to message {id} could not be taken for its waiting call: {}", e.text);
-                            failed = true;
-                        }
-                    }
-                }
-            }
-            if let Some(why) = self.waits_for_person(to) {
-                return (None, format!("stopped waiting: item {to}'s agent {why}; the answer comes to you later, as a message"));
-            }
-            let task = self.row("tasks", to).unwrap_or_default();
-            if self.ended(&task) {
-                return (None, format!("stopped waiting: item {to} has ended"));
-            }
-            let running = matches!(self.running_session(to), Ok(Some(_)));
-            let given = self
-                .row("messages", id)
-                .is_ok_and(|m| m["state"] == "delivered");
-            if !running && given {
-                return (
-                    None,
-                    format!("stopped waiting: item {to}'s agent ended its turn without answering"),
-                );
-            }
-            if !running && started.elapsed() > Duration::from_secs(3) {
-                return (None, format!("stopped waiting: item {to}'s agent did not start on your message; it is given it at its next turn"));
-            }
-            if std::time::Instant::now() >= until {
-                return (
-                    None,
-                    format!("no answer within {wait} s; it comes to you later, as a message"),
-                );
-            }
-            std::thread::sleep(Duration::from_millis(WAIT_STEP_MS));
+    /// One waiting call's look at the database, for [`wait_loop`].
+    fn reply_watch<'a>(&'a self, caller: &'a Caller, id: i64, to: i64) -> ReplyWatch<'a> {
+        ReplyWatch {
+            engine: self,
+            caller,
+            id,
+            to,
         }
     }
 
@@ -1553,6 +1647,117 @@ mod tests {
         // Once 2 stops waiting for 3, 3 may wait for 1.
         awaiting.end(2, 21);
         awaiting.begin(3, 32, 1).unwrap();
+    }
+
+    /// A stand-in for what a waiting call looks at: the recipient's state at each look, then the last one for good,
+    /// and the answer from the look `answer_at` on (counted from 0); every look before `fail_until` is refused.
+    struct Script {
+        states: Vec<Recipient>,
+        answer_at: Option<usize>,
+        fail_until: usize,
+        looks: std::cell::Cell<usize>,
+    }
+
+    impl Script {
+        fn new(states: Vec<Recipient>) -> Self {
+            Script {
+                states,
+                answer_at: None,
+                fail_until: 0,
+                looks: std::cell::Cell::new(0),
+            }
+        }
+    }
+
+    impl Watch for Script {
+        fn take_answer(&self) -> Result<Option<Value>, String> {
+            let n = self.looks.get();
+            self.looks.set(n + 1);
+            if n < self.fail_until {
+                return Err("database is locked".into());
+            }
+            Ok(self
+                .answer_at
+                .filter(|at| n >= *at)
+                .map(|_| json!({"id": 99})))
+        }
+
+        fn recipient(&self) -> Recipient {
+            let n = self.looks.get().saturating_sub(1);
+            self.states[n.min(self.states.len() - 1)].clone()
+        }
+    }
+
+    const QUICK: Pace = Pace {
+        step: Duration::from_millis(10),
+        grace: Duration::from_millis(400),
+    };
+
+    fn idle() -> Recipient {
+        Recipient::Idle("did not start".into())
+    }
+
+    /// The grace for an idle recipient counts from the first look that found it idle: a recipient that worked through
+    /// most of the wait and has just ended its turn, before the turn the question starts, is still given the grace.
+    #[test]
+    fn an_idle_recipient_is_given_its_grace_from_when_it_went_idle() {
+        // Working for 50 looks (at least 500 ms, more than the grace), idle for 5 (some 50 ms, far less than the
+        // grace), then the answer.
+        let mut states = vec![Recipient::Working; 50];
+        states.extend(vec![idle(); 5]);
+        states.push(Recipient::Working);
+        let mut script = Script::new(states);
+        script.answer_at = Some(56);
+        let (answer, why) = wait_loop(&script, Duration::from_secs(5), &QUICK);
+        assert_eq!(answer, Some(json!({"id": 99})), "{why}");
+        // Idle from the start, and for good: the call stops after the grace, not at once and not at the end.
+        let script = Script::new(vec![idle()]);
+        let t = std::time::Instant::now();
+        let (answer, why) = wait_loop(&script, Duration::from_secs(5), &QUICK);
+        assert!(answer.is_none() && why == "did not start");
+        assert!(t.elapsed() >= QUICK.grace && t.elapsed() < Duration::from_secs(2));
+        // A recipient that went back to work starts its grace again when it is next idle.
+        let mut states = vec![idle(); 8];
+        states.extend(vec![Recipient::Working; 5]);
+        states.extend(vec![idle(); 8]);
+        states.push(Recipient::Working);
+        let mut script = Script::new(states);
+        script.answer_at = Some(25);
+        assert!(wait_loop(&script, Duration::from_secs(5), &QUICK)
+            .0
+            .is_some());
+        // An end the recipient's side says comes back at once.
+        let script = Script::new(vec![Recipient::Done("ended".into())]);
+        assert_eq!(
+            wait_loop(&script, Duration::from_secs(5), &QUICK),
+            (None, "ended".into())
+        );
+    }
+
+    /// A look the database refuses waits a step like a look that found nothing, and the wait still ends when its time
+    /// is up: it does not go round at once, for good.
+    #[test]
+    fn a_refused_look_waits_a_step_and_the_wait_still_ends() {
+        let mut script = Script::new(vec![Recipient::Working]);
+        script.fail_until = usize::MAX;
+        let t = std::time::Instant::now();
+        let (answer, why) = wait_loop(&script, Duration::from_millis(200), &QUICK);
+        assert!(
+            answer.is_none() && why.starts_with("no answer within"),
+            "{why}"
+        );
+        assert!(t.elapsed() < Duration::from_secs(2));
+        let looks = script.looks.get();
+        assert!(
+            (10..=30).contains(&looks),
+            "one look a step, not a spin: {looks}"
+        );
+        // Once the database takes it again, the answer is had.
+        let mut script = Script::new(vec![Recipient::Working]);
+        script.fail_until = 5;
+        script.answer_at = Some(0);
+        let (answer, _) = wait_loop(&script, Duration::from_secs(5), &QUICK);
+        assert!(answer.is_some() && script.looks.get() == 6);
     }
 
     #[test]
