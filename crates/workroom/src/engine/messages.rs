@@ -254,20 +254,20 @@ fn kin(me: i64, my_parent: i64, other: i64, its_parent: i64) -> Option<&'static 
 /// telling, so the sender, who writes the text, cannot end the message early and go on in words that read as the
 /// person's or as Workroom's.
 fn told(m: &Value, from_title: &str) -> String {
-    let mark = match crate::password::random_hex::<6>() {
+    told_with(m, from_title, &fresh_mark(m["text"].as_str().unwrap_or("")))
+}
+
+/// A word drawn for one telling, which whoever wrote the text told cannot know ahead.
+pub(super) fn fresh_mark(salt: &str) -> String {
+    match crate::password::random_hex::<6>() {
         // leak-gate: allow password module call, no secret
         Ok(mark) => mark,
         // No random bytes: a word from the clock and the text, which the sender cannot know ahead either.
-        Err(_) => ledger::hex::sha256_hex(format!(
-            "{:?}{}",
-            std::time::SystemTime::now(),
-            m["text"].as_str().unwrap_or("")
-        ))
-        .chars()
-        .take(12)
-        .collect(),
-    };
-    told_with(m, from_title, &mark)
+        Err(_) => ledger::hex::sha256_hex(format!("{:?}{salt}", std::time::SystemTime::now()))
+            .chars()
+            .take(12)
+            .collect(),
+    }
 }
 
 fn told_with(m: &Value, from_title: &str, mark: &str) -> String {

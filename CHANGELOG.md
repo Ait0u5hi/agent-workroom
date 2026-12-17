@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Security: in a team chat, each line an agent is told is between markers with a word drawn for that telling, so
+  a teammate's answer can no longer end early and go on as yours or as another teammate's.
 - Security: an ACP agent's request to change its mode is yours to answer each time (no rule or "always allow"
   passes it), a conversation left in a mode Workroom does not choose is put back before the next prompt, and an agent
   that switches itself to such a mode during a turn is stopped at once (`agent.mode_refused` in the record).
