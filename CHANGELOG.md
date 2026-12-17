@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An item its workflow stopped on says why it waits in its step and to run the step again or move it, not "Move it to
+  a step".
 - A note at the bottom of the page goes after 4 seconds, a refusal after 15, and both go when you move to another
   page; they no longer stay for minutes and follow you.
 - New task says how a choice reaches its model: a model server of your own is "on your model server, with no

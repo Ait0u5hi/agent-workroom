@@ -337,6 +337,7 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
         {v.events_cut ? <div className="cutnote">Earlier output of this task is not shown here. The Record tab has every step.</div> : null}
         {!any || task.state === "new" ? <div className="chat-empty"><p>{v.chat ? "The chat has not started. Start the agent, and it gets a scratch folder of its own in a sandbox. It will be asked:"
           : v.workflow?.held ? "It came from outside and waits for you to let it in. Nothing of it runs until you do. Read what it brought first:"
+          : v.workflow?.needs_person ? `It is in ${v.workflow.step?.name || "its step"} and waits for you: ${String(v.workflow.why || "the workflow could not go on by itself").replace(/\.$/, "")}. Run the step again, or move it to another step. Its text:`
           : v.workflow && !v.workflow.builtin ? `It waits in ${v.workflow.step?.name || "its first step"}. Move it to a step of its workflow, and that step's prompt and agent take it from there. Its text:`
           : "The agent has not started. Start the agent, and it gets its own branch, a copy of the project and a sandbox. It will be asked:"}</p>
           <div className="say prompt-preview">{task.prompt ?? ""}</div></div> : null}
