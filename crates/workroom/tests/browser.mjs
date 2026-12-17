@@ -141,6 +141,8 @@ async function openBrowserOnce(profileParent) {
       const { identifier } = await send("Page.addScriptToEvaluateOnNewDocument", { source });
       return () => send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
     },
+    // The browser's own time zone, such as "Pacific/Kiritimati"; with none, the machine's again.
+    timezone: (id = "") => send("Emulation.setTimezoneOverride", { timezoneId: id }),
     async close() { try { await Promise.race([send("Browser.close"), sleep(1000)]); } catch { /* closing */ } ws.close(); cleanup(); },
   };
 }

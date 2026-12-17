@@ -19,7 +19,7 @@ type Row = {
   input_tokens: number | null; output_tokens: number | null; cache_read_tokens: number | null; cache_write_tokens: number | null;
   turns_without_tokens: number;
 };
-type UsageAnswer = { by: string; since: number; usage: Row[]; note: string };
+type UsageAnswer = { by: string; since: number; tz?: string | null; usage: Row[]; note: string };
 type Unmeasured = { account: string; turns: number; why: string };
 type Status = {
   spent: number | null; percent: number | null; state: "ok" | "warn" | "stopped" | "allowed"; turns: number;
@@ -36,14 +36,23 @@ type Period = "today" | "7" | "30";
 type By = "account" | "org" | "model" | "item" | "day";
 const PERIODS: { value: Period; label: string }[] = [{ value: "today", label: "Today" }, { value: "7", label: "7 days" }, { value: "30", label: "30 days" }];
 const BY: PickOption[] = [
-  { value: "account", label: "By account" }, { value: "org", label: "By organization" }, { value: "model", label: "By model" },
+  { value: "account", label: "By account" }, { value: "org", label: "By organization" },
+  { value: "model", label: "By last model", description: "Each turn under the model of its last answer" },
   { value: "item", label: "By work item" }, { value: "day", label: "By day" },
 ];
-const BY_HEAD: Record<By, string> = { account: "Account", org: "Organization", model: "Model", item: "Work item", day: "Day" };
+const BY_HEAD: Record<By, string> = { account: "Account", org: "Organization", model: "Last model", item: "Work item", day: "Day" };
 const KEYS = [["budgets"], ["usage"]];
 
+// The browser's time zone: the server counts the days in it too, so "today" and each day's bar are the person's own
+// calendar, not the machine's.
+function zoneQuery(): string {
+  let zone = "";
+  try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone ?? ""; } catch { /* the machine's own, then */ }
+  return zone ? `&tz=${encodeURIComponent(zone)}` : "";
+}
 const dayText = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-/** The days of a period, oldest first, as the server writes them: the first one is `since`. */
+/** The days of a period, oldest first, in the browser's calendar, which the server is asked to count in: the first
+ *  one is `since`. */
 function daysOf(p: Period): string[] {
   const n = p === "today" ? 1 : Number(p);
   const out: string[] = [];
@@ -57,8 +66,9 @@ export default function UsagePage() {
   const [by, setBy] = useState<By>("account");
   const days = useMemo(() => daysOf(period), [period]);
   const since = days[0];
-  const daily = useQuery<UsageAnswer>({ queryKey: ["usage", "day", since], refetchOnMount: "always", queryFn: () => api("GET", `/api/usage?by=day&since=${since}`) });
-  const grouped = useQuery<UsageAnswer>({ queryKey: ["usage", by, since], refetchOnMount: "always", queryFn: () => api("GET", `/api/usage?by=${by}&since=${since}`) });
+  const zone = useMemo(zoneQuery, []);
+  const daily = useQuery<UsageAnswer>({ queryKey: ["usage", "day", since, zone], refetchOnMount: "always", queryFn: () => api("GET", `/api/usage?by=day&since=${since}${zone}`) });
+  const grouped = useQuery<UsageAnswer>({ queryKey: ["usage", by, since, zone], refetchOnMount: "always", queryFn: () => api("GET", `/api/usage?by=${by}&since=${since}${zone}`) });
   const rows = daily.data?.usage ?? [];
   const sum = (f: (r: Row) => number | null) => rows.reduce<number | null>((a, r) => { const v = f(r); return v === null ? a : (a ?? 0) + v; }, null);
   const cost = sum((r) => r.cost_usd), tokens = sum(tokensOf), turns = sum((r) => r.turns) ?? 0;
@@ -100,6 +110,7 @@ function DayBars({ days, rows, loading, error, onRetry }: { days: string[]; rows
   const useCost = rows.some((r) => r.cost_usd !== null);
   const val = (r?: Row) => (r ? (useCost ? r.cost_usd ?? 0 : tokensOf(r) ?? 0) : 0);
   const max = Math.max(...byDay.map(val), 0);
+  const turns = byDay.reduce((a, r) => a + (r?.turns ?? 0), 0);
   const fmt = (r?: Row) => (useCost ? dollars(r?.cost_usd ?? 0) : `${whole(r ? tokensOf(r) ?? 0 : 0)} tokens`);
   const label = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
   const h = hover !== null ? byDay[hover] : undefined;
@@ -107,7 +118,9 @@ function DayBars({ days, rows, loading, error, onRetry }: { days: string[]; rows
     <ListCard title={useCost ? "Spend by day" : "Tokens by day"}>
       {error ? <ErrorState name="usage-days" body={error} onRetry={onRetry} />
         : loading ? <LoadingRows rows={2} label="Loading the days" />
-        : max === 0 ? <EmptyState icon={<BarChart3 className="size-5" />} title="No usage yet" body="Each day’s spend shows here once an agent has run a turn. Start a task, and what its program reports is counted." />
+        : turns === 0 ? <EmptyState icon={<BarChart3 className="size-5" />} title="No usage yet" body="Each day’s spend shows here once an agent has run a turn. Start a task, and what its program reports is counted." />
+        : max === 0 ? <EmptyState icon={<CircleAlert className="size-5" />} title="Turns ran, with nothing to draw"
+            body={`${whole(turns)} ${turns === 1 ? "turn ran" : "turns ran"} in these days. ${useCost ? `The cost their programs reported adds up to ${dollars(0)}` : "Their programs reported no cost and no tokens"}, so there is no bar to draw; the turns are counted under Turns.`} />
         : (
           <div className="px-5 pb-4">
             <p className="wb-num flex h-5 justify-between gap-3 text-xs text-muted-foreground" aria-live="polite">
@@ -163,7 +176,10 @@ function Breakdown({ by, setBy, q, periodWords }: { by: By; setBy: (b: By) => vo
       {!q.isPending && !q.isError && rows.length === 0 && (
         <p className="px-1 text-sm text-muted-foreground">No agent has run a turn {periodWords}, so there is nothing to add up yet.</p>
       )}
-      <p className="px-1 text-xs text-muted-foreground">{q.data?.note}</p>
+      <p className="px-1 text-xs text-muted-foreground">
+        {q.data?.note}
+        {by === "model" && " Each turn is counted whole under the model of its last answer: a turn whose answers used more than one model (a fallback, a subagent’s) is not split between them."}
+      </p>
     </div>
   );
 }
@@ -288,7 +304,8 @@ function BudgetRow({ b, scope, onEdit, onAllow, onRemove }: { b: Budget; scope: 
         <div className="absolute right-3 top-3 md:static">
           <RowMenu label={`More for the budget ${b.id}`} actions={[
             { label: "Edit", icon: Pencil, run: onEdit, id: `budget-edit-${b.id}` },
-            ...(!stopped ? [{ label: "Allow more turns", icon: Unlock, run: onAllow }] : []),
+            // A budget of each item lets turns past it for one item: with no item counted yet, there is none to choose.
+            ...(!stopped && !(b.items && !b.items.length) ? [{ label: "Allow more turns", icon: Unlock, run: onAllow, id: `budget-allow-menu-${b.id}` }] : []),
             { label: "Remove", icon: Trash2, run: onRemove, danger: true, id: `budget-remove-${b.id}` },
           ]} />
         </div>
@@ -452,12 +469,15 @@ function AllowDialog({ budget, onClose }: { budget: Budget; onClose: () => void 
   const [turns, setTurns] = useState("3");
   const [item, setItem] = useState(stuck[0] ? String(stuck[0].item) : "");
   const [busy, setBusy] = useState(false);
+  const [tried, setTried] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const n = Number(turns);
   const bad = !/^\d+$/.test(turns.trim()) || n < 1 || n > 1000;
+  // A budget of each item lets turns past it for one item, which the person chooses: no item is not item 0.
+  const noItem = !!budget.items && !item;
   const save = async () => {
-    setRefused(null);
-    if (bad) return;
+    setRefused(null); setTried(true);
+    if (bad || noItem) return;
     setBusy(true);
     const { r, error } = await send(`/api/budgets/${encodeURIComponent(budget.id)}/allow`, budget.items ? { turns: n, item: Number(item) } : { turns: n }, KEYS);
     setBusy(false);
@@ -467,9 +487,9 @@ function AllowDialog({ budget, onClose }: { budget: Budget; onClose: () => void 
     <FormDialog id="allow-form" open onOpenChange={(o) => !o && onClose()} busy={busy} onSubmit={() => void save()} submit="Allow"
       title="Allow more turns" description={<>Let a few more turns that <span className="font-mono">{budget.id}</span> counts start past its limit, in the period it is in now. It is written to the record. To change the limit itself, edit the budget.</>}>
       {budget.items && (
-        <Choice label="For which item">
+        <Choice label="For which item" error={tried && noItem ? (budget.items.length ? "Choose the item to let past it." : "No item has used any of it in this period, so there is none to let past it.") : undefined}>
           <Picker name="allow-item" label="Item" placeholder="Choose an item" value={item} onChange={setItem} className="h-10 max-w-none"
-            options={(budget.items ?? []).map((i) => ({ value: String(i.item), label: `Item #${i.item}`, description: `${amount(budget.measure, i.spent)} used` }))} />
+            options={budget.items.map((i) => ({ value: String(i.item), label: `Item #${i.item}`, description: `${amount(budget.measure, i.spent)} used` }))} />
         </Choice>
       )}
       <Field label="Turns" error={bad ? "A whole number from 1 to 1000." : null} hint="Then send your message again, or move the item again.">

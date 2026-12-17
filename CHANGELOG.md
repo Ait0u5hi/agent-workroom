@@ -29,6 +29,30 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - Workflows: a check of the text that comes back after a later change is dropped. It put back the steps as they
   were before that change, so a step you had just added left the graph, and the next one added could take the same
   id and be refused on Save.
+- Usage and budgets: the grouping by model is called "by last model" on the page and in `workroom usage --by model`,
+  which says under its table what it is. Each turn is counted whole under the model of its last answer; a turn whose
+  answers used more than one model is not split between them, as the label "by model" had let one think.
+- Usage and budgets: the days of the page are counted in the browser's time zone, by the server too. The page drew
+  its days from the browser's calendar while the server counted the machine's, so "today" and each day's bar could
+  hold another day's turns. `GET /api/usage` takes `tz=ZONE` for this; without it, the machine's zone as before.
+- Usage and budgets: "Allow more turns" on a budget of each item asks which item, and sends nothing until one is
+  chosen; a budget of each item that has counted no item yet does not offer it. It had sent item 0, which the server
+  refused.
+- Usage and budgets: when turns ran but their programs reported no cost or tokens above 0, the days say so and how
+  many turns ran. They said "No usage yet", as if no agent had run.
+- Tools: an edit sends only what you changed, and arguments are kept as you typed them, one per line, empty lines and
+  spaces included. Every edit had sent the arguments and variables back from the form, which dropped an empty
+  argument and trimmed spaces, so changing only a tool's program changed its arguments too.
+- Agents: an agent opened from another organization's address while one of the same id was open shows its own
+  values. The panel kept the first one's draft, and Save wrote it into the other organization's agent. A new
+  agent's draft now closes when you pick another organization in the side column.
+- Agents: a new agent opened before the page has heard from this machine's agent programs now takes the machine's
+  default program once they answer, unless you chose one. It stayed on Claude Code, and was added as such.
+- Schedules and webhooks: editing a webhook whose project is gone or in another organization leaves its project to
+  choose, and says why. It showed the first project of the organization instead, and Save moved the hook there
+  without a word.
+- Schedules and webhooks: a webhook with no key whose project is gone or in another organization now says so on its
+  row. It said only "No key yet", which hid the problem a key would not mend.
 - Team chats: talk with two to six agents of an organization in one conversation. A message goes to the agents it
   @mentions, or to all of them in turn; each answers in a quick chat of its own, told what was said since it last
   spoke, and can ask a teammate by @mentioning it. A round ends when nobody else was asked, when you press Stop,
