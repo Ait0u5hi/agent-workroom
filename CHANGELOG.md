@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A task's Runtime in its details counts up with the working line under the conversation, by the same clock, instead
+  of keeping the time it had when the panel was last drawn. The details' Network takes the whole row and keeps each
+  address whole, so a host and its port are no longer split across lines.
 - A note is about the view it was said in: going to another view puts it away however soon you go, so "Moved to
   Planning." no longer follows you to the next page. Only an action that moves the page itself keeps its note there
   (Discard, then the Overview).

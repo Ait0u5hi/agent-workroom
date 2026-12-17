@@ -43,3 +43,20 @@ export function useNow(everyMs: number, on = true) {
   }, [everyMs, on]);
   return now;
 }
+
+/** How long the task's agent has worked, by one clock (`now`, in seconds) for every place that says it: `current`, the
+ *  turn running now, from its start (from when the task began working while the page has no row of that turn yet);
+ *  `total`, every turn's time, that one included. Whole seconds, so both say the same while one turn has run. */
+type Turn = { state: string; started_ts: number; ended_ts?: number | null };
+export function timeSpent(v: { task: { state: string; state_ts?: number | null }; turns?: Turn[] }, now: number): { current: number; total: number } {
+  const task = v.task;
+  const turns = v.turns ?? [];
+  const working = task.state === "working";
+  const run = [...turns].reverse().find((t) => t.state === "running");
+  const current = working ? Math.max(0, Math.floor(now - (run?.started_ts ?? task.state_ts ?? now))) : 0;
+  const before = turns.filter((t) => !(working && t === run))
+    .reduce((n, t) => n + Math.max(0, (t.ended_ts || (t.state === "running" ? now : t.started_ts)) - t.started_ts), 0);
+  return { current, total: Math.floor(before) + current };
+}
+/** A time worked, as the working line and the details both write it: "32s", "4m 05s". */
+export const spentWords = (s: number) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`);

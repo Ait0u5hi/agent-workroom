@@ -137,6 +137,12 @@ try {
   ok(JSON.stringify(view.network) === JSON.stringify([otherPlace]), "the task's view says the one place its account reaches", JSON.stringify(view.network));
   await b.until(`${new RegExp(esc(otherPlace))}.test(document.querySelector('#d-network')?.innerText ?? '')`, "the task's side panel to name the server", 10000);
   ok(!/anthropic/.test(await b.text("#d-network")), "the task's side panel says its network is the server, not the program's own list", await b.text("#d-network"));
+  // The address is read whole: its host and its port on one line, not split in the middle of the port.
+  const lines = await b.evaluate(`(() => { const d = document.querySelector('#d-network'), walk = document.createTreeWalker(d, NodeFilter.SHOW_TEXT), at = ${JSON.stringify(otherPlace)};
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) { const i = n.data.indexOf(at); if (i < 0) continue;
+      const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + at.length); return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; }
+    return 0; })()`);
+  ok(lines === 1, "the side panel writes the server's address, host and port, on one line", `${lines} lines: ${await b.text("#d-network")}`);
 
   // A note comes in at the foot of the window, under a pointer resting there (it pushes the page up, so it lands where
   // the button just pressed was), and still goes after its time: the person has not pointed at it.

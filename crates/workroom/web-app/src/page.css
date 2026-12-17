@@ -549,6 +549,8 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 .wall { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
 .wall .cell { border:1px solid var(--wb-hairline); background:var(--wb-panel); border-radius:8px; padding:8px 10px; font-size:12px; min-width:0; }
 .wall .cell .l { color:var(--wb-muted); font-size:11.5px; margin-bottom:2px; } .wall .cell .v { font-family:var(--mono); overflow-wrap:anywhere; }
+/* What it sees and the places it reaches take the whole row: a host and its port are read on one line. */
+.wall .cell.wide { grid-column:1 / -1; }
 .wall .cell .v.ok { color:var(--ok); } .wall .cell .v.bad { color:var(--bad); }
 .details-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
 .details-actions button { flex:1 1 auto; }
