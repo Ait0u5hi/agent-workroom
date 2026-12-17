@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Escape closes a dialog again while focus is in the left column (on its + button, say). The page took the
+  left column's own parts for an open menu, which keeps its Escape, and the dialog stayed.
 - Finish (`POST /api/tasks/N/merge`) now needs `head`, the commit you looked at, and answers 400 naming it when
   it is left out. Without it, whatever the branch held at that moment was merged, which may not be the change you
   read. The page always sends it.

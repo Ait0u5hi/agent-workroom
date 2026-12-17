@@ -1,7 +1,7 @@
-// The page's one menu, its confirm, its toasts and its motion: a choice in Settings made in the kit's menu and saved,
-// Escape closing a menu and not the dialog under it, a chat's Discard asked in the page's own dialog, a refusal and a
-// note said in the toast strip (and read out), the motion of views and menus with and without reduced motion, and the
-// New task menus at a phone's width.
+// The page's one menu, its confirm, its toasts and its motion: Escape closing a dialog with focus in the left column,
+// a choice in Settings made in the kit's menu and saved, Escape closing a menu and not the dialog under it, a chat's
+// Discard asked in the page's own dialog, a refusal and a note said in the toast strip (and read out), the motion of
+// views and menus with and without reduced motion, and the New task menus at a phone's width.
 //   node pages-menus.mjs WORKROOM [PICTURE-FOLDER]
 import { startWorkroom, sleep } from "./kitpage.mjs";
 
@@ -20,8 +20,16 @@ const fits = () => b.evaluate("document.scrollingElement.scrollWidth <= innerWid
 const shown = (css) => b.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(css)}); return !!e && !e.hidden && e.getClientRects().length > 0; })()`);
 
 try {
-  // Settings: a setting with choices is the kit's menu, with what each choice means; picked, it is in the file.
+  // Escape closes a dialog also when focus is in the left column: the sidebar's own parts are not a menu that takes it.
   await w.open("cockpit");
+  await b.click("#project-new"); await b.wait("#project-dialog:not([hidden])", 5000);
+  await b.evaluate("document.querySelector('#project-new').focus()");
+  const inSidebar = await b.evaluate("!!document.activeElement?.closest('[data-slot=sidebar-content]')");
+  await b.key("Escape");
+  await b.until("document.querySelector('#project-dialog').hidden", "Add a project to close on Escape", 5000).catch(() => {});
+  ok(inSidebar && !(await shown("#project-dialog")), "Escape closes Add a project while focus is on the left column's + button");
+
+  // Settings: a setting with choices is the kit's menu, with what each choice means; picked, it is in the file.
   await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
   const ROW = '[data-key="intake.schedules"]';
   const section = await b.evaluate(`document.querySelector('${ROW}').closest('[data-section]').dataset.section`);

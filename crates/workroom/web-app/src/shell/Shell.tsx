@@ -58,6 +58,11 @@ export function openTask(id: number, tab?: Tab) {
   go(`task-${id}`);
 }
 
+// The menus and confirms that close on their own Escape. Only these: the sidebar's and a tooltip's parts are named
+// "-content" too (as are tabs), and focus there must not keep Escape from closing a dialog.
+const POPUP_SLOTS = ["popover", "dropdown-menu", "dropdown-menu-sub", "select", "alert-dialog", "dialog", "sheet"].map((s) => `[data-slot="${s}-content"]`);
+const POPUPS = POPUP_SLOTS.join(","), OPEN_POPUPS = POPUP_SLOTS.map((s) => `${s}[data-open]`).join(",");
+
 // An element the shell draws, kept once it is there, for the parts that are handed their own frame.
 function usePlace(): [HTMLElement | null, (el: HTMLElement | null) => void] {
   const [el, setEl] = useState<HTMLElement | null>(null);
@@ -88,7 +93,7 @@ export function Shell() {
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       const from = e.target instanceof Element ? e.target : null;
-      if (from?.closest('[data-slot$="-content"]') || document.querySelector('[data-slot$="-content"][data-open]')) return;
+      if (from?.closest(POPUPS) || document.querySelector(OPEN_POPUPS)) return;
       for (const o of document.querySelectorAll<HTMLElement>(".overlay:not([hidden])")) if (o.id !== "consent" && o.id !== "setup") o.hidden = true;
     };
     // Heard before the menus hear it (they close on it), so an open one is still seen as open.
