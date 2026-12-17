@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A turn's work is committed whatever the length of the task's title. The commit message, which holds the whole
+  title, went to git as one argument, and a title over 128 KiB made it too long for the system: the work was left
+  staged and not committed. Git now reads the message from its input.
 - An ACP agent's `execute` call that gives its command as a list of words is judged as the one program it runs.
   Before, the words were joined with spaces and read as a shell line, so a `;` given as a word looked like the end of
   a command: `["find", ".", ";", "ls", "-delete"]` went ahead as only reading, and `["find", ".", ";", "cargo",
