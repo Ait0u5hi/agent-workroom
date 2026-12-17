@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An agent that a step puts on an item at its first start by hand is no longer told that another agent worked on
+  the item before it, and an agent that takes an item over is no longer given the item's prompt twice when the
+  message is that prompt.
 - A message that a budget or a resting account refuses no longer puts the step's agent on the item. That agent had
   been put on it, its conversation cleared and "takes this turn" said before the refusal, so the turn that did start
   later was not told what it took over. The switch is now made good only when the turn starts; a retry after a lost

@@ -21,6 +21,23 @@ def agent_switch(base, others):
             step_yaml("second", "Second", "active", agent="helper"),
             step_yaml("finished", "Finished", "done"))})
 
+        h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("helped", "work",
+            step_yaml("work", "Work", "active", agent="helper"),
+            step_yaml("finished", "Finished", "done"))})
+
+        # A first start by hand on a step that names an agent: that agent takes the turn, and is not told of an agent
+        # before it (there was none) nor given the prompt twice.
+        a = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Fresh", "prompt": "heard", "workflow": "helped"})["id"]
+        h.ok("POST", f"/api/tasks/{a}/start")
+        v = h.wait(a, idle)
+        took = entries(a, "task.agent")
+        check(says(v)[-1] == "heard: heard" and not any("Another agent" in x for x in says(v))
+              and len(took) == 1 and took[0]["detail"]["agent"] == "helper" and took[0]["detail"]["told"] == ""
+              and any(n == "Helper takes this turn, as the agent of the step the item is in." for n in notes(v))
+              and not any("the agent that worked last" in n for n in notes(v)),
+              "a first start by hand on a step with an agent says nothing of an agent before it, and gives the prompt once",
+              json.dumps({"says": says(v), "took": [e["detail"] for e in took], "notes": notes(v)})[:900])
+
         # An item worked on by its own agent, then moved to a step whose agent is another: the person's message there
         # is refused by a budget. Nothing of the other agent stays on the item, nothing says it took a turn.
         b = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Handed over", "prompt": "heard", "workflow": "handover"})["id"]
@@ -46,11 +63,11 @@ def agent_switch(base, others):
         took = entries(b, "task.agent")
         told = took[0]["detail"]["told"] if took else ""
         check(len(took) == 1 and took[0]["detail"]["agent"] == "helper" and v["task"]["agent_on"] == {"agent": "helper", "name": "Helper"}
-              and told.startswith("Another agent worked on this item before you") and "The item: Handed over" in told
+              and told.startswith("Another agent worked on this item before you") and told.endswith("The item: Handed over")
               and says(v)[-1].startswith("heard: [Workroom] Another agent worked on this item before you")
               and v["sessions"][0]["agent_session"] not in ("", first_conversation)
               and sum("takes this turn" in n for n in notes(v)) == 1,
-              "the next turn that starts is the step's agent's, in a new conversation, told what it takes over: the refused one did not use that up",
+              "the next turn that starts is the step's agent's, in a new conversation, told what it takes over (and not the prompt again, which is its message): the refused one did not use that up",
               json.dumps({"took": [e["detail"] for e in took], "says": says(v)[-2:], "agent_on": v["task"]["agent_on"], "notes": notes(v)[-3:]})[:900])
     except Exception as e:
         check(False, f"the agent_switch part ran to its end ({type(e).__name__}: {e})")

@@ -260,6 +260,25 @@ pub(super) struct AgentSwitch {
     shown: String,
 }
 
+/// What an agent that takes an item over is told before the turn's message, for its conversation is new: that
+/// another agent worked on the item, when one did (no turn ran on it before, and nothing is said of one), and what
+/// the item is: its title, and its prompt unless the message is that prompt already.
+pub(super) fn switch_told(title: &str, prompt: &str, message: &str, earlier: bool) -> String {
+    let item = if prompt.trim().is_empty() || prompt.trim() == message.trim() {
+        format!("The item: {title}")
+    } else {
+        format!("The item: {title}\n\n{prompt}")
+    };
+    match (earlier, prompt.trim() == message.trim()) {
+        (true, _) => format!(
+            "Another agent worked on this item before you, in another step of its workflow; its work is in your working folder. {item}"
+        ),
+        // The first turn on the item, whose message is its prompt: the agent is told nothing it is not told already.
+        (false, true) => String::new(),
+        (false, false) => item,
+    }
+}
+
 /// The agent an item was made to run as: what its row said (`kind`, `named_agent`, `agent_name` and the rest)
 /// before a step of its workflow put its own agent on it, else what the row says now.
 pub(super) fn own_agent_of(task: &Value) -> Value {
@@ -1129,7 +1148,12 @@ impl Engine {
     /// is new and it knows nothing of the item. An item on the built-in workflow has one agent, and nothing
     /// changes for it. What it puts on the item is said (`agent_switch_said`) only once the turn has begun: the
     /// caller gives the item back as it was (`agent_back`) when no turn starts.
-    pub(super) fn agent_for_turn(&self, task: &Value, sid: i64) -> R<Option<AgentSwitch>> {
+    pub(super) fn agent_for_turn(
+        &self,
+        task: &Value,
+        sid: i64,
+        message: &str,
+    ) -> R<Option<AgentSwitch>> {
         if !Self::on_own_workflow(task) {
             return Ok(None);
         }
@@ -1147,24 +1171,37 @@ impl Engine {
         self.fresh_conversation(task_id, sid)
             .map_err(|e| no(500, e))?;
         let name = put.now_is.get("agent_name").cloned().unwrap_or_default();
-        let text = |k: &str| task[k].as_str().unwrap_or("");
-        let told = format!(
-            "Another agent worked on this item before you, in another step of its workflow; its work is in your working folder. The item: {}\n\n{}",
-            text("title"),
-            text("prompt")
+        let earlier = self
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT COUNT(*) AS n FROM turns u JOIN sessions s ON s.id = u.session_id WHERE s.task_id = ?1",
+                    params![task_id],
+                )
+            })?
+            .and_then(|r| r["n"].as_i64())
+            .unwrap_or(0)
+            > 0;
+        let told = switch_told(
+            task["title"].as_str().unwrap_or(""),
+            task["prompt"].as_str().unwrap_or(""),
+            message,
+            earlier,
         );
         let recorded = json!({"session": sid, "step": step["id"], "agent": put.now_is.get("named_agent"), "name": name,
             "runs": self.agent_id(task_id), "of": if step["agent"].as_str().is_some_and(|a| !a.is_empty()) { "step" } else { "item" },
             // What it is told before the message, in full: its conversation is new.
             "new_conversation": true, "told": clip(&told, 6000)});
-        let shown = format!(
-            "{} takes this turn, in a conversation of its own: the agent that worked last was another step's.",
-            if name.is_empty() {
-                "The item's agent".to_string()
-            } else {
-                name
-            }
-        );
+        let who = if name.is_empty() {
+            "The item's agent".to_string()
+        } else {
+            name
+        };
+        let shown = if earlier {
+            format!("{who} takes this turn, in a conversation of its own: the agent that worked last was another step's.")
+        } else {
+            format!("{who} takes this turn, as the agent of the step the item is in.")
+        };
         Ok(Some(AgentSwitch {
             told,
             recorded,
@@ -2512,6 +2549,39 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_agent_that_takes_an_item_over_is_told_what_is_so_and_nothing_twice() {
+        use super::switch_told;
+        let other = "Another agent worked on this item before you";
+        // After another agent's turn: said, with the item; its prompt only when the message is not that prompt.
+        let after = switch_told("Fix it", "Make the test pass.", "And the docs.", true);
+        assert!(
+            after.starts_with(other) && after.ends_with("The item: Fix it\n\nMake the test pass.")
+        );
+        let same = switch_told(
+            "Fix it",
+            "Make the test pass.",
+            "Make the test pass.\n",
+            true,
+        );
+        assert!(same.starts_with(other) && same.ends_with("The item: Fix it"));
+        // A first start by hand: no agent worked on it before, and the message is its prompt.
+        assert_eq!(
+            switch_told(
+                "Fix it",
+                "Make the test pass.",
+                "Make the test pass.",
+                false
+            ),
+            ""
+        );
+        // A first turn whose message is another: the item, and nothing of an agent before.
+        assert_eq!(
+            switch_told("Fix it", "Make the test pass.", "Look first.", false),
+            "The item: Fix it\n\nMake the test pass."
+        );
+    }
+
     use super::*;
 
     /// The block a diff is shown in ends where the diff ends, and nowhere before, as CommonMark reads it: a line of

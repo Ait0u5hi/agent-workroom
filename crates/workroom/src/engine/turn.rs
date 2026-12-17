@@ -191,7 +191,7 @@ impl Engine {
         };
         let mut switch = None;
         let (s, task) = if decides {
-            switch = self.agent_for_turn(&task, sid).map_err(give_back)?;
+            switch = self.agent_for_turn(&task, sid, text).map_err(give_back)?;
             if let Some(sw) = &switch {
                 if extra.preface.is_empty() {
                     extra.preface = sw.told.clone();
