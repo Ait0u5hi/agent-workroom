@@ -1,26 +1,24 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { CircleAlert, CircleCheck, Globe, Pencil, Plus, Terminal, Trash2, Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { AgentAvatar, EmptyState, ErrorState, LoadingRows, useConfirm } from "@/components/workbench";
-import { api } from "@/lib/api";
 import { loadConsent } from "@/lib/consent";
+import { useTools, type Tool } from "@/lib/queries";
 import { Page } from "./Page";
-import { ConsentNote, Field, FormDialog, ListCard, Pill, ProblemNote, Refusal, RowMenu, Segmented, TextInput, send } from "./accounts-shared";
+import { ListCard, ProblemNote, RowMenu } from "./accounts-shared";
+import { ConsentNote } from "@/components/app/consent";
+import { Pill } from "@/components/app/pill";
+import { Field, FormDialog, Refusal, Segmented, TextInput } from "@/components/app/form";
+import { send } from "@/lib/api";
 
 // Tools: the MCP servers of this machine (GET /api/mcp). A named agent's file lists the ids it uses; a task is given
 // exactly those. A tool has no place for a key, and a value that looks like one is refused by the server.
 
-type Tool = {
-  id: string; kind: "stdio" | "http"; command?: string; args?: string[]; env?: Record<string, string>; url?: string; place?: string;
-  in_sandbox?: string; ok: boolean; problem?: string; agents: { org: string; id: string; name: string }[];
-};
-type Tools = { tools: Tool[]; problems: { file: string; org: string; agent: string; problem: string }[]; problem: string | null; consent_needed: boolean };
 const KEYS = [["mcp"]];
 
 export default function ToolsPage() {
-  const q = useQuery<Tools>({ queryKey: ["mcp"], refetchOnMount: "always", queryFn: () => api("GET", "/api/mcp") });
+  const q = useTools({ refetchOnMount: "always" });
   const [editing, setEditing] = useState<{ tool: Tool | null } | null>(null);
   const [dialog, confirm] = useConfirm();
   const tools = q.data?.tools ?? [];

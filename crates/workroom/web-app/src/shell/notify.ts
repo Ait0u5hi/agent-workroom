@@ -6,7 +6,7 @@ import { toast } from "./toast";
 // With notifications on, each new one, and each task that becomes ready for the person, is a browser notification
 // too, unless that task is open in a page they are looking at. What was there when the page loaded is not announced.
 const TITLE = "Workroom";
-export const NOTIFY_KEY = "workroom.notify";
+const NOTIFY_KEY = "workroom.notify";
 const READY_STATES = new Set(["idle"]);
 const seen: { asks: Set<number> | null; states: Map<number, string> | null } = { asks: null, states: null };
 

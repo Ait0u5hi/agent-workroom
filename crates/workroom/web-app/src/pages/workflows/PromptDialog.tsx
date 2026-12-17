@@ -2,38 +2,34 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FileText, PenLine, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Picker } from "@/components/workbench/picker";
-import { api, ApiError } from "../../lib/api";
-import { queryClient } from "../../lib/query";
-import { toast } from "../../shell/toast";
+import { Field, FormDialog, Refusal, TextInput } from "@/components/app/form";
+import { api, ApiError, send } from "../../lib/api";
 
 // A step's prompt: the file its agent is told, written where the workflow is built. The file is saved on its own,
 // at once (POST /api/orgs/ORG/prompts); which file a step names is part of the workflow's text, saved with Save.
 
 const enc = encodeURIComponent;
-export type PromptUse = { workflow: string; workflow_name: string; step: string; step_name: string };
-export type PromptListed = { path: string; used_by: PromptUse[]; writable: boolean; sha?: string; chars?: number; problem: string | null };
+type PromptUse = { workflow: string; workflow_name: string; step: string; step_name: string };
+type PromptListed = { path: string; used_by: PromptUse[]; writable: boolean; sha?: string; chars?: number; problem: string | null };
 type PromptView = { path: string; text: string; sha: string; chars: number; used_by: PromptUse[]; writable: boolean; max_bytes: number };
 
-export const usePrompts = (org: string) =>
+const usePrompts = (org: string) =>
   useQuery<{ prompts: PromptListed[]; max_bytes: number }>({ queryKey: ["prompts", org], queryFn: () => api("GET", `/api/orgs/${enc(org)}/prompts`) });
 
 // One prompt's text; a file that is not there is null, not an error.
-export const usePrompt = (org: string, path: string | undefined) =>
+const usePrompt = (org: string, path: string | undefined) =>
   useQuery<PromptView | null>({
     queryKey: ["prompt", org, path ?? ""], enabled: !!path,
     queryFn: () => api<PromptView>("GET", `/api/orgs/${enc(org)}/prompts?path=${enc(path ?? "")}`)
       .catch((e: ApiError) => { if (e.status === 404) return null; throw e; }),
   });
 
-const againPrompts = () => { for (const key of ["prompts", "prompt"]) void queryClient.invalidateQueries({ queryKey: [key] }); };
+const PROMPT_KEYS = [["prompts"], ["prompt"]];
 
 // A free file name under prompts/ for a step, from its id: prompts/review.md, then prompts/review-2.md.
-export function promptPathFor(workflow: string, step: string, taken: string[]): string {
+function promptPathFor(workflow: string, step: string, taken: string[]): string {
   const base = `prompts/${step || workflow || "step"}`;
   for (let n = 1; ; n++) {
     const p = n === 1 ? `${base}.md` : `${base}-${n}.md`;
@@ -127,59 +123,42 @@ function PromptDialog({ org, open, path: first, made, taken, onClose, onSaved }:
     // A change is saved only over the version it was made from: with the file unread there is none to name.
     if (unread) { setWhy(one.isError ? "The file could not be read, so a change to it cannot be saved: Try again first." : "The file is still being read."); return; }
     setSaving(true);
-    try {
-      const r = await api("POST", `/api/orgs/${enc(org)}/prompts`,
-        made || base === null ? { path: p, text, new: true } : { path: p, text, base_sha: base });
-      againPrompts();
-      toast(made ? `Wrote ${p}. Save the workflow to use it in this step.` : r.said ?? "Saved.");
-      onSaved(p);
-    } catch (e) { setWhy((e as Error).message); }
-    finally { setSaving(false); }
+    const { r, error } = await send(`/api/orgs/${enc(org)}/prompts`, made || base === null ? { path: p, text, new: true } : { path: p, text, base_sha: base },
+      PROMPT_KEYS, (r) => (made ? `Wrote ${p}. Save the workflow to use it in this step.` : r.said || "Saved."));
+    setSaving(false);
+    if (r) onSaved(p); else setWhy(error ?? "");
   };
   const uses = one.data?.used_by ?? [];
   return (
-    <Dialog open={open} onOpenChange={(o: boolean) => !o && onClose()}>
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2"><FileText className="size-4 text-primary" />{made ? "New prompt" : "Edit prompt"}</DialogTitle>
-          <DialogDescription>
-            {made
-              ? "A file in this organization’s prompts folder. The step’s agent is told it each time the step starts it."
-              : uses.length > 1
-                ? `${uses.length} steps tell their agent this file: ${uses.map((u) => `${u.step_name} (${u.workflow_name})`).join(", ")}. A change reaches each of them.`
-                : "Saved at once. The next start of the step reads it; turns that ran before keep what they were told."}
-          </DialogDescription>
-        </DialogHeader>
-        <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-          <div className="grid gap-1.5">
-            <Label htmlFor="wf-prompt-path">File</Label>
-            <Input id="wf-prompt-path" className="h-9 font-mono text-xs" value={path} readOnly={!made}
-              onChange={(e) => { setPath(e.target.value); setWhy(""); }} />
-          </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="wf-prompt-text">What the agent is told</Label>
-            {unread && one.isError
-              ? <div role="alert" className="grid justify-items-start gap-2 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
-                  <span>{path} could not be read: {(one.error as Error).message}</span>
-                  <Button id="wf-prompt-retry" type="button" size="sm" variant="outline" className="wb-press h-8 rounded-full" onClick={() => void one.refetch()}>Try again</Button>
-                </div>
-              : unread
-              ? <p className="text-sm text-muted-foreground" aria-busy="true">Reading the file…</p>
-              : <Textarea id="wf-prompt-text" value={text} rows={14} spellCheck autoFocus
-                  placeholder="Read the change on the item's branch. Say what is wrong with it, file and line, and what to do instead."
-                  className="min-h-[240px] resize-y font-mono text-xs leading-relaxed"
-                  onChange={(e) => { setText(e.target.value); setWhy(""); }} />}
-            <p className={bytes > max ? "wb-num text-xs text-destructive" : "wb-num text-xs text-muted-foreground"}>
-              {bytes < 1024 ? `${bytes} bytes` : `${(bytes / 1024).toFixed(1)} KB`} of {max >> 10} KB. Plain text or Markdown. The outcome words and the item come after it by themselves.
-            </p>
-          </div>
-          {why && <p role="alert" className="text-sm text-destructive">{why}</p>}
-          <DialogFooter className="gap-2">
-            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-            <Button id="wf-prompt-save" type="submit" disabled={saving}>{saving ? "Saving…" : made ? "Write it" : "Save"}</Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <FormDialog id="wf-prompt-form" submitId="wf-prompt-save" open={open} onOpenChange={(o) => !o && onClose()} busy={saving} onSubmit={() => void save()}
+      className="sm:max-w-2xl" submit={made ? "Write it" : "Save"}
+      title={<span className="flex items-center gap-2"><FileText className="size-4 text-primary" />{made ? "New prompt" : "Edit prompt"}</span>}
+      description={made
+        ? "A file in this organization’s prompts folder. The step’s agent is told it each time the step starts it."
+        : uses.length > 1
+          ? `${uses.length} steps tell their agent this file: ${uses.map((u) => `${u.step_name} (${u.workflow_name})`).join(", ")}. A change reaches each of them.`
+          : "Saved at once. The next start of the step reads it; turns that ran before keep what they were told."}>
+      <Field id="wf-prompt-path" label="File">
+        {(p) => <TextInput {...p} mono value={path} readOnly={!made} onChange={(e) => { setPath(e.target.value); setWhy(""); }} />}
+      </Field>
+      <div className="grid gap-1.5">
+        <label htmlFor="wf-prompt-text" className="text-sm font-semibold">What the agent is told</label>
+        {unread && one.isError
+          ? <div role="alert" className="grid justify-items-start gap-2 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+              <span>{path} could not be read: {(one.error as Error).message}</span>
+              <Button id="wf-prompt-retry" type="button" size="sm" variant="outline" className="wb-press h-8 rounded-full" onClick={() => void one.refetch()}>Try again</Button>
+            </div>
+          : unread
+          ? <p className="text-sm text-muted-foreground" aria-busy="true">Reading the file…</p>
+          : <Textarea id="wf-prompt-text" value={text} rows={14} spellCheck autoFocus
+              placeholder="Read the change on the item's branch. Say what is wrong with it, file and line, and what to do instead."
+              className="min-h-[240px] resize-y font-mono text-xs leading-relaxed"
+              onChange={(e) => { setText(e.target.value); setWhy(""); }} />}
+        <p className={bytes > max ? "wb-num text-xs text-destructive" : "wb-num text-xs text-muted-foreground"}>
+          {bytes < 1024 ? `${bytes} bytes` : `${(bytes / 1024).toFixed(1)} KB`} of {max >> 10} KB. Plain text or Markdown. The outcome words and the item come after it by themselves.
+        </p>
+      </div>
+      <Refusal text={why} />
+    </FormDialog>
   );
 }

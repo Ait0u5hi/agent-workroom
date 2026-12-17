@@ -2,25 +2,28 @@
 // that waits, oldest first) and Tasks (every task, and the projects' table under it, views/Projects.tsx).
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { isChatProject, placeName } from "../lib/chats";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
-import { queryClient } from "../lib/query";
+import { later, reread } from "../lib/soon";
 import { go } from "../lib/route";
 // A row or card that opens its task: a link to the pointer and to the keyboard (Enter), as the task's own link would be.
 const opens = (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
-import { ago, failWords, flowOf, local, stageOf, when } from "../lib/words";
+import { ago, failWords, flowOf, local, stageOf } from "../lib/words";
+import { clockTime } from "../lib/time";
 import { actionWords, whoWords } from "../lib/recordWords";
 import { useSettingWords } from "../lib/settingWords";
 import { AskNew, AskWrites, COMMAND_TOOLS, useAnswer } from "../task/Asks";
 import { taskAgentName } from "../task/chatView";
 import { stepWords } from "../task/conversation";
-import { CheckPill, StatePill } from "../task/TaskView";
+import { CheckPill, StatePill } from "../task/pills";
 import { toast } from "../shell/toast";
 import { openTask } from "../shell/Shell";
 import { openProjectDialog } from "./AddProject";
 import { useConfirm } from "@/components/workbench/confirm";
+import { NothingYet } from "@/components/app/nothing-yet";
+import { FolderGit2, ListTodo } from "lucide-react";
 import { HeldCard } from "../task/Messages";
 import { CHAT, newTask } from "./NewTask";
 import { ProjectTable } from "./Projects";
@@ -143,14 +146,9 @@ const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); retur
 // The last few entries of the record, in words, read again at most once every few seconds while the state changes.
 function useHappened(st: any) {
   const q = useQuery({ queryKey: ["happened"], queryFn: () => api("GET", "/api/record?limit=8") });
-  const at = useRef(0);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    if (!st || timer.current) return;
-    timer.current = setTimeout(() => { timer.current = null; at.current = Date.now(); void queryClient.invalidateQueries({ queryKey: ["happened"] }); },
-      Math.max(300, 3000 - (Date.now() - at.current)));
-  }, [st]);
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const [again] = useState(() => later(reread([["happened"]]), { ms: 3000, min: 300, mode: "throttle" }));
+  useEffect(() => { if (st) again.soon(); }, [st, again]);
+  useEffect(() => again.cancel, [again]);
   return q.data?.entries as any[] | undefined;
 }
 function Happened({ st }: { st: any }) {
@@ -164,7 +162,7 @@ function Happened({ st }: { st: any }) {
         const title = task ? taskTitleOf(st, Number(task)) : "";
         const who = you ? "you" : whoWords(e);
         const words = local(actionWords(e));
-        return [<span key={`t${e.seq}`} className="ts">{when(e.ts)}</span>,
+        return [<span key={`t${e.seq}`} className="ts">{clockTime(e.ts)}</span>,
           <span key={`w${e.seq}`} className={`who ${you ? "you" : task ? "task" : ""} ${/problem|refus|deny/.test(e.action) ? "bad" : ""}`}>{who}</span>,
           <span key={`x${e.seq}`} className="what" title={words}>{task && title ? `${words} · ${title}` : words}</span>];
       }) : <span className="empty-note">Nothing yet.</span>}
@@ -211,7 +209,9 @@ export function Overview({ el }: { el: HTMLElement }) {
         </div>
         <div className="row"><button id="empty-add" className="primary" type="button" onClick={() => openProjectDialog()}>Add your first project</button><button id="empty-chat" type="button" onClick={() => newTask(CHAT)}>Or just ask an agent: quick chat</button><button id="empty-setup" type="button" onClick={() => openSetup()}>Go through setup</button></div>
       </div>
-      <div id="no-tasks" className="empty-state" hidden={!hasProjects || tasks.length > 0}><span>No tasks yet. A task is a prompt plus a project: the agent works on a copy, you decide.</span><button id="no-tasks-new" className="primary" type="button" onClick={() => newTask()}>New task</button></div>
+      <div id="no-tasks" className="mb-4 max-w-[860px]" hidden={!hasProjects || tasks.length > 0}>
+        <NothingYet icon={ListTodo} title="No tasks yet" body="A task is a prompt plus a project: the agent works on a copy, you decide." label="New task" run={() => newTask()} />
+      </div>
       <div id="overview-summary" hidden={!!st && !hasProjects}>
         <div id="needs-section">
           {confirmDialog}
@@ -274,18 +274,14 @@ export function NeedsView() {
   );
 }
 
-// A view with nothing in it says so in one line, with the one thing to do next.
-export function EmptyState({ text, label, run }: { text: string; label?: string; run?: () => void }) {
-  return <div className="empty-state"><span>{text}</span>{label ? <button className="primary" type="button" onClick={run}>{label}</button> : null}</div>;
-}
 export function TasksView() {
   const st = useAppState();
   const tasks: Task[] = st?.tasks ?? [];
   return (
     <>
       <div className="view-head"><div><h1 className="text-balance">Tasks</h1><p className="dim">Every task that is not discarded.</p></div></div>
-      <div id="task-table">{!st ? null : !tasks.length ? (st.projects.length ? <EmptyState text="No tasks yet." label="New task" run={() => newTask()} />
-        : <EmptyState text="No tasks yet. A task needs a project first." label="Add a project" run={() => openProjectDialog()} />)
+      <div id="task-table">{!st ? null : !tasks.length ? (st.projects.length ? <NothingYet icon={ListTodo} title="No tasks yet" body="A task is a prompt plus a project: the agent works on a copy, you decide." label="New task" run={() => newTask()} />
+        : <NothingYet icon={FolderGit2} title="No tasks yet" body="A task needs a project first: the folder its agent works in." label="Add a project" run={() => openProjectDialog()} />)
         : <table className="tasks">
           <thead><tr>{["task", "project", "state", "model", "check", "since"].map((x) => <th key={x}>{x}</th>)}</tr></thead>
           <tbody>{tasks.map((t) => (

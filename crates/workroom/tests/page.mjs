@@ -127,7 +127,7 @@ try {
   await b.evaluate("location.hash = 'overview'"); await b.wait("#no-tasks:not([hidden])", 5000);
   ok(/No tasks yet/.test(await b.text("#no-tasks")) && /Nothing here/.test(await b.text("#board")), "with a project and no task, the Overview says so with a New task button, and the board's columns say they are empty", await b.text("#view-overview"));
   await b.evaluate("location.hash = 'tasks'"); await b.wait("#project-table .check-command", 5000);
-  ok(/No tasks yet/.test(await b.text("#task-table")) && await b.text("#task-table .empty-state button") === "New task", "the Tasks view with no task says so, with one button", await b.text("#task-table"));
+  ok(/No tasks yet/.test(await b.text("#task-table")) && await b.text("#task-table button") === "New task", "the Tasks view with no task says so, with one button", await b.text("#task-table"));
   await b.type("#project-table .check-command", "test -f a.txt"); await b.click("#project-table .check-save");
   await b.until("/runs it after each turn/.test(document.querySelector('#toast').textContent)", "the check command to be saved");
   ok(await b.evaluate("document.querySelector('#project-table .check-command').value") === "test -f a.txt", "a check command is set beside the project");

@@ -7,7 +7,7 @@ import { agentName, capital, local, short } from "./words";
 // A setting as a person names it in a sentence ("set commands to Deny"), and its value in the page's words.
 const SETTING_NOUNS: Record<string, string> = { "rules.edits": "file edits", "rules.commands": "commands", "rules.other_tools": "other tools", "agent.egress": "the network list", "agent.tools": "the tool folders", "agent.extra_ro": "the read-only folders" };
 const settingNoun = (key: string) => SETTING_NOUNS[key] ?? (settingWords(key)?.label ?? key ?? "a setting").toLowerCase();
-export function settingValue(key: string, value: any) {
+function settingValue(key: string, value: any) {
   if (value === null || value === undefined) return "the default";
   if (CHOICE_WORDS[value]) return CHOICE_WORDS[value];
   if (key === "agent.egress") return value ? String(value).split(",").map((x) => x.trim().replace(/:443$/, "")).join(", ") : "nothing";

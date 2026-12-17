@@ -108,7 +108,7 @@ function unquote(v: string): string {
   return v;
 }
 // A value written so YAML 1.2 reads it back as the same text.
-export function scalar(v: string | number | boolean): string {
+function scalar(v: string | number | boolean): string {
   if (typeof v !== "string") return String(v);
   const plain = /^[A-Za-z_./][\w ./()+'-]*$/.test(v) && !/\s$/.test(v) && !/^(true|false|null|~)$/i.test(v);
   return plain ? v : JSON.stringify(v);
@@ -361,7 +361,7 @@ export function blankText(id: string, name: string): string {
 
 // Another workflow's text under a new id and name, with its comments. Its schedules are kept as comments: the program
 // fires the schedules of every workflow file, so a copy that kept them would make each item twice.
-export const SCHEDULES_OFF = "# Copied from another workflow: its schedules are off here, so each fires once. To fire them from this one instead, take the # off here and remove them there.";
+const SCHEDULES_OFF = "# Copied from another workflow: its schedules are off here, so each fires once. To fire them from this one instead, take the # off here and remove them there.";
 export function copyText(text: string, id: string, name: string): string {
   const lines = edit(edit(text, { op: "top", key: "id", value: id }), { op: "top", key: "name", value: name }).split("\n");
   const at = lines.findIndex((l) => /^schedules:/.test(l));

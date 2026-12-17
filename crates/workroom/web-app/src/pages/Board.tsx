@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRightLeft, Columns3, FolderPlus, Lock, MoreHorizontal, Play, Plus, Workflow as WorkflowIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,9 @@ import { isChatProject } from "../lib/chats";
 import { queryClient } from "../lib/query";
 import { go, place, replace, useRoute } from "../lib/route";
 import { turnFailed } from "../lib/words";
-import { CATEGORY_DOT, useOrgAgents, useWorkflows, useWorkflowsLive, workflowPlace } from "../lib/workflows";
+import { useOrgAgents } from "../lib/queries";
+import { useNow } from "../lib/time";
+import { CATEGORY_DOT, useWorkflows, useWorkflowsLive, workflowPlace } from "../lib/workflows";
 import { toast } from "../shell/toast";
 import { openProjectDialog } from "../views/AddProject";
 import { newTask } from "../views/NewTask";
@@ -40,16 +42,6 @@ type Board = {
 const KEY = "workroom.board.project";
 const stored = () => { try { return Number(localStorage.getItem(KEY)) || 0; } catch { return 0; } };
 
-// Ticks once a second while something on the board runs, so the elapsed times move.
-function useNow(on: boolean) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!on) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [on]);
-  return now;
-}
 const elapsed = (s: number) => {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${m}:${String(x).padStart(2, "0")}`;
@@ -150,7 +142,8 @@ function Lanes({ board, queryKey, tasks, projectId, onShow, opened, openCard }: 
   const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
   const all = board.steps.flatMap((s) => s.tasks).concat(board.strays);
   const running = all.some((c) => c.status.busy || byId.get(c.id)?.state === "working");
-  const now = useNow(running);
+  // Ticks once a second while something on the board runs, so the elapsed times move.
+  const now = useNow(1000, running);
   const total = all.length;
   const elsewhere = board.elsewhere.find((e) => e.org === board.org);
   const agents = useOrgAgents(board.org).data?.agents ?? [];

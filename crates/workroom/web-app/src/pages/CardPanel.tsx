@@ -10,17 +10,18 @@ import { Picker, type PickOption } from "@/components/workbench/picker";
 import { StateBadge, type RunState } from "@/components/workbench/state-badge";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
-import { live, type LiveEvent } from "../live";
 import { act, api } from "../lib/api";
 import { Markdown } from "../lib/Markdown";
 import { queryClient } from "../lib/query";
+import { useLiveReread } from "../lib/soon";
 import { go } from "../lib/route";
-import { agentName, ago, hm, money } from "../lib/words";
+import { agentName, ago, hm } from "../lib/words";
+import { cost } from "../lib/figures";
 import { CATEGORY_DOT } from "../lib/workflows";
 
 // A card of the board, opened beside the board: what the item is doing, what its agent said last, a message to its
 // agent, and a move to another step with a note for the next agent. The whole item stays one click away.
-export type PanelCard = {
+type PanelCard = {
   id: number; title: string; step: string; current: boolean;
   status: { step: { id: string; name: string }; waiting: boolean; needs_person: boolean; held: boolean; why: string | null; busy: boolean; running: { action: string; since: number } | null };
 };
@@ -32,16 +33,8 @@ const ACTIVITY = 6;
 
 function useTaskLive(id: number | null) {
   const q = useQuery({ queryKey: ["task", id], queryFn: () => api("GET", `/api/tasks/${id}`), enabled: id !== null });
-  useEffect(() => {
-    if (id === null) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const soon = () => { clearTimeout(timer); timer = setTimeout(() => void queryClient.invalidateQueries({ queryKey: ["task", id] }), 150); };
-    const off = live.listen({
-      event: (e: LiveEvent) => { if (e.task_id === id && ["say", "state", "result", "note", "queue", "workflow", "prompt"].includes(e.kind)) soon(); },
-      gap: async () => { await queryClient.invalidateQueries({ queryKey: ["task", id] }); },
-    });
-    return () => { off(); clearTimeout(timer); };
-  }, [id]);
+  useLiveReread([["task", id]], (e) => e.task_id === id && ["say", "state", "result", "note", "queue", "workflow", "prompt"].includes(e.kind),
+    { ms: 150, mode: "debounce" }, id !== null);
   return q;
 }
 
@@ -63,7 +56,7 @@ function activity(events: Ev[]): { id: number; ts: number; text: string }[] {
   for (const e of events) {
     if (e.kind === "note" && (e.data?.moved || e.data?.text?.startsWith("Agent started"))) lines.push({ id: e.id, ts: e.ts, text: e.data.text });
     else if (e.kind === "prompt") lines.push({ id: e.id, ts: e.ts, text: e.data?.by === "person" ? "You wrote to the agent." : "The workflow started the agent." });
-    else if (e.kind === "result") lines.push({ id: e.id, ts: e.ts, text: e.data?.is_error ? "The turn failed." : `The turn ended${e.data?.cost_usd ? ` · ${money(e.data.cost_usd)}` : ""}.` });
+    else if (e.kind === "result") lines.push({ id: e.id, ts: e.ts, text: e.data?.is_error ? "The turn failed." : `The turn ended${e.data?.cost_usd ? ` · ${cost(e.data.cost_usd)}` : ""}.` });
   }
   return lines.slice(-ACTIVITY).reverse();
 }
@@ -95,7 +88,7 @@ export function CardPanel({ card, state, agent, steps, builtin, onClose }: {
               <SheetDescription render={<div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground" />}>
                 <span className="inline-flex items-center gap-1.5"><AgentAvatar name={agent} className="size-5 text-[9px]" /><span className="text-foreground">{agent}</span></span>
                 {v?.task?.created_ts ? <span>made {ago(v.task.created_ts)}</span> : null}
-                {v ? <span className="wb-num">{money((v.sessions ?? []).reduce((n: number, s: { cost_usd?: number }) => n + (s.cost_usd ?? 0), 0)) || "no cost yet"}</span> : null}
+                {v ? <span className="wb-num">{cost((v.sessions ?? []).reduce((n: number, s: { cost_usd?: number }) => n + (s.cost_usd ?? 0), 0)) || "no cost yet"}</span> : null}
               </SheetDescription>
               {(card.status.needs_person || card.status.held || card.status.waiting) && card.status.why && (
                 <p role="status" className="rounded-xl bg-wb-s-amber/10 px-3 py-2 text-sm" id="cp-why">{card.status.why}</p>

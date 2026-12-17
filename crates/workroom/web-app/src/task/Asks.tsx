@@ -7,7 +7,7 @@ import { getAppState } from "../lib/appState";
 import { ago, agentName, capital, local, ordinal } from "../lib/words";
 import { toast } from "../shell/toast";
 
-export const EDIT_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
+const EDIT_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
 export const COMMAND_TOOLS = ["Bash", "acp:execute"];
 const CHANGE_TOOLS = [...EDIT_TOOLS, "acp:edit", "acp:delete", "acp:move"];
 
@@ -26,7 +26,7 @@ export function useAnswer(id: string | number): [boolean, (body: Record<string, 
 }
 
 // What the agent wants, in a few words: the card's title, and what "always allow" lets it do.
-export function askTitle(p: any): [string, string] {
+function askTitle(p: any): [string, string] {
   if (COMMAND_TOOLS.includes(p.tool)) return ["wants to run a command", "run commands"];
   if (p.tool === "Write") return ["wants to write a file", "change files"];
   if (CHANGE_TOOLS.includes(p.tool)) return ["wants to change a file", "change files"];

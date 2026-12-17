@@ -11,9 +11,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AtSign, ChevronLeft, ExternalLink, MessagesSquare, Plus, Send, Square, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { AgentAvatar } from "@/components/workbench/agent-avatar";
 import { EmptyState } from "@/components/workbench/empty-state";
@@ -21,11 +18,13 @@ import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
 import { logAction } from "@/components/workbench/log";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
-import { live, type LiveEvent } from "../live";
+import { Field, FormDialog, Refusal, TextInput } from "@/components/app/form";
 import { act, api } from "../lib/api";
 import { Markdown } from "../lib/Markdown";
 import { useOrg } from "../lib/org";
+import { useOrgAgents } from "../lib/queries";
 import { queryClient } from "../lib/query";
+import { listenReread } from "../lib/soon";
 import { go, place, replace, useRoute } from "../lib/route";
 import { ago, hm } from "../lib/words";
 import { Page } from "./Page";
@@ -47,21 +46,9 @@ let listening = false;
 function listenOnce() {
   if (listening) return;
   listening = true;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const soon = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      void queryClient.invalidateQueries({ queryKey: ["rooms"] });
-      void queryClient.invalidateQueries({ queryKey: ["room"] });
-    }, 120);
-  };
-  live.listen({
-    event: (e: LiveEvent) => {
-      if (e.kind === "room") soon();
-      else if (["state", "permission", "answer"].includes(e.kind) && e.task_id && roomTasks.has(e.task_id)) soon();
-    },
-    gap: async () => { soon(); },
-  });
+  listenReread([["rooms"], ["room"]],
+    (e) => e.kind === "room" || (["state", "permission", "answer"].includes(e.kind) && !!e.task_id && roomTasks.has(e.task_id)),
+    { ms: 120, mode: "debounce" });
 }
 // The chats of the rooms the page has open, so their agents' asks and states are followed too.
 const roomTasks = new Set<number>();
@@ -282,9 +269,8 @@ function Say({ id, agents }: { id: number; agents: Member[] }) {
 
 function NewRoomDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { id: org, org: orgRow } = useOrg();
-  const agents = useQuery<any>({ queryKey: org === "default" ? ["named-agents"] : ["org-agents", org], enabled: open,
-    queryFn: () => api("GET", org === "default" ? "/api/agents" : `/api/orgs/${org}/agents`) });
-  const usable: { id: string; name: string; about?: string }[] = useMemo(() => (agents.data?.agents ?? []).filter((a: any) => a.ok), [agents.data]);
+  const agents = useOrgAgents(org, { enabled: open });
+  const usable = useMemo(() => (agents.data?.agents ?? []).filter((a) => a.ok), [agents.data]);
   const [picked, setPicked] = useState<string[]>([]);
   const [name, setName] = useState("");
   const [why, setWhy] = useState("");
@@ -305,63 +291,50 @@ function NewRoomDialog({ open, onClose }: { open: boolean; onClose: () => void }
     }
   };
   return (
-    <Dialog open={open} onOpenChange={(o: boolean) => { if (!o) onClose(); }}>
-      <DialogContent className="kit sm:max-w-lg">
-        <form id="team-form" className="grid gap-4" onSubmit={(e) => { e.preventDefault(); void make(); }}>
-          <DialogHeader>
-            <DialogTitle className="font-display text-xl font-bold tracking-tight">New team chat</DialogTitle>
-            <DialogDescription>
-              Pick {MIN_MEMBERS} to {MAX_MEMBERS} agents of {orgRow?.name ?? "this organization"}. Each answers in a quick chat of its own, in its
-              sandbox and under your rules; you read them all here.
-            </DialogDescription>
-          </DialogHeader>
-          <fieldset className="m-0 grid gap-2 border-0 p-0">
-            <legend className="mb-2 text-sm font-medium">Agents <span className="font-mono text-xs text-muted-foreground">{picked.length} of {MAX_MEMBERS}</span></legend>
-            {agents.isError ? (
-              <ErrorState name="team-agents" title="The agents didn’t load" body={(agents.error as Error).message} onRetry={() => void agents.refetch()} />
-            ) : agents.isLoading ? (
-              <LoadingRows rows={3} label="Reading the agents" />
-            ) : usable.length < MIN_MEMBERS ? (
-              <p className="m-0 rounded-xl bg-muted px-3 py-2 text-sm">
-                A team chat needs {MIN_MEMBERS} agents that can be used now; this organization has {usable.length}. Make more on{" "}
-                <a href="#agents" className="font-semibold text-primary underline-offset-2 hover:underline" onClick={onClose}>Agents</a>.
-              </p>
-            ) : (
-              <ul id="team-agents" className="m-0 grid max-h-72 list-none gap-1.5 overflow-y-auto p-0">
-                {usable.map((a) => {
-                  const on = picked.includes(a.id);
-                  return (
-                    <li key={a.id}>
-                      <button type="button" data-pick={a.id} aria-pressed={on} onClick={() => toggle(a.id)}
-                        className={cn("wb-press flex min-h-11 w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-sm transition-colors duration-(--wb-dur-micro) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                          on ? "border-primary/50 bg-primary/10" : "border-border hover:bg-muted")}>
-                        <AgentAvatar name={a.name} />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate font-semibold">{a.name}</span>
-                          <span className="block truncate font-mono text-[11px] text-muted-foreground">@{a.id}{a.about ? ` · ${a.about}` : ""}</span>
-                        </span>
-                        <span aria-hidden className={cn("grid size-5 place-items-center rounded-full border text-[11px] font-bold", on ? "border-primary bg-primary text-primary-foreground" : "border-border")}>
-                          {on ? picked.indexOf(a.id) + 1 : ""}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            <p className="m-0 text-xs text-muted-foreground">A message to everyone is answered in the order you pick them.</p>
-          </fieldset>
-          <div className="grid gap-1.5">
-            <Label htmlFor="team-name">Name <span className="font-normal text-muted-foreground">(optional)</span></Label>
-            <Input id="team-name" value={name} maxLength={120} autoComplete="off" placeholder="e.g. Launch plan" onChange={(e) => setName(e.target.value)} />
-          </div>
-          {why && <p id="team-why" role="alert" className="m-0 text-sm text-destructive">{why}</p>}
-          <DialogFooter>
-            <Button type="button" variant="outline" className="h-9 rounded-full" onClick={onClose}>Cancel</Button>
-            <Button id="team-make" type="submit" className="wb-glow wb-press h-9 rounded-full px-4">{busy ? "Making…" : "Make it"}</Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <FormDialog id="team-form" submitId="team-make" open={open} onOpenChange={(o) => { if (!o) onClose(); }} busy={busy} busyText="Making…"
+      onSubmit={() => void make()} title="New team chat" submit="Make it"
+      description={<>Pick {MIN_MEMBERS} to {MAX_MEMBERS} agents of {orgRow?.name ?? "this organization"}. Each answers in a quick chat of its own, in its
+        sandbox and under your rules; you read them all here.</>}>
+      <fieldset className="m-0 grid gap-2 border-0 p-0">
+        <legend className="mb-2 text-sm font-medium">Agents <span className="font-mono text-xs text-muted-foreground">{picked.length} of {MAX_MEMBERS}</span></legend>
+        {agents.isError ? (
+          <ErrorState name="team-agents" title="The agents didn’t load" body={(agents.error as Error).message} onRetry={() => void agents.refetch()} />
+        ) : agents.isLoading ? (
+          <LoadingRows rows={3} label="Reading the agents" />
+        ) : usable.length < MIN_MEMBERS ? (
+          <p className="m-0 rounded-xl bg-muted px-3 py-2 text-sm">
+            A team chat needs {MIN_MEMBERS} agents that can be used now; this organization has {usable.length}. Make more on{" "}
+            <a href="#agents" className="font-semibold text-primary underline-offset-2 hover:underline" onClick={onClose}>Agents</a>.
+          </p>
+        ) : (
+          <ul id="team-agents" className="m-0 grid max-h-72 list-none gap-1.5 overflow-y-auto p-0">
+            {usable.map((a) => {
+              const on = picked.includes(a.id);
+              return (
+                <li key={a.id}>
+                  <button type="button" data-pick={a.id} aria-pressed={on} onClick={() => toggle(a.id)}
+                    className={cn("wb-press flex min-h-11 w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-sm transition-colors duration-(--wb-dur-micro) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      on ? "border-primary/50 bg-primary/10" : "border-border hover:bg-muted")}>
+                    <AgentAvatar name={a.name} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-semibold">{a.name}</span>
+                      <span className="block truncate font-mono text-[11px] text-muted-foreground">@{a.id}{a.about ? ` · ${a.about}` : ""}</span>
+                    </span>
+                    <span aria-hidden className={cn("grid size-5 place-items-center rounded-full border text-[11px] font-bold", on ? "border-primary bg-primary text-primary-foreground" : "border-border")}>
+                      {on ? picked.indexOf(a.id) + 1 : ""}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <p className="m-0 text-xs text-muted-foreground">A message to everyone is answered in the order you pick them.</p>
+      </fieldset>
+      <Field id="team-name" label="Name" optional>
+        {(p) => <TextInput {...p} value={name} maxLength={120} autoComplete="off" placeholder="e.g. Launch plan" onChange={(e) => setName(e.target.value)} />}
+      </Field>
+      <Refusal id="team-why" text={why} />
+    </FormDialog>
   );
 }

@@ -21,6 +21,14 @@ export async function loadConsent(showIt = true) {
   else hide("consent");
   return consent;
 }
+// What a page says when a change lets agents do more than was accepted, and what says it before anything was.
+export const ASKS_AGAIN = "What agents may do has changed, so “Before you start” asks you again before the next agent starts.";
+export const NOT_READ = "No agent starts until you read “Before you start”.";
+/** Read it again and show it, whether or not it was accepted. */
+export async function openConsent() {
+  await loadConsent(false);
+  showConsent();
+}
 export function showConsent() {
   show("consent");
   // The button is at the end of what is to be read: focusing it must not scroll the reading away.

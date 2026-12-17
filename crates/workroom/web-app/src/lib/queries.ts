@@ -1,0 +1,71 @@
+// What several pages read from Workroom, each under one key and one address, so a change made on one page is read again
+// on every page that shows it. A page passes how eagerly it wants its copy (`refetchOnMount`, `staleTime`, `enabled`);
+// the key and the address stay the same everywhere.
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { api } from "./api";
+import { queryClient } from "./query";
+import type { Accounts } from "./accounts";
+
+type Eager = { enabled?: boolean; refetchOnMount?: boolean | "always"; staleTime?: number };
+const enc = encodeURIComponent;
+
+// ------------------------------------------------------------------ named agents of an organization
+
+/** A named agent as its organization's list gives it: a Markdown file with a short header in the `agents/` folder. */
+export type NamedAgent = {
+  id: string; ok: boolean; file?: string; problem?: string;
+  name: string; about: string; kind: string; account: string; model: string; effort: string; mode: string; tools: string[]; instructions: string;
+  // What it may do with messages between agents (docs/messages.md); "" is both. Absent where Workroom has no such key yet.
+  messages?: string;
+};
+type OrgAgents = { agents: NamedAgent[]; kinds: { kind: string; name: string }[] };
+
+/** Where an organization's agents are read and written: the built-in organization's under /api/agents. */
+export const agentsPath = (org: string) => (org === "default" ? "/api/agents" : `/api/orgs/${enc(org)}/agents`);
+const agentsQuery = (org: string) => ({ queryKey: ["org-agents", org], queryFn: () => api<OrgAgents>("GET", agentsPath(org)) });
+export const useOrgAgents = (org: string, eager: Eager = {}) => useQuery<OrgAgents>({ ...agentsQuery(org), ...eager });
+
+/** Every named agent of each of these organizations, with the organization it is of. One that did not load has none. */
+export function useAgentsOf(orgs: string[], eager: Eager = {}): (NamedAgent & { org: string })[] {
+  return useQueries({
+    queries: orgs.map((org) => ({ ...agentsQuery(org), ...eager })),
+    combine: (rs) => rs.flatMap((r, i) => (r.data?.agents ?? []).map((a) => ({ ...a, org: orgs[i] }))),
+  });
+}
+
+/** An agent added, changed or removed: every list of agents is read again, New task's for each project too. */
+export function againAgents(org?: string) {
+  void queryClient.invalidateQueries({ queryKey: ["named-agents"] });
+  return queryClient.invalidateQueries({ queryKey: org ? ["org-agents", org] : ["org-agents"] });
+}
+
+// ------------------------------------------------------------------ this machine's settings
+
+export const useAccounts = (eager: Eager = {}) =>
+  useQuery<Accounts>({ queryKey: ["accounts"], queryFn: () => api("GET", "/api/accounts"), ...eager });
+
+/** An agent program of this machine, as GET /api/agent-programs reports it. */
+export type Program = { kind: string; name: string; found: boolean; version: string | null; default?: boolean; [more: string]: any };
+export const useAgentPrograms = (eager: Eager = {}) =>
+  useQuery<{ agents: Program[] }>({ queryKey: ["agent-programs"], queryFn: () => api("GET", "/api/agent-programs"), ...eager });
+
+export type Tool = {
+  id: string; kind: "stdio" | "http"; command?: string; args?: string[]; env?: Record<string, string>; url?: string; place?: string;
+  in_sandbox?: string; ok: boolean; problem?: string; agents: { org: string; id: string; name: string }[];
+};
+export type Tools = { tools: Tool[]; problems: { file: string; org: string; agent: string; problem: string }[]; problem: string | null; consent_needed: boolean };
+export const useTools = (eager: Eager = {}) => useQuery<Tools>({ queryKey: ["mcp"], queryFn: () => api("GET", "/api/mcp"), ...eager });
+
+type Unmeasured = { account: string; turns: number; why: string };
+export type BudgetStatus = {
+  spent: number | null; percent: number | null; state: "ok" | "warn" | "stopped" | "allowed"; turns: number;
+  period_end_shown?: string | null; period_start_shown?: string | null; allowed_turns_left: number; unmeasured: Unmeasured[];
+};
+export type Budget = Partial<BudgetStatus> & {
+  id: string; scope: string; measure: "usd" | "tokens" | "turns"; limit: number; period: "day" | "week" | "month" | "total";
+  tz: string | null; warn_at: number; in_words: string; cannot_measure?: string; problem?: string;
+  items?: (BudgetStatus & { item: number })[];
+};
+export type Budgets = { budgets: Budget[]; problem: string | null; keys: string[] };
+export const useBudgets = (eager: Eager = {}) => useQuery<Budgets>({ queryKey: ["budgets"], queryFn: () => api("GET", "/api/budgets"), ...eager });

@@ -24,7 +24,6 @@ export function setOrg(id: string) {
   try { localStorage.setItem(KEY, id); } catch { /* private mode */ }
   for (const fn of fns) fn();
 }
-export const getOrg = () => current;
 // The person choosing an organization in the left column: counted, so a page of one organization's things can tell it
 // from the organization this browser looks at changing for another reason (the one it had chosen was removed, and the
 // built-in one is shown once the organizations are read; an address names another).

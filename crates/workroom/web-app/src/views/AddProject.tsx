@@ -3,6 +3,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { act, api } from "../lib/api";
+import { rel } from "../lib/time";
 import { Icon } from "../lib/icons";
 import { byId, hide, show } from "../lib/overlay";
 import { seconds } from "../lib/words";
@@ -30,15 +31,8 @@ export function ChecksTable({ v }: { v: any }) {
 // clicking through folders, cloning a repository from its address, and a new empty folder. Each ends with a folder
 // path handed to `onPick`, which runs the same first-project checks a typed path gets; nothing is a project before
 // its Add button. Used by the Add a project dialog and by the setup step.
-function lastWorked(ts?: number) {
-  if (!ts) return "";
-  const s = Date.now() / 1000 - ts;
-  if (s < 90) return "just now";
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400 * 2) return `${Math.round(s / 3600)} h ago`;
-  if (s < 86400 * 60) return `${Math.round(s / 86400)} days ago`;
-  return new Date(ts * 1000).toLocaleDateString();
-}
+// When work last happened in a folder: how long ago, or its date once that is two months back.
+const lastWorked = (ts?: number) => (!ts ? "" : Date.now() / 1000 - ts > 86400 * 60 ? new Date(ts * 1000).toLocaleDateString() : rel(ts));
 type PickTab = "found" | "browse" | "clone" | "new";
 // The first tab's label is shortened to "Found" on a phone.
 const PICK_TABS: [PickTab, React.ReactNode][] = [["found", <>Found<span className="wide-only"> on this machine</span></>], ["browse", "Browse"], ["clone", "Clone"], ["new", "New folder"]];

@@ -26,7 +26,7 @@ function htmlAsText() {
 }
 
 const OPEN = /^(https?:|mailto:)/i;
-export const linkable = (href: string | null | undefined) => !!href && OPEN.test(href.trim());
+const linkable = (href: string | null | undefined) => !!href && OPEN.test(href.trim());
 
 const parts: Components = {
   a: ({ href, children }) => linkable(href)

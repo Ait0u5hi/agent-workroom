@@ -2,7 +2,6 @@
 // sent, and the items its agent can message), and a held message's card in Needs you. A held message waits for the
 // person: Release gives it as any message is given, Drop gives it to nobody. Workroom adds no workflow with them.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDownLeft, ArrowUpRight, Check, CircleDashed, Hand, MessageCircleQuestion, MessagesSquare, Users, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,26 +9,28 @@ import { useConfirm } from "@/components/workbench/confirm";
 import { EmptyState } from "@/components/workbench/empty-state";
 import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
 import { cn } from "@/lib/utils";
+import { Pill, type Tone } from "@/components/app/pill";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { queryClient } from "../lib/query";
-import { live } from "../live";
-import { ago, when } from "../lib/words";
+import { later, reread, useLiveReread, type Later } from "../lib/soon";
+import { ago } from "../lib/words";
+import { clockTime } from "../lib/time";
 
 export type Message = {
   id: number; from_task: number; from_name: string; to_task: number; text: string; needs_reply: boolean; reply_to: number;
   chain: number; hop: number; state: "waiting" | "delivered" | "held" | "dropped" | string; why: string;
   created_ts: number; delivered_ts: number; dir: "in" | "out"; how?: string;
 };
-export type Peer = { item: number; title: string; step: string; agent: string; working: boolean; relation: string; started?: boolean; waits_for_person?: string | null };
+type Peer = { item: number; title: string; step: string; agent: string; working: boolean; relation: string; started?: boolean; waits_for_person?: string | null };
 type Box = { messages: Message[]; held: number; waiting: number; reach: string; peers: Peer[] };
 
 // Each state in the person's words, and how it looks. Held is the one that waits on the person.
-export const MESSAGE_STATES: Record<string, [string, string, string]> = {
-  waiting: ["waiting", "Kept until its agent's next turn, or until it reads its messages", "bg-muted text-muted-foreground"],
-  delivered: ["delivered", "Given to the agent", "bg-wb-s-green-bg text-wb-s-green"],
-  held: ["held for you", "Kept, not given: it waits for you to release or drop it", "bg-wb-s-amber-bg text-wb-s-amber"],
-  dropped: ["dropped", "Given to nobody", "bg-muted text-muted-foreground line-through"],
+const MESSAGE_STATES: Record<string, [string, string, Tone]> = {
+  waiting: ["waiting", "Kept until its agent's next turn, or until it reads its messages", "muted"],
+  delivered: ["delivered", "Given to the agent", "green"],
+  held: ["held for you", "Kept, not given: it waits for you to release or drop it", "amber"],
+  dropped: ["dropped", "Given to nobody", "muted"],
 };
 const REACH_WORDS: Record<string, string> = {
   project: "Its agent can message the agent of every other open item of this project.",
@@ -37,30 +38,27 @@ const REACH_WORDS: Record<string, string> = {
   off: "Messages between agents are off in Settings: no agent is given the tools.",
 };
 
-export const messagesKey = (id: number) => ["messages", id];
+const messagesKey = (id: number) => ["messages", id];
 // Several events in a row read an item's messages once (main.tsx calls this for each message event).
-const soon = new Map<number, ReturnType<typeof setTimeout>>();
+const soon = new Map<number, Later>();
 export function messagesChanged(id: number) {
-  clearTimeout(soon.get(id));
-  soon.set(id, setTimeout(() => { soon.delete(id); void queryClient.invalidateQueries({ queryKey: messagesKey(id) }); }, 120));
+  if (!soon.has(id)) soon.set(id, later(reread([messagesKey(id)]), { ms: 120, mode: "debounce" }));
+  soon.get(id)!.soon();
 }
 export function useMessages(id: number, on = true) {
   const q = useQuery<Box>({ queryKey: messagesKey(id), queryFn: () => api("GET", `/api/tasks/${id}/messages`), enabled: on });
   // After a lost connection, what was missed is read again.
-  useEffect(() => {
-    if (!on) return;
-    return live.listen({ gap: async () => { await queryClient.invalidateQueries({ queryKey: messagesKey(id) }); } });
-  }, [id, on]);
+  useLiveReread([messagesKey(id)], () => false, { ms: 120, mode: "debounce" }, on);
   return q;
 }
 
 // The person's two acts on a held message. Both read the item's messages again, wherever they show.
-export async function releaseMessage(id: number) {
+async function releaseMessage(id: number) {
   const r = await act(() => api("POST", `/api/messages/${id}/release`), "Released: it goes to its agent.");
   void queryClient.invalidateQueries({ queryKey: ["messages"] });
   return r;
 }
-export async function dropMessage(id: number, confirm: ReturnType<typeof useConfirm>[1], to: string) {
+async function dropMessage(id: number, confirm: ReturnType<typeof useConfirm>[1], to: string) {
   const yes = await confirm({ name: "message-drop", danger: true, yes: "Drop message", no: "Keep it",
     title: "Drop this message?", body: `It is kept in the record as dropped, and never given to ${to}.` });
   if (!yes) return null;
@@ -70,15 +68,15 @@ export async function dropMessage(id: number, confirm: ReturnType<typeof useConf
 }
 
 const titleOf = (st: any, id: number) => st?.tasks?.find((t: any) => t.id === id)?.title as string | undefined;
-const pillBase = "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap";
-
-export function MessageState({ state, how }: { state: string; how?: string }) {
-  const [word, help, cls] = MESSAGE_STATES[state] ?? [state, "", "bg-muted text-muted-foreground"];
+function MessageState({ state, how }: { state: string; how?: string }) {
+  const [word, help, tone] = MESSAGE_STATES[state] ?? [state, "", "muted"];
   const Icon = state === "delivered" ? Check : state === "held" ? Hand : state === "dropped" ? X : CircleDashed;
-  return <span data-slot="msg" data-state={state} title={how === "reply_wait" ? `${help}: an answer, returned inside the asking agent's call` : help} className={cn(pillBase, cls)}><Icon className="size-3" aria-hidden="true" />{word}</span>;
+  return <Pill data-slot="msg" data-state={state} tone={tone} icon={Icon} className={cn(state === "dropped" && "line-through")}
+    title={how === "reply_wait" ? `${help}: an answer, returned inside the asking agent's call` : help}>{word}</Pill>;
 }
-export function AsksAnswer() {
-  return <span data-slot="msg" className={cn(pillBase, "border border-primary/40 text-foreground")} title="The sender asked for an answer"><MessageCircleQuestion className="size-3 text-primary" aria-hidden="true" />asks for an answer</span>;
+const AskIcon = ({ className }: { className?: string }) => <MessageCircleQuestion className={cn(className, "text-primary")} />;
+function AsksAnswer() {
+  return <Pill data-slot="msg" className="border border-primary/40 bg-transparent text-foreground" title="The sender asked for an answer" icon={AskIcon}>asks for an answer</Pill>;
 }
 
 // A link to an item, by its number and title.
@@ -106,7 +104,7 @@ function MessageRow({ m, st, confirm }: { m: Message; st: any; confirm: ReturnTy
             : <span data-slot="msg" className="min-w-0 break-words"><span data-slot="msg" className="text-muted-foreground">To </span><ItemLink id={m.to_task} title={otherTitle} /></span>}
           <MessageState state={m.state} how={m.how} />
           {m.needs_reply ? <AsksAnswer /> : null}
-          <span data-slot="msg" className="ml-auto font-mono text-xs text-muted-foreground wb-num" title={when(m.created_ts)}>{`#${m.id} · ${ago(m.created_ts)} ago`}</span>
+          <span data-slot="msg" className="ml-auto font-mono text-xs text-muted-foreground wb-num" title={clockTime(m.created_ts)}>{`#${m.id} · ${ago(m.created_ts)} ago`}</span>
         </div>
         <p data-slot="msg" className="m-0 text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{m.text}</p>
         {m.reply_to ? <span data-slot="msg" className="text-xs text-muted-foreground">{`Answers message #${m.reply_to}`}</span> : null}
@@ -134,7 +132,7 @@ function PeerRow({ p }: { p: Peer }) {
         <ItemLink id={p.item} title={p.title} className="truncate text-sm" />
         <span data-slot="msg" className="truncate text-xs text-muted-foreground">{[p.agent, p.step ? `step ${p.step}` : "", p.working ? "working now" : p.started === false ? "not started" : "", p.relation].filter(Boolean).join(" · ")}</span>
       </div>
-      {p.waits_for_person ? <span data-slot="msg" className={cn(pillBase, "max-w-[45%] bg-wb-s-amber-bg text-wb-s-amber")} title={p.waits_for_person}><Hand className="size-3 flex-none" aria-hidden="true" /><span data-slot="msg" className="truncate">waits for you</span></span> : null}
+      {p.waits_for_person ? <Pill data-slot="msg" tone="amber" icon={Hand} className="max-w-[45%]" title={p.waits_for_person}>waits for you</Pill> : null}
     </li>
   );
 }

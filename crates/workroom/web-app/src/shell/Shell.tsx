@@ -22,9 +22,11 @@ import { reloadSoon, useAppState } from "../lib/appState";
 import { chooseOrg, useOrg } from "../lib/org";
 import { go, place, useRoute, type View } from "../lib/route";
 import { isDark, setTheme } from "../lib/theme";
-import { stageOf, when } from "../lib/words";
+import { stageOf } from "../lib/words";
+import { clockTime } from "../lib/time";
 import { live, type LiveStatus } from "../live";
-import { StatePill, TaskView, type Tab } from "../task/TaskView";
+import { TaskView, type Tab } from "../task/TaskView";
+import { StatePill } from "../task/pills";
 import { BellPhone, BellRow } from "./Bell";
 import { openNews, WhatsNew } from "./WhatsNew";
 import { useNoticeWaiting } from "./notify";
@@ -200,7 +202,7 @@ const CHIP = "wb-press inline-flex h-8 flex-none items-center gap-1.5 rounded-fu
 const POP = "wb-float m-0 w-[min(380px,calc(100vw-16px))] rounded-2xl border bg-popover p-4 text-popover-foreground text-sm [inset:auto] fixed";
 
 // Where agents run, in a few words, with the detail in its popover.
-export function wallWords(st: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
+function wallWords(st: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const a = st?.agent, net = a?.network ?? [];
   const fenced = !!a?.sandbox && a.sandbox !== "not fenced";
   return { fenced, words: !a ? "Sandbox" : `${fenced ? "Sandboxed" : "Not sandboxed"}, ${net.length ? `reaches ${net.length} place${net.length === 1 ? "" : "s"}` : "no network"}` };
@@ -244,7 +246,7 @@ function RecordButton() {
         <p className="text-muted-foreground">{q.isError ? `It cannot be read: ${(q.error as Error).message}` : !v ? "Not checked yet."
           : v.ok ? `${v.entries} entries, each chained to the one before${v.anchored ? `, all ${v.anchored} matched against the second copy` : ""}. It checks out.`
           : `It does NOT check out: ${(v.problems ?? []).map((p) => p.problem).join("; ")}`}</p>
-        {v?.checked_ts ? <p className="mt-1 font-mono text-xs text-muted-foreground">{`Last checked ${when(v.checked_ts)}.`}</p> : null}
+        {v?.checked_ts ? <p className="mt-1 font-mono text-xs text-muted-foreground">{`Last checked ${clockTime(v.checked_ts)}.`}</p> : null}
         <div className="mt-3 flex flex-wrap justify-end gap-2">
           <Button variant="outline" className="rec-check" onClick={() => void checkRecord(true)}>Check it all again</Button>
           <Button className="rec-open wb-glow" onClick={() => { pop.current?.hidePopover(); go("record"); }}>Open the record</Button>

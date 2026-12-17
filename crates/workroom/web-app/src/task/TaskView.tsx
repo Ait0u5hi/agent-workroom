@@ -8,7 +8,10 @@ import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { live, type LiveEvent } from "../live";
 import { queryClient } from "../lib/query";
-import { agentName, CHAT_IDLE, CHECK_WORDS, failWords, hm, isHeld, isResting, money, restWords, short, seconds, stageOf, STATE_WORDS, turnFailed } from "../lib/words";
+import { later, reread } from "../lib/soon";
+import { agentName, failWords, hm, isResting, short, seconds, stageOf, turnFailed } from "../lib/words";
+import { CheckPill, StatePill } from "./pills";
+import { cost } from "../lib/figures";
 import { PermissionCard, QuestionCard } from "./Asks";
 import { chatView, reportOf, steersIn } from "./chatView";
 import { BlockView } from "./Conversation";
@@ -26,28 +29,14 @@ import { useConfirm } from "@/components/workbench/confirm";
 
 export type Tab = "session" | "changes" | "record" | "messages";
 
-export function StatePill({ task, id }: { task: any; id?: string }) {
-  if (task.pending > 0) return <span id={id} className="pill bad">needs your answer</span>;
-  if (isResting(task)) return <span id={id} className="pill info" title="Its account reached its usage limit; Workroom starts the cut turn again by itself then">{restWords(task)}</span>;
-  if (turnFailed(task)) return <span id={id} className="pill bad" title={task.last_turn.outcome ?? ""}>turn failed</span>;
-  if (isHeld(task)) return <span id={id} className="pill warn">waits to be let in</span>;
-  const [word, cls] = task.chat && task.state === "idle" ? CHAT_IDLE : STATE_WORDS[task.state] ?? [task.state, ""];
-  return <span id={id} className={`pill ${cls} ${task.state === "working" ? "live" : ""}`}>{word}</span>;
-}
-export function CheckPill({ c, title }: { c: any; title?: string }) {
-  if (!c) return null;
-  const [text, cls] = CHECK_WORDS[c.state] ?? [`check: ${c.state}`, ""];
-  return <span className={`pill ${c.current || c.state === "running" ? cls : ""}`} title={title ?? (c.current ? "on the commit the task is at" : "on an earlier commit")}>{c.current || c.state === "running" ? text : `${text} (earlier commit)`}</span>;
-}
-
 // The task, and every event of it the page has seen: what /api/tasks/:id said, and what came live since.
 function useTask(id: number) {
   const q = useQuery({ queryKey: ["task", id], queryFn: () => api("GET", `/api/tasks/${id}`) });
   const [extra, setExtra] = useState<Ev[]>([]);
   const [textBack, setTextBack] = useState<View["textBack"]>(null);
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const soon = () => { clearTimeout(timer); timer = setTimeout(() => void queryClient.invalidateQueries({ queryKey: ["task", id] }), 100); };
+    const again = later(reread([["task", id]]), { ms: 100, mode: "debounce" });
+    const soon = again.soon;
     const off = live.listen({
       event: (e: LiveEvent) => {
         if (e.kind === "agent_offer") return; // the state's reports change; the page's state comes again
@@ -69,9 +58,9 @@ function useTask(id: number) {
         if (STREAM_KINDS.has(e.kind)) setExtra((xs) => [...xs, e as Ev]);
         if (["ask", "answer", "state", "result", "note", "check"].includes(e.kind)) soon();
       },
-      gap: async () => { await queryClient.invalidateQueries({ queryKey: ["task", id] }); },
+      gap: again.now,
     });
-    return () => { off(); clearTimeout(timer); };
+    return () => { off(); again.cancel(); };
   }, [id]);
   const v: any = q.data;
   const events = useMemo(() => {
@@ -84,7 +73,7 @@ function useTask(id: number) {
 }
 
 // The diff of the task's branch, read again when the branch moves.
-export function useDiff(id: number, head: string | undefined, on: boolean) {
+function useDiff(id: number, head: string | undefined, on: boolean) {
   return useQuery({ queryKey: ["diff", id, head ?? ""], queryFn: () => api("GET", `/api/tasks/${id}/diff`), enabled: on });
 }
 
@@ -183,7 +172,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const phoneWords: Record<string, string> = { start: "Start the agent", retry: "Retry the turn", stop: "Stop", merge: words.merge, carry: words.carry };
   const phoneCls: Record<string, string> = { start: "primary", retry: "primary", stop: "", merge: "primary", carry: "" };
 
-  const cost = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
+  const usd = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
   const note = isResting(task) ? `Its account reached its usage limit. Workroom starts the cut turn again by itself at ${hm(task.resumes_at)}; a message takes it over sooner.`
     : turnFailed(task) ? failWords(task.last_turn) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
   const projectName = chat ? CHAT_WORDS : st?.projects?.find((p: any) => p.id === task.project_id)?.name ?? project.name;
@@ -241,7 +230,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           {heldN ? <button id="t-held" className="pill warn" type="button" title="A message between agents waits for you: release or drop it" onClick={() => setTab("messages")}>{heldN === 1 ? "message held" : `${heldN} messages held`}</button> : null}
           <button id="t-info" className="phone-only" type="button" aria-controls="details" aria-expanded={info} onClick={() => setInfo(!info)}><Icon name="info" />Info</button>
         </div>
-        <div id="t-meta" className="dim small">{[projectName, cost ? `${money(cost)} so far` : ""].filter(Boolean).join("  ·  ")}</div>
+        <div id="t-meta" className="dim small">{[projectName, usd ? `${cost(usd)} so far` : ""].filter(Boolean).join("  ·  ")}</div>
         <div id="t-note" className={`dim small${failed ? " bad" : ""}`}>{note}</div>
         <div id="t-check" className="dim small">{!project.check_command || !check ? null : <>
           <CheckPill c={check} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${check.why}` : ""}</>}</div>

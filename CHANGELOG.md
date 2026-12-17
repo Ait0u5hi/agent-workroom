@@ -57,6 +57,29 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - Workroom's unit tests write a program they then run through a child process, as the sandbox's tests do. Written
   and made runnable by the test itself, the file could still be open in a process another test was starting at that
   moment, and running it failed now and then with "Text file busy".
+- The setup steps no longer add a network place that is already on the list, as Settings already did not.
+- The Overview, Tasks and Projects views say they are empty with the same card as the other pages: an icon, "No tasks
+  yet" or "No project yet", a line of what one is, and the one button.
+- "Before you start" asking again reads the same on Settings, a project's settings, Accounts and Tools: "What agents
+  may do has changed, so “Before you start” asks you again before the next agent starts.", with "Read it now"; the
+  banner shown before it was ever read says "Read it now" too.
+- An account's state reads the same on Accounts, on an agent's card and panel, and in New workflow's choice of what
+  an example's agents run as: "Signed in", "Not signed in", "Sign-in not known" (Accounts said "Can't tell"),
+  "Key set ··1234", "Key not usable", "No key yet" (Agents said "No key"), the model server's answer, "Not installed"
+  (Accounts said "Program not found"), "Resting until …". An agent's card said "Ready" for any of the good ones.
+- A rest that ends on another day says the day ("resting until Fri, Dec 18 9:00 AM") on an item, its details and the
+  lists, as Accounts and Agents already did. A cost is written as Usage writes it ($0.12; four decimals under ten
+  cents). An agent's budget lines on Agents read like Usage's ("$5.00 a day for organization Newsroom"), and Add a
+  project says when a folder was last worked on as Triggers says times ("3 h 20 min ago").
+- A held item's Details say "waits to be let in", as its head does, not "not started". The state pills of Accounts,
+  Agents, Usage and budgets, Tools, Triggers and an item's messages are drawn alike, in the theme's status colours.
+- Every copy button (a sign-in or install command, a webhook's address or key) says "Copied the …" in a toast, and
+  says so when the browser refuses to copy; on Agents a refusal was silent.
+- The dialogs for a new organization, a new team chat, a new workflow, using a workflow for a project and a step's
+  prompt are drawn like the Accounts and Tools dialogs: the same field labels, the same Cancel, and a refusal said
+  inside the dialog as well as in a toast. A missing name reads "Give it a name first." everywhere.
+- An agent added, changed or removed on Agents shows at once in a workflow step's choice of agent and on the board,
+  with no reload: the page read the built-in organization's agents under two names and refreshed only one of them.
 - `agent.default` says what new work runs as when nobody chooses: a task, a quick chat, a webhook's, a schedule's or
   another item's new item, a new named agent, an example workflow's agents. Until now every one of them ran as the
   program's own login, a paid plan on most machines, even after a model server of your own was added. The Accounts

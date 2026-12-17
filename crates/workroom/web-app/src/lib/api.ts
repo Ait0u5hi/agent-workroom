@@ -27,3 +27,20 @@ export async function act<T>(fn: () => Promise<T>, okText?: string | null): Prom
     void queryClient.invalidateQueries({ queryKey: ["task"] });
   }
 }
+
+// A POST whose answer says in words what happened (`said`): the words are shown, a refusal in its own words (by act,
+// which also opens "Before you start" when the refusal asks for it), and the parts of the page named by `keys` are read
+// again, refused or not. `r` is null when it was refused, and `error` then holds the refusal, for the form that sent it
+// to show too. `say` is what is shown when the answer says nothing (null: nothing), or, as a function of the answer,
+// what is shown instead of its words.
+export async function send<T extends { said?: string }>(path: string, body: unknown, keys: string[][],
+  say: string | null | ((r: T) => string | null) = "Saved."): Promise<{ r: T | null; error: string | null }> {
+  let error: string | null = null;
+  const r = await act(async () => {
+    try { return await api<T>("POST", path, body); } catch (e) { error = (e as Error).message; throw e; }
+  });
+  for (const k of keys) void queryClient.invalidateQueries({ queryKey: k });
+  const words = r && (typeof say === "function" ? say(r) : r.said || say);
+  if (words) toast(words);
+  return { r, error };
+}
