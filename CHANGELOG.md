@@ -4,6 +4,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A message that woke an item whose turn then could not start is not given twice when another turn took it meanwhile.
 - A message sent to an item that ends just as it is sent is closed at once, and its sender told, instead of waiting
   until the next restart.
 - `GET /api/tasks/N` has `task.ended_in`, as the state's tasks do: the final step a task's workflow ended in, and

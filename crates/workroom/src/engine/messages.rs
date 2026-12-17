@@ -1233,13 +1233,7 @@ impl Engine {
             Ok(_) => Ok(()),
             Err(e) => {
                 for id in &taken {
-                    let _ = self.db(|c| {
-                        db::exec(
-                            c,
-                            "UPDATE messages SET state = 'waiting', delivered_ts = 0 WHERE id = ?1",
-                            params![id],
-                        )
-                    });
+                    let _ = self.db(|c| untaken_back(c, *id));
                 }
                 Err(format!(
                     "item {task_id}'s agent could not be started: {}",
@@ -1692,6 +1686,18 @@ impl Engine {
     }
 }
 
+/// A message a wake took for a turn that did not start waits again, unless it has gone on meanwhile: the start put it
+/// back itself ([`Engine::messages_back`]) and another turn took it, or another took it as it was put back. Only one
+/// that is still the wake's (taken, and given to no turn) is put back; otherwise it would wait again while a turn has
+/// it, and be given twice.
+fn untaken_back(c: &Connection, id: i64) -> Result<usize, String> {
+    db::exec(
+        c,
+        "UPDATE messages SET state = 'waiting', delivered_ts = 0 WHERE id = ?1 AND state = 'delivered' AND delivered_turn = 0",
+        params![id],
+    )
+}
+
 /// Has the task ended (merged, discarded, or in a final step of its workflow), as the database says now.
 fn ended_in(c: &Connection, task: &Value) -> bool {
     if TaskState::is_closed(task) {
@@ -1797,6 +1803,49 @@ mod tests {
         assert!(write_message(&c, &message_to(3)).unwrap().1);
         // An item that is not there any more is not said to have ended: the giving says it is gone.
         assert!(!write_message(&c, &message_to(9)).unwrap().1);
+    }
+
+    /// A wake whose turn did not start puts back only what is still its own: not what the start put back itself
+    /// and another turn took meanwhile.
+    #[test]
+    fn a_failed_wake_puts_back_only_what_no_turn_took() {
+        let c = three_items();
+        let mut ids = Vec::new();
+        for text in ["one", "two", "three"] {
+            let mut m = message_to(2);
+            m["text"] = json!(text);
+            ids.push(write_message(&c, &m).unwrap().0);
+        }
+        // 1: taken by the wake, given to no turn. 2: the start put it back, and it waits. 3: put back by the start,
+        // then taken by another turn (7).
+        c.execute(
+            "UPDATE messages SET state = 'delivered', delivered_ts = 5 WHERE id = ?1",
+            params![ids[0]],
+        )
+        .unwrap();
+        c.execute(
+            "UPDATE messages SET state = 'delivered', delivered_turn = 7, delivered_ts = 6 WHERE id = ?1",
+            params![ids[2]],
+        )
+        .unwrap();
+        for id in &ids {
+            untaken_back(&c, *id).unwrap();
+        }
+        let state = |id: i64| -> (String, i64) {
+            c.query_row(
+                "SELECT state, delivered_turn FROM messages WHERE id = ?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(state(ids[0]), ("waiting".into(), 0));
+        assert_eq!(state(ids[1]), ("waiting".into(), 0));
+        assert_eq!(
+            state(ids[2]),
+            ("delivered".into(), 7),
+            "the other turn keeps it"
+        );
     }
 
     #[test]
