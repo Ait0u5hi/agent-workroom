@@ -92,7 +92,7 @@ pub(super) fn visits_of(task: &Value) -> Value {
 
 /// Keep a task on the built-in workflow in the step its state gives it. Called with every change of a task's
 /// state; a task on a workflow of the person's own is left where it is.
-pub(super) fn follow_builtin(c: &Connection, task_id: i64, state: &str) -> Result<(), String> {
+pub(super) fn follow_builtin(c: &Connection, task_id: i64, state: TaskState) -> Result<(), String> {
     let Some(task) = db::one(
         c,
         "SELECT workflow, step, visits FROM tasks WHERE id = ?1",
@@ -101,7 +101,7 @@ pub(super) fn follow_builtin(c: &Connection, task_id: i64, state: &str) -> Resul
     else {
         return Ok(());
     };
-    let to = workflows::builtin_step(state);
+    let to = state.step();
     if task["workflow"] != BUILTIN || task["step"] == to {
         return Ok(());
     }
@@ -789,7 +789,7 @@ impl Engine {
             ));
         }
         let leaves_final = step_of(&parsed, &from).is_some_and(|s| s["final"] == json!(true));
-        if leaves_final && ["merged", "discarded"].contains(&state.as_str()) {
+        if leaves_final && TaskState::parse(&state).is_some_and(TaskState::closed) {
             return Err(no(
                 409,
                 format!(

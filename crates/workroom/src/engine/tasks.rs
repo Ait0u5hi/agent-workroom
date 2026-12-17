@@ -364,7 +364,7 @@ impl Engine {
             let _ = self.db(|c| db::exec(c, "DELETE FROM tasks WHERE id = ?1", params![id]));
             return Err(no(500, e));
         }
-        self.emit(id, 0, "state", json!({"state": "new"}));
+        self.emit(id, 0, "state", json!({"state": TaskState::New.as_str()}));
         let task = self.row("tasks", id)?;
         if let Some(c) = from_chat {
             self.carried_from_chat(c, &task);
@@ -392,7 +392,7 @@ impl Engine {
     pub fn start_task(self: &Arc<Self>, task_id: i64) -> R<Value> {
         self.require_consent()?;
         let task = self.row("tasks", task_id)?;
-        if task["state"] != "new" {
+        if task["state"] != TaskState::New {
             return Err(no(
                 409,
                 "this task was started already; send a follow-up instead",
@@ -417,7 +417,7 @@ impl Engine {
             );
             self.set_task(
                 task_id,
-                "new",
+                TaskState::New,
                 &format!(
                     "the start failed: {}. Press Start again, or discard the task.",
                     clip(&e.text, 300)
@@ -602,7 +602,7 @@ impl Engine {
         let _one_at_a_time = lock(&self.starting);
         let task = self.row("tasks", task_id)?;
         let state = task["state"].as_str().unwrap_or("");
-        if state != "idle" {
+        if state != TaskState::Idle {
             return Err(no(
                 409,
                 format!("only finished work can be merged; this task is {state}"),
@@ -678,7 +678,7 @@ impl Engine {
             "note",
             json!({"text": format!("Merged {branch} into {base} in the project folder: {}.{}", &sha[..sha.len().min(10)], tidied.words(branch, base))}),
         );
-        self.set_task(task_id, "merged", "merged");
+        self.set_task(task_id, TaskState::Merged, "merged");
         recorded.map_err(|e| {
             no(
                 500,
@@ -699,7 +699,7 @@ impl Engine {
             let _one_at_a_time = lock(&self.starting);
             let task = self.row("tasks", task_id)?;
             let state = task["state"].as_str().unwrap_or("");
-            if state != "idle" {
+            if state != TaskState::Idle {
                 return Err(no(
                     409,
                     format!("a task is updated when its work is at rest; this task is {state}"),
@@ -758,7 +758,7 @@ impl Engine {
                     )
                     .map_err(|e| no(500, e))?;
                     self.emit(task_id, 0, "note", json!({"text": format!("Merged {base} into the task's branch: {}. The agent's next turn starts from the updated files.", &sha[..sha.len().min(10)])}));
-                    self.set_task(task_id, "idle", &format!("updated from {base}"));
+                    self.set_task(task_id, TaskState::Idle, &format!("updated from {base}"));
                     return self.task_view(task_id);
                 }
                 worktree::Updated::Conflicts(files) => {
@@ -796,7 +796,7 @@ impl Engine {
         let _one_at_a_time = lock(&self.starting);
         let task = self.row("tasks", task_id)?;
         let state = task["state"].as_str().unwrap_or("").to_string();
-        if !["merged", "discarded"].contains(&state.as_str()) {
+        if !TaskState::parse(&state).is_some_and(TaskState::closed) {
             return Ok(None);
         }
         let branch = task["branch"].as_str().unwrap_or("").to_string();
@@ -832,7 +832,7 @@ impl Engine {
             })?;
         }
         let short = |s: &str| s[..s.len().min(10)].to_string();
-        let (note, preface, base_sha, conflicts) = if state == "merged" {
+        let (note, preface, base_sha, conflicts) = if state == TaskState::Merged {
             let base_tip = worktree::head_of(&repo, &base).map_err(|e| no(409, e))?;
             let outcome = worktree::restart_from_base(
                 &wt,
@@ -894,7 +894,7 @@ impl Engine {
         )
         .map_err(|e| no(500, e))?;
         self.emit(task_id, 0, "note", json!({"text": note, "reopened": true}));
-        self.set_task(task_id, "idle", "reopened");
+        self.set_task(task_id, TaskState::Idle, "reopened");
         Ok(Some(preface))
     }
 
@@ -903,14 +903,14 @@ impl Engine {
     pub fn discard(&self, task_id: i64) -> R<Value> {
         let _one_at_a_time = lock(&self.starting);
         let task = self.row("tasks", task_id)?;
-        match task["state"].as_str().unwrap_or("") {
-            "merged" => {
+        match TaskState::of(&task) {
+            Some(TaskState::Merged) => {
                 return Err(no(
                     409,
                     "this task is merged; it stays as the account of that merge",
                 ))
             }
-            "discarded" => return Err(no(409, "this task is discarded already")),
+            Some(TaskState::Discarded) => return Err(no(409, "this task is discarded already")),
             _ => {}
         }
         if self.running_session(task_id)?.is_some() {
@@ -948,7 +948,7 @@ impl Engine {
             format!("Task discarded. Its worktree is removed; the branch {branch} stays in the project (git branch -D {branch} removes it).")
         };
         self.emit(task_id, 0, "note", json!({"text": text}));
-        self.set_task(task_id, "discarded", "discarded");
+        self.set_task(task_id, TaskState::Discarded, "discarded");
         Ok(json!({"ok": true}))
     }
 

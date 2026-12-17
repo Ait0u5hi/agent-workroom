@@ -20,8 +20,10 @@ mod orgs;
 mod password;
 mod paths;
 mod record;
+mod record_actions;
 mod settings;
 mod setup;
+mod task_state;
 #[cfg(test)]
 mod test_script;
 mod workflows;

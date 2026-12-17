@@ -141,6 +141,10 @@ try {
   await b.click("#record-pop .rec-open"); await b.wait("#verify-all-banner", 10000);
   ok(/checks out/.test(await b.text("#verify-all-banner")) && /Added a project/.test(await b.text("#record-all-body")) && /Set commands to Deny/.test(await b.text("#record-all-body")) && /^You$/m.test(await b.text("#record-all-body .r-who")),
     "the record is read as sentences: who, and what they did", await b.text("#record-all-body"));
+  // The server's list of actions comes once; until then an entry the page has no sentence of its own for reads as its name.
+  const bare = "[...document.querySelectorAll('#record-all-body tr[data-action]')].filter((r) => r.querySelector('summary').firstChild.textContent.toLowerCase() === r.dataset.action.replace(/[._]/g, ' ')).map((r) => r.dataset.action)";
+  await b.until(`${bare}.length === 0`, "every entry to be said in words", 5000).catch(() => {});
+  ok((await b.evaluate(bare)).length === 0, "every entry is said in words, none by its bare name", JSON.stringify(await b.evaluate(bare)));
   await b.evaluate("document.querySelector('#record-all-body tr[data-action=\"project.add\"] summary').click()");
   ok(/project\.add/.test(await b.text("#record-all-body tr[data-action=\"project.add\"] .r-raw")), "each entry folds out to show what was written, as written", await b.text("#record-all-body tr[data-action=\"project.add\"]"));
 
