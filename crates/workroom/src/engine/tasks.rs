@@ -906,10 +906,22 @@ impl Engine {
             );
         }
         let mut preface = preface;
-        if let Some(step) = self.reopen_in_workflow(task_id)? {
-            preface.push_str(&format!(
+        // The worktree is made again and the reopen is in the record by now: a move in the workflow that cannot be
+        // made does not undo that, nor leave the item closed with its worktree back, to be reopened again and again.
+        // It stays in its step and says why.
+        match self.reopen_in_workflow(task_id) {
+            Ok(Some(step)) => preface.push_str(&format!(
                 " The item is back in the step \"{step}\" of its workflow, and goes on from there as the workflow says."
-            ));
+            )),
+            Ok(None) => {}
+            Err(e) => {
+                self.emit(
+                    task_id,
+                    0,
+                    "note",
+                    json!({"text": format!("It stays in its step: its workflow could not move it back ({}).", e.text)}),
+                );
+            }
         }
         self.set_task(task_id, TaskState::Idle, "reopened");
         Ok(Some(preface))

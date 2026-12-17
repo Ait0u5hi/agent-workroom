@@ -325,6 +325,47 @@ def workflow_actions(base, others):
               and not v["workflow"]["waiting"] and h.entries("workflow.action", task=plain) == [] and h.entries("task.move", task=plain) == [] and s == 409 and "built-in" in said.get("error", ""),
               "a task on the built-in workflow runs nothing by itself, whatever its agent says, and takes no outcome", f"{v['workflow']} {said}")
 
+        # A message reopens a merged item in a final step: it goes back to where its work is done, and the agent the
+        # message starts is not told the person's choice that took the item into the final step, a round ago.
+        (root / "prompts" / "reopen.md").write_text("writenow r.txt r\n")
+        def reopening(id):
+            return workflow_yaml(id, "build",
+                step_yaml("build", "Building", "active", agent="builder", prompt="prompts/reopen.md",
+                          on={"enter": ["start_agent"], "comment": ["start_agent"]}, outcomes={"done": "shipped"}),
+                step_yaml("shipped", "Shipped", "done"))
+        add(reopening("reopens"))
+        ro = new("Reopens", "reopens")
+        h.wait(ro, lambda v: at("build")(v) and len(v["turns"]) == 1)
+        s, _ = h.call("POST", f"/api/tasks/{ro}/outcome", {"word": "done", "message": "Ship it"})
+        merged = h.finish(ro)
+        h.ok("POST", f"/api/tasks/{ro}/prompt", {"text": "writenow r2.txt again"})
+        v = h.wait(ro, lambda v: at("build")(v) and len(v["turns"]) == 2, secs=60)
+        told = [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"][-1]
+        check(s == 200 and merged[0] == 200 and "writenow r2.txt again" in told and "Ship it" not in told and "chose" not in told
+              and h.task(ro)["workflow"]["choice"] in (None, {}),
+              "an item a message reopens goes back to its step, and the agent the message starts is not told the choice that took it into the final step",
+              told[:600])
+
+        # The move back cannot be made (the workflow's version is gone from the database): the reopen still ends, the
+        # item is idle with its worktree back and says why it stays, and a second message does not reopen it again.
+        add(reopening("reopens-lost"))
+        rl = new("Reopens lost", "reopens-lost")
+        h.wait(rl, lambda v: at("build")(v) and len(v["turns"]) == 1)
+        pick(rl, "done")
+        merged = h.finish(rl)
+        import sqlite3
+        con = sqlite3.connect(h.home / "workroom.db")
+        con.execute("DELETE FROM workflow_versions WHERE sha = ?", (row(rl)["workflow_sha"],))
+        con.commit(); con.close()
+        first = h.call("POST", f"/api/tasks/{rl}/prompt", {"text": "writenow r3.txt more"})
+        h.call("POST", f"/api/tasks/{rl}/prompt", {"text": "writenow r4.txt more"})
+        t = row(rl)
+        notes = [e["data"].get("text", "") for e in h.task(rl)["events"] if e["kind"] == "note"]
+        check(merged[0] == 200 and t["state"] != "merged" and t["step"] == "shipped" and len(h.entries("task.reopen", task=rl)) == 1
+              and any("could not move it back" in n for n in notes),
+              "a reopen whose move in the workflow fails still takes the item up, once, and the item says why it stays in its step",
+              json.dumps({"first": first, "state": t["state"], "step": t["step"], "notes": notes[-3:]})[:600])
+
         # Whatever a workflow's run wrote to the record names who or what set that run off.
         all_of = h.entries()
         by_workflow = [e for e in all_of if e["actor"].startswith("workflow:")]

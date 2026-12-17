@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A message to a finished item of your own workflow whose move back to its work step cannot be made still reopens
+  it, once, and the item says why it stays in its step; before, it stayed finished and each message rebuilt its
+  worktree again. The agent the message starts is no longer told the choice that took the item into its final step.
 - `GET /api/tasks/N` has `task.ended_in`, as the state's tasks do: the final step a task's workflow ended in, and
   whether there is work to finish.
 - `cargo test` leaves no folders behind in the temp folder.
