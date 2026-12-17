@@ -1,0 +1,147 @@
+"""The flow check's `team_chat` part, in a Workroom of its own: `flow.py WORKROOM --only team_chat` runs it alone.
+What the parts share is in flowlib.py."""
+import time
+from flowlib import check, idle, Workroom
+
+
+def team_chat(base, others):
+    """Team chats: the person and two to six named agents of one organization in one conversation. A message goes
+    to the agents it @mentions, or to all of them in turn; each answers in a quick chat of its own, told what was
+    said since it last spoke; an agent that @mentions a teammate asks it to answer next. A round ends when nobody
+    else was asked, when the person stops it, or after twelve answers. Every message is in the record."""
+    home = base / "h-room"
+    h = Workroom(home)
+    h.start(); others.append(h)
+    for name in ("Alpha", "Beta", "Gamma"):
+        h.ok("POST", "/api/agents", {"name": name, "kind": "claude", "instructions": f"{name.lower()}-rule"})
+
+    def room_wait(rid, want, secs=40):
+        end = time.time() + secs
+        v = None
+        while time.time() < end:
+            v = h.ok("GET", f"/api/rooms/{rid}")
+            if want(v):
+                return v
+            time.sleep(0.2)
+        return v
+
+    def said(v):
+        return [(l["who"], l.get("name"), l["text"]) for l in v["lines"]]
+
+    def settled(v):
+        return v["answering"] is None and v["next"] == [] and v["lines"] and v["lines"][-1]["who"] == "workroom"
+
+    # What cannot be a team chat is refused, and nothing is made.
+    refused = []
+    for body, why in (({"agents": ["alpha"]}, "2 to 6 agents"), ({"agents": ["alpha", "alpha"]}, "once"),
+                      ({"agents": ["alpha", "nobody"]}, "nobody"), ({}, "say which agents"),
+                      ({"agents": ["alpha", "beta", "gamma", "a", "b", "c", "d"]}, "2 to 6 agents")):
+        status, got = h.call("POST", "/api/rooms", body)
+        refused.append((status == 400 and why in got.get("error", "")) or (body, status, got))
+    state = h.ok("GET", "/api/state")
+    check(all(r is True for r in refused) and h.ok("GET", "/api/rooms")["rooms"] == [] and state["tasks"] == [],
+          "a team chat of one agent, the same agent twice, an agent that is not there or seven agents is refused, and nothing is made",
+          str([r for r in refused if r is not True])[:500])
+
+    made = h.ok("POST", "/api/rooms", {"agents": ["alpha", "beta"], "name": "Launch"})
+    rid = made["room"]["id"]
+    chats = {a["id"]: a["task"] for a in made["agents"]}
+    state = h.ok("GET", "/api/state")
+    rows = {t["id"]: t for t in state["tasks"]}
+    check(made["room"]["name"] == "Launch" and [a["name"] for a in made["agents"]] == ["Alpha", "Beta"]
+          and all(rows[t]["room"] == str(rid) and rows[t]["project_id"] == state["chats_project"] and rows[t]["state"] == "new"
+                  and rows[t]["named_agent"] == a for a, t in chats.items())
+          and made["lines"] == [] and made["answering"] is None,
+          "a team chat is its name and its agents, each with a quick chat of its own that belongs to the room and has not started",
+          str(made)[:600])
+    listed = h.ok("GET", "/api/rooms")["rooms"]
+    check([r["id"] for r in listed] == [rid] and [a["name"] for a in listed[0]["agents"]] == ["Alpha", "Beta"] and listed[0]["busy"] is False,
+          "the team chats are listed with their agents", str(listed)[:300])
+
+    # A message that names nobody goes to every agent, one after another, in the order they were added.
+    h.ok("POST", f"/api/rooms/{rid}/say", {"text": "say ready"})
+    v = room_wait(rid, settled)
+    check(said(v) == [("person", None, "say ready"), ("agent", "Alpha", "ready"), ("agent", "Beta", "ready"),
+                      ("workroom", None, "Settled: nobody else was asked.")],
+          "a message that names nobody is answered by each agent in turn, and the round settles", str(said(v))[:600])
+    beta = h.task(chats["beta"])
+    prompt = next(e["data"]["text"] for e in beta["events"] if e["kind"] == "prompt")
+    check(prompt.startswith('This is a team chat, "Launch", between the person and these agents: you, Beta (@beta), and Alpha (@alpha).')
+          and "The person:\nsay ready" in prompt and "Alpha (@alpha):\nready" in prompt and "@mention them by their handle" in prompt,
+          "an agent is told who is in the room, what was said before its turn (a teammate's answer too), and how to ask a teammate",
+          prompt[:600])
+    check(all(e["data"]["by"] == f"room:{rid}" for e in beta["events"] if e["kind"] == "prompt"),
+          "the room's turns are started by the room, not by the person", "")
+
+    # A message that @mentions one agent goes to that one; an agent that @mentions a teammate asks it next.
+    h.ok("POST", f"/api/rooms/{rid}/say", {"text": "@beta\nsay over to @alpha to check"})
+    n = len(v["lines"])
+    v = room_wait(rid, lambda v: len(v["lines"]) > n + 3 and settled(v))
+    new = said(v)[n:]
+    check(new[:3] == [("person", None, "@beta\nsay over to @alpha to check"), ("agent", "Beta", "over to @alpha to check"),
+                      ("agent", "Alpha", "over to @alpha to check")]
+          and new[-1] == ("workroom", None, "Settled: nobody else was asked."),
+          "a message to @beta is answered by Beta alone, and the teammate Beta @mentions answers after it", str(new)[:600])
+    alpha = h.task(chats["alpha"])
+    last = [e["data"]["text"] for e in alpha["events"] if e["kind"] == "prompt"][-1]
+    check("What was said since you last spoke:" in last and "Beta (@beta):\nover to @alpha to check" in last and "say ready" not in last,
+          "an agent is given only what was said since it last spoke", last[:600])
+
+    # Two agents asking each other without end are stopped after twelve answers to one message.
+    n = len(v["lines"])
+    # (The stand-in agent says what a `say` line says, so each answer carries one `say` fewer for the next.)
+    h.ok("POST", f"/api/rooms/{rid}/say", {"text": "@alpha\n" + "say " * 15 + "your turn @beta and @alpha"})
+    v = room_wait(rid, lambda v: any(l["extra"].get("kind") == "capped" for l in v["lines"][n:]), secs=90)
+    answers = [l for l in v["lines"][n:] if l["who"] == "agent"]
+    check(len(answers) == 12 and v["lines"][-1]["text"].startswith("Stopped after 12 answers to one message.") and v["next"] == []
+          and v["answering"] is None,
+          "agents that keep asking each other are stopped after twelve answers to one message", str(said(v)[n:])[-3:])
+
+    # An @handle nobody in the room has is refused, and nothing is said.
+    n = len(v["lines"])
+    status, got = h.call("POST", f"/api/rooms/{rid}/say", {"text": "@gamma say hi"})
+    status2, _ = h.call("POST", f"/api/rooms/{rid}/say", {"text": "  "})
+    status3, _ = h.call("POST", f"/api/rooms/{rid}/say", {"text": "x" * 16001})
+    check(status == 400 and "nobody in this team chat is @gamma" in got.get("error", "") and "@alpha, @beta" in got["error"]
+          and status2 == 400 and status3 == 400 and len(h.ok("GET", f"/api/rooms/{rid}")["lines"]) == n,
+          "a message to an agent who is not in the room, an empty one and a too long one are refused", str(got))
+
+    # The person stops a round: the answer being written is stopped, and nobody else is asked.
+    h.ok("POST", f"/api/rooms/{rid}/say", {"text": "sleep 30"})
+    v = room_wait(rid, lambda v: v["answering"] == "Alpha" and h.task(chats["alpha"])["task"]["state"] == "working")
+    check(v["next"] == ["Beta"] and h.ok("GET", "/api/rooms")["rooms"][0]["busy"] is True,
+          "while one agent answers, the next in line is shown, and the room is busy", str(v["next"]))
+    v = h.ok("POST", f"/api/rooms/{rid}/stop")
+    h.wait(chats["alpha"], idle)
+    time.sleep(1)
+    v = h.ok("GET", f"/api/rooms/{rid}")
+    check(v["answering"] is None and v["next"] == [] and v["lines"][-1]["text"] == "Stopped by you."
+          and idle(h.task(chats["beta"])) and not any(l["who"] == "agent" and "sleep" in l["text"] for l in v["lines"]),
+          "Stop ends the answer being written and asks nobody else", str(said(v)[-3:]))
+
+    # The person writes to one agent's own chat: that is the chat's, not the room's.
+    n = len(v["lines"])
+    h.ok("POST", f"/api/tasks/{chats['beta']}/prompt", {"text": "say only to beta"})
+    h.wait(chats["beta"], lambda t: idle(t) and any("only to beta" in e["data"].get("text", "") for e in t["events"] if e["kind"] == "prompt"))
+    time.sleep(1)
+    check(len(h.ok("GET", f"/api/rooms/{rid}")["lines"]) == n, "a message to an agent's own chat adds nothing to the room")
+
+    # The record has the room, each message of the person's and each answer.
+    entries = h.ok("GET", "/api/record")["entries"]
+    acts = [e["action"] for e in entries if e["subject"] == f"room/{rid}"]
+    make = next(e for e in entries if e["action"] == "room.make")
+    check(acts.count("room.make") == 1 and acts.count("room.say") == 4 and acts.count("room.turn") >= 16 and acts.count("room.stop") == 1
+          and make["detail"]["agents"] == ["alpha", "beta"] and sorted(make["detail"]["chats"]) == sorted(chats.values())
+          and all(e["actor"] == "person" for e in entries if e["action"] in ("room.make", "room.say", "room.stop")),
+          "the record has the room, the person's messages and stop, and each answer", str(acts)[:400])
+
+    # After a restart in the middle of an answer, the room goes on with the next in line.
+    h.ok("POST", f"/api/rooms/{rid}/say", {"text": "sleep 30"})
+    room_wait(rid, lambda v: v["answering"] == "Alpha" and h.task(chats["alpha"])["task"]["state"] == "working")
+    h.kill()
+    h.start()
+    v = room_wait(rid, lambda v: any("Workroom started again while this agent was answering" in l["text"] for l in v["lines"]))
+    check(any("Workroom started again while this agent was answering" in l["text"] for l in v["lines"]),
+          "an answer cut by a restart is marked lost in the room", str(said(v)[-3:]))
+    h.ok("POST", f"/api/rooms/{rid}/stop")
+    h.wait(chats["beta"], idle, secs=60)

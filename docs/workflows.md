@@ -631,6 +631,12 @@ Refused:
 
 A person's move is not held back by `max_visits`: the cap is for loops that run by themselves.
 
+A move can carry a note for the agent: `{"step": "ID", "message": "Keep it under a page."}` (text, at most 4000
+characters). It is in the record with the move, said in the item's conversation, and kept with the item until an
+agent is started on it by its workflow: that agent is told `The person moved the item from "A" to "B": ...` (or
+`ran the step "B" again: ...`), once, as the person's words, as a chosen outcome's message is. A later move or
+outcome with no note replaces it.
+
 A move to the step the task is in changes nothing, unless it says `"again": true`: then the step is entered again,
 as if the task had just come into it. It is the way to run a step once more whose agent could not start (its model
 server failed, say) or whose command failed. A message to the task does not do that: it goes to the step's agent
@@ -675,6 +681,10 @@ workflows, so a page can offer those boards. A task that follows an older versio
 column of the same id; when its step is not in the file any more, it is listed under `strays` with the step's name
 from its own version.
 
+On the page, a card opens beside the board: its step, its agent, what the agent said last and what happened to it,
+a box to message the agent (while a turn runs the message waits, and Send now gives it to the running agent), and
+a move with a note. Its address keeps where the board is: `#board?project=N&workflow=ID&card=N`.
+
 ## The layout side file
 
 `workflows/.layout/ID.json` holds where you put each box of the graph:
@@ -703,7 +713,7 @@ out by the page. A step it names that the workflow does not have is passed over.
 | `GET /api/workflow-examples` | the examples a workflow can start from, each with the named agents and prompt files it names |
 | `POST /api/orgs/ORG/workflow-examples/EXAMPLE` | `{"id": "ID", "name": "NAME", "account": "LOGIN"}` (all optional): writes the example's named agents and prompt files where the organization has none of that name, then the workflow under that id and name. `account` is what the agents it makes run as: a kind's word for that kind's own login, or an account's id, and only one a task may choose now (the agent every project runs, or one `agent.kinds` offers); left out, they are Claude Code on its own login, as their files say. New workflow asks it, with the first ready login chosen. The answer lists each agent and prompt with `made` true or false. Refused when a workflow of that id is there, the login is not offered, the name is not one line, or the organization has an agent or a prompt of the example's name that a step could not use; written whole or not at all, so the files of one refused part way are taken back |
 | `POST /api/projects/N/workflow` | `{"workflow": "ID"}`, or `""` for the organization's default |
-| `POST /api/tasks/N/move` | `{"step": "ID"}`; `{"step": "ID", "again": true}` runs the step the task is in once more |
+| `POST /api/tasks/N/move` | `{"step": "ID"}`; `{"step": "ID", "again": true}` runs the step the task is in once more; `"message"` adds a note the next agent is told |
 | `POST /api/tasks/N/outcome` | `{"word": "WORD"}`: one of the words of the step the task is in |
 | `POST /api/tasks/N/stop` | stops the task's running turn, or the command its workflow runs |
 | `GET /api/board?project=N` | the board |

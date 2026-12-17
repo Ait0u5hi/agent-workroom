@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type Compon
 import { createPortal } from "react-dom";
 import {
   Bot, Building2, Check, ChevronsUpDown, Columns3, Gauge, KeyRound, Settings2, Timer, Workflow, Wrench, FolderGit2, FolderPlus, Inbox, LayoutDashboard, ListChecks, Menu, MessageSquare,
-  Moon, MoreHorizontal, Plus, Search, Settings as SettingsIcon, ShieldCheck, ShieldAlert, ScrollText, Sun, Wand2,
+  Moon, MoreHorizontal, Plus, Search, Settings as SettingsIcon, ShieldCheck, ShieldAlert, ScrollText, Sun, Users, Wand2,
 } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupLabel, SidebarHeader,
@@ -20,7 +20,7 @@ import { logAction } from "@/components/workbench/log";
 import { cn } from "@/lib/utils";
 import { reloadSoon, useAppState } from "../lib/appState";
 import { chooseOrg, useOrg } from "../lib/org";
-import { go, useRoute, type View } from "../lib/route";
+import { go, place, useRoute, type View } from "../lib/route";
 import { isDark, setTheme } from "../lib/theme";
 import { stageOf, when } from "../lib/words";
 import { live, type LiveStatus } from "../live";
@@ -37,6 +37,7 @@ import { placeName } from "../lib/chats";
 import { openSettings, ProjectSettingsDialog, SettingsDialog } from "../views/Settings";
 import { openSetup, Setup } from "../views/Setup";
 import { KIT_PAGES } from "../pages/registry";
+import { useRooms } from "../pages/Team";
 
 type Task = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Icon = ComponentType<{ className?: string }>;
@@ -415,7 +416,8 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
   const needs = needsOf(st);
   const projects: any[] = st?.projects ?? []; // eslint-disable-line @typescript-eslint/no-explicit-any
   const tasks: Task[] = st?.tasks ?? [];
-  const chats = tasks.filter((t) => t.chat).slice(0, 8);
+  // A team chat's agents speak in quick chats of their own: those are the team chat's, listed with it, not here.
+  const chats = tasks.filter((t) => t.chat && !t.room).slice(0, 8);
   const close = () => setOpenMobile(false);
   return (
     <Sidebar id="side" aria-label="Workroom" className="border-r-0">
@@ -468,6 +470,7 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
                 : <li className="px-2 py-1 text-xs text-muted-foreground">None yet. Chat starts one.</li>}
             </SidebarMenu>
           </SidebarGroup>
+          <TeamChats view={view} close={close} />
           <SidebarGroup>
             <SidebarGroupLabel className="font-mono text-[11px]">Projects</SidebarGroupLabel>
             <SidebarGroupAction id="project-new" title="Add a project" aria-label="Add a project" onClick={() => { close(); openProjectDialog(); }}><Plus /></SidebarGroupAction>
@@ -493,6 +496,35 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
         </SidebarFooter>
       </div>
     </Sidebar>
+  );
+}
+
+// The team chats, newest first, with a dot on one where an agent is answering; + makes a new one.
+function TeamChats({ view, close }: { view: View; close: () => void }) {
+  const rooms = useRooms().data?.rooms ?? [];
+  const route = useRoute();
+  const open = view === "team" ? Number(route.path[0] ?? 0) : 0;
+  return (
+    <SidebarGroup id="team-chats">
+      <SidebarGroupLabel className="font-mono text-[11px]">Team chats</SidebarGroupLabel>
+      <SidebarGroupAction id="team-new-side" title="New team chat" aria-label="New team chat" onClick={() => { close(); go(place("team", [], { new: "1" })); }}><Plus /></SidebarGroupAction>
+      <SidebarMenu>
+        {rooms.length ? rooms.slice(0, 6).map((r) => (
+          <SidebarMenuItem key={r.id}>
+            <SidebarMenuButton isActive={r.id === open} data-room={r.id} onClick={() => { close(); go(place("team", [String(r.id)])); }}>
+              <Users className="size-4" /><span className="truncate">{r.name}</span>
+              {r.busy ? <span className="wb-live ml-auto size-2 flex-none rounded-full bg-primary" aria-label="An agent is answering" /> : null}
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        )) : (
+          <SidebarMenuItem>
+            <SidebarMenuButton isActive={view === "team"} onClick={() => { close(); go("team"); }} className="text-muted-foreground">
+              <Users className="size-4" /><span className="truncate">Talk with several agents</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        )}
+      </SidebarMenu>
+    </SidebarGroup>
   );
 }
 
