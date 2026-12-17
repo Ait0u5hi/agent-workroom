@@ -392,7 +392,9 @@ When organizations get such keys, they will only narrow.
   This holds for the built-in organization's optional `org.md` too.
 - One named agent's file that is wrong, or that names an account this machine does not have: that agent is left out,
   with what is wrong; the organization and its other agents are used.
-- A folder in `orgs/` with no `org.md`, or whose name is not a short id, is listed with that said.
+- A folder in `orgs/` with no `org.md`, or whose name is not a short id, is listed with that said. A folder with no
+  `org.md` is what removing an organization leaves when you keep other files in it: adding an organization with that
+  id makes it in that folder, with those files.
 
 `GET /api/orgs` and `workroom config orgs` list every organization with each such file and what is wrong with it;
 the command ends with 1 when there is one. A running Workroom reads the files each time it needs them, so a mended
@@ -440,7 +442,7 @@ Over the API, each change in the record, by the person:
 | `GET /api/orgs` | Every organization: `id`, `name`, `about`, `notes`, its `agents` as `GET /api/agents` gives them, each without a `file`, the ids of the `projects` in it, its `folder`, whether it is the built-in one, and `problems`: each file that is not used (`file`, from the settings folder, and `problem`) |
 | `POST /api/orgs` | Make one: `{"id", "name", "about", "notes"}`. Without an id it is named after its name. Writes `orgs/ID/org.md` and makes `agents/` and `workflows/` beside it |
 | `POST /api/orgs/ID` | Change `name`, `about` or `notes`; a key left out stays. For `default` this writes its `org.md` the first time |
-| `POST /api/orgs/ID/remove` | Remove its `org.md` and its named agents' files; the record keeps what each said. Refused while a project is in it, and for `default`. Other files you keep in the folder are left, and the folder with them |
+| `POST /api/orgs/ID/remove` | Remove its `org.md` and its named agents' files; the record keeps what each said. Refused while a project is in it, and for `default`. Other files you keep in the folder are left, and the folder with them; `POST /api/orgs` with the same id makes the organization there again, with them |
 | `GET /api/orgs/ID/agents`, `POST /api/orgs/ID/agents`, `POST /api/orgs/ID/agents/AGENT`, `POST /api/orgs/ID/agents/AGENT/remove` | The organization's named agents, as the [`/api/agents` requests below](#named-agents) are for the built-in one |
 | `GET /api/agents?project=N` | The named agents a task on project N can be started as: those of its organization |
 | `POST /api/projects/N/org` | Put project N in an organization: `{"org": "newsroom"}`, or `default`. Refused (409) when the project names a workflow that organization does not have or cannot use |

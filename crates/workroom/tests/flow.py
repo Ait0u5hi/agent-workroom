@@ -5548,6 +5548,20 @@ def org_edges(base, others):
         back = config("unset", "org")
         check((t["org"], t["workflow"]) == ("desk", "triage") and back.returncode != 0 and "has no workflow" in back.stderr,
               "where the organization has it, the project goes; back to one that has lost it, it does not", t["workflow"] + back.stderr)
+
+        # A removed organization whose folder kept other files: listed with what to do, and made again in that folder.
+        h.ok("POST", "/api/orgs", {"id": "lab", "name": "Lab"})
+        h.ok("POST", "/api/orgs/lab/workflows", {"text": triage})
+        gone = h.ok("POST", "/api/orgs/lab/remove")
+        listed = {o["id"]: o for o in h.ok("GET", "/api/orgs")["orgs"]}
+        status, again = h.call("POST", "/api/orgs", {"id": "lab", "name": "Lab again"})
+        listed2 = {o["id"]: o for o in h.ok("GET", "/api/orgs")["orgs"]}
+        check(gone["left"] and not listed["lab"]["ok"] and "add an organization with this id" in listed["lab"]["problem"]
+              and status == 200 and again.get("reused") is True and listed2["lab"]["ok"] and listed2["lab"]["name"] == "Lab again"
+              and [w["id"] for w in h.ok("GET", "/api/orgs/lab/workflows")["workflows"] if w["id"] == "triage"] == ["triage"]
+              and h.call("POST", "/api/orgs", {"id": "lab", "name": "Third"})[0] == 409,
+              "an organization removed with other files left in its folder can be added again by its id, and has those files again",
+              json.dumps([gone, listed["lab"], status, again])[:700])
     except Exception as e:
         import traceback
         check(False, "the organization edge checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")

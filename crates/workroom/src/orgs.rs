@@ -189,7 +189,7 @@ fn read(root: &Path, id: &str) -> Result<Option<Org>, String> {
     }
     match std::fs::metadata(&file) {
         Err(_) if id == DEFAULT => Ok(Some(Org::builtin())),
-        Err(_) => Err("its folder has no org.md".into()),
+        Err(_) => Err("its folder has no org.md (when an organization is removed, the files it does not remove stay in its folder: add an organization with this id to use them again, or take the folder away)".into()),
         Ok(m) if m.len() > (MAX_NOTES as u64) + 4096 => {
             Err("org.md: the file is too long to be an organization".into())
         }

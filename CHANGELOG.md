@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An organization removed while its folder held other files (its workflows, notes of your own) can be added again
+  with the same id: it is made in that folder, and has those files again. Before, the folder was listed as a broken
+  organization and the id was refused as taken. The list says what to do with such a folder.
 - A project that names a workflow for its new tasks is no longer put in an organization without that workflow.
   Before, the move was saved and every new task of the project was then refused. `POST /api/projects/N/org` and
   `workroom config project DIR set org ID` (and `unset org`) now refuse it, and say to name another workflow first.
