@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Adding a model-server account (or changing its server or model) asks the server's `/v1/models` whether it lists the
+  model typed. When it does not, the account is saved with a warning that names the models the server offers, and its
+  row on Accounts says "Model not listed". Until now only the answer's status was read, and a mistyped model name
+  was found at the first turn.
 - An agent program that cannot start shows a short reason on Agents ("Hermes Agent could not start: a file it needs is
   missing"), with what it printed folded away under "What it printed" and the home folder written as `~`. It showed the
   program's raw first line of errors, home path and all. `GET /api/agent-programs` and `GET /api/accounts` have
