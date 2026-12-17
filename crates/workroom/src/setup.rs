@@ -46,6 +46,22 @@ fn shown(settings: &Settings, key: &str, default: &str) -> String {
     }
 }
 
+/// What new work runs as when nobody chooses, and the accounts of the file it could be, in the settings' list. The
+/// page's setup has a step for them, with a form that adds one; here they are said, with the command that picks one.
+fn accounts_lines(settings: &Settings) -> String {
+    let accounts = settings.account_ids();
+    let new_work = shown(settings, settings::AGENT_DEFAULT, "the agent program above");
+    let listed = if accounts.is_empty() {
+        "none besides the programs' own logins: add a login, API key or model server on the page (Accounts)".to_string()
+    } else {
+        format!(
+            "{}; pick one with: workroom config set agent.default ID",
+            accounts.join(", ")
+        )
+    };
+    format!("  new work as     {new_work}\n  accounts        {listed}\n")
+}
+
 fn run(args: &[String]) -> Result<bool, String> {
     let (mut accept, mut home) = (None, None);
     let mut it = args.iter();
@@ -103,6 +119,7 @@ fn run(args: &[String]) -> Result<bool, String> {
         "  agent program   {}",
         shown(&settings, "agent.program", "`claude` found on PATH")
     );
+    print!("{}", accounts_lines(&settings));
     println!(
         "  network         {}",
         shown(&settings, "agent.egress", "api.anthropic.com:443")
@@ -191,5 +208,42 @@ pub fn main(args: &[String]) -> ExitCode {
             eprintln!("workroom setup: {why}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_what_new_work_runs_as_and_the_accounts_to_pick_from() {
+        let dir = std::env::temp_dir().join(format!("workroom-setup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("config.toml");
+        std::fs::write(&file, "").unwrap();
+        let none = accounts_lines(&Settings::load_from(Some(file.clone())).unwrap());
+        assert!(
+            none.contains("new work as     the agent program above"),
+            "{none}"
+        );
+        assert!(
+            none.contains("add a login, API key or model server on the page"),
+            "{none}"
+        );
+        std::fs::write(
+            &file,
+            "[agent]\nkinds = \"local\"\ndefault = \"local\"\n\n[accounts.local]\nkind = \"claude\"\n\
+             base_url = \"http://127.0.0.1:8010\"\nmodel = \"qwen\"\n\n[accounts.work]\nkind = \"claude\"\n",
+        )
+        .unwrap();
+        let two = accounts_lines(&Settings::load_from(Some(file)).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(two.contains("new work as     local\n"), "{two}");
+        assert!(
+            two.contains(
+                "accounts        local, work; pick one with: workroom config set agent.default ID"
+            ),
+            "{two}"
+        );
     }
 }

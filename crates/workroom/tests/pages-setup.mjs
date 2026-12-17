@@ -1,0 +1,85 @@
+// Setup's account step: it lists what agents can run as and says whether each can run a turn now, adds a model server
+// with Accounts' own form and makes new work run as it, gives new work back to the program's own login, offers an
+// account that was not offered when it is picked, and fits a phone.
+//   node pages-setup.mjs WORKROOM [PICTURE-FOLDER]
+import http from "node:http";
+import fs from "node:fs";
+import { startWorkroom, sleep } from "./kitpage.mjs";
+
+const w = await startWorkroom("pages-setup");
+const { b, ok, get, post, press, dialogText, noDialog, fits } = w;
+// A model server of the person's own, as far as the account's check asks: GET /v1/models answers.
+// Two of them: two accounts may not be the same login.
+const servers = [0, 1].map(() => http.createServer((req, res) => { res.writeHead(200, { "content-type": "application/json" }); res.end('{"data":[{"id":"qwen"}]}'); }));
+for (const s of servers) await new Promise((r) => s.listen(0, "127.0.0.1", r));
+const [server, other] = servers.map((s) => `http://127.0.0.1:${s.address().port}`);
+const close = () => { for (const s of servers) s.close(); };
+const row = (id) => `#su-accounts li[data-account='${id}']`;
+const runsAs = (id) => `!!document.querySelector("#su-accounts li[data-account='${id}'][data-new-work=yes]")`;
+const file = () => fs.readFileSync(`${w.base}/settings.toml`, "utf8");
+try {
+  // The steps again, from Settings: the account step is the third, after the machine's checks.
+  await w.open("overview");
+  await b.click("#settings-open"); await b.click("#setup-open"); await b.wait("#setup:not([hidden])", 5000);
+  ok(/Step 1 of 8/.test(await b.text("#su-stepno")) && /Your accounts/.test(await b.text("#su-steps")), "setup has eight steps, one of them the accounts", await b.text("#su-steps"));
+  await b.click("#su-next"); await b.wait(".su-check", 30000);
+  await b.click("#su-next"); await b.wait(row("claude"), 20000);
+  ok(/Step 3 of 8/.test(await b.text("#su-stepno")) && /What your agents run as/.test(await b.text("#setup [data-step=accounts]")), "the third step asks what agents run as");
+
+  // Agents here get no sign-in of Claude Code's own login (agent.login_file is none): it is what new work runs as, and
+  // the step says it cannot run a turn yet, in Accounts' words.
+  ok(await b.evaluate(runsAs("claude")) && /No sign-in for agents/.test(await b.text(row("claude"))),
+    "the program's own login is listed, as what new work runs as, with its state", await b.text("#su-accounts"));
+  ok(await b.evaluate("document.querySelector('#su-accounts-now').dataset.ready") === "no" && /cannot run a turn yet/.test(await b.text("#su-accounts-now")),
+    "the step says that what new work runs as cannot run a turn yet", await b.text("#su-accounts-now"));
+  await w.shot("setup-accounts-none-ready.png");
+
+  // A model server added from the step with Accounts' own form: new work runs as it, since what it ran as could not run.
+  await b.click("#su-account-add"); await b.wait("#account-form");
+  await b.click("[data-way=server]");
+  await b.type("#account-form input[name=label]", "Qwen here");
+  await b.type("#account-form input[name=base_url]", server);
+  await b.type("#account-form input[name=model]", "qwen");
+  ok(await b.evaluate("!!document.querySelector('label[for=account-default] [data-slot=switch]')?.hasAttribute('data-checked')"),
+    "the form offers to make it what new work runs as, already on", await dialogText());
+  await b.click("#account-form-save");
+  await b.until("/Account added/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the account to be added");
+  await press("Done"); await noDialog();
+  await b.until(runsAs("qwen-here"), "the new account to be what new work runs as");
+  await b.until("/Server answers/.test(document.querySelector(\"#su-accounts li[data-account='qwen-here']\")?.innerText ?? '')", "its server to answer");
+  ok(await b.evaluate("document.querySelector('#su-accounts-now').dataset.ready") === "yes" && /Qwen here/.test(await b.text("#su-accounts-now")),
+    "the step says new work runs as the server, and that it is ready", await b.text("#su-accounts-now"));
+  ok(/default = "qwen-here"/.test(file()), "the choice is saved to the settings file", file());
+  await b.until("/agent\\.default = \"qwen-here\"/.test(document.querySelector('#su-file').textContent)", "the side panel to show the setting");
+  ok(await b.evaluate("[...document.querySelectorAll('#su-file .mark')].some((e) => /agent\\.default/.test(e.textContent))"), "the side panel marks agent.default as this step's setting", await b.text("#su-file"));
+  await w.shot("setup-accounts-server.png");
+
+  // New work given back to the program's own login: agent.default is taken out of the file, not set to it.
+  await b.click("#su-use-claude");
+  await b.until(runsAs("claude"), "the program's own login to be what new work runs as again");
+  ok(!/default = /.test(file()) && (await get("/api/accounts")).accounts.find((a) => a.id === "qwen-here").offered === true,
+    "picking the program's own login takes agent.default out of the file, and the server stays offered", file());
+
+  // An account that was not offered for new tasks is offered when it is picked: only an offered one can be the default.
+  await post("/api/accounts", { id: "spare", kind: "claude", label: "Spare server", base_url: other, model: "qwen", offer: false });
+  await b.click("#su-accounts-again");
+  await b.wait(`${row("spare")} #su-use-spare`, 20000);
+  ok(!(await get("/api/accounts")).accounts.find((a) => a.id === "spare").offered, "an account added with offer false is not offered");
+  await b.click("#su-use-spare");
+  await b.until(runsAs("spare"), "the spare account to be what new work runs as");
+  const spare = (await get("/api/accounts")).accounts.find((a) => a.id === "spare");
+  ok(spare.offered === true && spare.new_work_default === true && /default = "spare"/.test(file()),
+    "picking one that was not offered offers it and makes new work run as it", JSON.stringify(spare));
+
+  // On a phone, nothing runs off the side.
+  await b.viewport(390, 844); await sleep(800);
+  ok(await fits(), "on a phone, the account step is no wider than the screen");
+  await w.shot("setup-accounts-phone.png");
+  await b.viewport();
+
+  // The next step is the rules, as before.
+  await b.click("#su-next"); await b.wait("#su-rules .su-rule", 5000);
+  ok(/Step 4 of 8/.test(await b.text("#su-stepno")), "after the accounts come the rules");
+} catch (e) { close(); await w.done(e); }
+close();
+await w.done();

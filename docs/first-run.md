@@ -139,6 +139,8 @@ How it is kept:
   data folder     ~/.local/share/workroom
   page            127.0.0.1:7480
   agent program   `claude` found on PATH
+  new work as     the agent program above
+  accounts        none besides the programs' own logins: add a login, API key or model server on the page (Accounts)
   network         api.anthropic.com:443
   tool folders    none: agents get the programs in /usr/bin only
 
@@ -163,6 +165,13 @@ No sign-in for the agent program was found. Start /usr/local/bin/claude now, her
 - `setup` asks two things only: tool folders, when none are set, and whether to start the agent program to sign in,
   when no sign-in is found. The other values are shown, and `workroom config set` changes them.
 - The page password is kept hashed in its own file beside the settings, never in this file.
+- What agents run as: `new work as` is what a task, a quick chat or an item that names no agent runs as
+  (`agent.default`), and `accounts` lists the other logins, API keys and model servers of the file. The page's setup
+  has a step for this, "Your accounts", after the checks: it lists every account Accounts lists (the programs' own
+  logins found on this machine, and the file's accounts) with whether each can run a turn now, in Accounts' words,
+  and "Use for new work" on each. It adds one with Accounts' own form. Picking an account that is not offered for new
+  tasks offers it first, since only an offered one can be the default, and so asks "Before you start" again. Nothing
+  there calls a model: "Check again" asks each program for its sign-in and each server for its models.
 
 ## 4. The first project (page)
 
