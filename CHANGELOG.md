@@ -4,6 +4,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Setup marks the folder you picked for your first project and says "Added" once it is.
 - A chat whose last turn you stopped shows "stopped", not "answered".
 - A permission card counts how long it has waited while it is shown, and marks every line of an edit's old and new
   text.

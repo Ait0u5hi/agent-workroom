@@ -129,6 +129,9 @@ function ProjectStep({ n }: { n: number }) {
   const st = useAppState();
   const [path, setPath] = useState("");
   const [checked, setChecked] = useState<any>(null);
+  // The folder picked in the list, marked there while it is checked; and the project just added, said as added.
+  const [picked, setPicked] = useState("");
+  const [added, setAdded] = useState<string | null>(null);
   const have: any[] = st?.projects ?? [];
   const check = async (p = path) => {
     const typed = p.trim();
@@ -138,11 +141,11 @@ function ProjectStep({ n }: { n: number }) {
   };
   const add = async () => {
     const p = await act(() => api("POST", "/api/projects", { path: checked.path, start_tracking: !!checked.track }), checked.track ? "Tracking started, and the project added." : "Project added.");
-    if (p) { await loadState().catch(() => {}); setPath(""); setChecked(null); }
+    if (p) { await loadState().catch(() => {}); setPath(""); setChecked(null); setPicked(""); setAdded(p.name ?? checked.path); }
   };
   return (
     <>
-      <Picker id="su-picker" className="picker box" open={n} onPick={(p) => { setPath(p); void check(p); }} />
+      <Picker id="su-picker" className="picker box" open={n} picked={picked} onPick={(p) => { setPath(p); setPicked(p); setAdded(null); void check(p); }} />
       <label className="field ap-typed" htmlFor="su-path">Or type a folder's path</label>
       <div className="row"><input id="su-path" type="text" className="grow mono" placeholder="/absolute/path/to/a/folder" autoComplete="off" spellCheck={false}
         value={path} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void check(); }} />
@@ -152,7 +155,8 @@ function ProjectStep({ n }: { n: number }) {
           <div className="pc-path mono">{checked.path}</div><ChecksTable v={checked} />
           <div className="row spaced"><button className="primary" id="su-add" type="button" disabled={!checked.ok || checked.already} onClick={() => void add()}>
             {checked.already ? "Already a project" : checked.track ? "Start tracking and add" : "Add project"}</button></div>
-        </> : have.length ? <div className="banner ok">{`Already added: ${have.map((p) => p.name).join(", ")}. You can add another or continue.`}</div> : null}
+        </> : added ? <div className="banner ok" id="su-added">{`Added ${added}. You can add another or continue.`}</div>
+          : have.length ? <div className="banner ok">{`Already added: ${have.map((p) => p.name).join(", ")}. You can add another or continue.`}</div> : null}
       </div>
     </>
   );
