@@ -39,6 +39,8 @@ function askTitle(p: any): [string, string] {
 }
 const diffLines = (mark: "-" | "+", text: string) => text.split("\n").map((l) => `${mark} ${l}`);
 const placesWords = (net: string[]) => net.map((x) => x.replace(/:443$/, "")).join(", ");
+// The turn a request came from only reads the work (`access: read` on its step when it started).
+export const askedReading = (v: any, p: any) => !!(v?.turns ?? []).find((t: any) => t.id === p.turn_id)?.read_only;
 
 // A command that writes files asks every time; one the agent's file tool makes shows as a diff and follows the rule
 // for edits.
@@ -147,11 +149,13 @@ function AlwaysRow({ p, hidden, projectName, speaker, busy, ans }: { p: any; hid
 
 // Plan mode's last step: the agent asks to start work on its plan (Claude Code's ExitPlanMode). The request carries
 // the plan, the text of the file the agent wrote it in, so the person reads what they approve. A request without one
-// (the agent could not write its plan, or an older program) says so instead of showing an empty request.
+// (the agent could not write its plan, or an older program) says so instead of showing an empty request. In a turn that
+// only reads the work (`access: read` on its step: `reads`) nothing can be carried out: the card says the agent goes on
+// reading and reports, and approving switches nothing, as the server does.
 export const PLAN_TOOL = "ExitPlanMode";
 export const planOf = (p: any): string => (typeof p?.input?.plan === "string" ? p.input.plan.trim() : "");
 const KEEP_PLANNING = "The person wants you to keep planning: change nothing yet.";
-export function PlanCard({ p }: { p: any }) {
+export function PlanCard({ p, reads = false }: { p: any; reads?: boolean }) {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
   const [busy, ans] = useAnswer(p.id);
@@ -164,9 +168,11 @@ export function PlanCard({ p }: { p: any }) {
       <AskNew p={p} />
       {plan ? <div className="say md-say plan-text"><Markdown text={plan} /></div>
         : <div className="ask-why plan-none">No plan text was sent with this request. Read what the agent said above before you let it start, or ask it for its plan.</div>}
-      <div className="note">Start work: the task leaves plan mode and the agent goes on in this turn. Each change it makes then follows your rules for edits, and only this task's own copy of the project changes. Keep planning: it changes nothing yet, and hears what you write.</div>
+      {reads
+        ? <div className="note plan-reads">This step only reads the work, so the agent can read here and change no file: every change it tries is refused. Go on: it goes on in this turn, reading only, and reports what it found and what it would change. The task keeps its mode for the next step that changes the work. Keep planning: it hears what you write.</div>
+        : <div className="note">Start work: the task leaves plan mode and the agent goes on in this turn. Each change it makes then follows your rules for edits, and only this task's own copy of the project changes. Keep planning: it changes nothing yet, and hears what you write.</div>}
       <div className="row ask-buttons">
-        <button className="primary perm-allow plan-start" type="button" disabled={busy} onClick={() => ans({ decision: "allow" })}>Start work</button>
+        <button className="primary perm-allow plan-start" type="button" disabled={busy} onClick={() => ans({ decision: "allow" })}>{reads ? "Go on, reading only" : "Start work"}</button>
         <button className="plan-keep" type="button" disabled={busy} aria-expanded={open} onClick={() => setOpen(!open)}>Keep planning…</button>
       </div>
       <div className="row deny-row" hidden={!open}>

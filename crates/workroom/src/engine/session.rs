@@ -179,9 +179,41 @@ impl Engine {
         )
         .map_err(|e| no(500, e))?;
         if tool == rules::PLAN_TOOL && decision != "deny" {
-            self.leave_plan_mode(task_id)?;
+            if self.turn_reads(p["turn_id"].as_i64().unwrap_or(0)) {
+                self.plan_in_reading_turn(task_id);
+            } else {
+                self.leave_plan_mode(task_id)?;
+            }
         }
         Ok(json!({"ok": true}))
+    }
+
+    /// Whether the turn only reads the work (`access: read` on the task's step when it started).
+    fn turn_reads(&self, turn_id: i64) -> bool {
+        self.row("turns", turn_id)
+            .is_ok_and(|t| t["read_only"].as_i64().unwrap_or(0) != 0)
+    }
+
+    /// The person let an agent go on from its plan in a turn that only reads. That turn changes no file, whatever
+    /// mode the task is in, so nothing is switched to let it: the agent goes on reading, and the task keeps its mode
+    /// for the next step that writes. The conversation says so, not that edits now follow the rules.
+    fn plan_in_reading_turn(&self, task_id: i64) {
+        let mode = self
+            .row("tasks", task_id)
+            .map(|t| t["mode"].clone())
+            .unwrap_or(Value::Null);
+        let kept = if mode == "plan" {
+            " The task stays in plan mode for the next step that changes the work."
+        } else {
+            ""
+        };
+        self.emit(
+            task_id,
+            0,
+            "note",
+            json!({"text": format!("You let the agent go on. This step only reads the work, so it changes no file here: it reads and reports what it found.{kept}"),
+                "config": true}),
+        );
     }
 
     /// The person approved the agent's plan: a task in plan mode leaves it, for the mode that asks before edits, as

@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A step that only reads the work (`access: read`) no longer starts its agent in plan mode: there is nothing it could
+  carry out there, so it reads and reports, and the task keeps plan mode for the next step that writes. A plan request
+  that comes in such a step all the same says the agent can only read here ("Go on, reading only"), not that it will
+  make changes, and letting it go on switches no mode.
 - A schedule can be finished on the page: a schedule whose word no project of its organization carries offers to
   give the word to one of its projects (Schedules page), and a project's settings show and change its word under
   Schedules. Each schedule's row says where its items are made and whether that step starts on them, waits for you,
