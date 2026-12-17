@@ -442,8 +442,9 @@ pub fn is_inner(ip: IpAddr) -> bool {
                 || a.is_unspecified()
                 || a.is_multicast()
                 || (a.segments()[0] & 0xffc0) == 0xfe80
-                // A cloud's metadata service on IPv6 (fd00:ec2::254).
+                // Clouds' metadata services on IPv6: Amazon's (fd00:ec2::254) and Google's (fd20:ce::254).
                 || a.segments() == [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254]
+                || a.segments() == [0xfd20, 0x00ce, 0, 0, 0, 0, 0, 0x0254]
         }
     }
 }
@@ -1532,8 +1533,14 @@ mod tests {
             .unwrap(),
             vec![at("93.184.216.34")]
         );
-        // Alibaba Cloud's metadata address, and an inner address written as an "IPv4-compatible" IPv6 one.
-        for inner in ["100.100.100.200", "[::127.0.0.1]", "[::169.254.169.254]"] {
+        // Alibaba Cloud's metadata address, Google Cloud's on IPv6, and an inner address written as an
+        // "IPv4-compatible" IPv6 one.
+        for inner in [
+            "100.100.100.200",
+            "[fd20:ce::254]",
+            "[::127.0.0.1]",
+            "[::169.254.169.254]",
+        ] {
             assert!(
                 usable("api.example.com", 443, &[at(inner)]).is_err(),
                 "{inner}"
