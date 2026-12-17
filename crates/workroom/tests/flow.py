@@ -5584,8 +5584,15 @@ def messages(base, others):
     items = [p["item"] for p in said_json(v).get("peers", [])]
     check(listener in items and teller not in items and quiet not in items and qa in items,
           "an agent that is not messaged is in no one's list of peers", str(items))
+    listed = {p["item"]: p for p in said_json(v).get("peers", [])}
+    check(listed.get(listener, {}).get("answers") is False and listed.get(qa, {}).get("answers") is True,
+          "list_peers says which agents can answer", str(listed.get(listener)))
     v = turn(sec, f'wr send_message {{"to": {teller}, "text": "say hi"}}')
     check(any("not one you can message" in x for x in says(v)), "a message to an agent that is not messaged is refused", str(says(v)[-1:]))
+    v = turn(sec, f'wr send_message {{"to": {listener}, "text": "say can you answer", "needs_reply": true}}')
+    kept = [m for m in h.ok("GET", f"/api/tasks/{listener}/messages")["messages"] if m["text"] == "say can you answer"]
+    check(any(x.startswith("workroom refused: ") and "cannot answer" in x for x in says(v)) and not kept,
+          "a question to an agent that sends nothing is refused, and nothing is kept: it could not answer", str(says(v)[-1:]))
     v = turn(teller, f'wr send_message {{"to": {qa}, "text": "say from the teller"}}\nwr send_message {{"to": {qa}, "text": "say asks", "needs_reply": true}}')
     check(said_json(v).get("missing") is None and any(x.startswith("workroom said: ") for x in says(v))
           and any("cannot ask for an answer" in x for x in says(v)),

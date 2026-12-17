@@ -17,7 +17,7 @@ Each agent at work on an item gets three tools from a server named `workroom`, w
 
 | Tool | What it does |
 |---|---|
-| `list_peers` | The other items it can message: each item's number, title, step, the agent on it, whether that agent is working now, and what it waits for from you, if anything (`waits_for_person`) |
+| `list_peers` | The other items it can message: each item's number, title, step, the agent on it, whether that agent is working now, what it waits for from you, if anything (`waits_for_person`), and whether it can answer (`answers`) |
 | `send_message` | `to` (an item's number), `text`, and optionally `needs_reply` (you want an answer), `reply_to` (the id of the message this answers) and `wait_seconds` (wait for the answer, below) |
 | `read_messages` | The messages sent to its item that it has not been given yet |
 
@@ -68,7 +68,7 @@ A [named agent's file](agents.md#named-agents) can narrow what its agent does wi
 |---|---|
 | `both` (the default, also with no key) | Sends messages and is messaged |
 | `send` | Sends notes; no agent messages it, so it is in no one's `list_peers`, and it cannot ask for an answer |
-| `receive` | Is messaged and sends none: it is not offered `send_message`, and a call of it is refused |
+| `receive` | Is messaged and sends none: it is not offered `send_message`, and a call of it is refused. So it cannot answer: a message to it that asks for an answer is refused, and is sent as a note instead |
 | `off` | Neither: it is given no message tools at all |
 
 It can only narrow what `messages.reach` allows. A task keeps the word its named agent had when the task was made, or

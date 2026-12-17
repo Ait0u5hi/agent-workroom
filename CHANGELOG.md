@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Messages: a message that asks for an answer from an agent whose file says `messages: receive` is refused: that
+  agent sends nothing, so it was started on a question it could not answer. `list_peers` says which agents can
+  answer (`answers`).
 - Messages: an agent that answers a waiting call is no longer told its answer "is given it now" before anything
   was given; and the other messages waiting for the asking agent still go into its turn.
 - Messages: an answer to a `send_message` call that its program had given up on (its own time ran out, or you

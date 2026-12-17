@@ -187,7 +187,7 @@ fn answer_json(status: u16, v: &Value) -> LocalAnswer {
 fn tools(send: bool, wait: i64) -> Value {
     let mut out = vec![json!({
         "name": "list_peers",
-        "description": "List the other items whose agents you can message: each item's number, title, step, the agent on it, whether that agent is working now, and whether it waits for the person.",
+        "description": "List the other items whose agents you can message: each item's number, title, step, the agent on it, whether that agent is working now, whether it waits for the person, and whether it can answer (answers: false is an agent that sends nothing; send it notes only).",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
     })];
     if send {
@@ -739,6 +739,7 @@ impl Engine {
                 "agent": self.name_on(id),
                 "working": matches!(self.running_session(id), Ok(Some(_))),
                 "waits_for_person": self.waits_for_person(id),
+                "answers": self.may(id).0,
                 "started": t["state"] != "new",
                 "relation": relation,
             }));
@@ -805,6 +806,13 @@ impl Engine {
             return Err(no(
                 404,
                 format!("item {to} is not one you can message: list_peers shows the ones you can"),
+            ));
+        }
+        // Its agent sends nothing (its file says `receive`): it would be started on a question it cannot answer.
+        if needs_reply && !self.may(to).0 {
+            return Err(no(
+                400,
+                format!("item {to}'s agent does not send messages (its file says messages: receive), so it cannot answer; send it as a note, without needs_reply"),
             ));
         }
         if reply_to != 0 {
