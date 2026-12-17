@@ -4,7 +4,7 @@
 // is, also while the add-account dialog is open, with a number as the file writes it. With new work on a model server,
 // the network step, "Before you start" and Settings name its server as the one place it reaches. The first task's model
 // menu offers the server's one model, with no price. "Start the task" starts the task, and its side panel names the
-// server.
+// server. A note that comes in under a pointer at rest goes after its time.
 //   node pages-setup.mjs WORKROOM [PICTURE-FOLDER]
 import http from "node:http";
 import fs from "node:fs";
@@ -135,6 +135,20 @@ try {
   ok(JSON.stringify(view.network) === JSON.stringify([otherPlace]), "the task's view says the one place its account reaches", JSON.stringify(view.network));
   await b.until(`${new RegExp(esc(otherPlace))}.test(document.querySelector('#d-network')?.innerText ?? '')`, "the task's side panel to name the server", 10000);
   ok(!/anthropic/.test(await b.text("#d-network")), "the task's side panel says its network is the server, not the program's own list", await b.text("#d-network"));
+
+  // A note comes in at the foot of the window, under a pointer resting there (it pushes the page up, so it lands where
+  // the button just pressed was), and still goes after its time: the person has not pointed at it.
+  await b.until("!document.querySelector('#act-update')?.hidden && !!document.querySelector('#act-update')", "the task's turn to end", 60000);
+  await b.until("document.querySelector('#toast').hidden", "the start's note to go", 9000);
+  const foot = await b.evaluate("({ x: Math.round(innerWidth / 2), y: innerHeight - 6 })");
+  await b.point(foot.x, foot.y);
+  await b.click("#act-update");
+  await b.until("!document.querySelector('#toast').hidden", "the note to come in", 10000);
+  await sleep(300);
+  ok(await b.evaluate(`document.elementFromPoint(${foot.x}, ${foot.y})?.closest('#toast') !== null`) && /Update from main done/.test(await b.text("#toast")),
+    "the update's note says it is done, and came in under the resting pointer", await b.text("#toast"));
+  await b.until("document.querySelector('#toast').hidden", "a note under a pointer at rest to go after its time", 9000);
+  ok(true, "a note that came in under a pointer at rest went after its time");
 
   // Settings says the same as setup: what each account reaches, new work first.
   await b.click("#settings-open"); await b.wait("#settings-nav", 10000);

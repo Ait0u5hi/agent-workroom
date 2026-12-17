@@ -22,7 +22,7 @@ import { parsePatch, ReviewPane } from "./Review";
 import { RecordPane } from "./RecordPane";
 import { MessagesPane, useMessages } from "./Messages";
 import { Icon } from "../lib/icons";
-import { toast } from "../shell/toast";
+import { progress, settle, toast } from "../shell/toast";
 import { go } from "../lib/route";
 import { CHAT_WORDS, carryChat } from "../lib/chats";
 import { useConfirm } from "@/components/workbench/confirm";
@@ -115,6 +115,21 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   // Discarding asks first, in the page's own dialog: the safe choice first, the one that removes in red.
   const [confirmDialog, confirm] = useConfirm();
   const taskAct = useCallback((path: string, body?: unknown, ok?: string | null) => act(() => api("POST", `/api/tasks/${id}/${path}`, body ?? {}), ok), [id]);
+  // A note that says something is under way (a start, a check) goes once the task shows it began and ended: its work
+  // was seen busy, and is not any more. It goes after its 4 seconds anyway, and when the person goes to another page.
+  const under = useRef<{ id: number; busy: (v: any) => boolean; seen: boolean } | null>(null);
+  useEffect(() => {
+    const u = under.current;
+    if (!u || !v) return;
+    if (u.busy(v)) u.seen = true;
+    else if (u.seen) { settle(u.id); under.current = null; }
+  });
+  const begin = async (r: Promise<unknown>, words: string, busy: (v: any) => boolean) => {
+    const done = await r;
+    if (done) under.current = { id: progress(words), busy, seen: false };
+    return done;
+  };
+  const turnBusy = (x: any) => x.task?.state === "working";
 
   if (!v) return <div className="task-main"><div className="dim small">{error ? `The task could not be read: ${error.message}` : ""}</div></div>;
   const { project, sessions, permissions } = v;
@@ -148,15 +163,17 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const retry = async () => {
     const last = [...(v.turns ?? [])].reverse().find((t: any) => roles[t.session_id] === "author");
     if (!last) return toast("There is no turn to try again. Send a follow-up instead.", true);
-    return act(() => api("POST", `/api/tasks/${id}/prompt`, { text: last.prompt }), "The turn is tried again.");
+    return begin(act(() => api("POST", `/api/tasks/${id}/prompt`, { text: last.prompt })), "The turn is tried again.", turnBusy);
   };
   const actions = {
-    start: () => taskAct("start", {}, "The agent is starting in its sandbox."),
-    here: () => taskAct("start", {}, "The agent is starting in its sandbox, outside the workflow's steps."),
+    start: () => begin(taskAct("start", {}, null), "The agent is starting in its sandbox.", turnBusy),
+    here: () => begin(taskAct("start", {}, null), "The agent is starting in its sandbox, outside the workflow's steps.", turnBusy),
     stop: () => taskAct("stop", {}, "Stopped."),
     retry, merge,
-    check: () => taskAct("check", {}, "The check runs."),
-    update: () => taskAct("update", {}, "Updating from the base branch."),
+    check: () => begin(taskAct("check", {}, null), "The check runs.", (x) => x.check?.state === "running"),
+    // An update is done when its answer comes: the conversation says what it brought, or that the agent resolves what
+    // clashed.
+    update: () => taskAct("update", {}, `Update from ${project.base_branch} done: the conversation says what it brought.`),
     discard: async () => {
       const yes = await confirm({ name: chat ? "chat-discard" : "task-discard", danger: true, yes: chat ? "Discard chat" : "Discard task", no: "Keep it",
         title: chat ? "Discard this chat?" : "Discard this task?",
