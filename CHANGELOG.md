@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Accounts no longer says "Every project runs it" of the default login when new work runs as another account: the row
+  says the default login runs only where a task or project chooses it, and "Default login, offered always" when new
+  work runs as it. An offered account that cannot run a turn yet says why beside "Offered for new tasks" ("though not
+  signed in", "though not answering").
 - The picture in "Before you start" draws where new work connects: with new work on a model server of your own, its
   door goes to that server, not to the program's own network list (api.anthropic.com), and each other account a task
   can run is named under it with the places it reaches, as the text says. The consent text adds `picture`; it is not
