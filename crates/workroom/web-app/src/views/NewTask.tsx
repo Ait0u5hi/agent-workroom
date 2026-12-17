@@ -22,18 +22,20 @@ export const MODEL_OPTIONS: Option[] = [["", "Agent's default", "Whatever the ag
 const modelsOf = (report: any) => (report?.models ?? []).filter((m: any) => m.value && m.value !== "default");
 // The rule on edits for a task of this project: its own, when it has one, else the one every project has.
 export const editsRuleOf = (st: any, projectId: string) => st?.projects?.find((p: any) => String(p.id) === projectId)?.agent?.rules?.edits ?? st?.agent?.rules?.edits ?? "ask";
-// The agents a task on this project can run: the one the project runs first, then those agent.kinds adds. An agent's
-// id is its kind's word.
-export function kindsOf(st: any, projectId: string): { word: string; name: string }[] {
+// The agents a task on this project can run: what it runs when nobody chooses first (agent.default, else the project's
+// own), then the others agent.kinds adds. An agent's id is its kind's word or an account's id.
+export function kindsOf(st: any, projectId: string): { word: string; name: string; default?: boolean; own?: boolean; server?: boolean }[] {
   if (projectId === CHAT && st?.chat_kinds?.length) return st.chat_kinds;
   const p = st?.projects?.find((x: any) => String(x.id) === projectId);
   if (p?.kinds?.length) return p.kinds;
   const a = p?.agent ?? st?.agent;
   return a ? [{ word: a.id ?? "", name: a.kind ?? "" }] : [];
 }
-// The agent menu: the project's own first, then the others, each said for what it is.
+// The agent menu: what runs when nobody chooses first, then the others, each said for what it is. A model server of
+// the person's own has no sign-in to speak of.
 export const kindOptionsFor = (st: any, projectId: string): Option[] => kindsOf(st, projectId).map((k, i): Option =>
-  [k.word, k.name || k.word, i === 0 ? "What this project runs" : "Instead, for this task only, with its own sign-in and network list"]);
+  [k.word, k.name || k.word, i === 0 ? (k.own === false ? "New work runs this unless you choose another" : "What this project runs")
+    : `Instead, for this task only${k.server ? ", on your model server" : ", with its own sign-in and network list"}`]);
 // The models a new task can name: those its agent reported last, or Claude Code's usual ones before it has. The first
 // choice is the agent's default, named by the model it stands for when the agent said so ("Default (Opus 5.5)").
 export function modelOptionsFor(st: any, projectId: string, kind = ""): Option[] {
@@ -91,7 +93,7 @@ const PLAN: Option = ["plan", "Plan first", "The named agent starts in plan mode
 // The project picker's value for "no project": a quick chat.
 export const CHAT = "chat";
 const CHAT_OPTION: Option = [CHAT, "No project: quick chat", "A scratch folder of its own, nothing to review or finish"];
-type Carry = { from: number; title: string; prompt: string };
+type Carry = { from: number; title: string; prompt: string; kind?: string };
 
 // Letting an agent edit without asking is chosen for one task: the form never carries it over to the next one.
 let asked: { project?: string; carry?: Carry; agent?: string; n: number } = { n: 0 };
@@ -129,7 +131,9 @@ export function NewTask({ el }: { el: HTMLElement }) {
     setNamed(id);
     const a = agents.find((x) => x.id === id);
     if (!a) return;
-    setKind(a.kind); setModel(a.model ?? ""); setMode(a.mode ?? "");
+    // The agent menu shows what it runs as: its account where it names one (a model server, a second plan), else its
+    // program's own login.
+    setKind(a.account || a.kind); setModel(a.model ?? ""); setMode(a.mode ?? "");
   };
   // A named agent asked for (from the Agents page) is picked once its file has been read.
   const [pending, setPending] = useState("");
@@ -145,7 +149,8 @@ export function NewTask({ el }: { el: HTMLElement }) {
       if (asked.project) setProject(asked.project);
       if (asked.n !== seen.current) {
         seen.current = asked.n; setMode(""); setNamed(""); setCarry(asked.carry ?? null);
-        if (asked.carry) { setPrompt(asked.carry.prompt); setTitle(asked.carry.title); }
+        // A chat carried into a task keeps the agent it ran as, where the project offers it.
+        if (asked.carry) { setPrompt(asked.carry.prompt); setTitle(asked.carry.title); setKind(asked.carry.kind ?? ""); }
       }
       if (asked.agent) setPending(asked.agent);
     };
@@ -177,7 +182,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
           <Choose id="task-project" name="task-project" label="Project" icon={chat ? MessageSquare : FolderGit2} value={chosen} onChange={setProject} options={options} />
           {agents.length && !chat ? <Choose id="task-named" name="task-named" label="As" icon={Users} value={namedNow ? named : ""} onChange={pickNamed} options={namedOptions(agents)}
             title="A named agent from the Agents page: its program, model, mode and instructions" /> : null}
-          <AgentModel idPrefix="task" st={st} projectId={chosen} kind={kind} model={model} onKind={(k) => { setKind(k); if (namedNow && k !== namedNow.kind) setNamed(""); }} onModel={setModel} />
+          <AgentModel idPrefix="task" st={st} projectId={chosen} kind={kind} model={model} onKind={(k) => { setKind(k); if (namedNow && k !== (namedNow.account || namedNow.kind)) setNamed(""); }} onModel={setModel} />
           <Choose id="task-mode" name="task-mode" label="File edits" icon={ShieldCheck} value={modeNow} disabled={edits.length < 2} onChange={setMode} options={edits} />
         </div>
         {namedNow?.instructions && !chat ? <p id="task-named-note" className="dim small">The agent is told {namedNow.name}'s instructions, as they are now. Change them on the Agents page.</p> : null}

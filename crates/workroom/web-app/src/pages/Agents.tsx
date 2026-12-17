@@ -3,7 +3,7 @@
 // folder; this page and a text editor change the same file. Below them, the agent programs of this machine with their
 // sign-in, which stays each program's own: the page shows the command to run in a terminal on this machine.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle, Bot, Brain, Check, CircleDashed, Copy, Globe, KeyRound, MessageSquarePlus, Plus, RotateCw, Shield, Terminal, Trash2, Wrench, X,
@@ -206,8 +206,17 @@ function AgentPanel({ org, orgName, start, kinds, messagesKnown, onClose, onSave
   const accounts: any[] | undefined = accountsQ.data?.accounts;
   const toolsQ = useTools();
   const budgetsQ = useBudgets();
-  const first: Draft = start ? draftOf(start) : { ...BLANK, kind: programs.find((p) => p.default)?.kind ?? "claude" };
+  // A new agent runs as what new work runs as when nobody chooses (agent.default), until the person picks another.
+  const newWork = accounts?.find((x) => x.new_work_default);
+  const first: Draft = start ? draftOf(start) : newWork ? { ...BLANK, kind: newWork.kind, account: newWork.default ? "" : newWork.id }
+    : { ...BLANK, kind: programs.find((p) => p.default)?.kind ?? "claude" };
   const [d, setD] = useState<Draft>(first);
+  const [seenDefault, setSeenDefault] = useState(!!newWork || !!start);
+  useEffect(() => {
+    if (seenDefault || !newWork) return;
+    setSeenDefault(true);
+    setD((x) => (x.kind === BLANK.kind && !x.account ? { ...x, kind: newWork.kind, account: newWork.default ? "" : newWork.id } : x));
+  }, [newWork, seenDefault]);
   const [busy, setBusy] = useState(false);
   const [missing, setMissing] = useState(false);
   const [confirmDialog, confirm] = useConfirm();

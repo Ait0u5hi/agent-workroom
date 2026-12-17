@@ -331,10 +331,76 @@ pub fn suggest_prefix(command: &str) -> Option<String> {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ':')
             && !w.starts_with('-')
     };
+    // A program that runs whatever code it is handed (python3, node, bash ...) is never offered alone: "python3" would
+    // let every script and every `python3 -c` through. It is offered with the one thing it runs: a module
+    // (`python3 -m unittest`) or a script (`python3 scripts/x.py`); code given on the line itself gets no prefix.
+    if runs_any_code(program) {
+        let first = words.next()?;
+        let path = |w: &str| {
+            !w.starts_with('-')
+                && w.chars().all(|c| {
+                    c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | '@')
+                })
+        };
+        return match first {
+            "-m" => words
+                .next()
+                .filter(|m| path(m))
+                .map(|m| format!("{program} -m {m}")),
+            w if path(w) => Some(format!("{program} {w}")),
+            _ => None,
+        };
+    }
     Some(match words.next().filter(|w| plain(w)) {
         Some(sub) => format!("{program} {sub}"),
         None => program.to_string(),
     })
+}
+
+/// A program that runs any code it is handed, on its line or in a file: an interpreter, a shell, or a runner of any
+/// package (`npx`). Named by its file name, so `/usr/bin/python3` and `python3.12` are among them.
+pub fn runs_any_code(program: &str) -> bool {
+    let name = program.rsplit('/').next().unwrap_or(program);
+    let base = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    [
+        "python",
+        "pypy",
+        "node",
+        "nodejs",
+        "deno",
+        "bun",
+        "bunx",
+        "npx",
+        "uvx",
+        "pipx",
+        "bash",
+        "sh",
+        "zsh",
+        "dash",
+        "fish",
+        "ksh",
+        "perl",
+        "ruby",
+        "php",
+        "lua",
+        "luajit",
+        "rscript",
+        "pwsh",
+        "powershell",
+        "osascript",
+        "tclsh",
+        "awk",
+        "gawk",
+        "env",
+        "xargs",
+        "eval",
+        "exec",
+        "sudo",
+        "nohup",
+        "timeout",
+        "nice",
+    ]
+    .contains(&base.to_ascii_lowercase().as_str())
 }
 
 /// How Claude Code names Workroom's own message tools (`mcp::WORKROOM`).
@@ -711,9 +777,40 @@ mod tests {
         );
         assert_eq!(suggest_prefix("npm run lint").as_deref(), Some("npm run"));
         assert_eq!(suggest_prefix("ls -la").as_deref(), Some("ls"));
+        // A program that runs any code is offered with what it runs, never alone (it would let any script through).
         assert_eq!(
             suggest_prefix("python3 scripts/x.py").as_deref(),
-            Some("python3")
+            Some("python3 scripts/x.py")
+        );
+        assert_eq!(
+            suggest_prefix("python3 -m unittest discover -v").as_deref(),
+            Some("python3 -m unittest")
+        );
+        assert_eq!(suggest_prefix("python3 -c 'import os'"), None);
+        assert_eq!(
+            suggest_prefix("/usr/bin/python3.12 -m pytest -q").as_deref(),
+            Some("/usr/bin/python3.12 -m pytest")
+        );
+        assert_eq!(suggest_prefix("bash -c 'rm -rf x'"), None);
+        assert_eq!(
+            suggest_prefix("bash scripts/ci.sh").as_deref(),
+            Some("bash scripts/ci.sh")
+        );
+        assert_eq!(suggest_prefix("node"), None);
+        assert_eq!(
+            suggest_prefix("npx prettier --check .").as_deref(),
+            Some("npx prettier")
+        );
+        assert_eq!(suggest_prefix("env FOO=1 make"), None);
+        assert_eq!(
+            suggest_prefix("cd a && python3 -m unittest 2>&1 | tail").as_deref(),
+            Some("python3 -m unittest")
+        );
+        assert!(
+            runs_any_code("Python3")
+                && runs_any_code("/bin/sh")
+                && !runs_any_code("cargo")
+                && !runs_any_code("make")
         );
         // On a line of several commands, the one that does more than read.
         assert_eq!(suggest_prefix("cd a && make").as_deref(), Some("make"));

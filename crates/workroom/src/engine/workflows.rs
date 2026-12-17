@@ -809,6 +809,15 @@ impl Engine {
                 "a turn is running in this task; wait for it or stop it first",
             ));
         }
+        // A step that starts its agent on entering is refused before the task moves while "Before you start" waits
+        // to be read, as a start by hand is: the page then shows it, and the task is not left flagged in a step whose
+        // agent could not start.
+        let starts_agent = step["on"]["enter"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|x| x == "start_agent"));
+        if starts_agent {
+            self.require_consent()?;
+        }
         let mut visits = visits_of(&task);
         let count = visits[to.as_str()].as_i64().unwrap_or(0) + 1;
         visits[to.as_str()] = json!(count);

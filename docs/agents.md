@@ -43,6 +43,26 @@ it offers when Workroom asked it at start (`initialize`), its default named by t
 "Default (Opus 5.5)". An agent that says nothing before it is signed in (Antigravity and Copilot) offers its default
 only in the form; its models are in the task's reply box from its first turn.
 
+### What new work runs as
+
+`agent.default` names which of them new work runs as when nobody chooses: a task made with the form's first choice, a
+quick chat, an item a webhook, a schedule or another item makes, a chat carried into a task, a new named agent and the
+agents an example workflow adds. It is the word of the program `agent.kind` runs or one that `agent.kinds` offers;
+anything else is refused, as is taking that account out of the offer or removing it while it is the default. Empty, it
+is what each project runs. A person with a paid sign-in and a model server of their own picks here which one runs
+unless they choose, so a sign-in is never used for work nobody pointed at it. The New task form lists the default
+first; the Accounts page marks it ("New work runs as it"), makes another offered one it ("Use for new work"), and the
+Add dialog's "Use it for new work" does both in one write (`"default": true` with `"offer": true` on
+`POST /api/accounts`). It is switched on there when what new work runs as now could not run: no sign-in, or one that
+`agent.login_file = none` keeps from agents. Changing it widens nothing, so "Before you start" does not ask again.
+
+```
+workroom config set agent.default local    # the account [accounts.local], offered in agent.kinds
+```
+
+With `agent.login_file = none`, the Accounts and Agents pages say the program's own login gives agents no sign-in,
+whatever the program says of this machine, and offer no sign-in command for it.
+
 Every agent named is looked for when Workroom starts. One whose program is not installed is left out with a warning,
 in the terminal and in `workroom doctor`: tasks are not offered it until it is installed and Workroom starts again.
 Any other fault in its settings still stops the start. Each agent offered, with its program, sign-in and network

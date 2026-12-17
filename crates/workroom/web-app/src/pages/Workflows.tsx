@@ -179,7 +179,7 @@ function UseFor({ org, workflow, projects, onClose }: { org: string; workflow: L
 }
 
 // An account as GET /api/accounts lists it, as much as New workflow needs.
-type RunsAs = { id: string; label: string; kind_name: string; found: boolean; offered: boolean; always_offered: boolean; signed_in: string; model: string | null };
+type RunsAs = { id: string; label: string; kind_name: string; found: boolean; offered: boolean; always_offered: boolean; new_work_default?: boolean; signed_in: string; model: string | null };
 
 function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: string | null; open: boolean; onClose: () => void; onMade: (id: string) => void }) {
   const q = useWorkflows(org);
@@ -206,7 +206,8 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
   const accountsQ = useQuery<{ accounts: RunsAs[] }>({ queryKey: ["accounts"], enabled: !!example && newAgents.length > 0, queryFn: () => api("GET", "/api/accounts") });
   const logins = (accountsQ.data?.accounts ?? []).filter((a) => a.offered && a.found);
   const ready = (a: RunsAs) => a.signed_in === "yes" || a.signed_in === "none";
-  const best = logins.find((a) => a.always_offered && ready(a)) ?? logins.find(ready) ?? logins[0];
+  // What new work runs as when nobody chooses (agent.default) is the person's own pick, ready or not.
+  const best = logins.find((a) => a.new_work_default) ?? logins.find((a) => a.always_offered && ready(a)) ?? logins.find(ready) ?? logins[0];
   const [runsAs, setRunsAs] = useState("");
   const chosen = logins.find((a) => a.id === runsAs) ?? best;
   const loginOptions: PickOption[] = logins.map((a) => ({ value: a.id, label: a.label,

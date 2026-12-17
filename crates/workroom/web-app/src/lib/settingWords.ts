@@ -18,6 +18,7 @@ export const SETTING_WORDS: Record<string, [string, string, string]> = {
   home: ["advanced", "Data folder", "Workroom's own data, one folder for all projects in the usual place on Linux: each task's working copy, the record of what happened, and its database."],
   "agent.kind": ["agent", "Kind of agent", "Which agent program runs, and how Workroom talks to it."],
   "agent.kinds": ["agent", "More agents to choose for a task", "Each one a person may pick in a new task instead, with its own sign-in and network list. Its program must be installed."],
+  "agent.default": ["agent", "New work runs as", "What a task, quick chat, webhook or schedule item runs as when nobody chooses: the kind of agent above, or one of the more agents, by its word or account id. Empty: the kind of agent above. Accounts has a button for it."],
   "agent.args": ["agent", "Words that start its ACP mode", "For an agent that speaks ACP. Split at spaces."],
   "intake.schedules": ["general", "Schedules", "Whether the schedules written in workflow files make items by themselves on this machine."],
   "intake.hooks_start": ["general", "Items from webhooks", "Whether an item a webhook made waits for you to let it go, or runs its first step by itself."],

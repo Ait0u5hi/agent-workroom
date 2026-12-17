@@ -224,6 +224,11 @@ impl Engine {
             }
             kind = a.runs_as().to_string();
         }
+        // Nobody chose: the task runs as `agent.default` where the person set one (a model server of their own,
+        // say), never a sign-in they did not pick. A webhook's, a schedule's and another item's new items too.
+        if kind.is_empty() {
+            kind = self.agents().default_word(dir);
+        }
         let Some(agent) = self.agent_of_kind(dir, &kind) else {
             let offered: Vec<String> = self
                 .agents_offered(dir)

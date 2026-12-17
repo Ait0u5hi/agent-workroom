@@ -34,7 +34,11 @@ export const agentName = (role?: string) => (role === "reviewer" ? "Reviewer" : 
 // A quick chat that answered is not waiting on the person as a task's work is.
 export const CHAT_IDLE: [string, string] = ["answered", ""];
 export const STATE_WORDS: Record<string, [string, string]> = { new: ["not started", ""], working: ["agent working", "info"], idle: ["ready for you", "warn"], merged: ["finished", "ok"], discarded: ["discarded", ""] };
-export const turnFailed = (t: any) => t.state === "idle" && t.last_turn?.state === "failed";
+// A turn its account's usage limit cut is not a failure: the account rests and Workroom starts the turn again by itself
+// at `resumes_at`. Nothing waits on the person meanwhile.
+export const isResting = (t: any) => t.state === "idle" && !!t.resumes_at;
+export const turnFailed = (t: any) => t.state === "idle" && t.last_turn?.state === "failed" && !t.resumes_at;
+export const restWords = (t: any) => `resting until ${hm(t.resumes_at)}`;
 // What a task's own workflow says of it now (the `flow` column, as the state sends it): empty on the built-in one.
 export function flowOf(t: any): { waiting?: string; why?: string } {
   if (t?.flow && typeof t.flow === "object") return t.flow;
@@ -45,8 +49,12 @@ export const isHeld = (t: any) => t.state === "new" && flowOf(t).waiting === "he
 export function stageOf(t: any) {
   if (t.pending > 0) return "asks";
   if (isHeld(t)) return "held";
+  // An item the workflow could not take on (its step's agent did not start) or that asks the person waits on them,
+  // even before its first turn.
+  if (t.state !== "working" && ["flagged", "asked"].includes(flowOf(t).waiting ?? "")) return "yours";
   if (t.state === "new") return "new";
   if (t.state === "working") return "running";
+  if (isResting(t)) return "resting";
   if (turnFailed(t)) return "failed";
   // A quick chat that answered waits on nothing: it is read when the person comes back to it.
   if (t.chat && t.state === "idle") return "chat";
