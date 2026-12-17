@@ -2,11 +2,12 @@
 // with Accounts' own form and makes new work run as it, gives new work back to the program's own login, offers an
 // account that was not offered when it is picked, and fits a phone. Setup's side panel shows the settings file as it
 // is, also while the add-account dialog is open, with a number as the file writes it. With new work on a model server,
-// the network step, "Before you start" and Settings name its server as the one place it reaches.
+// the network step, "Before you start" and Settings name its server as the one place it reaches. The first task's model
+// menu offers the server's one model, with no price.
 //   node pages-setup.mjs WORKROOM [PICTURE-FOLDER]
 import http from "node:http";
 import fs from "node:fs";
-import { startWorkroom, sleep } from "./kitpage.mjs";
+import { MENU_ITEM, startWorkroom, sleep } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-setup");
 const { b, ok, get, post, press, dialogText, noDialog, fits } = w;
@@ -111,6 +112,14 @@ try {
   await b.click("#su-agree"); await b.click("#su-next");
   await b.wait("#setup [data-step=project]:not([hidden])", 10000);
   await b.click("#su-next"); await b.wait("#su-prompt", 5000);
+
+  // The first task's model menu offers the server's one model, with no price and no Claude model.
+  await b.click("#su-model button");
+  await b.until(`document.querySelectorAll(${JSON.stringify(MENU_ITEM)}).length > 0`, "the model menu");
+  const models = await b.evaluate(`[...document.querySelectorAll(${JSON.stringify(MENU_ITEM)})].map((e) => e.innerText.replace(/\\s+/g, " ").trim())`);
+  ok(models.length === 1 && /^qwen /.test(models[0]) && /free, nothing is billed|no other can be chosen/.test(models[0]) && !models.some((m) => /\$|Opus|Sonnet|Haiku|Fable/.test(m)),
+    "the model menu of a task on a model server offers its one model, with no price", JSON.stringify(models));
+  await b.key("Escape");
 
   // Settings says the same as setup: what each account reaches, new work first.
   await b.click("#settings-open"); await b.wait("#settings-nav", 10000);

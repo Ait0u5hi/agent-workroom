@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An account that fixes its model (a model server, or a key that names one) offers that model alone, with no prices, in
+  New task's model menu and the reply box's, in place of Claude Code's own list; a model a program lists twice is offered
+  once.
 - Where agents reach is said from the account they run as: setup's network step, Settings' Network section, "Before
   you start", `workroom setup` and a task's side panel name a model server's own address for an account on one, in place
   of the default login's network list. With new work on another account (`agent.default`), "Before you start" says that

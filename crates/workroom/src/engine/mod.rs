@@ -1654,9 +1654,11 @@ pub(crate) fn kinds_offered(agents: &crate::settings::Agents, dir: &str) -> Vec<
         .enumerate()
         .map(|(i, o)| {
             let first = if default.is_empty() { i == 0 } else { o.id == default };
-            // Where its tasks reach, as its sandbox is made.
+            // Where its tasks reach, and the one model of an account that fixes it (a model server, or a key with
+            // a model named): a menu of other models would change nothing.
             json!({"word": o.id, "name": agents.name_of(o), "kind": o.kind.word(), "default": first, "own": i == 0,
-                "server": agents.account(&o.id).is_some_and(|a| a.server.is_some()), "network": o.reaches()})
+                "server": agents.account(&o.id).is_some_and(|a| a.server.is_some()),
+                "network": o.reaches(), "model": composer::fixed_model(o)})
         })
         .collect();
     all.sort_by_key(|k| k["default"] != json!(true));
