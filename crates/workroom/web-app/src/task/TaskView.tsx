@@ -8,6 +8,7 @@ import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { live, type LiveEvent } from "../live";
 import { queryClient } from "../lib/query";
+import { later, reread } from "../lib/soon";
 import { agentName, failWords, hm, isResting, money, short, seconds, stageOf, turnFailed } from "../lib/words";
 import { CheckPill, StatePill } from "./pills";
 import { PermissionCard, QuestionCard } from "./Asks";
@@ -27,15 +28,14 @@ import { useConfirm } from "@/components/workbench/confirm";
 
 export type Tab = "session" | "changes" | "record" | "messages";
 
-
 // The task, and every event of it the page has seen: what /api/tasks/:id said, and what came live since.
 function useTask(id: number) {
   const q = useQuery({ queryKey: ["task", id], queryFn: () => api("GET", `/api/tasks/${id}`) });
   const [extra, setExtra] = useState<Ev[]>([]);
   const [textBack, setTextBack] = useState<View["textBack"]>(null);
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const soon = () => { clearTimeout(timer); timer = setTimeout(() => void queryClient.invalidateQueries({ queryKey: ["task", id] }), 100); };
+    const again = later(reread([["task", id]]), { ms: 100, mode: "debounce" });
+    const soon = again.soon;
     const off = live.listen({
       event: (e: LiveEvent) => {
         if (e.kind === "agent_offer") return; // the state's reports change; the page's state comes again
@@ -57,9 +57,9 @@ function useTask(id: number) {
         if (STREAM_KINDS.has(e.kind)) setExtra((xs) => [...xs, e as Ev]);
         if (["ask", "answer", "state", "result", "note", "check"].includes(e.kind)) soon();
       },
-      gap: async () => { await queryClient.invalidateQueries({ queryKey: ["task", id] }); },
+      gap: again.now,
     });
-    return () => { off(); clearTimeout(timer); };
+    return () => { off(); again.cancel(); };
   }, [id]);
   const v: any = q.data;
   const events = useMemo(() => {

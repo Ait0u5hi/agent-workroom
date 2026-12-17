@@ -2,11 +2,11 @@
 // that waits, oldest first) and Tasks (every task, and the projects' table under it, views/Projects.tsx).
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { isChatProject, placeName } from "../lib/chats";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
-import { queryClient } from "../lib/query";
+import { later, reread } from "../lib/soon";
 import { go } from "../lib/route";
 // A row or card that opens its task: a link to the pointer and to the keyboard (Enter), as the task's own link would be.
 const opens = (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
@@ -142,14 +142,9 @@ const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); retur
 // The last few entries of the record, in words, read again at most once every few seconds while the state changes.
 function useHappened(st: any) {
   const q = useQuery({ queryKey: ["happened"], queryFn: () => api("GET", "/api/record?limit=8") });
-  const at = useRef(0);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    if (!st || timer.current) return;
-    timer.current = setTimeout(() => { timer.current = null; at.current = Date.now(); void queryClient.invalidateQueries({ queryKey: ["happened"] }); },
-      Math.max(300, 3000 - (Date.now() - at.current)));
-  }, [st]);
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const [again] = useState(() => later(reread([["happened"]]), { ms: 3000, min: 300, mode: "throttle" }));
+  useEffect(() => { if (st) again.soon(); }, [st, again]);
+  useEffect(() => again.cancel, [again]);
   return q.data?.entries as any[] | undefined;
 }
 function Happened({ st }: { st: any }) {

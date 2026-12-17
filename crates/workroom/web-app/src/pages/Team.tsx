@@ -19,12 +19,12 @@ import { logAction } from "@/components/workbench/log";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { Field, FormDialog, Refusal, TextInput } from "@/components/app/form";
-import { live, type LiveEvent } from "../live";
 import { act, api } from "../lib/api";
 import { Markdown } from "../lib/Markdown";
 import { useOrg } from "../lib/org";
 import { useOrgAgents } from "../lib/queries";
 import { queryClient } from "../lib/query";
+import { listenReread } from "../lib/soon";
 import { go, place, replace, useRoute } from "../lib/route";
 import { ago, hm } from "../lib/words";
 import { Page } from "./Page";
@@ -46,21 +46,9 @@ let listening = false;
 function listenOnce() {
   if (listening) return;
   listening = true;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const soon = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      void queryClient.invalidateQueries({ queryKey: ["rooms"] });
-      void queryClient.invalidateQueries({ queryKey: ["room"] });
-    }, 120);
-  };
-  live.listen({
-    event: (e: LiveEvent) => {
-      if (e.kind === "room") soon();
-      else if (["state", "permission", "answer"].includes(e.kind) && e.task_id && roomTasks.has(e.task_id)) soon();
-    },
-    gap: async () => { soon(); },
-  });
+  listenReread([["rooms"], ["room"]],
+    (e) => e.kind === "room" || (["state", "permission", "answer"].includes(e.kind) && !!e.task_id && roomTasks.has(e.task_id)),
+    { ms: 120, mode: "debounce" });
 }
 // The chats of the rooms the page has open, so their agents' asks and states are followed too.
 const roomTasks = new Set<number>();

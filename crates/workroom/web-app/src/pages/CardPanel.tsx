@@ -10,10 +10,10 @@ import { Picker, type PickOption } from "@/components/workbench/picker";
 import { StateBadge, type RunState } from "@/components/workbench/state-badge";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
-import { live, type LiveEvent } from "../live";
 import { act, api } from "../lib/api";
 import { Markdown } from "../lib/Markdown";
 import { queryClient } from "../lib/query";
+import { useLiveReread } from "../lib/soon";
 import { go } from "../lib/route";
 import { agentName, ago, hm, money } from "../lib/words";
 import { CATEGORY_DOT } from "../lib/workflows";
@@ -32,16 +32,8 @@ const ACTIVITY = 6;
 
 function useTaskLive(id: number | null) {
   const q = useQuery({ queryKey: ["task", id], queryFn: () => api("GET", `/api/tasks/${id}`), enabled: id !== null });
-  useEffect(() => {
-    if (id === null) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const soon = () => { clearTimeout(timer); timer = setTimeout(() => void queryClient.invalidateQueries({ queryKey: ["task", id] }), 150); };
-    const off = live.listen({
-      event: (e: LiveEvent) => { if (e.task_id === id && ["say", "state", "result", "note", "queue", "workflow", "prompt"].includes(e.kind)) soon(); },
-      gap: async () => { await queryClient.invalidateQueries({ queryKey: ["task", id] }); },
-    });
-    return () => { off(); clearTimeout(timer); };
-  }, [id]);
+  useLiveReread([["task", id]], (e) => e.task_id === id && ["say", "state", "result", "note", "queue", "workflow", "prompt"].includes(e.kind),
+    { ms: 150, mode: "debounce" }, id !== null);
   return q;
 }
 

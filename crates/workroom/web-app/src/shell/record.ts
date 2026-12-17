@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { queryClient } from "../lib/query";
+import { later } from "../lib/soon";
 
 // Whether the record checks out. The server answers again from its last check while the record has not changed;
 // a fresh check reads the whole record anyway (the first one, and "Check it all again"). It is asked again every 20
@@ -19,8 +20,4 @@ export function checkRecord(whole = false) {
   if (whole) fresh = true;
   return queryClient.invalidateQueries({ queryKey: ["verify"] });
 }
-let timer: ReturnType<typeof setTimeout> | null = null;
-export function recordSoon() {
-  if (timer) return;
-  timer = setTimeout(() => { timer = null; void checkRecord(); }, 3000);
-}
+export const recordSoon = later(() => checkRecord(), { ms: 3000, mode: "throttle" }).soon;

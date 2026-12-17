@@ -18,7 +18,7 @@ import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
 import { logAction } from "@/components/workbench/log";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
-import { live } from "../live";
+import { listenReread } from "../lib/soon";
 import { api } from "../lib/api";
 import { queryClient } from "../lib/query";
 import { go, useRoute } from "../lib/route";
@@ -47,13 +47,8 @@ let listening = false;
 function listenOnce() {
   if (listening) return;
   listening = true;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const soon = () => { clearTimeout(timer); timer = setTimeout(() => void queryClient.invalidateQueries({ queryKey: ["notices"] }), 150); };
-  live.listen({
-    // A notice comes, is marked, or what one tells of moves on (an ask answered, a message let go).
-    event: (e) => { if (["notice", "answer", "permission", "message"].includes(e.kind)) soon(); },
-    gap: async () => { soon(); },
-  });
+  // A notice comes, is marked, or what one tells of moves on (an ask answered, a message let go).
+  listenReread([["notices"]], (e) => ["notice", "answer", "permission", "message"].includes(e.kind), { ms: 150, mode: "debounce" });
 }
 export function useNotices() {
   listenOnce();

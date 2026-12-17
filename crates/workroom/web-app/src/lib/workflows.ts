@@ -1,9 +1,8 @@
-import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { queryClient } from "./query";
 import { place } from "./route";
-import { live } from "../live";
+import { useLiveReread } from "./soon";
 import type { Edge, Step } from "./workflowText";
 
 // An organization's workflows as the program reads its files (GET /api/orgs/ORG/workflows and /ID): the file is
@@ -55,18 +54,7 @@ export const againWorkflows = () => {
 // A change the program announces (a file written, a task moved, a project's workflow named) reads these again: at
 // most once in 400 ms however many events come, so a busy agent does not keep the board from being read.
 export function useWorkflowsLive(keys: string[]) {
-  const k = keys.join(",");
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const off = live.listen({
-    event: (e) => {
-      if ((e.kind !== "state" && !e.task_id) || timer) return;
-      timer = setTimeout(() => { timer = undefined; for (const key of k.split(",")) void queryClient.invalidateQueries({ queryKey: [key] }); }, 400);
-    },
-    gap: async () => { for (const key of k.split(",")) await queryClient.invalidateQueries({ queryKey: [key] }); },
-    });
-    return () => { off(); clearTimeout(timer); };
-  }, [k]);
+  useLiveReread(keys.map((k) => [k]), (e) => e.kind === "state" || !!e.task_id, { ms: 400, mode: "throttle" });
 }
 
 // The program's words for what is wrong, one line each.

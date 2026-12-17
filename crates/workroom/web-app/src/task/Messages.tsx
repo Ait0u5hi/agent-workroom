@@ -2,7 +2,6 @@
 // sent, and the items its agent can message), and a held message's card in Needs you. A held message waits for the
 // person: Release gives it as any message is given, Drop gives it to nobody. Workroom adds no workflow with them.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDownLeft, ArrowUpRight, Check, CircleDashed, Hand, MessageCircleQuestion, MessagesSquare, Users, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -14,7 +13,7 @@ import { Pill, type Tone } from "@/components/app/pill";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { queryClient } from "../lib/query";
-import { live } from "../live";
+import { later, reread, useLiveReread, type Later } from "../lib/soon";
 import { ago, when } from "../lib/words";
 
 export type Message = {
@@ -40,18 +39,15 @@ const REACH_WORDS: Record<string, string> = {
 
 export const messagesKey = (id: number) => ["messages", id];
 // Several events in a row read an item's messages once (main.tsx calls this for each message event).
-const soon = new Map<number, ReturnType<typeof setTimeout>>();
+const soon = new Map<number, Later>();
 export function messagesChanged(id: number) {
-  clearTimeout(soon.get(id));
-  soon.set(id, setTimeout(() => { soon.delete(id); void queryClient.invalidateQueries({ queryKey: messagesKey(id) }); }, 120));
+  if (!soon.has(id)) soon.set(id, later(reread([messagesKey(id)]), { ms: 120, mode: "debounce" }));
+  soon.get(id)!.soon();
 }
 export function useMessages(id: number, on = true) {
   const q = useQuery<Box>({ queryKey: messagesKey(id), queryFn: () => api("GET", `/api/tasks/${id}/messages`), enabled: on });
   // After a lost connection, what was missed is read again.
-  useEffect(() => {
-    if (!on) return;
-    return live.listen({ gap: async () => { await queryClient.invalidateQueries({ queryKey: messagesKey(id) }); } });
-  }, [id, on]);
+  useLiveReread([messagesKey(id)], () => false, { ms: 120, mode: "debounce" }, on);
   return q;
 }
 
