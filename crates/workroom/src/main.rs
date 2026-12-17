@@ -20,6 +20,7 @@ mod orgs;
 mod password;
 mod paths;
 mod record;
+mod record_actions;
 mod settings;
 mod setup;
 #[cfg(test)]

@@ -45,7 +45,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    The same daily look forgets the raw lines to and from agents' programs (`frames`) older than 30 days; the
    events a task's conversation is read from stay.
 
-Each step goes into the record.
+Each step goes into the record. [record.md](record.md) lists every action an entry can name, with what the page says
+for it.
 
 A quick chat is a task with no project of the person's. Workroom keeps one repository of its own for them, `chats` in
 its data folder, made on the first chat with one empty commit, and not listed among the projects. Each chat is a task

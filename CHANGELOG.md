@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The record's actions are one list, `crates/workroom/src/record_actions.rs`: each action's name, its words, and
+  who writes it. It is printed in the new [docs/record.md](docs/record.md) and served at `GET /api/record/actions`
+  (new). A test fails when the program writes an action that is not in the list, when the list has one that nothing
+  writes (unless kept for the entries of earlier versions), or when a document names one that is not there; a debug
+  build also stops on an unlisted action at the moment it is written.
 - Contributors: the engine takes its locks through `engine::lock` everywhere, and the turn's clock is the record's.
 - Contributors: the ids of accounts, tools, named agents, organizations, workflows, hooks and budgets are checked by
   one function, `agent::slug::slug_ok`, with each kind's rule as before.

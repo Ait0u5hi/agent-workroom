@@ -777,6 +777,10 @@ impl Engine {
         subject: &str,
         detail: LMap,
     ) -> Result<u64, String> {
+        debug_assert!(
+            crate::record_actions::find(action).is_some(),
+            "{action} is not in the list of the record's actions (record_actions.rs)"
+        );
         // An entry about a task or a project says which organization it happened in, unless its writer said so.
         let mut detail = detail;
         // An entry written while a workflow's list of actions runs says who or what set that run off.

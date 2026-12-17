@@ -234,6 +234,10 @@ def flow(h, home, repo):
     # 7. the record
     ver = h.ok("GET", "/api/record/verify")
     check(ver["ok"] and ver["entries"] == ver["anchored"] and ver["entries"] > 60, "the record checks out, every entry matched against the second copy", str(ver))
+    listed = {a["name"]: a for a in h.ok("GET", "/api/record/actions")["actions"]}
+    unlisted = sorted({e["action"] for e in h.entries()} - set(listed))
+    check(not unlisted and len(listed) > 100 and all(a["words"] and a["writer"] in ("workroom", "record", "old") for a in listed.values()),
+          "every action in the record is in the list of actions the page says entries with, each with its words", str(unlisted))
     r = subprocess.run([WORKROOM, "record", "verify", "--home", str(home)], capture_output=True, text=True)
     check(r.returncode == 0, "`workroom record verify` passes on the same record", r.stdout[-300:] + r.stderr[-300:])
     shown = h.ok("GET", "/api/record/verify")["command"]

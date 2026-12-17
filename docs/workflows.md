@@ -420,7 +420,7 @@ starts. A Workroom that starts and finds an item mid-turn or mid-command leaves 
 and says so. What never ran is not held back: an item whose items all ended while Workroom was stopped, or just
 before it stopped, gets its `children_done` at the start.
 
-**In the record.** Everything a workflow does is there under the actor `workflow:ORG/ID`, with the person or the
+**In the record** (every action it can hold is listed in [record.md](record.md)). Everything a workflow does is there under the actor `workflow:ORG/ID`, with the person or the
 event that set it off as `principal` (`person`, `turn:N`, `item:N`, `children`, and for an item that was not made
 by hand `schedule:ORG/WORKFLOW/ID` or `hook:ID`). Every entry a run of actions writes names it, the ones written
 on the way too: the start of the task (`task.start`), the prompt sent (`prompt.send`), a prompt file kept

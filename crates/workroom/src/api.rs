@@ -570,6 +570,7 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
                 .unwrap_or(500);
             engine.record_entries(task, limit)
         }
+        ("GET", ["api", "record", "actions"]) => Ok(crate::record_actions::json()),
         ("GET", ["api", "record", "verify"]) => {
             engine.verify(req.query.get("fresh").is_some_and(|v| v == "1"))
         }

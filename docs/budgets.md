@@ -138,7 +138,7 @@ Only you lift a stop:
 | `POST /api/budgets/ID/allow` | `{"turns": N}`: let N more turns start past the limit in this period |
 | `GET /api/usage` | The meter, added up (above) |
 
-In the record: `settings.budget.add`, `settings.budget.change` and `settings.budget.remove` and `budget.allow` by
+In the record ([record.md](record.md) lists every action): `settings.budget.add`, `settings.budget.change` and `settings.budget.remove` and `budget.allow` by
 `person`; `budget.warn`, `budget.stop`, `budget.pass` and `budget.unmeasured` by `workroom`, each with the budget,
 what it had counted, its limit and period, the account, and who asked for the turn; and `budget.return` by
 `workroom`, with the budget, its period, the turn whose program never started and the allowed turns left.
