@@ -247,6 +247,8 @@ impl Engine {
                         me.check_after_turn(ctx.task_id);
                         // The task's workflow, when its step says what follows a turn.
                         me.flow_turn_end(ctx.task_id, ctx.turn_id, &said);
+                        // A team chat's agent: its answer goes into the room, and the next one speaks.
+                        me.room_turn_end(ctx.task_id, ctx.turn_id, &said);
                     }
                     // A message the person wrote while this turn ran goes now.
                     me.send_queued(ctx.task_id);

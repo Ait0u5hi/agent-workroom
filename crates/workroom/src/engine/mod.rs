@@ -55,6 +55,7 @@ mod prompts;
 mod recover;
 mod rest;
 mod restart;
+mod rooms;
 mod session;
 mod settings_page;
 mod tasks;
@@ -687,6 +688,7 @@ impl Engine {
         engine.recover();
         engine.flow_recover();
         engine.flow_recover_waiting();
+        engine.rooms_after_restart();
         engine.probe_agents();
         engine.start_schedules();
         Ok(engine)

@@ -547,6 +547,12 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "tasks", id, "messages"]) => engine.task_messages(id_of(id)?),
         ("POST", ["api", "messages", id, "release"]) => engine.release_message(id_of(id)?),
         ("POST", ["api", "messages", id, "drop"]) => engine.drop_message(id_of(id)?),
+        // Team chats (`engine::rooms`): the person and two to six named agents in one conversation.
+        ("GET", ["api", "rooms"]) => engine.rooms_view(),
+        ("POST", ["api", "rooms"]) => engine.create_room(&body),
+        ("GET", ["api", "rooms", id]) => engine.room_view(id_of(id)?),
+        ("POST", ["api", "rooms", id, "say"]) => engine.room_say(id_of(id)?, &body),
+        ("POST", ["api", "rooms", id, "stop"]) => engine.room_stop(id_of(id)?),
         ("POST", ["api", "tasks", id, "merge"]) => engine.merge(id_of(id)?, body["head"].as_str()),
         ("POST", ["api", "tasks", id, "update"]) => engine.update(id_of(id)?),
         ("POST", ["api", "tasks", id, "discard"]) => engine.discard(id_of(id)?),

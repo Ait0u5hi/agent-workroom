@@ -171,7 +171,8 @@ try {
   await b.type("#tool-form textarea[name=args]", "--root\n/srv/docs");
   await b.type("#tool-form textarea[name=env]", "DOCS_LANG=en");
   await b.click("#tool-form-save");
-  await b.until("/Before you start/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the note that Before you start asks again");
+  // The form itself names “Before you start” too: wait for the note that comes after saving, not for those words.
+  await b.until("/asks you again/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the note that Before you start asks again").catch(() => {});
   ok(/asks you again/.test(await dialogText()), "saving a tool says that “Before you start” asks again", await dialogText());
   await press("Cancel"); await noDialog();
   const tool = (await get("/api/mcp")).tools.find((t) => t.id === "docs");
