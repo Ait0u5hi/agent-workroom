@@ -29,8 +29,11 @@ pub const MOST_REST_SECS: i64 = 8 * 24 * 3600;
 /// How long after the reset the cut turn is started again, so the first request is not early by a clock's skew.
 pub const AFTER_RESET_SECS: i64 = 15;
 
-/// Words with which Claude Code ends a turn that its account's usage limit refused, when no event said so.
-const LIMIT_WORDS: [&str; 3] = ["hit your limit", "usage limit reached", "limit reached"];
+/// Words with which Claude Code ends a turn that its account's usage limit refused, when no event said so. Only these:
+/// a bare "limit reached" is also how other programs and model servers say a request's rate or a conversation's
+/// length was too much ("Rate limit reached for requests", "context length limit reached"), which is no rest of the
+/// account. They are read only from Claude Code (`limit_in_words`).
+const LIMIT_WORDS: [&str; 2] = ["hit your limit", "usage limit reached"];
 
 /// What a program said about its account's limit in a turn.
 #[derive(Debug, Clone, PartialEq)]
@@ -57,10 +60,11 @@ pub fn limit_of(v: &Value) -> Option<Limit> {
     })
 }
 
-/// A failed turn's last words that say the account's limit refused it.
-pub fn limit_in_words(text: &str) -> bool {
+/// A failed turn's last words that say the account's limit refused it. Only Claude Code's words are known: another
+/// kind of agent saying something like them is not taken for its account's usage limit.
+pub fn limit_in_words(kind: AgentKind, text: &str) -> bool {
     let low = text.to_lowercase();
-    LIMIT_WORDS.iter().any(|w| low.contains(w))
+    kind == AgentKind::Claude && LIMIT_WORDS.iter().any(|w| low.contains(w))
 }
 
 /// The time an account rests until: what the program said, kept between 5 seconds and `MOST_REST_SECS` from now.
@@ -370,10 +374,36 @@ mod tests {
 
     #[test]
     fn the_programs_words_for_a_limit_are_known() {
+        let claude = AgentKind::Claude;
         assert!(limit_in_words(
+            claude,
             "You've hit your limit · resets 3pm (America/Chicago)"
         ));
-        assert!(limit_in_words("Claude AI usage limit reached|1790578200"));
-        assert!(!limit_in_words("API Error: 500 internal"));
+        assert!(limit_in_words(
+            claude,
+            "Claude AI usage limit reached|1790578200"
+        ));
+        assert!(!limit_in_words(claude, "API Error: 500 internal"));
+    }
+
+    #[test]
+    fn a_requests_rate_or_a_conversations_length_is_no_rest_of_the_account() {
+        for text in [
+            "API Error: 429 Rate limit reached for requests",
+            "Error: context length limit reached",
+            "Rate limit reached for gpt-5 in organization org-x on tokens per min",
+        ] {
+            assert!(!limit_in_words(AgentKind::Claude, text), "{text}");
+        }
+        // Only Claude Code's own words are read: another program saying them is not its account's limit.
+        for kind in [
+            AgentKind::Copilot,
+            AgentKind::Antigravity,
+            AgentKind::Hermes,
+            AgentKind::Acp,
+        ] {
+            assert!(!limit_in_words(kind, "You've hit your limit"), "{kind:?}");
+            assert!(!limit_in_words(kind, "usage limit reached"), "{kind:?}");
+        }
     }
 }

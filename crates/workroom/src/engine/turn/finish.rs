@@ -107,10 +107,11 @@ impl Engine {
         // The sign-in was lost in this turn: once, Workroom starts the turn again by itself.
         let sign_in_lost = state == "failed" && SIGN_IN_LOST.iter().any(|w| outcome.contains(w));
         let retry = sign_in_lost && lock(&self.retried).insert(sid);
-        // The account's usage limit refused the turn: said by an event, else in the program's last words.
+        // The account's usage limit refused the turn: said by an event, else in the program's last words (Claude
+        // Code's only).
         let limit = if state == "failed" && !stopped && !sign_in_lost {
             end.limit.clone().or_else(|| {
-                super::rest::limit_in_words(&outcome).then(|| super::rest::Limit {
+                super::rest::limit_in_words(ctx.kind, &outcome).then(|| super::rest::Limit {
                     kind: String::new(),
                     until: None,
                 })
