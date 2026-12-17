@@ -162,5 +162,23 @@ try {
       "a change made from an older version is refused, not written over a save made meanwhile", after.text);
     ok(/changed|since/i.test(await toast()), "and the page says why", await toast());
   });
+  await part("a copy with schedules", async () => {
+    // A copy of a workflow with schedules: they are comments in the copy, or each would fire twice, and the dialog says so.
+    const timed = head("timed", "Timed") + STEPS + "\nschedules:\n  - id: morning\n    cron: \"0 9 * * 1-5\"\n    title: Morning look\n    project: letters\n";
+    await post("/api/orgs/default/workflows", { text: timed });
+    ok((await view("timed")).workflow?.schedules?.length === 1, "a workflow with a schedule is there to copy");
+    await w.open("workflows");
+    await b.tap("#wf-list [data-workflow=timed] [aria-label^='More for']");
+    await press("[role=menuitem]", "Copy");
+    await b.wait("#wf-new-name");
+    await b.type("#wf-new-name", "Timed copy");
+    await b.wait("#wf-new-schedules", 5000).catch(() => {});
+    ok(/copied as comments/.test(await b.text("[role=dialog]")), "the Copy dialog says the schedule is copied as a comment", await b.text("[role=dialog]"));
+    await b.click("#wf-new-make");
+    await b.wait(node("draft"), 10000);
+    const copy = await view("timed-copy");
+    ok(copy.ok && !copy.workflow.schedules && copy.text.includes("# schedules:") && copy.text.includes("#   - id: morning"),
+      "the copy keeps the schedule as a comment, so it does not fire twice", copy.text);
+  });
 } catch (e) { await w.done(e); }
 await w.done();

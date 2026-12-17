@@ -359,9 +359,18 @@ export function blankText(id: string, name: string): string {
   return `schema: 1\nid: ${id}\nname: ${scalar(name)}\nstart: todo\n\nsteps:\n  - id: todo\n    name: To do\n    category: backlog\n`;
 }
 
-// Another workflow's text under a new id and name, with its comments.
+// Another workflow's text under a new id and name, with its comments. Its schedules are kept as comments: the program
+// fires the schedules of every workflow file, so a copy that kept them would make each item twice.
+export const SCHEDULES_OFF = "# Copied from another workflow: its schedules are off here, so each fires once. To fire them from this one instead, take the # off here and remove them there.";
 export function copyText(text: string, id: string, name: string): string {
-  return edit(edit(text, { op: "top", key: "id", value: id }), { op: "top", key: "name", value: name });
+  const lines = edit(edit(text, { op: "top", key: "id", value: id }), { op: "top", key: "name", value: name }).split("\n");
+  const at = lines.findIndex((l) => /^schedules:/.test(l));
+  if (at >= 0) {
+    const end = under(lines, at, 0, lines.length);
+    for (let i = at; i < end; i++) if (lines[i] !== "") lines[i] = `# ${lines[i]}`;
+    lines.splice(at, 0, SCHEDULES_OFF);
+  }
+  return lines.join("\n");
 }
 
 // A workflow id from a name, as the format takes it. `default` is never given: default.yaml is what every new task of

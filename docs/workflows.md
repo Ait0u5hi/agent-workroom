@@ -483,6 +483,10 @@ set on the command line or in a text editor; exactly one project of the workflow
 the schedule makes nothing and says why. With schedules off no schedule makes an item, at its time or by your
 hand.
 
+Every workflow file's schedules fire, so Copy on the page keeps a copied workflow's `schedules:` as comments: each
+would otherwise make its item twice, once from each file. Take the `#` off in the copy (and out of the other file)
+to fire them from the copy instead.
+
 **A time that passed is not caught up.** Workroom looks at the clock every few seconds while it runs. A time that
 passed while it was not running is let pass, and so is one that is more than five minutes old when it next looks
 (the machine was asleep): however long it was away, nothing is made for the times in between. A schedule that

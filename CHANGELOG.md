@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Workflows: Copy keeps the copied workflow's schedules as comments, and its dialog says so. Every workflow file's
+  schedules fire, so a copy that kept them made each scheduled item twice.
 - Workflows: Save is over the version your change was made from. When someone else saved the file while you were
   changing it, and the page had read their version, Save wrote over theirs; it is now refused, as the prompt
   editor's is.

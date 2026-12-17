@@ -23,7 +23,7 @@ import { getRoute, replace, useRoute } from "../lib/route";
 import { toast } from "../shell/toast";
 import {
   againWorkflows, useWorkflowExamples, saidLine, useOrgAgents, useProjectWorkflows, useWorkflow, useWorkflows, useWorkflowsLive,
-  workflowPlace, type Checked, type Listed, type ProjectWorkflow, type WorkflowTab,
+  workflowPlace, type Checked, type Listed, type ProjectWorkflow, type WorkflowTab, type WorkflowView,
 } from "../lib/workflows";
 import {
   apply, blankText, copyText, DEFAULT_ID, edgesOf, edit, FlowForm, freeWord, newId, workflowId, type Model, type Op, type Step,
@@ -197,6 +197,11 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
     ...(q.data?.workflows ?? []).filter((w) => w.ok).map((w) => ({ value: w.id, label: `Copy of ${w.name ?? w.id}`, description: `${w.steps} steps` })),
   ];
   const example = source.startsWith("example:") ? examples.find((x) => `example:${x.id}` === source) : undefined;
+  // A copy keeps the schedules of the one it is copied from as comments (copyText): the dialog says so.
+  const copying = !!source && !example;
+  const sourceQ = useQuery<WorkflowView>({ queryKey: ["workflow", org, source], enabled: open && copying,
+    queryFn: () => api("GET", `/api/orgs/${enc(org)}/workflows/${enc(source)}`) });
+  const schedules = copying ? sourceQ.data?.workflow?.schedules?.length ?? 0 : 0;
   // What choosing the example adds besides the workflow: the agents and prompt files the organization has not got.
   const have = new Set((agentsQ.data?.agents ?? []).map((a) => a.id));
   const newAgents = example ? example.agents.filter((a) => !have.has(a.id)) : [];
@@ -268,6 +273,11 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
               </p>
             )}
           </div>
+          {schedules > 0 && (
+            <p id="wf-new-schedules" className="text-xs text-muted-foreground">
+              {`Its ${schedules === 1 ? "schedule is" : `${schedules} schedules are`} copied as comments, off: each would fire from both files. Take the # off in the copy to fire ${schedules === 1 ? "it" : "them"} from there instead.`}
+            </p>
+          )}
           {example && newAgents.length > 0 && (
             <div className="grid gap-1.5">
               <Label>Its agents run as</Label>
