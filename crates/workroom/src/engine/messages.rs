@@ -809,7 +809,9 @@ impl Engine {
         let to = args["to"]
             .as_i64()
             .ok_or_else(|| no(400, "to: the item's number, from list_peers"))?;
-        let text = args["text"].as_str().unwrap_or("").trim().to_string();
+        // A token in it goes no further: not to the database, the record or the other agent. A message comes over
+        // the MCP call, not the agent's output, which is where its program's words are taken out of.
+        let text = agent::guards::redact(args["text"].as_str().unwrap_or("").trim()).into_owned();
         if text.is_empty() {
             return Err(no(400, "the message has no text"));
         }

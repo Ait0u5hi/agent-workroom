@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Security: no text goes into the record with a sign-in token or key in it, whoever wrote it (an agent's message to
+  another, your own words), and a token in an agent's message is taken out before it is kept or given. More kinds of
+  keys are known by their shape (OpenAI project keys, GitHub server tokens, GitLab, Slack and Google API keys).
 - Security: in a team chat, each line an agent is told is between markers with a word drawn for that telling, so
   a teammate's answer can no longer end early and go on as yours or as another teammate's.
 - Security: an ACP agent's request to change its mode is yours to answer each time (no rule or "always allow"

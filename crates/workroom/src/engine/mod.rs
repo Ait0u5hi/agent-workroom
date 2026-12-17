@@ -300,7 +300,10 @@ pub(crate) fn to_ledger(v: &Value) -> LValue {
                 }
             }
         }
-        Value::String(s) => LValue::Str(s.clone()),
+        // The record is kept for good, in every backup, and cannot have a line taken out without the chain showing
+        // it: no text goes into it with a sign-in token or key in it, whoever wrote the text (an agent's message, the
+        // person's own words).
+        Value::String(s) => LValue::Str(agent::guards::redact(s).into_owned()),
         Value::Array(a) => LValue::Array(a.iter().map(to_ledger).collect()),
         Value::Object(o) => {
             LValue::Object(o.iter().map(|(k, x)| (k.clone(), to_ledger(x))).collect())
@@ -1951,6 +1954,15 @@ mod tests {
         assert_eq!(slug("Add a README, please!"), "add-a-readme-please");
         assert_eq!(slug("***"), "");
         assert!(slug(&"x".repeat(100)).len() <= 32);
+    }
+
+    #[test]
+    fn no_token_goes_into_the_record() {
+        let fake = format!("sk-ant-api03-{}", "Ab1_Cd2-Ef".repeat(4));
+        let v = to_ledger(&json!({"text": format!("here: {fake}"), "deep": [{"x": fake.clone()}]}));
+        let line = ledger::json::canonical(&v).unwrap();
+        assert!(!line.contains(&fake), "{line}");
+        assert!(line.contains(agent::guards::TOKEN_REMOVED));
     }
 
     #[test]
