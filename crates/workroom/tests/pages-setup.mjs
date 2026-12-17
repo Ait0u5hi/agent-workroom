@@ -112,6 +112,23 @@ try {
   ok(new RegExp(`Run Spare server \\(Claude Code\\) for new work, which is any task, quick chat or item that names no other agent: on a model server of your own, with no sign-in and no key, connecting to ${esc(other)} and nowhere else`).test(consent)
     && !/Spare server \(Claude Code\) instead/.test(consent) && !/account spare/.test(consent),
     "\"Before you start\" says new work runs on the server, reaching it and nowhere else", consent.slice(0, 900));
+  // Its picture draws the same: new work's one door goes to the spare server alone, and the other accounts are drawn
+  // with their own places, as the text says them, not the program's own list as if it were every agent's.
+  const pic = (sel) => b.evaluate(`document.querySelector('#su-consent .cs-picture ${sel}')?.innerText ?? ''`);
+  const drawnFirst = (await pic("[data-reach=new-work]:not(.cs-who)")).trim(), drawnOthers = await pic("[data-reach=others]");
+  ok(drawnFirst === otherPlace && /New work, as Spare server/.test(await pic(".cs-out")) && /one door: a proxy/.test(await pic(".cs-door")),
+    "the picture's door from new work goes to the spare server, and only there", JSON.stringify([drawnFirst, await pic(".cs-out")]));
+  ok(/Claude Code: no network/.test(drawnOthers) && new RegExp(`Qwen here \\(Claude Code\\): ${esc(new URL(server).host)}`).test(drawnOthers) && !/Spare server/.test(drawnOthers),
+    "the picture names each other account with the places it reaches", drawnOthers);
+  ok(new RegExp(`^New work runs as Spare server \\(Claude Code\\)\\. Agents work in a sandbox .*proxy to ${esc(otherPlace)}\\. In a task you choose it for, Claude Code reaches no network\\.`).test(await b.evaluate("document.querySelector('#su-consent .cs-picture').getAttribute('aria-label')")),
+    "the picture's words for a screen reader say the same", await b.evaluate("document.querySelector('#su-consent .cs-picture').getAttribute('aria-label')"));
+  await b.evaluate("document.querySelector('#su-consent .cs-picture').scrollIntoView()");
+  await w.shot("setup-consent-picture.png");
+  await b.viewport(390, 844); await sleep(800);
+  ok(await fits(), "on a phone, the picture is no wider than the screen");
+  await b.evaluate("document.querySelector('#su-consent .cs-picture').scrollIntoView()");
+  await w.shot("setup-consent-picture-phone.png");
+  await b.viewport(); await sleep(300);
   await b.click("#su-agree"); await b.click("#su-next");
   await b.wait("#setup [data-step=project]:not([hidden])", 10000);
   await b.click("#su-next"); await b.wait("#su-prompt", 5000);

@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The picture in "Before you start" draws where new work connects: with new work on a model server of your own, its
+  door goes to that server, not to the program's own network list (api.anthropic.com), and each other account a task
+  can run is named under it with the places it reaches, as the text says. The consent text adds `picture`; it is not
+  part of the hash, so nobody is asked again.
 - A request for permission says where the asking agent works and what it reaches from that agent's own account: a
   team chat's agent on a model server of your own reaches that server, not api.anthropic.com, and a chat (a quick
   chat, or a team chat agent's) works in its scratch folder, not on "this task's own copy of the project". A team
