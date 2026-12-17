@@ -91,7 +91,19 @@ async function openBrowserOnce(profileParent) {
     // box's menus open on the press).
     async tap(css, ms) {
       await until(`(() => { const e = document.querySelector(${q(css)}); return !!e && !e.hidden && !e.disabled && e.getClientRects().length > 0; })()`, `${css} to be there to tap`, ms);
-      const { x, y } = await evaluate(`(() => { const r = document.querySelector(${q(css)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      // Pressed where the control is now and nothing lies on it: a strip that comes or goes (a note at the foot of the
+      // frame) moves what is above it, and a press aimed before that lands beside the control.
+      const at = `(() => { const e = document.querySelector(${q(css)}); if (!e) return null; const r = e.getBoundingClientRect();
+        const x = r.left + r.width / 2, y = r.top + r.height / 2, top = document.elementFromPoint(x, y);
+        return top && (top === e || e.contains(top)) ? { x, y } : null; })()`;
+      let x, y;
+      for (let i = 0; ; i++) {
+        const one = await evaluate(at);
+        await sleep(100);
+        const two = await evaluate(at);
+        if (one && two && one.x === two.x && one.y === two.y) { ({ x, y } = two); break; }
+        if (i >= 50) throw new Error(`${css} did not hold still, uncovered, to be tapped`);
+      }
       for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 });
       await sleep(200);
     },
