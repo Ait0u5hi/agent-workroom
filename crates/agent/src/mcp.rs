@@ -342,19 +342,24 @@ impl McpServer {
     }
 
     /// The server in words, for "Before you start": what runs, or what is reached. The same server reads the
-    /// same; a change of any part reads differently.
+    /// same; a change of any part reads differently, so the line stands for the server (`consent::covers` compares
+    /// lines): a word or value that is empty or holds anything but letters, digits and `/ . _ - + : @ % ~ ^ =` is
+    /// written in quotes, so `["a b"]` and `["a", "b"]` do not read alike, nor do one variable and two.
     pub fn line(&self) -> String {
         match &self.transport {
             Transport::Stdio { command, args, env } => {
-                let mut words = vec![command.clone()];
-                words.extend(args.iter().cloned());
+                let mut words = vec![quoted(command)];
+                words.extend(args.iter().map(|a| quoted(a)));
                 let mut line = format!(
                     "{}: the program {} in the sandbox",
                     self.id,
                     words.join(" ")
                 );
                 if !env.is_empty() {
-                    let set: Vec<String> = env.iter().map(|(n, v)| format!("{n}={v}")).collect();
+                    let set: Vec<String> = env
+                        .iter()
+                        .map(|(n, v)| format!("{n}={}", quoted(v)))
+                        .collect();
                     line.push_str(&format!("; with {}", set.join(", ")));
                 }
                 line
@@ -376,6 +381,23 @@ impl McpServer {
                 "id": self.id, "kind": "http", "url": url, "place": format!("{host}:{port}"),
             }),
         }
+    }
+}
+
+/// A word of [`McpServer::line`]: as it is when it is plain, else in quotes with its quotes and backslashes escaped.
+fn quoted(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(
+                    c,
+                    '/' | '.' | '_' | '-' | '+' | ':' | '@' | '%' | '~' | '^' | '='
+                )
+        });
+    if plain {
+        word.to_string()
+    } else {
+        format!("{word:?}")
     }
 }
 
@@ -503,6 +525,31 @@ mod tests {
         let err = McpServer::parse("search", "", &["x".to_string()], &[], "https://a.example")
             .unwrap_err();
         assert!(err.contains("args and env are for"), "{err}");
+    }
+
+    #[test]
+    fn a_line_stands_for_one_server_only() {
+        let line =
+            |args: &[&str], env: &[(&str, &str)]| stdio("/opt/mcp/docs", args, env).unwrap().line();
+        assert_eq!(
+            line(&["--root", "/srv/docs"], &[("DOCS_LANG", "en")]),
+            "docs: the program /opt/mcp/docs --root /srv/docs in the sandbox; with DOCS_LANG=en"
+        );
+        // Words or variables that would read alike when joined do not.
+        assert_ne!(line(&["a b"], &[]), line(&["a", "b"], &[]));
+        assert_ne!(line(&["a", ""], &[]), line(&["a"], &[]));
+        assert_ne!(
+            line(&[], &[("A", "1, B=2")]),
+            line(&[], &[("A", "1"), ("B", "2")])
+        );
+        assert_ne!(
+            line(&["x in the sandbox; with A=1"], &[]),
+            line(&["x"], &[("A", "1")])
+        );
+        assert_eq!(
+            line(&["a b", "say \"hi\""], &[]),
+            "docs: the program /opt/mcp/docs \"a b\" \"say \\\"hi\\\"\" in the sandbox"
+        );
     }
 
     #[test]

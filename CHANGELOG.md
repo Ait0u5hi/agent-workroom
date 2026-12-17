@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- "Before you start" writes a tool's word or variable in quotes when it holds a space, a comma or another sign, so
+  a change that only moved words between arguments, or between variables, asks again instead of reading the same.
 - Changing or removing a tool (MCP server) takes out every "Always allow" answer for its tools, in tasks and
   projects: such an answer was given for what the tool was, and held for a new program or address under the same id.
   The record of the change says how many were taken out.
