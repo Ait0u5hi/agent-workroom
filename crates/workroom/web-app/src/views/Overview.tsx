@@ -10,7 +10,8 @@ import { later, reread } from "../lib/soon";
 import { go } from "../lib/route";
 // A row or card that opens its task: a link to the pointer and to the keyboard (Enter), as the task's own link would be.
 const opens = (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
-import { ago, failWords, flowOf, local, stageOf, when } from "../lib/words";
+import { ago, failWords, flowOf, local, stageOf } from "../lib/words";
+import { clockTime } from "../lib/time";
 import { actionWords, whoWords } from "../lib/recordWords";
 import { AskNew, AskWrites, COMMAND_TOOLS, useAnswer } from "../task/Asks";
 import { taskAgentName } from "../task/chatView";
@@ -157,7 +158,7 @@ function Happened({ st }: { st: any }) {
         const title = task ? taskTitleOf(st, Number(task)) : "";
         const who = you ? "you" : whoWords(e);
         const words = local(actionWords(e));
-        return [<span key={`t${e.seq}`} className="ts">{when(e.ts)}</span>,
+        return [<span key={`t${e.seq}`} className="ts">{clockTime(e.ts)}</span>,
           <span key={`w${e.seq}`} className={`who ${you ? "you" : task ? "task" : ""} ${/problem|refus|deny/.test(e.action) ? "bad" : ""}`}>{who}</span>,
           <span key={`x${e.seq}`} className="what" title={words}>{task && title ? `${words} · ${title}` : words}</span>];
       }) : <span className="empty-note">Nothing yet.</span>}

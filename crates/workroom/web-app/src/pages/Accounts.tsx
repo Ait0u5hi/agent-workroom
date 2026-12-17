@@ -8,7 +8,9 @@ import { useAccounts, useAgentPrograms, useAgentsOf, type NamedAgent as Named, t
 import type { Account, Quota } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
-import { ConsentNote, ListCard, ProblemNote, RowMenu, restEnds, when, whole } from "./accounts-shared";
+import { ConsentNote, ListCard, ProblemNote, RowMenu } from "./accounts-shared";
+import { dateTime, restEnds } from "@/lib/time";
+import { whole } from "@/lib/figures";
 import { Pill } from "@/components/app/pill";
 import { CopyText } from "@/components/app/copy";
 import { Field, FormDialog, NAME_FIRST, Refusal, Segmented, TextInput } from "@/components/app/form";
@@ -223,7 +225,7 @@ function StateBadge({ a, way }: { a: Account; way: Way }) {
   }
   if (way === "key") {
     const k = a.key;
-    if (k?.usable) return <Pill tone="green" icon={ShieldCheck} title={k.set_at ? `Set ${when(k.set_at)}` : undefined}>Key set{k.last4 ? ` ··${k.last4}` : ""}</Pill>;
+    if (k?.usable) return <Pill tone="green" icon={ShieldCheck} title={k.set_at ? `Set ${dateTime(k.set_at)}` : undefined}>Key set{k.last4 ? ` ··${k.last4}` : ""}</Pill>;
     if (k?.set) return <Pill tone="red" icon={CircleAlert} title={k.why}>Key not usable</Pill>;
     return <Pill tone="amber" icon={CircleAlert}>No key yet</Pill>;
   }
@@ -270,7 +272,7 @@ function QuotaLine({ q }: { q: Quota }) {
           <div className={cn("h-full rounded-full", pct >= 100 ? "bg-wb-s-red" : pct >= 80 ? "bg-wb-s-amber" : "bg-primary")} style={{ width: `${Math.min(100, pct)}%` }} />
         </div>
       )}
-      {q.resets !== undefined && <div className="mt-0.5">Starts again {typeof q.resets === "number" ? when(q.resets) : q.resets}</div>}
+      {q.resets !== undefined && <div className="mt-0.5">Starts again {typeof q.resets === "number" ? dateTime(q.resets) : q.resets}</div>}
     </li>
   );
 }
@@ -534,7 +536,7 @@ function KeyDialog({ account, onClose }: { account: Account; onClose: () => void
       title={`${k?.set ? "Replace" : "Set"} the key of ${account.label}`} submit="Keep key"
       description={<>It is sent only to <span className="font-mono">{k?.host ? `${k.host}:${k.port}` : account.base_url}</span>, by Workroom, outside the sandbox. The agent never holds it, and no page shows it again.</>}>
       {k?.set && (
-        <p className="text-sm text-muted-foreground">Now: a key{k.last4 ? <> ending in <span className="font-mono">{k.last4}</span></> : null}{k.set_at ? `, set ${when(k.set_at)}` : ""}{k.usable ? "." : `, not usable: ${k.why}`}</p>
+        <p className="text-sm text-muted-foreground">Now: a key{k.last4 ? <> ending in <span className="font-mono">{k.last4}</span></> : null}{k.set_at ? `, set ${dateTime(k.set_at)}` : ""}{k.usable ? "." : `, not usable: ${k.why}`}</p>
       )}
       <Field label="Key" error={tried && !key.trim() ? "Paste the key." : null} hint="One word of 8 to 512 characters. Give the account a key with a spending limit, made for this use.">
         {(p) => <TextInput {...p} name="key" type="password" mono autoComplete="new-password" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} />}

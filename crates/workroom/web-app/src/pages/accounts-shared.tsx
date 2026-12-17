@@ -1,5 +1,5 @@
 // What the Accounts, Usage and budgets, and Tools pages share: the note that "Before you start" asks
-// again, the row of a list that becomes a card on a phone, and how figures are written. Each page is still one file;
+// again, the row of a list that becomes a card on a phone. Each page is still one file;
 // these are only the parts all three draw the same way. The form pieces are in components/app/form.tsx.
 import { type ReactNode } from "react";
 import { AlertTriangle, MoreHorizontal, ShieldAlert } from "lucide-react";
@@ -59,13 +59,6 @@ export function RowMenu({ label, actions }: { label: string; actions: MenuAction
   );
 }
 
-/** When a rest ends: the time, and the date too when it is not today. */
-export function restEnds(ts: number) {
-  const d = new Date(ts * 1000);
-  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })} ${time}`;
-}
-
 /** The card a list of rows sits in, with its heading and actions. */
 export function ListCard({ title, count, actions, children, id }: { title: ReactNode; count?: number; actions?: ReactNode; children: ReactNode; id?: string }) {
   return (
@@ -80,15 +73,3 @@ export function ListCard({ title, count, actions, children, id }: { title: React
     </section>
   );
 }
-
-// ------------------------------------------------------------------------------------------------- figures
-
-const usd = (n: number) => new Intl.NumberFormat("en-US", {
-  style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: n !== 0 && Math.abs(n) < 0.1 ? 4 : 2,
-}).format(n);
-/** Dollars as reported; not reported is said, never written as $0. */
-export const dollars = (n: number | null | undefined) => (n === null || n === undefined ? "not reported" : usd(n));
-export const whole = (n: number | null | undefined) => (n === null || n === undefined ? "—" : new Intl.NumberFormat("en-US").format(n));
-export const compact = (n: number) => new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n);
-/** A time the program gave in seconds since 1970, as a short local date and time. */
-export const when = (secs: number) => new Date(secs * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });

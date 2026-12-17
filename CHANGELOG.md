@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A rest that ends on another day says the day ("resting until Fri, Dec 18 9:00 AM") on an item, its details and the
+  lists, as Accounts and Agents already did. A cost is written as Usage writes it ($0.12; four decimals under ten
+  cents). An agent's budget lines on Agents read like Usage's ("$5.00 a day for organization Newsroom"), and Add a
+  project says when a folder was last worked on as Triggers says times ("3 h 20 min ago").
 - A held item's Details say "waits to be let in", as its head does, not "not started". The state pills of Accounts,
   Agents, Usage and budgets, Tools, Triggers and an item's messages are drawn alike, in the theme's status colours.
 - Every copy button (a sign-in or install command, a webhook's address or key) says "Copied the …" in a toast, and

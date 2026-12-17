@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlarmClock, AlertTriangle, ChevronRight, CircleAlert, CircleCheck, Clock, Hand, KeyRound, Pencil, Play, Plus,
@@ -18,7 +18,9 @@ import { useWorkflows, useWorkflowsLive, workflowPlace } from "@/lib/workflows";
 import { toast } from "@/shell/toast";
 import { openSettings } from "@/views/Settings";
 import { Page } from "./Page";
-import { ListCard, RowMenu, when, whole } from "./accounts-shared";
+import { ListCard, RowMenu } from "./accounts-shared";
+import { dateTime, rel, useNow } from "@/lib/time";
+import { whole } from "@/lib/figures";
 import { Pill } from "@/components/app/pill";
 import { CopyText } from "@/components/app/copy";
 import { Field, FormDialog, Refusal, TextInput } from "@/components/app/form";
@@ -58,7 +60,7 @@ export default function TriggersPage() {
   const schedules = useQuery<Schedules>({ queryKey: ["schedules"], refetchOnMount: "always", refetchInterval: 60_000, queryFn: () => api("GET", "/api/schedules") });
   const hooks = useQuery<Hooks>({ queryKey: ["hooks"], refetchOnMount: "always", queryFn: () => api("GET", "/api/hooks") });
   useWorkflowsLive(["schedules", "hooks"]);
-  const now = useNow();
+  const now = Math.floor(useNow(20_000) / 1000);
   const [all, setAll] = useState(false);
   const [editing, setEditing] = useState<{ hook: Hook | null } | null>(null);
   const [secret, setSecret] = useState<{ id: string; secret: string; said: string; replaced: boolean } | null>(null);
@@ -222,25 +224,6 @@ export default function TriggersPage() {
 
 // ------------------------------------------------------------------------------------------------- time
 
-/** The clock, read again every 20 seconds, for "in 3 h". */
-function useNow() {
-  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
-  useEffect(() => { const t = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 20_000); return () => clearInterval(t); }, []);
-  return now;
-}
-
-/** How far a time is from now, in short words: "in 3 h 20 min", "5 min ago". */
-export function rel(ts: number, now: number): string {
-  const d = ts - now, a = Math.abs(d);
-  if (a < 60) return d >= 0 ? "in under a minute" : "just now";
-  let words: string;
-  if (a < 3600) words = `${Math.floor(a / 60)} min`;
-  else if (a < 6 * 3600) { const h = Math.floor(a / 3600), m = Math.floor((a % 3600) / 60); words = m ? `${h} h ${m} min` : `${h} h`; }
-  else if (a < 48 * 3600) words = `${Math.round(a / 3600)} h`;
-  else words = `${Math.round(a / 86400)} days`;
-  return d >= 0 ? `in ${words}` : `${words} ago`;
-}
-
 /** A time in the person's own zone: "today, 09:00", "tomorrow, 09:00", or the day and the time. */
 export function localTime(ts: number): string {
   const t = new Date(ts * 1000), today = new Date();
@@ -346,7 +329,7 @@ function LastItem({ last }: { last: NonNullable<Last> }) {
       <a href={`#task-${last.id}`} className="min-w-0 max-w-full truncate font-medium text-foreground underline-offset-2 hover:underline focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title={last.title}>
         <span className="wb-num font-mono">#{last.id}</span> {last.title}
       </a>
-      <span>· {when(last.created_ts)} · {last.ended ? "ended" : "still open"}</span>
+      <span>· {dateTime(last.created_ts)} · {last.ended ? "ended" : "still open"}</span>
     </p>
   );
 }

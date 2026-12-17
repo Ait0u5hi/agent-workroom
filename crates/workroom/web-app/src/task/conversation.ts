@@ -5,7 +5,8 @@
 //
 // A pure function of the events: the same events always give the same conversation, however they arrived.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { capital, local, lower1, money, plural, quoted, seconds, short } from "../lib/words";
+import { capital, local, lower1, plural, quoted, seconds, short } from "../lib/words";
+import { cost } from "../lib/figures";
 
 export type Ev = { id: number; kind: string; ts?: number; session_id?: string | null; task_id?: number | null; data?: any };
 
@@ -239,7 +240,7 @@ export function buildConversation(events: Ev[], roles: Record<string, string>): 
       b.sum = d.error ? d.text : b.stop ?? (/^Sandbox ready/.test(d.text ?? "") ? "Workroom set up the sandbox" : d.text);
       b.bad = !!d.error || b.stop !== undefined;
     } else if (k === "result") {
-      alone({ t: "turnEnd", key: `e${e.id}`, bad: !!d.is_error, text: `${d.is_error ? "Stopped with an error" : "Done"}${d.num_turns ? ` · ${plural(d.num_turns, "step")}` : ""}${d.cost_usd ? ` · ${money(d.cost_usd)}` : ""}` });
+      alone({ t: "turnEnd", key: `e${e.id}`, bad: !!d.is_error, text: `${d.is_error ? "Stopped with an error" : "Done"}${d.num_turns ? ` · ${plural(d.num_turns, "step")}` : ""}${d.cost_usd ? ` · ${cost(d.cost_usd)}` : ""}` });
     } else if (k === "review") {
       alone({ t: "event", key: `e${e.id}`, kind: k, cls: d.verdict === "approve" ? "ok" : "bad", text: `Review verdict: ${d.verdict === "approve" ? "approve" : d.verdict === "request_changes" ? "changes asked" : "none given"}` });
     } else if (k === "raw") {

@@ -9,8 +9,9 @@ import { useAppState } from "../lib/appState";
 import { live, type LiveEvent } from "../live";
 import { queryClient } from "../lib/query";
 import { later, reread } from "../lib/soon";
-import { agentName, failWords, hm, isResting, money, short, seconds, stageOf, turnFailed } from "../lib/words";
+import { agentName, failWords, hm, isResting, short, seconds, stageOf, turnFailed } from "../lib/words";
 import { CheckPill, StatePill } from "./pills";
+import { cost } from "../lib/figures";
 import { PermissionCard, QuestionCard } from "./Asks";
 import { chatView, reportOf, steersIn } from "./chatView";
 import { BlockView } from "./Conversation";
@@ -171,7 +172,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const phoneWords: Record<string, string> = { start: "Start the agent", retry: "Retry the turn", stop: "Stop", merge: words.merge, carry: words.carry };
   const phoneCls: Record<string, string> = { start: "primary", retry: "primary", stop: "", merge: "primary", carry: "" };
 
-  const cost = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
+  const usd = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
   const note = isResting(task) ? `Its account reached its usage limit. Workroom starts the cut turn again by itself at ${hm(task.resumes_at)}; a message takes it over sooner.`
     : turnFailed(task) ? failWords(task.last_turn) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
   const projectName = chat ? CHAT_WORDS : st?.projects?.find((p: any) => p.id === task.project_id)?.name ?? project.name;
@@ -229,7 +230,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           {heldN ? <button id="t-held" className="pill warn" type="button" title="A message between agents waits for you: release or drop it" onClick={() => setTab("messages")}>{heldN === 1 ? "message held" : `${heldN} messages held`}</button> : null}
           <button id="t-info" className="phone-only" type="button" aria-controls="details" aria-expanded={info} onClick={() => setInfo(!info)}><Icon name="info" />Info</button>
         </div>
-        <div id="t-meta" className="dim small">{[projectName, cost ? `${money(cost)} so far` : ""].filter(Boolean).join("  ·  ")}</div>
+        <div id="t-meta" className="dim small">{[projectName, usd ? `${cost(usd)} so far` : ""].filter(Boolean).join("  ·  ")}</div>
         <div id="t-note" className={`dim small${failed ? " bad" : ""}`}>{note}</div>
         <div id="t-check" className="dim small">{!project.check_command || !check ? null : <>
           <CheckPill c={check} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${check.why}` : ""}</>}</div>

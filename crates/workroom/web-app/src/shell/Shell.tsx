@@ -22,7 +22,8 @@ import { reloadSoon, useAppState } from "../lib/appState";
 import { chooseOrg, useOrg } from "../lib/org";
 import { go, place, useRoute, type View } from "../lib/route";
 import { isDark, setTheme } from "../lib/theme";
-import { stageOf, when } from "../lib/words";
+import { stageOf } from "../lib/words";
+import { clockTime } from "../lib/time";
 import { live, type LiveStatus } from "../live";
 import { TaskView, type Tab } from "../task/TaskView";
 import { StatePill } from "../task/pills";
@@ -245,7 +246,7 @@ function RecordButton() {
         <p className="text-muted-foreground">{q.isError ? `It cannot be read: ${(q.error as Error).message}` : !v ? "Not checked yet."
           : v.ok ? `${v.entries} entries, each chained to the one before${v.anchored ? `, all ${v.anchored} matched against the second copy` : ""}. It checks out.`
           : `It does NOT check out: ${(v.problems ?? []).map((p) => p.problem).join("; ")}`}</p>
-        {v?.checked_ts ? <p className="mt-1 font-mono text-xs text-muted-foreground">{`Last checked ${when(v.checked_ts)}.`}</p> : null}
+        {v?.checked_ts ? <p className="mt-1 font-mono text-xs text-muted-foreground">{`Last checked ${clockTime(v.checked_ts)}.`}</p> : null}
         <div className="mt-3 flex flex-wrap justify-end gap-2">
           <Button variant="outline" className="rec-check" onClick={() => void checkRecord(true)}>Check it all again</Button>
           <Button className="rec-open wb-glow" onClick={() => { pop.current?.hidePopover(); go("record"); }}>Open the record</Button>

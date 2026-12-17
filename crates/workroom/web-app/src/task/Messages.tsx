@@ -14,7 +14,8 @@ import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { queryClient } from "../lib/query";
 import { later, reread, useLiveReread, type Later } from "../lib/soon";
-import { ago, when } from "../lib/words";
+import { ago } from "../lib/words";
+import { clockTime } from "../lib/time";
 
 export type Message = {
   id: number; from_task: number; from_name: string; to_task: number; text: string; needs_reply: boolean; reply_to: number;
@@ -103,7 +104,7 @@ function MessageRow({ m, st, confirm }: { m: Message; st: any; confirm: ReturnTy
             : <span data-slot="msg" className="min-w-0 break-words"><span data-slot="msg" className="text-muted-foreground">To </span><ItemLink id={m.to_task} title={otherTitle} /></span>}
           <MessageState state={m.state} how={m.how} />
           {m.needs_reply ? <AsksAnswer /> : null}
-          <span data-slot="msg" className="ml-auto font-mono text-xs text-muted-foreground wb-num" title={when(m.created_ts)}>{`#${m.id} · ${ago(m.created_ts)} ago`}</span>
+          <span data-slot="msg" className="ml-auto font-mono text-xs text-muted-foreground wb-num" title={clockTime(m.created_ts)}>{`#${m.id} · ${ago(m.created_ts)} ago`}</span>
         </div>
         <p data-slot="msg" className="m-0 text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{m.text}</p>
         {m.reply_to ? <span data-slot="msg" className="text-xs text-muted-foreground">{`Answers message #${m.reply_to}`}</span> : null}

@@ -14,7 +14,9 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { AgentAvatar } from "@/components/workbench/agent-avatar";
-import { restEnds } from "./accounts-shared";
+import { restEnds } from "@/lib/time";
+import { amount, PERIOD_WORDS, scopeWords } from "@/lib/figures";
+import { lower1 } from "../lib/words";
 import { useConfirm } from "@/components/workbench/confirm";
 import { EmptyState } from "@/components/workbench/empty-state";
 import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
@@ -169,13 +171,6 @@ function Fact({ icon: Ic, children }: { icon: typeof Bot; children: ReactNode })
   return <li className="flex min-w-0 items-start gap-2 text-sm"><Ic className="mt-0.5 size-4 flex-none text-muted-foreground" aria-hidden /><span className="min-w-0 break-words">{children}</span></li>;
 }
 
-function money(b: any) {
-  const n = Number(b.limit);
-  const amount = b.measure === "usd" ? `$${n.toFixed(2)}` : b.measure === "tokens" ? `${n.toLocaleString()} tokens` : `${n.toLocaleString()} turns`;
-  const per = { day: "a day", week: "a week", month: "a month", total: "in all" }[b.period as string] ?? b.period;
-  return `${amount} ${per}`;
-}
-
 function AgentPanel({ org, orgName, start, kinds, messagesKnown, onClose, onSaved }: {
   org: string; orgName: string; start: Agent | null; kinds: any[]; messagesKnown: boolean; onClose: () => void; onSaved: (id: string) => void;
 }) {
@@ -250,7 +245,8 @@ function AgentPanel({ org, orgName, start, kinds, messagesKnown, onClose, onSave
   const tools: any[] = toolsQ.data?.tools ?? [];
   const toolPlaces: string[] = tools.filter((t) => d.tools.includes(t.id) && t.place).map((t) => String(t.place).replace(/:443$/, ""));
   const service: string[] = (prog?.network ?? []).map((x: string) => x.replace(/:443$/, ""));
-  const budgets: any[] = (budgetsQ.data?.budgets ?? []).filter((b: any) => b.scope === `account:${d.account || d.kind}` || b.scope === `org:${org}` || b.scope === "item");
+  const budgets = (budgetsQ.data?.budgets ?? []).filter((b) => b.scope === `account:${d.account || d.kind}` || b.scope === `org:${org}` || b.scope === "item");
+  const orgNameOf = (id: string) => (id === org ? orgName : id);
 
   const save = async () => {
     if (busy) return;
@@ -364,7 +360,7 @@ function AgentPanel({ org, orgName, start, kinds, messagesKnown, onClose, onSave
             : !budgetsQ.data ? <span role="status" aria-busy="true" className="mt-2 h-4 w-48 animate-pulse rounded bg-muted"><span className="sr-only">Reading the budgets…</span></span>
             : budgets.length ? (
               <ul className="flex flex-col gap-1 pt-2">
-                {budgets.map((b) => <li key={b.id} data-budget={b.id} className="text-sm"><span className="wb-num font-semibold">{money(b)}</span> <span className="text-muted-foreground">for {b.scope === "item" ? "each work item" : b.scope.replace(/^account:/, "the account ").replace(/^org:/, "the organization ")}</span></li>)}
+                {budgets.map((b) => <li key={b.id} data-budget={b.id} className="text-sm"><span className="wb-num font-semibold">{amount(b.measure, b.limit)} {PERIOD_WORDS[b.period]}</span> <span className="text-muted-foreground">for {lower1(scopeWords(b.scope, orgNameOf))}</span></li>)}
               </ul>
             ) : (
               <div className="flex flex-wrap items-center gap-2 pt-1 text-sm text-muted-foreground">

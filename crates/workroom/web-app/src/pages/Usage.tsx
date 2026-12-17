@@ -8,7 +8,8 @@ import { useOrgs } from "@/lib/org";
 import { useAccounts, useBudgets, type Budget, type BudgetStatus as Status } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
-import { compact, dollars, ListCard, ProblemNote, RowMenu, whole } from "./accounts-shared";
+import { ListCard, ProblemNote, RowMenu } from "./accounts-shared";
+import { amount, bare, compact, dollars, PERIOD_WORDS, scopeWords, whole } from "@/lib/figures";
 import { Pill } from "@/components/app/pill";
 import { Field, FormDialog, Refusal, Segmented, TextInput } from "@/components/app/form";
 
@@ -177,21 +178,6 @@ function Breakdown({ by, setBy, q, periodWords }: { by: By; setBy: (b: By) => vo
 }
 
 // ------------------------------------------------------------------------------------------------- budgets
-
-/** A figure without its unit, for "X of Y units". */
-const bare = (m: Budget["measure"], n: number | null | undefined) =>
-  n === null || n === undefined ? "—" : m === "usd" ? dollars(n) : whole(Math.round(n));
-const amount = (m: Budget["measure"], n: number | null | undefined) =>
-  n === null || n === undefined ? "—" : m === "usd" ? dollars(n) : m === "tokens" ? `${whole(Math.round(n))} tokens` : `${whole(Math.round(n))} turns`;
-function scopeWords(scope: string, orgName: (id: string) => string): string {
-  if (scope === "item") return "Each work item";
-  const [kind, rest] = [scope.slice(0, scope.indexOf(":")), scope.slice(scope.indexOf(":") + 1)];
-  if (kind === "account") return `Account ${rest}`;
-  if (kind === "org") return `Organization ${orgName(rest)}`;
-  if (kind === "workflow") return `Workflow ${rest}`;
-  return scope;
-}
-const PERIOD_WORDS: Record<Budget["period"], string> = { day: "a day", week: "a week", month: "a month", total: "in all" };
 
 function BudgetList() {
   const q = useBudgets({ refetchOnMount: "always" });
