@@ -395,6 +395,21 @@ impl Engine {
             hold: None,
         };
         let task = self.create_task_by(&body, &who, Some(by))?;
+        if principal != "person" {
+            let tid = task["id"].as_i64().unwrap_or(0);
+            self.notice(notices::Notice {
+                key: format!("made-{tid}"),
+                kind: "made",
+                task_id: tid,
+                room_id: 0,
+                title: format!(
+                    "The schedule {} made “{}”",
+                    f.s.id,
+                    task["title"].as_str().unwrap_or("")
+                ),
+                body: format!("Workflow {}", f.workflow),
+            });
+        }
         let detail = json!({
             "org": f.org, "workflow": f.workflow, "workflow_sha": f.sha, "schedule": f.s.id, "principal": principal,
             "task": task["id"], "project": project["id"], "cron": f.s.cron,
@@ -866,6 +881,22 @@ impl Engine {
         ) {
             eprintln!("workroom: NOT RECORDED (hook.receive): {e}");
         }
+        let tid = task["id"].as_i64().unwrap_or(0);
+        self.notice(notices::Notice {
+            key: format!("made-{tid}"),
+            kind: "made",
+            task_id: tid,
+            room_id: 0,
+            title: format!(
+                "The webhook {id} made “{}”",
+                task["title"].as_str().unwrap_or("")
+            ),
+            body: if run {
+                String::new()
+            } else {
+                "It waits for you to read it and let it in.".to_string()
+            },
+        });
         lock(&self.intake).counters.taken(id);
         (200, json!({"ok": true, "task": task["id"], "held": !run}))
     }

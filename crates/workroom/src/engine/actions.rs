@@ -200,6 +200,13 @@ impl Flow {
         self.waiting()
     }
 
+    /// Why the item waits for the person, in words, when it does.
+    pub(super) fn why(&self) -> Option<String> {
+        (!self.waiting().is_empty())
+            .then(|| self.0["why"].as_str().unwrap_or("").to_string())
+            .filter(|w| !w.is_empty())
+    }
+
     fn moves(&self) -> i64 {
         self.0["moves"].as_i64().unwrap_or(0)
     }
