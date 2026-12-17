@@ -774,6 +774,7 @@ impl Engine {
     fn wait_loop(&self, caller: &Caller, id: i64, to: i64, wait: i64) -> (Option<String>, String) {
         let until = std::time::Instant::now() + Duration::from_secs(wait as u64);
         let started = std::time::Instant::now();
+        let mut failed = false;
         loop {
             let answer = self
                 .db(|c| {
@@ -793,17 +794,27 @@ impl Engine {
                             "UPDATE messages SET state = 'delivered', delivered_ts = ?1 WHERE id = ?2 AND state = 'waiting'",
                             params![now(), m["id"].as_i64().unwrap_or(0)],
                         )
-                    })
-                    .unwrap_or(0);
-                if taken == 1 {
-                    self.given(caller.task_id, caller.turn_id, &[&m], "reply_wait");
-                    let secs = started.elapsed().as_secs();
-                    return (
-                        Some(self.told_all(&[&m])),
-                        format!("answered after {secs} s"),
-                    );
+                    });
+                match taken {
+                    Ok(1) => {
+                        self.given(caller.task_id, caller.turn_id, &[&m], "reply_wait");
+                        let secs = started.elapsed().as_secs();
+                        return (
+                            Some(self.told_all(&[&m])),
+                            format!("answered after {secs} s"),
+                        );
+                    }
+                    // Another giving took it first: it is no longer there to find, so look again at once.
+                    Ok(_) => continue,
+                    // The database would not take it: wait a step and look again, as when nothing had come, and
+                    // the wait still ends when its time is up.
+                    Err(e) => {
+                        if !failed {
+                            eprintln!("workroom: an answer to message {id} could not be taken for its waiting call: {}", e.text);
+                            failed = true;
+                        }
+                    }
                 }
-                continue;
             }
             if let Some(why) = self.waits_for_person(to) {
                 return (None, format!("stopped waiting: item {to}'s agent {why}; the answer comes to you later, as a message"));
