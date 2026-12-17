@@ -687,7 +687,7 @@ impl Engine {
                 "this task is not held: only an item that came from outside waits to be let go",
             ));
         }
-        if ["merged", "discarded"].contains(&task["state"].as_str().unwrap_or("")) {
+        if TaskState::is_closed(&task) {
             return Err(no(
                 409,
                 format!(
@@ -773,7 +773,7 @@ impl Engine {
             };
             // A task that has ended runs nothing more; the item that made it may be waiting for that.
             if step["final"] == json!(true)
-                || ["merged", "discarded"].contains(&text("state").as_str())
+                || TaskState::parse(&text("state")).is_some_and(TaskState::closed)
             {
                 self.child_ended(task_id);
                 return;
@@ -1273,7 +1273,7 @@ impl Engine {
             "write"
         };
         // A step that says what a message sets off: its list is what happens with the message.
-        let open = !["merged", "discarded"].contains(&text("state").as_str());
+        let open = !TaskState::parse(&text("state")).is_some_and(TaskState::closed);
         let listed = step["on"]["comment"]
             .as_array()
             .filter(|a| !a.is_empty() && open && step["final"] != json!(true));
@@ -1773,7 +1773,7 @@ impl Engine {
                     "this task is on the built-in workflow, whose steps follow the task: start it, merge it or discard it",
                 ));
             }
-            if ["merged", "discarded"].contains(&text("state").as_str()) {
+            if TaskState::parse(&text("state")).is_some_and(TaskState::closed) {
                 return Err(no(409, format!("this task is {}", text("state"))));
             }
             if self.running_session(task_id)?.is_some() {
@@ -2284,7 +2284,7 @@ impl Engine {
             .unwrap_or_default();
         rows.into_iter()
             .map(|mut t| {
-                let closed = ["merged", "discarded"].contains(&t["state"].as_str().unwrap_or(""));
+                let closed = TaskState::is_closed(&t);
                 let in_final = self
                     .version(t["workflow_sha"].as_str().unwrap_or(""))
                     .ok()
@@ -2335,7 +2335,7 @@ impl Engine {
         };
         if !Self::on_own_workflow(&task)
             || Flow::of(&task).0["kids"] != "waiting"
-            || ["merged", "discarded"].contains(&task["state"].as_str().unwrap_or(""))
+            || TaskState::is_closed(&task)
         {
             return false;
         }
@@ -2491,7 +2491,7 @@ impl Engine {
     pub(super) fn flow_status(&self, task: &Value) -> Value {
         let flow = Flow::of(task);
         let own = Self::on_own_workflow(task);
-        let open = !["merged", "discarded"].contains(&task["state"].as_str().unwrap_or(""));
+        let open = !TaskState::is_closed(task);
         let step = self
             .version(task["workflow_sha"].as_str().unwrap_or(""))
             .ok()
@@ -2558,7 +2558,7 @@ impl Engine {
         // The person may run the step the item is in once more (`POST /api/tasks/N/move` with `again`): on a
         // workflow of their own, an open item, a step that is not final, nothing running, and not an item from
         // outside that waits to be let in (its step has not run; Let it in runs it).
-        let open = !["merged", "discarded"].contains(&task["state"].as_str().unwrap_or(""));
+        let open = !TaskState::is_closed(task);
         v["can_run_again"] = json!(
             Self::on_own_workflow(task)
                 && open
@@ -2566,7 +2566,7 @@ impl Engine {
                 && v["step"]["final"] != json!(true)
                 && v["step"]["id"].is_string()
                 && v["busy"] != json!(true)
-                && task["state"] != "working"
+                && task["state"] != TaskState::Working
         );
         v["limits"] = json!({"moves": MAX_AUTO_MOVES, "chain": MAX_CHAIN, "items_per_action": MAX_ITEMS_PER_ACTION,
             "children": MAX_CHILDREN, "item_depth": MAX_ITEM_DEPTH});

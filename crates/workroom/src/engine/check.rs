@@ -240,7 +240,7 @@ impl Engine {
             return;
         };
         // A question to a finished task that changed nothing leaves it finished, with nothing new to check.
-        if ["merged", "discarded"].contains(&task["state"].as_str().unwrap_or("")) {
+        if TaskState::is_closed(&task) {
             return;
         }
         let head =

@@ -77,9 +77,13 @@ What is checked, in this order, and why each is blocking or not:
 | Data folder | Can be made and written; free space | Yes if it cannot be written |
 | Port | Free on 127.0.0.1 | Yes for `start`, with the flag to pick another. Taken by Workroom's own service is no problem |
 | Install (`doctor` only) | Whether `workroom` on PATH is this program, and the folder to add when PATH has none | Warning only |
-| Service (`doctor` only, when there is one) | Whether `workroom.service` runs, starts at login, and lingers | Warning only; the linger fix is printed |
+| Service (`doctor` only, when there is one) | Whether the Workroom service runs, starts at login, and lingers | Warning only; the linger fix is printed |
 
-`workroom doctor --json` prints the same as data, for the page and for scripts. The exit code is 0 when nothing blocks.
+`workroom doctor --json` prints the same as data, for the page and for scripts: `ok` (nothing fails), `status` (the
+worst of `pass`, `warn` and `fail`; the terminal writes `pass` as `ok`) and `checks`, each `{"name", "status", "words",
+"fix"}`, with `fix` (the lines shown under it) only when there is something to do. `GET /api/health`, the page's checks
+of a folder before it is a project, and `GET /api/record/verify` (its `check`) give checks in the same shape. The exit
+code is 0 when nothing blocks.
 
 ## 2. Before you start
 

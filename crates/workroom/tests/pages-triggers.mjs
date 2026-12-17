@@ -168,7 +168,7 @@ try {
   // instead of putting it in the first one it finds.
   await post("/api/orgs", { name: "Elsewhere desk" });
   await post("/api/hooks", { id: "moved", project_id: w.project.id });
-  await post(`/api/projects/${w.project.id}/org`, { org: "elsewhere-desk" });
+  await post(`/api/projects/${w.project.id}/settings`, { key: "org", value: "elsewhere-desk" });
   // A list read between the two requests above shows the hook with no word of the move: the page is read again.
   await b.reload();
   await w.open("triggers");
@@ -186,7 +186,7 @@ try {
   ok((await get("/api/hooks")).hooks.find((h) => h.id === "moved")?.org === "default", "the hook was not moved anywhere");
   await press("Cancel"); await noDialog();
   await post("/api/hooks/moved/remove");
-  await post(`/api/projects/${w.project.id}/org`, { org: "default" });
+  await post(`/api/projects/${w.project.id}/settings`, { key: "org", value: "default" });
 
   // ---------------------------------------------------------------------------------------------- a phone
   await post("/api/hooks", { id: "monitor-alerts-from-the-staging-machines", project_id: w.project.id });

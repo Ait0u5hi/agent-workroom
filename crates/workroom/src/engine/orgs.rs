@@ -31,14 +31,11 @@ pub(super) fn usable(id: &str) -> R<Org> {
         None if id == DEFAULT => return Ok(Org::builtin()),
         None => return Err(root().unwrap_err()),
     };
-    orgs::load(&root, id).map_err(|why| {
-        let status = if why.starts_with("there is no") {
-            404
-        } else {
-            409
-        };
-        no(status, why)
-    })
+    match orgs::read(&root, id) {
+        Ok(Some(org)) => Ok(org),
+        Ok(None) => Err(not_found("organization", id)),
+        Err(why) => Err(conflict(orgs::cannot_use(id, &why))),
+    }
 }
 
 use super::org_files::{cannot_remove, inside, FileEntry};
@@ -254,13 +251,13 @@ impl Engine {
             ));
         }
         if !orgs::id_ok(id) {
-            return Err(no(404, format!("there is no organization {id:?}")));
+            return Err(not_found("organization", id));
         }
         let _one = lock(&SAVING_ORG_FILES);
         let dir = orgs::folder_of(&root, id);
         // One whose org.md is wrong can still be removed: only a folder that is not there is not found.
         if !dir.is_dir() {
-            return Err(no(404, format!("there is no organization {id:?}")));
+            return Err(not_found("organization", id));
         }
         let using = self.projects_in(id)?;
         if !using.is_empty() {
@@ -332,7 +329,7 @@ impl Engine {
         // The organization's files first, then the settings file, as every change that needs both takes them: the
         // organization is not removed between the look below and the save.
         let files = lock(&SAVING_ORG_FILES);
-        usable(org)?;
+        usable(org).map_err(named_in_body)?;
         let one = lock(&settings_page::SAVING_SETTINGS);
         let before = crate::settings::Settings::load().map_err(settings_page::unusable)?;
         if before.project_org(&dir) == org {

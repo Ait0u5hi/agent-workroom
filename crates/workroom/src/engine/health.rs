@@ -5,7 +5,9 @@
 //!
 //! The answer has the shape of the IETF draft "Health Check Response Format for HTTP APIs" (draft-inadarei-api-health-
 //! check), which Gitea, Kubernetes operators' tools and uptime monitors read: a `status` of `pass`, `warn` or `fail`,
-//! and `checks`, each with its own status, what was seen and, where it is not `pass`, why. The HTTP status is 200 for
+//! and `checks`, each with its own status, what was seen and, where it is not `pass`, why (`output`). Each check is
+//! also the item every list of checks gives (`checks.rs`: `name`, `status`, `words`, `fix`), so a reader of
+//! `workroom doctor --json` reads it the same way. The HTTP status is 200 for
 //! `pass` and `warn` and 503 for `fail`, so a monitor that reads only that gets the one thing it needs.
 //!
 //! Each check is quick and changes nothing: the database answers a question, the record checks out (the same check as
@@ -14,6 +16,7 @@
 //! accepted (no agent starts until it is), and a backup was made in the last two days (`backup.rs`). It says nothing of the agents' sign-ins: the Agents page asks the programs.
 
 use super::*;
+use crate::checks::{check, Check, Status};
 
 /// Below this much free space where Workroom keeps its data, the answer is `fail`: the record and the database are
 /// written there, and a write that cannot be made stops the work.
@@ -23,15 +26,47 @@ pub const CLOCK_LATE_SECS: i64 = 120;
 /// Backups are made daily; when the newest is older than two days, one was missed.
 pub const BACKUP_LATE_SECS: i64 = 2 * 24 * 3600;
 
-fn check(status: &str, value: Value, unit: &str, output: Option<String>) -> Value {
-    let mut c = json!({"status": status, "observedValue": value, "time": now()});
+/// One check of the answer: the same item as every list of checks gives (`checks.rs`), with what the draft adds:
+/// what was seen as a value and its unit, when, and, where it is not `pass`, the words again as `output`, which is
+/// where a monitor that follows the draft looks.
+fn entry(c: &Check, value: Value, unit: &str, now: i64) -> Value {
+    let mut v = c.json();
+    v["observedValue"] = value;
     if !unit.is_empty() {
-        c["observedUnit"] = json!(unit);
+        v["observedUnit"] = json!(unit);
     }
-    if let Some(o) = output {
-        c["output"] = json!(o);
+    v["time"] = json!(now);
+    if c.status != Status::Pass {
+        v["output"] = json!(c.words);
     }
-    json!([c])
+    json!([v])
+}
+
+/// The record's check, from the answer of `Engine::verify` or the reason it could not be given. `GET /api/health`
+/// and `GET /api/record/verify` both say it in these words.
+pub(crate) fn record_check(verified: Result<&Value, &str>) -> Check {
+    const NAME: &str = "record:intact";
+    match verified {
+        Ok(v) if v["ok"] == true => check(
+            NAME,
+            Status::Pass,
+            format!(
+                "the record checks out: {} entries, each chained to the one before, {} matched against the second copy",
+                v["entries"], v["anchored"]
+            ),
+            vec![],
+        ),
+        Ok(v) => check(
+            NAME,
+            Status::Fail,
+            format!(
+                "the record does not check out: {} problem(s); `workroom record verify` names them",
+                v["problems"].as_array().map_or(0, Vec::len)
+            ),
+            v["command"].as_str().map(|c| vec![c.to_string()]).unwrap_or_default(),
+        ),
+        Err(why) => check(NAME, Status::Fail, format!("the record could not be checked: {why}"), vec![]),
+    }
 }
 
 impl Engine {
@@ -40,6 +75,9 @@ impl Engine {
         let now = now();
         let started = self.started_ts;
         let mut checks = serde_json::Map::new();
+        let mut add = |c: Check, value: Value, unit: &str| {
+            checks.insert(c.name.into(), entry(&c, value, unit, now));
+        };
 
         let db = self.db(|c| {
             db::one(
@@ -52,120 +90,148 @@ impl Engine {
             Ok(r) => r.as_ref().and_then(|r| r["n"].as_i64()).unwrap_or(0),
             Err(_) => 0,
         };
-        checks.insert(
-            "database:responsive".into(),
-            match db {
-                Ok(_) => check("pass", json!(true), "", None),
-                Err(e) => check(
-                    "fail",
-                    json!(false),
-                    "",
-                    Some(format!("the database does not answer: {}", e.text)),
+        const DB: &str = "database:responsive";
+        match db {
+            Ok(_) => add(
+                check(DB, Status::Pass, "the database answers", vec![]),
+                json!(true),
+                "",
+            ),
+            Err(e) => add(
+                check(
+                    DB,
+                    Status::Fail,
+                    format!("the database does not answer: {}", e.text),
+                    vec![],
                 ),
-            },
+                json!(false),
+                "",
+            ),
+        }
+
+        let verified = self.verify(false);
+        let entries = verified
+            .as_ref()
+            .map_or(Value::Null, |v| v["entries"].clone());
+        let unit = if entries.is_null() { "" } else { "entries" };
+        add(
+            record_check(verified.as_ref().map_err(|e| e.text.as_str())),
+            entries,
+            unit,
         );
 
-        checks.insert(
-            "record:intact".into(),
-            match self.verify(false) {
-                Ok(v) if v["ok"] == true => check("pass", v["entries"].clone(), "entries", None),
-                Ok(v) => check(
-                    "fail",
-                    v["entries"].clone(),
-                    "entries",
-                    Some(format!(
-                        "the record does not check out: {} problem(s); `workroom record verify` names them",
-                        v["problems"].as_array().map_or(0, Vec::len)
-                    )),
-                ),
-                Err(e) => check("fail", Value::Null, "", Some(format!("the record could not be checked: {}", e.text))),
-            },
-        );
-
+        const DISK: &str = "disk:free";
         let free = crate::doctor::free_bytes(&self.home);
-        checks.insert(
-            "disk:free".into(),
-            match free {
-                Some(n) if n < FAIL_SPACE => check(
-                    "fail",
-                    json!(n),
-                    "bytes",
-                    Some(format!(
-                        "only {} MB free where Workroom keeps its data: writes will fail",
-                        n >> 20
-                    )),
+        let disk = match free {
+            Some(n) if n < FAIL_SPACE => check(
+                DISK,
+                Status::Fail,
+                format!(
+                    "only {} MB free where Workroom keeps its data: writes will fail",
+                    n >> 20
                 ),
-                Some(n) if n < crate::doctor::LOW_SPACE => check(
-                    "warn",
-                    json!(n),
-                    "bytes",
-                    Some(format!(
-                        "only {} MB free where Workroom keeps its data: a task's copy may not fit",
-                        n >> 20
-                    )),
+                vec![],
+            ),
+            Some(n) if n < crate::doctor::LOW_SPACE => check(
+                DISK,
+                Status::Warn,
+                format!(
+                    "only {} MB free where Workroom keeps its data: a task's copy may not fit",
+                    n >> 20
                 ),
-                Some(n) => check("pass", json!(n), "bytes", None),
-                None => check(
-                    "warn",
-                    Value::Null,
-                    "bytes",
-                    Some("the free space could not be read".into()),
-                ),
-            },
-        );
+                vec![],
+            ),
+            Some(n) => check(
+                DISK,
+                Status::Pass,
+                format!("{} MB free where Workroom keeps its data", n >> 20),
+                vec![],
+            ),
+            None => check(
+                DISK,
+                Status::Warn,
+                "the free space could not be read",
+                vec![],
+            ),
+        };
+        add(disk, free.map_or(Value::Null, |n| json!(n)), "bytes");
 
+        const CLOCK: &str = "clock:looked";
         let ticked = self.ticked.load(Ordering::Relaxed);
         let late = now - if ticked == 0 { started } else { ticked };
-        checks.insert(
-            "clock:looked".into(),
-            if late > CLOCK_LATE_SECS {
-                check(
-                    "fail",
-                    json!(late),
-                    "s",
-                    Some(format!(
-                        "the thread that starts schedules and resumes work after a usage limit has not looked for {late} s"
-                    )),
-                )
-            } else {
-                check("pass", json!(late), "s", None)
-            },
-        );
+        let clock = if late > CLOCK_LATE_SECS {
+            check(
+                CLOCK,
+                Status::Fail,
+                format!("the thread that starts schedules and resumes work after a usage limit has not looked for {late} s"),
+                vec![],
+            )
+        } else {
+            check(
+                CLOCK,
+                Status::Pass,
+                format!("the thread that starts schedules and resumes work after a usage limit looked {late} s ago"),
+                vec![],
+            )
+        };
+        add(clock, json!(late), "s");
 
+        const BACKUP: &str = "backup:recent";
         let keep = self.agents().backup_keep;
         let newest = crate::backup::list(&self.home).last().map(|(t, _)| *t);
-        checks.insert(
-            "backup:recent".into(),
-            match newest {
-                _ if keep == 0 => check("pass", Value::Null, "s", Some("backups are off (backup.keep is 0)".into())),
-                Some(t) if now - t <= BACKUP_LATE_SECS => check("pass", json!(now - t), "s", None),
-                None if now - started <= BACKUP_LATE_SECS => check("pass", Value::Null, "s", None),
-                Some(t) => check(
-                    "warn",
-                    json!(now - t),
-                    "s",
-                    Some(format!("the newest backup is {} hours old; the record says why the last one failed", (now - t) / 3600)),
+        let age = newest.map_or(Value::Null, |t| json!(now - t));
+        let backup = match newest {
+            _ if keep == 0 => check(
+                BACKUP,
+                Status::Pass,
+                "backups are off (backup.keep is 0)",
+                vec![],
+            ),
+            Some(t) if now - t <= BACKUP_LATE_SECS => check(
+                BACKUP,
+                Status::Pass,
+                format!("the newest backup is {} hours old", (now - t) / 3600),
+                vec![],
+            ),
+            None if now - started <= BACKUP_LATE_SECS => {
+                check(BACKUP, Status::Pass, "no backup has been made yet", vec![])
+            }
+            Some(t) => check(
+                BACKUP,
+                Status::Warn,
+                format!(
+                    "the newest backup is {} hours old; the record says why the last one failed",
+                    (now - t) / 3600
                 ),
-                None => check("warn", Value::Null, "s", Some("no backup has been made; the record says why".into())),
-            },
-        );
+                vec![],
+            ),
+            None => check(
+                BACKUP,
+                Status::Warn,
+                "no backup has been made; the record says why",
+                vec![],
+            ),
+        };
+        add(backup, if keep == 0 { Value::Null } else { age }, "s");
 
+        const CONSENT: &str = "consent:accepted";
         let accepted = self.consent_view().is_ok_and(|v| v["accepted"] == true);
-        checks.insert(
-            "consent:accepted".into(),
-            if accepted {
-                check("pass", json!(true), "", None)
-            } else {
-                check(
-                    "warn",
-                    json!(false),
-                    "",
-                    Some(
-                        "\"Before you start\" is not accepted: no agent starts until it is".into(),
-                    ),
-                )
-            },
-        );
+        let consent = if accepted {
+            check(
+                CONSENT,
+                Status::Pass,
+                "\"Before you start\" is accepted",
+                vec![],
+            )
+        } else {
+            check(
+                CONSENT,
+                Status::Warn,
+                "\"Before you start\" is not accepted: no agent starts until it is",
+                vec![],
+            )
+        };
+        add(consent, json!(accepted), "");
 
         let worst = checks
             .values()

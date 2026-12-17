@@ -166,18 +166,6 @@ steps:
       reopen: doing
 ";
 
-/// The step of the built-in workflow a task is in, by the state Workroom keeps for it. A task that was never
-/// started is to do; a merged one is done; a discarded one is stopped; everything between (an agent at work, work
-/// that waits for the person) is doing.
-pub fn builtin_step(state: &str) -> &'static str {
-    match state {
-        "new" => "todo",
-        "merged" => "done",
-        "discarded" => "stopped",
-        _ => "doing",
-    }
-}
-
 /// One thing that is wrong with a file, or worth a word: where, and what.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Said {
@@ -2340,18 +2328,20 @@ steps:
             w.steps.iter().all(|s| !s.manual),
             "its steps follow the task"
         );
-        // Every state a task has is a step of it.
+        // Every state a task has is a step of it: one never started is to do, a merged one done, a discarded one
+        // stopped, and everything between doing.
+        use crate::task_state::TaskState;
         for (state, step) in [
-            ("new", "todo"),
-            ("working", "doing"),
-            ("idle", "doing"),
-            ("merged", "done"),
-            ("discarded", "stopped"),
+            (TaskState::New, "todo"),
+            (TaskState::Working, "doing"),
+            (TaskState::Idle, "doing"),
+            (TaskState::Merged, "done"),
+            (TaskState::Discarded, "stopped"),
         ] {
-            assert_eq!(builtin_step(state), step);
-            assert!(w.step(builtin_step(state)).is_some());
+            assert_eq!(state.step(), step);
+            assert!(w.step(state.step()).is_some());
         }
-        assert_eq!(w.start, builtin_step("new"));
+        assert_eq!(w.start, TaskState::New.step());
         assert_eq!(ledger::hex::sha256_hex(BUILTIN_TEXT).len(), 64);
     }
 

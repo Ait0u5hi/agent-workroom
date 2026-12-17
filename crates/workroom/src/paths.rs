@@ -50,6 +50,10 @@ pub fn append_as_person(
     subject: &str,
     detail: Value,
 ) -> Result<(), String> {
+    debug_assert!(
+        crate::record_actions::find(action).is_some(),
+        "{action} is not in the list of the record's actions (record_actions.rs)"
+    );
     for sub in ["", "record"] {
         crate::fsutil::private_dir(&home.join(sub))?;
     }

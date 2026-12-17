@@ -720,7 +720,7 @@ impl Engine {
 
     /// Has the task ended: merged, discarded, or in a final step of its workflow?
     fn ended(&self, task: &Value) -> bool {
-        if ["merged", "discarded"].contains(&task["state"].as_str().unwrap_or("")) {
+        if TaskState::is_closed(task) {
             return true;
         }
         self.version(task["workflow_sha"].as_str().unwrap_or(""))
@@ -769,7 +769,7 @@ impl Engine {
                 "working": matches!(self.running_session(id), Ok(Some(_))),
                 "waits_for_person": self.waits_for_person(id),
                 "answers": self.may(id).0,
-                "started": t["state"] != "new",
+                "started": t["state"] != TaskState::New,
                 "relation": relation,
             }));
         }
@@ -1135,7 +1135,7 @@ impl Engine {
     /// back when it does not start.
     fn wake(self: &Arc<Self>, task_id: i64) -> Result<(), String> {
         let task = self.row("tasks", task_id).map_err(|e| e.text)?;
-        if task["state"] == "new" {
+        if task["state"] == TaskState::New {
             return Err(format!("item {task_id} has not been started"));
         }
         if self.ended(&task) {

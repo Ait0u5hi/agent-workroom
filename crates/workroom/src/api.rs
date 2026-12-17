@@ -31,7 +31,6 @@ use crate::password;
 use crate::settings::{self, Settings};
 
 pub const DEFAULT_PORT: u16 = 7480;
-const DEFAULT_ORG: &str = crate::orgs::DEFAULT;
 const MAX_HEAD: usize = 64 * 1024;
 const MAX_BODY: usize = 2 * 1024 * 1024;
 /// The most a request may carry from a browser that has not signed in, or come from this user: a password or a setup
@@ -493,7 +492,34 @@ fn admit(req: &Request) -> Result<(), (u16, &'static str)> {
 
 fn id_of(text: &str) -> R<i64> {
     text.parse()
-        .map_err(|_| no(404, format!("not an id: {text}")))
+        .map_err(|_| no(400, format!("not an id: {text:?}")))
+}
+
+/// The body of a change to one setting, the machine's (`POST /api/settings`) or a project's
+/// (`POST /api/projects/N/settings`): `{"key": K, "value": "..."}` sets it, `{"key": K, "unset": true}` takes it out
+/// of the file (for a project: it then has what every project has).
+fn setting_change(body: &Value) -> R<(&str, Option<&str>)> {
+    let key = body["key"].as_str().unwrap_or("");
+    match (&body["value"], body["unset"].as_bool().unwrap_or(false)) {
+        (Value::String(v), false) => Ok((key, Some(v.as_str()))),
+        (Value::Null, true) => Ok((key, None)),
+        _ => Err(no(
+            400,
+            "send {\"key\": K, \"value\": \"...\"} to set it, or {\"key\": K, \"unset\": true} to take it out of the file",
+        )),
+    }
+}
+
+/// What a request that was carried out answers. A change (a POST) answers `ok: true` beside what its handler gives,
+/// whatever the handler: so every change of the API answers one way (docs/architecture.md, "The HTTP API's
+/// answers"). An answer that says `ok` itself, as a check of a folder does, keeps it.
+fn carried_out(method: &str, mut answer: Value) -> Value {
+    if method == "POST" {
+        if let Some(fields) = answer.as_object_mut() {
+            fields.entry("ok").or_insert(Value::Bool(true));
+        }
+    }
+    answer
 }
 
 fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
@@ -570,6 +596,7 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
                 .unwrap_or(500);
             engine.record_entries(task, limit)
         }
+        ("GET", ["api", "record", "actions"]) => Ok(crate::record_actions::json()),
         ("GET", ["api", "record", "verify"]) => {
             engine.verify(req.query.get("fresh").is_some_and(|v| v == "1"))
         }
@@ -579,15 +606,8 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "restart"]) => restart(engine),
         ("GET", ["api", "doctor"]) => engine.doctor_view(),
         ("GET", ["api", "agent-programs"]) => engine.agents_view(),
-        // Named agents: of the built-in organization, of the one a project is in (`?project=ID`), or of the
-        // one named in the path.
-        ("GET", ["api", "agents"]) => match req.query.get("project") {
-            Some(project) => engine.named_agents_of_project(id_of(project)?),
-            None => engine.named_agents(DEFAULT_ORG),
-        },
-        ("POST", ["api", "agents"]) => engine.add_named_agent(DEFAULT_ORG, &body),
-        ("POST", ["api", "agents", id]) => engine.change_named_agent(DEFAULT_ORG, id, &body),
-        ("POST", ["api", "agents", id, "remove"]) => engine.remove_named_agent(DEFAULT_ORG, id),
+        // Named agents live in an organization, under its path; a project's are those of the organization it is in.
+        ("GET", ["api", "projects", id, "agents"]) => engine.named_agents_of_project(id_of(id)?),
         ("GET", ["api", "orgs"]) => engine.orgs_view(),
         ("POST", ["api", "orgs"]) => engine.add_org(&body),
         ("POST", ["api", "orgs", org]) => engine.change_org(org, &body),
@@ -598,11 +618,8 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "orgs", org, "agents", id, "remove"]) => {
             engine.remove_named_agent(org, id)
         }
-        ("POST", ["api", "projects", id, "org"]) => {
-            engine.set_project_org(id_of(id)?, body["org"].as_str().unwrap_or(""))
-        }
-        // Workflows: files of an organization, the workflow a project's new tasks get, a person's move of a
-        // task, and a project's board.
+        // Workflows: files of an organization, a person's move of a task, and a project's board. The workflow a
+        // project's new tasks get is a key of its settings.
         ("GET", ["api", "orgs", org, "workflows"]) => engine.workflows_view(org),
         // Examples to start a workflow from: the workflow with the named agents and prompt files it names.
         ("GET", ["api", "workflow-examples"]) => engine.workflow_examples(),
@@ -626,9 +643,6 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         },
         ("POST", ["api", "orgs", org, "prompts"]) => engine.write_prompt(org, &body),
         ("POST", ["api", "orgs", org, "prompts", "remove"]) => engine.remove_prompt(org, &body),
-        ("POST", ["api", "projects", id, "workflow"]) => {
-            engine.set_project_workflow(id_of(id)?, body["workflow"].as_str().unwrap_or(""))
-        }
         ("POST", ["api", "tasks", id, "move"]) => engine.move_task(id_of(id)?, &body),
         ("POST", ["api", "tasks", id, "outcome"]) => engine.pick_outcome(id_of(id)?, &body),
         ("POST", ["api", "tasks", id, "release"]) => engine.release_task(id_of(id)?),
@@ -676,27 +690,14 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "accounts", id, "key"]) => engine.set_account_key(id, &body),
         ("POST", ["api", "accounts", id, "key", "remove"]) => engine.remove_account_key(id),
         ("POST", ["api", "settings"]) => {
-            let key = body["key"].as_str().unwrap_or("");
-            match (&body["value"], body["unset"].as_bool().unwrap_or(false)) {
-                (Value::String(v), false) => engine.change_setting(key, Some(v)),
-                (Value::Null, true) => engine.change_setting(key, None),
-                _ => Err(no(
-                    400,
-                    "send {\"key\": K, \"value\": \"...\"} to set a setting, or {\"key\": K, \"unset\": true} to take it out of the file",
-                )),
-            }
+            let (key, value) = setting_change(&body)?;
+            engine.change_setting(key, value)
         }
         ("GET", ["api", "projects", id, "settings"]) => engine.project_settings_view(id_of(id)?),
+        // A project's settings, and the keys of its table that are not settings: `org`, `workflow`, `intake`.
         ("POST", ["api", "projects", id, "settings"]) => {
-            let key = body["key"].as_str().unwrap_or("");
-            match (&body["value"], body["unset"].as_bool().unwrap_or(false)) {
-                (Value::String(v), false) => engine.change_project_setting(id_of(id)?, key, Some(v)),
-                (Value::Null, true) => engine.change_project_setting(id_of(id)?, key, None),
-                _ => Err(no(
-                    400,
-                    "send {\"key\": K, \"value\": \"...\"} to give the project its own value, or {\"key\": K, \"unset\": true} to use the one every project has",
-                )),
-            }
+            let (key, value) = setting_change(&body)?;
+            engine.change_project_setting(id_of(id)?, key, value)
         }
         _ => Err(no(
             404,
@@ -1148,7 +1149,7 @@ fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, port: u16
             &mut stream,
             200,
             "application/json; charset=utf-8",
-            b"{\"signed_in\":false}",
+            b"{\"ok\":true,\"signed_in\":false}",
             &session_cookie(&req, ""),
         );
     }
@@ -1164,7 +1165,7 @@ fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, port: u16
     }
     if req.path.starts_with("/api/") {
         return match route(&engine, &req) {
-            Ok(v) => respond_json(&mut stream, 200, &v),
+            Ok(v) => respond_json(&mut stream, 200, &carried_out(&req.method, v)),
             Err(Refusal { status, text, api }) => {
                 let mut answer = json!({"error": text});
                 if let Some(api) = api {
@@ -1243,7 +1244,7 @@ fn signed_out(
                         stream,
                         200,
                         "application/json; charset=utf-8",
-                        b"{\"signed_in\":true}",
+                        b"{\"ok\":true,\"signed_in\":true}",
                         &session_cookie(req, &token),
                     )
                 }
@@ -1306,7 +1307,7 @@ fn setting_up(
                     stream,
                     200,
                     "application/json; charset=utf-8",
-                    b"{\"signed_in\":true}",
+                    b"{\"ok\":true,\"signed_in\":true}",
                     &session_cookie(req, &token),
                 ),
                 Err((status, why)) => respond_json(stream, status, &json!({"error": why})),
@@ -1480,7 +1481,7 @@ fn start(words: &[String]) -> Result<(), String> {
     if doctor::blocking(&machine) > 0 {
         let failed: Vec<doctor::Check> = machine
             .into_iter()
-            .filter(|c| c.level == doctor::Level::Fail)
+            .filter(|c| c.status == doctor::Status::Fail)
             .collect();
         return Err(format!(
             "this machine is not ready for agents:\n{}Run `workroom doctor` for every check.",
@@ -1641,6 +1642,39 @@ mod tests {
         }
         assert_eq!(owner_in(table, (lo, 40002), (lo, 7480)), None);
         assert_eq!(owner_in(table, (lo, 40000), (lo, 7481)), None);
+    }
+
+    #[test]
+    fn every_change_answers_ok() {
+        let view = json!({"settings": [], "said": "saved"});
+        assert_eq!(carried_out("POST", view.clone())["ok"], json!(true));
+        assert_eq!(
+            carried_out("GET", view.clone()),
+            view,
+            "a read is answered as its handler gives it"
+        );
+        let check = json!({"ok": false, "checks": []});
+        assert_eq!(
+            carried_out("POST", check.clone()),
+            check,
+            "an answer's own ok is kept"
+        );
+        assert_eq!(carried_out("POST", json!([1, 2])), json!([1, 2]));
+    }
+
+    #[test]
+    fn a_setting_change_is_read_one_way_for_the_machine_and_a_project() {
+        let set = json!({"key": "workflow", "value": "build"});
+        assert_eq!(setting_change(&set).unwrap(), ("workflow", Some("build")));
+        let unset = json!({"key": "org", "unset": true});
+        assert_eq!(setting_change(&unset).unwrap(), ("org", None));
+        for wrong in [
+            json!({"key": "org"}),
+            json!({"key": "org", "value": 3}),
+            json!({"key": "org", "value": "x", "unset": true}),
+        ] {
+            assert_eq!(setting_change(&wrong).unwrap_err().status, 400, "{wrong}");
+        }
     }
 
     #[test]

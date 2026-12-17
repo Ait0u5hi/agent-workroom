@@ -15,7 +15,6 @@ use std::time::Duration;
 use fence::bwrap::{Caps, DEFAULT_BWRAP, SYSTEMD_RUN};
 use fence::session::{Outcome, Session, Start, SYSTEMCTL};
 use fence::Backend;
-use serde_json::{json, Value};
 
 use crate::settings::{self, Settings};
 
@@ -52,35 +51,7 @@ impl Places {
 /// Below this much free space in the data folder, a task's copy may not fit.
 pub(crate) const LOW_SPACE: u64 = 2 << 30;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Level {
-    Ok,
-    Warn,
-    Fail,
-}
-
-#[derive(Debug, Clone)]
-pub struct Check {
-    pub name: &'static str,
-    pub level: Level,
-    pub said: String,
-    /// Lines to show under a warning or failure: commands to run and why.
-    pub fix: Vec<String>,
-}
-
-pub(crate) fn check(
-    name: &'static str,
-    level: Level,
-    said: impl Into<String>,
-    fix: Vec<String>,
-) -> Check {
-    Check {
-        name,
-        level,
-        said: said.into(),
-        fix,
-    }
-}
+pub use crate::checks::{blocking, check, Check, Status};
 
 /// Run a program with no input and read the first line it prints, waiting at most `wait`.
 fn first_line(program: &Path, args: &[&str], wait: Duration) -> Result<String, String> {
@@ -232,24 +203,24 @@ pub fn machine(fence_bin: &Path, at: &Places) -> Vec<Check> {
         let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
         check(
             "linux",
-            Level::Ok,
+            Status::Pass,
             format!("Linux, kernel {}", kernel.trim()),
             vec![],
         )
     } else {
         check(
             "linux",
-            Level::Fail,
+            Status::Fail,
             "this is not Linux: the sandbox is built on Linux namespaces",
             vec![],
         )
     });
     out.push(
         match first_line(&at.git, &["--version"], Duration::from_secs(10)) {
-            Ok(v) => check("git", Level::Ok, v, vec![]),
+            Ok(v) => check("git", Status::Pass, v, vec![]),
             Err(e) => check(
                 "git",
-                Level::Fail,
+                Status::Fail,
                 format!("{} cannot be run: {e}", at.git.display()),
                 vec![install_line("git")],
             ),
@@ -261,11 +232,11 @@ pub fn machine(fence_bin: &Path, at: &Places) -> Vec<Check> {
             let version =
                 first_line(bwrap, &["--version"], Duration::from_secs(10)).unwrap_or_default();
             out.push(if caps.disable_userns {
-                check("bubblewrap", Level::Ok, version, vec![])
+                check("bubblewrap", Status::Pass, version, vec![])
             } else {
                 check(
                     "bubblewrap",
-                    Level::Warn,
+                    Status::Warn,
                     format!("{version}: it cannot keep a sandboxed program from making user namespaces of its own (0.8.0 and later can)"),
                     vec!["A known gap, not a stop. A newer bubblewrap closes it.".into()],
                 )
@@ -275,7 +246,7 @@ pub fn machine(fence_bin: &Path, at: &Places) -> Vec<Check> {
         Err(_) if !bwrap.exists() => {
             out.push(check(
                 "bubblewrap",
-                Level::Fail,
+                Status::Fail,
                 format!(
                     "bubblewrap is not installed ({} is missing)",
                     bwrap.display()
@@ -287,7 +258,7 @@ pub fn machine(fence_bin: &Path, at: &Places) -> Vec<Check> {
         Err(e) => {
             out.push(check(
                 "bubblewrap",
-                Level::Fail,
+                Status::Fail,
                 e.to_string(),
                 vec![install_line("bubblewrap")],
             ));
@@ -297,7 +268,7 @@ pub fn machine(fence_bin: &Path, at: &Places) -> Vec<Check> {
     out.push(if !fence_bin.is_file() {
         check(
             "sandbox",
-            Level::Fail,
+            Status::Fail,
             format!("the sandbox program is missing: {}", fence_bin.display()),
             vec![
                 "workroom-fence must be in the same folder as workroom. An install puts both there (scripts/install.sh);".into(),
@@ -307,7 +278,7 @@ pub fn machine(fence_bin: &Path, at: &Places) -> Vec<Check> {
     } else if !have_bwrap {
         check(
             "sandbox",
-            Level::Fail,
+            Status::Fail,
             "not tried: bubblewrap is needed first",
             vec![],
         )
@@ -315,13 +286,13 @@ pub fn machine(fence_bin: &Path, at: &Places) -> Vec<Check> {
         match sandbox_trial(fence_bin, bwrap, &at.trial_base) {
             Ok(()) => check(
                 "sandbox",
-                Level::Ok,
+                Status::Pass,
                 "a sandboxed program started and ended",
                 vec![],
             ),
             Err(why) => check(
                 "sandbox",
-                Level::Fail,
+                Status::Fail,
                 format!("a sandboxed program could not start: {why}"),
                 if userns_restricted(&at.userns_switch) {
                     apparmor_fix()
@@ -344,11 +315,11 @@ pub fn machine(fence_bin: &Path, at: &Places) -> Vec<Check> {
                     .map(|v| format!("socat {}", v.split(" on ").next().unwrap_or("").trim()))
             })
             .unwrap_or_else(|| "socat".into());
-        check("socat", Level::Ok, v, vec![])
+        check("socat", Status::Pass, v, vec![])
     } else {
         check(
             "socat",
-            Level::Fail,
+            Status::Fail,
             format!(
                 "socat is not installed ({} is missing): an agent's one way to the network needs it",
                 at.socat.display()
@@ -360,20 +331,20 @@ pub fn machine(fence_bin: &Path, at: &Places) -> Vec<Check> {
     out.push(if !runtime || !at.systemd_run.exists() {
         check(
             "systemd",
-            Level::Warn,
+            Status::Warn,
             "no systemd user session: agents run without a scope of their own, so no memory or process limit holds them",
             vec!["Log in through a session that starts systemd's user manager (a desktop or an SSH login).".into()],
         )
     } else {
         match first_line(&at.systemctl, &["--user", "is-system-running"], Duration::from_secs(10)) {
-            Ok(state) => check("systemd", Level::Ok, format!("systemd user manager: {state}"), vec![]),
+            Ok(state) => check("systemd", Status::Pass, format!("systemd user manager: {state}"), vec![]),
             // `degraded` and others end with a non-zero code but still answer.
             Err(state) if ["degraded", "starting", "maintenance"].contains(&state.as_str()) => {
-                check("systemd", Level::Ok, format!("systemd user manager: {state}"), vec![])
+                check("systemd", Status::Pass, format!("systemd user manager: {state}"), vec![])
             }
             Err(e) => check(
                 "systemd",
-                Level::Fail,
+                Status::Fail,
                 format!("XDG_RUNTIME_DIR is set but the systemd user manager does not answer ({e}): agents would be started in scopes that cannot be made"),
                 vec![
                     "Log in again so the user manager starts, or keep it running:".into(),
@@ -407,26 +378,26 @@ fn sign_in_check(login_file: Option<&Path>, set: Option<&str>) -> Check {
     match login_file {
         Some(f) if !f.exists() => check(
             "sign-in",
-            Level::Warn,
+            Status::Warn,
             format!("the sign-in file {} is not there, so none is shown to the agent", f.display()),
             vec!["Check the setting agent.login_file, or run `claude` once and sign in.".into()],
         ),
         Some(f) => check(
             "sign-in",
-            Level::Ok,
+            Status::Pass,
             format!("the agent program's sign-in file is there ({}); Workroom does not open it", f.display()),
             vec![],
         ),
         None if meant_none => check(
             "sign-in",
-            Level::Ok,
+            Status::Pass,
             "none is shown to the agent, as your settings say (agent.login_file is none). A task on an account \
              with a model server of your own or an API key needs none",
             vec![],
         ),
         None => check(
             "sign-in",
-            Level::Warn,
+            Status::Warn,
             "no sign-in file for the agent program was found",
             vec![
                 "Run `claude` once and sign in. Workroom never asks for your sign-in and never reads it.".into(),
@@ -446,7 +417,7 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
     match &shown_home {
         None => out.push(check(
             "data folder",
-            Level::Fail,
+            Status::Fail,
             crate::paths::NO_DATA_FOLDER,
             vec![],
         )),
@@ -464,13 +435,13 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
             out.push(match (writable, space) {
                 (false, _) => check(
                     "data folder",
-                    Level::Fail,
+                    Status::Fail,
                     format!("{} cannot be written by this user", at.display()),
                     vec!["Pick another: workroom config set home /some/folder".into()],
                 ),
                 (true, Some(n)) if n < LOW_SPACE => check(
                     "data folder",
-                    Level::Warn,
+                    Status::Warn,
                     format!(
                         "{}{made}: only {} free; each task copies its project",
                         dir.display(),
@@ -480,13 +451,13 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
                 ),
                 (true, Some(n)) => check(
                     "data folder",
-                    Level::Ok,
+                    Status::Pass,
                     format!("{}{made}, {} free", dir.display(), gigabytes(n)),
                     vec![],
                 ),
                 (true, None) => check(
                     "data folder",
-                    Level::Ok,
+                    Status::Pass,
                     format!("{}{made}", dir.display()),
                     vec![],
                 ),
@@ -507,7 +478,7 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
     ) {
         Err(why) => out.push(check(
             "agent program",
-            Level::Fail,
+            Status::Fail,
             why,
             vec![
                 "Install Claude Code (https://code.claude.com/docs/en/quickstart):".into(),
@@ -519,7 +490,7 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
                 match first_line(&agent.program, &["--version"], Duration::from_secs(20)) {
                     Ok(v) => check(
                         "agent program",
-                        Level::Ok,
+                        Status::Pass,
                         format!(
                             "{} ({})",
                             agent.program.display(),
@@ -529,7 +500,7 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
                     ),
                     Err(e) => check(
                         "agent program",
-                        Level::Fail,
+                        Status::Fail,
                         format!("{} does not answer --version: {e}", agent.program.display()),
                         vec![],
                     ),
@@ -542,10 +513,10 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
     out.extend(key_accounts(settings, user_home.as_deref(), &data));
     // The agents a task may choose (agent.kinds): one whose program is not found is left out, not a failure.
     match settings::task_agents(settings, user_home.as_deref(), &data) {
-        Err(why) => out.push(check("more agents", Level::Fail, why, vec![])),
+        Err(why) => out.push(check("more agents", Status::Fail, why, vec![])),
         Ok((_, left_out)) if !left_out.is_empty() => out.push(check(
             "more agents",
-            Level::Warn,
+            Status::Warn,
             left_out.join("; "),
             vec!["Install the program, or take its name out of agent.kinds.".into()],
         )),
@@ -555,7 +526,7 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
             kinds.dedup();
             out.push(check(
                 "more agents",
-                Level::Ok,
+                Status::Pass,
                 format!("a task may also choose {}", kinds.join(", ")),
                 vec![],
             ))
@@ -564,12 +535,17 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
     }
     out.extend(budget_checks(settings, user_home.as_deref(), &data));
     match settings::port(port, settings) {
-        Err(why) => out.push(check("port", Level::Fail, why, vec![])),
+        Err(why) => out.push(check("port", Status::Fail, why, vec![])),
         Ok(p) => out.push(match TcpListener::bind((Ipv4Addr::LOCALHOST, p)) {
-            Ok(_) => check("port", Level::Ok, format!("127.0.0.1:{p} is free"), vec![]),
+            Ok(_) => check(
+                "port",
+                Status::Pass,
+                format!("127.0.0.1:{p} is free"),
+                vec![],
+            ),
             Err(e) => check(
                 "port",
-                Level::Warn,
+                Status::Warn,
                 format!("127.0.0.1:{p} is taken ({e}); a Workroom may be running there already"),
                 vec![format!(
                     "Pick another: workroom start --port N, or workroom config set port N"
@@ -587,7 +563,7 @@ fn budget_checks(settings: &Settings, user_home: Option<&Path>, data: &Path) -> 
     use agent::kinds::{AgentKind, Protocol};
     let budgets = match settings.budgets() {
         Ok(b) => b,
-        Err(why) => return vec![check("budgets", Level::Fail, why, vec![])],
+        Err(why) => return vec![check("budgets", Status::Fail, why, vec![])],
     };
     let accounts = settings::accounts_of(settings, user_home, data, &[]).unwrap_or_default();
     budgets
@@ -596,7 +572,7 @@ fn budget_checks(settings: &Settings, user_home: Option<&Path>, data: &Path) -> 
             let name = "budget";
             let words = format!("{}: {}", b.id, b.in_words());
             let Scope::Account(id) = &b.scope else {
-                return check(name, Level::Ok, words, vec![]);
+                return check(name, Status::Pass, words, vec![]);
             };
             let account = accounts.iter().find(|a| a.id == *id);
             let kind = account
@@ -605,7 +581,7 @@ fn budget_checks(settings: &Settings, user_home: Option<&Path>, data: &Path) -> 
             let Some(kind) = kind else {
                 return check(
                     name,
-                    Level::Warn,
+                    Status::Warn,
                     format!("{words}: there is no account {id}, so it counts nothing"),
                     vec![format!("Name an account of the settings file, or a program's own login: {}", AgentKind::ALL.into_iter().filter_map(|k| AgentKind::of_default_login(k.word())).map(|k| k.word()).collect::<Vec<_>>().join(", "))],
                 );
@@ -624,10 +600,10 @@ fn budget_checks(settings: &Settings, user_home: Option<&Path>, data: &Path) -> 
                 _ => None,
             };
             match cannot {
-                None => check(name, Level::Ok, words, vec![]),
+                None => check(name, Status::Pass, words, vec![]),
                 Some(why) => check(
                     name,
-                    Level::Warn,
+                    Status::Warn,
                     format!(
                         "{words}: it may not be measurable, and then it stops nothing: {why}. Workroom works out no price of its own"
                     ),
@@ -665,7 +641,7 @@ fn key_accounts(settings: &Settings, user_home: Option<&Path>, data: &Path) -> V
         out.push(match crate::keys::status(data, id) {
             Ok(Some(held)) if held.bound == *bound => check(
                 "account key",
-                Level::Ok,
+                Status::Pass,
                 format!(
                     "{id}: a key is kept for {}, outside every sandbox",
                     bound.words()
@@ -674,7 +650,7 @@ fn key_accounts(settings: &Settings, user_home: Option<&Path>, data: &Path) -> V
             ),
             Ok(Some(held)) => check(
                 "account key",
-                Level::Warn,
+                Status::Warn,
                 format!(
                     "{id}: its key was set for {}, and the account now names {}; it is not used",
                     held.bound.words(),
@@ -684,7 +660,7 @@ fn key_accounts(settings: &Settings, user_home: Option<&Path>, data: &Path) -> V
             ),
             Ok(None) => check(
                 "account key",
-                Level::Warn,
+                Status::Warn,
                 format!(
                     "{id}: no key is set for {}; a task of it does not start",
                     bound.words()
@@ -693,7 +669,7 @@ fn key_accounts(settings: &Settings, user_home: Option<&Path>, data: &Path) -> V
             ),
             Err(why) => check(
                 "account key",
-                Level::Warn,
+                Status::Warn,
                 format!("{id}: {why}"),
                 vec![set],
             ),
@@ -702,7 +678,7 @@ fn key_accounts(settings: &Settings, user_home: Option<&Path>, data: &Path) -> V
     out.push(match (proxy::tls_config(more.as_deref()), &more) {
         (Ok((_, roots)), None) => check(
             "certificate authorities",
-            Level::Ok,
+            Status::Pass,
             format!(
                 "a key's place is checked against this machine's {} certificate authorities",
                 roots.system
@@ -712,7 +688,7 @@ fn key_accounts(settings: &Settings, user_home: Option<&Path>, data: &Path) -> V
         // Said every time: whoever sets it decides which servers a key is trusted to.
         (Ok((_, roots)), Some(file)) => check(
             "certificate authorities",
-            Level::Warn,
+            Status::Warn,
             format!(
                 "{EXTRA_ROOTS} is set: {} more certificate authorities from {} are trusted beside this machine's \
                  {}. A server one of them signed for is taken as a key's place",
@@ -727,7 +703,7 @@ fn key_accounts(settings: &Settings, user_home: Option<&Path>, data: &Path) -> V
         (Err(why), _) => check(
             "certificate authorities",
             // A warning, not a failure: it stops a key account's tasks and nothing else.
-            Level::Warn,
+            Status::Warn,
             format!("a key's place cannot be checked, so no key is sent: {why}"),
             vec![],
         ),
@@ -749,7 +725,7 @@ fn store_moved(set: &[(&str, String)]) -> Option<Check> {
     let named: Vec<String> = set.iter().map(|(n, v)| format!("{n}={v}")).collect();
     Some(check(
         "certificate store",
-        Level::Warn,
+        Status::Warn,
         format!(
             "{} is set: a key's place is checked against the certificate authorities there, in place of this \
              machine's own store",
@@ -760,10 +736,6 @@ fn store_moved(set: &[(&str, String)]) -> Option<Check> {
             set.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(" and ")
         )],
     ))
-}
-
-pub fn blocking(checks: &[Check]) -> usize {
-    checks.iter().filter(|c| c.level == Level::Fail).count()
 }
 
 /// The checks as lines for a terminal.
@@ -777,29 +749,17 @@ pub fn render(checks: &[Check]) -> String {
         .unwrap_or(0)
         .max(14);
     for c in checks {
-        let word = match c.level {
-            Level::Ok => "ok  ",
-            Level::Warn => "warn",
-            Level::Fail => "FAIL",
+        let word = match c.status {
+            Status::Pass => "ok  ",
+            Status::Warn => "warn",
+            Status::Fail => "FAIL",
         };
-        text.push_str(&format!("  {word}  {:<width$} {}\n", c.name, c.said));
+        text.push_str(&format!("  {word}  {:<width$} {}\n", c.name, c.words));
         for line in &c.fix {
             text.push_str(&format!("          {line}\n"));
         }
     }
     text
-}
-
-pub fn as_json(checks: &[Check]) -> Value {
-    json!({
-        "ok": blocking(checks) == 0,
-        "checks": checks.iter().map(|c| json!({
-            "name": c.name,
-            "level": match c.level { Level::Ok => "ok", Level::Warn => "warn", Level::Fail => "fail" },
-            "said": c.said,
-            "fix": c.fix,
-        })).collect::<Vec<_>>(),
-    })
 }
 
 /// The sandbox program, beside this one.
@@ -836,13 +796,13 @@ fn install_checks(checks: &[Check]) -> Vec<Check> {
             Some(p) if p == *this => {}
             Some(p) => out.push(check(
                 "install",
-                Level::Warn,
+                Status::Warn,
                 format!("`workroom` on PATH is {}, not this one ({})", p.display(), this.display()),
                 vec!["Two copies can differ in version; keep one, or call this one by its path.".into()],
             )),
             None => out.push(check(
                 "install",
-                Level::Warn,
+                Status::Warn,
                 format!("{dir} is not on PATH, so `workroom` alone is not found"),
                 vec![
                     format!("Add it: export PATH=\"{dir}:$PATH\"  (and the same line in ~/.profile)"),
@@ -853,15 +813,15 @@ fn install_checks(checks: &[Check]) -> Vec<Check> {
     }
     let service = crate::service::summary("workroom");
     if let Some(s) = &service {
-        let ours = s.said.contains(": active");
+        let ours = s.words.contains(": active");
         if ours
             && checks
                 .iter()
-                .any(|c| c.name == "port" && c.level == Level::Warn)
+                .any(|c| c.name == "port" && c.status == Status::Warn)
         {
             out.push(check(
                 "port",
-                Level::Ok,
+                Status::Pass,
                 "taken by the Workroom service, as it should be",
                 vec![],
             ));
@@ -912,7 +872,7 @@ pub fn main(args: &[String]) -> ExitCode {
     checks.extend(more);
     let n = blocking(&checks);
     if json_out {
-        println!("{:#}", as_json(&checks));
+        println!("{:#}", crate::checks::list_json(&checks));
     } else {
         println!("workroom doctor\n");
         print!("{}", render(&checks));
@@ -952,21 +912,21 @@ mod tests {
     fn a_sign_in_that_is_none_on_purpose_is_no_warning() {
         let meant = sign_in_check(None, Some("none"));
         assert!(
-            meant.level == Level::Ok && meant.said.contains("as your settings say"),
+            meant.status == Status::Pass && meant.words.contains("as your settings say"),
             "{}",
-            meant.said
+            meant.words
         );
         // Nothing set and nothing found is still worth a word, and so is a file that was named and is gone.
-        assert!(sign_in_check(None, None).level == Level::Warn);
-        assert!(sign_in_check(None, Some("")).level == Level::Warn);
+        assert!(sign_in_check(None, None).status == Status::Warn);
+        assert!(sign_in_check(None, Some("")).status == Status::Warn);
         let gone = sign_in_check(
             Some(Path::new("/nonexistent/sign-in.json")),
             Some("/nonexistent/sign-in.json"),
         );
         assert!(
-            gone.level == Level::Warn && gone.said.contains("is not there"),
+            gone.status == Status::Warn && gone.words.contains("is not there"),
             "{}",
-            gone.said
+            gone.words
         );
     }
 
@@ -975,11 +935,11 @@ mod tests {
         assert!(store_moved(&[]).is_none());
         let said = store_moved(&[("SSL_CERT_FILE", "/etc/other/roots.pem".into())]).unwrap();
         assert!(
-            said.level == Level::Warn
+            said.status == Status::Warn
                 && said
-                    .said
+                    .words
                     .contains("SSL_CERT_FILE=/etc/other/roots.pem is set")
-                && said.said.contains("in place of this machine's own store")
+                && said.words.contains("in place of this machine's own store")
                 && said.fix[0].contains("without SSL_CERT_FILE"),
             "{said:?}"
         );
@@ -988,14 +948,14 @@ mod tests {
     #[test]
     fn a_failure_is_shown_with_its_fix_and_counted() {
         let checks = vec![
-            check("git", Level::Ok, "git version 2.43.0", vec![]),
+            check("git", Status::Pass, "git version 2.43.0", vec![]),
             check(
                 "socat",
-                Level::Fail,
+                Status::Fail,
                 "socat is not installed",
                 vec!["sudo apt-get install socat".into()],
             ),
-            check("systemd", Level::Warn, "no systemd user session", vec![]),
+            check("systemd", Status::Warn, "no systemd user session", vec![]),
         ];
         assert_eq!(blocking(&checks), 1);
         let text = render(&checks);
@@ -1005,9 +965,9 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("warn  systemd"), "{text}");
-        let j = as_json(&checks);
+        let j = crate::checks::list_json(&checks);
         assert_eq!(j["ok"], false);
-        assert_eq!(j["checks"][1]["level"], "fail");
+        assert_eq!(j["checks"][1]["status"], "fail");
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -1036,8 +996,8 @@ mod tests {
         let checks = machine(&dir.join("workroom-fence"), &at);
         for name in ["git", "bubblewrap", "socat", "sandbox"] {
             assert_eq!(
-                find(&checks, name).level,
-                Level::Fail,
+                find(&checks, name).status,
+                Status::Fail,
                 "{name}: {}",
                 render(&checks)
             );
@@ -1079,8 +1039,8 @@ mod tests {
         let checks = machine(&fence, &at);
         let sandbox = find(&checks, "sandbox");
         if fence.is_file() {
-            assert_eq!(sandbox.level, Level::Fail, "{}", render(&checks));
-            assert!(sandbox.said.contains("uid map"), "{}", sandbox.said);
+            assert_eq!(sandbox.status, Status::Fail, "{}", render(&checks));
+            assert!(sandbox.words.contains("uid map"), "{}", sandbox.words);
             assert!(
                 sandbox.fix.join("\n").contains("/etc/apparmor.d/bwrap"),
                 "{:?}",

@@ -33,7 +33,12 @@ export const agentName = (role?: string) => (role === "reviewer" ? "Reviewer" : 
 // failed leaves the task waiting too, with nothing new to finish.
 // A quick chat that answered is not waiting on the person as a task's work is.
 export const CHAT_IDLE: [string, string] = ["answered", ""];
-export const STATE_WORDS: Record<string, [string, string]> = { new: ["not started", ""], working: ["agent working", "info"], idle: ["ready for you", "warn"], merged: ["finished", "ok"], discarded: ["discarded", ""] };
+// The states Workroom keeps for a task, as the server stores and sends them (TaskState in task_state.rs, whose test
+// reads this line), and each in the page's words. A task is ready for the person when its turn has ended (idle).
+export const TASK_STATES = ["new", "working", "idle", "merged", "discarded"] as const;
+export type TaskState = (typeof TASK_STATES)[number];
+export const READY_STATE: TaskState = "idle";
+export const STATE_WORDS: Record<TaskState, [string, string]> = { new: ["not started", ""], working: ["agent working", "info"], idle: ["ready for you", "warn"], merged: ["finished", "ok"], discarded: ["discarded", ""] };
 // A turn its account's usage limit cut is not a failure: the account rests and Workroom starts the turn again by itself
 // at `resumes_at`. Nothing waits on the person meanwhile.
 export const isResting = (t: any) => t.state === "idle" && !!t.resumes_at;

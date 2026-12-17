@@ -18,12 +18,78 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - The README starts with a quick start, and names everything a build from source needs (a C compiler and `make`
   were missing).
 
+- Contributors: a task's states are one type, `TaskState` (`crates/workroom/src/task_state.rs`: `as_str`, `parse`,
+  `closed`, `step`), in place of the words written out in a dozen files; `workflows::builtin_step` is gone
+  (`TaskState::step`), and the database's move of tasks from before workflows is tested against it for every state.
+  The page names the states once (`TASK_STATES` in `lib/words.ts`, held to the type by a test), and its tab
+  notifications read the ready state from there. Stored and sent values do not change.
+- The page says every entry of the record in words, from the server's list of actions (`GET /api/record/actions`)
+  where it has no sentence of its own: about 70 actions it showed as their bare names until now (budgets, hooks,
+  schedules, workflows, team chats, queued messages, account keys, accounts, tools and more) read as sentences on the
+  Record page, a task's Record tab, the Overview's "What just happened", and the record list of a task's review, which
+  showed bare names only.
+- The record's actions are one list, `crates/workroom/src/record_actions.rs`: each action's name, its words, and
+  who writes it. It is printed in the new [docs/record.md](docs/record.md) and served at `GET /api/record/actions`
+  (new). A test fails when the program writes an action that is not in the list, when the list has one that nothing
+  writes (unless kept for the entries of earlier versions), or when a document names one that is not there; a debug
+  build also stops on an unlisted action at the moment it is written.
+- API change: `GET /api/agent-programs` gives `kinds`, and the `kinds` of `GET /api/accounts` (which had `kind`, `name`
+  and `login_dir_variable`) carry the same facts of each kind from `AgentKind` alone: `ways` an account of it reaches
+  its model (`signin`, `key`, `server`), `movable_login`, its usual `login_dir`, `needs_model_server` and its usual
+  `program`. The Accounts page reads them for which programs take a sign-in, a login folder or a model server, in
+  place of lists of its own; its Program menu now lists them in Workroom's order (Claude Code, Antigravity CLI,
+  Copilot CLI, then any ACP agent). Contributors: `AgentKind::ways`, `takes` and `movable_login`, and a test that the
+  account table of docs/agents.md names the same kinds.
+- The Agents page and Accounts work out each kind's own login once (`agents_page::kind_logins`, `probe`): the same
+  program, sign-in file and sign-in question, in the same words. On the Agents page a program's sign-in file is now
+  its own login's, not that of an account that happens to run it, and "the settings give agents no sign-in" is said
+  of the login every project runs, as Accounts says it; Accounts finds an account's program as the Agents page does
+  (`agent.program` for its kind before the one on PATH).
+- API change: `GET /api/agents` (and an organization's agents) names the words each choice of a named agent may take,
+  `messages` and `efforts` beside `modes`, and the Agents page builds its menus from them instead of lists of its own.
+  Saving a named agent now checks its `effort`, which Workroom took as any text until now: one of `low`, `medium`,
+  `high`, `xhigh`, `max`, a level its program has said it offers, or the level its file already names; another is
+  refused with 400. A file is still read with whatever level it names.
+- API change: every list of checks gives each check as one item, `{"name", "status", "words", "fix"}`, with `status`
+  `pass`, `warn` or `fail` and `fix` only when there is something to do. `GET /api/doctor`, `workroom doctor --json`
+  and `POST /api/projects/check` gave `{"name", "level", "said", "fix"}` with `level` `ok`, `warn` or `fail`; they now
+  give the new item, and the list also has its worst `status` beside `ok`. `GET /api/health` keeps the IETF draft's
+  shape (its `observedValue`, `observedUnit`, `time`, and `output` where it is not `pass`), and each of its checks now
+  also carries the same `name`, `words` and `fix`, `words` on a passing check too. `GET /api/record/verify` adds
+  `check`, the record's check in the same words as the health answer's `record:intact`. The terminal output of
+  `workroom doctor` is unchanged.
 - The page's setup has an account step, "Your accounts", after the machine's checks: it lists the logins, API keys and
   model servers agents can run as, says whether each can run a turn now, adds one with the Accounts page's own form, and
   picks what new work runs as (offering the account first when it is not offered). `workroom setup` says what new work
   runs as and lists the accounts of the file.
 - Contributors: the account form and the key form are in `web-app/src/pages/account-dialog.tsx`, and "Use for new
   work" is `runNewWorkAs` in `lib/accounts.ts`, for Accounts and setup alike.
+- API: one rule for refusals, written in docs/architecture.md ("The HTTP API's answers"). Every refusal is
+  `{"error": WORDS}`; a thing the path names that is not there is 404 and said one way, `there is no task 5` (before:
+  `no such entry in tasks: 5`), `there is no organization "news"`; a thing the body names that is not there is 400.
+  Changed: an id in the path that is not a number is 400 (was 404, `not an id: "nine"`); `POST /api/tasks` with a
+  `project_id` that is not there, a hook's or a budget allowance's `project_id` or `item`, the organization or
+  workflow given to a project, and `POST /api/orgs/ORG/prompts/remove` with a `path` that is not there are 400 (were
+  404); the account given to a workflow example says `there is no account "x"` as everywhere else. Whether an
+  organization is missing (404) or cannot be used (409) is no longer told from the words of its error. Every change
+  (a POST) answers `ok: true` beside what it changed: the settings requests (`POST /api/settings`,
+  `POST /api/projects/N/settings`, `POST /api/accounts/ID/offer`), sign-in, setup and sign-out among them, which did
+  not before. A named agent's id is still made from its name with `-2` when taken; every other id that is taken is
+  409.
+- API: a project's organization, workflow and intake word are keys of `POST /api/projects/N/settings`, which takes
+  `{"key", "value"}` or `{"key", "unset": true}` as for every project setting: `POST /api/projects/N/org` `{"org"}` is
+  now `{"key": "org", "value": ...}`, and `POST /api/projects/N/workflow` `{"workflow"}` is now
+  `{"key": "workflow", "value": ...}` (or `"unset": true` for the organization's default). Both old routes are gone;
+  this reverses the earlier choice of a route of their own for each, which wrote the same table of the settings file.
+  `intake` had no request at all and is new; its change is recorded as `project.intake`, the others keep
+  `project.org` and `project.workflow`. `GET /api/projects/N/settings` gives `intake` beside `org` and `workflow`.
+  `POST /api/settings` and the project's request read their body with one function, so both refuse a wrong body
+  with the same words.
+- API: named agents are read and written only under their organization, `/api/orgs/ORG/agents...` (`default` for the
+  built-in one). The alias `/api/agents`, `/api/agents/ID` and `/api/agents/ID/remove` is gone, and
+  `GET /api/agents?project=N` is now `GET /api/projects/N/agents`. This reverses the earlier choice of a short path
+  for the built-in organization: no other resource of an organization had one, and the page had to choose between
+  the two.
 - Contributors: the engine takes its locks through `engine::lock` everywhere, and the turn's clock is the record's.
 - Contributors: the ids of accounts, tools, named agents, organizations, workflows, hooks and budgets are checked by
   one function, `agent::slug::slug_ok`, with each kind's rule as before.

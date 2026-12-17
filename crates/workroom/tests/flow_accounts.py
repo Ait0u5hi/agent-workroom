@@ -53,7 +53,7 @@ def accounts(base, others):
         seen = h.ok("POST", "/api/projects/check", {"path": str(me / "logins")})
         check(status == 400 and "login folder" in said.get("error", "") and not (me / "logins" / ".git").exists()
               and status2 == 400 and "login folder" in said2.get("error", "")
-              and seen["checks"][0]["name"] == "login" and seen["checks"][0]["level"] == "fail",
+              and seen["checks"][0]["name"] == "login" and seen["checks"][0]["status"] == "fail",
               "a folder that holds an account's login folder, or lies in one, is not made a project, nor a repository",
               str(said) + str(said2) + str(seen["checks"][:1]))
         shutil.rmtree(under)
@@ -86,8 +86,15 @@ def accounts(base, others):
         progs = {a["kind"]: a for a in h.ok("GET", "/api/agent-programs")["agents"]}
         subprocess.run([WORKROOM, "config", "unset", "agent.login_file"], env=cenv, check=True, capture_output=True)
         check(hid["claude"]["signed_in"] == "no" and hid["claude"]["sign_in_hidden"] is True and "login_file" in (hid["claude"]["sign_in_unknown_why"] or "")
-              and hid["b"]["signed_in"] == "yes" and hid["b"]["sign_in_hidden"] is False and progs["claude"]["sign_in"]["signed_in"] is False,
-              "with agent.login_file none the default login is said to give agents no sign-in, on Accounts and Agents", json.dumps(hid["claude"])[:400] + json.dumps(progs["claude"].get("sign_in"))[:200])
+              and hid["b"]["signed_in"] == "yes" and hid["b"]["sign_in_hidden"] is False and progs["claude"]["sign_in"]["signed_in"] is False
+              and progs["claude"]["sign_in"]["why"] == hid["claude"]["sign_in_unknown_why"],
+              "with agent.login_file none the default login is said to give agents no sign-in, on Accounts and Agents in the same words", json.dumps(hid["claude"])[:400] + json.dumps(progs["claude"].get("sign_in"))[:200])
+        facts = {k["kind"]: k for k in h.ok("GET", "/api/agent-programs")["kinds"]}
+        check(h.ok("GET", "/api/accounts")["kinds"] == h.ok("GET", "/api/agent-programs")["kinds"] and list(facts) == ["claude", "antigravity", "copilot", "hermes", "acp"]
+              and facts["claude"]["ways"] == ["signin", "key", "server"] and facts["hermes"]["ways"] == ["server"] and facts["hermes"]["needs_model_server"] is True
+              and [k for k, f in facts.items() if f["movable_login"]] == ["claude", "copilot"] and facts["copilot"]["login_dir"] == "~/.copilot"
+              and facts["acp"]["program"] is None and facts["antigravity"]["program"] == "agy",
+              "Agents and Accounts give the same facts of every kind, which the page reads instead of lists of its own", json.dumps(facts)[:600])
         os.rename(second, second.with_name("away"))
         gone = {a["id"]: a for a in h.ok("GET", "/api/accounts")["accounts"]}
         check(gone["b"]["signed_in"] == "no" and gone["b"]["sign_in_file_there"] is False and gone["claude"]["signed_in"] == "yes",

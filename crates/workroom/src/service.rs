@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use fence::session::SYSTEMCTL;
 
-use crate::doctor::{self, Level};
+use crate::doctor::{self, Status};
 use crate::settings::{self, Settings};
 
 const JOURNALCTL: &str = "/usr/bin/journalctl";
@@ -414,7 +414,7 @@ fn install(w: &Words) -> Result<bool, String> {
     }
     let blocking: Vec<_> = checks
         .iter()
-        .filter(|c| c.level == Level::Fail || (c.name == "port" && c.level == Level::Warn))
+        .filter(|c| c.status == Status::Fail || (c.name == "port" && c.status == Status::Warn))
         .cloned()
         .collect();
     if !blocking.is_empty() {
@@ -542,19 +542,19 @@ pub fn summary(name: &str) -> Option<doctor::Check> {
     Some(match (&reach, active.as_str()) {
         (Err(why), _) => doctor::check(
             "service",
-            Level::Warn,
+            Status::Warn,
             format!("{unit} is installed, but {why}"),
             vec![],
         ),
         (_, "active") if !lingering && enabled == "enabled" => {
-            doctor::check("service", Level::Warn, said, linger_lines())
+            doctor::check("service", Status::Warn, said, linger_lines())
         }
         (_, "active" | "activating" | "reloading") => {
-            doctor::check("service", Level::Ok, said, vec![])
+            doctor::check("service", Status::Pass, said, vec![])
         }
         _ => doctor::check(
             "service",
-            Level::Warn,
+            Status::Warn,
             said,
             vec![
                 format!("See why: workroom service logs{}", name_flag(name)),
@@ -590,7 +590,7 @@ fn status(w: &Words) -> Result<bool, String> {
             }
         }
     }
-    Ok(check.level == Level::Ok)
+    Ok(check.status == Status::Pass)
 }
 
 fn pass_on(verb: &str, w: &Words) -> Result<bool, String> {
@@ -630,10 +630,7 @@ mod tests {
     #[test]
     fn the_unit_runs_this_program_with_the_environment_it_was_given() {
         let env = vec![
-            (
-                "PATH".to_string(),
-                "/opt/a/.local/bin:/usr/bin".to_string(),
-            ),
+            ("PATH".to_string(), "/opt/a/.local/bin:/usr/bin".to_string()),
             ("WORKROOM_PORT".to_string(), "7481".to_string()),
         ];
         let text = unit_text(Path::new("/opt/a/.local/bin/workroom"), &env);
