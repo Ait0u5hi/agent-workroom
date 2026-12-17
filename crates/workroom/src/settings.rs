@@ -111,7 +111,7 @@ pub const KEYS: [(&str, &str, &str); 22] = [
     (
         "home",
         "WORKROOM_HOME",
-        "the data folder (default ~/.local/share/workroom)",
+        "the data folder (default $XDG_DATA_HOME/workroom, else ~/.local/share/workroom)",
     ),
     (
         "host",

@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `workroom config` and the Settings page say where the data folder is by default as Workroom looks for it:
+  `$XDG_DATA_HOME/workroom`, else `~/.local/share/workroom`.
 - `messages.reach` takes only `project`, `family` or `off`: `workroom config set` and the Settings page refuse another
   word, as they do for the other settings with words to choose. Until now such a word was saved, and read as `off`.
 - `agent.default` says what new work runs as when nobody chooses: a task, a quick chat, a webhook's, a schedule's or
