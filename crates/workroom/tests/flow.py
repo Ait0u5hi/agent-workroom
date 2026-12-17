@@ -3673,6 +3673,35 @@ def step_options(base, others):
               and [(n["step"], n["turn"], n["chars"]) for n in notes] == [("make", turns[0]["id"], 35), ("judge", turns[1]["id"], 30), ("remake", turns[2]["id"], 19), ("rejudge", turns[3]["id"], 21)]
               and all(len(n["text_sha256"]) == 64 for n in notes) and "Nothing left to find." not in h.task(sh)["task"]["flow"] and "The command `" not in h.task(sh)["task"]["flow"],
               "the item's note is the last message of its last finished turn, with the step, the agent, the turn and the commit; the record has each note's hash, and the task's own row, which every list of tasks carries, does not hold the note or the command's output", json.dumps({"note": note, "notes": notes})[:700])
+
+        # --- A turn that only reads, cut off by a stop of Workroom: the next start brings nothing of it back and
+        # commits nothing, as its end would not have. Here a file a person left in the worktree meanwhile, which
+        # bringing work back would have committed in the agent's name, stays where it is, not committed.
+        prompt("peek.md", "say peeking\nsleep 120\noutcome done\n")
+        add(workflow_yaml("peeks", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("peek", "Peeking", "active", agent="reader", prompt="prompts/peek.md", access="read",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "end"}),
+            step_yaml("end", "End", "done")))
+        pk = new("Peeked at", "peeks")
+        move(pk, "peek")
+        v = h.wait(pk, lambda v: any(t["state"] == "running" for t in v["turns"]) and "peeking" in says(v), secs=60)
+        wt = pathlib.Path(v["task"]["worktree"])
+        sid = v["turns"][0]["session_id"]
+        before = head(wt)
+        (wt / "by-the-person.txt").write_text("not for the agent to commit\n")
+        h.kill()
+        h.start()
+        v = h.wait(pk, lambda v: v["turns"][0]["state"] != "running" and rested(v), secs=60)
+        recovered = entries(pk, "workroom.recover")
+        work = h.home / "sessions" / f"s{sid}" / "work"
+        check(v["turns"][0]["state"] == "interrupted" and v["turns"][0]["commit_sha"] == "" and head(wt) == before
+              and git(wt, "status", "--porcelain").strip() == "?? by-the-person.txt"
+              and len(recovered) == 1 and recovered[0]["detail"]["read_only"] is True and recovered[0]["detail"]["recovered_commit"] == ""
+              and not (work.exists() and any(work.iterdir())),
+              "a turn that only reads and was cut off by a stop of Workroom brings nothing back at the next start and commits nothing: its copy is removed",
+              json.dumps({"turn": v["turns"][0], "head": [before, head(wt)], "status": git(wt, "status", "--porcelain"),
+                          "recover": [e["detail"] for e in recovered]})[:700])
         h.kill(signal.SIGTERM)
     except Exception as e:
         import traceback

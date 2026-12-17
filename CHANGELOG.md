@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A turn that only reads the work (`access: read`) and was cut off by a stop of Workroom no longer has anything
+  brought back and committed at the next start. Before, the start's recovery copied out its work copy and committed
+  whatever was uncommitted in the worktree, in the agent's name.
 - An account added on the Accounts page is offered for new tasks at once, as most tools list a login once it is added;
   "Offer it for new tasks" in the Add dialog turns that off, and each row has an "Offered for new tasks" switch (both
   write `agent.kinds`, and "Before you start" asks again when it widens what runs). A model server you add is no

@@ -152,7 +152,9 @@ it was before. What is promised of them:
   login folder and `/tmp` stay writable, as its program needs them. At the end of the turn nothing is copied out
   of the sandbox and nothing is committed: the code that brings work back and commits it is not run, and the
   sandbox with its copy is removed, so no later turn brings it back either (the record has `work.read_only`
-  with the commit the branch stayed at, and `session.sandbox` says `work: read-only`). And a request to change
+  with the commit the branch stayed at, and `session.sandbox` says `work: read-only`). The same holds when
+  Workroom stopped while such a turn ran: the turn's row says it only read (`turns.read_only`), and the start after
+  empties its work copy and brings nothing back (`workroom.recover` has `read_only: true`). And a request to change
   a file, or to run a command that does more than read (`reading::only_reads`), is refused before the person's
   rules and grants are asked; a mode that accepts edits without asking does not apply. The project's
   instructions (its `CLAUDE.md`, which Workroom hands to Claude Code) are given to such a turn as the file was at

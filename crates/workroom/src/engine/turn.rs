@@ -142,8 +142,8 @@ impl Engine {
             budget.take_allowed(c)?;
             let id = db::insert(
                 c,
-                "INSERT INTO turns (session_id, prompt, state, started_ts, head_start) VALUES (?1, ?2, 'running', ?3, ?4)",
-                params![sid, text, now(), head],
+                "INSERT INTO turns (session_id, prompt, state, started_ts, head_start, read_only) VALUES (?1, ?2, 'running', ?3, ?4, ?5)",
+                params![sid, text, now(), head, read_only],
             )?;
             db::exec(c, "UPDATE sessions SET state = 'running' WHERE id = ?1", params![sid])?;
             super::task_state(c, task_id, "working", "")?;

@@ -341,6 +341,8 @@ starts while the item is in the step gets the item's work to read and nothing to
   tool or command tries. The folder is a copy of the item's worktree as it was when the turn started.
 - Nothing comes back. When the turn ends, no file is copied out of the sandbox and nothing is committed, so the
   item's branch is where it was; the sandbox and its copy are removed. The step after it starts from the branch.
+  The same when Workroom is stopped while the turn runs: at the next start its copy is removed, and nothing of it
+  is brought back.
 - A request to change a file is refused, and so is a command that does more than read (listing, reading,
   searching); a command that only reads, and every other tool, is decided by your rules as in any turn. A named
   agent whose mode accepts edits accepts none here.
