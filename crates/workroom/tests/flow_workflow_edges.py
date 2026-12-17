@@ -14,7 +14,7 @@ def workflow_edges(base, others):
         (root / "agents" / "builder.md").write_text("---\nname: Builder\nkind: claude\nmodel: opus\n---\nbuild-rule\n")
         h = Workroom(base / "h-we", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
         pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-we"))})["id"]
-        new = lambda title, workflow, prompt="say hi": h.ok("POST", "/api/tasks", {"project_id": pa, "title": title, "prompt": prompt, "workflow": workflow})["id"]
+        new = lambda title, workflow, prompt="say hi": h.new_task(pa, prompt, title=title, workflow=workflow)
         # A move by hand while the workflow still finishes what followed a turn is refused with "wait for it": the view
         # can say the task is at rest a moment before the workflow takes the turn's end up. Wait, as a person would.
         def move(task, step):

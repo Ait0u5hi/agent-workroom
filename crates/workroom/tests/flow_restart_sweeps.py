@@ -20,13 +20,12 @@ def restart_sweeps(base, others):
                                    step_yaml("all-done", "All done", "done"))):
             h.ok("POST", "/api/orgs/default/workflows", {"text": text})
         at = lambda step: (lambda v: v["task"]["step"] == step and rested(v))
-        p = h.ok("POST", "/api/tasks", {"project_id": pa, "title": "Fans out", "prompt": "say hi", "workflow": "fan"})["id"]
+        p = h.new_task(pa, "say hi", title="Fans out", workflow="fan")
         kids = [k["id"] for k in h.wait(p, at("gather"))["workflow"]["children"]]
         h.ok("POST", f"/api/tasks/{kids[0]}/move", {"step": "closed"})
 
         def started(title):
-            tid = h.ok("POST", "/api/tasks", {"project_id": pa, "title": title, "prompt": "say ready"})["id"]
-            h.ok("POST", f"/api/tasks/{tid}/start")
+            tid = h.new_task(pa, "say ready", title=title, start=True)
             return tid
         asker, asked, noted = started("Asks"), started("Is asked"), started("Is told")
         for t in (asker, asked, noted):

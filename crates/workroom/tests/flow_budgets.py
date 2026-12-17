@@ -27,8 +27,7 @@ def budgets(base, others):
             return h.wait(task, idle)
 
         # The meter: one row a turn, with what the program reported and nothing worked out.
-        t = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Metered", "prompt": "say hi"})["id"]
-        h.ok("POST", f"/api/tasks/{t}/start")
+        t = h.new_task(project, "say hi", title="Metered", start=True)
         v = h.wait(t, idle)
         rows = meter()
         r = rows[0] if rows else {}
@@ -138,7 +137,7 @@ def budgets(base, others):
             step_yaml("todo", "To do", "backlog"),
             step_yaml("build", "Building", "active", on={"enter": ["start_agent"]}),
             step_yaml("finished", "Finished", "done"))})
-        w = h.ok("POST", "/api/tasks", {"project_id": project, "title": "By a workflow", "prompt": "say built", "workflow": "auto"})["id"]
+        w = h.new_task(project, "say built", title="By a workflow", workflow="auto")
         h.ok("POST", f"/api/tasks/{w}/move", {"step": "build"})
         v = h.wait(w, lambda v: v["workflow"]["waiting"] and rested(v))
         flags = h.entries("workflow.flag", task=w)
@@ -198,14 +197,13 @@ def budgets(base, others):
 
         # A budget for each item, in turns: each item is counted alone.
         h.ok("POST", "/api/budgets", {"id": "per-item", "scope": "item", "measure": "turns", "limit": 2, "period": "total", "warn_at": 100})
-        one = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Two turns", "prompt": "say one"})["id"]
-        h.ok("POST", f"/api/tasks/{one}/start"); h.wait(one, idle)
+        one = h.new_task(project, "say one", title="Two turns", start=True)
+        h.wait(one, idle)
         say(one, "say two")
         status, said = h.call("POST", f"/api/tasks/{one}/prompt", {"text": "say three"})
         check(status == 409 and "the budget per-item" in said["error"] and "2 turns of 2 turns" in said["error"] and "each item" in said["error"],
               "a budget for each item refuses the item's third turn at a limit of two", str(said))
-        two = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Another", "prompt": "say one"})["id"]
-        h.ok("POST", f"/api/tasks/{two}/start")
+        two = h.new_task(project, "say one", title="Another", start=True)
         check(len(h.wait(two, idle)["turns"]) == 1, "another item has its own count")
         status, said = h.call("POST", "/api/budgets/per-item/allow", {"turns": 1})
         check(status == 400 and "item" in said.get("error", ""), "an allowance for a budget of each item must name the item", str(said))
@@ -235,8 +233,7 @@ def budgets(base, others):
         check([c["status"] for c in lines] == ["pass", "warn"] and lines[0]["words"].startswith("org-usd: $50.00 this month for org:default")
               and "fix" not in lines[0] and "other-usd" in lines[1]["words"] and "stops nothing" in lines[1]["words"] and "turns" in lines[1]["fix"][0],
               "`workroom doctor` lists the budgets and warns of the one that may not be measurable", str(lines))
-        o = h.ok("POST", "/api/tasks", {"project_id": project, "title": "On ACP", "prompt": "say hi", "kind": "other"})["id"]
-        h.ok("POST", f"/api/tasks/{o}/start")
+        o = h.new_task(project, "say hi", title="On ACP", kind="other", start=True)
         v = h.wait(o, idle)
         told = [n for n in notes(v) if n["budget"].get("unmeasured") == "other-usd"]
         e = [x for x in h.entries("budget.unmeasured", task=o) if x["detail"]["budget"] == "other-usd"]
@@ -262,8 +259,8 @@ def budgets(base, others):
               and usage["other"]["input_tokens"] is None and usage["claude"]["turns_without_cost"] == 0,
               "a budget that also counts other accounts keeps its number and names what it could not measure beside it", str(ob)[:400] + str(usage["other"]))
         # A cost in another unit is not dollars and is not converted. A cost in dollars is metered, and then the budget holds.
-        c = h.ok("POST", "/api/tasks", {"project_id": project, "title": "In credits", "prompt": "cost 3 credits", "kind": "other"})["id"]
-        h.ok("POST", f"/api/tasks/{c}/start"); h.wait(c, idle)
+        c = h.new_task(project, "cost 3 credits", title="In credits", kind="other", start=True)
+        h.wait(c, idle)
         r = meter(f"task_id = {c}")[0]
         check(r["cost_usd"] is None and "a cost in credits, not in US dollars" in r["no_cost"], "a cost reported in another unit is kept as unknown, with the unit named", str(r))
         v = say(o, "cost 0.004")
@@ -308,8 +305,7 @@ def budgets(base, others):
         h.ok("POST", f"/api/projects/{pn}/settings", {"key": "agent.egress", "value": "example.com:443"})
         h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
         h.ok("POST", "/api/budgets", {"id": "net-item", "scope": "item", "measure": "turns", "limit": 1, "period": "total", "warn_at": 100})
-        n = h.ok("POST", "/api/tasks", {"project_id": pn, "title": "On the network", "prompt": "say one"})["id"]
-        h.ok("POST", f"/api/tasks/{n}/start")
+        n = h.new_task(pn, "say one", title="On the network", start=True)
         v = h.wait(n, idle)
         h.ok("POST", "/api/budgets/net-item/allow", {"turns": 1, "item": n})
         left = lambda: next(i for i in budget("net-item")["items"] if i["item"] == n)["allowed_turns_left"]

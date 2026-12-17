@@ -120,7 +120,7 @@ def api_keys(base, others):
         h.ok("POST", "/api/consent", {"hash": c["hash"]})
 
         # Without a key its task does not start.
-        tk = h.ok("POST", "/api/tasks", {"project_id": project, "title": "With a key", "prompt": "model hello", "kind": "gate"})["id"]
+        tk = h.new_task(project, "model hello", title="With a key", kind="gate")
         status, said = h.call("POST", f"/api/tasks/{tk}/start")
         check(status == 409 and "has no key" in said.get("error", "") and "workroom config account gate key" in said.get("error", ""),
               "a task of a key account with no key does not start, and is told how to set one", f"{status} {said}"[:400])
@@ -164,8 +164,7 @@ def api_keys(base, others):
                 f"plain https://127.0.0.1:{server.port}/v1/models", f"plain http://127.0.0.1:{other.port}/v1/models"]
         prompt = "\n".join(["model hello", "modelstream hello"] + [f"env {n}" for n in envs]
                            + [f"findrev {key[::-1]}", f"findrev {second[::-1]}", f"findrev {placeholder[::-1]}"] + ways)
-        tk = h.ok("POST", "/api/tasks", {"project_id": project, "title": "With a key", "prompt": prompt, "kind": "gate"})["id"]
-        h.ok("POST", f"/api/tasks/{tk}/start")
+        tk = h.new_task(project, prompt, title="With a key", kind="gate", start=True)
         vk = h.wait(tk, idle, secs=90)
         said = says(vk)
         check("model said: pong from the place with a key" in said, "a task on the key account reaches its place and gets its answer", str(said)[:500])
@@ -264,8 +263,7 @@ def api_keys(base, others):
         h2.start(); others.append(h2)
         h2.ok("POST", "/api/accounts/gate/key", {"key": key})
         before = len(server.asked)
-        tu = h2.ok("POST", "/api/tasks", {"project_id": project, "title": "Not trusted", "prompt": "model hello", "kind": "gate"})["id"]
-        h2.ok("POST", f"/api/tasks/{tu}/start")
+        tu = h2.new_task(project, "model hello", title="Not trusted", kind="gate", start=True)
         vu = h2.wait(tu, idle)
         net = record_of(h2, tu, "turn.end")[-1]["network"]
         check(any(x.startswith("model server not reached") for x in says(vu)) and len(server.asked) == before

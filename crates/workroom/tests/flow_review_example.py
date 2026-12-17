@@ -22,7 +22,7 @@ def review_example(base, others):
         h = Workroom(base / "h-rv", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
         pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-rv"))})["id"]
         at = lambda step: (lambda v: v["task"]["step"] == step and rested(v))
-        new = lambda title: h.ok("POST", "/api/tasks", {"project_id": pa, "title": title, "prompt": "Add the file.", "workflow": "build-and-review"})["id"]
+        new = lambda title: h.new_task(pa, "Add the file.", title=title, workflow="build-and-review")
 
         # The files as they are shipped: read whole, nothing wrong, nothing to warn of.
         listed = {w["id"]: w for w in h.ok("GET", "/api/orgs/default/workflows")["workflows"]}
@@ -40,8 +40,8 @@ def review_example(base, others):
                    ("approval", "finished", "approve", "outcome"), ("approval", "build", "changes", "outcome"), ("review", "needs-me", "", "on_cap")} <= edges,
               "the example review workflow, copied into an organization's folder with its prompts and agents, is read whole with nothing wrong and nothing to warn of",
               json.dumps({"listed": listed.get("build-and-review"), "edges": sorted(edges)})[:900])
-        simple = h.ok("POST", "/api/tasks", {"project_id": pa, "title": "No review", "prompt": "writenow plain.txt x"})["id"]
-        h.ok("POST", f"/api/tasks/{simple}/start"); h.wait(simple, idle)
+        simple = h.new_task(pa, "writenow plain.txt x", title="No review", start=True)
+        h.wait(simple, idle)
         time.sleep(0.5)
         v = h.task(simple)
         check(len(v["sessions"]) == 1 and len(v["turns"]) == 1 and v["task"]["state"] == "idle" and h.entries("workflow.action", task=simple) == []

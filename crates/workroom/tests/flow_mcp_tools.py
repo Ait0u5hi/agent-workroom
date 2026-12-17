@@ -88,7 +88,7 @@ def mcp_tools(base, others):
               and "Tool (MCP server) echo" in ctext and str(server) in ctext and url in ctext and f"adds 127.0.0.1:{port} to the network" in ctext
               and "Tool (MCP server) other" in ctext,
               "\"Before you start\" asks again and names each tool, its program or its address", str(c["changed"]) + ctext[:500])
-        early = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Early", "prompt": "mcp"})["id"]
+        early = h.new_task(project, "mcp", title="Early")
         status, said = h.call("POST", f"/api/tasks/{early}/start")
         check(status == 409, "no agent starts until the text with the tools is accepted", str(said))
         h.ok("POST", "/api/consent", {"hash": c["hash"]})
@@ -177,8 +177,7 @@ def mcp_tools(base, others):
 
         # A rule that refuses other tools refuses an MCP tool's call too.
         h.ok("POST", "/api/settings", {"key": "rules.other_tools", "value": "deny"})
-        t = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Refused", "prompt": "mcpcall echo env FAKE_MCP_GREETING", "agent": "with-tools"})["id"]
-        h.ok("POST", f"/api/tasks/{t}/start")
+        t = h.new_task(project, "mcpcall echo env FAKE_MCP_GREETING", title="Refused", agent="with-tools", start=True)
         v = h.wait(t, idle)
         check(any("not allowed to use the tool" in x for x in says(v)) and not any("tool said" in x for x in says(v))
               and any(e["kind"] == "answer" and e["data"]["by"] == "rule" and e["data"]["decision"] == "deny" for e in v["events"]),
@@ -279,8 +278,7 @@ def mcp_tools(base, others):
                                                 "WORKROOM_AGENT_EGRESS": "example.com:443"})
         hs.start(); others.append(hs)
         ps = hs.ok("POST", "/api/projects", {"path": str(repo)})["id"]
-        t = hs.ok("POST", "/api/tasks", {"project_id": ps, "title": "Slow", "prompt": "mcp", "agent": "acp-tools"})["id"]
-        hs.ok("POST", f"/api/tasks/{t}/start")
+        t = hs.new_task(ps, "mcp", title="Slow", agent="acp-tools", start=True)
         hs.wait(t, lambda v: any("Sandbox ready" in e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"))
         cfg.write_text(kept.replace(f'[mcp.far]\nurl = "{url}"\n', ""))
         v = hs.wait(t, lambda v: v["task"]["state"] != "working")

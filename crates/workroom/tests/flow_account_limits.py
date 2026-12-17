@@ -11,11 +11,9 @@ def account_limits(base, others):
         home, repo = base / "h-limit", new_repo(base / "repo-limit")
         h = Workroom(home).start(); others.append(h)
         project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
-        t3 = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Talks later", "prompt": "say first"})["id"]
-        h.ok("POST", f"/api/tasks/{t3}/start")
+        t3 = h.new_task(project, "say first", title="Talks later", start=True)
         h.wait(t3, lambda v: idle(v) and v["turns"])
-        t = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Cut by the limit", "prompt": "limit 12\nwritenow after.txt ok"})["id"]
-        h.ok("POST", f"/api/tasks/{t}/start")
+        t = h.new_task(project, "limit 12\nwritenow after.txt ok", title="Cut by the limit", start=True)
         v = h.wait(t, lambda v: idle(v) and v["turns"])
         rest = record_of(h, t, "account.rest")
         notes = [e["data"]["text"] for e in v["events"] if e["kind"] == "note"]
@@ -26,7 +24,7 @@ def account_limits(base, others):
         row = [a for a in h.ok("GET", "/api/accounts")["accounts"] if a["id"] == account]
         check(row and row[0]["resting_until"] == rest[0]["until"] and row[0]["resting_kind"] == "five_hour",
               "the account shows until when it rests", str(row[:1]))
-        t2 = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Waits", "prompt": "say hello"})["id"]
+        t2 = h.new_task(project, "say hello", title="Waits")
         status, said = h.call("POST", f"/api/tasks/{t2}/start")
         check(status == 409 and "rests until" in said.get("error", "") and not h.task(t2)["turns"],
               "no other turn starts on the resting account, and the refusal says until when", str(said))
