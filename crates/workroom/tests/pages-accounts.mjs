@@ -14,7 +14,24 @@ const press = async (words, within = "[data-slot=dialog-content], [data-slot=ale
 };
 const dialogText = () => b.text("[data-slot=dialog-content]");
 const noDialog = () => b.until("!document.querySelector('[data-slot=dialog-content]')", "the dialog to close");
+// The menu's Allow more turns, by its words.
+const ALLOW_ITEM = "[...document.querySelectorAll('[role=menuitem]')].find((e) => e.innerText.trim() === 'Allow more turns')";
+// The row menu of a budget, opened as a finger opens it.
+const budgetMenu = async (id) => {
+  await b.evaluate(`document.querySelector('#budget-list li[data-budget=${id}]').scrollIntoView({ block: 'center' })`); await sleep(300);
+  await b.tap(`#budget-list li[data-budget=${id}] button[aria-label^='More for']`);
+  await b.wait(`#budget-edit-${id}`, 5000);
+};
 try {
+  // A budget of each item, before any turn has run: there is no item to let past it, so its menu offers no "Allow
+  // more turns" (which could only have sent item 0).
+  await post("/api/budgets", { id: "each-item", scope: "item", measure: "turns", limit: "5", period: "day" });
+  await w.open("usage");
+  await b.wait("#budget-list li[data-budget=each-item]", 20000);
+  await budgetMenu("each-item");
+  ok(!(await b.evaluate(`!!${ALLOW_ITEM}`)), "a budget of each item with no item counted yet offers no Allow more turns", await b.text("[role=menu]"));
+  await b.key("Escape"); await sleep(300);
+
   // ---------------------------------------------------------------------------------------------- accounts
   await w.open("accounts");
   await b.wait("#account-list li[data-account=claude]", 20000);
@@ -111,6 +128,18 @@ try {
   ok(bud && bud.scope === "org:default" && bud.measure === "turns" && bud.limit === 25 && bud.period === "day", "a budget added through the page is in GET /api/budgets", JSON.stringify(bud));
   await b.wait("#budget-list li[data-budget=default-day]");
   ok(/Within limit/.test(await b.text("#budget-list li[data-budget=default-day]")), "the budget is listed with its meter and state");
+  // Allow more turns on a budget of each item: an item must be chosen, and nothing is sent until it is.
+  await budgetMenu("each-item");
+  await b.until(`!!${ALLOW_ITEM}`, "Allow more turns in the menu");
+  await b.evaluate(`${ALLOW_ITEM}.click()`); await b.wait("#allow-form", 5000);
+  await b.click("#allow-form-save");
+  const left = async () => (await get("/api/budgets")).budgets.find((x) => x.id === "each-item").items?.[0]?.allowed_turns_left;
+  ok(/Choose the item to let past it/.test(await dialogText()) && (await left()) === 0, "Allow on a budget of each item asks which item first, and allows nothing", await dialogText());
+  await b.click("#allow-form button[aria-label=Item]");
+  await b.until(`[...document.querySelectorAll('[data-slot=command-item]')].some((e) => e.innerText.includes('Item #${cut.id}'))`, "the item in the menu");
+  await b.evaluate(`[...document.querySelectorAll('[data-slot=command-item]')].find((e) => e.innerText.includes('Item #${cut.id}')).click()`); await sleep(200);
+  await b.click("#allow-form-save"); await noDialog();
+  ok((await left()) === 3, "with the item chosen, its turns are allowed", String(await left()));
 
   // ---------------------------------------------------------------------------------------------- tools
   await w.open("tools");

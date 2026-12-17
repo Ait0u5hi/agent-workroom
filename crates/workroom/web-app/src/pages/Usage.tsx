@@ -291,7 +291,8 @@ function BudgetRow({ b, scope, onEdit, onAllow, onRemove }: { b: Budget; scope: 
         <div className="absolute right-3 top-3 md:static">
           <RowMenu label={`More for the budget ${b.id}`} actions={[
             { label: "Edit", icon: Pencil, run: onEdit, id: `budget-edit-${b.id}` },
-            ...(!stopped ? [{ label: "Allow more turns", icon: Unlock, run: onAllow }] : []),
+            // A budget of each item lets turns past it for one item: with no item counted yet, there is none to choose.
+            ...(!stopped && !(b.items && !b.items.length) ? [{ label: "Allow more turns", icon: Unlock, run: onAllow, id: `budget-allow-menu-${b.id}` }] : []),
             { label: "Remove", icon: Trash2, run: onRemove, danger: true, id: `budget-remove-${b.id}` },
           ]} />
         </div>
@@ -455,12 +456,15 @@ function AllowDialog({ budget, onClose }: { budget: Budget; onClose: () => void 
   const [turns, setTurns] = useState("3");
   const [item, setItem] = useState(stuck[0] ? String(stuck[0].item) : "");
   const [busy, setBusy] = useState(false);
+  const [tried, setTried] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const n = Number(turns);
   const bad = !/^\d+$/.test(turns.trim()) || n < 1 || n > 1000;
+  // A budget of each item lets turns past it for one item, which the person chooses: no item is not item 0.
+  const noItem = !!budget.items && !item;
   const save = async () => {
-    setRefused(null);
-    if (bad) return;
+    setRefused(null); setTried(true);
+    if (bad || noItem) return;
     setBusy(true);
     const { r, error } = await send(`/api/budgets/${encodeURIComponent(budget.id)}/allow`, budget.items ? { turns: n, item: Number(item) } : { turns: n }, KEYS);
     setBusy(false);
@@ -470,9 +474,9 @@ function AllowDialog({ budget, onClose }: { budget: Budget; onClose: () => void 
     <FormDialog id="allow-form" open onOpenChange={(o) => !o && onClose()} busy={busy} onSubmit={() => void save()} submit="Allow"
       title="Allow more turns" description={<>Let a few more turns that <span className="font-mono">{budget.id}</span> counts start past its limit, in the period it is in now. It is written to the record. To change the limit itself, edit the budget.</>}>
       {budget.items && (
-        <Choice label="For which item">
+        <Choice label="For which item" error={tried && noItem ? (budget.items.length ? "Choose the item to let past it." : "No item has used any of it in this period, so there is none to let past it.") : undefined}>
           <Picker name="allow-item" label="Item" placeholder="Choose an item" value={item} onChange={setItem} className="h-10 max-w-none"
-            options={(budget.items ?? []).map((i) => ({ value: String(i.item), label: `Item #${i.item}`, description: `${amount(budget.measure, i.spent)} used` }))} />
+            options={budget.items.map((i) => ({ value: String(i.item), label: `Item #${i.item}`, description: `${amount(budget.measure, i.spent)} used` }))} />
         </Choice>
       )}
       <Field label="Turns" error={bad ? "A whole number from 1 to 1000." : null} hint="Then send your message again, or move the item again.">

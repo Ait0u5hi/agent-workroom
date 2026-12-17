@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Usage and budgets: "Allow more turns" on a budget of each item asks which item, and sends nothing until one is
+  chosen; a budget of each item that has counted no item yet does not offer it. It had sent item 0, which the server
+  refused.
 - Usage and budgets: when turns ran but their programs reported no cost or tokens above 0, the days say so and how
   many turns ran. They said "No usage yet", as if no agent had run.
 - Tools: an edit sends only what you changed, and arguments are kept as you typed them, one per line, empty lines and
