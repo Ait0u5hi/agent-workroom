@@ -590,29 +590,18 @@ impl Engine {
         before: &Settings,
         after: &Settings,
         action: &str,
-        mut detail: Value,
+        detail: Value,
     ) -> R<PathBuf> {
-        settings::check_all(after, None).map_err(|why| no(400, format!("not saved: {why}")))?;
-        let file = after
-            .save()
-            .map_err(|why| no(500, format!("not saved: {why}")))?;
-        detail["file"] = json!(file.display().to_string());
-        detail["via"] = json!("page");
-        if let Err(e) = self.rec("person", action, "settings", detail) {
-            let undone = before.save().is_ok();
-            return Err(no(
-                500,
-                format!(
-                    "the change could not be written to the record ({e}), so it {}",
-                    if undone {
-                        "was taken back"
-                    } else {
-                        "is in the file but NOT in the record"
-                    }
-                ),
-            ));
-        }
-        Ok(file)
+        self.save_settings(
+            before,
+            after,
+            super::settings_page::SettingsChange {
+                check_key: None,
+                action,
+                subject: "settings",
+                detail,
+            },
+        )
     }
 
     /// A new budget: `{"id", "scope", "measure", "limit", "period", "tz", "warn_at"}`.

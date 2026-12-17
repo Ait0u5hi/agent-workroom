@@ -694,26 +694,16 @@ impl Engine {
         }
         let mut after = before.clone();
         after.put_project_workflow(&dir, new);
-        crate::settings::check_all(&after, None)
-            .map_err(|why| no(400, format!("not saved: {why}")))?;
-        let file = after
-            .save()
-            .map_err(|why| no(500, format!("not saved: {why}")))?;
-        if let Err(e) = self.rec(
-            "person",
-            "project.workflow",
-            &format!("project/{project_id}"),
-            json!({"project": dir, "org": org, "workflow": new, "was": was, "file": file.display().to_string(), "via": "page"}),
-        ) {
-            let undone = before.save().is_ok();
-            return Err(no(
-                500,
-                format!(
-                    "the change could not be written to the record ({e}), so it {}",
-                    if undone { "was taken back" } else { "is in the file but NOT in the record" }
-                ),
-            ));
-        }
+        self.save_settings(
+            &before,
+            &after,
+            settings_page::SettingsChange {
+                check_key: None,
+                action: "project.workflow",
+                subject: &format!("project/{project_id}"),
+                detail: json!({"project": dir, "org": org, "workflow": new, "was": was}),
+            },
+        )?;
         drop((one, files));
         self.emit(0, 0, "state", json!({"project": project_id}));
         let mut view = self.project_settings_view(project_id)?;

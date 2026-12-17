@@ -41,6 +41,15 @@ const MAX_VALUE: usize = 4096;
 /// One change at a time: two saves at once would each write the file as they read it, and one would be lost.
 pub(super) static SAVING: Mutex<()> = Mutex::new(());
 
+/// A change of the settings file from the page, as the record has it: the key checked alone (`check_all`'s), and the
+/// entry's action, subject and detail. The detail gets the file and `"via": "page"`.
+pub(super) struct SettingsChange<'a> {
+    pub check_key: Option<&'a str>,
+    pub action: &'a str,
+    pub subject: &'a str,
+    pub detail: Value,
+}
+
 pub(super) fn unusable(why: String) -> super::Refusal {
     no(
         409,
@@ -49,6 +58,58 @@ pub(super) fn unusable(why: String) -> super::Refusal {
 }
 
 impl Engine {
+    /// Write the settings file as `after` says, when the program would start with it, and write the change to the
+    /// record as the person's. A change the record could not take is taken back: `before` is written again.
+    pub(super) fn save_settings(
+        &self,
+        before: &Settings,
+        after: &Settings,
+        change: SettingsChange,
+    ) -> R<std::path::PathBuf> {
+        self.save_settings_with(before, after, change, |_| Ok(()))
+    }
+
+    /// As `save_settings`, with a step of the caller's own between the check and the file: one that fails leaves
+    /// the file as it was. It may add to the record entry's detail.
+    pub(super) fn save_settings_with(
+        &self,
+        before: &Settings,
+        after: &Settings,
+        change: SettingsChange,
+        before_write: impl FnOnce(&mut Value) -> R<()>,
+    ) -> R<std::path::PathBuf> {
+        let SettingsChange {
+            check_key,
+            action,
+            subject,
+            mut detail,
+        } = change;
+        settings::check_all(after, check_key)
+            .map_err(|why| no(400, format!("not saved: {why}")))?;
+        before_write(&mut detail)?;
+        let file = after
+            .save()
+            .map_err(|why| no(500, format!("not saved: {why}")))?;
+        detail["file"] = json!(file.display().to_string());
+        detail["via"] = json!("page");
+        // A change that is not in the record is taken back.
+        if let Err(e) = self.rec("person", action, subject, detail) {
+            let undone = before.save().is_ok();
+            return Err(no(
+                500,
+                format!(
+                    "the change could not be written to the record ({e}), so it {}",
+                    if undone {
+                        "was taken back"
+                    } else {
+                        "is in the file but NOT in the record"
+                    }
+                ),
+            ));
+        }
+        Ok(file)
+    }
+
     /// Every setting: its value now and what decided it, what the file says, whether the page may change it, and
     /// whether a restart would change what this program runs with.
     /// The machine's checks, as `workroom doctor --json` gives them, for the page's setup. The port is left out: this
@@ -128,35 +189,20 @@ impl Engine {
         }
         let mut after = before.clone();
         after.put(key, value);
-        settings::check_all(&after, Some(key))
-            .map_err(|why| no(400, format!("not saved: {why}")))?;
-        let file = after
-            .save()
-            .map_err(|why| no(500, format!("not saved: {why}")))?;
-        // A change that is not in the record is taken back.
-        if let Err(e) = self.rec(
-            "person",
-            if value.is_some() {
-                "settings.set"
-            } else {
-                "settings.unset"
+        let file = self.save_settings(
+            &before,
+            &after,
+            SettingsChange {
+                check_key: Some(key),
+                action: if value.is_some() {
+                    "settings.set"
+                } else {
+                    "settings.unset"
+                },
+                subject: "settings",
+                detail: json!({"key": key, "value": value}),
             },
-            "settings",
-            json!({"key": key, "value": value, "file": file.display().to_string(), "via": "page"}),
-        ) {
-            let undone = before.save().is_ok();
-            return Err(no(
-                500,
-                format!(
-                    "the change could not be written to the record ({e}), so it {}",
-                    if undone {
-                        "was taken back"
-                    } else {
-                        "is in the file but NOT in the record"
-                    }
-                ),
-            ));
-        }
+        )?;
         // Another agent program asked of what it offers (models, modes), as at a start.
         self.probe_agents();
         let mut view = self.settings_view()?;
@@ -264,25 +310,20 @@ impl Engine {
         }
         let mut after = before.clone();
         after.put_project(&dir, key, value);
-        settings::check_all(&after, None).map_err(|why| no(400, format!("not saved: {why}")))?;
-        let file = after
-            .save()
-            .map_err(|why| no(500, format!("not saved: {why}")))?;
-        if let Err(e) = self.rec(
-            "person",
-            if value.is_some() { "settings.project.set" } else { "settings.project.unset" },
-            &format!("project/{project_id}"),
-            json!({"project": dir, "key": key, "value": value, "file": file.display().to_string(), "via": "page"}),
-        ) {
-            let undone = before.save().is_ok();
-            return Err(no(
-                500,
-                format!(
-                    "the change could not be written to the record ({e}), so it {}",
-                    if undone { "was taken back" } else { "is in the file but NOT in the record" }
-                ),
-            ));
-        }
+        let file = self.save_settings(
+            &before,
+            &after,
+            SettingsChange {
+                check_key: None,
+                action: if value.is_some() {
+                    "settings.project.set"
+                } else {
+                    "settings.project.unset"
+                },
+                subject: &format!("project/{project_id}"),
+                detail: json!({"project": dir, "key": key, "value": value}),
+            },
+        )?;
         self.probe_agents();
         let mut view = self.project_settings_view(project_id)?;
         let mut said = vec![match value {

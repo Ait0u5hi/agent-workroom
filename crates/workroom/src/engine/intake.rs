@@ -635,32 +635,18 @@ impl Engine {
         }
         let mut after = before.clone();
         after.put_hook(id, new);
-        crate::settings::check_all(&after, None)
-            .map_err(|why| no(400, format!("not saved: {why}")))?;
-        let file = after
-            .save()
-            .map_err(|why| no(500, format!("not saved: {why}")))?;
         let table = |h: &HookText| json!({"project": h.project, "workflow": h.workflow, "org": h.org, "title": h.title});
-        if let Err(e) = self.rec(
-            "person",
-            action,
-            &format!("hook/{id}"),
-            json!({"id": id, "hook": new.map(table), "was": was.as_ref().map(table),
-                "file": file.display().to_string(), "via": "page", "principal": "person"}),
-        ) {
-            let undone = before.save().is_ok();
-            return Err(no(
-                500,
-                format!(
-                    "the change could not be written to the record ({e}), so it {}",
-                    if undone {
-                        "was taken back"
-                    } else {
-                        "is in the file but NOT in the record"
-                    }
-                ),
-            ));
-        }
+        self.save_settings(
+            &before,
+            &after,
+            settings_page::SettingsChange {
+                check_key: None,
+                action,
+                subject: &format!("hook/{id}"),
+                detail: json!({"id": id, "hook": new.map(table), "was": was.as_ref().map(table),
+                    "principal": "person"}),
+            },
+        )?;
         Ok(())
     }
 

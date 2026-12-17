@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Contributors: the page's changes to the settings file (settings, a project's settings, budgets, MCP tools, accounts,
+  hooks, a project's organization and workflow) are saved, recorded and taken back by one function,
+  `Engine::save_settings`.
 - `workroom setup` and `workroom consent` take an empty `HOME` for no home folder, as `workroom start` does, so they
   work out the same "Before you start" as the page. Until now they could accept a text the page then refused.
   Every command now gives the same words when no data folder can be found.

@@ -189,7 +189,7 @@ impl Engine {
         before: &Settings,
         after: &Settings,
         action: &str,
-        mut detail: Value,
+        detail: Value,
         changed: Option<&str>,
     ) -> R<PathBuf> {
         // With this Workroom's own data folder, which a flag may have named: a program is not shown from inside it.
@@ -200,32 +200,20 @@ impl Engine {
                 settings::mcp_of(after, user_home.as_deref(), &self.home, &kept)
             })
             .map_err(|why| no(400, format!("not saved: {why}")))?;
-        settings::check_all(after, None).map_err(|why| no(400, format!("not saved: {why}")))?;
+        let change = super::settings_page::SettingsChange {
+            check_key: None,
+            action,
+            subject: "settings",
+            detail,
+        };
         // Before the file: an answer that cannot be taken out keeps the tool as it was. One taken out for a change
         // the file then does not take asks again, which is the safe side.
-        if let Some(id) = changed {
-            detail["grants_dropped"] = json!(self.drop_tool_grants(id)?);
-        }
-        let file = after
-            .save()
-            .map_err(|why| no(500, format!("not saved: {why}")))?;
-        detail["file"] = json!(file.display().to_string());
-        detail["via"] = json!("page");
-        if let Err(e) = self.rec("person", action, "settings", detail) {
-            let undone = before.save().is_ok();
-            return Err(no(
-                500,
-                format!(
-                    "the change could not be written to the record ({e}), so it {}",
-                    if undone {
-                        "was taken back"
-                    } else {
-                        "is in the file but NOT in the record"
-                    }
-                ),
-            ));
-        }
-        Ok(file)
+        self.save_settings_with(before, after, change, |detail| {
+            if let Some(id) = changed {
+                detail["grants_dropped"] = json!(self.drop_tool_grants(id)?);
+            }
+            Ok(())
+        })
     }
 
     /// Take out every "always allow" answer for a tool of the server `id`, of every task and every project. Its
