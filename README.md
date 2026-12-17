@@ -102,6 +102,11 @@ terminal instead, `workroom password clear` removes it and signs every browser o
 whether one is set. `workroom config set host 0.0.0.0` keeps the address for every start. The password is kept as a
 hash in `page-password`, beside the settings file.
 
+Wrong passwords are counted for each address they come from: five in a minute or 30 in an hour, and that address
+waits; 300 an hour from all addresses together, and every sign-in waits. Until a browser has signed in, a request may
+carry at most 16 KB, and the page serves at most 256 connections at once. Behind a proxy every browser comes from the
+proxy's address, so they share one count.
+
 The page itself is plain HTTP, so on a network you do not trust, put HTTPS in front of it with what you already use:
 a reverse proxy (Caddy, nginx, a load balancer) or a VPN. Workroom does not bring its own. Behind a proxy:
 
