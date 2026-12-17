@@ -56,8 +56,8 @@ fn users() -> Vec<(User, PathBuf)> {
 }
 
 /// A tool's values from the page's JSON. With `was`, a key the body does not hold keeps its value; a body that
-/// gives a `url` and no `command` makes a remote tool of it (and the other way round), since a tool is one of the
-/// two.
+/// gives a `url` and no `command` (or an empty one) makes a remote tool of it (and the other way round), since a
+/// tool is one of the two.
 fn text_of(body: &Value, was: Option<&McpText>) -> R<McpText> {
     let word = |key: &str| match body.get(key) {
         None | Some(Value::Null) => Ok(None),
@@ -94,7 +94,7 @@ fn text_of(body: &Value, was: Option<&McpText>) -> R<McpText> {
     };
     let mut text = was.cloned().unwrap_or_default();
     let set = |v: &Option<String>| v.as_ref().is_some_and(|v| !v.is_empty());
-    if set(&url) && !set(&command) && command.is_none() {
+    if set(&url) && !set(&command) {
         text = McpText::default();
     }
     if set(&command) && url.is_none() {
@@ -360,6 +360,13 @@ mod tests {
                 ..McpText::default()
             }
         );
+        // The page sends both keys, the program's empty: the same.
+        let emptied = text_of(
+            &json!({"command": "", "url": "https://mcp.example.com/mcp"}),
+            Some(&was),
+        )
+        .unwrap();
+        assert_eq!(emptied, remote);
         let back = text_of(&json!({"command": "docs-server"}), Some(&remote)).unwrap();
         assert_eq!(
             (back.command.as_str(), back.url.as_str()),
