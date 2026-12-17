@@ -611,7 +611,7 @@ impl Engine {
         let text = text_of(body, None);
         let budget =
             Budget::parse(&id, &text).map_err(|why| no(400, format!("not saved: {why}")))?;
-        let _one = SAVING_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         if before.budget_text(&id).is_some() {
             return Err(no(409, format!("there is a budget {id} already")));
@@ -628,7 +628,7 @@ impl Engine {
 
     /// A budget changed in place. A key the body leaves out stays as it is; an empty value takes it out.
     pub fn change_budget(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
-        let _one = SAVING_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         let was = before
             .budget_text(id)
@@ -654,7 +654,7 @@ impl Engine {
 
     /// A budget taken out of the file. The meter keeps what it counted.
     pub fn remove_budget(self: &Arc<Self>, id: &str) -> R<Value> {
-        let _one = SAVING_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         let was = before
             .budget_text(id)

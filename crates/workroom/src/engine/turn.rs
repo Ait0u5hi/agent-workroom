@@ -15,12 +15,6 @@ pub(super) fn plan_refuses(ctx: &TurnCtx, tool: &str) -> Option<&'static str> {
 /// How often a running turn is looked at for `agent.quiet_minutes`.
 const QUIET_LOOK_MS: u64 = 2000;
 
-fn now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
-
 pub(super) fn reading_refuses(
     ctx: &TurnCtx,
     tool: &str,
@@ -815,7 +809,7 @@ impl Engine {
         // hold its sandbox and its item for good, and a schedule that skips while its last item runs would never
         // fire again. Looked at every few seconds.
         let quiet = self.agents().quiet_secs;
-        let heard = Arc::new(AtomicU64::new(now_secs()));
+        let heard = Arc::new(AtomicU64::new(ledger::record::now_ts()));
         let quieted = Arc::new(AtomicBool::new(false));
         let quiet_watch = (quiet > 0).then(|| {
             let (live, child, watching, heard, quieted) = (
@@ -831,7 +825,7 @@ impl Engine {
                     let waits_for_person = lock(&live.turn)
                         .as_ref()
                         .is_some_and(|t| !t.pending.is_empty());
-                    let at = now_secs();
+                    let at = ledger::record::now_ts();
                     if waits_for_person {
                         heard.store(at, Ordering::SeqCst);
                     } else if at.saturating_sub(heard.load(Ordering::SeqCst)) >= quiet {
@@ -883,7 +877,7 @@ impl Engine {
                         break;
                     }
                     Ok(_) => {
-                        heard.store(now_secs(), Ordering::SeqCst);
+                        heard.store(ledger::record::now_ts(), Ordering::SeqCst);
                         let line = String::from_utf8_lossy(&buf);
                         let line = line.trim_end_matches(['\n', '\r']);
                         if acp {

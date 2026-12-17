@@ -4,6 +4,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Contributors: the engine takes its locks through `engine::lock` everywhere, and the turn's clock is the record's.
 - Contributors: the ids of accounts, tools, named agents, organizations, workflows, hooks and budgets are checked by
   one function, `agent::slug::slug_ok`, with each kind's rule as before.
 - `workroom doctor` reads at most 64 KiB of what each program it asks prints, as the Agents page does; and neither

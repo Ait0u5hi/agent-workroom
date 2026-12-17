@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 
-use super::{no, Engine, R};
+use super::{lock, no, Engine, R};
 use crate::settings::{self, Settings, CHOICES, KEYS, PROJECT_KEYS, WIDENING};
 
 /// Settings the page does not change. The data folder holds the tasks and the record this page shows: changed from
@@ -182,7 +182,7 @@ impl Engine {
                 ));
             }
         }
-        let _one = SAVING_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         if before.file_value(key).as_deref() == value {
             return self.settings_view();
@@ -303,7 +303,7 @@ impl Engine {
                 ));
             }
         }
-        let _one = SAVING_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         if before.project_value(&dir, key).as_deref() == value {
             return self.project_settings_view(project_id);

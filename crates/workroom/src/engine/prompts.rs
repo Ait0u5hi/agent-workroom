@@ -225,7 +225,7 @@ impl Engine {
             ));
         }
         let folder = orgs::folder_of(&root, org);
-        let _one = SAVING_ORG_FILES.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_ORG_FILES);
         // Looked at again under the lock an organization is removed under.
         usable(org)?;
         no_links(&folder, path)?;
@@ -340,7 +340,7 @@ impl Engine {
             .ok_or_else(|| no(400, "say which prompt: {\"path\": \"prompts/NAME.md\"}"))?;
         writable(path)?;
         let folder = orgs::folder_of(&root, org);
-        let _one = SAVING_ORG_FILES.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_ORG_FILES);
         // Looked at again under the lock an organization is removed under.
         usable(org)?;
         no_links(&folder, path)?;

@@ -616,7 +616,7 @@ impl Engine {
 
     /// Write a hook's table to the settings file, or take it out, and say so in the record.
     fn hook_save(&self, id: &str, new: Option<&HookText>, action: &str) -> R<()> {
-        let _one = SAVING_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(settings_page::unusable)?;
         let was = before.hook_text(id);
         match (action, &was) {

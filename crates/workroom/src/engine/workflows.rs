@@ -196,7 +196,7 @@ impl Engine {
         }
         // The lock a change through the API is written under: its file is not taken for a hand's work between
         // the write and the record.
-        let _one = SAVING_ORG_FILES.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_ORG_FILES);
         let Ok(row) = self.db(known) else {
             return;
         };
@@ -440,7 +440,7 @@ impl Engine {
                 Ok(_) => no(400, "not saved: the text has no id"),
             });
         }
-        let _one = SAVING_ORG_FILES.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_ORG_FILES);
         // Looked at again under the lock an organization is removed under.
         usable(org)?;
         if id != BUILTIN && workflows::word_ok(&id) && workflows::file_of(&root, org, &id).exists()
@@ -488,7 +488,7 @@ impl Engine {
         let text = body["text"]
             .as_str()
             .ok_or_else(|| no(400, "send the workflow's text as {\"text\": \"...\"}"))?;
-        let _one = SAVING_ORG_FILES.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_ORG_FILES);
         // Looked at again under the lock an organization is removed under.
         usable(org)?;
         let file = workflows::file_of(&root, org, id);
@@ -540,7 +540,7 @@ impl Engine {
         })?;
         let positions =
             workflows::positions_of(w, &body["positions"]).map_err(|why| no(400, why))?;
-        let _one = SAVING_ORG_FILES.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_ORG_FILES);
         // Looked at again under the lock an organization is removed under.
         usable(org)?;
         let file = workflows::layout_file(&root, org, id);
@@ -573,7 +573,7 @@ impl Engine {
                 "simple is the built-in workflow and is not removed",
             ));
         }
-        let _one = SAVING_ORG_FILES.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_ORG_FILES);
         // Looked at again under the lock an organization is removed under.
         usable(org)?;
         let file = workflows::file_of(&root, org, id);
@@ -657,10 +657,8 @@ impl Engine {
         // The organization's files first, then the settings file, as every change that needs both takes them: the
         // workflow is not removed, nor the project moved to another organization, between the look and the save.
         // Looked at again under them.
-        let files = SAVING_ORG_FILES.lock().unwrap_or_else(|e| e.into_inner());
-        let one = settings_page::SAVING_SETTINGS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let files = lock(&SAVING_ORG_FILES);
+        let one = lock(&settings_page::SAVING_SETTINGS);
         let before = crate::settings::Settings::load().map_err(settings_page::unusable)?;
         let org = before.project_org(&dir);
         if let Some(id) = new {

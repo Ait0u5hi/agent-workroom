@@ -403,7 +403,7 @@ impl Engine {
                 .to_string(),
         };
         accounts::id_ok(&id).map_err(|why| no(400, why))?;
-        let _one = SAVING_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         if before.account_text(&id).is_some() {
             return Err(no(409, format!("there is an account {id} already")));
@@ -463,7 +463,7 @@ impl Engine {
 
     /// An account changed in place. A key the body leaves out stays as it is; an empty value takes it out.
     pub fn change_account(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
-        let _one = SAVING_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         let was = self.written(&before, id)?;
         let text = text_of(body, Some(&was));
@@ -587,7 +587,7 @@ impl Engine {
     /// An account taken out of the file, and out of `agent.kinds` there. Its login folder and the sign-in in it are
     /// not touched. A task made to run as it no longer runs: it is not given another login instead.
     pub fn remove_account(self: &Arc<Self>, id: &str) -> R<Value> {
-        let _one = SAVING_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         let was = self.written(&before, id)?;
         if before
@@ -674,7 +674,7 @@ impl Engine {
     /// Keep a key account's key: `{"key": "..."}`. The answer says what is told of it, never the key. The record
     /// gets an entry that a key was set; a key the record could not take is not kept.
     pub fn set_account_key(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
-        let _one = SAVING_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_SETTINGS);
         let bound = self.key_place(id)?;
         let key = body["key"]
             .as_str()
@@ -699,7 +699,7 @@ impl Engine {
 
     /// Take a key account's key away. Running tasks of the account get no key from their next connection on.
     pub fn remove_account_key(self: &Arc<Self>, id: &str) -> R<Value> {
-        let _one = SAVING_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_SETTINGS);
         // A key left from when the account was a key account can be taken away too.
         let bound = match self.key_place(id) {
             Ok(bound) => Some(bound),

@@ -168,7 +168,7 @@ impl Engine {
             notes: text("notes").replace("\r\n", "\n"),
         };
         org.check().map_err(|why| no(400, why))?;
-        let _one = SAVING_ORG_FILES.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_ORG_FILES);
         let dir = orgs::folder_of(&root, &id);
         // A folder with an org.md is an organization. One without is what a removal leaves when the person keeps
         // other files there (or a folder made by hand): the new organization is made in it, with those files.
@@ -208,7 +208,7 @@ impl Engine {
     /// left out stays as it is. The built-in organization gets its `org.md` the first time.
     pub fn change_org(&self, id: &str, body: &Value) -> R<Value> {
         let root = root()?;
-        let _one = SAVING_ORG_FILES.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_ORG_FILES);
         let was = usable(id)?;
         let pick = |k: &str, was: &str| match body.get(k) {
             Some(v) => v.as_str().unwrap_or("").trim().replace("\r\n", "\n"),
@@ -256,7 +256,7 @@ impl Engine {
         if !orgs::id_ok(id) {
             return Err(no(404, format!("there is no organization {id:?}")));
         }
-        let _one = SAVING_ORG_FILES.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_ORG_FILES);
         let dir = orgs::folder_of(&root, id);
         // One whose org.md is wrong can still be removed: only a folder that is not there is not found.
         if !dir.is_dir() {
@@ -331,11 +331,9 @@ impl Engine {
         };
         // The organization's files first, then the settings file, as every change that needs both takes them: the
         // organization is not removed between the look below and the save.
-        let files = SAVING_ORG_FILES.lock().unwrap_or_else(|e| e.into_inner());
+        let files = lock(&SAVING_ORG_FILES);
         usable(org)?;
-        let one = settings_page::SAVING_SETTINGS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let one = lock(&settings_page::SAVING_SETTINGS);
         let before = crate::settings::Settings::load().map_err(settings_page::unusable)?;
         if before.project_org(&dir) == org {
             drop((one, files));

@@ -143,7 +143,7 @@ fn task_state(c: &Connection, task_id: i64, state: &str, note: &str) -> Result<(
     workflows::follow_builtin(c, task_id, state)
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 

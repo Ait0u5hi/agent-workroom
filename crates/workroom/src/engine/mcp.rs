@@ -253,7 +253,7 @@ impl Engine {
         let id = body["id"].as_str().unwrap_or("").trim().to_string();
         agent::mcp::id_ok(&id).map_err(|why| no(400, why))?;
         let text = text_of(body, None)?;
-        let _one = SAVING_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         if before.mcp_text(&id).is_some() {
             return Err(no(409, format!("there is a tool {id} already")));
@@ -275,7 +275,7 @@ impl Engine {
 
     /// A tool changed in place. A key the body leaves out stays as it is.
     pub fn change_mcp(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
-        let _one = SAVING_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         let was = before
             .mcp_text(id)
@@ -308,7 +308,7 @@ impl Engine {
     /// A tool taken out of the file. Refused while a named agent's file names it: that agent would be left out, and
     /// its tasks would not start.
     pub fn remove_mcp(self: &Arc<Self>, id: &str) -> R<Value> {
-        let _one = SAVING_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         if before.mcp_text(id).is_none() {
             return Err(no(404, format!("there is no tool {id:?}")));
