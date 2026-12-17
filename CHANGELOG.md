@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An agent whose turn you stopped is told at its next turn which files were put back for holding something shaped
+  like a sign-in token, as it is after a turn that failed for it. It was told only after a failed turn, and went on
+  as if its change to those files were there.
 - The change a step shows its agent (`show: [diff]`) is now in a block that nothing in the change can end: its fence
   is longer than any run of backticks in the diff, and ends on a line of its own. A diff of a file with its own
   fenced blocks had ended the block early, so the rest of it read as the prompt's own text.

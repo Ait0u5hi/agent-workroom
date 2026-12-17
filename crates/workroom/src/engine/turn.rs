@@ -497,36 +497,14 @@ impl Engine {
         })
     }
 
-    /// The instructions of the named agent the task was started as, as they were when the task was made, for its
-    /// author. They are the person's words, so they come before the project's file.
     /// What the agent is told before its next prompt when its last turn's files were put back for holding something
-    /// shaped like a sign-in token: which ones, and that they are as they were. Without it the agent goes on as if
-    /// its change were there (it saw the token's text replaced wherever it printed it, so it cannot see the cause).
+    /// shaped like a sign-in token ([`tokens_note_of`]).
     fn tokens_note(&self, sid: i64) -> Option<String> {
-        let last = self
-            .db(|c| {
-                db::one(
-                    c,
-                    "SELECT state, outcome FROM turns WHERE session_id = ?1 ORDER BY id DESC LIMIT 1",
-                    params![sid],
-                )
-            })
-            .ok()??;
-        if last["state"] != "failed" {
-            return None;
-        }
-        let outcome = last["outcome"].as_str().unwrap_or("");
-        let files = outcome.split(TOKENS_NOT_KEPT).nth(1)?;
-        let files = files.trim_start_matches(':').split(';').next()?.trim();
-        Some(format!(
-            "Your last turn's changes to these files were not kept: {files}. Each held text shaped like a sign-in \
-             token (a key or token the program would sign in with), which Workroom never keeps or shows: where you \
-             printed it you saw it replaced. The files are back as they were before that turn, and the rest of that \
-             turn's work is kept. Make the change to them again without such text; a test that needs a token-shaped \
-             value can build it at run time from pieces that are not one on any line."
-        ))
+        self.db(|c| tokens_note_of(c, sid)).ok().flatten()
     }
 
+    /// The instructions of the named agent the task was started as, as they were when the task was made, for its
+    /// author. They are the person's words, so they come before the project's file.
     pub(super) fn named_agent_note(&self, ctx: &TurnCtx) -> Option<String> {
         let task = self.row("tasks", ctx.task_id).ok()?;
         let name = task["agent_name"].as_str().unwrap_or("").trim();
@@ -1880,6 +1858,39 @@ fn bridge_named(said: &str, server_url: &str) -> Option<String> {
     })
 }
 
+/// What the agent is told before its next prompt when its last turn's files were put back for holding something
+/// shaped like a sign-in token: which ones, and that they are as they were. Without it the agent goes on as if its
+/// change were there (it saw the token's text replaced wherever it printed it, so it cannot see the cause). It is
+/// read from the outcome of the session's last turn, however that turn ended: one a person stopped has its files
+/// put back too.
+fn tokens_note_of(c: &Connection, sid: i64) -> Result<Option<String>, String> {
+    let last = db::one(
+        c,
+        "SELECT outcome FROM turns WHERE session_id = ?1 ORDER BY id DESC LIMIT 1",
+        params![sid],
+    )?;
+    let outcome = last
+        .as_ref()
+        .and_then(|l| l["outcome"].as_str())
+        .unwrap_or("");
+    let Some(files) = outcome.split(TOKENS_NOT_KEPT).nth(1) else {
+        return Ok(None);
+    };
+    let files = files
+        .trim_start_matches(':')
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim();
+    Ok(Some(format!(
+        "Your last turn's changes to these files were not kept: {files}. Each held text shaped like a sign-in \
+         token (a key or token the program would sign in with), which Workroom never keeps or shows: where you \
+         printed it you saw it replaced. The files are back as they were before that turn, and the rest of that \
+         turn's work is kept. Make the change to them again without such text; a test that needs a token-shaped \
+         value can build it at run time from pieces that are not one on any line."
+    )))
+}
+
 /// The model Claude Code is told with `--model`, if any: the task's, unless the account's server is asked for its
 /// one model. Such an account names that model in `ANTHROPIC_MODEL` and every name Claude Code maps its own model
 /// words to (`agent::server::ModelServer::env`), and `--model` would win over them all: a full model name, or a
@@ -1892,6 +1903,48 @@ fn model_flag<'a>(server: Option<&agent::server::ModelServer>, model: &'a str) -
 #[cfg(test)]
 mod tests {
     use super::{bridge_named, commit_message, model_flag, takeback_lines, turn_cost};
+    use super::{tokens_note_of, TOKENS_NOT_KEPT};
+
+    /// A database with one session's turns, each `(state, outcome)`, oldest first.
+    fn turns_of(turns: &[(&str, &str)]) -> rusqlite::Connection {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch(crate::db::SCHEMA).unwrap();
+        crate::db::migrate(&c).unwrap();
+        for (state, outcome) in turns {
+            c.execute(
+                "INSERT INTO turns (session_id, prompt, state, outcome, started_ts) VALUES (1, 'p', ?1, ?2, 1)",
+                rusqlite::params![state, outcome],
+            )
+            .unwrap();
+        }
+        c
+    }
+
+    #[test]
+    fn the_agent_is_told_of_files_put_back_for_a_token_however_its_turn_ended() {
+        let put_back = format!("{TOKENS_NOT_KEPT}: leak.txt, b.txt; more");
+        // A turn that failed for it, and one a person stopped while it ran: both had the files put back.
+        for outcome in [put_back.clone(), format!("stopped by a person; {put_back}")] {
+            let state = if outcome.starts_with("stopped") {
+                "stopped"
+            } else {
+                "failed"
+            };
+            let note = tokens_note_of(&turns_of(&[("done", "finished"), (state, &outcome)]), 1)
+                .unwrap()
+                .unwrap_or_default();
+            assert!(
+                note.starts_with(
+                    "Your last turn's changes to these files were not kept: leak.txt, b.txt."
+                ),
+                "{state}: {note:?}"
+            );
+        }
+        // Said once: the turn after it has its own outcome.
+        let after = turns_of(&[("failed", &put_back), ("done", "finished")]);
+        assert_eq!(tokens_note_of(&after, 1).unwrap(), None);
+        assert_eq!(tokens_note_of(&turns_of(&[]), 1).unwrap(), None);
+    }
 
     #[test]
     fn a_server_that_is_asked_for_its_one_model_is_not_told_another() {
