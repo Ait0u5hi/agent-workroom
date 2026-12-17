@@ -1,7 +1,7 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
-import { replace, useRoute, type View } from "./route";
+import { getRoute, replace, useRoute, type View } from "./route";
 
 // Organizations: folders of agents and workflows that projects belong to (GET /api/orgs). The page shows one at a time
 // on its organization pages; which one is this browser's choice, kept here, and the built-in one until another is
@@ -45,7 +45,13 @@ export function useOrg(): { id: string; org: Org | undefined; orgs: Org[] } {
 // one shown, and becomes this browser's choice, so a link to another organization's workflow opens it there. Another
 // organization picked in the left column takes the address back to the page itself: its list, not a thing of the one
 // before; nothing else does. `rest` is the parts after the organization; `query` what follows the `?`.
-export function useOrgPlace(view: View): { org: string; orgs: Org[]; rest: string[]; query: Record<string, string> } {
+//
+// `placeHere(org, where)` writes a place of the page over the address, as `replace` does, but only while the address is
+// still on this page and on that organization: an answer that comes after a wait (a save, a removal) does not pull
+// back a person who went elsewhere meanwhile, nor write over the place they went to.
+export function useOrgPlace(view: View): {
+  org: string; orgs: Org[]; rest: string[]; query: Record<string, string>; placeHere: (org: string, where: string) => void;
+} {
   const route = useRoute();
   const { id, orgs } = useOrg();
   const here = route.view === view;
@@ -59,5 +65,13 @@ export function useOrgPlace(view: View): { org: string; orgs: Org[]; rest: strin
     was.current = pick;
     if (named && named !== current) replace(view);
   }, [pick, named, view]);
-  return { org: named ?? id, orgs, rest: here ? route.path.slice(1) : [], query: here ? route.query : {} };
+  const org = named ?? id;
+  const shown = useRef({ org, mounted: true });
+  shown.current.org = org;
+  useEffect(() => { shown.current.mounted = true; return () => { shown.current.mounted = false; }; }, []);
+  const placeHere = useCallback((o: string, where: string) => {
+    if (!shown.current.mounted || getRoute().view !== view || shown.current.org !== o) return;
+    replace(where);
+  }, [view]);
+  return { org, orgs, rest: here ? route.path.slice(1) : [], query: here ? route.query : {}, placeHere };
 }

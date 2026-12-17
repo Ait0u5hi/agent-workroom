@@ -45,12 +45,13 @@ function useOrgProjects(org: string): Project[] {
 // Which workflow is open, at which step and in which tab, is said by the address (#workflows/ORG/ID?step=S&view=text),
 // so a link opens it there and a reload keeps it. Each pick here is written over the address before it.
 export default function WorkflowsPage() {
-  const { org, orgs, rest } = useOrgPlace("workflows");
+  const { org, orgs, rest, placeHere } = useOrgPlace("workflows");
   const o = orgs.find((x) => x.id === org);
   const open = rest[0] ?? null;
   const [making, setMaking] = useState<{ from: string } | null>(null);
   useWorkflowsLive(["workflows", "workflow", "project-workflows", "prompts", "prompt"]);
-  const openOne = (id: string | null) => replace(id ? workflowPlace(org, id) : "workflows");
+  // Also called when an answer comes back (a workflow made, one removed): not once the person is elsewhere.
+  const openOne = (id: string | null) => placeHere(org, id ? workflowPlace(org, id) : "workflows");
   return (
     <>
       {open

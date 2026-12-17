@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Workflows and Agents: a workflow made or removed, or an agent saved or removed, after you went to another page
+  while it was being done, no longer takes you back to it, nor writes over the address you went to.
 - A link to a workflow or agent of another organization keeps it open when the organization this browser had chosen
   was removed since. The page took the built-in one being shown, once the organizations were read, for a choice in
   the left column, and went back to the list.

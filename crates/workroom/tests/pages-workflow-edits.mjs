@@ -214,5 +214,28 @@ try {
     await b.until("location.hash === '#workflows'", "the list", 5000).catch(() => {});
     ok((await hash()) === "#workflows", "choosing another organization in the left column goes back to the list", await hash());
   });
+  await part("an answer after leaving", async () => {
+    // An answer that comes after the person went elsewhere does not bring them back: a workflow made, an agent saved.
+    await w.open("workflows");
+    await b.click("#wf-new");
+    await b.wait("#wf-new-name");
+    await b.type("#wf-new-name", "Made meanwhile");
+    await slow(`(u, m, body) => m === 'POST' && u.endsWith('/api/orgs/default/workflows') && !body.includes('"check":true')`, 1500);
+    await b.click("#wf-new-make");
+    await b.evaluate("location.hash = 'board'");
+    await sleep(2500);
+    ok((await hash()) === "#board" && (await get("/api/orgs/default/workflows")).workflows.some((x) => x.id === "made-meanwhile"),
+      "a workflow made while the person went to another page is made, and the page stays where they went", await hash());
+    await w.open("agents");
+    await b.click("#ag-new");
+    await b.wait("#ag-form", 5000);
+    await b.type("#ag-name", "Saved meanwhile");
+    await slow(`(u, m) => m === 'POST' && u.endsWith('/api/agents')`, 1500);
+    await b.click("#ag-save");
+    await b.evaluate("location.hash = 'board'");
+    await sleep(2500);
+    ok((await hash()) === "#board" && (await get("/api/agents")).agents.some((a) => a.id === "saved-meanwhile"),
+      "an agent saved while the person went to another page is saved, and the page stays where they went", await hash());
+  });
 } catch (e) { await w.done(e); }
 await w.done();
