@@ -51,7 +51,7 @@ impl Places {
     }
 }
 /// Below this much free space in the data folder, a task's copy may not fit.
-const LOW_SPACE: u64 = 2 << 30;
+pub(crate) const LOW_SPACE: u64 = 2 << 30;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
@@ -423,7 +423,7 @@ pub fn machine(fence_bin: &Path, at: &Places) -> Vec<Check> {
     out
 }
 
-fn free_bytes(dir: &Path) -> Option<u64> {
+pub(crate) fn free_bytes(dir: &Path) -> Option<u64> {
     let mut at = dir;
     while !at.exists() {
         at = at.parent()?;

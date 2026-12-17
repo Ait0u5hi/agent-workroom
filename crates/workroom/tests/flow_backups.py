@@ -45,6 +45,8 @@ def backups(base, others):
         modes = {stat.S_IMODE(os.stat(p).st_mode) for p in [folder, folder / "workroom.db", folder / "record", folder / "settings" / "config.toml"]}
         check(modes <= {0o700, 0o600}, "a backup is readable by its owner only", str(sorted(oct(m) for m in modes)))
 
+        recent = h.ok("GET", "/api/health")["checks"]["backup:recent"][0]
+        check(recent["status"] == "pass" and recent["observedValue"] is not None, "the health answer says the newest backup is recent", str(recent))
         h.ok("POST", "/api/settings", {"key": "backup.keep", "value": "2"})
         for day in (1, 2):
             clock_file.write_text(str(day * 24 * 3600 + 60))
