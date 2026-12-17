@@ -2580,14 +2580,28 @@ def intake(base, others):
     taken one makes one item that holds its body as fenced data and waits for the person. A workflow file changed
     by hand is written to the record once. Everything made here names who or what set it off."""
     try:
-        import base64, hashlib, hmac, http.client, socket, stat
+        import base64, hashlib, hmac, http.client, math, socket, stat
         cfg = base / "in-settings" / "config.toml"
         root = cfg.parent
         (root / "agents").mkdir(parents=True)
         (root / "agents" / "builder.md").write_text("---\nname: Builder\nkind: claude\n---\nbuild-rule\n")
         (root / "prompts").mkdir()
         (root / "prompts" / "look.md").write_text("say looked at it\n")
-        h = Workroom(base / "h-in", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
+        # The schedules' clock, which a debug build lets this check move (WORKROOM_TEST_CLOCK_FILE: seconds it is
+        # ahead of the machine's; looked at every second): the minutes below pass by moving it, not by waiting.
+        clock_file = base / "in-clock"
+        ahead = [0]
+        schedules_now = lambda: time.time() + ahead[0]
+        def set_clock(to):
+            ahead[0] = max(ahead[0], math.ceil(to - time.time()))
+            (base / "in-clock.new").write_text(f"{ahead[0]}\n")
+            os.replace(base / "in-clock.new", clock_file)
+        def before_next_minute(secs=3):
+            """The schedules' clock to `secs` seconds before its next whole minute, which then comes by itself."""
+            due = (int(schedules_now()) // 60 + 1) * 60
+            if due - schedules_now() > secs:
+                set_clock(due - secs)
+        h = Workroom(base / "h-in", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_CLOCK_FILE": str(clock_file)}).start(); others.append(h)
         port = int(h.url.rsplit(":", 1)[1])
         run = lambda *a, stdin=None: subprocess.run([WORKROOM, *a], env=h.env, input=stdin, capture_output=True, text=True, timeout=60)
         repo = new_repo(base / "repo-in")
@@ -2612,7 +2626,7 @@ def intake(base, others):
         tick, twice = "schedule:default/routine/tick", "schedule:default/routine/twice"
 
         # ---- off by default: a workflow file with schedules starts nothing by being there.
-        started = time.time()
+        started = schedules_now()
         v = h.ok("GET", "/api/schedules")
         rows = {s["id"]: s for s in v["schedules"]}
         check(v["on"] is False and sorted(rows) == ["tick", "twice"] and not any(s["fires"] for s in rows.values())
@@ -2818,9 +2832,9 @@ def intake(base, others):
               "a removed hook is gone from the settings with its key, and the record has its adding, its key's making and its removal; `workroom config hooks` lists what is left, never a key", r.stdout + r.stderr)
 
         # ---- schedules, turned on on this machine
-        wait = 62 - (time.time() - started)
-        if wait > 0:
-            time.sleep(wait)
+        if schedules_now() - started < 62:
+            set_clock(started + 62)
+        time.sleep(2.5)  # the clock is looked at twice more, past its minute
         check(entries("schedule.fire") == [] and by(tick) == [] and by(twice) == [],
               "a minute and more went by with schedules off, and the every-minute one made nothing")
         view = h.ok("POST", "/api/settings", {"key": "intake.schedules", "value": "on"})
@@ -2834,7 +2848,7 @@ def intake(base, others):
         r2 = run("config", "project", str(repo), "set", "intake", str(repo))
         check(r.returncode == 0 and r2.returncode != 0 and 'intake = "letters"' in cfg.read_text() and run("config", "project", str(repo), "get", "intake").stdout.strip() == "letters",
               "the word a schedule names a project by is given to the project in the machine's settings; a folder is not a word", r.stdout + r.stderr + r2.stderr)
-        on_at = time.time()
+        on_at = schedules_now()
         fired = h.ok("POST", "/api/schedules/default/routine/twice/fire")
         f1 = fired["task"]["id"]
         f2 = h.ok("POST", "/api/schedules/default/routine/twice/fire")["task"]["id"]
@@ -2849,6 +2863,7 @@ def intake(base, others):
               json.dumps(fires)[:500])
 
         # The clock: the every-minute schedule makes an item by itself.
+        before_next_minute()
         end = time.time() + 75
         while time.time() < end and not by(tick):
             time.sleep(0.5)
@@ -2857,18 +2872,19 @@ def intake(base, others):
         fire = [e for e in entries("schedule.fire") if e["actor"] == tick]
         v = h.wait(c1, lambda v: v["workflow"]["waiting"] and rested(v))
         check(len(clock) == 1 and len(fire) == 1 and fire[0]["detail"]["principal"] == tick and fire[0]["detail"]["task"] == c1 and fire[0]["detail"]["due"] % 60 == 0
-              and on_at - 1 < fire[0]["detail"]["due"] <= time.time() and v["task"]["title"] == "Minute look" and v["task"]["prompt"] == "Look at the minute."
+              and on_at - 1 < fire[0]["detail"]["due"] <= schedules_now() and v["task"]["title"] == "Minute look" and v["task"]["prompt"] == "Look at the minute."
               and [(e["actor"], e["detail"]["principal"]) for e in of_task(c1, "task.create")] == [(tick, tick)]
               and [(e["detail"]["principal"], e["detail"]["by"]) for e in of_task(c1, "workflow.action")] == [(tick, "schedule")],
               "at its time the schedule fires by the clock: one new item, in the record by the schedule with itself as principal, and what its workflow then does names it too",
               json.dumps(fire)[:400])
         listed = {s["id"]: s for s in h.ok("GET", "/api/schedules")["schedules"]}
         check(h.ok("GET", "/api/schedules")["on"] and listed["tick"]["fires"] and listed["tick"]["project_id"] == pa and listed["tick"]["last"]["id"] == c1 and listed["tick"]["last"]["ended"] is False
-              and listed["tick"]["next_ts"] > time.time() - 5 and listed["twice"]["last"]["id"] == f2 and listed["twice"]["next"].endswith("-12-31T23:00:00Z"),
+              and listed["tick"]["next_ts"] > schedules_now() - 5 and listed["twice"]["last"]["id"] == f2 and listed["twice"]["next"].endswith("-12-31T23:00:00Z"),
               "the list says when each fires next, in UTC whatever its zone, and the item it made last", json.dumps(listed)[:500])
 
         # Overlap: while that item has not ended, the schedule makes no other.
         clock_skips = lambda: [e for e in entries("schedule.skip") if e["actor"] == tick and e["detail"]["principal"] == tick]
+        before_next_minute()
         end = time.time() + 75
         while time.time() < end and not clock_skips():
             time.sleep(1)
