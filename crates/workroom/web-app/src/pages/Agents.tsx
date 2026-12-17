@@ -522,9 +522,13 @@ export default function AgentsPage() {
   const show = (id: string | null) => { logAction("agent.open", { id }); setOpen(id); setN((x) => x + 1); };
   const project = projectOf(st, org);
   const canStart = project === undefined ? noProject(org, orgName) : null;
+  // A new agent's draft is of the organization it was opened in: another one picked in the side column closes it.
+  useEffect(() => setMaking(false), [org]);
 
   const panel = panelOpen ? (
-    <AgentPanel key={`${open}-${n}`} org={org} orgName={orgName} start={shown} kinds={kinds} messagesKnown={shown ? shown.ok && "messages" in shown : messagesKnown} onClose={() => setOpen(null)} onSaved={(id) => show(id)} />
+    // Keyed by the organization too: two organizations can each have an agent of the same id, and the panel's draft
+    // of one must never be saved into the other.
+    <AgentPanel key={`${org}/${open}-${n}`} org={org} orgName={orgName} start={shown} kinds={kinds} messagesKnown={shown ? shown.ok && "messages" in shown : messagesKnown} onClose={() => setOpen(null)} onSaved={(id) => show(id)} />
   ) : null;
 
   return (

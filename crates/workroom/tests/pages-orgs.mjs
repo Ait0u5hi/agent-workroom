@@ -102,6 +102,31 @@ try {
   a = (await agentsOf()).find((x) => x.id === "weekly-writer");
   ok(a.model === "opus" && a.mode === "plan" && JSON.stringify(a.tools) === '["notes"]', "Save changes its model and keeps the rest", JSON.stringify(a));
 
+  // The built-in organization has an agent of the same id. Opened by its address while this one has a change not
+  // saved, the panel is that agent's own, not this one's draft over it (which Save would have written into it).
+  // Both lists are read once first, so neither is loading when the address changes.
+  await post("/api/agents", { name: "Weekly writer", about: "The built-in organization's own", kind: "claude" });
+  await b.evaluate("location.hash = '#agents/default'");
+  await b.until("/built-in organization's own/.test(document.querySelector('#view-agents [data-agent=\"weekly-writer\"]')?.innerText ?? '')", "the built-in organization's list");
+  await b.evaluate(`location.hash = '#agents/${ORG}/weekly-writer'`);
+  await b.until("document.querySelector('#ag-form #ag-about')?.value === 'Turns the visit notes into a letter'", "this organization's agent again");
+  await b.type("#ag-about", "Words not saved");
+  await b.evaluate("location.hash = '#agents/default/weekly-writer'");
+  const builtIn = "document.querySelector('#ag-form #ag-about')?.value === \"The built-in organization's own\"";
+  await b.until(builtIn, "the built-in organization's agent in the panel").catch(() => {});
+  ok(await b.evaluate(builtIn), "an agent of the same id in another organization opens with its own values, not the draft of the one before",
+    await b.evaluate("document.querySelector('#ag-form #ag-about')?.value"));
+  await post("/api/agents/weekly-writer/remove");
+  // A new agent's draft closes when another organization is picked in the side column.
+  await b.evaluate(`location.hash = '#agents/${ORG}'`);
+  await b.click("#ag-new", 10000); await b.wait("#ag-form #ag-name", 5000);
+  await b.type("#ag-name", "Draft of the desk");
+  await b.click("#org-switch"); await b.click("[role=menuitem][data-org=default]", 5000);
+  await b.until("/Default/.test(document.querySelector('#org-switch').innerText)", "the built-in organization"); await sleep(300);
+  ok(!(await b.evaluate("!!document.querySelector('#ag-form')")), "a new agent's draft closes when another organization is picked in the side column");
+  await b.evaluate(`location.hash = '#agents/${ORG}/weekly-writer'`);
+  await b.until("document.querySelector('#ag-form #ag-about')?.value === 'Turns the visit notes into a letter'", "the organization's own agent again");
+
   // New task as this agent goes in the organization's own project, with the agent picked from that organization's list.
   await b.wait("#ag-form .ag-task:not([disabled])", 5000);
   await b.click("#ag-form .ag-task"); await b.wait("#task-dialog:not([hidden])", 5000);

@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Agents: an agent opened from another organization's address while one of the same id was open shows its own
+  values. The panel kept the first one's draft, and Save wrote it into the other organization's agent. A new
+  agent's draft now closes when you pick another organization in the side column.
 - Agents: a new agent opened before the page has heard from this machine's agent programs now takes the machine's
   default program once they answer, unless you chose one. It stayed on Claude Code, and was added as such.
 - Schedules and webhooks: editing a webhook whose project is gone or in another organization leaves its project to
