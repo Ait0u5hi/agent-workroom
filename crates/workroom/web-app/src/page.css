@@ -571,7 +571,7 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 .rv-review { display:flex; flex-direction:column; gap:6px; }
 .rv-h { margin:0; font-size:14px; }
 .wide-btn { width:100%; margin-top:6px; }
-#rv-record { color:var(--wb-muted); line-height:1.6; }
+#rv-record { color:var(--wb-muted); line-height:1.6; overflow-wrap:anywhere; }
 @media (max-width: 1200px) { .rv-grid { grid-template-columns:200px minmax(0, 1fr); } .rv-review { grid-column:1 / -1; } }
 @media (max-width: 860px) { .rv-grid, .rv-top { grid-template-columns:minmax(0, 1fr); } }
 
