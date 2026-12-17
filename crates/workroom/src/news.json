@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-17-setup-accounts",
+    "date": "2026-12-17",
+    "title": "Setup asks what your agents run as",
+    "body": "Setup has a new step after the machine's checks: it lists your logins, API keys and model servers, says whether each can run a turn now, adds one, and picks the one new work runs as. Run setup again from Settings to see it.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-17-overview",
     "date": "2026-12-17",
     "title": "The Cockpit is now the Overview",
