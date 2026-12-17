@@ -107,7 +107,8 @@ it was before. What is promised of them:
 - **A workflow file holds nothing of the machine and cannot widen what the settings allow.** Its keys are a closed
   set, none for a sign-in, a rule, the network or a folder, and a file with another key is refused whole. A step
   names an agent by the id of a named agent of the same organization, and a prompt by a `.md` or `.txt` file whose
-  real place, links followed, is inside the organization's folder. The file is read as a strict part of YAML
+  real place, links followed, is inside the organization's folder (for the built-in one, whose folder is the
+  settings folder, not under its `orgs/`). The file is read as a strict part of YAML
   (`yaml.rs`): an anchor, an alias, a tag or a second document refuses it, so what a file says is what it shows.
 - **A file is used whole or not at all.** One that is wrong is said, with the line and the step, and no task is made
   on it; the organization's other workflows still load. A text sent over the API is checked before it is written,

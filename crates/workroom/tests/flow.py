@@ -183,7 +183,8 @@ def main():
 
 # The parts after the first walk. Each starts a Workroom of its own, so each can also run alone (`--only NAME`).
 LATER = ["harder", "renewal", "accounts", "orgs", "workflows", "workflow_actions", "intake", "step_options", "review_example",
-         "local_models", "budgets", "mcp_tools", "api_keys", "acp_flow", "hermes_flow", "messages", "prompt_files"]
+         "local_models", "budgets", "mcp_tools", "api_keys", "acp_flow", "hermes_flow", "messages", "prompt_files",
+         "workflow_edges", "org_edges"]
 # The slowest parts, started first when they run side by side: intake waits on the clock for whole minutes.
 SLOWEST = ["intake", "harder", "step_options", "messages"]
 
@@ -5494,6 +5495,173 @@ def prompt_files(base, others):
           == [("prompt/default/prompts/notes.txt", "loose\n")],
           "a prompt no step names is removed, and the record keeps its text", json.dumps(removed)[:300])
     check(h.ok("GET", "/api/record/verify")["ok"], "the record still checks")
+
+
+def workflow_edges(base, others):
+    """Where a workflow's own run meets a turn, a person's hand or an item's end: what the items an item made set off
+    waits for a turn that runs, and is not lost when the item comes into a step after they ended."""
+    try:
+        cfg = base / "we-settings" / "config.toml"
+        root = cfg.parent
+        (root / "agents").mkdir(parents=True)
+        (root / "agents" / "builder.md").write_text("---\nname: Builder\nkind: claude\nmodel: opus\n---\nbuild-rule\n")
+        h = Workroom(base / "h-we", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
+        pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-we"))})["id"]
+        entries = lambda task, action: [e for e in h.ok("GET", f"/api/record?task={task}&limit=2000")["entries"] if e["action"] == action]
+        acted = lambda task, name: [e for e in entries(task, "workflow.action") if e["detail"]["action"] == name]
+        new = lambda title, workflow, prompt="say hi": h.ok("POST", "/api/tasks", {"project_id": pa, "title": title, "prompt": prompt, "workflow": workflow})["id"]
+        move = lambda task, step: h.ok("POST", f"/api/tasks/{task}/move", {"step": step})
+        at = lambda step: (lambda v: v["task"]["step"] == step and rested(v))
+        add = lambda text: h.ok("POST", "/api/orgs/default/workflows", {"text": text})
+        add(workflow_yaml("piece", "open", step_yaml("open", "Open", "backlog"), step_yaml("closed", "Closed", "done")))
+
+        # The items end while the agent of the item that made them is at work: children_done waits for its turn to end.
+        add(workflow_yaml("busy", "split",
+            step_yaml("split", "Splitting", "active", on={"enter": ["create_items: [{title: Piece, workflow: piece}]", "start_agent"],
+                                                           "children_done": ["start_agent"]}),
+            step_yaml("end", "End", "done")))
+        b = new("Busy maker", "busy", "sleep 4\nsay first")
+        v = h.wait(b, lambda v: v["task"]["state"] == "working" and v["workflow"]["children"])
+        move(v["workflow"]["children"][0]["id"], "closed")
+        v = h.wait(b, lambda v: rested(v) and len(v["turns"]) == 2, secs=60)
+        late = acted(b, "start_agent")
+        check(not v["workflow"]["needs_person"] and [t["state"] for t in v["turns"]] == ["done", "done"]
+              and [(e["detail"]["by"], e["detail"]["result"]) for e in late] == [("create", "started"), ("children_done", "started")]
+              and entries(b, "workflow.flag") == [],
+              "the items an item made end while its agent is at work: what follows waits for the turn to end and then runs, not refused over it",
+              json.dumps([v["workflow"]["why"], [e["detail"] for e in late]])[:600])
+
+        # The items end before the item comes into the step that listens for that: the list runs when it comes.
+        add(workflow_yaml("later", "split",
+            step_yaml("split", "Splitting", "active", on={"enter": ["create_items: [{title: Early piece, workflow: piece}]"]}),
+            step_yaml("gather", "Gathering", "waiting", on={"children_done": ["move_to: end"]}),
+            step_yaml("end", "End", "done")))
+        g = new("Late gatherer", "later")
+        v = h.wait(g, lambda v: rested(v) and v["workflow"]["children"])
+        move(v["workflow"]["children"][0]["id"], "closed")
+        time.sleep(0.5)
+        still = h.task(g)["task"]["step"]
+        move(g, "gather")
+        v = h.wait(g, at("end"), secs=20)
+        last = entries(g, "task.move")[-1]["detail"]
+        check(still == "split" and (last["from"], last["to"], last["by"]) == ("gather", "end", "children_done"),
+              "an item moved into a step that listens for children_done after its items all ended runs that list then, not never",
+              json.dumps(last)[:400])
+
+        # A message written while the workflow's agent is at work waits, then goes by the workflow's rules.
+        add(workflow_yaml("chat", "work",
+            step_yaml("work", "Working", "active", on={"enter": ["start_agent"], "comment": ["start_agent"]}),
+            step_yaml("end", "End", "done")))
+        c = new("Talks later", "chat", "sleep 3\nsay working")
+        h.wait(c, lambda v: v["task"]["state"] == "working")
+        queued = h.ok("POST", f"/api/tasks/{c}/prompt", {"text": "say queued hello"})
+        v = h.wait(c, lambda v: rested(v) and len(v["turns"]) == 2 and not v["queued"], secs=60)
+        told = [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"]
+        check(queued.get("queued_now") and [(e["actor"], e["detail"]["text"]) for e in entries(c, "task.comment")] == [("person", "say queued hello")]
+              and [e["detail"]["by"] for e in acted(c, "start_agent")] == ["create", "comment"] and "The person wrote:\n\nsay queued hello" in told[-1],
+              "a message that waited for the workflow's turn goes through the step's comment list when the turn ends, as one written then would",
+              json.dumps([told, [e["detail"] for e in acted(c, "start_agent")]])[:700])
+        add(workflow_yaml("ask", "work",
+            step_yaml("work", "Working", "active", on={"enter": ["start_agent"], "turn_end": ["wait_for_person"]}, outcomes={"ok": "end"}),
+            step_yaml("end", "End", "done")))
+        k = new("Asks me", "ask", "sleep 3\nsay asking")
+        h.wait(k, lambda v: v["task"]["state"] == "working")
+        late = h.ok("POST", f"/api/tasks/{k}/prompt", {"text": "say late note"})["queued_now"]
+        v = h.wait(k, lambda v: rested(v) and v["workflow"]["waiting"], secs=60)
+        time.sleep(1)
+        v = h.task(k)
+        kept = (len(v["turns"]), [q["text"] for q in v["queued"]], v["workflow"]["waiting"])
+        h.ok("POST", f"/api/tasks/{k}/queued/{late}/now")
+        v = h.wait(k, lambda v: rested(v) and len(v["turns"]) == 2 and not v["queued"], secs=60)
+        check(kept == (1, ["say late note"], True) and any("late note" in t for t in says(v)),
+              "a message that waited is not sent by itself into an item whose step waits for the person: it stays in the line, and goes when the person sends it",
+              str(kept))
+
+        # A step's agent that cannot start leaves nothing of itself on the item: its agent and conversation stay.
+        (root / "prompts").mkdir(exist_ok=True)
+        (root / "prompts" / "gone.md").write_text("Review it.\n")
+        add(workflow_yaml("gone", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("review", "Reviewing", "active", agent="builder", prompt="prompts/gone.md", on={"enter": ["start_agent"]}),
+            step_yaml("end", "End", "done")))
+        n = new("Keeps its agent", "gone", "say mine")
+        (root / "prompts" / "gone.md").unlink()
+        h.ok("POST", f"/api/tasks/{n}/start")
+        before = h.wait(n, lambda v: idle(v) and v["turns"] and v["sessions"][0]["agent_session"])
+        move(n, "review")
+        v = h.wait(n, lambda v: rested(v) and v["workflow"]["needs_person"])
+        keys = ("kind", "named_agent", "agent_name", "agent_notes", "model", "effort", "mode", "agent_on")
+        check("prompts/gone.md" in v["workflow"]["why"] and [v["task"][k] for k in keys] == [before["task"][k] for k in keys]
+              and v["sessions"][0]["agent_session"] == before["sessions"][0]["agent_session"] and len(v["turns"]) == 1,
+              "a step's agent whose prompt cannot be read is not started, and the item keeps the agent, model and conversation it had",
+              json.dumps([v["workflow"]["why"], {k: v["task"][k] for k in keys}])[:600])
+
+        # A task that ends by a merge leaves no copy behind: not its check's, and not the one its commands ran on.
+        add(workflow_yaml("cmd", "run",
+            step_yaml("run", "Running", "active", on={"enter": ["start_agent"], "turn_end": ['run_command: { run: ["test", "-f", "a.txt"], timeout: 30 }']},
+                      outcomes={"ok": "ready", "failed": "ready"}),
+            step_yaml("ready", "Ready", "waiting", on={"enter": ["wait_for_person"]}),
+            step_yaml("end", "End", "done")))
+        m = new("Merged after a command", "cmd", "writenow a.txt hi")
+        v = h.wait(m, at("ready"), secs=60)
+        copy = pathlib.Path(h.home) / "check-copies" / f"w{m}"
+        had = copy.is_dir() and [e["detail"]["result"] for e in acted(m, "run_command")] == ["ok"]
+        h.ok("POST", f"/api/tasks/{m}/merge")
+        v = h.task(m)
+        check(had and v["task"]["state"] == "merged" and not copy.exists() and not (pathlib.Path(h.home) / "check-copies" / f"w{m}.index").exists(),
+              "a merged task's command copy is removed with it, as a discarded one's is", f"had={had} state={v['task']['state']} left={copy.exists()}")
+    except Exception as e:
+        import traceback
+        check(False, "the workflow edge checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")
+
+
+def org_edges(base, others):
+    """A project, its organization and the workflow it names stay in step: a project does not go to an organization
+    that lacks the workflow its new tasks get."""
+    try:
+        cfg = base / "oe-settings" / "config.toml"
+        root = cfg.parent
+        root.mkdir(parents=True)
+        h = Workroom(base / "h-oe", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
+        repo = new_repo(base / "repo-oe")
+        pa = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
+        config = lambda *words: subprocess.run([WORKROOM, "config", "project", str(repo.resolve()), *words], env=h.env, capture_output=True, text=True)
+        triage = workflow_yaml("triage", "open", step_yaml("open", "Open", "backlog"), step_yaml("closed", "Closed", "done"))
+        h.ok("POST", "/api/orgs/default/workflows", {"text": triage})
+        h.ok("POST", "/api/orgs", {"id": "desk", "name": "Desk"})
+        h.ok("POST", f"/api/projects/{pa}/workflow", {"workflow": "triage"})
+        settings_before = cfg.read_text()
+        status, said = h.call("POST", f"/api/projects/{pa}/org", {"org": "desk"})
+        by_hand = config("set", "org", "desk")
+        check(status == 409 and 'names the workflow "triage"' in said.get("error", "") and by_hand.returncode != 0
+              and 'names the workflow "triage"' in by_hand.stderr and cfg.read_text() == settings_before
+              and h.call("POST", "/api/tasks", {"project_id": pa, "title": "Still", "prompt": "x"})[0] == 200,
+              "a project that names a workflow is not put in an organization that has none of that id, from the page or the command line",
+              f"{status} {said} {by_hand.stderr}")
+        h.ok("POST", "/api/orgs/desk/workflows", {"text": triage})
+        h.ok("POST", f"/api/projects/{pa}/org", {"org": "desk"})
+        t = h.ok("POST", "/api/tasks", {"project_id": pa, "title": "Moved", "prompt": "x"})
+        h.ok("POST", "/api/orgs/default/workflows/triage/remove")
+        back = config("unset", "org")
+        check((t["org"], t["workflow"]) == ("desk", "triage") and back.returncode != 0 and "has no workflow" in back.stderr,
+              "where the organization has it, the project goes; back to one that has lost it, it does not", t["workflow"] + back.stderr)
+
+        # A removed organization whose folder kept other files: listed with what to do, and made again in that folder.
+        h.ok("POST", "/api/orgs", {"id": "lab", "name": "Lab"})
+        h.ok("POST", "/api/orgs/lab/workflows", {"text": triage})
+        gone = h.ok("POST", "/api/orgs/lab/remove")
+        listed = {o["id"]: o for o in h.ok("GET", "/api/orgs")["orgs"]}
+        status, again = h.call("POST", "/api/orgs", {"id": "lab", "name": "Lab again"})
+        listed2 = {o["id"]: o for o in h.ok("GET", "/api/orgs")["orgs"]}
+        check(gone["left"] and not listed["lab"]["ok"] and "add an organization with this id" in listed["lab"]["problem"]
+              and status == 200 and again.get("reused") is True and listed2["lab"]["ok"] and listed2["lab"]["name"] == "Lab again"
+              and [w["id"] for w in h.ok("GET", "/api/orgs/lab/workflows")["workflows"] if w["id"] == "triage"] == ["triage"]
+              and h.call("POST", "/api/orgs", {"id": "lab", "name": "Third"})[0] == 409,
+              "an organization removed with other files left in its folder can be added again by its id, and has those files again",
+              json.dumps([gone, listed["lab"], status, again])[:700])
+    except Exception as e:
+        import traceback
+        check(False, "the organization edge checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")
 
 
 if __name__ == "__main__":

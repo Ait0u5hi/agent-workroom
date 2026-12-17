@@ -195,7 +195,7 @@ A step's keys:
 | `name` | needed | free text, one line: the column's title |
 | `category` | needed | one of `backlog`, `active`, `waiting`, `done`, `stopped`. It decides where the column stands on the board and what the step means: `done` and `stopped` are final |
 | `agent` | | a named agent of the same organization, by its file's name. It must be there |
-| `prompt` | | a `.md` or `.txt` file inside the organization's folder, written from that folder (`prompts/build.md`). No absolute path, no `..`, no hidden file, and no link that leads out of the folder |
+| `prompt` | | a `.md` or `.txt` file inside the organization's folder, written from that folder (`prompts/build.md`). No absolute path, no `..`, no hidden file, and no link that leads out of the folder. In the built-in organization, whose folder holds `orgs/`, nothing under `orgs/`, by its name or through a link |
 | `access` | | `read` or `write`: what an agent that starts while an item is in this step may do with the item's work. `write` when not said. See [A step that only reads](#a-step-that-only-reads) |
 | `show` | | a list of `diff`, `last_message` and `command_output`, each at most once: what is added to what the step's agent is told. Nothing when not said. See [What a step shows its agent](#what-a-step-shows-its-agent) |
 | `max_visits` | | how often one item may come into this step: 1 to 50, 3 when not said |
@@ -249,8 +249,8 @@ through it by hand. The built-in `simple` has no `on` anywhere, so a task on it 
 |---|---|
 | `enter` | the item comes into the step: you moved it, an action moved it, you chose an outcome, or it was made into the workflow's first step |
 | `turn_end` | a turn of the item's agent ended in this step, whoever started the turn. A turn that failed or that you stopped sets nothing off: the item waits for you, with the reason |
-| `comment` | you wrote to the item while it is in this step. The step's list is what happens with your message, and only that; a step with no `comment` list passes your message to the step's agent as a follow-up ([Who gets your message](#who-gets-your-message)). A message written while a turn runs waits and goes when the turn ends, by the same rule |
-| `children_done` | the items this one made have all ended: each is in a final step, or was merged or discarded |
+| `comment` | you wrote to the item while it is in this step. The step's list is what happens with your message, and only that; a step with no `comment` list passes your message to the step's agent as a follow-up ([Who gets your message](#who-gets-your-message)). A message written while a turn runs waits and goes when the turn ends, by the same rule, or when the workflow's actions that follow the turn have ended. It does not go by itself into an item that then waits for you (a `wait_for_person`, or a stop): it stays in the line, shown, until you send it |
+| `children_done` | the items this one made have all ended: each is in a final step, or was merged or discarded. While a turn of the item's agent runs, the list waits, and runs when that turn has ended. An item that comes into the step after its items have all ended runs the list then |
 
 The actions of a list run in the order written, one list at a time for an item. While a list runs, the item is
 not moved, merged or discarded by hand (the answer is 409); stopping the item stops what runs.
@@ -268,7 +268,9 @@ not moved, merged or discarded by hand (the answer is 409); stopping the item st
   what an agent was told even after the file changed. A step with no `agent` runs as the agent the item was made
   to run as: its project's, unless you chose another when you made it. An agent other than the one that ran last
   starts a conversation of its own; the work is in the item's worktree either way. **If a turn is already running
-  in the item, no second one is started**: the action is refused and the item waits for you. `start_agent` ends
+  in the item, no second one is started**: the action is refused and the item waits for you. A start that fails
+  (the prompt file cannot be read, "Before you start" is not accepted, the turn is refused) leaves the item with
+  the agent, model and conversation it had. `start_agent` ends
   its list: what should follow the turn belongs under `turn_end`.
 - `use_outcome` takes the word that was reported and goes where the step's `outcomes` say it leads. See below.
 - `wait_for_person` marks the item as waiting for you and ends its list. The step's outcome words are your

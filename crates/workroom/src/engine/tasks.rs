@@ -651,7 +651,7 @@ impl Engine {
         );
         self.set_task(task_id, "merged", "merged");
         self.drop_task_lives(task_id);
-        self.drop_check_copy(&format!("t{task_id}"));
+        self.drop_task_copies(task_id);
         recorded.map_err(|e| {
             no(
                 500,
@@ -907,8 +907,7 @@ impl Engine {
                 .map_err(|e| no(409, format!("the worktree could not be removed: {e}")))?;
             removed = true;
         }
-        self.drop_check_copy(&format!("t{task_id}"));
-        self.drop_check_copy(&actions::command_copy(task_id));
+        self.drop_task_copies(task_id);
         self.rec(
             "person",
             "task.discard",
