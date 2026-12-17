@@ -39,7 +39,7 @@ try {
   // Before you start: shown first, built from the settings, and kept until it is accepted.
   // A first run opens the setup steps; skipping them leaves "Before you start" to be read.
   await b.wait("#setup:not([hidden]) [data-step=welcome]:not([hidden])", 10000);
-  ok(/Your agents work, you decide/.test(await b.text("#setup")) && /Step 1 of 7/.test(await b.text("#su-stepno")), "a first run opens the setup steps", await b.text("#setup"));
+  ok(/Your agents work, you decide/.test(await b.text("#setup")) && /Step 1 of 8/.test(await b.text("#su-stepno")), "a first run opens the setup steps", await b.text("#setup"));
   await b.click("#setup-skip");
   await b.wait("#consent:not([hidden])", 10000);
   ok(/no network at all/.test(await b.text("#consent-body")) && /not a virtual machine/.test(await b.text("#consent-body")), "\"Before you start\" is shown first and says what is true here", await b.text("#consent-body"));
@@ -344,6 +344,8 @@ try {
   await b.click("#su-next"); await b.wait(".su-check[data-check=bubblewrap]", 30000);
   ok(/agent program/.test(await b.text("#su-checks")) && !/\bport\b/.test(await b.text("#su-checks")), "setup shows the machine's checks", await b.text("#su-checks"));
   await shot("setup-checks.png");
+  await b.click("#su-next"); await b.wait("#su-accounts li[data-account=claude]", 20000);
+  ok(await b.evaluate("!!document.querySelector('#su-accounts li[data-account=claude][data-new-work=yes]')"), "setup lists the accounts, and says which one new work runs as", await b.text("#su-accounts"));
   await b.click("#su-next"); await b.wait("#su-rules [data-key='rules.other_tools'] button", 5000);
   ok(await b.evaluate("document.querySelectorAll('#su-rules .su-rule').length") === 4 && /Running a command/.test(await b.text("#su-rules")), "setup asks for the person's rules, in words", await b.text("#su-rules"));
   await pick("#su-rules [data-key='rules.other_tools']", "Deny");

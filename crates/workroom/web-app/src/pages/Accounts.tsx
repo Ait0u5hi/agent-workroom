@@ -1,21 +1,20 @@
-import { useMemo, useState } from "react";
-import { KeyRound, LogIn, Pencil, Plus, Server, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { KeyRound, Pencil, Plus, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { AgentAvatar, EmptyState, ErrorState, LoadingRows, Picker, useConfirm, type PickOption } from "@/components/workbench";
-import { choiceLabel, settingWords, useSettingWords } from "@/lib/settingWords";
+import { AgentAvatar, EmptyState, ErrorState, LoadingRows, useConfirm } from "@/components/workbench";
 import { useOrgs } from "@/lib/org";
-import { useAccounts, useAgentPrograms, useAgentsOf, type NamedAgent as Named, type Program } from "@/lib/queries";
-import { programOption, readiness, signedIn, wayOf, type Account, type Quota, type Way } from "@/lib/accounts";
+import { useAccounts, useAgentPrograms, useAgentsOf, type NamedAgent as Named } from "@/lib/queries";
+import { readiness, runNewWorkAs, wayOf, type Account, type Quota, type Way } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
 import { ListCard, ProblemNote, RowMenu } from "./accounts-shared";
+import { AccountDialog, KEYS, KeyDialog, WAY } from "./account-dialog";
 import { ConsentNote } from "@/components/app/consent";
 import { dateTime } from "@/lib/time";
 import { whole } from "@/lib/figures";
 import { Pill } from "@/components/app/pill";
 import { CopyText } from "@/components/app/copy";
-import { Field, FormDialog, NAME_FIRST, Refusal, Segmented, TextInput } from "@/components/app/form";
 import { send } from "@/lib/api";
 
 // Accounts: the logins, API keys and model servers agents run as (GET /api/accounts). A sign-in is the person's own, in
@@ -23,13 +22,6 @@ import { send } from "@/lib/api";
 // back: only whether one is set, for which place, and its last four characters.
 
 type NamedAgent = Pick<Named, "id" | "name" | "kind" | "account"> & { org: string };
-
-const WAY: Record<Way, { words: string; icon: typeof LogIn; about: string }> = {
-  signin: { words: "Sign-in", icon: LogIn, about: "A program you sign in to with your own plan, in your own terminal." },
-  key: { words: "API key", icon: KeyRound, about: "A provider’s key, or a gateway of your own. The key is kept outside every sandbox." },
-  server: { words: "Model server on this machine", icon: Server, about: "Your own server that speaks Anthropic’s Messages API, such as llama.cpp’s server." },
-};
-const KEYS = [["accounts"], ["agent-programs"]];
 
 export default function AccountsPage() {
   const q = useAccounts({ refetchOnMount: "always" });
@@ -190,12 +182,7 @@ function NewWork({ a }: { a: Account }) {
   const [busy, setBusy] = useState(false);
   if (a.new_work_default) return <span className="text-xs font-medium text-primary" data-new-work="yes" title="A task, quick chat or item that names no agent runs as it">New work runs as it</span>;
   if (!a.offered && !a.always_offered) return null;
-  const use = async () => {
-    setBusy(true);
-    // The agent every project runs is the default with nothing set: the setting is taken out rather than naming it.
-    await send("/api/settings", a.always_offered ? { key: "agent.default", unset: true } : { key: "agent.default", value: a.id }, KEYS);
-    setBusy(false);
-  };
+  const use = async () => { setBusy(true); await runNewWorkAs(a); setBusy(false); };
   return <button type="button" id={`account-default-${a.id}`} className="w-fit text-xs text-primary underline-offset-2 hover:underline disabled:opacity-50" disabled={busy}
     data-new-work="no" title="A task, quick chat or item that names no agent runs as it from now on" onClick={() => void use()}>Use for new work</button>;
 }
@@ -269,264 +256,5 @@ function UsedBy({ users }: { users: NamedAgent[] }) {
       {users.length > 3 ? <span className="wb-num text-xs text-muted-foreground" aria-hidden>+{users.length - 3}</span>
         : users.length === 1 ? <span className="truncate text-xs text-muted-foreground" aria-hidden>{names[0]}</span> : null}
     </div>
-  );
-}
-
-// ------------------------------------------------------------------------------------------------- the form
-
-type Form = {
-  way: Way; id: string; label: string; kind: string; login_dir: string; program: string;
-  keyMode: "provider" | "gateway"; base_url: string; key_header: string; model: string; context_tokens: string; key: string;
-};
-const blank: Form = { way: "signin", id: "", label: "", kind: "claude", login_dir: "", program: "", keyMode: "provider", base_url: "", key_header: "", model: "", context_tokens: "", key: "" };
-
-function formOf(a: Account): Form {
-  const way = wayOf(a);
-  return {
-    ...blank, way, id: a.id, label: a.label, kind: a.kind, login_dir: a.login_dir ?? "",
-    keyMode: a.api ? "provider" : "gateway",
-    base_url: a.api ? "" : (a.base_url ?? ""), key_header: a.api ? "" : (a.key_header ?? ""),
-    model: a.model ?? "", context_tokens: a.context_tokens ? String(a.context_tokens) : "",
-  };
-}
-
-/** The settings an account's form says, every key named (empty when it does not apply), as POST /api/accounts takes them. */
-function bodyOf(f: Form): Record<string, string | number> {
-  const kind = f.way === "key" ? "claude" : f.kind;
-  const folder = f.way === "signin" && (kind === "claude" || kind === "copilot");
-  return {
-    kind, label: f.label.trim(),
-    login_dir: folder ? f.login_dir.trim() : "",
-    program: f.way === "signin" ? f.program.trim() : "",
-    api: f.way === "key" && f.keyMode === "provider" ? "anthropic" : "",
-    base_url: f.way === "server" || (f.way === "key" && f.keyMode === "gateway") ? f.base_url.trim() : "",
-    key_header: f.way === "key" && f.keyMode === "gateway" ? f.key_header.trim() : "",
-    model: f.way === "signin" ? "" : f.model.trim(),
-    context_tokens: f.way === "server" && f.context_tokens.trim() ? Number(f.context_tokens.trim()) : "",
-  };
-}
-
-/** What is missing before the server is asked, in words; the server still checks the rest and says what it refuses. */
-function missingIn(f: Form): Partial<Record<keyof Form, string>> {
-  const out: Partial<Record<keyof Form, string>> = {};
-  if (!f.label.trim() && !f.id.trim()) out.label = NAME_FIRST;
-  if (f.way === "signin" && f.kind === "acp" && !f.program.trim()) out.program = "Say which program: an ACP agent has no usual name.";
-  if (f.way === "server" || (f.way === "key" && f.keyMode === "gateway")) {
-    if (!f.base_url.trim()) out.base_url = "Give the server’s address, such as http://127.0.0.1:8010.";
-  }
-  if (f.way === "server" && !f.model.trim()) out.model = "Give the model’s name as the server knows it.";
-  if (f.way === "key" && f.keyMode === "gateway" && !f.key_header.trim()) out.key_header = "Say which header takes the key, such as authorization.";
-  if (f.way === "server" && f.context_tokens.trim() && !/^\d+$/.test(f.context_tokens.trim())) out.context_tokens = "A whole number, such as 131072.";
-  return out;
-}
-
-// An ACP agent of any other program, in the server's words for it, as Settings offers it.
-const acpKind = (): PickOption => {
-  const [label, help] = choiceLabel(settingWords("agent.kind"), "acp");
-  return { value: "acp", label, description: help || undefined };
-};
-const signinKinds = (programs: Program[]): PickOption[] => [
-  ...["claude", "copilot", "antigravity"].map((k) => { const p = programs.find((x) => x.kind === k); return programOption(k, p?.name ?? k, p); }),
-  acpKind(),
-];
-
-function AccountDialog({ account, programs, current, onClose }: { account: Account | null; programs: Program[]; current?: Account; onClose: () => void }) {
-  useSettingWords();
-  const editing = account !== null;
-  const start = useMemo(() => (account ? formOf(account) : blank), [account]);
-  const [f, setF] = useState<Form>(start);
-  const [tried, setTried] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [refused, setRefused] = useState<string | null>(null);
-  const [done, setDone] = useState<{ id: string; command: string | null; said: string; keyNote: string | null; offered: boolean } | null>(null);
-  // A new account is offered for new tasks unless the person says not: what most tools do once a login is added.
-  const [offer, setOffer] = useState(true);
-  // New work runs as it when what it runs as now cannot run: no account yet, or one that is not signed in for agents.
-  // A person with a working sign-in keeps it unless they say otherwise.
-  const currentReady = !!current && signedIn(current);
-  const [useIt, setUseIt] = useState(!currentReady);
-  const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((s) => ({ ...s, [k]: v }));
-  const missing = tried ? missingIn(f) : {};
-
-  const save = async () => {
-    setTried(true); setRefused(null);
-    if (Object.keys(missingIn(f)).length) return;
-    setBusy(true);
-    const body = bodyOf(f);
-    let r: { said?: string; account?: { id: string; sign_in_command: string | null } } | null, error: string | null;
-    if (editing) {
-      const before = bodyOf(start);
-      const changed = Object.fromEntries(Object.entries(body).filter(([k, v]) => v !== before[k]));
-      if (!Object.keys(changed).length) { setBusy(false); onClose(); return; }
-      ({ r, error } = await send(`/api/accounts/${encodeURIComponent(account.id)}`, changed, KEYS));
-    } else {
-      const fresh = Object.fromEntries(Object.entries(body).filter(([, v]) => v !== ""));
-      if (f.id.trim()) fresh.id = f.id.trim();
-      ({ r, error } = await send("/api/accounts", { ...fresh, offer, default: offer && useIt }, KEYS, null));
-    }
-    if (!r) { setBusy(false); setRefused(error); return; }
-    let keyNote: string | null = null;
-    const id = r.account?.id ?? account?.id ?? "";
-    if (!editing && f.way === "key" && f.key.trim()) {
-      const k = await send<{ said?: string }>(`/api/accounts/${encodeURIComponent(id)}/key`, { key: f.key.trim() }, KEYS, null);
-      keyNote = k.r ? "Its key is kept outside every sandbox." : `The account is saved, but its key was not kept: ${k.error}`;
-    }
-    setBusy(false);
-    if (editing) { onClose(); return; }
-    setDone({ id, command: r.account?.sign_in_command ?? null, said: r.said ?? "", keyNote, offered: offer });
-  };
-
-  if (done) {
-    return (
-      <FormDialog id="account-form" open onOpenChange={(o) => !o && onClose()} title="Account added" submit="Done" onSubmit={onClose}
-        description={<>Saved as <span className="font-mono">{done.id}</span>. {done.offered
-          ? <>New task offers it now; “Before you start” asks you again before an agent starts.</>
-          : <>New task does not offer it until you switch on “Offered for new tasks” in its row.</>}</>}>
-        {done.command && (
-          <div className="grid gap-2">
-            <p className="text-sm font-semibold">Now sign it in</p>
-            <p className="text-sm text-muted-foreground">Run this in a terminal on the machine Workroom runs on. The program asks for your sign-in itself; Workroom never sees it.</p>
-            <CopyText text={done.command} />
-          </div>
-        )}
-        {done.keyNote && <p className="text-sm text-muted-foreground">{done.keyNote}</p>}
-        {!done.command && f.way === "key" && !f.key.trim() && <p className="text-sm text-muted-foreground">It has no key yet: choose Set key in its row’s menu.</p>}
-      </FormDialog>
-    );
-  }
-
-  const field = (k: keyof Form, props: { label: string; hint?: React.ReactNode; optional?: boolean; placeholder?: string; mono?: boolean; type?: string; inputMode?: "numeric"; autoComplete?: string }) => (
-    <Field label={props.label} hint={props.hint} optional={props.optional} error={missing[k]}>
-      {(p) => <TextInput {...p} name={k} type={props.type ?? "text"} inputMode={props.inputMode} mono={props.mono} placeholder={props.placeholder}
-        autoComplete={props.autoComplete ?? "off"} spellCheck={false} value={String(f[k])} onChange={(e) => set(k, e.target.value as never)} />}
-    </Field>
-  );
-
-  return (
-    <FormDialog id="account-form" open onOpenChange={(o) => !o && onClose()} busy={busy} onSubmit={() => void save()} wide
-      title={editing ? `Edit ${account.label}` : "Add account"} submit={editing ? "Save" : "Add account"}
-      description={editing ? "A value you leave as it is stays as it is." : "An account is a login you already have, a key, or a server of your own. Choose what it is first."}>
-      {!editing ? (
-        <div role="radiogroup" aria-label="What it is" className="grid gap-2 sm:grid-cols-3">
-          {(Object.keys(WAY) as Way[]).map((w) => {
-            const I = WAY[w].icon;
-            return (
-              <button key={w} type="button" role="radio" aria-checked={f.way === w} data-slot="choice" data-way={w}
-                onClick={() => setF((s) => ({ ...s, way: w, kind: w === "signin" ? (["claude", "copilot", "antigravity", "acp"].includes(s.kind) ? s.kind : "claude") : w === "server" ? (s.kind === "hermes" ? "hermes" : "claude") : "claude" }))}
-                className={cn("wb-press flex items-start gap-3 rounded-xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-col sm:gap-1.5",
-                  f.way === w ? "border-primary bg-primary/5" : "bg-transparent hover:bg-muted")}>
-                <I className={cn("mt-0.5 size-4 shrink-0 sm:mt-0", f.way === w ? "text-primary" : "text-muted-foreground")} />
-                <span className="grid gap-1">
-                  <span className="text-sm font-semibold">{WAY[w].words}</span>
-                  <span className="text-xs text-muted-foreground">{WAY[w].about}</span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      ) : (
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">{(() => { const I = WAY[f.way].icon; return <I className="size-4" />; })()}{WAY[f.way].words} · <span className="font-mono">{account.id}</span></p>
-      )}
-
-      <div className="grid gap-4 sm:grid-cols-2">
-        {field("label", { label: "Name", hint: "What you call it, shown where a task chooses its agent.", placeholder: f.way === "server" ? "Qwen on this machine" : f.way === "key" ? "Claude API" : "Work plan" })}
-        {!editing && field("id", { label: "Id", optional: true, mono: true, hint: "Lower-case letters, digits and dashes. Left empty, it is made from the name.", placeholder: "work" })}
-      </div>
-
-      {f.way === "signin" && (
-        <>
-          <div className="grid gap-1.5">
-            <span className="text-sm font-semibold">Program</span>
-            <Picker name="account-kind" label="Program" options={signinKinds(programs)} value={f.kind} onChange={(v) => set("kind", v)} className="h-10 max-w-none" />
-          </div>
-          {(f.kind === "claude" || f.kind === "copilot") && field("login_dir", {
-            label: "Login folder", optional: true, mono: true, placeholder: f.kind === "copilot" ? "~/.copilot-work" : "~/.claude-work",
-            hint: "A folder of its own for this login, in your home folder. Left empty, it is the program’s usual login.",
-          })}
-          {f.kind === "antigravity" && <p className="text-xs text-muted-foreground">Antigravity CLI keeps one login on this machine, so it has no login folder.</p>}
-          {field("program", { label: "Program path", optional: f.kind !== "acp", mono: true, placeholder: f.kind === "acp" ? "/usr/local/bin/my-agent" : "", hint: "Only when it is not the program’s usual one on PATH." })}
-          <p className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">You sign it in yourself, in a terminal: once it is added, the page shows the command. No password is asked for here or kept.</p>
-        </>
-      )}
-
-      {f.way === "key" && (
-        <>
-          <div className="grid gap-1.5">
-            <span className="text-sm font-semibold">Where the key is sent</span>
-            <Segmented name="key-mode" label="Where the key is sent" value={f.keyMode} onChange={(v) => set("keyMode", v)}
-              options={[{ value: "provider", label: "The Claude API" }, { value: "gateway", label: "A gateway of my own" }]} />
-          </div>
-          {f.keyMode === "gateway" && (
-            <div className="grid gap-4 sm:grid-cols-2">
-              {field("base_url", { label: "Address", mono: true, placeholder: "https://llm.example.org:8443", hint: "HTTPS, a host and a port, no path." })}
-              {field("key_header", { label: "Header that takes the key", mono: true, placeholder: "authorization", hint: "authorization sends it as Bearer KEY." })}
-            </div>
-          )}
-          {field("model", { label: "Model", optional: true, mono: true, hint: "Left empty, Claude Code asks for its own models." })}
-          {!editing && field("key", { label: "Key", optional: true, type: "password", mono: true, autoComplete: "new-password",
-            hint: "Kept in Workroom’s data folder, outside every sandbox, and never shown again. You can set it later too." })}
-        </>
-      )}
-
-      {f.way === "server" && (
-        <>
-          <div className="grid gap-1.5">
-            <span className="text-sm font-semibold">Program</span>
-            <Segmented name="server-kind" label="Program" value={f.kind} onChange={(v) => set("kind", v)}
-              options={[{ value: "claude", label: "Claude Code" }, { value: "hermes", label: "Hermes Agent" }]} />
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            {field("base_url", { label: "Server address", mono: true, placeholder: "http://127.0.0.1:8010", hint: "http:// or https://, a host and a port, no path." })}
-            {field("model", { label: "Model", mono: true, placeholder: "qwen3-coder", hint: "Its name as the server knows it." })}
-          </div>
-          {field("context_tokens", { label: "Context size in tokens", optional: true, mono: true, inputMode: "numeric", placeholder: "131072",
-            hint: "What the server was started with (llama.cpp: --ctx-size). From 1024 to 10000000." })}
-        </>
-      )}
-      {!editing && (
-        <label htmlFor="account-offer" className="flex items-start gap-3 rounded-lg border px-3 py-2.5 text-sm">
-          <Switch id="account-offer" className="mt-0.5" checked={offer} onCheckedChange={(v: boolean) => setOffer(v)} />
-          <span className="grid gap-0.5"><span className="font-medium">Offer it for new tasks</span>
-            <span className="text-xs text-muted-foreground">New task lists it as an agent to run as. “Before you start” asks you again before an agent starts.</span></span>
-        </label>
-      )}
-      {!editing && offer && (
-        <label htmlFor="account-default" className="flex items-start gap-3 rounded-lg border px-3 py-2.5 text-sm">
-          <Switch id="account-default" className="mt-0.5" checked={useIt} onCheckedChange={(v: boolean) => setUseIt(v)} />
-          <span className="grid gap-0.5"><span className="font-medium">Use it for new work</span>
-            <span className="text-xs text-muted-foreground">{`A task, quick chat or item that names no agent runs as it${current ? `, in place of ${current.label}${currentReady ? "" : `, which ${current.sign_in_hidden ? "agents get no sign-in of" : "is not signed in"}`}` : ""}. You can change it on this page.`}</span></span>
-        </label>
-      )}
-      <Refusal text={refused} />
-    </FormDialog>
-  );
-}
-
-function KeyDialog({ account, onClose }: { account: Account; onClose: () => void }) {
-  const [key, setKey] = useState("");
-  const [tried, setTried] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [refused, setRefused] = useState<string | null>(null);
-  const k = account.key;
-  const save = async () => {
-    setTried(true); setRefused(null);
-    if (!key.trim()) return;
-    setBusy(true);
-    const { r, error } = await send(`/api/accounts/${encodeURIComponent(account.id)}/key`, { key: key.trim() }, KEYS);
-    setBusy(false);
-    if (r) { setKey(""); onClose(); } else setRefused(error);
-  };
-  return (
-    <FormDialog id="key-form" open onOpenChange={(o) => !o && onClose()} busy={busy} onSubmit={() => void save()}
-      title={`${k?.set ? "Replace" : "Set"} the key of ${account.label}`} submit="Keep key"
-      description={<>It is sent only to <span className="font-mono">{k?.host ? `${k.host}:${k.port}` : account.base_url}</span>, by Workroom, outside the sandbox. The agent never holds it, and no page shows it again.</>}>
-      {k?.set && (
-        <p className="text-sm text-muted-foreground">Now: a key{k.last4 ? <> ending in <span className="font-mono">{k.last4}</span></> : null}{k.set_at ? `, set ${dateTime(k.set_at)}` : ""}{k.usable ? "." : `, not usable: ${k.why}`}</p>
-      )}
-      <Field label="Key" error={tried && !key.trim() ? "Paste the key." : null} hint="One word of 8 to 512 characters. Give the account a key with a spending limit, made for this use.">
-        {(p) => <TextInput {...p} name="key" type="password" mono autoComplete="new-password" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} />}
-      </Field>
-      <Refusal text={refused} />
-    </FormDialog>
   );
 }
