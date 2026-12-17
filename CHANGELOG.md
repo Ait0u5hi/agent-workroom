@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The page says every entry of the record in words, from the server's list of actions (`GET /api/record/actions`)
+  where it has no sentence of its own: about 70 actions it showed as their bare names until now (budgets, hooks,
+  schedules, workflows, team chats, queued messages, account keys, accounts, tools and more) read as sentences on the
+  Record page, a task's Record tab, the Overview's "What just happened", and the record list of a task's review, which
+  showed bare names only.
 - The record's actions are one list, `crates/workroom/src/record_actions.rs`: each action's name, its words, and
   who writes it. It is printed in the new [docs/record.md](docs/record.md) and served at `GET /api/record/actions`
   (new). A test fails when the program writes an action that is not in the list, when the list has one that nothing
