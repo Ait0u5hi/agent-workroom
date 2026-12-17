@@ -388,8 +388,12 @@ impl AgentEntry {
     }
 
     /// The rules on tool folders once more, before a turn: each folder is bound by its path every time the program
-    /// starts, and may have gone or changed since this program was started.
+    /// starts, and may have gone or changed since this program was started. So may Hermes' install folders, which
+    /// are looked through again for files that hold keys ([`crate::hermes::Install::problem_now`]).
     pub fn check_tools(&self, data: &Path) -> Result<(), String> {
+        if let Some(why) = self.hermes.as_ref().and_then(|h| h.problem_now()) {
+            return Err(why);
+        }
         for dir in &self.tools {
             let now = tool_folder(
                 &dir.to_string_lossy(),

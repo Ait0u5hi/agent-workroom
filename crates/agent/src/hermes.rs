@@ -57,6 +57,10 @@ pub struct Install {
     /// The folders shown read-only in the sandbox, each at its own path: the code, the environment, and the Python
     /// it was made from (by the name the environment gives it, and by its real path when that differs).
     pub folders: Vec<PathBuf>,
+    /// The home folder and the places kept out that it was found with, to check its folders again with
+    /// ([`Install::problem_now`]).
+    pub home: PathBuf,
+    pub private: Vec<PathBuf>,
 }
 
 impl Install {
@@ -75,6 +79,34 @@ impl Install {
             ),
             "acp".into(),
         ]
+    }
+
+    /// Why the install may not be shown now, or `None`: asked before every turn (`AgentEntry::check_tools`), since
+    /// the install is found once, when the settings are read, and its folders are bound by their paths each time.
+    /// What was put in them since (a `.env` written by a `hermes update` or by hand, say) is looked for again, and
+    /// its Python must be there still.
+    pub fn problem_now(&self) -> Option<String> {
+        let unusable = |why: String| {
+            format!(
+                "Hermes' install cannot be shown to the agent now: {why}. Put it right, or start the item on another account"
+            )
+        };
+        if !self.python.exists() {
+            return Some(unusable(format!(
+                "its Python {} is not there any more; run `hermes pm repair`",
+                self.python.display()
+            )));
+        }
+        let data = self.home.join(".hermes");
+        for f in &self.folders {
+            if !f.is_dir() {
+                return Some(unusable(format!("{} is not a folder", f.display())));
+            }
+            if let Some(why) = folder_problem(f, &self.home, &data, &self.private) {
+                return Some(unusable(why));
+            }
+        }
+        None
     }
 
     /// The read-only binds of the install's folders (source, destination: the same).
@@ -457,6 +489,8 @@ pub fn find(launcher: &Path, home: &Path, private: &[PathBuf]) -> Result<Install
         root,
         python,
         folders,
+        home: home.to_path_buf(),
+        private: private.to_vec(),
     })
 }
 
@@ -662,6 +696,48 @@ mod tests {
         )
         .unwrap();
         assert_eq!(find(&program, &home, &[]).unwrap().root, got.root);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn an_install_is_checked_again_before_each_turn() {
+        let base = scratch("again");
+        let (home, program) = installed(&base);
+        let got = find(&program, &home, &[]).unwrap();
+        assert_eq!(got.problem_now(), None);
+        // A key file written into a shown folder after the install was found: refused from the next turn on.
+        let late = got.root.join("config/.env");
+        std::fs::create_dir_all(late.parent().unwrap()).unwrap();
+        std::fs::write(&late, "K=v").unwrap();
+        let said = got.problem_now().unwrap();
+        assert!(
+            said.contains("named .env") && said.contains("cannot be shown to the agent now"),
+            "{said}"
+        );
+        // Asked by the check every turn makes before its sandbox is used.
+        let agent = crate::entry::AgentEntry {
+            id: "local".into(),
+            kind: crate::kinds::AgentKind::Hermes,
+            args: got.args(),
+            program: program.clone(),
+            program_named: program.clone(),
+            login_file: None,
+            egress: vec![],
+            extra_ro: vec![],
+            tools: vec![],
+            user_home: Some(home.clone()),
+            rules: crate::rules::Rules::default(),
+            kept: vec![],
+            server: None,
+            mcp: vec![],
+            hermes: Some(got.clone()),
+        };
+        assert_eq!(agent.check_tools(&base.join("data")), Err(said));
+        std::fs::remove_file(&late).unwrap();
+        assert_eq!(got.problem_now(), None);
+        // Its Python gone.
+        std::fs::remove_file(&got.python).unwrap();
+        assert!(got.problem_now().unwrap().contains("is not there any more"));
         let _ = std::fs::remove_dir_all(base);
     }
 

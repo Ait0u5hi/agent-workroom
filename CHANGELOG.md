@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Hermes Agent's install folders are checked for key files, and its Python for being there, before every turn. They
+  were checked only when the settings were read, so a `.env` written into a shown folder later was shown to every
+  turn after it.
 - Hermes Agent's install folders are now looked through whole for a `.env` or an `auth.json` before they are shown
   to the agent (down to 40 folders and through 300,000 entries; a folder past that is refused). Only the top of
   each folder was looked at, while the whole folder was shown.

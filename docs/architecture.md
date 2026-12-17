@@ -386,6 +386,8 @@ Hermes Agent (`agent/src/hermes.rs`) runs only on such an account, and adds to i
   folder, or one that holds a `.env` or an `auth.json` anywhere in it (looked for without following links, down to 40
   folders deep and through at most 300,000 entries; a folder past either is refused, as one that cannot be read is;
   a folder in the system's `/usr`, which the sandbox shows anyway, is not looked through) is refused before the turn.
+  The install is found when the settings are read, and its folders and its Python are checked so again before every
+  turn, since a folder bound by its path shows what was written into it since.
   Its own folder (`HERMES_HOME`) is a new one in the session's. A test in `tests/flow_hermes_flow.py` holds it with a stand-in install whose `.env` is not seen.
 - **Its settings are Workroom's.** Hermes' managed settings, which win over its user settings leaf by leaf, are
   written by Workroom and bound read-only at `/etc/hermes`: the server, model, placeholder key, `approvals.mode:
