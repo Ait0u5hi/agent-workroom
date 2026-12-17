@@ -184,7 +184,7 @@ def main():
 # The parts after the first walk. Each starts a Workroom of its own, so each can also run alone (`--only NAME`).
 LATER = ["harder", "renewal", "quiet_turns", "accounts", "orgs", "workflows", "workflow_actions", "restart_sweeps", "intake", "step_options", "review_example",
          "local_models", "budgets", "mcp_tools", "api_keys", "acp_flow", "hermes_flow", "messages", "prompt_files",
-         "workflow_edges", "org_edges"]
+         "workflow_edges", "org_edges", "workflow_examples"]
 # The slowest parts, started first when they run side by side: intake waits on the clock for whole minutes.
 SLOWEST = ["intake", "harder", "step_options", "messages"]
 
@@ -2952,6 +2952,12 @@ def intake(base, others):
         s, said = h.call("POST", f"/api/tasks/{t2}/start")
         check(s == 409 and "let it in" in said.get("error", "") and h.task(t2)["sessions"] == [] and h.task(t2)["workflow"]["held"] is True,
               "a held item is not started by Start: it waits to be let in, with no agent and no worktree", f"{s} {said}")
+
+        # Nor is Run this step again: its step has not run, and running it "again" would be its first run.
+        s, said = h.call("POST", f"/api/tasks/{t2}/move", {"step": h.task(t2)["task"]["step"], "again": True})
+        check(s == 409 and "let in" in said.get("error", "") and h.task(t2)["sessions"] == [] and h.task(t2)["workflow"]["held"] is True
+              and h.task(t2)["workflow"]["can_run_again"] is False and of_task(t2, "task.move") == [],
+              "a held item's step is not run again: it is not offered, and a move with again is refused, with no agent and no move", f"{s} {said}")
 
         # The person lets a held item go: its step runs now, as the person's act.
         s, said = h.call("POST", f"/api/tasks/{t2}/release")
@@ -5830,6 +5836,9 @@ def prompt_files(base, others):
     got, said = h.call("POST", "/api/orgs/default/prompts", {"path": "prompts/make.md", "text": "Late.\n", "base_sha": sha("old")})
     check(got == 409 and "changed since you read it" in said.get("error", "") and (root / "prompts" / "make.md").read_text() == "Make it.\n",
           "a change made from an old reading is refused", str(said))
+    got, said = h.call("POST", "/api/orgs/default/prompts", {"path": "prompts/make.md", "text": "Blind.\n"})
+    check(got == 409 and "base_sha" in said.get("error", "") and (root / "prompts" / "make.md").read_text() == "Make it.\n",
+          "a file that is there is not written over by a change that names no version it was read at", str(said))
     same = h.ok("POST", "/api/orgs/default/prompts", {"path": "prompts/make.md", "text": "Make it.\n", "base_sha": one["sha"]})
     changed = h.ok("POST", "/api/orgs/default/prompts", {"path": "prompts/make.md", "text": "Make it well.\n", "base_sha": one["sha"]})
     writes = record("prompt.write")
@@ -5858,6 +5867,18 @@ def prompt_files(base, others):
     check(gone["ok"] and not (root / "prompts" / "notes.txt").exists() and [(e["subject"], e["detail"]["text"]) for e in removed]
           == [("prompt/default/prompts/notes.txt", "loose\n")],
           "a prompt no step names is removed, and the record keeps its text", json.dumps(removed)[:300])
+
+    # A task follows the version of its workflow it was made with, and reads the prompt again at each step's start:
+    # while it is open, the prompt its version names is not removed, whatever the workflow's file says now.
+    unnamed = workflow_yaml("pf", "make", step_yaml("make", "Making", "active", agent="writer", on={"enter": ["start_agent"]}),
+                            step_yaml("done", "Done", "done"))
+    h.ok("POST", "/api/orgs/default/workflows/pf", {"text": unnamed})
+    got, said = h.call("POST", "/api/orgs/default/prompts/remove", {"path": "prompts/make.md"})
+    check(got == 409 and f"{tid} (Prompted)" in said.get("error", "") and (root / "prompts" / "make.md").exists(),
+          "a prompt an open task's version of its workflow names is not removed, and the answer names the task", str(said))
+    h.ok("POST", f"/api/tasks/{tid}/discard")
+    h.ok("POST", "/api/orgs/default/prompts/remove", {"path": "prompts/make.md"})
+    check(not (root / "prompts" / "make.md").exists(), "once the task is discarded, the prompt is removed")
     check(h.ok("GET", "/api/record/verify")["ok"], "the record still checks")
 
 
@@ -6026,6 +6047,72 @@ def org_edges(base, others):
     except Exception as e:
         import traceback
         check(False, "the organization edge checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")
+
+
+def workflow_examples(base, others):
+    """An example workflow written into an organization adds all its files or none: a named agent or a prompt file
+    of the organization's own that has the example's name is kept and used only when a step can use it, and one that
+    cannot be used is refused before anything is written."""
+    try:
+        cfg = base / "we-settings" / "config.toml"
+        root = cfg.parent
+        (root / "agents").mkdir(parents=True)
+        h = Workroom(base / "h-we", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
+        files = lambda: sorted(str(p.relative_to(root)) for p in root.rglob("*") if not p.is_dir() or p.is_symlink())
+        add = lambda id: h.call("POST", "/api/orgs/default/workflow-examples/build-and-review", {"id": id, "name": id})
+
+        # An agent file of the example's name that does not read: it is not "kept", and nothing is written.
+        (root / "agents" / "reviewer.md").write_text("no front matter here\n")
+        before = files()
+        status, said = add("broken-agent")
+        check(status == 409 and "reviewer" in said.get("error", "") and files() == before,
+              "an example whose agent the organization has in a file that cannot be used is refused, and writes nothing",
+              f"{status} {said} {sorted(set(files()) - set(before))}")
+        (root / "agents" / "reviewer.md").unlink()
+
+        # A prompt of the example's name that is a folder, or a link out of the organization's folder: not a prompt
+        # a step can read, so refused before anything is written.
+        (root / "prompts" / "review.md").mkdir(parents=True)
+        before = files()
+        status, said = add("folder-prompt")
+        check(status == 409 and "prompts/review.md" in said.get("error", "") and files() == before,
+              "an example whose prompt's name is a folder is refused, and writes nothing", f"{status} {said} {sorted(set(files()) - set(before))}")
+        (root / "prompts" / "review.md").rmdir()
+        outside = base / "we-outside.md"
+        outside.write_text("elsewhere\n")
+        (root / "prompts" / "build.md").symlink_to(outside)
+        before = files()
+        status, said = add("linked-prompt")
+        check(status == 409 and "prompts/build.md" in said.get("error", "") and files() == before and outside.read_text() == "elsewhere\n",
+              "an example whose prompt's name is a link out of the organization's folder is refused, and writes nothing",
+              f"{status} {said} {sorted(set(files()) - set(before))}")
+        (root / "prompts" / "build.md").unlink()
+
+        # A write that fails after the agents were made (here prompts/ is a file, so no prompt can be written in it):
+        # the agents this call made are taken back, through the same door, and the record has both.
+        (root / "prompts").rmdir()
+        (root / "prompts").write_text("not a folder\n")
+        before = files()
+        status, said = add("late-failure")
+        agent_rec = [(e["action"], e["detail"].get("id")) for e in h.ok("GET", "/api/record?limit=2000")["entries"] if e["action"].startswith("named_agent.")]
+        check(status >= 400 and files() == before
+              and sorted(agent_rec) == sorted([("named_agent.add", "builder"), ("named_agent.add", "reviewer"), ("named_agent.remove", "builder"), ("named_agent.remove", "reviewer")]),
+              "an example that fails after some of its files were written takes them back, and the record has both",
+              f"{status} {said} {sorted(set(files()) - set(before))} {agent_rec}")
+        (root / "prompts").unlink()
+
+        # With nothing in the way, every file is made; a second copy keeps and uses them.
+        made = h.ok("POST", "/api/orgs/default/workflow-examples/build-and-review", {"id": "first", "name": "Ship #2"})
+        again = h.ok("POST", "/api/orgs/default/workflow-examples/build-and-review", {"id": "second", "name": "Fix: crash"})
+        names = {w["id"]: w.get("name") for w in h.ok("GET", "/api/orgs/default/workflows")["workflows"]}
+        check(all(a["made"] for a in made["agents"] + made["prompts"]) and not any(a["made"] for a in again["agents"] + again["prompts"])
+              and names.get("first") == "Ship #2" and names.get("second") == "Fix: crash",
+              "an example makes its files where there are none, a second copy uses them, and each keeps the name given",
+              json.dumps([made["agents"], made["prompts"], again["agents"], names])[:600])
+        check(h.ok("GET", "/api/record/verify")["ok"], "the record still checks")
+    except Exception as e:
+        import traceback
+        check(False, "the example workflow checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")
 
 
 if __name__ == "__main__":

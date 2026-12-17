@@ -45,6 +45,28 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   in a ring, no longer all wait to the end of their waits; the call that would close the ring comes back at once.
 - Messages: two `send_message` calls of one agent that wait for answers side by side no longer undo each other; the
   first to end left the other's answer to go into the turn instead of to its call.
+- An item's conversation keeps showing a stop of its workflow as failed after you write to the item: your message made
+  the group's line plain again although the workflow had not gone on.
+- An item's workflow bar no longer offers its step's outcomes while its agent works on a message you sent: choosing
+  one was always refused then.
+- Workflows page: "Write it" for a prompt a saved workflow names whose file is gone writes the file again; it said
+  there was a prompt of that name already.
+- Workflows page: saving a step's prompt is refused when someone else saved the file after you opened it, instead of
+  writing over their change; a file that could not be read shows why, with Try again, and is not saved over.
+- A workflow example that fails part way (a prompt that cannot be written, a name taken meanwhile) takes back the
+  agents and prompt files it had written, instead of leaving them in the organization. The record has both.
+- Starting a workflow from an example no longer leaves some of its files behind when one of yours is in the way: an
+  agent of the same name that cannot be used, or a prompt of the same name that is a folder or a link out of the
+  organization's folder, is refused before anything is written, and the answer says which.
+- A workflow made from an example keeps the name you give it as written: "Ship #2" was saved as "Ship", and "Fix:
+  crash", "2025" or "true" were refused. A name with a line break is refused.
+- An item that came in by a webhook and waits to be let in can no longer be run with "Run this step again" (a move
+  with `"again": true`): that ran its step on the request's text without Let it in. Its page did not offer the button,
+  but the API took it.
+- A prompt file is not removed while an open item follows a version of a workflow that names it: the item reads the
+  prompt again at each start of a step, and would have stopped there. The refusal names the items.
+- A prompt file that is there is no longer written over by a `POST /api/orgs/ORG/prompts` that names no version it was
+  read at: send the `sha` you read as `base_sha`, or `"new": true` for a file that is not there yet.
 - An account added on the Accounts page is offered for new tasks at once, as most tools list a login once it is added;
   "Offer it for new tasks" in the Add dialog turns that off, and each row has an "Offered for new tasks" switch (both
   write `agent.kinds`, and "Before you start" asks again when it widens what runs). A model server you add is no

@@ -24,7 +24,7 @@ export type Item =
   | { t: "event"; key: string; kind: string; text: string };
 export type Block =
   | { t: "msg"; key: string; who: "you" | "agent" | "reviewer"; role: string; session?: string | null; ts?: number; items: Item[] }
-  | { t: "setup"; key: string; ts?: number; sum: string; bad: boolean; rows: { key: string; text: string; error: boolean; lines: string[] }[] }
+  | { t: "setup"; key: string; ts?: number; sum: string; bad: boolean; stop?: string; rows: { key: string; text: string; error: boolean; lines: string[] }[] }
   | { t: "event"; key: string; kind: string; text: string; cls?: string }
   | { t: "turnEnd"; key: string; text: string; bad: boolean }
   | { t: "wake"; key: string; ts?: number; ids: number[]; text: string; from: { name: string; item: number }[] }
@@ -231,9 +231,13 @@ export function buildConversation(events: Ev[], roles: Record<string, string>): 
     } else if (k === "note") {
       const b = block("setup", e) as Block & { t: "setup" };
       b.rows.push({ key: `e${e.id}`, text: d.text ?? "", error: !!d.error, lines: d.lines ?? [] });
-      // The line says the latest note, marked as that note is: an earlier error stays marked on its own row inside.
-      b.sum = d.error ? d.text : /^Sandbox ready/.test(d.text ?? "") ? "Workroom set up the sandbox" : d.text;
-      b.bad = !!d.error;
+      // The workflow stopped for the person: that stays the group's line, marked, until a note says it went on (the
+      // item was moved, or let in). A later ordinary note, such as the person's own message, does not undo it.
+      if (d.error && (d.workflow?.waiting === "flagged" || /^The workflow stopped/.test(d.text ?? ""))) b.stop = d.text;
+      else if (d.moved || d.workflow?.waiting === "") b.stop = undefined;
+      // Otherwise the line says the latest note, marked as that note is: an earlier error stays marked on its own row.
+      b.sum = d.error ? d.text : b.stop ?? (/^Sandbox ready/.test(d.text ?? "") ? "Workroom set up the sandbox" : d.text);
+      b.bad = !!d.error || b.stop !== undefined;
     } else if (k === "result") {
       alone({ t: "turnEnd", key: `e${e.id}`, bad: !!d.is_error, text: `${d.is_error ? "Stopped with an error" : "Done"}${d.num_turns ? ` · ${plural(d.num_turns, "step")}` : ""}${d.cost_usd ? ` · ${money(d.cost_usd)}` : ""}` });
     } else if (k === "review") {

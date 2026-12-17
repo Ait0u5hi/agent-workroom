@@ -236,7 +236,8 @@ above. What is promised of it:
 - **An item from outside does not run by itself.** Its text holds the request's body between two marker lines
   with a random word in them, said to be data. Its first step's actions wait for the person
   (`intake.hooks_start = wait`, the default; `Engine::release_task`), because an agent may follow what a
-  stranger wrote. With `run` they start at once, and "Before you start" says so.
+  stranger wrote. Running its step again (`again` on a move) is refused while it waits: that would be its first
+  run. With `run` they start at once, and "Before you start" says so.
 - **It is in the record by its own name.** `schedule.fire` by `schedule:ORG/WORKFLOW/ID`, `hook.receive` by
   `hook:ID`, the item's `task.create` by the same actor, and that actor as the principal of what the item's
   workflow then does.
