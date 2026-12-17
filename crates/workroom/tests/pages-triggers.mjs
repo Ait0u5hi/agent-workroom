@@ -9,20 +9,7 @@ import path from "node:path";
 import { startWorkroom, sleep } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-triggers");
-const { b, ok, get, post } = w;
-const press = async (words, within = "[data-slot=dialog-content], [data-slot=alert-dialog-content]") => {
-  await b.until(`[...document.querySelectorAll(${JSON.stringify(within)})].some((d) => [...d.querySelectorAll('button')].some((x) => x.innerText.trim() === ${JSON.stringify(words)}))`, `a button "${words}"`);
-  await b.evaluate(`[...document.querySelectorAll(${JSON.stringify(within)})].flatMap((d) => [...d.querySelectorAll('button')]).find((x) => x.innerText.trim() === ${JSON.stringify(words)}).click()`);
-  await sleep(300);
-};
-const dialogText = () => b.text("[data-slot=dialog-content]");
-const noDialog = () => b.until("!document.querySelector('[data-slot=dialog-content]')", "the dialog to close");
-async function pick(css, words) {
-  await b.click(css);
-  await b.until(`[...document.querySelectorAll('[data-slot=command-item]')].some((e) => e.innerText.split('\\n')[0].trim() === ${JSON.stringify(words)})`, `${words} in the menu`);
-  await b.evaluate(`[...document.querySelectorAll('[data-slot=command-item]')].find((e) => e.innerText.split('\\n')[0].trim() === ${JSON.stringify(words)}).click()`);
-  await sleep(200);
-}
+const { b, ok, get, post, answer, choose, dialogText, noDialog, pick, press } = w;
 const again = async () => post("/api/consent", { hash: (await get("/api/consent")).hash });
 const WORKFLOW = `schema: 1
 id: daily-sort
@@ -62,9 +49,7 @@ try {
   await b.until("!!document.querySelector('.settings-sec[data-section=general]:not([hidden]) [data-key=\"intake.schedules\"] button')", "Settings open on the schedules setting");
   ok(/Schedules/.test(await b.text('[data-key="intake.schedules"]')), "Open Settings opens Settings on the schedules setting, in words");
   // The setting's menu: opened, and "On" picked from it as a person picks it.
-  const ITEM = "[data-slot=popover-content] [data-slot=command-item]";
-  await b.click('[data-key="intake.schedules"] button'); await b.wait(ITEM, 5000);
-  await b.evaluate(`[...document.querySelectorAll(${JSON.stringify(ITEM)})].find((e) => e.innerText.split('\\n')[0].trim() === "On").click()`);
+  await pick('[data-key="intake.schedules"]', "On");
   await b.until("document.querySelector('#schedules-state')?.dataset.on === 'true'", "the schedules to show as on");
   ok(true, "once the setting is saved the page says schedules fire, without a reload");
   ok((await get("/api/schedules")).on, "GET /api/schedules says they are on");
@@ -74,7 +59,7 @@ try {
   await b.until(`/Next/.test(document.querySelector('#schedule-list li[data-schedule="${SCHED}"]')?.innerText ?? '')`, "the next time");
   await b.click(`[data-fire="${SCHED}"]`);
   await b.wait("[data-slot=alert-dialog-content]");
-  await press("Run now", "[data-slot=alert-dialog-content]");
+  await answer("Run now");
   await b.until(`/Made last/.test(document.querySelector('#schedule-list li[data-schedule="${SCHED}"]')?.innerText ?? '')`, "the item it made");
   const fired = (await get("/api/schedules")).schedules.find((s) => s.id === "morning");
   ok(fired?.last?.title === "Morning look at the inbox", "Run now made the schedule's item", JSON.stringify(fired?.last));
@@ -86,7 +71,7 @@ try {
   await b.click("#hook-form-save");
   ok(/lower-case letter/.test(await dialogText()), "an id that cannot be one is said before anything is sent");
   await b.type("#hook-form input[name=id]", "inbox");
-  await pick("#hook-form button[aria-label=Workflow]", "Daily sort");
+  await b.click("#hook-form button[aria-label=Workflow]"); await choose("Daily sort");
   await b.type("#hook-form input[name=title]", "/issue/title");
   await w.shot("triggers-new-hook.png");
   await b.click("#hook-form-save"); await noDialog();
@@ -141,7 +126,7 @@ try {
   await b.wait(`#held-list li[data-held="${made.task}"]`, 10000);
   await b.click(`[data-release="${made.task}"]`);
   await b.wait("[data-slot=alert-dialog-content]");
-  await press("Let it go", "[data-slot=alert-dialog-content]");
+  await answer("Let it go");
   await b.until(`!document.querySelector('#held-list li[data-held="${made.task}"]')`, "the item to leave the list");
   const task = await get(`/api/tasks/${made.task}`);
   ok(task.workflow?.held === false, "Let go lets the item go", JSON.stringify(task.workflow?.held));
@@ -152,7 +137,7 @@ try {
   await b.tap("#hook-list li[data-hook=inbox] button[aria-label^='More for']");
   await b.click("#hook-key-inbox");
   await b.wait("[data-slot=alert-dialog-content]");
-  await press("Replace key", "[data-slot=alert-dialog-content]");
+  await answer("Replace key");
   await b.wait("#hook-secret-value");
   const second = (await b.text("#hook-secret-value")).trim();
   ok(second.startsWith("whsec_") && second !== secret, "Replace key shows a new key");
@@ -163,7 +148,7 @@ try {
   await b.tap("#hook-list li[data-hook=inbox] button[aria-label^='More for']");
   await b.click("#hook-edit-inbox"); await b.wait("#hook-form");
   await b.type("#hook-form input[name=title]", "");
-  await pick("#hook-form button[aria-label=Workflow]", "The project’s usual workflow");
+  await b.click("#hook-form button[aria-label=Workflow]"); await choose("The project’s usual workflow");
   await b.click("#hook-form-save"); await noDialog();
   hook = (await get("/api/hooks")).hooks.find((h) => h.id === "inbox");
   ok(hook?.title === "" && hook.workflow === "" && hook.has_key, "an edit through the page is in GET /api/hooks, and the key stays", JSON.stringify(hook));
@@ -172,7 +157,7 @@ try {
   await b.tap("#hook-list li[data-hook=inbox] button[aria-label^='More for']");
   await b.click("#hook-remove-inbox");
   await b.wait("[data-slot=alert-dialog-content]");
-  await press("Remove webhook", "[data-slot=alert-dialog-content]");
+  await answer("Remove webhook");
   await b.until("!document.querySelector('#hook-list li[data-hook=inbox]')", "the removed hook to go");
   ok(!(await get("/api/hooks")).hooks.some((h) => h.id === "inbox"), "a webhook removed through the page is gone from the API");
   ok(/No webhook yet/.test(await b.text("#hook-list")), "with none left, the list says how to start");

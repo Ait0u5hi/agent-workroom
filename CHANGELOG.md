@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The page checks share their helpers for the kit's menus and dialogs, for waiting and for a page that fits the
+  window (kitpage.mjs), instead of a copy in each file.
 - `make test-page` makes its throwaway repositories as the flow check does, without the git settings of whoever runs
   it (signing, hooks, a template), which could stop it. page.mjs and phone.mjs start Workroom as the kit pages'
   checks do (`bootWorkroom` in kitpage.mjs), and phone.mjs looks for a browser in the same order as the others.

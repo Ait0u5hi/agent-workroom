@@ -6,15 +6,10 @@ import fs from "node:fs";
 import { startWorkroom, sleep } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-workflows");
-const { b, ok, get, post } = w;
+const { b, ok, get, post, choose, press } = w;
 const pid = w.project.id;
 const view = (id) => get(`/api/orgs/default/workflows/${id}`);
 // A menu item, a dialog's button or any element by its words, clicked.
-const press = async (css, words) => {
-  await b.until(`[...document.querySelectorAll(${JSON.stringify(css)})].some((e) => e.innerText.trim() === ${JSON.stringify(words)})`, `${words} to be there`);
-  await b.evaluate(`[...document.querySelectorAll(${JSON.stringify(css)})].find((e) => e.innerText.trim() === ${JSON.stringify(words)}).click()`);
-  await sleep(250);
-};
 // A field that is kept when it is left: typed, then Enter.
 const fill = async (css, text) => { await b.type(css, text); await b.key("Enter"); await sleep(150); };
 const node = (id) => `.react-flow__node[data-id="${id}"]`;
@@ -163,7 +158,7 @@ try {
   await b.goto(`${w.url}#workflows/default/no-such-workflow`);
   await b.until(`document.querySelector('#view-workflows')?.innerText.includes('didn’t load')`, "the missing workflow's words", 20000).catch(() => {});
   ok((await b.text("#view-workflows")).includes("didn’t load"), "a link to a workflow that is not there says so");
-  await press("button", "All workflows");
+  await press("All workflows", "button");
   await b.wait("#wf-list [data-workflow=draft-and-check]");
   ok((await hash()) === "#workflows", "All workflows takes the address back to the list", await hash());
   await b.click("#wf-list [data-workflow=draft-and-check] button");
@@ -171,10 +166,10 @@ try {
   ok((await hash()) === here, "opening a workflow from the list puts it in the address", await hash());
 
   // The project gets this workflow, from the list's menu.
-  await press("button", "All workflows");
+  await press("All workflows", "button");
   await b.wait("#wf-list [data-workflow=draft-and-check]");
   await b.tap("#wf-list [data-workflow=draft-and-check] [aria-label^='More for']");
-  await press("[role=menuitem]", "Use for a project…");
+  await press("Use for a project…", "[role=menuitem]");
   await b.click("#wf-use-go");
   let named = null;
   for (let i = 0; i < 20 && named !== "draft-and-check"; i++) { await sleep(150); named = (await get(`/api/projects/${pid}/settings`)).workflow; }
@@ -201,7 +196,7 @@ try {
   // A move the program refuses is put back, with its words.
   const chat = await post("/api/tasks", { project_id: pid, title: "Tidy the readme", prompt: "say hello", workflow: "simple" });
   await w.open("board");
-  await press("#board-bar button", "1 on Simple");
+  await press("1 on Simple", "#board-bar button");
   await b.wait(`[data-lane=todo] [data-card="${chat.id}"]`, 10000);
   await b.evaluate("document.querySelector('#toast').hidden = true");
   await b.drag(`[data-card="${chat.id}"]`, `[data-lane="done"]`);
@@ -225,23 +220,23 @@ try {
   // A copy, with one step removed, and the copy removed.
   await w.open("workflows");
   await b.tap("#wf-list [data-workflow=draft-and-check] [aria-label^='More for']");
-  await press("[role=menuitem]", "Copy");
+  await press("Copy", "[role=menuitem]");
   await b.type("#wf-new-name", "Scratch copy");
   await b.click("#wf-new-make");
   await b.wait(node("new-step-2"), 10000);
   const copy = await view("scratch-copy");
   ok(copy.workflow.steps.length === 3 && copy.name === "Scratch copy", "Copy makes a new file with the same steps", JSON.stringify(copy.workflow.steps.map((s) => s.id)));
   await b.evaluate(`document.querySelector(${JSON.stringify(node("new-step-2"))}).click()`);
-  await press("#wf-panel button", "Remove step");
-  await press("[role=alertdialog] button", "Remove");
+  await press("Remove step", "#wf-panel button");
+  await press("Remove", "[role=alertdialog] button");
   await b.gone(node("new-step-2"));
   await b.click("#wf-save");
   await b.until(`document.querySelector('#wf-save')?.innerText.includes('Saved')`, "the save");
   const less = await view("scratch-copy");
   ok(less.workflow.steps.length === 2 && !less.workflow.steps.find((s) => s.id === "new-step").outcomes?.next, "removing a step takes its arrows with it", less.text);
   await b.tap("[aria-label='More for this workflow']");
-  await press("[role=menuitem]", "Remove");
-  await press("[role=alertdialog] button", "Remove");
+  await press("Remove", "[role=menuitem]");
+  await press("Remove", "[role=alertdialog] button");
   await b.wait("#wf-list");
   let gone = false;
   for (let i = 0; i < 20 && !gone; i++) { gone = !(await get("/api/orgs/default/workflows")).workflows.some((x) => x.id === "scratch-copy"); if (!gone) await sleep(150); }
@@ -255,10 +250,7 @@ try {
   await b.wait("#wf-new-name");
   await b.type("#wf-new-name", "Ship a fix");
   await b.click("[aria-label='Start from']");
-  const ITEM = "[data-slot=popover-content] [data-slot=command-item]";
-  const exampleItem = `[...document.querySelectorAll(${JSON.stringify(ITEM)})].find((e) => e.innerText.startsWith("Example: Build and review"))`;
-  await b.until(`!!${exampleItem}`, "the example in Start from");
-  await b.evaluate(`${exampleItem}.click()`);
+  await choose("Example: Build and review");
   await b.wait("#wf-new-example");
   const says = await b.text("#wf-new-example");
   ok(/Adds the agents Builder/.test(says) && /uses your Reviewer/.test(says) && says.includes("prompts/review.md"), "the dialog says what the example adds and what it uses of yours", says);

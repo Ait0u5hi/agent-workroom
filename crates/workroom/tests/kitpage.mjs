@@ -71,6 +71,54 @@ export async function bootWorkroom(name, { files = {}, accept = true } = {}) {
   };
 }
 
+// Asks `fn` until it gives something true, and returns that; an error it throws counts as not yet. After `ms`, throws.
+export async function waitFor(fn, what, ms = 60000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn().catch(() => null);
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(200);
+  }
+}
+
+// Nothing runs off the side: the page and its frame are no wider than the window. An expression, for this program's
+// browser (b.evaluate) and for Playwright's (page.evaluate) alike.
+export const FITS = "document.scrollingElement.scrollWidth <= innerWidth && (document.querySelector('#app')?.scrollWidth ?? 0) <= innerWidth";
+
+const DIALOG_BUTTONS = "[data-slot=dialog-content] button, [data-slot=alert-dialog-content] button";
+const MENU_ITEM = "[data-slot=popover-content] [data-slot=command-item]";
+
+// What the checks do on the page with the design kit's parts, in browser `b` (startWorkroom gives them with its own).
+export function kit(b) {
+  const q = JSON.stringify;
+  // Presses the first of `css` whose words are `words` (by default a button of the open dialog), once it is there.
+  const press = async (words, css = DIALOG_BUTTONS) => {
+    const find = `[...document.querySelectorAll(${q(css)})].find((e) => e.innerText.trim() === ${q(words)})`;
+    await b.until(`!!${find}`, `${words} to be there`);
+    await b.evaluate(`${find}.click()`);
+    await sleep(300);
+  };
+  // Chooses the item with these words (or these words and "(default)") in the open menu (the kit's Picker), and waits
+  // for the menu to close.
+  const choose = async (words) => {
+    const find = `[...document.querySelectorAll(${q(MENU_ITEM)})].find((e) => ${q([words, `${words} (default)`])}.includes(e.innerText.split('\\n')[0].trim()))`;
+    await b.until(`!!${find}`, `${words} in the menu`);
+    await b.evaluate(`${find}.click()`);
+    await b.gone("[data-slot=popover-content]", 5000);
+  };
+  return {
+    press, choose,
+    // A Picker driven as a person does: the button in `css`, then the item with these words.
+    async pick(css, words) { await b.click(`${css} button`); await choose(words); },
+    // Presses the button of the confirm dialog that says these words.
+    answer: (words) => press(words, "[data-slot=alert-dialog-content] button"),
+    dialogText: () => b.text("[data-slot=dialog-content]"),
+    noDialog: () => b.until("!document.querySelector('[data-slot=dialog-content]')", "the dialog to close"),
+    fits: () => b.evaluate(FITS),
+  };
+}
+
 export async function startWorkroom(name) {
   if (!browser()) {
     console.log(`${name}: NOT RUN, there is no Chromium or Chrome on this machine`);
@@ -84,7 +132,7 @@ export async function startWorkroom(name) {
   await b.goto(url);
   await b.evaluate("localStorage.setItem('workroom.setup', 'done')");
   return {
-    ...w, b,
+    ...w, b, ...kit(b),
     // After the spread, so that it reads the program of now, after a restart too.
     get server() { return w.server; },
     shot: (file) => (pictures ? b.shot(path.join(pictures, file)) : null),

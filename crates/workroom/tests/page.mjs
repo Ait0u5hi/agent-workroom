@@ -2,7 +2,7 @@
 // flow.py, which talks to the API, cannot see.
 //   node page.mjs WORKROOM [PICTURE-FOLDER]      exit 0 = every check held
 import { browser, openBrowser, sleep } from "./browser.mjs";
-import { bootWorkroom, git } from "./kitpage.mjs";
+import { bootWorkroom, git, kit } from "./kitpage.mjs";
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -27,13 +27,7 @@ try {
   // The page's one menu for a choice (the design kit's Picker), driven as a person does: its button, then the item with
   // these words. `menuOf` opens it, reads each item as [label, help] and closes it again with Escape.
   const ITEM = "[data-slot=popover-content] [data-slot=command-item]";
-  const pick = async (css, words) => {
-    const find = `[...document.querySelectorAll(${JSON.stringify(ITEM)})].find((e) => ${JSON.stringify([words, `${words} (default)`])}.includes(e.innerText.split('\\n')[0].trim()))`;
-    await b.click(`${css} button`);
-    await b.until(`!!${find}`, `${words} in the menu`);
-    await b.evaluate(`${find}.click()`);
-    await b.gone("[data-slot=popover-content]", 5000);
-  };
+  const { pick } = kit(b);
   const menuOf = async (css) => {
     await b.click(`${css} button`); await b.wait(ITEM, 5000);
     const items = await b.evaluate(`[...document.querySelectorAll(${JSON.stringify(ITEM)})].map((e) => e.innerText.split('\\n').map((x) => x.trim()))`);

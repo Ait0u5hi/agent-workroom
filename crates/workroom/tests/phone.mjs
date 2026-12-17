@@ -8,7 +8,7 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 import { browser } from "./browser.mjs";
-import { bootWorkroom, sleep } from "./kitpage.mjs";
+import { bootWorkroom, FITS, sleep } from "./kitpage.mjs";
 
 const require = createRequire(path.join(import.meta.dirname, "../web-app/package.json"));
 let pw;
@@ -62,7 +62,7 @@ try {
       const hidden = (css) => page.evaluate((c) => { const e = document.querySelector(c); return !e || e.hidden || e.offsetParent === null; }, css);
       const tap = async (css) => { await page.locator(css).first().tap({ timeout: 5000 }); await sleep(250); };
       // Nothing runs off the side: the page and its frame are as wide as the screen.
-      const fits = () => page.evaluate(() => { const w = innerWidth; const app = document.querySelector("#app"); return document.scrollingElement.scrollWidth <= w && (!app || app.scrollWidth <= w); });
+      const fits = () => page.evaluate(FITS);
       const sideways = async (where) => ok(await fits(), `${at}: nothing runs off the side on ${where}`, await page.evaluate(() => `${document.scrollingElement.scrollWidth} > ${innerWidth}`));
 
       await page.goto(`${url}#needs`);
