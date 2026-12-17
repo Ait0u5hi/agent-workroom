@@ -6,7 +6,8 @@ import { AgentAvatar, EmptyState, ErrorState, LoadingRows, useConfirm } from "@/
 import { loadConsent } from "@/lib/consent";
 import { useTools, type Tool } from "@/lib/queries";
 import { Page } from "./Page";
-import { ConsentNote, ListCard, ProblemNote, RowMenu } from "./accounts-shared";
+import { ListCard, ProblemNote, RowMenu } from "./accounts-shared";
+import { ConsentNote } from "@/components/app/consent";
 import { Pill } from "@/components/app/pill";
 import { Field, FormDialog, Refusal, Segmented, TextInput } from "@/components/app/form";
 import { send } from "@/lib/api";

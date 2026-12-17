@@ -8,7 +8,8 @@ import { useAccounts, useAgentPrograms, useAgentsOf, type NamedAgent as Named, t
 import { programOption, readiness, signedIn, wayOf, type Account, type Quota, type Way } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
-import { ConsentNote, ListCard, ProblemNote, RowMenu } from "./accounts-shared";
+import { ListCard, ProblemNote, RowMenu } from "./accounts-shared";
+import { ConsentNote } from "@/components/app/consent";
 import { dateTime } from "@/lib/time";
 import { whole } from "@/lib/figures";
 import { Pill } from "@/components/app/pill";

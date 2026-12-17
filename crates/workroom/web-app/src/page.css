@@ -757,7 +757,6 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 /* Settings: whose settings these are, and each project with its own. */
 .settings-scope { margin:10px 18px 0; }
 .own-list li { padding:8px 0; border-top:1px solid var(--wb-hairline); } .own-list li:first-child { border-top:0; }
-.consent-bar .rb-text { flex:1; }
 .cs-rule .pill { white-space:normal; max-width:100%; text-align:right; }
 .sandbox-page > * { min-width:0; }
 /* A held message between agents in Needs you (task/Messages.tsx): its words wrap, as written. */

@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- "Before you start" asking again reads the same on Settings, a project's settings, Accounts and Tools: "What agents
+  may do has changed, so “Before you start” asks you again before the next agent starts.", with "Read it now"; the
+  banner shown before it was ever read says "Read it now" too.
 - An account's state reads the same on Accounts, on an agent's card and panel, and in New workflow's choice of what
   an example's agents run as: "Signed in", "Not signed in", "Sign-in not known" (Accounts said "Can't tell"),
   "Key set ··1234", "Key not usable", "No key yet" (Agents said "No key"), the model server's answer, "Not installed"

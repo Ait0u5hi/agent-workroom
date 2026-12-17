@@ -7,8 +7,9 @@
 // the row that caused them.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useRef, useState } from "react";
+import { ConsentNote } from "@/components/app/consent";
 import { act, api } from "../lib/api";
-import { loadConsent, showConsent } from "../lib/consent";
+import { loadConsent } from "../lib/consent";
 import { getAppState, loadState, useAppState } from "../lib/appState";
 import { byId, hide, show } from "../lib/overlay";
 import { queryClient } from "../lib/query";
@@ -185,14 +186,11 @@ function RestartBar({ id, waiting }: { id: string; waiting: number }) {
 
 // A saved change lets agents do more than "Before you start" said when it was accepted: no agent starts until it is
 // read again. A change that only lets them do less needs nothing.
-function ConsentBar({ id, needed }: { id: string; needed: boolean }) {
-  return (
-    <div id={id} className="restart-bar consent-bar" hidden={!needed}>
-      <span className="rb-text">Agents may now do more than you accepted. "Before you start" asks you again before the next agent starts.</span>
-      <button className="primary" type="button" onClick={() => { hide("settings"); hide("project-settings"); void loadConsent(false).then(() => showConsent()); }}>Read it now</button>
-    </div>
-  );
-}
+const closeSettings = () => { hide("settings"); hide("project-settings"); };
+// The settings file was changed by hand into something Workroom cannot use.
+const Unusable = ({ problem }: { problem?: string | null }) =>
+  problem ? <div className="banner bad" role="alert">{`The settings file changed but cannot be used, so agents keep the settings from before: ${problem}`}</div> : null;
+
 // After a save: the page's picture of what agents run with, and whether "Before you start" holds, as the server has them now.
 function afterSave() {
   void loadState().catch(() => {});
@@ -296,8 +294,8 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
         <button id="setup-open" className="link" type="button" onClick={openSetup}>Run setup again</button>
         <button id="settings-close" className="primary" type="button" onClick={() => hide("settings")}>Done</button></div>
       <RestartBar id="settings-restart" waiting={waiting.length} />
-      <ConsentBar id="settings-consent" needed={!!v.consent_needed} />
-      {v.problem ? <div className="banner bad" role="alert">{`The settings file changed but cannot be used, so agents keep the settings from before: ${v.problem}`}</div> : null}
+      <ConsentNote id="settings-consent" needed={!!v.consent_needed} before={closeSettings} />
+      <Unusable problem={v.problem} />
       <p className="dim small settings-scope">These are every project's settings. A project can have its own rules, network and tools, in place of these: <button type="button" className="link" id="settings-to-projects" onClick={() => setSection("advanced")}>see each project</button>.</p>
       <div className="settings-grid">
         <nav id="settings-nav" className="settings-nav" aria-label="Sections of the settings">
@@ -359,8 +357,8 @@ export function ProjectSettingsDialog() {
     <div className="panel settings narrow-settings" role="dialog" aria-modal="true" aria-labelledby="ps-title">
       <div className="settings-head"><h2 className="text-balance" id="ps-title">{`Settings of ${name}`}</h2><span className="grow"></span><button id="ps-close" className="primary" type="button" onClick={() => hide("project-settings")}>Done</button></div>
       <p className="dim small">An agent that works on this project runs with what is set here. What this project does not set, it takes from every project's settings. A change is used without a restart: a rule at once, the rest from the agent's next turn.</p>
-      <ConsentBar id="ps-consent" needed={!!v.consent_needed} />
-      {v.problem ? <div className="banner bad" role="alert">{`The settings file changed but cannot be used, so agents keep the settings from before: ${v.problem}`}</div> : null}
+      <ConsentNote id="ps-consent" needed={!!v.consent_needed} before={closeSettings} />
+      <Unusable problem={v.problem} />
       <div id="ps-body" className="settings-body" key={v.project}>
         {groups.map(([k, title]) => (
           <section key={k} className="settings-sec" data-section={k}><h3 className="text-balance">{title}</h3>

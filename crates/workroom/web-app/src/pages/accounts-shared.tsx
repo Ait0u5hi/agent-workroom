@@ -1,23 +1,9 @@
-// What the Accounts, Usage and budgets, and Tools pages share: the note that "Before you start" asks
-// again, the row of a list that becomes a card on a phone. Each page is still one file;
+// What the Accounts, Usage and budgets, and Tools pages share: the row of a list that becomes a card on a phone. Each page is still one file;
 // these are only the parts all three draw the same way. The form pieces are in components/app/form.tsx.
 import { type ReactNode } from "react";
-import { AlertTriangle, MoreHorizontal, ShieldAlert } from "lucide-react";
+import { AlertTriangle, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { loadConsent } from "@/lib/consent";
-
-/** "Before you start" must be read again before the next agent starts: said once, with the button that opens it. */
-export function ConsentNote({ needed }: { needed?: boolean }) {
-  if (!needed) return null;
-  return (
-    <div role="status" className="flex flex-wrap items-center gap-3 rounded-2xl bg-wb-s-amber/10 px-4 py-3 text-sm text-foreground">
-      <ShieldAlert className="size-4 shrink-0 text-wb-s-amber" />
-      <span className="min-w-0 flex-1">What agents may use has changed, so <b>“Before you start”</b> asks you again before the next agent starts.</span>
-      <Button variant="outline" className="h-9 rounded-full" onClick={() => void loadConsent()}>Read it</Button>
-    </div>
-  );
-}
 
 /** What is wrong with the settings as Workroom reads them, said once at the top of a page. */
 export function ProblemNote({ problem }: { problem?: string | null }) {
