@@ -79,6 +79,8 @@ A message goes to the agent of the step the item is in, as your own message woul
 - **The other agent is idle, and the message asks for an answer** (`needs_reply`), or answers one that did: the
   message starts a turn of that agent. That turn starts the way every turn starts, with the same sandbox, rules and
   budgets. The record says Workroom started it, because of that message.
+- **After a restart**, a message that would have started an idle item and did not (it came as Workroom stopped, or
+  the item could not start then) starts it when Workroom starts again.
 - **Anything else waits**: a note that asks for nothing, an item that waits for you or is running a workflow's
   actions, or an item that was never started. It is given at the item's next turn, or when its agent calls
   `read_messages`.
