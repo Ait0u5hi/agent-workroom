@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Messages: two `send_message` calls of one agent that wait for answers side by side no longer undo each other; the
+  first to end left the other's answer to go into the turn instead of to its call.
 - An account added on the Accounts page is offered for new tasks at once, as most tools list a login once it is added;
   "Offer it for new tasks" in the Add dialog turns that off, and each row has an "Offered for new tasks" switch (both
   write `agent.kinds`, and "Before you start" asks again when it widens what runs). A model server you add is no
