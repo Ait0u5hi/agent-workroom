@@ -22,6 +22,8 @@ pub struct Report {
     pub file: String,
     pub entries: usize,
     pub anchored: usize,
+    /// Whether the entries were compared with an anchor copy at all (none when there is no database).
+    pub anchor_copy: bool,
     pub head: String,
     pub problems: Vec<Problem>,
 }
@@ -193,6 +195,7 @@ pub fn verify_since(
             .to_string(),
         entries,
         anchored,
+        anchor_copy: anchors.is_some(),
         head,
         problems,
     };
@@ -326,6 +329,11 @@ pub fn text(r: &Report) -> String {
         "Entries in the file: {}    Entries Workroom wrote (anchor copy): {}    Head: {head}…\n",
         r.entries, r.anchored
     );
+    if r.ok && !r.anchor_copy {
+        out += "RESULT: INTACT, BY THE CHAIN ALONE. Every entry matches its hash and follows from the one before it. There \
+                was no anchor copy to compare with (no database), so a record rewritten whole would look the same.\n";
+        return out;
+    }
     if r.ok {
         out += "RESULT: INTACT. Every entry matches its hash, follows from the one before it, and matches the anchor copy.\n";
         return out;
@@ -367,6 +375,7 @@ pub fn json_text(r: &Report) -> String {
     out += &format!("  \"file\": {},\n", js_str(&r.file));
     out += &format!("  \"entries\": {},\n", r.entries);
     out += &format!("  \"anchored\": {},\n", r.anchored);
+    out += &format!("  \"anchor_copy\": {},\n", r.anchor_copy);
     out += &format!("  \"head\": {},\n", js_str(&r.head));
     if r.problems.is_empty() {
         out += "  \"problems\": []\n";

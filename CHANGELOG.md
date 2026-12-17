@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `workroom record verify` with no database beside the record says it checked the chain alone (`RESULT: INTACT, BY
+  THE CHAIN ALONE`), not that the entries match an anchor copy it never read; its JSON adds `anchor_copy`.
 - "Always allow" no longer offers a program alone when an option comes before its subcommand (`git -c ...`,
   `make -C ...`, `npm --prefix ...`): the program alone would let every option through. `stdbuf`, `setsid`, `flock`,
   `watch`, `script` and a few more are taken as programs that run what they are handed.
