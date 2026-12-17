@@ -643,6 +643,9 @@ A workflow with none of these leaves the task where it is, and says so. The move
 the step as a message does (its `comment` list, or the step's agent). Workroom adds no step of its own: a review, a
 check or a wait happens again only when your workflow leads there from the step the task went back to.
 
+The commits of a merged task that a follow-up reopened are named after that follow-up's first line, not the task's
+title, with the title in the body (`More work on "TITLE", after it was merged.`).
+
 A person's move is not held back by `max_visits`: the cap is for loops that run by themselves.
 
 A move can carry a note for the agent: `{"step": "ID", "message": "Keep it under a page."}` (text, at most 4000

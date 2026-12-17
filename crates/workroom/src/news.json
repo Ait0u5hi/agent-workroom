@@ -3,7 +3,7 @@
     "id": "2026-12-17-reopen-in-workflow",
     "date": "2026-12-17",
     "title": "A reopened item goes back to work in its workflow",
-    "body": "A message to a finished item of a workflow of your own moves it back to the step where its work is done, so the steps after it (a review you set up, say) run on the new change.",
+    "body": "A message to a finished item of a workflow of your own moves it back to the step where its work is done, so the steps after it (a review you set up, say) run on the new change. Its new commits are named after your message.",
     "open": "",
     "moved": []
   },

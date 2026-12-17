@@ -1496,9 +1496,12 @@ impl Engine {
                             let step = super::workflows::step_of(&parsed, id)?;
                             Some(step["name"].as_str().unwrap_or(id).to_string())
                         });
+                    // A merged item that a message reopened does new work: named after that message.
+                    let again = self.flow_kept(task_id, "reopened");
                     commit_message(
                         task_id,
                         task["title"].as_str().unwrap_or(""),
+                        again["message"].as_str(),
                         step.as_deref(),
                         ctx.turn_no,
                     )
@@ -1876,14 +1879,19 @@ impl Engine {
 
 /// The message of the commit Workroom makes of a turn's work: the item's title, then the step of its workflow
 /// the turn ran in (an item on the built-in workflow has none to name) and the turn's number in the item's
-/// session. The item's number is in the body, so the first line reads as what the work is.
+/// session. The item's number is in the body, so the first line reads as what the work is. An item that was merged
+/// and reopened by a message (`again`) does new work on top of what was merged: its first line is that message's,
+/// and the body names the item it adds to.
 pub(super) fn commit_message(
     task_id: i64,
     title_in: &str,
+    again: Option<&str>,
     step: Option<&str>,
     turn_no: i64,
 ) -> String {
-    let title = match subject_line(title_in, 60) {
+    let again = again.map(str::trim).filter(|a| !a.is_empty());
+    let named = again.unwrap_or(title_in);
+    let title = match subject_line(named, 60) {
         t if t.is_empty() => format!("Item T{task_id}"),
         t => t,
     };
@@ -1893,12 +1901,23 @@ pub(super) fn commit_message(
         None => format!("turn {turn_no}"),
     };
     // A title cut for the first line is in the body whole, so the log keeps what the item is called.
-    let whole = title_whole(title_in);
-    let full = if whole != title.trim_end_matches('…') && !whole.is_empty() {
+    let whole = title_whole(named);
+    let mut full = if whole != title.trim_end_matches('…') && !whole.is_empty() {
         format!("{whole}\n\n")
     } else {
         String::new()
     };
+    if again.is_some() {
+        let item = title_whole(title_in);
+        full.push_str(&format!(
+            "More work on {}, after it was merged.\n\n",
+            if item.is_empty() {
+                format!("item T{task_id}")
+            } else {
+                format!("\"{item}\"")
+            }
+        ));
+    }
     format!("{title} ({at})\n\n{full}Workroom item T{task_id}, turn {turn_no}.")
 }
 
@@ -2297,20 +2316,20 @@ mod tests {
     #[test]
     fn a_turns_commit_is_named_after_the_item_and_its_step() {
         assert_eq!(
-            commit_message(7, "Add a dark mode", Some("Building"), 2),
+            commit_message(7, "Add a dark mode", None, Some("Building"), 2),
             "Add a dark mode (Building, turn 2)\n\nWorkroom item T7, turn 2."
         );
         // An item on the built-in workflow has no step of the person's to name.
         assert_eq!(
-            commit_message(7, "Add a dark mode\nand more", None, 1),
+            commit_message(7, "Add a dark mode\nand more", None, None, 1),
             "Add a dark mode (turn 1)\n\nWorkroom item T7, turn 1."
         );
         // A long title is cut, so the first line stays one line of a log; an empty one names the item.
-        let long = commit_message(3, &"x".repeat(200), Some("Review"), 1);
+        let long = commit_message(3, &"x".repeat(200), None, Some("Review"), 1);
         assert!(long.lines().next().unwrap().chars().count() < 80, "{long}");
         // It is cut between words, never inside one, and the body has it whole.
         let title = "Write the named-agent docs so a person can make one from the page without reading code";
-        let made = commit_message(4, title, None, 1);
+        let made = commit_message(4, title, None, None, 1);
         let first = made.lines().next().unwrap();
         assert_eq!(
             first,
@@ -2322,10 +2341,39 @@ mod tests {
         );
         // A title that fits is not said twice.
         assert_eq!(
-            commit_message(5, "Short", None, 1).matches("Short").count(),
+            commit_message(5, "Short", None, None, 1)
+                .matches("Short")
+                .count(),
             1
         );
-        assert!(commit_message(3, " ", None, 1).starts_with("Item T3 (turn 1)"));
+        assert!(commit_message(3, " ", None, None, 1).starts_with("Item T3 (turn 1)"));
+    }
+
+    #[test]
+    fn a_reopened_items_commit_is_named_after_the_message_that_reopened_it() {
+        // Seen in a run: a docstring asked for after the merge was committed as "Fix slugify trailing dash".
+        let made = commit_message(
+            7,
+            "Fix slugify trailing dash",
+            Some("Add a docstring to slugify"),
+            Some("Building"),
+            3,
+        );
+        assert_eq!(
+            made,
+            "Add a docstring to slugify (Building, turn 3)\n\nMore work on \"Fix slugify trailing dash\", after it was \
+             merged.\n\nWorkroom item T7, turn 3."
+        );
+        // A long message is cut on the first line and whole in the body; an empty one leaves the title.
+        let long = "Also handle the case where the input is nothing but dashes and spaces and say so in the docs";
+        let made = commit_message(7, "Fix slugify", Some(long), None, 4);
+        assert!(made.lines().next().unwrap().chars().count() < 80, "{made}");
+        assert!(
+            made.contains(&format!("\n\n{long}\n\nMore work on \"Fix slugify\"")),
+            "{made}"
+        );
+        assert!(commit_message(7, "Fix slugify", Some("  "), None, 4)
+            .starts_with("Fix slugify (turn 4)"));
     }
 
     #[test]

@@ -793,8 +793,9 @@ impl Engine {
     /// of it; a discarded task gets its worktree back, on its branch, with the work it had. The agent's conversation
     /// goes on where it ended. An item of a workflow of the person's own that stands in a final step goes back to the
     /// step where its work is done (`reopen_in_workflow`), so the steps after that one run on the new change.
+    /// `message` is what the person wrote: a merged task's later commits are named after it, as the new work it is.
     /// Gives what the agent is told about it, or nothing when the task was not closed.
-    pub(super) fn reopen(self: &Arc<Self>, task_id: i64) -> R<Option<String>> {
+    pub(super) fn reopen(self: &Arc<Self>, task_id: i64, message: &str) -> R<Option<String>> {
         let _one_at_a_time = lock(&self.starting);
         let task = self.row("tasks", task_id)?;
         let state = task["state"].as_str().unwrap_or("").to_string();
@@ -896,6 +897,17 @@ impl Engine {
         )
         .map_err(|e| no(500, e))?;
         self.emit(task_id, 0, "note", json!({"text": note, "reopened": true}));
+        if state == "merged" {
+            // What comes now is new work on top of what was merged: its commits say what it is, not the old title.
+            self.flow_keep(
+                task_id,
+                "reopened",
+                &json!({"message": subject_line(
+                    message.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or(""),
+                    200,
+                ), "ts": now()}),
+            );
+        }
         let mut preface = preface;
         if let Some(step) = self.reopen_in_workflow(task_id)? {
             preface.push_str(&format!(
