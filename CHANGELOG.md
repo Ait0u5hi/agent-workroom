@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `messages.reach = family` reaches what it says: the item that made the agent's item, the items it made, and the
+  items made beside it. Before, every item under the same first item counted, so an agent could message a
+  grandparent, an aunt or a cousin item, and five or more levels down an item and the one that made it could not
+  reach each other.
 - A turn you allowed past a used-up budget is used only by a turn that starts. Before, a turn the budget let
   through that then could not start (its sandbox refused, the message it was to send gone) used up the allowance and
   wrote `budget.pass`, and a warning, for a turn that never ran.

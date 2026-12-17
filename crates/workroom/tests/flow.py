@@ -5297,6 +5297,31 @@ def messages(base, others):
     v = turn(listener, f'wr send_message {{"to": {qa}, "text": "say from the listener"}}')
     check(any("does not send messages" in x for x in says(v)), "an agent that is messaged but does not send is refused, though it calls the tool", str(says(v)[-1:]))
 
+    # Family: the item that made the caller's, the ones it made and the ones made beside it; at any depth, and no
+    # grandparent, aunt, niece or cousin. Made by: root -> b -> c -> x1 -> x2 -> x3 -> x4, and root -> d -> e.
+    fam = {n: h.ok("POST", "/api/tasks", {"project_id": project, "title": f"Family {n}", "prompt": "say ready"})["id"]
+           for n in ("root", "b", "c", "x1", "x2", "x3", "x4", "d", "e")}
+    con = sqlite3.connect(home / "workroom.db")
+    for child, parent in (("b", "root"), ("c", "b"), ("x1", "c"), ("x2", "x1"), ("x3", "x2"), ("x4", "x3"), ("d", "root"), ("e", "d")):
+        con.execute("UPDATE tasks SET parent_id = ? WHERE id = ?", (fam[parent], fam[child]))
+    con.commit(); con.close()
+    h.ok("POST", "/api/settings", {"key": "messages.reach", "value": "family"})
+    h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+    for n in ("c", "x4"):
+        h.ok("POST", f"/api/tasks/{fam[n]}/start"); h.wait(fam[n], idle)
+    v = turn(fam["c"], "wr list_peers {}")
+    seen = sorted((p["item"], p["relation"]) for p in said_json(v).get("peers", []))
+    check(seen == sorted([(fam["b"], "made your item"), (fam["x1"], "made by your item")]),
+          "with messages.reach family an agent reaches the item that made its own and the ones its own made, not a grandparent, aunt, cousin or grandchild",
+          f"{seen} {fam}")
+    v = turn(fam["x4"], "wr list_peers {}")
+    seen = [p["item"] for p in said_json(v).get("peers", [])]
+    check(seen == [fam["x3"]], "deep down, an item's agent still reaches the item that made its own", f"{seen} {fam}")
+    v = turn(fam["c"], f'wr send_message {{"to": {fam["root"]}, "text": "say hi grandparent"}}')
+    check(any("not one you can message" in x for x in says(v)), "a message to an item outside the family is refused", str(says(v)[-1:]))
+    h.ok("POST", "/api/settings", {"key": "messages.reach", "value": "project"})
+    h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+
     # Off: no server, no tools.
     h.ok("POST", "/api/settings", {"key": "messages.reach", "value": "off"})
     v = turn(sec, "mcp\nwr list_peers {}\nnet example.com 443")

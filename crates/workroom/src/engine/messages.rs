@@ -145,6 +145,21 @@ fn tools(send: bool, wait: i64) -> Value {
     Value::Array(out)
 }
 
+/// How item `other` (made by `its_parent`, 0 for none) is of the family of item `me` (made by `my_parent`): it made
+/// `me`, `me` made it, or the same item made both. Nothing further: not the item that made the one that made it, not
+/// an item made by one made beside it. None when it is not of the family.
+fn kin(me: i64, my_parent: i64, other: i64, its_parent: i64) -> Option<&'static str> {
+    if its_parent == me {
+        Some("made by your item")
+    } else if my_parent != 0 && my_parent == other {
+        Some("made your item")
+    } else if my_parent != 0 && my_parent == its_parent {
+        Some("made beside your item")
+    } else {
+        None
+    }
+}
+
 /// A message as an agent is given it.
 fn told(m: &Value, from_title: &str) -> String {
     let id = m["id"].as_i64().unwrap_or(0);
@@ -373,22 +388,6 @@ impl Engine {
             .unwrap_or(false)
     }
 
-    /// The first item of a task's family: the one that made it, or the one that made that.
-    fn root_of(&self, task_id: i64) -> i64 {
-        let mut id = task_id;
-        for _ in 0..4 {
-            match self
-                .row("tasks", id)
-                .ok()
-                .and_then(|t| t["parent_id"].as_i64())
-            {
-                Some(parent) if parent != 0 => id = parent,
-                _ => break,
-            }
-        }
-        id
-    }
-
     /// The other items a task's agent may message, as `messages.reach` says: open ones only, each with its title,
     /// step, agent and whether a turn runs in it.
     pub(super) fn peers(&self, task_id: i64) -> R<Vec<Value>> {
@@ -405,7 +404,7 @@ impl Engine {
                 params![project, task_id],
             )
         })?;
-        let root = self.root_of(task_id);
+        let my_parent = task["parent_id"].as_i64().unwrap_or(0);
         let mut out = Vec::new();
         for t in rows {
             let id = t["id"].as_i64().unwrap_or(0);
@@ -413,19 +412,11 @@ impl Engine {
             if self.ended(&t) || self.is_chat(id) || !self.may(id).1 {
                 continue;
             }
-            if reach == "family" && self.root_of(id) != root {
+            let kin = kin(task_id, my_parent, id, t["parent_id"].as_i64().unwrap_or(0));
+            if reach == "family" && kin.is_none() {
                 continue;
             }
-            let parent = t["parent_id"].as_i64().unwrap_or(0);
-            let relation = if parent == task_id {
-                "made by your item"
-            } else if task["parent_id"].as_i64() == Some(id) {
-                "made your item"
-            } else if parent != 0 && task["parent_id"].as_i64() == Some(parent) {
-                "made beside your item"
-            } else {
-                "in your project"
-            };
+            let relation = kin.unwrap_or("in your project");
             out.push(json!({
                 "item": id,
                 "title": t["title"],
@@ -1237,6 +1228,28 @@ mod tests {
         let text = told(&note, "Audit");
         assert!(text.contains(", in answer to message 7."));
         assert!(text.ends_with("[End of message 8]"));
+    }
+
+    /// `family` is the item that made this one, the ones it made, and the ones made beside it: what "Before you start"
+    /// and docs/messages.md say, at any depth, and nothing further up or across.
+    #[test]
+    fn a_family_is_parent_children_and_siblings_only() {
+        // 1 made 2 and 3; 2 made 4; 3 made 5; 1 has no parent.
+        assert_eq!(kin(2, 1, 1, 0), Some("made your item"));
+        assert_eq!(kin(1, 0, 2, 1), Some("made by your item"));
+        assert_eq!(kin(2, 1, 3, 1), Some("made beside your item"));
+        assert_eq!(kin(4, 2, 2, 1), Some("made your item"));
+        // A grandparent, a grandchild, an aunt, a niece and a cousin are not of the family.
+        assert_eq!(kin(4, 2, 1, 0), None);
+        assert_eq!(kin(1, 0, 4, 2), None);
+        assert_eq!(kin(4, 2, 3, 1), None);
+        assert_eq!(kin(2, 1, 5, 3), None);
+        assert_eq!(kin(4, 2, 5, 3), None);
+        // Two items that nothing made are not siblings.
+        assert_eq!(kin(6, 0, 7, 0), None);
+        // Deep down, a parent and its child still are.
+        assert_eq!(kin(10, 9, 9, 8), Some("made your item"));
+        assert_eq!(kin(9, 8, 10, 9), Some("made by your item"));
     }
 
     #[test]
