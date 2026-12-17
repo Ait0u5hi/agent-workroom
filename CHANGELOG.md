@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A turn you allowed past a used-up budget is used only by a turn that starts. Before, a turn the budget let
+  through that then could not start (its sandbox refused, the message it was to send gone) used up the allowance and
+  wrote `budget.pass`, and a warning, for a turn that never ran.
 - The network proxy no longer joins a listed name to an address of this machine, a link-local address (a cloud's
   metadata service) or a multicast one. Before, a listed domain whose DNS answer became 127.0.0.1 opened a tunnel to
   this machine, Workroom's own page included, which trusts this user's programs without a password. An address

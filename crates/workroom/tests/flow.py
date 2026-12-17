@@ -4049,6 +4049,20 @@ def budgets(base, others):
         check(allowed["allowed_turns_left"] == 1 and len(e) == 1 and e[0]["actor"] == "person" and e[0]["detail"]["budget"] == "org-usd" and e[0]["detail"]["turns"] == 1
               and e[0]["detail"]["period_start"] == b["period_start"] and budget("org-usd")["state"] == "allowed",
               "POST /api/budgets/ID/allow lets more turns through in this period, and is in the record by the person", str(allowed) + str(e)[:300])
+        # A turn the budget lets through that then cannot start (here its sandbox is refused: the network list names
+        # this page) uses no allowed turn, and nothing says one passed.
+        page_port = int(h.url.rsplit(":", 1)[1])
+        h.ok("POST", f"/api/projects/{project}/settings", {"key": "agent.egress", "value": f"localhost:{page_port}"})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        status, said = h.call("POST", f"/api/tasks/{t}/prompt", {"text": "say not started"})
+        v = h.task(t)
+        check(status == 409 and "Workroom's own page" in said.get("error", "") and len(v["turns"]) == 5
+              and budget("org-usd")["allowed_turns_left"] == 1 and entries("budget.pass", t) == []
+              and not [n for n in notes(v) if n["budget"].get("pass")],
+              "a turn let through that cannot start keeps the allowed turn, and no pass is in the record or on the item",
+              f"{status} {said} {budget('org-usd')} {entries('budget.pass', t)}"[:600])
+        h.ok("POST", f"/api/projects/{project}/settings", {"key": "agent.egress", "unset": True})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
         v = say(t, "say allowed")
         passed = [n for n in notes(v) if n["budget"].get("pass")]
         e = entries("budget.pass", t)

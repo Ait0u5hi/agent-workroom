@@ -107,8 +107,9 @@ impl Engine {
         write_wall(&self.home).map_err(|e| no(500, e))?;
         let agent = self.agent_of_task(task_id)?.clone();
         agent.check_tools(&self.home).map_err(|e| no(409, e))?;
-        // The person's budgets, before anything is made for the turn: one that is used up refuses it here.
-        self.budget_gate(&task, &agent, by)?;
+        // The person's budgets, before anything is made for the turn: one that is used up refuses it here. What
+        // lets it through is used and said only once the turn is there, below.
+        let budget = self.budget_gate(&task, &agent, by)?;
         let live = self.live_for(sid, &task, read_only)?;
         live.stop_asked.store(false, Ordering::SeqCst);
         live.lingered.store(false, Ordering::SeqCst);
@@ -128,6 +129,7 @@ impl Engine {
                     return Ok(None);
                 }
             }
+            budget.take_allowed(c)?;
             let id = db::insert(
                 c,
                 "INSERT INTO turns (session_id, prompt, state, started_ts, head_start) VALUES (?1, ?2, 'running', ?3, ?4)",
@@ -141,6 +143,7 @@ impl Engine {
         let Some((turn_id, turn_no)) = begun else {
             return Err(no(404, "that message is not waiting any more"));
         };
+        self.budget_passed(&budget);
         self.meter_begin(turn_id, &task, &agent, by);
         // Messages from other agents that wait for this item are told before what started the turn.
         if let Some(told) = self.messages_at_turn_start(task_id, turn_id) {
