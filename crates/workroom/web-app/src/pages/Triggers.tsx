@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  AlarmClock, AlertTriangle, Check, ChevronRight, CircleAlert, CircleCheck, Clock, Copy, Hand, KeyRound, Pencil, Play, Plus,
+  AlarmClock, AlertTriangle, ChevronRight, CircleAlert, CircleCheck, Clock, Hand, KeyRound, Pencil, Play, Plus,
   Settings as SettingsIcon, ShieldAlert, Trash2, Webhook, Workflow as WorkflowIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -18,7 +18,8 @@ import { useWorkflows, useWorkflowsLive, workflowPlace } from "@/lib/workflows";
 import { toast } from "@/shell/toast";
 import { openSettings } from "@/views/Settings";
 import { Page } from "./Page";
-import { Command, ListCard, Pill, RowMenu, when, whole } from "./accounts-shared";
+import { ListCard, Pill, RowMenu, when, whole } from "./accounts-shared";
+import { CopyText } from "@/components/app/copy";
 import { Field, FormDialog, Refusal, TextInput } from "@/components/app/form";
 
 // Schedules and webhooks: what makes an item with nobody at the page (GET /api/schedules, GET /api/hooks). A schedule
@@ -282,7 +283,7 @@ function ScheduleSwitch({ s }: { s: Schedules }) {
           <SettingsIcon className="size-4" /> Open Settings
         </Button>
         <span className="text-xs text-muted-foreground">or in a terminal:</span>
-        <Command text={`workroom config set ${s.setting} on`} className="min-w-0 max-w-full flex-1 sm:max-w-sm" />
+        <CopyText text={`workroom config set ${s.setting} on`} className="min-w-0 max-w-full flex-1 sm:max-w-sm" />
       </div>
     </div>
   );
@@ -447,23 +448,6 @@ function HookRow({ h, now, project, orgName, onEdit, onKey, onRemove }: {
         {h.last && <LastItem last={h.last} />}
       </div>
     </li>
-  );
-}
-
-/** A value to hand to another program, with a button that copies it. */
-function CopyText({ text, what, className, id }: { text: string; what: string; className?: string; id?: string }) {
-  const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1500); }
-    catch { toast(`The browser did not let the page copy. Select the ${what} and copy it yourself.`, true); }
-  };
-  return (
-    <div className={cn("flex min-w-0 items-center gap-2 rounded-lg bg-muted py-1 pl-3 pr-1", className)}>
-      <code id={id} data-slot="copy-text" className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap py-1 font-mono text-xs">{text}</code>
-      <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0 rounded-md" aria-label={copied ? "Copied" : `Copy the ${what}`} onClick={() => void copy()}>
-        {copied ? <Check className="size-4 text-wb-s-green" /> : <Copy className="size-4" />}
-      </Button>
-    </div>
   );
 }
 

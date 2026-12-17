@@ -8,7 +8,8 @@ import { useAccounts, useAgentPrograms, useAgentsOf, type NamedAgent as Named, t
 import type { Account, Quota } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
-import { Command, ConsentNote, ListCard, Pill, ProblemNote, RowMenu, restEnds, when, whole } from "./accounts-shared";
+import { ConsentNote, ListCard, Pill, ProblemNote, RowMenu, restEnds, when, whole } from "./accounts-shared";
+import { CopyText } from "@/components/app/copy";
 import { Field, FormDialog, NAME_FIRST, Refusal, Segmented, TextInput } from "@/components/app/form";
 import { send } from "@/lib/api";
 
@@ -152,7 +153,7 @@ function AccountRow({ a, users, onEdit, onRemove, onKey, onRemoveKey }: {
       {needsSignIn && (
         <div className="md:col-span-5">
           <p className="mb-1.5 text-xs text-muted-foreground">Sign it in from a terminal on the machine Workroom runs on. Workroom never sees your password.</p>
-          <Command text={a.sign_in_command!} className="max-w-2xl" />
+          <CopyText text={a.sign_in_command!} className="max-w-2xl" />
         </div>
       )}
     </li>
@@ -397,7 +398,7 @@ function AccountDialog({ account, programs, current, onClose }: { account: Accou
           <div className="grid gap-2">
             <p className="text-sm font-semibold">Now sign it in</p>
             <p className="text-sm text-muted-foreground">Run this in a terminal on the machine Workroom runs on. The program asks for your sign-in itself; Workroom never sees it.</p>
-            <Command text={done.command} />
+            <CopyText text={done.command} />
           </div>
         )}
         {done.keyNote && <p className="text-sm text-muted-foreground">{done.keyNote}</p>}

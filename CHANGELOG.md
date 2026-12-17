@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Every copy button (a sign-in or install command, a webhook's address or key) says "Copied the …" in a toast, and
+  says so when the browser refuses to copy; on Agents a refusal was silent.
 - The dialogs for a new organization, a new team chat, a new workflow, using a workflow for a project and a step's
   prompt are drawn like the Accounts and Tools dialogs: the same field labels, the same Cancel, and a refusal said
   inside the dialog as well as in a toast. A missing name reads "Give it a name first." everywhere.

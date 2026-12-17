@@ -1,30 +1,12 @@
-// What the Accounts, Usage and budgets, and Tools pages share: a command to copy, the note that "Before you start" asks
+// What the Accounts, Usage and budgets, and Tools pages share: the note that "Before you start" asks
 // again, the row of a list that becomes a card on a phone, and how figures are written. Each page is still one file;
 // these are only the parts all three draw the same way. The form pieces are in components/app/form.tsx.
-import { useState, type ReactNode } from "react";
-import { AlertTriangle, Check, Copy, MoreHorizontal, ShieldAlert } from "lucide-react";
+import { type ReactNode } from "react";
+import { AlertTriangle, MoreHorizontal, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { loadConsent } from "@/lib/consent";
-import { toast } from "@/shell/toast";
-
-/** A command for the person's own terminal, with a button that copies it. */
-export function Command({ text, className }: { text: string; className?: string }) {
-  const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1500); }
-    catch { toast("The browser did not let the page copy. Select the command and copy it yourself.", true); }
-  };
-  return (
-    <div className={cn("flex min-w-0 items-center gap-2 rounded-lg bg-muted py-1 pl-3 pr-1", className)}>
-      <code data-slot="command" className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap py-1 font-mono text-xs">{text}</code>
-      <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0 rounded-md" aria-label={copied ? "Copied" : "Copy the command"} onClick={() => void copy()}>
-        {copied ? <Check className="size-4 text-wb-s-green" /> : <Copy className="size-4" />}
-      </Button>
-    </div>
-  );
-}
 
 /** "Before you start" must be read again before the next agent starts: said once, with the button that opens it. */
 export function ConsentNote({ needed }: { needed?: boolean }) {

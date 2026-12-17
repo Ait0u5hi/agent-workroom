@@ -5,7 +5,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  AlertTriangle, Bot, Brain, Check, CircleDashed, Copy, Globe, KeyRound, MessageSquarePlus, Plus, RotateCw, Shield, Terminal, Trash2, Wrench, X,
+  AlertTriangle, Bot, Brain, Check, CircleDashed, Globe, KeyRound, MessageSquarePlus, Plus, RotateCw, Shield, Terminal, Trash2, Wrench, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,6 +23,7 @@ import { Picker, type PickOption } from "@/components/workbench/picker";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { NAME_FIRST } from "@/components/app/form";
+import { CopyText } from "@/components/app/copy";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { useOrgPlace } from "../lib/org";
@@ -422,19 +423,6 @@ function RemoveButton({ org, id, name, confirm, onGone }: { org: string; id: str
 
 // ------------------------------------------------------------------ agent programs
 
-function CopyLine({ text }: { text: string }) {
-  const [done, setDone] = useState(false);
-  return (
-    <span className="flex min-w-0 items-center gap-1 rounded-lg bg-muted py-1 pl-2.5 pr-1">
-      <code className="min-w-0 flex-1 truncate font-mono text-xs" title={text}>{text}</code>
-      <Button type="button" variant="ghost" size="icon-sm" aria-label={`Copy ${text}`} className="rounded-md"
-        onClick={() => void navigator.clipboard?.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1500); })}>
-        {done ? <Check className="text-primary" /> : <Copy />}
-      </Button>
-    </span>
-  );
-}
-
 function programState(p: any): Ready {
   if (!p.found) return { tone: "bad", words: "Not installed", why: "Not found on this machine’s PATH." };
   const s = p.sign_in ?? {};
@@ -473,9 +461,9 @@ function Programs() {
                     <ReadyChip r={s} />
                   </div>
                   <p className="truncate font-mono text-xs text-muted-foreground" title={p.version ?? p.version_error ?? ""}>{p.found ? (p.version ?? p.version_error ?? "") : "Not found on this machine’s PATH"}</p>
-                  {!p.found ? (p.install ?? []).filter((x: string) => /^(curl|npm|or:)/.test(x)).slice(0, 1).map((x: string) => <CopyLine key={x} text={x.replace(/^or: /, "")} />) : null}
+                  {!p.found ? (p.install ?? []).filter((x: string) => /^(curl|npm|or:)/.test(x)).slice(0, 1).map((x: string) => <CopyText key={x} className="py-0.5" text={x.replace(/^or: /, "")} />) : null}
                   {!p.found && !(p.install ?? []).some((x: string) => /^(curl|npm|or:)/.test(x)) && p.docs ? <a className="text-xs text-primary underline-offset-4 hover:underline" href={p.docs} target="_blank" rel="noreferrer">How to install it</a> : null}
-                  {signIn ? <><p className="text-xs text-muted-foreground">Sign in: run this in a terminal on this machine, then check again.</p><CopyLine text={p.sign_in_command} /></> : null}
+                  {signIn ? <><p className="text-xs text-muted-foreground">Sign in: run this in a terminal on this machine, then check again.</p><CopyText className="py-0.5" text={p.sign_in_command} /></> : null}
                 </div>
               );
             })}
