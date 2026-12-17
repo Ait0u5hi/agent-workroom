@@ -5516,7 +5516,10 @@ def messages(base, others):
     got = said_json(v)
     check(got.get("reply") and "here is the answer" in got["reply"] and got["reply"].startswith("[Message ") and got["waited"].startswith("answered after"),
           "with wait_seconds, the answer comes back as the call's result, marked as another agent's words", str(got)[:500])
-    h.wait(answerer, idle); time.sleep(1)
+    told_answerer = said_json(h.wait(answerer, idle)).get("said", "")
+    check("the call takes it" in told_answerer and "given it now" not in told_answerer,
+          "the answering agent is told its answer goes to the waiting call, not that it was given already", told_answerer)
+    time.sleep(1)
     v = h.wait(asker, idle)
     entries = h.ok("GET", "/api/record")["entries"]
     check(len(v["turns"]) == before + 1 and any(e["action"] == "message.deliver" and e["detail"].get("how") == "reply_wait" for e in entries),

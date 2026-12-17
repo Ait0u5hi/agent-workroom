@@ -1040,16 +1040,23 @@ impl Engine {
         }
         if let Ok(Some(s)) = self.running_session(to) {
             let reply_to = m["reply_to"].as_i64().unwrap_or(0);
-            if reply_to != 0 && lock(&self.awaiting).awaits(to, reply_to) {
-                return format!("item {to}'s agent waits for this answer: it is given it now");
-            }
+            let awaited = reply_to != 0 && lock(&self.awaiting).awaits(to, reply_to);
             let live = lock(&self.live)
                 .get(&s["id"].as_i64().unwrap_or(0))
                 .cloned();
-            if let Some(live) = live {
-                if self.steer_messages(&live) > 0 {
-                    return format!("given to item {to}'s agent in the turn it is working on now");
-                }
+            // The others that wait go into the turn as ever; an answer a call waits for is left to that call.
+            let steered = live.map_or(0, |live| self.steer_messages(&live));
+            if awaited {
+                return format!(
+                    "item {to}'s agent waits in a call for this answer: the call takes it, or, if the call ends first, the agent is given it as any message"
+                );
+            }
+            if steered > 0
+                && self
+                    .row("messages", id)
+                    .is_ok_and(|m| m["state"] == "delivered")
+            {
+                return format!("given to item {to}'s agent in the turn it is working on now");
             }
             return if self.wakes(&m) {
                 format!("item {to}'s agent is working; your message starts its next turn when this one ends")

@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Messages: an agent that answers a waiting call is no longer told its answer "is given it now" before anything
+  was given; and the other messages waiting for the asking agent still go into its turn.
 - Messages: an answer to a `send_message` call that its program had given up on (its own time ran out, or you
   stopped the tool call) is no longer lost in that call; it goes into the agent's turn, or starts its next one.
 - Messages: a `send_message` call that waits for an answer no longer gives up at once on an agent that has just ended
