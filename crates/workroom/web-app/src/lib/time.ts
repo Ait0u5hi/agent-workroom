@@ -3,6 +3,15 @@ import { useEffect, useState } from "react";
 
 /** The time of day, as the browser writes it with seconds: "14:03:27". */
 export const clockTime = (ts?: number | null) => (ts ? new Date(ts * 1000).toLocaleTimeString() : "");
+/** The hour and minute, as the browser writes them: "14:03". Nothing for no time. */
+export const hm = (ts?: number | null) => (ts ? new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "");
+/** How long ago, in the fewest letters, for a list's corner: "42s", "5m", "3h", "2d". A time still to come is "0s";
+ *  nothing for no time, where a missing time once read as some 20,000 days. `rel` says the same in words. */
+export const ago = (ts?: number | null, now = Date.now() / 1000) => {
+  if (!ts) return "";
+  const s = Math.max(0, Math.floor(now) - ts);
+  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
+};
 /** A short local date and time: "Dec 17, 2026, 14:03". */
 export const dateTime = (ts: number) => new Date(ts * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 /** When something waits until: the time, and the date too when it is not today. */
@@ -20,7 +29,7 @@ export function resetWords(at: number | string): string {
   return Number.isNaN(ms) ? at : dateTime(ms / 1000);
 }
 
-/** How far a time is from now, in short words: "in 3 h 20 min", "5 min ago", "just now". */
+/** How far a time is from now, in short words: "in 3 h 20 min", "5 min ago", "just now". `ago` is the fewest letters. */
 export function rel(ts: number, now = Date.now() / 1000): string {
   const d = ts - now, a = Math.abs(d);
   if (a < 60) return d >= 0 ? "in under a minute" : "just now";

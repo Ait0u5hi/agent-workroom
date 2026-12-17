@@ -13,8 +13,7 @@ def tidy(base, others):
         project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
 
         def made(title, prompt):
-            t = h.ok("POST", "/api/tasks", {"project_id": project, "title": title, "mode": "accept-edits", "prompt": prompt})["id"]
-            h.ok("POST", f"/api/tasks/{t}/start")
+            t = h.new_task(project, prompt, title=title, mode="accept-edits", start=True)
             return t, h.wait(t, lambda v: idle(v) and v["turns"])
 
         def notes(t):

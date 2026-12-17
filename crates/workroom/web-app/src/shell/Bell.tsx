@@ -22,7 +22,7 @@ import { listenReread } from "../lib/soon";
 import { api } from "../lib/api";
 import { queryClient } from "../lib/query";
 import { go, useRoute } from "../lib/route";
-import { ago } from "../lib/words";
+import { ago } from "../lib/time";
 import { toast } from "./toast";
 import { openNews } from "./WhatsNew";
 

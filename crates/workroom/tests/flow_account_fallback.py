@@ -22,8 +22,7 @@ def account_fallback(base, others):
         h.ok("POST", "/api/settings", {"key": "agent.fallback", "value": "claude,b"})
         h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
 
-        t = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Goes on elsewhere", "prompt": "limit 600 default sign-in\nheard\nwritenow moved.txt ok"})["id"]
-        h.ok("POST", f"/api/tasks/{t}/start")
+        t = h.new_task(project, "limit 600 default sign-in\nheard\nwritenow moved.txt ok", title="Goes on elsewhere", start=True)
         v = h.wait(t, lambda v: len(v["turns"]) == 2 and idle(v), secs=60)
         moved = record_of(h, t, "task.account_fallback")
         check([x["state"] for x in v["turns"]] == ["failed", "done"] and moved and moved[0]["from"] == "claude" and moved[0]["to"] == "b"
@@ -33,8 +32,7 @@ def account_fallback(base, others):
         notes = [e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"]
         check(any("goes on as Second plan" in n and "new conversation" in n for n in notes) and any("moved from the account claude" in x for x in says(v)),
               "the item and its agent are told it moved to the other account (the person by its label), in a new conversation", str(notes[-4:]) + str(says(v)[-3:]))
-        t2 = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Starts elsewhere", "prompt": "say hello"})["id"]
-        h.ok("POST", f"/api/tasks/{t2}/start")
+        t2 = h.new_task(project, "say hello", title="Starts elsewhere", start=True)
         v2 = h.wait(t2, lambda v: idle(v) and v["turns"])
         check(v2["turns"][-1]["state"] == "done" and v2["task"]["kind"] == "b",
               "a new item on the resting account starts on the next account of the list instead of being refused", str(v2["task"].get("kind")))

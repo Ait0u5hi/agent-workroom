@@ -92,7 +92,7 @@ def prompt_files(base, others):
 
     # The step's next start reads the new text.
     pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-pf"))})["id"]
-    tid = h.ok("POST", "/api/tasks", {"project_id": pa, "title": "Prompted", "prompt": "say hi", "workflow": "pf"})["id"]
+    tid = h.new_task(pa, "say hi", title="Prompted", workflow="pf")
     h.wait(tid, lambda v: v["task"]["state"] == "idle" and v["task"]["step"] == "make")
     told = h.entries("workflow.prompt")
     check([e["detail"]["text"] for e in told] == ["Make it well.\n"], "the step's agent is told the prompt as it was last saved", json.dumps(told)[:300])

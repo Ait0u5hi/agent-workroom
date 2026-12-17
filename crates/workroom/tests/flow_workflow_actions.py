@@ -27,7 +27,7 @@ def workflow_actions(base, others):
         pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-wa"))})["id"]
         row = lambda task: h.task(task)["task"]
         flow_of = lambda task: h.task(task)["workflow"]
-        new = lambda title, workflow, prompt="say hi": h.ok("POST", "/api/tasks", {"project_id": pa, "title": title, "prompt": prompt, "workflow": workflow})["id"]
+        new = lambda title, workflow, prompt="say hi": h.new_task(pa, prompt, title=title, workflow=workflow)
         move = lambda task, step: h.ok("POST", f"/api/tasks/{task}/move", {"step": step})
         pick = lambda task, word: h.call("POST", f"/api/tasks/{task}/outcome", {"word": word})
         at = lambda step: (lambda v: v["task"]["step"] == step and rested(v))
@@ -316,8 +316,8 @@ def workflow_actions(base, others):
         check(s == 200 and row(sl)["step"] == "end", "the person goes on from there by hand")
 
         # The built-in workflow is as it was: no action, no word to pick, nothing by itself.
-        plain = h.ok("POST", "/api/tasks", {"project_id": pa, "title": "Plain", "prompt": "say hi\noutcome done"})["id"]
-        h.ok("POST", f"/api/tasks/{plain}/start"); h.wait(plain, idle)
+        plain = h.new_task(pa, "say hi\noutcome done", title="Plain", start=True)
+        h.wait(plain, idle)
         time.sleep(0.5)
         v = h.task(plain)
         s, said = pick(plain, "merge")

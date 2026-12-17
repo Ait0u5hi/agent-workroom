@@ -16,7 +16,7 @@ def quiet_turns(base, others):
         project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
 
         # Silent for longer than a minute: ended, with why, and the task can go on.
-        t = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Hangs", "prompt": "writenow before.txt kept\nsleep 150"})["id"]
+        t = h.new_task(project, "writenow before.txt kept\nsleep 150", title="Hangs")
         started = time.time()
         h.ok("POST", f"/api/tasks/{t}/start")
         v = h.wait(t, lambda v: v["turns"] and v["turns"][-1]["state"] in ("failed", "done"), secs=140)
@@ -28,8 +28,7 @@ def quiet_turns(base, others):
         check((pathlib.Path(v["task"]["worktree"]) / "before.txt").exists(), "what it wrote before is kept")
 
         # Waiting for the person's answer longer than the limit: not ended.
-        t2 = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Asks", "prompt": "write asked.txt yes\nsay done"})["id"]
-        h.ok("POST", f"/api/tasks/{t2}/start")
+        t2 = h.new_task(project, "write asked.txt yes\nsay done", title="Asks", start=True)
         v = h.wait(t2, lambda v: v["permissions"])
         time.sleep(75)
         v = h.task(t2)

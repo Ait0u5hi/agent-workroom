@@ -14,11 +14,12 @@ import { go } from "../lib/route";
 import type { Check } from "../lib/queries";
 import { CHOICE_WORDS, RULE_WORDS } from "../lib/settingWords";
 import { toast } from "../shell/toast";
-import { ChecksTable, Picker } from "./AddProject";
+import { addChecked, checkFolder, ChecksTable, Picker } from "./AddProject";
 import { ConsentBody } from "./Consent";
-import { AgentModel, agentModelBody, editsOptions } from "./NewTask";
+import { AgentModel, editsOptions, editsRuleOf, modeOf, projectOptions, taskBody } from "./NewTask";
 import { defaultOf, reachLines } from "./Settings";
 import { AccountsStep } from "./SetupAccounts";
+import { ListControl, withPort } from "../components/app/list-control";
 
 const STEPS: [string, string][] = [["welcome", "Welcome"], ["checks", "Check this machine"], ["accounts", "Your accounts"], ["rules", "Your rules"], ["network", "Network allow-list"], ["consent", "Before you start"], ["project", "First project"], ["task", "First task"]];
 const IDEAS: [string, string, string][] = [
@@ -98,7 +99,6 @@ function Rules({ v, setV }: StepProps) {
 
 function Network({ v, setV }: StepProps) {
   const st = useAppState();
-  const [text, setText] = useState("");
   const r = v.settings.find((x: any) => x.key === "agent.egress");
   if (!r) return <div id="su-network" className="box stack"><div className="dim">This setting is not on this version.</div></div>;
   // Nothing set: the agent kind's own list, which is the one in force.
@@ -107,21 +107,15 @@ function Network({ v, setV }: StepProps) {
     const saved = await act(() => api("POST", "/api/settings", { key: "agent.egress", value: next.join(",") }));
     if (saved) setV(saved);
   };
-  // As Settings' list does: a port is :443 unless one is given, and a place already on the list is not added again.
-  const add = () => { const x = text.trim(); if (!x) return; setText(""); const h = /:\d+$/.test(x) ? x : `${x}:443`; if (!list.includes(h)) void save([...list, h]); };
   // What each account reaches now, what new work runs as first: an account on a model server reaches its server
   // whatever this list says.
   const reach = reachLines(st);
   const now: string[] = st?.agent?.network ?? [];
   return (
     <div id="su-network" className="box stack">
-      <div className="row su-hosts">{list.length ? list.map((x, i) => (
-        <span className="chip host" data-host={x} key={x}>{x}
-          <button className="x" type="button" title={`Take ${x} off the list`} aria-label={`Take ${x} off the list`} onClick={() => void save(list.filter((_, j) => j !== i))}>×</button></span>
-      )) : <span className="dim">Nothing: agents reach no network at all, not even the model's own service.</span>}</div>
-      <div className="row"><input type="text" id="su-egress" className="grow" placeholder="host:port, for example registry.npmjs.org:443" autoComplete="off" spellCheck={false}
-        value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") add(); }} />
-        <button className="primary" id="su-egress-add" type="button" onClick={add}>Add</button></div>
+      {/* The list control Settings uses, so a place added here is written as it is there (a port is :443 unless one is given). */}
+      <ListControl label="the network allow-list" items={list} hint="host:port, for example registry.npmjs.org:443" normalize={withPort}
+        empty="Nothing: agents reach no network at all, not even the model's own service." inputId="su-egress" addId="su-egress-add" save={(next) => void save(next)} />
       <div id="su-reach" className="dim small">{reach.length ? <>{reach.map((l) => <div key={l.word} data-word={l.word}>{l.text}</div>)}
         <div>The list above is for an account with no server of its own. An account on a model server reaches only that server, and one with an API key only the key's place.</div></>
         : `Agents reach now: ${now.length ? now.join(", ") : "nothing"}.`}
@@ -146,13 +140,13 @@ function ProjectStep({ n }: { n: number }) {
   const [added, setAdded] = useState<string | null>(null);
   const have: any[] = st?.projects ?? [];
   const check = async (p = path) => {
-    const typed = p.trim();
-    if (!typed) { toast("Give a folder's path, or pick one above.", true); return; }
-    try { setChecked(await api("POST", "/api/projects/check", { path: typed })); } catch (e) { toast((e as Error).message, true); return; }
+    const v = await checkFolder(p.trim());
+    if (!v) return;
+    setChecked(v);
     setTimeout(() => document.getElementById("su-project")?.scrollIntoView({ block: "nearest" }));
   };
   const add = async () => {
-    const p = await act(() => api("POST", "/api/projects", { path: checked.path, start_tracking: !!checked.track }), checked.track ? "Tracking started, and the project added." : "Project added.");
+    const p = await addChecked(checked);
     if (p) { await loadState().catch(() => {}); setPath(""); setChecked(null); setPicked(""); setAdded(p.name ?? checked.path); }
   };
   return (
@@ -175,21 +169,26 @@ function ProjectStep({ n }: { n: number }) {
 }
 
 type TaskForm = { prompt: string; project: string; kind: string; model: string; mode: string };
+// The project the first task goes to: the one picked, else the first.
+const firstTaskProject = (st: any, form: TaskForm) => {
+  const projects: any[] = st?.projects ?? [];
+  return projects.some((p) => String(p.id) === form.project) ? form.project : String(projects[0]?.id ?? "");
+};
 function TaskStep({ form, setForm }: { form: TaskForm; setForm: (f: TaskForm) => void }) {
   const st = useAppState();
   const projects: any[] = st?.projects ?? [];
-  const rule = st?.agent?.rules?.edits ?? "ask";
-  const edits = editsOptions(rule);
-  const project = projects.some((p) => String(p.id) === form.project) ? form.project : String(projects[0]?.id ?? "");
-  const mode = edits.some(([x]) => x === form.mode) ? form.mode : edits[0][0];
+  const project = firstTaskProject(st, form);
+  // The project's own rule on edits where it has one, as New task reads it.
+  const edits = editsOptions(editsRuleOf(st, project));
+  const mode = modeOf(edits, form.mode);
   return (
     <>
       <div className="box stack">
         <label className="field">What should the agent do?<textarea id="su-prompt" placeholder="Describe the work" value={form.prompt} onChange={(e) => setForm({ ...form, prompt: e.target.value })} /></label>
         <div className="row chips">
-          <Choose id="su-task-project" name="su-task-project" label="Project" icon={FolderGit2} value={project} options={projects.map((p): Option => [String(p.id), p.name, p.path])} onChange={(x) => setForm({ ...form, project: x })} />
+          <Choose id="su-task-project" name="su-task-project" label="Project" icon={FolderGit2} value={project} options={projectOptions(projects)} onChange={(x) => setForm({ ...form, project: x })} />
           <AgentModel idPrefix="su" st={st} projectId={project} kind={form.kind} model={form.model} onKind={(kind) => setForm({ ...form, kind })} onModel={(model) => setForm({ ...form, model })} />
-          <Choose id="su-mode" name="su-mode" label="File edits" icon={ShieldCheck} value={mode} disabled={rule !== "ask"} options={edits} onChange={(x) => setForm({ ...form, mode: x })} />
+          <Choose id="su-mode" name="su-mode" label="File edits" icon={ShieldCheck} value={mode} disabled={edits.length < 2} options={edits} onChange={(x) => setForm({ ...form, mode: x })} />
         </div>
       </div>
       <h4 className="sec spaced">Or start from an idea</h4>
@@ -226,11 +225,7 @@ export function Setup() {
       const prompt = form.prompt.trim();
       closeSetup();
       if (!prompt || !st?.projects?.length) { go("overview"); return; }
-      const rule = st?.agent?.rules?.edits ?? "ask";
-      const edits = editsOptions(rule);
-      const projectId = String(st.projects.some((p: any) => String(p.id) === form.project) ? form.project : st.projects[0].id);
-      const body = { project_id: Number(projectId), title: prompt.split("\n")[0].slice(0, 80), prompt,
-        ...agentModelBody(st, projectId, form.kind, form.model), mode: edits.some(([x]) => x === form.mode) ? form.mode : edits[0][0] };
+      const body = taskBody(st, firstTaskProject(st, form), { ...form, prompt });
       // "Start the task" starts it: made, then its agent started as what new work runs as (or the agent picked
       // above), as Start the agent does on the task's page. A start that is refused leaves the task made, and says why.
       const t = await act(() => api("POST", "/api/tasks", body), null);

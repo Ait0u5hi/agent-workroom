@@ -16,9 +16,10 @@ import { queryClient } from "../lib/query";
 import { Choose, type Option } from "../lib/Choose";
 import { CHOICE_WORDS, choiceLabel, RULE_WORDS } from "../lib/settingWords";
 import { setTheme, themeChoice, type Theme } from "../lib/theme";
-import { ago } from "../lib/words";
+import { ago } from "../lib/time";
 import { notifyOn, turnNotifyOff, turnNotifyOn } from "../shell/notify";
 import { toast } from "../shell/toast";
+import { ListControl, withPort } from "../components/app/list-control";
 
 // The lists a setting can be: how its items are joined in the file, and what an item looks like.
 const LISTS: Record<string, [string, string]> = { "agent.kinds": [",", "an agent program (copilot, say) or an account's id"], "agent.fallback": [",", "an account's id, or claude for the default login, in order"], "agent.egress": [",", "host:port, e.g. registry.npmjs.org:443"], "agent.tools": [":", "a folder, e.g. /opt/tools/bin"], "agent.extra_ro": [",", "SOURCE=WHERE, e.g. /srv/data=/data"] };
@@ -57,29 +58,6 @@ function useSaver() {
   return { marks, save };
 }
 
-function ListControl({ r, label, items, sep, hint, fid, save }: { r: any; label: string; items: string[]; sep: string; hint: string; fid: (p: string) => string; save: (v: string) => void }) {
-  const [text, setText] = useState("");
-  const add = () => {
-    let x = text.trim();
-    if (!x) return;
-    if (r.key === "agent.egress" && !/:\d+$/.test(x)) x = `${x}:443`;
-    if (!items.includes(x)) save([...items, x].join(sep));
-    setText("");
-  };
-  return (
-    <div className="setting-list">
-      <div className="chips">{items.length ? items.map((x, i) => (
-        <span className="chip host" data-item={x} key={x}>{x}
-          <button className="x" type="button" title={`Take ${x} off`} aria-label={`Take ${x} off`} data-fid={fid(`x${i}`)} onClick={() => save(items.filter((_, j) => j !== i).join(sep))}>×</button></span>
-      )) : <span className="dim small">{nothing(r.key)}</span>}</div>
-      <div className="row">
-        <input type="text" className="mono" placeholder={hint} aria-label={`Add to ${label}`} data-fid={fid("add")} autoComplete="off" spellCheck={false}
-          value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") add(); }} />
-        <button type="button" data-fid={fid("addbtn")} onClick={add}>Add</button>
-      </div>
-    </div>
-  );
-}
 // A name or a number: saved when the box is left or Enter is pressed (the browser's own change event, which React's
 // onChange is not). An empty box takes the value out.
 function TextControl({ own, inherited, label, fid, save }: { own: string | null; inherited: string | null; label: string; fid: string; save: (v: string | null) => void }) {
@@ -137,7 +115,7 @@ function SettingRow({ r, scope, marks }: { r: any; scope: Scope; marks: Marks })
     const listed = own === null && r.key === "agent.egress" && (shown === null || shown === defaultOf(r)) ? (getAppState()?.agent?.network ?? []).join(sep)
       : own === null && shown !== null && shown === defaultOf(r) && /^(none|nothing)$/i.test(shown) ? "" : shown;
     const items = (listed ?? "").split(sep).map((x: string) => x.trim()).filter(Boolean);
-    control = <ListControl r={r} label={label} items={items} sep={sep} hint={hint} fid={fid} save={scope.save} />;
+    control = <ListControl label={label} items={items} hint={hint} empty={nothing(r.key)} fid={fid} normalize={r.key === "agent.egress" ? withPort : undefined} save={(list) => scope.save(list.join(sep))} />;
   } else {
     control = <TextControl key={own ?? ""} own={own} inherited={scope.inherited} label={label} fid={fid("text")} save={scope.save} />;
   }

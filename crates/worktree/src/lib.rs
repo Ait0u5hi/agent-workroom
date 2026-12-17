@@ -193,46 +193,40 @@ pub fn inspect(path: &Path) -> Result<Repo, String> {
 /// How many paths in the folder differ from its last commit: changed, staged, or not tracked (and not ignored). A
 /// task starts from the last commit, so none of these are in its copy.
 pub fn uncommitted(dir: &Path) -> Result<usize, String> {
+    Ok(status_entries(dir)?.len())
+}
+
+/// The entries of `git status` for a folder, one per path, each as git writes it: two letters, a space and the path.
+fn status_entries(dir: &Path) -> Result<Vec<String>, String> {
     let out = git(
         dir,
         &["status", "--porcelain=v1", "-z", "--untracked-files=normal"],
     )?;
     // In -z form a rename or copy entry is followed by its old name as an entry of its own.
-    let mut n = 0;
+    let mut found = Vec::new();
     let mut entries = out.split('\0').filter(|e| !e.is_empty());
     while let Some(e) = entries.next() {
-        n += 1;
         if matches!(e.as_bytes().first(), Some(b'R' | b'C')) {
             entries.next();
         }
+        found.push(e.to_string());
     }
-    Ok(n)
+    Ok(found)
 }
 
 /// How many paths in a worktree hold work that is not committed: what [`uncommitted`] counts, but for build output
 /// that [`commit_work`] leaves out of every commit (a `__pycache__` folder a test run wrote, say). That is nobody's
 /// work, and the next build makes it again, so it does not keep a worktree that is done with.
 pub fn uncommitted_work(dir: &Path) -> Result<usize, String> {
-    let out = git(
-        dir,
-        &["status", "--porcelain=v1", "-z", "--untracked-files=normal"],
-    )?;
     let mut seen = std::collections::BTreeMap::new();
-    let mut n = 0;
-    let mut entries = out.split('\0').filter(|e| !e.is_empty());
-    while let Some(e) = entries.next() {
-        if matches!(e.as_bytes().first(), Some(b'R' | b'C')) {
-            entries.next();
-        }
-        // Only a path git does not track: a changed tracked file is somebody's work wherever it is.
-        let build_output = e
-            .strip_prefix("?? ")
-            .is_some_and(|path| build_output_of(dir, path, &mut seen).is_some());
-        if !build_output {
-            n += 1;
-        }
-    }
-    Ok(n)
+    Ok(status_entries(dir)?
+        .iter()
+        // Only a path git does not track can be build output: a changed tracked file is somebody's work wherever it is.
+        .filter(|e| {
+            !e.strip_prefix("?? ")
+                .is_some_and(|path| build_output_of(dir, path, &mut seen).is_some())
+        })
+        .count())
 }
 
 /// The files a task's copy starts with, the ones in the commit at HEAD: how many, and their size in bytes.
@@ -399,47 +393,52 @@ pub fn merge_head(dir: &Path) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// Files that still have both sides of a merge in the index, by their real names (git would quote some of them).
-pub fn unmerged(dir: &Path) -> Result<Vec<String>, String> {
-    let out = git(dir, &["diff", "--name-only", "--diff-filter=U", "-z"])?;
-    Ok(out
-        .split('\0')
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect())
+/// The paths a git command run with `-z` writes, by their real names (without -z git would quote some of them).
+fn names(dir: &Path, args: &[&str]) -> Result<Vec<String>, String> {
+    Ok(split_names(&git(dir, args)?))
 }
 
-/// Files whose content is new here: changed since the last commit or in no commit yet, and, while a merge is in progress,
-/// not just taken over from the other side. Ignored files are left out.
-pub fn changed(worktree: &Path) -> Result<Vec<String>, String> {
-    let names = |args: &[&str]| -> Result<Vec<String>, String> {
-        Ok(git(worktree, args)?
-            .split('\0')
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect())
-    };
-    let since = |commit: &str| {
-        names(&[
+fn split_names(out: &str) -> Vec<String> {
+    out.split('\0')
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Files that still have both sides of a merge in the index.
+pub fn unmerged(dir: &Path) -> Result<Vec<String>, String> {
+    names(dir, &["diff", "--name-only", "--diff-filter=U", "-z"])
+}
+
+/// Files changed in the folder since `commit`, renames as a removal and an addition. Ignored files are left out.
+fn changed_since(dir: &Path, commit: &str) -> Result<Vec<String>, String> {
+    names(
+        dir,
+        &[
             "diff",
             "--name-only",
             "--no-renames",
             "--no-ext-diff",
             "-z",
             commit,
-        ])
-    };
-    let mut files = since("HEAD")?;
+        ],
+    )
+}
+
+/// New files git does not track and its ignore rules let in.
+fn untracked_files(dir: &Path) -> Result<Vec<String>, String> {
+    names(dir, &["ls-files", "--others", "--exclude-standard", "-z"])
+}
+
+/// Files whose content is new here: changed since the last commit or in no commit yet, and, while a merge is in progress,
+/// not just taken over from the other side. Ignored files are left out.
+pub fn changed(worktree: &Path) -> Result<Vec<String>, String> {
+    let mut files = changed_since(worktree, "HEAD")?;
     if let Some(other) = merge_head(worktree) {
-        let other = since(&other)?;
+        let other = changed_since(worktree, &other)?;
         files.retain(|f| other.contains(f));
     }
-    files.extend(names(&[
-        "ls-files",
-        "--others",
-        "--exclude-standard",
-        "-z",
-    ])?);
+    files.extend(untracked_files(worktree)?);
     files.sort();
     files.dedup();
     Ok(files)
@@ -459,11 +458,7 @@ pub fn files(worktree: &Path, max: usize) -> Result<Vec<String>, String> {
         ],
         64 << 20,
     )?;
-    let mut files: Vec<String> = listed
-        .split('\0')
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect();
+    let mut files = split_names(&listed);
     files.sort();
     files.dedup();
     files.truncate(max);
@@ -575,13 +570,18 @@ pub fn build_output_of(
     }
     // A folder the project tracks something in is the project's own, as in `commit_work`. A failed question counts
     // as tracked, so the file is looked at as one that would be committed.
-    let left_out = git(
-        worktree,
-        &["ls-tree", "-r", "--name-only", "-z", "HEAD", "--", &folder],
-    )
-    .is_ok_and(|t| t.is_empty());
+    let left_out = tracks_any(worktree, &folder).is_ok_and(|t| !t);
     seen.insert(folder.clone(), left_out);
     left_out.then_some(folder)
+}
+
+/// Whether the last commit holds any file in `folder`.
+fn tracks_any(dir: &Path, folder: &str) -> Result<bool, String> {
+    git(
+        dir,
+        &["ls-tree", "-r", "--name-only", "-z", "HEAD", "--", folder],
+    )
+    .map(|t| !t.is_empty())
 }
 
 /// What [`commit_work`] did: the commit, when there was anything to commit, and the build-output folders it left
@@ -601,18 +601,14 @@ pub fn commit_work(worktree: &Path, message: &str, author: &str) -> Result<Commi
         &["diff", "--cached", "--name-only", "--diff-filter=A", "-z"],
     )?;
     let rust = worktree.join("Cargo.toml").is_file();
-    let folders: std::collections::BTreeSet<String> = added
-        .split('\0')
+    let folders: std::collections::BTreeSet<String> = split_names(&added)
+        .iter()
         .filter_map(|p| build_folder(p, rust))
         .collect();
     let mut left_out = Vec::new();
     for folder in folders {
         // A folder the project tracks something in is the project's own, whatever its name.
-        let tracked = git(
-            worktree,
-            &["ls-tree", "-r", "--name-only", "-z", "HEAD", "--", &folder],
-        )?;
-        if tracked.is_empty() {
+        if !tracks_any(worktree, &folder)? {
             git(worktree, &["reset", "-q", "--", &folder])?;
             left_out.push(folder);
         }
@@ -894,8 +890,9 @@ pub fn worktree_readd(
     head(worktree)
 }
 
-/// A path as it is typed after a git command in a shell: as it is when it needs no quoting, else in single quotes.
-fn shell_word(path: &str) -> String {
+/// A path as it is typed after a command in a shell: as it is when it needs no quoting, else in single quotes. Put
+/// it after `--` in a git command, or a path that starts with `-` is read as an option.
+pub fn shell_word(path: &str) -> String {
     if !path.is_empty()
         && path
             .bytes()
@@ -925,34 +922,13 @@ fn some_paths(paths: &[String]) -> String {
 /// commit: the files the merge would write that are changed there (or new there, not ignored), in words that say
 /// what to do. None when nothing is in the way.
 fn in_the_way(repo: &Path, commit: &str) -> Result<Option<String>, String> {
-    let names = |args: &[&str]| -> Result<Vec<String>, String> {
-        Ok(git(repo, args)?
-            .split('\0')
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect())
-    };
     // What the task's branch changed since it left the base: what the merge writes.
-    let writes = names(&[
-        "diff",
-        "--name-only",
-        "--no-renames",
-        "--no-ext-diff",
-        "-z",
-        &format!("HEAD...{commit}"),
-    ])?;
+    let writes = changed_since(repo, &format!("HEAD...{commit}"))?;
     if writes.is_empty() {
         return Ok(None);
     }
-    let changed = names(&[
-        "diff",
-        "--name-only",
-        "--no-renames",
-        "--no-ext-diff",
-        "-z",
-        "HEAD",
-    ])?;
-    let new = names(&["ls-files", "--others", "--exclude-standard", "-z"])?;
+    let changed = changed_since(repo, "HEAD")?;
+    let new = untracked_files(repo)?;
     let changed: Vec<String> = changed.into_iter().filter(|f| writes.contains(f)).collect();
     let new: Vec<String> = new.into_iter().filter(|f| writes.contains(f)).collect();
     if changed.is_empty() && new.is_empty() {
@@ -1063,16 +1039,17 @@ pub fn can_start_tracking(dir: &Path) -> Result<(), String> {
 /// committed): the build-output folders a task leaves out of its commits anyway. `target` only at the top, as a Rust
 /// project's.
 fn tracking_excludes() -> Vec<String> {
-    BUILD_OUTPUT
-        .iter()
-        .map(|f| {
-            if *f == "target" {
-                "/target/".to_string()
-            } else {
-                format!("{f}/")
-            }
-        })
-        .collect()
+    BUILD_OUTPUT.iter().map(|f| ignore_line(f)).collect()
+}
+
+/// The ignore-file line that leaves a build-output folder (one named in [`BUILD_OUTPUT`]) out wherever it is: `target`
+/// only at the top, as a Rust project's.
+pub fn ignore_line(name: &str) -> String {
+    if name == "target" {
+        "/target/".to_string()
+    } else {
+        format!("{name}/")
+    }
 }
 
 /// Make a folder a repository a project can use: `git init` on a branch `main` (unless it is the top of a repository

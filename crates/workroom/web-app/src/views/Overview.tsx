@@ -10,8 +10,8 @@ import { later, reread } from "../lib/soon";
 import { go } from "../lib/route";
 // A row or card that opens its task: a link to the pointer and to the keyboard (Enter), as the task's own link would be.
 const opens = (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
-import { ago, failWords, finishWords, flowOf, local, stageOf } from "../lib/words";
-import { clockTime } from "../lib/time";
+import { failWords, finishWords, flowOf, local, stageOf } from "../lib/words";
+import { ago, clockTime } from "../lib/time";
 import { actionWords, useRecordActions, whoWords } from "../lib/recordWords";
 import { useSettingWords } from "../lib/settingWords";
 import { AskNew, AskWrites, COMMAND_TOOLS, PLAN_TOOL, planOf, useAnswer } from "../task/Asks";

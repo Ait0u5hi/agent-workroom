@@ -86,8 +86,8 @@ def flow(h, home, repo):
     h.ok("POST", f"/api/tasks/{t1}/prompt", {"text": "writenow fixed.txt fixed"})
     v = h.wait(t1, idle)
     check((wt / "fixed.txt").exists() and "turn 4 of this conversation (resumed)" in says(v), "a change the person asks for after reading goes to the author, in its own conversation")
-    t_r = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Read and finished", "mode": "accept-edits", "prompt": "writenow r.txt r"})["id"]
-    h.ok("POST", f"/api/tasks/{t_r}/start"); v = h.wait(t_r, idle)
+    t_r = h.new_task(project["id"], "writenow r.txt r", title="Read and finished", mode="accept-edits", start=True)
+    v = h.wait(t_r, idle)
     wt_r = pathlib.Path(v["task"]["worktree"])
     status, said = h.call("POST", f"/api/tasks/{t_r}/merge", {})
     check(status == 400 and "`head`" in said.get("error", "") and h.task(t_r)["task"]["state"] == "idle" and not (repo / "r.txt").exists(),
@@ -118,6 +118,11 @@ def flow(h, home, repo):
           and any(n.startswith("Reopened.") for n in notes) and any("stays finished" in n for n in notes)
           and git(wt_r, "rev-parse", "HEAD").strip() == tip and (wt_r / "hello.txt").exists(),
           "a message to a finished task reopens it from the base branch's tip; when nothing changed it is finished again", str(notes[-3:]))
+    h.ok("POST", f"/api/tasks/{t_r}/prompt", {"text": "writenow __pycache__/r.cpython-312.pyc built"})
+    v = h.wait(t_r, lambda v: v["task"]["state"] in ("merged", "idle") and len(v["turns"]) == turns_before + 2 and v["turns"][-1]["state"] != "running")
+    check(v["task"]["state"] == "merged" and git(wt_r, "rev-parse", "HEAD").strip() == tip,
+          "a turn that leaves only build output its commits leave out (a __pycache__ a test run wrote) leaves the finished task finished",
+          v["task"]["state"])
     h.ok("POST", f"/api/tasks/{t_r}/prompt", {"text": "writenow more.txt more"})
     v = h.wait(t_r, idle)
     d = h.ok("GET", f"/api/tasks/{t_r}/diff")
@@ -126,8 +131,8 @@ def flow(h, home, repo):
     assert h.finish(t_r, anyway=True)[0] == 200
     check((repo / "more.txt").exists() and h.task(t_r)["task"]["state"] == "merged" and len(record_of(h, t_r, "task.merge")) == 2,
           "and it is finished again with a merge of its own")
-    t_d = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Discarded then wanted", "mode": "accept-edits", "prompt": "writenow d.txt d"})["id"]
-    h.ok("POST", f"/api/tasks/{t_d}/start"); v = h.wait(t_d, idle)
+    t_d = h.new_task(project["id"], "writenow d.txt d", title="Discarded then wanted", mode="accept-edits", start=True)
+    v = h.wait(t_d, idle)
     wt_d = pathlib.Path(v["task"]["worktree"])
     h.ok("POST", f"/api/tasks/{t_d}/discard")
     gone = not wt_d.exists()
@@ -138,8 +143,8 @@ def flow(h, home, repo):
     h.ok("POST", f"/api/tasks/{t_d}/discard")
 
     # 5. two tasks at once, each in its own worktree and fence
-    a = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "A", "prompt": "write a.txt A\nsleep 1\nbash ls"})["id"]
-    b = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "B", "prompt": "write b.txt B\nsleep 1\nbash ls"})["id"]
+    a = h.new_task(project["id"], "write a.txt A\nsleep 1\nbash ls", title="A")
+    b = h.new_task(project["id"], "write b.txt B\nsleep 1\nbash ls", title="B")
     h.ok("POST", f"/api/tasks/{a}/start"); h.ok("POST", f"/api/tasks/{b}/start")
     va, vb = h.wait(a, lambda v: v["permissions"]), h.wait(b, lambda v: v["permissions"])
     check(va["task"]["state"] == "working" and vb["task"]["state"] == "working", "two tasks run at the same time")
@@ -177,8 +182,7 @@ def flow(h, home, repo):
           "the agent cannot read the project folder or the person's home from its sandbox", f"cat: {cat_out!r} ls saw of the real home: {sorted(seen & mine)[:5]}")
 
     # 6. stop a session
-    st = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Stop me", "prompt": "writenow kept.txt kept\nsleep 120\nsay never"})["id"]
-    h.ok("POST", f"/api/tasks/{st}/start")
+    st = h.new_task(project["id"], "writenow kept.txt kept\nsleep 120\nsay never", title="Stop me", start=True)
     h.wait(st, lambda v: any(e["kind"] == "tool_result" for e in v["events"]))
     before = processes_of(home, h)
     h.ok("POST", f"/api/tasks/{st}/stop")
@@ -188,8 +192,7 @@ def flow(h, home, repo):
     check((pathlib.Path(v["task"]["worktree"]) / "kept.txt").exists(), "what the agent had written before the stop is kept")
 
     # 6b. kill Workroom while a turn runs, start it again
-    k = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Survive a kill", "prompt": "writenow before-kill.txt x\nsleep 120"})["id"]
-    h.ok("POST", f"/api/tasks/{k}/start")
+    k = h.new_task(project["id"], "writenow before-kill.txt x\nsleep 120", title="Survive a kill", start=True)
     h.wait(k, lambda v: any(e["kind"] == "tool_result" for e in v["events"]))
     check(len(processes_of(home, h)) > 0, "before the kill the agent's processes are there")
     h.kill(signal.SIGKILL)

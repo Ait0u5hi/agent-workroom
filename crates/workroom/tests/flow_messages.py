@@ -18,8 +18,7 @@ def messages(base, others):
     elsewhere = h.ok("POST", "/api/projects", {"path": str(other_repo)})["id"]
 
     def started(project_id, title, prompt="say ready"):
-        tid = h.ok("POST", "/api/tasks", {"project_id": project_id, "title": title, "prompt": prompt})["id"]
-        h.ok("POST", f"/api/tasks/{tid}/start")
+        tid = h.new_task(project_id, prompt, title=title, start=True)
         h.wait(tid, idle)
         return tid
 
@@ -216,8 +215,7 @@ def messages(base, others):
     check(status == 400 and "messages is one of" in said.get("error", ""), "a word that is not one of the four is refused", str(said))
     made = {}
     for name, agent_id in (("Teller", "teller"), ("Listener", "listener"), ("Quiet", "quiet")):
-        tid = h.ok("POST", "/api/tasks", {"project_id": project, "title": f"{name} item", "prompt": "mcp", "agent": agent_id})["id"]
-        h.ok("POST", f"/api/tasks/{tid}/start")
+        tid = h.new_task(project, "mcp", title=f"{name} item", agent=agent_id, start=True)
         made[name] = h.wait(tid, idle)
     check(f"mcp servers: none" in says(made["Quiet"]) and f"mcp servers: {OWN_SERVER}" in says(made["Teller"]),
           "an agent that neither sends nor is messaged is given no message tools", str(says(made["Quiet"])[-1:]))
@@ -248,7 +246,7 @@ def messages(base, others):
         step_yaml("talk", "Talking", "active", on={"enter": ["start_agent"]}),
         step_yaml("hush", "Hushed", "active", agent="teller", on={"enter": ["start_agent"]}),
         step_yaml("done", "Done", "done"))})
-    hand = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Changes hands", "prompt": "say ready", "workflow": "hands"})["id"]
+    hand = h.new_task(project, "say ready", title="Changes hands", workflow="hands")
     h.wait(hand, lambda v: idle(v) and len(v["turns"]) == 1)
     v = turn(sec, f'wr send_message {{"to": {hand}, "text": "say kept for the next agent"}}')
     check(said_json(v).get("state") == "waiting", "a note waits for the item", str(said_json(v)))
@@ -279,7 +277,7 @@ def messages(base, others):
 
     # Family: the item that made the caller's, the ones it made and the ones made beside it; at any depth, and no
     # grandparent, aunt, niece or cousin. Made by: root -> b -> c -> x1 -> x2 -> x3 -> x4, and root -> d -> e.
-    fam = {n: h.ok("POST", "/api/tasks", {"project_id": project, "title": f"Family {n}", "prompt": "say ready"})["id"]
+    fam = {n: h.new_task(project, "say ready", title=f"Family {n}")
            for n in ("root", "b", "c", "x1", "x2", "x3", "x4", "d", "e")}
     con = sqlite3.connect(home / "workroom.db")
     for child, parent in (("b", "root"), ("c", "b"), ("x1", "c"), ("x2", "x1"), ("x3", "x2"), ("x4", "x3"), ("d", "root"), ("e", "d")):
