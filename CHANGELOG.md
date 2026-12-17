@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A budget in dollars for an account on a model server of your own is refused, on the page and over the API, since
+  no cost is kept for its turns: count its turns or tokens. The form starts on turns for such an account and says why
+  dollars cannot count it; `GET /api/budgets` adds `cannot`, per account.
 - A schedule can be finished on the page: a schedule whose word no project of its organization carries offers to
   give the word to one of its projects (Schedules page), and a project's settings show and change its word under
   Schedules. Each schedule's row says where its items are made and whether that step starts on them, waits for you,
