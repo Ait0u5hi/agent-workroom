@@ -222,7 +222,10 @@ pub struct AgentEntry {
 
 impl AgentEntry {
     /// This entry as the agent of a task that uses these MCP servers. A remote server's place is added to the
-    /// network list, of this entry alone. A program is looked for on this machine: an absolute path by where it
+    /// network list, of this entry alone, when the agent is Claude Code, which is always given remote servers. An
+    /// ACP agent is given them only when it says at `initialize` that it takes them, after its sandbox is made, so
+    /// for it the place is held back ([`AgentEntry::held_places`]) and opened on the session's proxy only then. A
+    /// program is looked for on this machine: an absolute path by where it
     /// leads, a bare name in the tool folders and then in the system's places, as the fence's PATH would find it.
     /// One that is not there, is no file, or lies where private files are ([`mcp_program_place`]) is refused, and
     /// so is the whole entry: a task is not started with fewer tools than its agent names.
@@ -237,7 +240,9 @@ impl AgentEntry {
             let at = |why: String| format!("the tool {} ([mcp.{}]): {why}", server.id, server.id);
             let (command, bind) = match &server.transport {
                 Transport::Http { host, port, .. } => {
-                    if !self.egress.iter().any(|(h, p)| h == host && p == port) {
+                    if self.protocol() == Protocol::ClaudeStream
+                        && !self.egress.iter().any(|(h, p)| h == host && p == port)
+                    {
                         self.egress.push((host.clone(), *port));
                     }
                     (String::new(), None)
@@ -324,6 +329,18 @@ impl AgentEntry {
             });
         }
         Ok(self)
+    }
+
+    /// The places of this entry's remote tools that are not on its network list: an ACP agent's, which its session's
+    /// proxy refuses until the program has said that it takes remote servers. Each once.
+    pub fn held_places(&self) -> Vec<(String, u16)> {
+        let mut out: Vec<(String, u16)> = Vec::new();
+        for place in self.mcp.iter().filter_map(|m| m.server.place()) {
+            if !self.egress.contains(&place) && !out.contains(&place) {
+                out.push(place);
+            }
+        }
+        out
     }
 
     /// The read-only binds of the MCP servers' programs that the fence does not show already (source, destination).
@@ -1265,6 +1282,23 @@ mod tests {
             "the remote server's place is added once"
         );
         assert_eq!(agent.egress.len(), 1, "and to no other entry");
+        assert!(
+            with.held_places().is_empty(),
+            "Claude Code's are on its list"
+        );
+        // An ACP agent may not take remote servers: the place is held back until it says it does, and is not on
+        // its list before.
+        let acp = AgentEntry {
+            kind: AgentKind::Acp,
+            ..agent.clone()
+        }
+        .with_mcp(&[remote.clone(), remote.clone()], &data)
+        .unwrap();
+        assert_eq!(acp.egress, agent.egress);
+        assert_eq!(
+            acp.held_places(),
+            vec![("mcp.example.com".to_string(), 443)]
+        );
         let none = agent.clone().with_mcp(&[], &data).unwrap();
         assert_eq!(
             format!("{none:?}"),

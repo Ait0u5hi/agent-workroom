@@ -20,6 +20,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            conversation has cost so far, in UNIT (USD when left out). Without it no cost is reported
   mcp                      say which MCP servers its conversation was opened with (`mcpServers` of `session/new` or
                            `session/load`)
+  net HOST PORT            ask the sandbox's proxy for a tunnel to HOST:PORT, and say its answer
   silent                   end the turn without a word, as Antigravity CLI did after a refused command
   only TEXT                the whole answer is TEXT and nothing else, as Copilot CLI sends a failed request to its
                            model service ("Error: You have exceeded your monthly quota ...")
@@ -203,6 +204,16 @@ def run_prompt(msg):
             save()
         elif verb == "exists":
             last = f"exists: {rest} {'yes' if os.path.exists(rest) else 'no'}"; say(sid, last)
+        elif verb == "net":
+            import socket
+            host, _, port = rest.partition(" ")
+            try:
+                s = socket.create_connection(("127.0.0.1", 8080), timeout=5)
+                s.sendall(f"CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n".encode())
+                last = "proxy said: " + s.recv(200).decode(errors="replace").split("\r\n")[0]
+            except OSError as e:
+                last = f"no way out: {e}"
+            say(sid, last)
     # How full the conversation is, as an agent that reports it says so (usage_update).
     report = {"sessionUpdate": "usage_update", "used": 12_000 * conversation["turns"], "size": 128_000}
     if "cost" in conversation:

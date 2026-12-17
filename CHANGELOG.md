@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An ACP agent that does not take remote tools (MCP servers over HTTPS) no longer reaches their places. Before,
+  the place of every remote tool its named agent lists was on its sandbox's network list although the tool was not
+  given to it, so its commands could reach that host. The place is now opened only once the program says at
+  `initialize` that it takes remote tools, the conversation says so, and the record has `session.network_opened`.
 - A turn of an ACP agent whose tools cannot be given to it when its conversation opens (a tool taken out of the
   settings just then) ends with the reason. Before, the conversation was opened with no tools at all.
 - A task whose tool (MCP server) is gone from the settings, or whose tool's program is missing, no longer loses

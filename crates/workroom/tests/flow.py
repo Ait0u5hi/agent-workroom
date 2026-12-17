@@ -4420,7 +4420,7 @@ def mcp_tools(base, others):
             pa = ha.ok("POST", "/api/projects", {"path": str(repo)})["id"]
             seen = {}
             for title, agent in (("Tools", "acp-tools"), ("None", None)):
-                body = {"project_id": pa, "title": title, "prompt": "mcp"}
+                body = {"project_id": pa, "title": title, "prompt": f"mcp\nnet 127.0.0.1 {port}"}
                 if agent:
                     body["agent"] = agent
                 t = ha.ok("POST", "/api/tasks", body)["id"]
@@ -4435,6 +4435,17 @@ def mcp_tools(base, others):
             left_out = [n for n in notes if "does not take remote tools" in n and "far is not offered" in n]
             check((left_out == []) == http and bool(record_of(ha, seen["Tools"]["task"]["id"], "agent.tools_not_offered")) != http,
                   f"{'nothing is' if http else 'the remote tool is'} said to be left out for that program", str(notes))
+            # The remote tool's place is opened only for a program that takes the tool: one that is not given it does
+            # not reach the place either. A task without the tool never does.
+            lines = "\n".join(said).splitlines()
+            reached = "proxy said: HTTP/1.1 200 Connection established" in lines
+            sandbox = record_of(ha, seen["Tools"]["task"]["id"], "session.sandbox")[0]
+            opened = record_of(ha, seen["Tools"]["task"]["id"], "session.network_opened")
+            check(reached == http and ("proxy said: HTTP/1.1 403 Forbidden" in lines) != http and sandbox["network"] == ["example.com:443"]
+                  and [o["places"] for o in opened] == ([[f"127.0.0.1:{port}"]] if http else [])
+                  and "proxy said: HTTP/1.1 403 Forbidden" in "\n".join(says(seen["None"])).splitlines(),
+                  f"the remote tool's place is {'opened once the program says it takes it' if http else 'not reached by a program that is not given the tool'}",
+                  str(said) + str(sandbox["network"]) + str(opened))
             ha.kill(signal.SIGTERM)
 
         # A tool taken out while a turn starts (after its sandbox, before the conversation opens): the conversation is

@@ -571,8 +571,10 @@ into a home folder), and a script whose runner (`#!/usr/bin/env node`) is in nei
 
 **A remote tool adds one place to one task's network.** Its host and port join the network list of a task whose
 agent names it, and of no other task: not of the same project's other agents, and not of an agent that does not list
-it. The agent's commands and other tools can reach that place too, as any place on the list. Workroom sends the
-server nothing itself and adds no header.
+it. For an ACP agent the place is opened only once the program has said that it takes remote tools (below), before
+its first prompt; one that does not take them is not given the tool, and its sandbox does not reach the place. The
+agent's commands and other tools can reach an opened place too, as any place on the list. Workroom sends the server
+nothing itself and adds no header.
 
 **No other server gets in.** Claude Code is started with `--mcp-config` naming a list Workroom wrote
 (`/opt/workroom/mcp/servers.json`, read-only in the sandbox) and `--strict-mcp-config`, so it loads those servers
