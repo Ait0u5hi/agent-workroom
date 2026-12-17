@@ -176,6 +176,7 @@ fn answer_json(status: u16, v: &Value) -> LocalAnswer {
         status,
         content_type: "application/json".into(),
         body: v.to_string().into_bytes(),
+        sent: proxy::Sent::default(),
     }
 }
 
@@ -526,6 +527,7 @@ impl Engine {
                 status: 202,
                 content_type: String::new(),
                 body: Vec::new(),
+                sent: proxy::Sent::default(),
             };
         }
         let result = match method {

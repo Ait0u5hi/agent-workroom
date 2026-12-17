@@ -292,7 +292,9 @@ MCP server named `workroom`, to the agent of every item while `messages.reach` i
   that keeps connections open by address never sends a model request down this one. The proxy is the session's
   own, and it answers a request on the path `/.workroom/` with the session's function (`Proxy::start_local`), on
   that connection only, and never passes it on: it goes to no place, is counted under `(workroom)`, and a request
-  for another path on the same connection is refused. The function knows the session, so a message is stamped with
+  for another path on the same connection is refused. The function can ask whether the program still holds the
+  connection open, and is told whether its answer was written to it, so an answer made for a program that gave up
+  on the call is not taken as given. The function knows the session, so a message is stamped with
   its item, turn and agent; a call with no turn running is refused. A session with messages off has no function,
   and the path is refused (404). A test in `crates/proxy` holds that the path reaches neither a listed place nor the
   model server; `crates/fence/tests/network.rs` holds the second port. Inside the sandbox `NO_PROXY` names that one

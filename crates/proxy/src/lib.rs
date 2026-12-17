@@ -146,7 +146,51 @@ pub struct LocalRequest {
     /// The headers, names in lower case, in their order.
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// Whether the program still waits for the answer, for a function that takes long to make one.
+    pub caller: Caller,
 }
+
+/// The connection a [`LocalRequest`] came on, asked whether the program still holds it open: a program that gave up
+/// on the request (its own time ran out, or the person stopped it) closes it, and an answer made then reaches nobody.
+#[derive(Clone, Default)]
+pub struct Caller(Option<Arc<UnixStream>>);
+
+impl Caller {
+    /// Does the program still hold the connection open? It closed it once a look finds the end of what it sends
+    /// (or the connection is broken); a request it sent after this one, or nothing yet, is open. A request made by
+    /// hand, with no connection, is always open. The look takes nothing off the connection.
+    pub fn waits(&self) -> bool {
+        use rustix::net::{recv, RecvFlags};
+        let Some(conn) = &self.0 else {
+            return true;
+        };
+        let mut one = [0u8; 1];
+        match recv(&**conn, &mut one, RecvFlags::PEEK | RecvFlags::DONTWAIT) {
+            Ok((_, 0)) => false,
+            Ok(_) => true,
+            Err(e) => e == rustix::io::Errno::AGAIN || e == rustix::io::Errno::INTR,
+        }
+    }
+}
+
+impl std::fmt::Debug for Caller {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() {
+            "Caller(connection)"
+        } else {
+            "Caller(none)"
+        })
+    }
+}
+
+/// Two requests are the same by what they say, not by the connection they came on.
+impl PartialEq for Caller {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Caller {}
 
 impl LocalRequest {
     /// The first header of this name (lower case).
@@ -164,7 +208,45 @@ pub struct LocalAnswer {
     pub status: u16,
     pub content_type: String,
     pub body: Vec<u8>,
+    /// Told, once the answer was sent, whether it was written whole to the connection.
+    pub sent: Sent,
 }
+
+/// What to do once an answer was sent: told true when it was written whole to the connection, false when it could
+/// not be (the program had closed it). Written is not read: it says only that the connection took it.
+#[derive(Clone, Default)]
+pub struct Sent(Option<Arc<dyn Fn(bool) + Send + Sync>>);
+
+impl Sent {
+    pub fn then(f: impl Fn(bool) + Send + Sync + 'static) -> Self {
+        Sent(Some(Arc::new(f)))
+    }
+
+    fn tell(&self, written: bool) {
+        if let Some(f) = &self.0 {
+            f(written);
+        }
+    }
+}
+
+impl std::fmt::Debug for Sent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() {
+            "Sent(then)"
+        } else {
+            "Sent(none)"
+        })
+    }
+}
+
+/// Two answers are the same by what they say, not by what follows them.
+impl PartialEq for Sent {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Sent {}
 
 /// The function that answers [`LOCAL_PATH`] for one session.
 pub type Local = Arc<dyn Fn(LocalRequest) -> LocalAnswer + Send + Sync>;
@@ -630,6 +712,7 @@ fn local_request(
         path,
         headers,
         body,
+        caller: Caller::default(),
     })
 }
 
@@ -662,7 +745,10 @@ fn serve_local(conn: UnixStream, first: Vec<u8>, local: &Local, counts: &Counts)
             return;
         };
         let request = match local_request(&this, &mut reader) {
-            Ok(request) => request,
+            Ok(mut request) => {
+                request.caller = Caller(conn.try_clone().ok().map(Arc::new));
+                request
+            }
             Err((code, why)) => {
                 count(counts, LOCAL_PLACE, false);
                 return refuse(&conn, code, &why);
@@ -692,7 +778,9 @@ fn serve_local(conn: UnixStream, first: Vec<u8>, local: &Local, counts: &Counts)
         });
         let mut bytes = out.into_bytes();
         bytes.extend_from_slice(body);
-        if (&conn).write_all(&bytes).is_err() || close {
+        let written = (&conn).write_all(&bytes).is_ok();
+        answer.sent.tell(written);
+        if !written || close {
             return;
         }
     }
@@ -2311,6 +2399,7 @@ mod tests {
 
     fn local_echo() -> Local {
         Arc::new(|r: LocalRequest| LocalAnswer {
+            sent: Sent::default(),
             status: if r.method == "DELETE" { 202 } else { 200 },
             content_type: "application/json".into(),
             body: format!(
@@ -2341,6 +2430,70 @@ mod tests {
         let mut body = vec![0u8; length];
         reader.read_exact(&mut body).unwrap();
         (status.trim().to_string(), String::from_utf8(body).unwrap())
+    }
+
+    /// A function that takes long to answer (a call that waits for another agent) can ask whether the program still
+    /// waits for it, and hears whether its answer was written: an answer made for a program that gave up reaches
+    /// nobody, and the function must not take it as given.
+    #[test]
+    fn a_local_answer_knows_whether_the_program_still_waits_and_got_it() {
+        use std::sync::Mutex;
+        let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen2 = seen.clone();
+        let local: Local = Arc::new(move |r: LocalRequest| {
+            let log = seen2.clone();
+            log.lock()
+                .unwrap()
+                .push(format!("waits {}", r.caller.waits()));
+            if r.path.contains("slow") {
+                // Wait, as a call waits for an answer, until the program gives up.
+                let end = std::time::Instant::now() + Duration::from_secs(10);
+                while r.caller.waits() && std::time::Instant::now() < end {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                log.lock()
+                    .unwrap()
+                    .push(format!("gave up {}", !r.caller.waits()));
+            }
+            let log = seen2.clone();
+            LocalAnswer {
+                status: 200,
+                content_type: "application/json".into(),
+                body: b"{}".to_vec(),
+                sent: Sent::then(move |written| {
+                    log.lock().unwrap().push(format!("written {written}"))
+                }),
+            }
+        });
+        let place = Place::new("local-sent");
+        let sock = place.0.join("relay.sock");
+        let _proxy = Proxy::start_local(&sock, vec![], None, None, Some(local)).unwrap();
+        // A program that waits for its answer: it is asked about as waiting, and the answer is written.
+        let (status, _) = ask(
+            &sock,
+            "POST /.workroom/mcp HTTP/1.1\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+        );
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        let wait_for = |n: usize| {
+            let end = std::time::Instant::now() + Duration::from_secs(10);
+            while seen.lock().unwrap().len() < n && std::time::Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            seen.lock().unwrap().clone()
+        };
+        assert_eq!(wait_for(2), ["waits true", "written true"]);
+        // A program that gives up on its request and closes the connection: the function sees it gone, and hears
+        // that its answer was not written.
+        seen.lock().unwrap().clear();
+        let mut conn = UnixStream::connect(&sock).unwrap();
+        conn.write_all(b"POST /.workroom/mcp?slow HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}")
+            .unwrap();
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while seen.lock().unwrap().is_empty() && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(conn);
+        assert_eq!(wait_for(3), ["waits true", "gave up true", "written false"]);
     }
 
     #[test]
