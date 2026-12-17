@@ -112,7 +112,11 @@ The text above is the one a machine with a Claude sign-in and one place on the n
 accounts that are there: with no sign-in shown, the line about your Claude plan is not there and the right
 column says that no sign-in is shown; and each other account a task can run is said as what it is, a sign-in of
 its own, a [model server of your own](agents.md#local-models) (no sign-in, no key, nothing billed to a plan), or
-an API key (billed to that key's account).
+an API key (billed to that key's account). When new work runs as one of those accounts (`agent.default`), it is said
+first, as what a task, quick chat or item that names no other runs as, with the one place it reaches; the program's own
+sign-in and network list are then said as what a task gets when it is chosen for it. That changes the words, not what an
+agent can reach, so picking another account that is already offered does not ask again: what was accepted still holds,
+and the page says so.
 
 How it is kept:
 
@@ -166,7 +170,9 @@ No sign-in for the agent program was found. Start /usr/local/bin/claude now, her
   when no sign-in is found. The other values are shown, and `workroom config set` changes them.
 - The page password is kept hashed in its own file beside the settings, never in this file.
 - What agents run as: `new work as` is what a task, a quick chat or an item that names no agent runs as
-  (`agent.default`), and `accounts` lists the other logins, API keys and model servers of the file. The page's setup
+  (`agent.default`), and `accounts` lists the other logins, API keys and model servers of the file. When new work runs
+  as one of those accounts, a `new work` line under `network` says the places it reaches (a model server's own address
+  only), since the `network` list is what the default login reaches. The page's setup
   has a step for this, "Your accounts", after the checks: it lists every account Accounts lists (the programs' own
   logins found on this machine, and the file's accounts) with whether each can run a turn now, in Accounts' words,
   and "Use for new work" on each. It adds one with Accounts' own form. Picking an account that is not offered for new

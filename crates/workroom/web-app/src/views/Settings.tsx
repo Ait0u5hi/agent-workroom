@@ -219,6 +219,27 @@ function ProjectsOwn({ onOpen, labelOf }: { onOpen: (id: number) => void; labelO
 }
 
 // Two choices kept in this browser, not in the settings file: the look, and notifications.
+// What each account a task on a project with no settings of its own can run reaches now, as the server builds its
+// sandbox (`kinds` of the state): what new work runs as first. The network list is what an account with no server of
+// its own reaches; one on a model server reaches only that server, and one with an API key only the key's place.
+const placesOf = (k: any) => ((k.network ?? []).length ? k.network.map((x: string) => x.replace(/:443$/, "")).join(", ") : "nothing");
+export function reachLines(st: any): { word: string; text: string }[] {
+  const kinds: any[] = st?.kinds ?? [];
+  return kinds.map((k) => ({ word: k.word, text: k.default ? `New work runs as ${k.name}, which reaches ${placesOf(k)}.` : `${k.name}, in a task you choose it for, reaches ${placesOf(k)}.` }));
+}
+function ReachRows() {
+  const st = useAppState();
+  const lines = reachLines(st);
+  if (!lines.length) return null;
+  return (
+    <div className="setting-extra" id="settings-reach">
+      <div className="setting-label">What each account reaches now</div>
+      <div className="setting-help">The list above is for an account with no server of its own. An account on a model server reaches only that server, and one with an API key only the key's place.</div>
+      {lines.map((l) => <div key={l.word} className="setting-note" data-word={l.word}>{l.text}</div>)}
+    </div>
+  );
+}
+
 function BrowserRows() {
   const [theme, setThemeNow] = useState<Theme>(themeChoice());
   const [notify, setNotify] = useState(notifyOn());
@@ -309,7 +330,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
         <div id="settings-body" className="settings-body">
           {v.sections.map(([k, words]: [string, string]) => (
             <section key={k} className="settings-sec" data-section={k} hidden={section !== k}>
-              <h3 className="text-balance">{words}</h3>{rows(k)}{k === "general" ? <BrowserRows /> : null}
+              <h3 className="text-balance">{words}</h3>{rows(k)}{k === "general" ? <BrowserRows /> : null}{k === "network" ? <ReachRows /> : null}
               {k === "advanced" ? <div className="setting-extra">
                 <div className="setting-label">Settings file</div>
                 <div className="setting-help">Every setting on this page, and each project's own settings, each project in a section of its own. One file for all projects, in the usual place for settings on Linux.</div>

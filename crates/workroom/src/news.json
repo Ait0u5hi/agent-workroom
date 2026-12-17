@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-17-where-agents-reach",
+    "date": "2026-12-17",
+    "title": "Where each account reaches",
+    "body": "Setup's network step, Settings' Network section, Before you start and a task's side panel say the places the account a task runs as reaches: an account on a model server of your own reaches only that server.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-17-setup-accounts",
     "date": "2026-12-17",
     "title": "Setup asks what your agents run as",

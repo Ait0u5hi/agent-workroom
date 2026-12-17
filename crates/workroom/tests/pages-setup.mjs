@@ -1,7 +1,8 @@
 // Setup's account step: it lists what agents can run as and says whether each can run a turn now, adds a model server
 // with Accounts' own form and makes new work run as it, gives new work back to the program's own login, offers an
 // account that was not offered when it is picked, and fits a phone. Setup's side panel shows the settings file as it
-// is, also while the add-account dialog is open, with a number as the file writes it.
+// is, also while the add-account dialog is open, with a number as the file writes it. With new work on a model server,
+// the network step, "Before you start" and Settings name its server as the one place it reaches.
 //   node pages-setup.mjs WORKROOM [PICTURE-FOLDER]
 import http from "node:http";
 import fs from "node:fs";
@@ -90,6 +91,33 @@ try {
   // The next step is the rules, as before.
   await b.click("#su-next"); await b.wait("#su-rules .su-rule", 5000);
   ok(/Step 4 of 8/.test(await b.text("#su-stepno")), "after the accounts come the rules");
+
+  // The network step says what each account reaches, what new work runs as first: the spare server, and only it.
+  const otherPlace = new URL(other).host;
+  const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  await b.click("#su-next"); await b.wait("#su-reach", 5000);
+  await b.until(`${new RegExp(`New work runs as Spare server, which reaches ${esc(otherPlace)}\\.`)}.test(document.querySelector('#su-reach').innerText)`, "the network step to name the server", 10000);
+  const reach = await b.text("#su-reach");
+  ok(!/Agents reach now/.test(reach) && /Claude Code, in a task you choose it for, reaches nothing\./.test(reach) && /An account on a model server reaches only that server/.test(reach),
+    "the network step says new work reaches its own server only, and the program's own login its list", reach);
+
+  // "Before you start" says the same: new work runs on the server, connecting to it and nowhere else.
+  await b.click("#su-next"); await b.wait("#su-consent", 5000);
+  await b.until("/for new work/.test(document.querySelector('#su-consent').innerText)", "the consent text", 10000);
+  const consent = (await b.text("#su-consent")).replace(/\s+/g, " ");
+  ok(new RegExp(`Run Claude Code, account spare for new work, which is any task, quick chat or item that names no other agent: on a model server of your own, with no sign-in and no key, connecting to ${esc(other)} and nowhere else`).test(consent)
+    && !/account spare instead/.test(consent),
+    "\"Before you start\" says new work runs on the server, reaching it and nowhere else", consent.slice(0, 900));
+  await b.click("#su-agree"); await b.click("#su-next");
+  await b.wait("#setup [data-step=project]:not([hidden])", 10000);
+  await b.click("#su-next"); await b.wait("#su-prompt", 5000);
+
+  // Settings says the same as setup: what each account reaches, new work first.
+  await b.click("#settings-open"); await b.wait("#settings-nav", 10000);
+  await b.click("#settings-nav [data-section=network]");
+  const reachRows = await b.text("#settings-reach");
+  ok(new RegExp(`New work runs as Spare server, which reaches ${esc(otherPlace)}\\.`).test(reachRows), "Settings' network section says what each account reaches, new work first", reachRows);
+  await b.click("#settings-close");
 } catch (e) { close(); await w.done(e); }
 close();
 await w.done();

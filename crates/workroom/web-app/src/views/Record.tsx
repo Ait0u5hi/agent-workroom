@@ -107,7 +107,7 @@ export function SandboxView() {
       <div className="view-head"><div><h1 className="text-balance">Sandbox</h1><p className="dim">What agents can and can't do on this machine, as your settings are now. This is the text of "Before you start".</p></div></div>
       <div id="sandbox-all" className="sandbox-page">
         {c ? <div id="sandbox-consent" className={`banner ${c.accepted ? "ok" : "info"}`}>
-          {c.accepted ? `You accepted this${c.accepted_at ? ` on ${new Date(c.accepted_at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : ""}.${c.covered ? " Agents can do less now than then, so it holds." : ""}`
+          {c.accepted ? `You accepted this${c.accepted_at ? ` on ${new Date(c.accepted_at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : ""}.${c.covered ? " Agents can do no more now than then, so it holds." : ""}`
             : <>{c.changed?.length ? `Changed since you accepted it: ${c.changed.join(", ")}. ` : ""}No agent starts until you read it again.{" "}
               <button type="button" className="link" onClick={() => showConsent()}>Read and accept</button></>}
         </div> : null}

@@ -1203,7 +1203,7 @@ impl Engine {
             project["agent"] = json!({
                 "id": a.id,
                 "kind": a.kind.name(),
-                "network": a.egress.iter().map(|(h, p)| format!("{h}:{p}")).collect::<Vec<_>>(),
+                "network": a.reaches(),
                 "rules": {
                     "edits": a.rules.edits.word(),
                     "commands": a.rules.commands.word(),
@@ -1269,7 +1269,7 @@ impl Engine {
                 "kind": agent.kind.name(),
                 "program": agent.program.to_string_lossy(),
                 "sign_in": if agent.login_file.is_some() { "the program's own sign-in, shown to it read-only" } else { "none" },
-                "network": agent.egress.iter().map(|(h, p)| format!("{h}:{p}")).collect::<Vec<_>>(),
+                "network": agent.reaches(),
                 "sandbox": Backend::Bwrap.label(),
                 "rules": {
                     "edits": agent.rules.edits.word(),
@@ -1283,6 +1283,9 @@ impl Engine {
             "chats_project": chats_id,
             // The agents a quick chat can run: those every project without settings of its own can.
             "chat_kinds": kinds_offered(&agents, &self.home.join("chats").to_string_lossy()),
+            // The agents a task on a project with no settings of its own can run, what new work runs as first, each
+            // with the places it reaches: setup and Settings say them.
+            "kinds": kinds_offered(&agents, ""),
             "tasks": tasks,
             // What each agent last said it offers: the reply box's menus, for a task whose agent has not reported yet.
             "agent_reports": self.reports_by_agent(),
@@ -1417,6 +1420,9 @@ impl Engine {
             // What a person allowed without asking, in words: in this task, then for its project.
             "rules": self.grants(task_id).iter().map(|g| if !g.project { g.words() } else if chat { format!("{} (every quick chat)", g.words()) } else { format!("{} (this project)", g.words()) }).collect::<Vec<_>>(),
             "check": self.last_check(task_id),
+            // The places the task's agent reaches, as its sandbox is made (`AgentEntry::reaches`): its account's own,
+            // not those of what new work runs as. None when the settings no longer offer what it runs as.
+            "network": self.task_agent(task_id).ok().map(|a| a.reaches()),
             "workflow": workflow,
             "queued": queued,
             "events_cut": events.len() >= MAX_VIEW_EVENTS,
@@ -1648,8 +1654,9 @@ pub(crate) fn kinds_offered(agents: &crate::settings::Agents, dir: &str) -> Vec<
         .enumerate()
         .map(|(i, o)| {
             let first = if default.is_empty() { i == 0 } else { o.id == default };
+            // Where its tasks reach, as its sandbox is made.
             json!({"word": o.id, "name": agents.name_of(o), "kind": o.kind.word(), "default": first, "own": i == 0,
-                "server": agents.account(&o.id).is_some_and(|a| a.server.is_some())})
+                "server": agents.account(&o.id).is_some_and(|a| a.server.is_some()), "network": o.reaches()})
         })
         .collect();
     all.sort_by_key(|k| k["default"] != json!(true));
