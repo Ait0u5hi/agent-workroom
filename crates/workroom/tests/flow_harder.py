@@ -465,12 +465,16 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(c["found"] and c["sign_in"]["known"] is False and c["sign_in_file_there"] is True and c["sign_in_file"] == "~/.copilot/config.json",
               "a program that cannot say is described by whether its sign-in file is there, written from the home folder", json.dumps(c)[:400])
         folder = cfg.parent / "agents"
-        check(w.ok("GET", "/api/agents") == {"org": "default", "folder": str(folder), "agents": [], "kinds": w.ok("GET", "/api/agents")["kinds"], "modes": ["ask", "accept-edits", "plan"]},
-              "with no folder there are no named agents")
+        check(w.ok("GET", "/api/agents") == {"org": "default", "folder": str(folder), "agents": [], "kinds": w.ok("GET", "/api/agents")["kinds"],
+                                              "modes": ["ask", "accept-edits", "plan"], "messages": ["both", "send", "receive", "off"], "efforts": ["low", "medium", "high", "xhigh", "max"]},
+              "with no folder there are no named agents, and the view names the words each choice may take")
         status, d = w.call("POST", "/api/agents", {"name": "Odd", "kind": "gemini"})
         check(status == 400 and "agent.kind is one of" in d.get("error", "") and not folder.exists(), "a named agent of a program Workroom does not know is refused", str(d))
         status, d = w.call("POST", "/api/agents", {"name": "Odd", "kind": "claude", "mode": "yolo"})
         check(status == 400 and "mode is one of" in d.get("error", ""), "and one with a mode that is not one of Workroom's", str(d))
+        status, d = w.call("POST", "/api/agents", {"name": "Odd", "kind": "claude", "effort": "ultra"})
+        check(status == 400 and "effort is one of low, medium, high, xhigh, max" in d.get("error", "") and not folder.exists(),
+              "and one with a thinking level no program offers", str(d))
         got = w.ok("POST", "/api/agents", {"name": "Careful reviewer", "kind": "claude", "model": "opus", "instructions": "Look for what breaks.\r\n"})
         f = folder / "careful-reviewer.md"
         check(got["agent"]["id"] == "careful-reviewer" and f.read_text() == "---\nname: Careful reviewer\nkind: claude\nmodel: opus\n---\n\nLook for what breaks.\n",
@@ -496,6 +500,18 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(all(not e["detail"]["file"].startswith("/") and e["detail"]["file"].endswith(".md") for e in (added, removed)),
               "the record names an agent's file by its place in the settings folder, as it names every other file there",
               str([added["detail"]["file"], removed["detail"]["file"]]))
+
+        taken = []
+        for level in ("low", "medium", "xhigh", "max", "", "high"):
+            w.ok("POST", "/api/agents/careful-reviewer", {"name": "Careful reviewer", "kind": "claude", "model": "fable", "effort": level, "instructions": "Look for what breaks."})
+            taken.append(f"effort: {level}\n" in f.read_text() if level else "effort:" not in f.read_text())
+        check(all(taken), "every thinking level the page offers is taken, and none leaves it to the program", str(taken))
+        (folder / "levels.md").write_text("---\nname: Levels\nkind: copilot\neffort: minimal\n---\n")
+        kept = w.call("POST", "/api/agents/levels", {"name": "Levels again", "kind": "copilot", "effort": "minimal"})
+        other = w.call("POST", "/api/agents/levels", {"name": "Levels again", "kind": "copilot", "effort": "lowest"})
+        check(kept[0] == 200 and other[0] == 400 and "effort is one of" in other[1].get("error", "") and "effort: minimal" in (folder / "levels.md").read_text(),
+              "a level a file already names is kept when it is saved again; another level no program offers is refused", str(kept) + str(other))
+        w.ok("POST", "/api/agents/levels/remove")
 
         # a task started as a named agent: its program, its choices where the form leaves them, its instructions
         w.ok("POST", "/api/agents", {"name": "Writer", "kind": "claude", "model": "opus", "effort": "high", "mode": "plan", "instructions": "named-rule-one"})

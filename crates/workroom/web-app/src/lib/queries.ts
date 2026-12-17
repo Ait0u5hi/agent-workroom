@@ -27,7 +27,10 @@ export type NamedAgent = {
   // What it may do with messages between agents (docs/messages.md); "" is both. Absent where Workroom has no such key yet.
   messages?: string;
 };
-type OrgAgents = { agents: NamedAgent[]; kinds: { kind: string; name: string }[] };
+/** An organization's named agents, and the words each choice of one may take: `modes` (the first, `ask`, is what an
+ *  agent does when its file names none), `messages` (the first, `both`, likewise) and `efforts`, the thinking levels
+ *  any program takes (a program that says which it offers adds its own: `efforts` of /api/agent-programs). */
+type OrgAgents = { agents: NamedAgent[]; kinds: { kind: string; name: string }[]; modes: string[]; messages: string[]; efforts: string[] };
 
 /** Where an organization's agents are read and written: the built-in organization's under /api/agents. */
 export const agentsPath = (org: string) => (org === "default" ? "/api/agents" : `/api/orgs/${enc(org)}/agents`);

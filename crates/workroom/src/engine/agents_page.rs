@@ -213,6 +213,34 @@ impl Engine {
     }
 }
 
+/// The thinking levels a program has said it offers, from what it reported when a task last started it: an ACP
+/// agent's `thought_level` choices, and each Claude Code model's levels.
+fn offered_efforts(report: &Value) -> Vec<String> {
+    let word = |x: &Value| {
+        x.as_str()
+            .or_else(|| x["value"].as_str())
+            .map(str::to_string)
+    };
+    let mut out: Vec<String> = report["efforts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(word)
+        .collect();
+    for m in report["models"].as_array().into_iter().flatten() {
+        out.extend(
+            m["efforts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(word),
+        );
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// One change to the folder of named agents at a time: two at once could each pick the same new file name.
 pub(super) static SAVING_ORG_FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -283,8 +311,18 @@ impl Engine {
             "folder": dir.display().to_string(),
             "agents": agents,
             "kinds": AgentKind::ALL.iter().map(|k| json!({"kind": k.word(), "name": k.name()})).collect::<Vec<_>>(),
+            // The words each choice may take, for the page's menus; a program that says which thinking levels it
+            // offers adds its own (`efforts` of GET /api/agent-programs).
             "modes": agent_files::MODES,
+            "messages": agent_files::MESSAGES,
+            "efforts": agent_files::EFFORTS,
         }))
+    }
+
+    /// A named agent's thinking level, against what its program offers (`NamedAgent::check_effort`).
+    fn check_effort(&self, a: &agent_files::NamedAgent, kept: Option<&str>) -> R<()> {
+        let offered = offered_efforts(&self.reports_by_agent()[a.kind.as_str()]);
+        a.check_effort(&offered, kept).map_err(|why| no(400, why))
     }
 
     /// A new named agent, in a file named after it. The record gets all of it; a file the record could not take is
@@ -308,6 +346,7 @@ impl Engine {
         }
         let a = agent_files::NamedAgent::from_json(&id, body);
         a.check().map_err(|why| no(400, why))?;
+        self.check_effort(&a, None)?;
         a.check_here(&self.agents()).map_err(|why| no(400, why))?;
         let file = agent_files::save(&dir, &a).map_err(|why| no(500, why))?;
         let mut detail = a.json();
@@ -344,9 +383,13 @@ impl Engine {
             ));
         }
         let mut a = agent_files::NamedAgent::from_json(id, body);
+        let mut kept_effort = None;
         // A page that does not know accounts sends none: the file's account stays, when the kind stays.
         // The same for its tools, whatever its kind: a page that does not know tools takes none away.
         if let Ok(was) = agent_files::NamedAgent::parse(id, &before) {
+            if was.kind == a.kind {
+                kept_effort = Some(was.effort.clone());
+            }
             if body.get("account").is_none() && was.kind == a.kind {
                 a.account = was.account;
             }
@@ -360,6 +403,7 @@ impl Engine {
             }
         }
         a.check().map_err(|why| no(400, why))?;
+        self.check_effort(&a, kept_effort.as_deref())?;
         a.check_here(&self.agents()).map_err(|why| no(400, why))?;
         if before == a.render() {
             return Ok(json!({"ok": true, "agent": a.json(), "same": true}));
@@ -492,6 +536,15 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(ask(&p, &[], Duration::from_millis(300), &[]).is_err());
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn the_levels_a_program_offers_are_read_from_its_report() {
+        let acp = json!({"efforts": [{"value": "minimal", "name": "Minimal"}, {"value": "high"}]});
+        assert_eq!(offered_efforts(&acp), ["high", "minimal"]);
+        let claude = json!({"models": [{"value": "opus", "efforts": ["low", "max"]}, {"value": "haiku", "efforts": null}]});
+        assert_eq!(offered_efforts(&claude), ["low", "max"]);
+        assert!(offered_efforts(&Value::Null).is_empty());
     }
 
     #[test]

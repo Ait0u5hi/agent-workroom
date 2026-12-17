@@ -54,6 +54,10 @@ pub const MESSAGES: [&str; 4] = ["both", "send", "receive", "off"];
 pub const MAX_TOOLS: usize = 16;
 /// The modes a named agent may start a task in: as the reply box's mode menu.
 pub const MODES: [&str; 3] = ["ask", "accept-edits", "plan"];
+/// The thinking levels a named agent may name whatever its program: Claude Code's (`--effort`). A program that says
+/// which it offers (an ACP agent's `thought_level`, a Claude Code model's levels) adds its own; see
+/// [`NamedAgent::check_effort`].
+pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 /// The longest name, and the longest other one-line value.
 const MAX_NAME: usize = 60;
 const MAX_VALUE: usize = 300;
@@ -267,6 +271,28 @@ impl NamedAgent {
             ));
         }
         Ok(())
+    }
+
+    /// Its thinking level is one it may name: none (the program's default), one of [`EFFORTS`], one its program says
+    /// it offers (`offered`), or `kept`, the one its file already names (a level a program offered once is not taken
+    /// away because the program has not been asked since). Checked when it is saved, not when a file is read.
+    pub fn check_effort(&self, offered: &[String], kept: Option<&str>) -> Result<(), String> {
+        let e = self.effort.as_str();
+        if e.is_empty() || EFFORTS.contains(&e) || offered.iter().any(|o| o == e) || kept == Some(e)
+        {
+            return Ok(());
+        }
+        let mut known: Vec<&str> = EFFORTS.to_vec();
+        known.extend(
+            offered
+                .iter()
+                .map(String::as_str)
+                .filter(|o| !EFFORTS.contains(o)),
+        );
+        Err(format!(
+            "effort is one of {}, or left empty for the program's own (got {e:?})",
+            known.join(", ")
+        ))
     }
 
     /// The account it names is one of the settings file's, and of its kind. An agent that names none passes.
@@ -535,6 +561,34 @@ mod tests {
             let said = NamedAgent::parse(&a.id, &a.render()).unwrap_err();
             assert!(said.contains("messages is one of"), "{bad}: {said}");
         }
+    }
+
+    #[test]
+    fn a_thinking_level_is_one_a_program_offers_or_the_one_the_file_has() {
+        let with = |effort: &str| NamedAgent {
+            effort: effort.into(),
+            ..sample()
+        };
+        for level in EFFORTS.iter().chain(&[""]) {
+            assert_eq!(with(level).check_effort(&[], None), Ok(()), "{level}");
+        }
+        let said = with("ultra").check_effort(&[], None).unwrap_err();
+        assert!(
+            said.contains("effort is one of low, medium, high, xhigh, max")
+                && said.contains("\"ultra\""),
+            "{said}"
+        );
+        // A level its program says it offers, and one the file already names, are taken; the offered ones are named.
+        let offered = ["minimal".to_string(), "high".to_string()];
+        assert_eq!(with("minimal").check_effort(&offered, None), Ok(()));
+        assert_eq!(with("rare").check_effort(&[], Some("rare")), Ok(()));
+        let said = with("rare")
+            .check_effort(&offered, Some("minimal"))
+            .unwrap_err();
+        assert!(said.contains("max, minimal"), "{said}");
+        // Reading a file does not ask: a level written by hand is read as it is.
+        let text = "---\nname: a\nkind: copilot\neffort: minimal\n---\n";
+        assert_eq!(NamedAgent::parse("a", text).unwrap().effort, "minimal");
     }
 
     #[test]

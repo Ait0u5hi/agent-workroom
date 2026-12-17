@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- API change: `GET /api/agents` (and an organization's agents) names the words each choice of a named agent may take,
+  `messages` and `efforts` beside `modes`, and the Agents page builds its menus from them instead of lists of its own.
+  Saving a named agent now checks its `effort`, which Workroom took as any text until now: one of `low`, `medium`,
+  `high`, `xhigh`, `max`, a level its program has said it offers, or the level its file already names; another is
+  refused with 400. A file is still read with whatever level it names.
 - API change: every list of checks gives each check as one item, `{"name", "status", "words", "fix"}`, with `status`
   `pass`, `warn` or `fail` and `fix` only when there is something to do. `GET /api/doctor`, `workroom doctor --json`
   and `POST /api/projects/check` gave `{"name", "level", "said", "fix"}` with `level` `ok`, `warn` or `fail`; they now
