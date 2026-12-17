@@ -106,8 +106,9 @@ file is there.
 its label; "Before you start" asks again first, naming the account and its sign-in file. The task's sandbox is shown
 that account's sign-in file, read-only, in the place where the default login's would be, and nothing of any other
 login. What holds for the default sign-in holds for it: the wall and the rule that refuses a request naming the
-sign-in, taking it out before the prompt for a program without a wall. No tool folder (`agent.tools`) may hold or lie
-in any account's login folder, whichever account an agent runs as. An account whose sign-in file is not there runs
+sign-in, taking it out before the prompt for a program without a wall. No tool folder (`agent.tools`) and no
+read-only bind (`agent.extra_ro`) may hold or lie in any account's login folder or sign-in file, whichever account an
+agent runs as. An account whose sign-in file is not there runs
 with no sign-in, and the program says so; it is never given the default login in its stead. Workroom never moves a
 task from one account to another, for a limit that is used up or for any other reason, and spreads no work across
 accounts by itself. A task made for an account that is no longer in the settings, or no longer named in

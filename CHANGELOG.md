@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `agent.extra_ro` is refused when a folder it shows holds or lies in an account's login folder or sign-in file, as
+  `agent.tools` already was: such a bind showed another account's sign-in to every agent.
 - Removing an account that `WORKROOM_AGENT_KINDS` in Workroom's environment names says so, instead of failing with
   "agent.kinds: ... (got ID)": the environment wins over the file, and Workroom does not change it.
 - An account changed to another program shows that program's models and modes in the reply box, not the old one's,
