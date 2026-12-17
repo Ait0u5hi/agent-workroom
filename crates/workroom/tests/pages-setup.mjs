@@ -3,7 +3,8 @@
 // account that was not offered when it is picked, and fits a phone. Setup's side panel shows the settings file as it
 // is, also while the add-account dialog is open, with a number as the file writes it. With new work on a model server,
 // the network step, "Before you start" and Settings name its server as the one place it reaches. The first task's model
-// menu offers the server's one model, with no price.
+// menu offers the server's one model, with no price. "Start the task" starts the task, and its side panel names the
+// server.
 //   node pages-setup.mjs WORKROOM [PICTURE-FOLDER]
 import http from "node:http";
 import fs from "node:fs";
@@ -120,6 +121,20 @@ try {
   ok(models.length === 1 && /^qwen /.test(models[0]) && /free, nothing is billed|no other can be chosen/.test(models[0]) && !models.some((m) => /\$|Opus|Sonnet|Haiku|Fable/.test(m)),
     "the model menu of a task on a model server offers its one model, with no price", JSON.stringify(models));
   await b.key("Escape");
+
+  // "Start the task" makes the task and starts it, as new work runs: on the server.
+  await b.type("#su-prompt", "say hello");
+  ok(/Start the task/.test(await b.text("#su-next")), "the last step's button says it starts the task");
+  await b.click("#su-next");
+  await b.until("/^#task-\\d+$/.test(location.hash)", "the task to open", 20000);
+  const made = Number((await b.evaluate("location.hash")).slice(6));
+  let started = null;
+  for (let i = 0; i < 100 && !started; i++) { const t = (await get(`/api/tasks/${made}`)).task; if (t.state !== "new") started = t; else await sleep(200); }
+  ok(started && started.kind === "spare", "\"Start the task\" starts the task, as what new work runs as", JSON.stringify(started));
+  const view = await get(`/api/tasks/${made}`);
+  ok(JSON.stringify(view.network) === JSON.stringify([otherPlace]), "the task's view says the one place its account reaches", JSON.stringify(view.network));
+  await b.until(`${new RegExp(esc(otherPlace))}.test(document.querySelector('#d-network')?.innerText ?? '')`, "the task's side panel to name the server", 10000);
+  ok(!/anthropic/.test(await b.text("#d-network")), "the task's side panel says its network is the server, not the program's own list", await b.text("#d-network"));
 
   // Settings says the same as setup: what each account reaches, new work first.
   await b.click("#settings-open"); await b.wait("#settings-nav", 10000);

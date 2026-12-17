@@ -4,6 +4,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Setup's last step, "Start the task", starts the task it makes, as what new work runs as; until now it only made it.
 - An account that fixes its model (a model server, or a key that names one) offers that model alone, with no prices, in
   New task's model menu and the reply box's, in place of Claude Code's own list; a model a program lists twice is offered
   once.

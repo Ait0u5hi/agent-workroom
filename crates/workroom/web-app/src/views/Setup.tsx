@@ -221,8 +221,14 @@ export function Setup() {
       const projectId = String(st.projects.some((p: any) => String(p.id) === form.project) ? form.project : st.projects[0].id);
       const body = { project_id: Number(projectId), title: prompt.split("\n")[0].slice(0, 80), prompt,
         ...agentModelBody(st, projectId, form.kind, form.model), mode: edits.some(([x]) => x === form.mode) ? form.mode : edits[0][0] };
-      const t = await act(() => api("POST", "/api/tasks", body), "Task created. Start it from the panel on the right.");
-      if (t) { await loadState().catch(() => {}); go(`task-${t.id}`); }
+      // "Start the task" starts it: made, then its agent started as what new work runs as (or the agent picked
+      // above), as Start the agent does on the task's page. A start that is refused leaves the task made, and says why.
+      const t = await act(() => api("POST", "/api/tasks", body), null);
+      if (t) {
+        await act(() => api("POST", `/api/tasks/${t.id}/start`, {}), "Task created, and the agent is starting in its sandbox.");
+        await loadState().catch(() => {});
+        go(`task-${t.id}`);
+      }
       return;
     }
     stepTo(i + 1);
