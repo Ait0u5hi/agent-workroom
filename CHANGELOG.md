@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A waiting message whose turn could not be started (its thread could not be made) is given back to you, as other
+  failed starts give it back. It was lost.
 - A waiting message you edit just as it is picked to go now goes with your edit. It had gone with the words it had
   before, while the edit was answered as made and written to the record.
 - A turn's start is now written to the database in one transaction. A failure part-way through had left the session

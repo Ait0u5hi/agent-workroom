@@ -954,6 +954,24 @@ pub(super) fn take_queued(c: &Connection, id: i64) -> Result<Option<Value>, Stri
     )
 }
 
+/// Put a message that [`take_queued`] took back in the line, as it was and where it was: what was to send it did not.
+pub(super) fn queued_back(c: &Connection, row: &Value) -> Result<(), String> {
+    db::exec(
+        c,
+        "INSERT INTO queued (id, task_id, text, extra, now, created_ts, pos) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            row["id"].as_i64(),
+            row["task_id"].as_i64(),
+            row["text"].as_str().unwrap_or(""),
+            row["extra"].as_str().unwrap_or(""),
+            row["now"].as_i64().unwrap_or(0),
+            row["created_ts"].as_i64().unwrap_or(0),
+            row["pos"].as_i64().unwrap_or(0)
+        ],
+    )
+    .map(|_| ())
+}
+
 /// The messages that wait in a task, oldest first, without their attachments' contents.
 pub(super) fn queued_in(c: &Connection, task_id: i64) -> Result<Vec<Value>, String> {
     let rows = db::rows(

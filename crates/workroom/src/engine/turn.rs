@@ -336,6 +336,16 @@ impl Engine {
             });
         if let Err(e) = started {
             self.messages_back(turn_id, &handed);
+            // The waiting message it was to send is put back in the line, where what sent it finds it and gives it
+            // back to the person: it is not lost with a turn that never ran.
+            if let Some(row) = &taken {
+                if let Err(why) = self.db(|c| composer::queued_back(c, row)) {
+                    eprintln!(
+                        "workroom: a waiting message could not be put back: {}",
+                        why.text
+                    );
+                }
+            }
             self.abandon_turn(&live2, &ctx2, "the turn's thread could not be started");
             return Err(no(500, format!("the turn could not be started: {e}")));
         }
@@ -421,14 +431,7 @@ impl Engine {
             let message = json!({"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": null});
             if let Err(why) = self.send(live, &ctx, &message) {
                 // The turn is ending: the message waits for the next one, as it would have.
-                let _ = self.db(|c| {
-                    db::exec(
-                        c,
-                        "INSERT INTO queued (id, task_id, text, extra, now, created_ts, pos) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                        params![id, ctx.task_id, text, row["extra"].as_str(), row["now"].as_i64().unwrap_or(0),
-                            row["created_ts"].as_i64().unwrap_or(0), row["pos"].as_i64().unwrap_or(0)],
-                    )
-                });
+                let _ = self.db(|c| composer::queued_back(c, &row));
                 eprintln!("workroom: a waiting message could not go into the running turn: {why}");
                 break;
             }
@@ -2066,6 +2069,29 @@ mod tests {
             .query_row("SELECT prompt FROM turns", [], |r| r.get(0))
             .unwrap();
         assert_eq!(prompt, "as changed");
+    }
+
+    #[test]
+    fn a_message_put_back_waits_as_it_did_and_where_it_did() {
+        use crate::engine::composer::{queued_back, take_queued};
+        let c = one_task_waiting();
+        c.execute_batch(
+            "INSERT INTO queued (id, task_id, text, extra, now, created_ts, pos) VALUES (8, 1, 'next', '{}', 1, 5, 2);",
+        )
+        .unwrap();
+        let all = |c: &rusqlite::Connection| {
+            crate::db::rows(c, "SELECT * FROM queued ORDER BY id", []).unwrap()
+        };
+        let before = all(&c);
+        // A turn took the message, and its thread could not be started: the message is put back.
+        let begun = begin_in_db(&c, &waiting_row(Some(8)), |_| Ok(Vec::new()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(all(&c).len(), 1);
+        queued_back(&c, begun.taken.as_ref().unwrap()).unwrap();
+        assert_eq!(all(&c), before);
+        // What sent it finds it there, to give it back to the person.
+        assert_eq!(take_queued(&c, 8).unwrap().unwrap()["text"], "next");
     }
 
     #[test]
