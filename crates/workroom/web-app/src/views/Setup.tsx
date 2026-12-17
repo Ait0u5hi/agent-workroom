@@ -1,4 +1,4 @@
-// The first run on the page, in steps: what Workroom is, the machine's checks, the person's rules, the network an agent
+// The first run on the page, in steps: what Workroom is, the machine's checks, the accounts agents run as, the person's rules, the network an agent
 // may reach, "Before you start", a first project and a first task. Each step uses what the rest of the page uses (the
 // same endpoints, the same settings file, the same record), so skipping it loses nothing.
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -18,8 +18,9 @@ import { ChecksTable, Picker } from "./AddProject";
 import { ConsentBody } from "./Consent";
 import { AgentModel, agentModelBody, editsOptions } from "./NewTask";
 import { defaultOf } from "./Settings";
+import { AccountsStep } from "./SetupAccounts";
 
-const STEPS: [string, string][] = [["welcome", "Welcome"], ["checks", "Check this machine"], ["rules", "Your rules"], ["network", "Network allow-list"], ["consent", "Before you start"], ["project", "First project"], ["task", "First task"]];
+const STEPS: [string, string][] = [["welcome", "Welcome"], ["checks", "Check this machine"], ["accounts", "Your accounts"], ["rules", "Your rules"], ["network", "Network allow-list"], ["consent", "Before you start"], ["project", "First project"], ["task", "First task"]];
 const IDEAS: [string, string, string][] = [
   ["Explain this project", "Read-only: a good first run, with no edits to approve.", "Explain how this project is laid out and how its main parts fit together, with file paths. Do not change any file."],
   ["Find one thing that fails", "Runs the project's own checks, then proposes a fix and asks first.", "Find the command this project uses to check itself, run it, and if something fails, propose the smallest fix."],
@@ -223,7 +224,7 @@ export function Setup() {
   };
   const nextWords = i === 0 ? "Start setup" : key === "consent" ? (consent && !consent.accepted ? "I agree, continue" : "Continue")
     : key === "task" ? (st?.projects?.length && form.prompt.trim() ? "Start the task" : "Open the Overview") : "Continue";
-  const mark = ({ network: "agent.egress", rules: "rules." } as Record<string, string>)[key];
+  const mark = ({ accounts: "agent.default", network: "agent.egress", rules: "rules." } as Record<string, string>)[key];
   const marked = (k: string) => !!mark && (mark.endsWith(".") ? k.startsWith(mark) : k === mark);
   const fileRows = (v?.settings ?? []).filter((r: any) => r.file_value !== null);
   const props = v ? { v, setV } : null;
@@ -250,6 +251,11 @@ export function Setup() {
             <h1 className="text-balance">Check this machine</h1>
             <p className="dim">Checked just now, and again each time Workroom starts. Nothing is changed.</p>
             {key === "checks" ? <Checks key={n} /> : null}
+          </section>
+          <section data-step="accounts" hidden={key !== "accounts"}>
+            <h1 className="text-balance">What your agents run as</h1>
+            <p className="dim">An account is a login you already have (Claude Code, Copilot, Antigravity), an API key, or a model server on this machine, such as llama.cpp's. Pick the one new work runs as when nobody chooses, or add one.</p>
+            {key === "accounts" ? <AccountsStep key={n} onSaved={() => void api("GET", "/api/settings").then(setV).catch(() => {})} /> : null}
           </section>
           <section data-step="consent" hidden={key !== "consent"}>
             <h1 className="text-balance">Before you start</h1>

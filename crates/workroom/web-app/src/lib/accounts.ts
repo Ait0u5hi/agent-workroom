@@ -4,6 +4,7 @@ import { CircleAlert, CircleCheck, CircleDashed, CircleHelp, Hourglass, ShieldCh
 import type { Tone } from "@/components/app/pill";
 import type { PickOption } from "@/components/workbench/picker";
 import { dateTime, restEnds } from "./time";
+import { send } from "./api";
 
 export type Key = { set: boolean; usable: boolean; last4?: string; set_at?: number; host?: string; port?: number; header?: string; why?: string };
 export type Quota = { name?: string; used?: number; limit?: number; remaining?: number; used_percent?: number; remaining_fraction?: number; resets?: number | string };
@@ -79,4 +80,19 @@ export function readiness(a: Account): Readiness {
 export function programOption(kind: string, name: string, p: { found: boolean; version: string | null } | undefined): PickOption {
   return { value: kind, label: name, icon: Terminal,
     description: !p ? (kind === "acp" ? "Needs a program named in the settings" : undefined) : p.found ? (p.version ?? "Installed") : "Not installed on this machine" };
+}
+
+// ------------------------------------------------------------------ what new work runs as
+
+/** Makes new work run as it when nobody chooses (agent.default), from Accounts' "Use for new work" and setup's account
+ *  step alike. Only an offered account can be the default, so one that is not is offered first. The agent every project
+ *  runs is the default with nothing set: the setting is taken out rather than naming it. */
+export async function runNewWorkAs(a: Pick<Account, "id" | "offered" | "always_offered">): Promise<boolean> {
+  const keys = [["accounts"], ["agent-programs"], ["settings"]];
+  if (!a.offered && !a.always_offered) {
+    const o = await send(`/api/accounts/${encodeURIComponent(a.id)}/offer`, { offer: true }, keys, null);
+    if (!o.r) return false;
+  }
+  const { r } = await send("/api/settings", a.always_offered ? { key: "agent.default", unset: true } : { key: "agent.default", value: a.id }, keys);
+  return !!r;
 }

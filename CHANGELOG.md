@@ -29,6 +29,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   also carries the same `name`, `words` and `fix`, `words` on a passing check too. `GET /api/record/verify` adds
   `check`, the record's check in the same words as the health answer's `record:intact`. The terminal output of
   `workroom doctor` is unchanged.
+- The page's setup has an account step, "Your accounts", after the machine's checks: it lists the logins, API keys and
+  model servers agents can run as, says whether each can run a turn now, adds one with the Accounts page's own form, and
+  picks what new work runs as (offering the account first when it is not offered). `workroom setup` says what new work
+  runs as and lists the accounts of the file.
+- Contributors: the account form and the key form are in `web-app/src/pages/account-dialog.tsx`, and "Use for new
+  work" is `runNewWorkAs` in `lib/accounts.ts`, for Accounts and setup alike.
 - Contributors: the engine takes its locks through `engine::lock` everywhere, and the turn's clock is the record's.
 - Contributors: the ids of accounts, tools, named agents, organizations, workflows, hooks and budgets are checked by
   one function, `agent::slug::slug_ok`, with each kind's rule as before.
