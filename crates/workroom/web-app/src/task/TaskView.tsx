@@ -10,7 +10,7 @@ import { live, type LiveEvent } from "../live";
 import { queryClient } from "../lib/query";
 import { later, reread } from "../lib/soon";
 import { hm } from "../lib/time";
-import { agentName, endedInOf, failWords, finishLeft, finishWords, isResting, short, seconds, stageOf, turnFailed } from "../lib/words";
+import { agentName, failWords, finishLeft, finishWords, isResting, short, seconds, stageOf, turnFailed } from "../lib/words";
 import { CheckPill } from "./pills";
 import { TaskStatePill, useFinish } from "./finish";
 import { cost } from "../lib/figures";
@@ -194,7 +194,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const phoneCls: Record<string, string> = { start: "primary", retry: "primary", stop: "", merge: "primary", carry: "" };
 
   // Its own workflow ended in a final step with the work not merged: Finish is what is left, and the page says so.
-  const ended = { ...task, ended_in: endedInOf(v), chat };
+  const ended = { ...task, chat };
   const toFinish = finishLeft(ended) && !failed;
   const usd = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
   const note = isResting(task) ? `Its account reached its usage limit. Workroom starts the cut turn again by itself at ${hm(task.resumes_at)}; a message takes it over sooner.`

@@ -52,13 +52,10 @@ export function flowOf(t: any): { waiting?: string; why?: string } {
 export const isHeld = (t: any) => t.state === "new" && flowOf(t).waiting === "held";
 // An item whose own workflow ended in a final step of the done kind, its work neither merged nor discarded: what is left
 // is the person's Finish, which merges it (docs/workflows.md: no step merges). With no change on its branch there is
-// nothing to finish (`endedDone`). `ended_in` is what the state sends; an item's own view has it from `endedInOf`.
+// nothing to finish (`endedDone`). `ended_in` is what the program sends, in the state's tasks and in a task's own view.
 const endedDone = (t: any) => t?.state === "idle" && !t.chat && t.ended_in?.category === "done";
 export const finishLeft = (t: any) => endedDone(t) && t.ended_in.changed !== false;
 export const doneNothingLeft = (t: any) => endedDone(t) && t.ended_in.changed === false;
-export const endedInOf = (v: any) => (v?.workflow && !v.workflow.builtin && v.workflow.step?.final && !["merged", "discarded"].includes(v.task?.state)
-  ? { step: v.workflow.step.id, name: v.workflow.step.name, category: v.workflow.step.category,
-    changed: !!v.task?.head_sha && v.task.head_sha !== v.task.base_sha } : null);
 export const finishWords = (t: any, base?: string) =>
   `Done in its workflow${t?.ended_in?.name ? ` (${t.ended_in.name})` : ""}: finish it to merge its work into ${base || "the base branch"}.`;
 export function stageOf(t: any) {

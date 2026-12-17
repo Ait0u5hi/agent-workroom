@@ -1498,6 +1498,8 @@ impl Engine {
         // Where the task stands in its workflow: its step, whether it waits for the person and why, the words
         // offered, and what the workflow last did.
         let workflow = self.flow_view(&task);
+        // The step that ended its workflow, as the state's list of tasks says it: the page reads it here too.
+        task["ended_in"] = self.ended_in_flow(&task, &mut HashMap::new());
         // Who speaks in it now, and what it runs as, in the person's words (an account's label, not its id).
         task["speaker"] = json!(self.speaker(task_id));
         task["runs_as_name"] = json!(self.account_name(&self.agent_id(task_id)));
