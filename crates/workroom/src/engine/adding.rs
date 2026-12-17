@@ -21,17 +21,27 @@ fn user_home() -> Option<PathBuf> {
 /// An absolute folder a request names under `key`, by its real path; the home folder when it names none.
 fn folder_of(body: &Value, key: &str) -> R<PathBuf> {
     let given = body[key].as_str().unwrap_or("").trim();
-    let path = if given.is_empty() {
-        user_home()
-            .ok_or_else(|| no(400, "there is no home folder to start from: give a folder"))?
-    } else if let Some(rest) = given.strip_prefix("~/").or((given == "~").then_some("")) {
+    if given.is_empty() {
+        return user_home()
+            .ok_or_else(|| no(400, "there is no home folder to start from: give a folder"));
+    }
+    real_folder(given)
+}
+
+/// A folder a person typed, by its real path: an absolute path, or one from the home folder (`~`, `~/NAME`).
+pub(super) fn real_folder(given: &str) -> R<PathBuf> {
+    let given = given.trim();
+    let path = if let Some(rest) = given.strip_prefix("~/").or((given == "~").then_some("")) {
         user_home()
             .ok_or_else(|| no(400, "there is no home folder for ~"))?
             .join(rest)
     } else if given.starts_with('/') {
         PathBuf::from(given)
     } else {
-        return Err(no(400, "give the folder as an absolute path"));
+        return Err(no(
+            400,
+            "give the folder as an absolute path, or from your home folder with ~/",
+        ));
     };
     let real = std::fs::canonicalize(&path).map_err(|_| {
         no(
