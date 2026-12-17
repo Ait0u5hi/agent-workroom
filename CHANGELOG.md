@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The flow check's `intake` part takes seconds instead of about three minutes. A debug build can be told to move
+  the schedules' clock (`WORKROOM_TEST_CLOCK_FILE` names a file holding the seconds it is ahead), so the part jumps
+  to just before a whole minute instead of waiting for one; its checks are the same. A release build has no such
+  code, and `make dist` checks that.
 - Agent pull requests merge on their own when green up to 60 files and 4000 changed lines (was 5 files and 100
   lines). Workflows, the Makefile, dependency and lock files, and security-named paths still wait for a person.
 - A message to an item whose account rests after its usage limit waits in the item's line and goes by itself once
