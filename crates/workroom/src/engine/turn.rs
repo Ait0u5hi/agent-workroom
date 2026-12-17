@@ -43,6 +43,66 @@ const CONTEXT_REQUEST: &str = "workroom-context";
 /// answer at all).
 const CONTEXT_WAIT_MS: u64 = 3000;
 
+/// What a turn's start writes to the database.
+pub(super) struct TurnRow<'a> {
+    pub sid: i64,
+    pub task_id: i64,
+    pub prompt: &'a str,
+    pub head: &'a str,
+    pub read_only: bool,
+    /// The waiting message the turn sends, which leaves the line as the turn is written.
+    pub queued: Option<i64>,
+}
+
+/// A turn that was written: its id, its number in its session, and the turns allowed past a budget that it used.
+pub(super) struct Begun {
+    pub turn_id: i64,
+    pub turn_no: i64,
+    pub allowed: Vec<i64>,
+}
+
+/// Write a turn's start: the waiting message it sends taken out of the line, the turns it uses of those allowed past
+/// a budget, the turn, its session running and the task working. One SQL transaction: a step that fails part-way
+/// writes none of it, so no session is left running, and no task working, with no turn's thread behind it (every
+/// later message would be refused as if a turn ran). `None` when the waiting message is not there any more.
+pub(super) fn begin_in_db(
+    c: &Connection,
+    row: &TurnRow,
+    take_allowed: impl FnOnce(&Connection) -> Result<Vec<i64>, String>,
+) -> Result<Option<Begun>, String> {
+    let tx = c
+        .unchecked_transaction()
+        .map_err(|e| format!("database: {e}"))?;
+    if let Some(q) = row.queued {
+        if db::exec(&tx, "DELETE FROM queued WHERE id = ?1", params![q])? == 0 {
+            return Ok(None);
+        }
+    }
+    let allowed = take_allowed(&tx)?;
+    let turn_id = db::insert(
+        &tx,
+        "INSERT INTO turns (session_id, prompt, state, started_ts, head_start, read_only) VALUES (?1, ?2, 'running', ?3, ?4, ?5)",
+        params![row.sid, row.prompt, now(), row.head, row.read_only],
+    )?;
+    db::exec(
+        &tx,
+        "UPDATE sessions SET state = 'running' WHERE id = ?1",
+        params![row.sid],
+    )?;
+    super::task_state(&tx, row.task_id, "working", "")?;
+    let n = db::one(
+        &tx,
+        "SELECT COUNT(*) AS n FROM turns WHERE session_id = ?1",
+        params![row.sid],
+    )?;
+    tx.commit().map_err(|e| format!("database: {e}"))?;
+    Ok(Some(Begun {
+        turn_id,
+        turn_no: n.map_or(1, |n| n["n"].as_i64().unwrap_or(1)),
+        allowed,
+    }))
+}
+
 impl Engine {
     pub(super) fn begin_turn(self: &Arc<Self>, sid: i64, text: &str, by: &str) -> R<i64> {
         self.begin_turn_with(sid, text, by, composer::Extra::default())
@@ -135,27 +195,21 @@ impl Engine {
         let head = lock(&live.handed_from).clone();
         // The turn, its session running, the task working and the waiting message it sends out of the line: one step,
         // so that nothing reading the task between them sees a turn running in an idle task, or the message nowhere.
-        let begun = self.db(|c| {
-            if let Some(q) = extra.queued {
-                if c.execute("DELETE FROM queued WHERE id = ?1", params![q])
-                    .map_err(|e| e.to_string())?
-                    == 0
-                {
-                    return Ok(None);
-                }
-            }
-            let allowed = budget.take_allowed(c)?;
-            let id = db::insert(
-                c,
-                "INSERT INTO turns (session_id, prompt, state, started_ts, head_start, read_only) VALUES (?1, ?2, 'running', ?3, ?4, ?5)",
-                params![sid, text, now(), head, read_only],
-            )?;
-            db::exec(c, "UPDATE sessions SET state = 'running' WHERE id = ?1", params![sid])?;
-            super::task_state(c, task_id, "working", "")?;
-            let n = db::one(c, "SELECT COUNT(*) AS n FROM turns WHERE session_id = ?1", params![sid])?;
-            Ok(Some((id, n.map_or(1, |n| n["n"].as_i64().unwrap_or(1)), allowed)))
-        })?;
-        let Some((turn_id, turn_no, allowed)) = begun else {
+        let row = TurnRow {
+            sid,
+            task_id,
+            prompt: text,
+            head: &head,
+            read_only,
+            queued: extra.queued,
+        };
+        let begun = self.db(|c| begin_in_db(c, &row, |c| budget.take_allowed(c)))?;
+        let Some(Begun {
+            turn_id,
+            turn_no,
+            allowed,
+        }) = begun
+        else {
             return Err(no(404, "that message is not waiting any more"));
         };
         self.budget_passed(&budget);
@@ -1941,8 +1995,72 @@ fn model_flag<'a>(server: Option<&agent::server::ModelServer>, model: &'a str) -
 
 #[cfg(test)]
 mod tests {
+    use super::{begin_in_db, TurnRow};
     use super::{bridge_named, commit_message, model_flag, takeback_lines, turn_cost};
     use super::{tokens_note_of, TOKENS_NOT_KEPT};
+
+    /// A database with one idle task (1), its idle session (1), and a message (7) that waits in it.
+    fn one_task_waiting() -> rusqlite::Connection {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch(crate::db::SCHEMA).unwrap();
+        crate::db::migrate(&c).unwrap();
+        c.execute_batch(
+            "INSERT INTO tasks (id, project_id, title, prompt, state, created_ts) VALUES (1, 1, 'T', 'p', 'idle', 1);
+             INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (1, 1, 'author', 'claude', 'idle', 1);
+             INSERT INTO queued (id, task_id, text, extra, created_ts, pos) VALUES (7, 1, 'as written', '{}', 1, 1);",
+        )
+        .unwrap();
+        c
+    }
+
+    fn count(c: &rusqlite::Connection, sql: &str) -> i64 {
+        c.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    fn waiting_row(queued: Option<i64>) -> TurnRow<'static> {
+        TurnRow {
+            sid: 1,
+            task_id: 1,
+            prompt: "as written",
+            head: "",
+            read_only: false,
+            queued,
+        }
+    }
+
+    #[test]
+    fn a_turn_start_that_fails_part_way_writes_none_of_it() {
+        let c = one_task_waiting();
+        // The last write of the step fails, as a full disk would fail it.
+        c.execute_batch(
+            "CREATE TRIGGER no_more BEFORE UPDATE OF state ON tasks BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        )
+        .unwrap();
+        let failed = begin_in_db(&c, &waiting_row(Some(7)), |_| Ok(Vec::new()));
+        assert!(failed.is_err_and(|e| e.contains("disk full")));
+        // No turn, no running session (which would refuse every later message), and the message waits still.
+        assert_eq!(count(&c, "SELECT COUNT(*) FROM turns"), 0);
+        assert_eq!(
+            count(&c, "SELECT COUNT(*) FROM sessions WHERE state = 'running'"),
+            0
+        );
+        assert_eq!(count(&c, "SELECT COUNT(*) FROM queued WHERE id = 7"), 1);
+        // Without the failure it is all written, and the message has left the line.
+        c.execute_batch("DROP TRIGGER no_more;").unwrap();
+        let begun = begin_in_db(&c, &waiting_row(Some(7)), |_| Ok(vec![3]))
+            .unwrap()
+            .unwrap();
+        assert_eq!((begun.turn_no, begun.allowed), (1, vec![3]));
+        assert_eq!(
+            count(&c, "SELECT COUNT(*) FROM turns WHERE state = 'running'"),
+            1
+        );
+        assert_eq!(count(&c, "SELECT COUNT(*) FROM queued"), 0);
+        // A message that is not waiting any more starts no turn.
+        assert!(begin_in_db(&c, &waiting_row(Some(7)), |_| Ok(Vec::new()))
+            .unwrap()
+            .is_none());
+    }
 
     /// A database with one session's turns, each `(state, outcome)`, oldest first.
     fn turns_of(turns: &[(&str, &str)]) -> rusqlite::Connection {

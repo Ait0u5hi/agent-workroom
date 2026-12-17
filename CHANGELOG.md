@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A turn's start is now written to the database in one transaction. A failure part-way through had left the session
+  running with no turn behind it, so every later message to the item was refused as if a turn ran.
 - A turn you allowed past a budget's stop is given back when the turn's program never starts (its sandbox refused
   it), with `budget.return` in the record and a note on the item. Such a turn was not counted by the budget, but it
   used up the allowed turn.
