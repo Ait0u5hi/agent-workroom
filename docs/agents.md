@@ -731,8 +731,9 @@ hands on to one, as from version 1.0.4, and reads three places from it: the code
 package manager records for that code (`~/.hermes/installs/KEY/facts.json`), and the Python that environment was made
 from. Only those folders are shown in the sandbox, read-only, at their own paths; nothing else of `~/.hermes` is,
 so the keys and sign-ins Hermes keeps there (`.env`, `auth.json`), its settings and its memory stay outside. An
-install whose folders are your home folder, `~/.hermes` itself, or hold or meet such a file, a login folder or
-Workroom's data folder is refused, as is a launcher Workroom cannot read. Such an install leaves its account out, with
+install whose folders are your home folder, `~/.hermes` itself, or hold or meet such a file (at any depth: each
+folder is looked through whole, without following links, down to 40 folders and through 300,000 entries, and one
+past that is refused), a login folder or Workroom's data folder is refused, as is a launcher Workroom cannot read. Such an install leaves its account out, with
 why, in the terminal and in `workroom doctor`, as a program that is not installed does; every other agent is offered
 as before. Workroom never runs the launcher: it
 starts the environment's Python with Hermes' own start-up and `acp` (`python -I -c ... acp`).

@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Hermes Agent's install folders are now looked through whole for a `.env` or an `auth.json` before they are shown
+  to the agent (down to 40 folders and through 300,000 entries; a folder past that is refused). Only the top of
+  each folder was looked at, while the whole folder was shown.
 - A Hermes Agent install that cannot be used (gone, half updated, or with a key file among its folders) now leaves
   out its account alone, with why. It had refused the whole settings, so no agent's settings could be read.
 - An agent that a step puts on an item at its first start by hand is no longer told that another agent worked on
