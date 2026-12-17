@@ -1208,7 +1208,8 @@ impl Settings {
     }
 
     /// Which agents an agent may message: `project`, `family` or `off` ([`MESSAGES_REACH`]). A word that is not one
-    /// of them is refused where the file is checked; here it reads as `off`, the narrowest.
+    /// of them is refused where the file is checked ([`check_all`]); one written into the file by hand reads as
+    /// `off`, the narrowest.
     pub fn messages_reach(&self) -> &'static str {
         match self.get(MESSAGES_REACH).map(|(v, _)| v) {
             None => "project",
@@ -1680,6 +1681,15 @@ fn parse_host(text: &str) -> Result<IpAddr, String> {
     }
 }
 
+/// "a, b or c".
+fn or_list(words: &[&str]) -> String {
+    match words.split_last() {
+        Some((last, [])) => last.to_string(),
+        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+
 /// Would the program start with these settings? The same checks `start` makes, without starting anything. The
 /// value of `file_key`, when given, is taken from the file even where the environment has one: it is the value
 /// being saved.
@@ -1718,11 +1728,12 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
             ))?;
     }
     for (key, words) in [
-        (INTAKE_SCHEDULES, ["off", "on"]),
-        (INTAKE_HOOKS_START, ["wait", "run"]),
+        (INTAKE_SCHEDULES, &["off", "on"][..]),
+        (INTAKE_HOOKS_START, &["wait", "run"]),
+        (MESSAGES_REACH, &["project", "family", "off"]),
     ] {
         if let Some(v) = pick(key).filter(|v| !v.is_empty() && !words.contains(&v.as_str())) {
-            return Err(format!("{key} is {} or {}, not {v:?}", words[0], words[1]));
+            return Err(format!("{key} is {}, not {v:?}", or_list(words)));
         }
     }
     let home = pick("home")
@@ -4905,6 +4916,42 @@ mod tests {
             env_of_key("rules.read_commands"),
             Some(agent::rules::READ_COMMANDS_VAR)
         );
+    }
+
+    #[test]
+    fn messages_reach_is_one_of_its_words_and_another_is_refused() {
+        if std::env::var_os("WORKROOM_MESSAGES_REACH").is_some() {
+            return;
+        }
+        let t = AccountCli::new();
+        assert_eq!(t.settings().messages_reach(), "project");
+        // `workroom config set` refuses a word that is not one of them, and writes nothing.
+        let before = t.text();
+        let mut s = t.settings();
+        assert_eq!(
+            change(&mut s, MESSAGES_REACH, Some("everyone")),
+            ExitCode::FAILURE
+        );
+        assert_eq!(t.text(), before);
+        let mut s = t.settings();
+        s.put(MESSAGES_REACH, Some("everyone"));
+        assert_eq!(
+            check_all(&s, Some(MESSAGES_REACH)).unwrap_err(),
+            "messages.reach is project, family or off, not \"everyone\""
+        );
+        for word in ["project", "family", "off", ""] {
+            let mut s = t.settings();
+            s.put(MESSAGES_REACH, Some(word));
+            check_all(&s, Some(MESSAGES_REACH)).unwrap();
+        }
+        // One written into the file by hand is read as the narrowest.
+        let mut s = t.settings();
+        s.put(MESSAGES_REACH, Some("everyone"));
+        assert_eq!(s.messages_reach(), "off");
+        s.put(MESSAGES_REACH, Some("family"));
+        assert_eq!(s.messages_reach(), "family");
+        s.put(MESSAGES_REACH, Some(""));
+        assert_eq!(s.messages_reach(), "project");
     }
 
     /// A settings file of its own that `check_all` passes wherever the tests run: an ACP agent whose program is this

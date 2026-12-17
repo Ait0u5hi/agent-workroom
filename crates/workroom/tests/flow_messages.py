@@ -1,7 +1,7 @@
 """The flow check's `messages` part, in a Workroom of its own: `flow.py WORKROOM --only messages` runs it alone.
 What the parts share is in flowlib.py."""
 import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
-from flowlib import answer_all, check, idle, new_repo, OWN_SERVER, record_of, says, step_yaml, workflow_yaml, Workroom
+from flowlib import answer_all, check, idle, new_repo, OWN_SERVER, record_of, says, step_yaml, workflow_yaml, Workroom, WORKROOM
 
 
 def messages(base, others):
@@ -309,6 +309,17 @@ def messages(base, others):
     check(any("not one you can message" in x for x in says(v)), "a message to an item outside the family is refused", str(says(v)[-1:]))
     h.ok("POST", "/api/settings", {"key": "messages.reach", "value": "project"})
     h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+
+    # A word that is not one of its own is refused, from the page and from `workroom config set`, as the other
+    # settings with words to choose are: nothing is written, and agents reach as before.
+    status, said = h.call("POST", "/api/settings", {"key": "messages.reach", "value": "everyone"})
+    cli = subprocess.run([WORKROOM, "config", "set", "messages.reach", "everyone"], env=h.env, capture_output=True, text=True, timeout=30)
+    rows = {r["key"]: r for r in h.ok("GET", "/api/settings")["settings"]}
+    check(status == 400 and "messages.reach is project, family or off" in said.get("error", "")
+          and cli.returncode != 0 and "messages.reach is project, family or off" in cli.stderr
+          and rows["messages.reach"]["value"] == "project",
+          "a messages.reach that is not project, family or off is refused, from the page and from the terminal",
+          f"{status} {said} {cli.stderr[-200:]} {rows['messages.reach'].get('value')}")
 
     # Off: no server, no tools.
     h.ok("POST", "/api/settings", {"key": "messages.reach", "value": "off"})
