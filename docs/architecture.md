@@ -383,8 +383,9 @@ is added. This is the one place where the proxy reads what passes and adds to it
 - **What the program sent as a credential does not pass.** `Authorization`, `X-Api-Key`, `Proxy-Authorization`
   and any header of the key's own name are taken out, `Host` is set to the place, and `Upgrade` is taken out so
   that every request on a connection passes the rewriting. A request whose framing could be read two ways (two
-  lengths, a length and `chunked`, a folded header, a line feed alone) is refused, and so are `TRACE` and
-  `CONNECT`.
+  lengths, a length and `chunked`, `chunked` on HTTP/1.0, a folded header, a line feed alone, a header's name with
+  `_`, which some servers read as `-`, a chunk's line with a carriage return, a NUL or a space in it, a trailer
+  after the last chunk) is refused, and so are `TRACE` and `CONNECT`.
 - **An answer is not held back.** It goes to the program as its bytes arrive, so a stream of events streams.
 - **What this does not hold.** The agent cannot read the key and can still spend it: every request it sends to
   that one place carries the key, so it can use whatever the key allows there, on any endpoint and any model, up to

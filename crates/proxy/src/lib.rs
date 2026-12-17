@@ -20,9 +20,11 @@
 //! read outside the fence at each connection and never passes into it.
 //!
 //! - Here, and only here, this proxy reads what passes: the head of each request, and as much of a body as says
-//!   where it ends. A request whose framing could be read two ways (two lengths, a length and `chunked`, a folded
-//!   header line) is refused, and so are `TRACE`, which asks a server to send the request's headers back, and
-//!   `CONNECT`. `Upgrade` is taken out: every request on the connection must pass the rewriting.
+//!   where it ends. A request whose framing could be read two ways (two lengths, a length and `chunked`, `chunked`
+//!   on HTTP/1.0, a folded header line, a header's name with `_`, a chunk's line with a carriage return, a NUL or a
+//!   space in it, a trailer after the last chunk) is refused, and so are `TRACE`, which asks a server to send the
+//!   request's headers back, and `CONNECT`. `Upgrade` is taken out: every request on the connection must pass the
+//!   rewriting.
 //! - An answer goes back as its bytes arrive, each read written on at once: a stream of events is not held back.
 //! - What this is not: a limit on what the key is used for. The fenced program can send that one place any request
 //!   the key allows. And a place that sends a request's headers back in its answer would show the key: this proxy
@@ -703,7 +705,8 @@ fn header_value_ok(value: &str) -> bool {
 /// The request line stays. `Host` names the place; the key's header is set to `value`; the headers of
 /// [`NEVER_PASSED`] and any header of the key's own name that the program sent are left out. Everything else passes
 /// as it was. A head that could be read two ways is refused with why: a line that is not `name: value`, a folded
-/// line, a bare line feed, two lengths, a length with `chunked`, or a transfer coding other than `chunked`.
+/// line, a bare line feed, a header's name with `_` (which some servers read as `-`), two lengths, a length with
+/// `chunked`, a transfer coding other than `chunked` or on HTTP/1.0, or a version other than HTTP/1.1 and 1.0.
 fn rewrite_head(head: &[u8], keyed: &Keyed, value: &str) -> Result<(Vec<u8>, Body), String> {
     let text = head
         .strip_suffix(b"\r\n\r\n")
@@ -729,6 +732,10 @@ fn rewrite_head(head: &[u8], keyed: &Keyed, value: &str) -> Result<(Vec<u8>, Bod
         return Err("only a request to a path passes, as `POST /v1/messages HTTP/1.1`".into());
     }
     let method = first.split(' ').next().unwrap_or_default();
+    let version = first.rsplit(' ').next().unwrap_or_default();
+    if version != "HTTP/1.1" && version != "HTTP/1.0" {
+        return Err("only HTTP/1.1 and HTTP/1.0 pass".into());
+    }
     if method == "TRACE" {
         return Err(
             "TRACE asks a server to send the request's headers back, and is refused".into(),
@@ -757,6 +764,10 @@ fn rewrite_head(head: &[u8], keyed: &Keyed, value: &str) -> Result<(Vec<u8>, Bod
                 .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(b));
         if !token {
             return Err("a header's name is not one word (a folded line is refused too)".into());
+        }
+        // Some servers (CGI and WSGI among them) read `_` as `-`: `Content_Length` would be a second length there.
+        if name.contains(&b'_') {
+            return Err("a header's name with `_` in it is refused".into());
         }
         let name = String::from_utf8_lossy(name).to_ascii_lowercase();
         let said = String::from_utf8_lossy(&line[colon + 1..]);
@@ -788,6 +799,9 @@ fn rewrite_head(head: &[u8], keyed: &Keyed, value: &str) -> Result<(Vec<u8>, Bod
         out.extend_from_slice(b"\r\n");
     }
     out.extend_from_slice(b"\r\n");
+    if chunked && version == "HTTP/1.0" {
+        return Err("an HTTP/1.0 request has no transfer coding".into());
+    }
     let body = match (length, chunked) {
         (Some(_), true) => return Err("a request has a length or is chunked, not both".into()),
         (None, true) => Body::Chunked,
@@ -1012,8 +1026,10 @@ fn pass_exact(from: &mut impl BufRead, far: &Far, mut n: u64) -> std::io::Result
     Ok(())
 }
 
-/// Read one line of a chunked body, with its CR LF, and pass it on.
-fn pass_line(from: &mut impl BufRead, far: &Far) -> std::io::Result<Vec<u8>> {
+/// Read one line of a chunked body: a chunk's size, or the empty line that ends a chunk or the body. Given without
+/// its CR LF. A line that a server could read another way is refused: one that ends with a line feed alone, or
+/// holds anything but visible ASCII (a carriage return, a NUL, a space or a tab, as in a folded line).
+fn chunk_line(from: &mut impl BufRead) -> std::io::Result<Vec<u8>> {
     let bad = || std::io::Error::from(std::io::ErrorKind::InvalidData);
     let mut line = Vec::new();
     from.take(MAX_CHUNK_LINE as u64)
@@ -1021,34 +1037,44 @@ fn pass_line(from: &mut impl BufRead, far: &Far) -> std::io::Result<Vec<u8>> {
     if !line.ends_with(b"\r\n") {
         return Err(bad());
     }
-    far.write_all(&line)?;
     line.truncate(line.len() - 2);
+    if !line.iter().all(|b| b.is_ascii_graphic()) {
+        return Err(bad());
+    }
     Ok(line)
 }
 
-/// Pass a request's body on, to where it ends.
+/// Pass a request's body on, to where it ends. Each line of a chunked body is checked before it is passed on. A
+/// trailer (a header after the last chunk) is refused: it would be read by the place as a header that the head's
+/// rewriting never saw.
 fn pass_body(from: &mut impl BufRead, far: &Far, body: Body) -> std::io::Result<()> {
     let bad = || std::io::Error::from(std::io::ErrorKind::InvalidData);
     match body {
         Body::None => Ok(()),
         Body::Length(n) => pass_exact(from, far, n),
         Body::Chunked => loop {
-            let line = pass_line(from, far)?;
+            let mut line = chunk_line(from)?;
             let size = line.split(|b| *b == b';').next().unwrap_or_default();
             let size = std::str::from_utf8(size).map_err(|_| bad())?;
             if size.is_empty() || size.len() > 15 || !size.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Err(bad());
             }
             let size = u64::from_str_radix(size, 16).map_err(|_| bad())?;
+            line.extend_from_slice(b"\r\n");
             if size == 0 {
-                // The trailers, to the empty line.
-                while !pass_line(from, far)?.is_empty() {}
-                return Ok(());
+                // No trailers: the body ends with the empty line that follows.
+                if !chunk_line(from)?.is_empty() {
+                    return Err(bad());
+                }
+                line.extend_from_slice(b"\r\n");
+                return far.write_all(&line);
             }
+            far.write_all(&line)?;
             pass_exact(from, far, size)?;
-            if !pass_line(from, far)?.is_empty() {
+            if !chunk_line(from)?.is_empty() {
                 return Err(bad());
             }
+            far.write_all(b"\r\n")?;
         },
     }
 }
@@ -1774,7 +1800,7 @@ mod tests {
         assert!(!got.contains("placeholder") && !got.contains("other.example"));
 
         // A second request on the same connection is rewritten too, and a chunked body passes as it was sent.
-        let chunks = "4\r\nwiki\r\n5;x=y\r\npedia\r\n0\r\nTrailer-Of-Mine: 1\r\n\r\n";
+        let chunks = "4\r\nwiki\r\n5;x=y\r\npedia\r\n0\r\n\r\n";
         let (_, got) = exchange(
             &mut conn,
             format!("POST /v1/messages HTTP/1.1\r\nTransfer-Encoding: chunked\r\nAuthorization: Bearer placeholder-5\r\n\r\n{chunks}").as_bytes(),
@@ -1835,6 +1861,18 @@ mod tests {
                 "POST / HTTP/1.1\r\nX-A: 1\nX-B: 2\r\n\r\n",
                 "carriage return",
             ),
+            // A server that reads `_` as `-` would see a second length, or a transfer coding.
+            ("POST / HTTP/1.1\r\nContent_Length: 5\r\n\r\n", "`_`"),
+            (
+                "POST / HTTP/1.1\r\nContent-Length: 1\r\nTransfer_Encoding: chunked\r\n\r\nx",
+                "`_`",
+            ),
+            // HTTP/1.0 has no transfer coding: a server may take the body as running to the end of the connection.
+            (
+                "POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+                "HTTP/1.0",
+            ),
+            ("GET / HTTP/1.2\r\n\r\n", "HTTP/1.1 and HTTP/1.0"),
         ] {
             let mut conn = BufReader::new(UnixStream::connect(&sock).unwrap());
             let (status, body) = exchange(&mut conn, bad.as_bytes());
@@ -1848,7 +1886,30 @@ mod tests {
             "only the tunnel that was refused"
         );
         assert_eq!(counts[&format!("127.0.0.1:{other}")], (0, 1));
-        assert_eq!(counts[NOT_A_TUNNEL], (0, 12));
+        assert_eq!(counts[NOT_A_TUNNEL], (0, 16));
+
+        // A chunked body whose lines a server could read another way: the head has gone on, so the connection is
+        // ended with no answer, and the place never gets a whole request.
+        for bad in [
+            "4;a\rb\r\nwiki\r\n0\r\n\r\n",
+            "4;a\0b\r\nwiki\r\n0\r\n\r\n",
+            "4 ;a=b\r\nwiki\r\n0\r\n\r\n",
+            "4\r\nwiki\r\n0\r\nX-Api-Key: smuggled\r\n\r\n",
+            "4\r\nwiki\r\n0\r\nX-A: 1\r\n folded\r\n\r\n",
+        ] {
+            let mut conn = BufReader::new(UnixStream::connect(&sock).unwrap());
+            conn.get_mut()
+                .write_all(
+                    format!(
+                        "POST /v1/messages HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n{bad}"
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+            let mut rest = String::new();
+            let _ = conn.read_to_string(&mut rest);
+            assert_eq!(rest, "", "{bad:?}");
+        }
 
         // A later request that may not pass ends the connection, and is not sent on.
         let mut conn = BufReader::new(UnixStream::connect(&sock).unwrap());

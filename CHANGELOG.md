@@ -14,6 +14,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   check runs its later parts side by side, each with a Workroom of its own (`make test-flow FLOW_JOBS=4`, the default;
   `FLOW_JOBS=1` for one after another), and the page checks run three at a time (`PAGE_JOBS`). A pull request's title
   and body are checked first, so a refused word is said in seconds. Only main writes the Rust cache.
+- The proxy of a key account refuses more requests whose framing a server could read another way: a header's name
+  with `_` (CGI and WSGI servers read `Content_Length` as `Content-Length`), `Transfer-Encoding` on HTTP/1.0, a
+  version other than HTTP/1.1 and 1.0, a chunk's line with a carriage return, a NUL or a space in it, and any
+  trailer after the last chunk. Before, these passed as they were, and a server that read them another way could
+  take the next request, with the key the proxy added to it, as part of a body the model reads.
 - A key account's answer no longer waits behind a long request that its place stopped reading. The proxy held the
   connection's TLS state while it wrote to the place, and the thread that reads the answer needs that state, so a
   place that answered early (an error before the end of a large upload) was not heard until the write gave up a
