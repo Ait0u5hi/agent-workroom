@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Security: `sort` with a shortened long option (`--co=sh`, which GNU sort reads as `--compress-program`) or `-T`
+  is no longer taken as a command that only reads, so it is asked about under your rules for commands.
 - Security: a link an agent leaves in its own folder (its home folder in the sandbox) is removed before the next
   turn, never followed. Before, Workroom's cleaning there between turns followed such a link and could remove or
   change files of yours where it led (an ACP or Hermes agent could point `.hermes` or `.copilot` at your own).

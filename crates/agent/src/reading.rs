@@ -19,6 +19,35 @@ const PLAIN: [&str; 28] = [
 /// would then become one.
 const CAREFUL: [&str; 6] = ["find", "rg", "sort", "uniq", "sed", "jq"];
 
+/// The long options of `sort` that only change how it reads and orders, each whole: none writes a file or starts a
+/// program.
+const SORT_LONG: [&str; 24] = [
+    "ignore-leading-blanks",
+    "dictionary-order",
+    "ignore-case",
+    "general-numeric-sort",
+    "ignore-nonprinting",
+    "month-sort",
+    "human-numeric-sort",
+    "numeric-sort",
+    "random-sort",
+    "reverse",
+    "sort",
+    "version-sort",
+    "check",
+    "merge",
+    "key",
+    "stable",
+    "buffer-size",
+    "field-separator",
+    "parallel",
+    "unique",
+    "zero-terminated",
+    "debug",
+    "help",
+    "version",
+];
+
 /// The actions of `find` that delete, write or start a program. A word that starts with one is refused.
 const FIND_ACTIONS: [&str; 5] = ["-exec", "-ok", "-delete", "-fprint", "-fls"];
 
@@ -100,12 +129,19 @@ fn reads(words: &[Word]) -> bool {
     match name {
         "find" => !args.any(|w| FIND_ACTIONS.iter().any(|a| w.starts_with(a))),
         "rg" => !args.any(|w| w.starts_with("--pre") || w.starts_with("--hostname-bin")),
-        // `-o FILE` (also inside `-no`) and `--output` write; `--compress-program` starts one.
-        "sort" => !args.any(|w| {
-            w.starts_with("--o")
-                || w.starts_with("--compress")
-                || (w.starts_with('-') && !w.starts_with("--") && w.contains('o'))
-        }),
+        // `-o FILE` (also inside `-no`) and `--output` write; `--compress-program` starts one. GNU sort takes any
+        // long option shortened while it stays unique (`--co=sh` is `--compress-program=sh`), so long options are
+        // taken only whole and from a list of those that read, and `-T` (where it writes) is refused too.
+        "sort" => args
+            .take_while(|w| *w != "--")
+            .all(|w| match w.strip_prefix("--") {
+                Some(long) => {
+                    SORT_LONG.contains(&long.split_once('=').map_or(long, |(name, _)| name))
+                }
+                None => {
+                    !(w.len() > 1 && w.starts_with('-') && (w.contains('o') || w.contains('T')))
+                }
+            }),
         // A second file name is where `uniq` writes.
         "uniq" => args.filter(|w| !w.starts_with('-')).count() <= 1,
         "sed" => sed_prints(&args.collect::<Vec<_>>()),
@@ -452,6 +488,13 @@ mod tests {
             "sort -no out in",
             "sort --output=out in",
             "sort --compress-program=sh in",
+            // GNU sort takes a long option shortened while it stays unique (`--co` starts `sh`), and `-T` writes.
+            "sort --co=sh -S 1K in",
+            "sort --com sh in",
+            "echo a | sort --compres=sh -",
+            "sort --ou=out in",
+            "sort -T /tmp in",
+            "sort --temporary-directory=/tmp in",
             "uniq in out",
             "uniq *",
             "sed -i 's/a/b/' x",
