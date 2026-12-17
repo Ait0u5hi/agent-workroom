@@ -103,9 +103,17 @@ function PromptDialog({ org, open, path: first, made, taken, onClose, onSaved }:
   const [text, setText] = useState("");
   const [why, setWhy] = useState("");
   const [saving, setSaving] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-  useEffect(() => { if (open) { setPath(first); setText(""); setWhy(""); setLoaded(false); } }, [open, first]);
-  useEffect(() => { if (open && !made && one.data && !loaded) { setText(one.data.text); setLoaded(true); } }, [open, made, one.data, loaded]);
+  // The version of the file the editor's text was read from: the change is saved over that version only. A later
+  // reading (the file changed meanwhile, read again live) does not move it, so the save is refused, not written over
+  // what someone else saved. `null` is a file that was not there when it was read.
+  const [base, setBase] = useState<string | null | undefined>(undefined);
+  useEffect(() => { if (open) { setPath(first); setText(""); setWhy(""); setBase(undefined); } }, [open, first]);
+  useEffect(() => {
+    if (!open || made || base !== undefined || one.data === undefined) return;
+    setText(one.data?.text ?? "");
+    setBase(one.data ? one.data.sha : null);
+  }, [open, made, one.data, base]);
+  const unread = !made && base === undefined;
   const max = one.data?.max_bytes ?? 16384;
   const bytes = new TextEncoder().encode(text).length;
   const save = async () => {
@@ -113,9 +121,12 @@ function PromptDialog({ org, open, path: first, made, taken, onClose, onSaved }:
     if (!/^prompts\/[^/].*\.(md|txt)$/.test(p)) { setWhy("A prompt's name is prompts/NAME.md (or .txt)."); return; }
     if (made && taken.includes(p)) { setWhy(`There is a prompt ${p} already: pick it in the list, or give this one another name.`); return; }
     if (bytes > max) { setWhy(`A prompt is at most ${max >> 10} KB.`); return; }
+    // A change is saved only over the version it was made from: with the file unread there is none to name.
+    if (unread) { setWhy(one.isError ? "The file could not be read, so a change to it cannot be saved: Try again first." : "The file is still being read."); return; }
     setSaving(true);
     try {
-      const r = await api("POST", `/api/orgs/${enc(org)}/prompts`, made ? { path: p, text, new: true } : { path: p, text, base_sha: one.data?.sha });
+      const r = await api("POST", `/api/orgs/${enc(org)}/prompts`,
+        made || base === null ? { path: p, text, new: true } : { path: p, text, base_sha: base });
       againPrompts();
       toast(made ? `Wrote ${p}. Save the workflow to use it in this step.` : r.said ?? "Saved.");
       onSaved(p);
@@ -144,7 +155,12 @@ function PromptDialog({ org, open, path: first, made, taken, onClose, onSaved }:
           </div>
           <div className="grid gap-1.5">
             <Label htmlFor="wf-prompt-text">What the agent is told</Label>
-            {!made && one.isLoading
+            {unread && one.isError
+              ? <div role="alert" className="grid justify-items-start gap-2 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+                  <span>{path} could not be read: {(one.error as Error).message}</span>
+                  <Button id="wf-prompt-retry" type="button" size="sm" variant="outline" className="wb-press h-8 rounded-full" onClick={() => void one.refetch()}>Try again</Button>
+                </div>
+              : unread
               ? <p className="text-sm text-muted-foreground" aria-busy="true">Reading the file…</p>
               : <Textarea id="wf-prompt-text" value={text} rows={14} spellCheck autoFocus
                   placeholder="Read the change on the item's branch. Say what is wrong with it, file and line, and what to do instead."

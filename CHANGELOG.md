@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Workflows page: saving a step's prompt is refused when someone else saved the file after you opened it, instead of
+  writing over their change; a file that could not be read shows why, with Try again, and is not saved over.
 - A workflow example that fails part way (a prompt that cannot be written, a name taken meanwhile) takes back the
   agents and prompt files it had written, instead of leaving them in the organization. The record has both.
 - Starting a workflow from an example no longer leaves some of its files behind when one of yours is in the way: an

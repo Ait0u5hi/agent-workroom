@@ -97,6 +97,21 @@ try {
   await b.gone("#wf-prompt-text");
   ok((await get("/api/orgs/default/prompts?path=prompts%2Fnew-step.md")).text.includes("Name a source"), "Edit prompt changes the file");
 
+  // A change is saved over the version it was read from. When someone else saves the file while the editor is open,
+  // and the page reads it again live, Save is refused instead of writing over their text.
+  await b.click("#wf-prompt-edit");
+  await b.until(`document.querySelector('#wf-prompt-text')?.value.includes('Name a source')`, "the file's text in the editor");
+  const read = await get("/api/orgs/default/prompts?path=prompts%2Fnew-step.md");
+  await post("/api/orgs/default/prompts", { path: "prompts/new-step.md", text: "Changed elsewhere.\n", base_sha: read.sha });
+  await b.until(`document.querySelector('#wf-prompt-look')?.innerText.includes('Changed elsewhere')`, "the page to read the file again");
+  await b.type("#wf-prompt-text", "Mine, from the old reading.\n");
+  await b.click("#wf-prompt-save");
+  await b.until(`[...document.querySelectorAll('[role=dialog] [role=alert]')].some((e) => e.innerText.includes('changed since you read it'))`, "the refusal");
+  ok((await get("/api/orgs/default/prompts?path=prompts%2Fnew-step.md")).text === "Changed elsewhere.\n",
+    "an edit made from an older reading is refused, not written over a change saved meanwhile");
+  await b.evaluate(`[...document.querySelector('#wf-prompt-text').closest('[role=dialog]').querySelectorAll('button')].find((e) => e.innerText.trim() === 'Cancel').click()`);
+  await b.gone("#wf-prompt-text");
+
   // The address says where the person is: the workflow, the step picked and the tab, each pick written over the one
   // before (Back leaves the page rather than stepping through them), and a reload comes back to the same place.
   const here = "#workflows/default/draft-and-check";
