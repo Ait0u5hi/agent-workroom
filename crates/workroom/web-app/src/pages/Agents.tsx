@@ -207,15 +207,21 @@ function AgentPanel({ org, orgName, start, kinds, messagesKnown, onClose, onSave
   const toolsQ = useTools();
   const budgetsQ = useBudgets();
   const defaultKind: string | undefined = programs.find((p) => p.default)?.kind;
-  const first: Draft = start ? draftOf(start) : { ...BLANK, kind: defaultKind ?? "claude" };
+  // A new agent runs as what new work runs as when nobody chooses (agent.default), until the person picks another.
+  // (The agent every project runs is the default with nothing set: that is the machine's default program below.)
+  const newWork = accounts?.find((x) => x.new_work_default && !x.always_offered);
+  const asNewWork = (x: Draft): Draft => (newWork ? { ...x, kind: newWork.kind, account: newWork.default ? "" : newWork.id } : x);
+  const first: Draft = start ? draftOf(start) : newWork ? asNewWork(BLANK) : { ...BLANK, kind: defaultKind ?? "claude" };
   const [d, setD] = useState<Draft>(first);
-  // A new agent opened before the programs have answered starts on "claude". Once they answer it takes this machine's
-  // default program, unless the person has already chosen how it thinks.
+  // A new agent opened before the programs and accounts have answered starts on "claude". Once they answer it takes
+  // what new work runs as, else this machine's default program, unless the person has already chosen how it thinks.
   const [chose, setChose] = useState(false);
   useEffect(() => {
-    if (start || chose || !defaultKind) return;
+    if (start || chose) return;
+    if (newWork) { setD((x) => (x.model || x.effort ? x : asNewWork(x))); return; }
+    if (!defaultKind) return;
     setD((x) => (x.kind === defaultKind || x.account || x.model || x.effort ? x : { ...x, kind: defaultKind }));
-  }, [start, chose, defaultKind]);
+  }, [start, chose, defaultKind, newWork?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [busy, setBusy] = useState(false);
   const [missing, setMissing] = useState(false);
   const [confirmDialog, confirm] = useConfirm();

@@ -2,9 +2,9 @@
 // phone it opens over the task from Info.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { ReactNode } from "react";
-import { CHAT_IDLE, CHECK_WORDS, local, money, short, stageOf } from "../lib/words";
+import { CHAT_IDLE, CHECK_WORDS, isResting, local, money, restWords, short, stageOf, turnFailed } from "../lib/words";
 import { CHAT_WORDS } from "../lib/chats";
-import { taskAgentName } from "./chatView";
+import { runsAsName, taskAgentName } from "./chatView";
 import type { DiffFile } from "./Review";
 
 // What passes without a question in this task: the person's rules, the choice made with the task, and every "always
@@ -37,7 +37,7 @@ export function Details({ v, st, files, diffPending, fileCount, onClose, childre
   const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
   const pending = v.permissions.length;
   const stage = stageOf({ ...task, pending });
-  const agentWords: [string, string] = ({ asks: ["waiting on you", "warn"], held: ["waits to be let in", "warn"], failed: ["turn failed", "bad"], running: ["working", "ok"], yours: ["your turn", "warn"], finished: ["finished", ""], chat: ["answered", ""], new: ["not started", ""], other: [task.state, ""] } as Record<string, [string, string]>)[stage];
+  const agentWords: [string, string] = ({ asks: ["waiting on you", "warn"], held: ["waits to be let in", "warn"], failed: ["turn failed", "bad"], resting: [restWords(task), ""], running: ["working", "ok"], yours: ["your turn", "warn"], finished: ["finished", ""], chat: ["answered", ""], new: ["not started", ""], other: [task.state, ""] } as Record<string, [string, string]>)[stage];
   const denied = v.events.filter((e: any) => e.kind === "answer" && e.data?.decision === "deny").length;
   const a = st?.agent ?? {};
   const fence: string[] = [...v.events].reverse().find((e: any) => e.kind === "note" && /^Sandbox ready/.test(e.data?.text ?? ""))?.data?.lines ?? [];
@@ -45,7 +45,8 @@ export function Details({ v, st, files, diffPending, fileCount, onClose, childre
   const chat = !!v.chat;
   const [word, cls] = chat && task.state === "idle" ? CHAT_IDLE : ({ new: ["not started", ""], working: ["agent working", "info"], idle: ["ready for you", "warn"], merged: ["finished", "ok"], discarded: ["discarded", ""] } as Record<string, [string, string]>)[task.state] ?? [task.state, ""];
   const pill = pending > 0 ? <span className="pill bad">needs your answer</span>
-    : task.state === "idle" && task.last_turn?.state === "failed" ? <span className="pill bad" title={task.last_turn.outcome ?? ""}>turn failed</span>
+    : isResting(task) ? <span className="pill info">{restWords(task)}</span>
+    : turnFailed(task) ? <span className="pill bad" title={task.last_turn.outcome ?? ""}>turn failed</span>
     : <span className={`pill ${cls} ${task.state === "working" ? "live" : ""}`}>{word}</span>;
   const c = v.check;
   return (
@@ -60,7 +61,9 @@ export function Details({ v, st, files, diffPending, fileCount, onClose, childre
         task.agent_name ? ["Started as", task.agent_name] : null,
         // On a workflow of your own: the agent a step put on the item, and who a message written now goes to.
         task.agent_on ? ["Worked last", <span id="d-agent-on">{task.agent_on.name || task.agent_on.agent || "the item's agent"}</span>] : null,
-        replyTo && !v.workflow?.builtin ? ["Messages go to", <span id="d-reply-to">{replyTo.of === "workflow" ? "this step's actions" : `${replyTo.name || "the item's agent"}${replyTo.of === "step" ? " (this step's agent)" : ""}${replyTo.access === "read" ? ", which only reads here" : ""}`}</span>] : null,
+        // The account it runs as is said too: a step with no agent of its own gives the turn to the item's, which may run
+        // as another account than the step's agent that worked last.
+        replyTo && !v.workflow?.builtin ? ["Messages go to", <span id="d-reply-to">{replyTo.of === "workflow" ? "this step's actions" : `${replyTo.name || "the item's agent"}${replyTo.of === "step" ? " (this step's agent)" : ""}${replyTo.account ? `, as ${runsAsName(st, task.project_id, replyTo.account)}` : ""}${replyTo.access === "read" ? ", which only reads here" : ""}`}</span>] : null,
         ["Model", task.model || "agent's default"],
         ["Goes ahead", goesAhead(task, rules, v.rules)],
         ["Runtime", `${spent < 60 ? `${Math.round(spent)}s` : `${mins}m`}${cost ? ` · ${money(cost)}` : ""}`],

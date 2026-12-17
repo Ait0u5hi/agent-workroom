@@ -49,6 +49,16 @@ impl Engine {
             if prefix.chars().count() > 200 {
                 return Err(no(400, "the words to allow are at most 200 characters"));
             }
+            // A program that runs any code it is handed, alone, would let every script and every line of code through.
+            if prefix.split_whitespace().count() == 1 && rules::runs_any_code(&prefix) {
+                return Err(no(
+                    400,
+                    format!(
+                        "\"{prefix}\" alone runs any code it is given, so it would allow everything: name what it runs \
+                         too (\"{prefix} -m unittest\", \"{prefix} scripts/check.py\"), or allow this once"
+                    ),
+                ));
+            }
             let input = p["input"]
                 .as_str()
                 .and_then(|s| serde_json::from_str::<Value>(s).ok())

@@ -4,6 +4,26 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `agent.default` says what new work runs as when nobody chooses: a task, a quick chat, a webhook's, a schedule's or
+  another item's new item, a new named agent, an example workflow's agents. Until now every one of them ran as the
+  program's own login, a paid plan on most machines, even after a model server of your own was added. The Accounts
+  page marks it and has "Use for new work"; adding an account offers "Use it for new work", on when what runs now
+  cannot (no sign-in, or `agent.login_file = none`). A carried chat keeps the agent it ran as.
+- With `agent.login_file = none` the Accounts and Agents pages no longer call the program's own login signed in.
+- The item's side panel says which account a message goes to ("Messages go to the item's agent, as Claude Code"),
+  since a step with no agent gives the turn to the item's own, which can be another account than the step that ran.
+- "Before you start" follows a change made anywhere (an account added, a setting, the terminal): the banner shows at
+  the page's next reading of the state, with no reload. Moving an item to a step that starts its agent is refused,
+  with the dialog, while it waits to be read, instead of moving and leaving the item flagged. An item its workflow
+  flagged, or one waiting on the person, is in Needs you even before its first turn.
+- A turn cut by its account's usage limit shows "resting until HH:MM" on the item, its panel and the lists, not
+  "turn failed" with a retry; it is not in Needs you, as Workroom starts it again by itself.
+- "Always allow" no longer offers a program that runs any code (python3, node, bash, npx ...) alone: it offers what it
+  runs (`python3 -m unittest`, `bash scripts/ci.sh`), nothing for code given on the line (`python3 -c ...`), and such
+  a program's name alone is refused as a prefix. This reverses offering the bare program, which let every script
+  through.
+- New task: picking a named agent shows the account it runs as in the Agent menu, with that account's models.
+
 - The Cockpit is called the Overview, everywhere on the page: the left column, the phone's tab bar, the jump box,
   a task's way back and the last setup step. Its address is `#overview`; a kept `#cockpit` link still opens it. Its
   Overview/Board switch reads Summary/Board.

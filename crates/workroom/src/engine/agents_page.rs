@@ -202,8 +202,16 @@ impl Engine {
                     });
                 let home = user_home.clone();
                 let report = reports.get(kind.word()).cloned().unwrap_or(Value::Null);
+                // The settings give agents no sign-in of it (`agent.login_file = none`): what its program says of
+                // this machine's sign-in is not what a task of it gets.
+                let hidden = default && now.sign_in_none;
                 asked.push(scope.spawn(move || {
                     let (version, sign_in) = match &program {
+                        Some(p) if hidden => (
+                            version(p),
+                            json!({"known": true, "signed_in": false, "method": null,
+                                "why": "the settings give agents no sign-in (agent.login_file is none)"}),
+                        ),
                         Some(p) => (
                             version(p),
                             sign_in_status(kind, p, &[]),

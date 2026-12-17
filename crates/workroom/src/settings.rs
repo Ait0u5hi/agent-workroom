@@ -107,7 +107,7 @@ use agent::mcp::McpServer;
 use toml_edit::{value, Array, DocumentMut, InlineTable, Item, Table};
 
 /// Every setting: its key in the file, the environment variable that wins over it, and what it is.
-pub const KEYS: [(&str, &str, &str); 21] = [
+pub const KEYS: [(&str, &str, &str); 22] = [
     (
         "home",
         "WORKROOM_HOME",
@@ -132,6 +132,11 @@ pub const KEYS: [(&str, &str, &str); 21] = [
         "agent.kinds",
         "WORKROOM_AGENT_KINDS",
         "more agent programs a person may choose for a task, in place of agent.kind: claude, antigravity, copilot, or the id of an account ([accounts.ID]), split at commas (default none)",
+    ),
+    (
+        AGENT_DEFAULT,
+        "WORKROOM_AGENT_DEFAULT",
+        "what new work runs as when nobody chooses (a task, a quick chat, an item a webhook, a schedule or another item makes): agent.kind's program, or one agent.kinds names, by its word or account id (default: agent.kind's)",
     ),
     (
         "agent.program",
@@ -226,6 +231,12 @@ pub const CHOICES: [(&str, &[&str]); 8] = [
     (INTAKE_HOOKS_START, &["wait", "run"]),
     (MESSAGES_REACH, &["project", "family", "off"]),
 ];
+
+/// What new work runs as when nobody chooses ([`Agents::default_word`]): the agent every project runs, or one that
+/// `agent.kinds` offers. It widens nothing (each one it may name is offered already, and "Before you start" lists
+/// them), so it does not ask again; it only says which of them a task gets when its form, webhook or schedule names
+/// none. A person with a paid sign-in and a model server of their own picks which one runs by default here.
+pub const AGENT_DEFAULT: &str = "agent.default";
 
 /// Which agents an agent at work may send a message to (`engine::messages`): those of every other item of its
 /// project (`project`, the default), of its item's family only (`family`), or none (`off`). A message from one agent
@@ -392,8 +403,9 @@ const MCP: &str = "mcp";
 pub const MCP_KEYS: [&str; 4] = ["command", "args", "env", "url"];
 
 /// Settings whose empty value means the default, not none.
-const EMPTY_IS_DEFAULT: [&str; 14] = [
+const EMPTY_IS_DEFAULT: [&str; 15] = [
     QUIET_MINUTES,
+    AGENT_DEFAULT,
     BACKUP_KEEP,
     INTAKE_SCHEDULES,
     MESSAGES_REACH,
@@ -1750,7 +1762,34 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
         &accounts,
         &|program| agent::entry::find_program(program).is_some(),
     )?;
+    default_ok(&global, &accounts)?;
     Ok(())
+}
+
+/// `agent.default` names what every project runs, or one that `agent.kinds` offers: a word that is neither is
+/// refused, not skipped, since a task would quietly run as something else.
+pub fn default_ok(
+    every: &dyn Fn(&str) -> Option<String>,
+    accounts: &[Account],
+) -> Result<(), String> {
+    let Some(word) = every("WORKROOM_AGENT_DEFAULT").filter(|w| !w.trim().is_empty()) else {
+        return Ok(());
+    };
+    let word = word.trim();
+    let own = AgentKind::parse(every("WORKROOM_AGENT_KIND").as_deref())?;
+    let offered: Vec<String> = std::iter::once(own.word().to_string())
+        .chain(chosen(every, accounts)?.into_iter().map(|c| match c {
+            Chosen::Kind(k) => k.word().to_string(),
+            Chosen::Account(a) => a.id,
+        }))
+        .collect();
+    if offered.iter().any(|w| w == word) {
+        return Ok(());
+    }
+    Err(format!(
+        "{AGENT_DEFAULT} is one of what tasks are offered ({}), not {word:?}: offer it first (agent.kinds)",
+        offered.join(", ")
+    ))
 }
 
 /// The accounts of the file, each checked: its kind is one Workroom knows, its login folder is one an account may
@@ -2054,6 +2093,8 @@ pub struct Agents {
     /// person who set it meant it (an agent on a model server of their own, or with an API key, needs none). This
     /// is not the same as no sign-in file being found, which "Before you start" says apart.
     pub sign_in_none: bool,
+    /// `agent.default`: what new work runs as when nobody chooses; empty for what each project runs.
+    pub default: String,
 }
 
 impl Agents {
@@ -2082,7 +2123,12 @@ impl Agents {
         let sign_in_none = settings
             .var("WORKROOM_AGENT_LOGIN_FILE")
             .is_some_and(|s| s == "none" || s.is_empty());
+        let default = settings
+            .var("WORKROOM_AGENT_DEFAULT")
+            .map(|w| w.trim().to_string())
+            .unwrap_or_default();
         Ok(Agents {
+            default,
             sign_in_none,
             budgets: settings.budgets()?,
             mcp,
@@ -2130,6 +2176,23 @@ impl Agents {
             return Some(self.for_dir(dir));
         }
         self.offered(dir).into_iter().find(|a| a.id == kind)
+    }
+
+    /// The word a task on the project in `dir` runs as when nobody chooses: `agent.default` where the project is
+    /// offered it, else the empty word, the project's own. A project whose own agent is set apart (its own
+    /// `agent.kind`) keeps it when the default is not offered there.
+    pub fn default_word(&self, dir: &str) -> String {
+        if self.default.is_empty() {
+            return String::new();
+        }
+        let offered = self.offered(dir);
+        if offered.first().is_some_and(|a| a.id == self.default) {
+            return String::new();
+        }
+        if offered.iter().any(|a| a.id == self.default) {
+            return self.default.clone();
+        }
+        String::new()
     }
 
     /// The account an agent runs as, when it is one of the file's.
@@ -4326,6 +4389,7 @@ mod tests {
             fallback: Vec::new(),
             mcp: vec![],
             sign_in_none: false,
+            default: String::new(),
         };
         assert_eq!(agents.of_kind("/srv/x", "work").unwrap().id, "work");
         assert_eq!(
@@ -4346,6 +4410,47 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["Claude Code", "Team", "Claude Code (work)"]
         );
+        // What new work runs as when nobody chooses: the project's own (the empty word) until agent.default names
+        // an offered one; one that is not offered there is not used, and the project's own is never named by it.
+        assert_eq!(agents.default_word("/srv/x"), "");
+        let mut agents = agents;
+        agents.default = "work".into();
+        assert_eq!(agents.default_word("/srv/x"), "work");
+        assert_eq!(
+            agents
+                .of_kind("/srv/x", &agents.default_word("/srv/x"))
+                .unwrap()
+                .id,
+            "work"
+        );
+        agents.default = "claude".into();
+        assert_eq!(
+            agents.default_word("/srv/x"),
+            "",
+            "the project's own is the empty word"
+        );
+        agents.default = "spare".into();
+        assert_eq!(agents.default_word("/srv/x"), "", "spare is not offered");
+        // The setting names what is offered, or the start is refused: a task must not quietly run as another.
+        let with = |word: &'static str| {
+            move |n: &str| {
+                if n == "WORKROOM_AGENT_DEFAULT" {
+                    Some(word.to_string())
+                } else {
+                    every(n)
+                }
+            }
+        };
+        assert!(default_ok(&with("work"), &accounts).is_ok());
+        assert!(default_ok(&with("team"), &accounts).is_ok());
+        assert!(default_ok(&with("claude"), &accounts).is_ok());
+        assert!(default_ok(&with(""), &accounts).is_ok());
+        let said = default_ok(&with("spare"), &accounts).unwrap_err();
+        assert!(
+            said.contains("agent.default") && said.contains("\"spare\"") && said.contains("work"),
+            "{said}"
+        );
+        assert!(default_ok(&with("gone"), &accounts).is_err());
         // A name in agent.kinds that is neither a kind nor an account stops the start: so does an account taken out
         // of the file while agent.kinds still names it.
         let fewer: Vec<Account> = accounts

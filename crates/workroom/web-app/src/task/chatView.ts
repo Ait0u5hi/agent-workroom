@@ -22,7 +22,15 @@ export function reportOf(st: any, task: any) {
   return own ?? st?.agent_reports?.[task?.kind || (projectAgent(st, task?.project_id).id ?? st?.agent?.id)] ?? null;
 }
 // The name of the task's agent program: the one chosen for it, else its project's.
-export const taskAgentName = (st: any, task: any) => (task?.kind ? st?.projects?.find((p: any) => p.id === task.project_id)?.kinds?.find((k: any) => k.word === task.kind)?.name ?? task.kind : null)
+// The name of what a task on a project runs as, by the word a task names (a kind's word or an account's id): its
+// project's list, the quick chats' for a chat, else any list that has it. The word itself only when none has.
+export const runsAsName = (st: any, projectId: number, word: string): string => {
+  const lists: any[][] = [st?.projects?.find((p: any) => p.id === projectId)?.kinds ?? [], st?.chats_project === projectId ? st?.chat_kinds ?? [] : [],
+    ...(st?.projects ?? []).map((p: any) => p.kinds ?? []), st?.chat_kinds ?? []];
+  for (const l of lists) { const k = l.find((x: any) => x.word === word); if (k?.name) return k.name; }
+  return word;
+};
+export const taskAgentName = (st: any, task: any) => (task?.kind ? runsAsName(st, task.project_id, task.kind) : null)
   ?? projectAgent(st, task?.project_id).kind ?? st?.agent?.kind;
 // The models a menu offers. A model the agent calls "default" is the agent's default, shown once.
 export const modelsOf = (report: any) => (report?.models ?? []).filter((m: any) => m.value && m.value !== "default");

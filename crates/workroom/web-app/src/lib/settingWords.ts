@@ -19,6 +19,7 @@ export const SETTING_WORDS: Record<string, [string, string, string]> = {
   "agent.kind": ["agent", "Kind of agent", "Which agent program runs, and how Workroom talks to it."],
   "agent.fallback": ["agent", "Accounts to go on with at a usage limit", "In order. An item whose account reached its usage limit goes on with the next one that is free, in a new conversation in the same work. None: it waits for the reset."],
   "agent.kinds": ["agent", "More agents to choose for a task", "Each one a person may pick in a new task instead, with its own sign-in and network list. Its program must be installed."],
+  "agent.default": ["agent", "New work runs as", "What a task, quick chat, webhook or schedule item runs as when nobody chooses: the kind of agent above, or one of the more agents, by its word or account id. Empty: the kind of agent above. Accounts has a button for it."],
   "agent.args": ["agent", "Words that start its ACP mode", "For an agent that speaks ACP. Split at spaces."],
   "intake.schedules": ["general", "Schedules", "Whether the schedules written in workflow files make items by themselves on this machine."],
   "intake.hooks_start": ["general", "Items from webhooks", "Whether an item a webhook made waits for you to let it go, or runs its first step by itself."],

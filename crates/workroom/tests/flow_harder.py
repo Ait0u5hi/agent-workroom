@@ -567,7 +567,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               "the page's setup gets the machine's checks, without the port this program listens on", json.dumps(d)[:400])
         v = w.ok("GET", "/api/settings")
         rows = {r["key"]: r for r in v["settings"]}
-        check(v["file"] == str(cfg) and len(rows) == 21 and "agent.quiet_minutes" in rows and "agent.fallback" in rows and "backup.keep" in rows and "rules.finish_unreviewed" not in rows and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
+        check(v["file"] == str(cfg) and len(rows) == 22 and "agent.default" in rows and "agent.quiet_minutes" in rows and "agent.fallback" in rows and "backup.keep" in rows and "rules.finish_unreviewed" not in rows and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
         check(rows["port"]["by"] == "flag" and rows["port"]["file_value"] == "7999" and rows["agent.program"]["by"] == "environment"
               and rows["agent.tools"]["by"] == "default", "and says what decided each one: a flag, a variable, the file or the default", json.dumps(rows)[:400])
         check(rows["agent.tools"]["widening"] and not rows["port"]["widening"] and not rows["home"]["page_can_change"]
@@ -1031,6 +1031,8 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         p = v["permissions"][0]
         check(p["prefix"] == "echo one" and h.ok("GET", "/api/state")["waiting"][-1]["prefix"] == "echo one",
               "a command's request offers its program and first word as the words to always allow", str(p))
+        status_sh, d_sh = h.call("POST", f"/api/permissions/{p['id']}/answer", {"decision": "allow_always", "prefix": "sh"})
+        check(status_sh == 400 and "runs any code" in d_sh.get("error", ""), "a program that runs any code is not allowed by its name alone", str(d_sh))
         status, d = h.call("POST", f"/api/permissions/{p['id']}/answer", {"decision": "allow_always", "prefix": "ls"})
         check(status == 400 and "does not start with" in d["error"], "words the command does not start with are refused", str(d))
         status, d = h.call("POST", f"/api/permissions/{p['id']}/answer", {"decision": "allow_always", "scope": "everywhere"})

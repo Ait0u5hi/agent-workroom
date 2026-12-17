@@ -1221,11 +1221,7 @@ impl Engine {
                     .collect(),
             );
             // `word` is what a task names: a kind's word, or an account's id.
-            project["kinds"] = json!(agents
-                .offered(&dir)
-                .iter()
-                .map(|o| json!({"word": o.id, "name": agents.name_of(o), "kind": o.kind.word()}))
-                .collect::<Vec<_>>());
+            project["kinds"] = json!(kinds_offered(&agents, &dir));
             project["agent"] = json!({
                 "id": a.id,
                 "kind": a.kind.name(),
@@ -1238,8 +1234,22 @@ impl Engine {
                 },
             });
         }
+        // Items whose last turn its account's usage limit cut: Workroom starts it again by itself at this time.
+        let resumes = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT task_id, MAX(at) AS at FROM resume_after_limit GROUP BY task_id",
+                    [],
+                )
+            })
+            .unwrap_or_default();
         for task in tasks.iter_mut() {
             let id = task["id"].clone();
+            task["resumes_at"] = resumes
+                .iter()
+                .find(|r| r["task_id"] == id)
+                .map_or(Value::Null, |r| r["at"].clone());
             let n = pending
                 .iter()
                 .find(|p| p["task_id"] == id)
@@ -1294,17 +1304,16 @@ impl Engine {
             // The project that holds the quick chats, once there is one; its tasks are marked `chat`.
             "chats_project": chats_id,
             // The agents a quick chat can run: those every project without settings of its own can.
-            "chat_kinds": agents
-                .offered(&self.home.join("chats").to_string_lossy())
-                .iter()
-                .map(|o| json!({"word": o.id, "name": agents.name_of(o), "kind": o.kind.word()}))
-                .collect::<Vec<_>>(),
+            "chat_kinds": kinds_offered(&agents, &self.home.join("chats").to_string_lossy()),
             "tasks": tasks,
             // What each agent last said it offers: the reply box's menus, for a task whose agent has not reported yet.
             "agent_reports": self.reports_by_agent(),
             "last_event": last.map_or(json!(0), |l| l["id"].clone()),
             "waiting": waiting,
             "held_messages": held,
+            // "Before you start" waits to be read: a change made anywhere (an account added, a setting, the terminal)
+            // shows the page's banner at its next reading of the state.
+            "consent_needed": self.require_consent().is_err(),
         }))
     }
 
@@ -1376,6 +1385,18 @@ impl Engine {
             ))
         })?;
         let mut task = task.ok_or_else(|| no(404, format!("no such entry in tasks: {task_id}")))?;
+        // A turn its account's usage limit cut starts again by itself at this time; the page says so, not "failed".
+        task["resumes_at"] = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT MAX(at) AS at FROM resume_after_limit WHERE task_id = ?1",
+                    params![task_id],
+                )
+            })
+            .ok()
+            .and_then(|r| r.first().map(|r| r["at"].clone()))
+            .unwrap_or(Value::Null);
         task["last_turn"] = self
             .last_author_turns()?
             .remove(&task_id)
@@ -1646,6 +1667,26 @@ fn allow_response(request_id: &str, input: Value) -> Value {
 fn deny_response(request_id: &str, message: &str) -> Value {
     json!({"type": "control_response", "response": {"subtype": "success", "request_id": request_id,
         "response": {"behavior": "deny", "message": message}}})
+}
+
+/// What a task on the project in `dir` can run, for a form: what it runs when nobody chooses first (`default`,
+/// `agent.default` where it is offered there, else the project's own), then the others. `word` is what a task names
+/// (a kind's word or an account's id); `own` marks the project's own agent and `server` an account on a model server
+/// of the person's own, which has no sign-in.
+pub(crate) fn kinds_offered(agents: &crate::settings::Agents, dir: &str) -> Vec<Value> {
+    let default = agents.default_word(dir);
+    let mut all: Vec<Value> = agents
+        .offered(dir)
+        .iter()
+        .enumerate()
+        .map(|(i, o)| {
+            let first = if default.is_empty() { i == 0 } else { o.id == default };
+            json!({"word": o.id, "name": agents.name_of(o), "kind": o.kind.word(), "default": first, "own": i == 0,
+                "server": agents.account(&o.id).is_some_and(|a| a.server.is_some())})
+        })
+        .collect();
+    all.sort_by_key(|k| k["default"] != json!(true));
+    all
 }
 
 /// Whether `host`, on the page's port, is the page: `localhost` or a name under it, a loopback address or "every

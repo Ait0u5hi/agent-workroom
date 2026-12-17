@@ -8,7 +8,7 @@ import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { live, type LiveEvent } from "../live";
 import { queryClient } from "../lib/query";
-import { agentName, CHAT_IDLE, CHECK_WORDS, failWords, isHeld, money, short, seconds, stageOf, STATE_WORDS, turnFailed } from "../lib/words";
+import { agentName, CHAT_IDLE, CHECK_WORDS, failWords, hm, isHeld, isResting, money, restWords, short, seconds, stageOf, STATE_WORDS, turnFailed } from "../lib/words";
 import { PermissionCard, QuestionCard } from "./Asks";
 import { chatView, reportOf, steersIn } from "./chatView";
 import { BlockView } from "./Conversation";
@@ -28,6 +28,7 @@ export type Tab = "session" | "changes" | "record" | "messages";
 
 export function StatePill({ task, id }: { task: any; id?: string }) {
   if (task.pending > 0) return <span id={id} className="pill bad">needs your answer</span>;
+  if (isResting(task)) return <span id={id} className="pill info" title="Its account reached its usage limit; Workroom starts the cut turn again by itself then">{restWords(task)}</span>;
   if (turnFailed(task)) return <span id={id} className="pill bad" title={task.last_turn.outcome ?? ""}>turn failed</span>;
   if (isHeld(task)) return <span id={id} className="pill warn">waits to be let in</span>;
   const [word, cls] = task.chat && task.state === "idle" ? CHAT_IDLE : STATE_WORDS[task.state] ?? [task.state, ""];
@@ -183,7 +184,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const phoneCls: Record<string, string> = { start: "primary", retry: "primary", stop: "", merge: "primary", carry: "" };
 
   const cost = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
-  const note = turnFailed(task) ? failWords(task.last_turn) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
+  const note = isResting(task) ? `Its account reached its usage limit. Workroom starts the cut turn again by itself at ${hm(task.resumes_at)}; a message takes it over sooner.`
+    : turnFailed(task) ? failWords(task.last_turn) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
   const projectName = chat ? CHAT_WORDS : st?.projects?.find((p: any) => p.id === task.project_id)?.name ?? project.name;
 
   // The reply box: the page's own commands are the task's buttons.

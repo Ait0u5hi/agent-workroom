@@ -202,7 +202,8 @@ impl Engine {
             prompt.push_str("\n\n");
         }
         prompt.push_str("What to do now, in this project:\n");
-        Ok(json!({"title": task["title"], "prompt": prompt}))
+        // The agent the chat ran as: the task carries on with it where its project offers it.
+        Ok(json!({"title": task["title"], "prompt": prompt, "kind": self.agent_id(task_id)}))
     }
 
     /// A task was made from a chat: the chat says where it went, and so does the record.

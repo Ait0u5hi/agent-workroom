@@ -29,6 +29,10 @@ export type Account = {
   key_header: string | null; context_tokens: number | null; key: Key | null; usage: Usage; sign_in_method: string | null;
   expires: string | null; sign_in_unknown_why: string | null; sign_in_command: string | null; offered: boolean;
   always_offered: boolean;
+  /** What new work runs as when nobody chooses (agent.default, else the agent every project runs). */
+  new_work_default?: boolean;
+  /** Agents get no sign-in of it (agent.login_file is none), whatever its program says of this machine. */
+  sign_in_hidden?: boolean;
   /** Until when it rests after reaching its usage limit (Unix seconds), and the limit's window; null when it does not. */
   resting_until?: number | null; resting_kind?: string | null;
 };
@@ -119,7 +123,7 @@ export default function AccountsPage() {
         )}
       </ListCard>
       {editing && (
-        <AccountDialog account={editing.account} programs={programs.data?.agents ?? []} onClose={() => setEditing(null)} />
+        <AccountDialog account={editing.account} programs={programs.data?.agents ?? []} current={all.find((a) => a.new_work_default)} onClose={() => setEditing(null)} />
       )}
       {keyFor && <KeyDialog account={keyFor} onClose={() => setKeyFor(null)} />}
       {dialog}
@@ -151,7 +155,7 @@ function AccountRow({ a, users, onEdit, onRemove, onKey, onRemoveKey }: {
     ...(way === "key" && a.key?.set ? [{ label: "Remove key", icon: ShieldOff, run: onRemoveKey, danger: true, id: `account-key-remove-${a.id}` }] : []),
     ...(!a.default ? [{ label: "Remove", icon: Trash2, run: onRemove, danger: true, id: `account-remove-${a.id}` }] : []),
   ];
-  const needsSignIn = way === "signin" && a.found && a.signed_in !== "yes" && a.sign_in_command;
+  const needsSignIn = way === "signin" && a.found && a.signed_in !== "yes" && !a.sign_in_hidden && a.sign_in_command;
   return (
     <li data-account={a.id} className="relative grid gap-3 px-5 py-4 md:grid-cols-[minmax(0,1fr)_11rem_minmax(0,15rem)_7.5rem_2.5rem] md:items-center md:gap-4">
       <div className="flex min-w-0 items-start gap-3 pr-10 md:pr-0">
@@ -189,7 +193,7 @@ function AccountRow({ a, users, onEdit, onRemove, onKey, onRemoveKey }: {
  *  offered always. A task already made keeps its account either way. */
 function Offered({ a }: { a: Account }) {
   const [busy, setBusy] = useState(false);
-  if (a.always_offered) return <span className="text-xs text-muted-foreground" data-offered="always">Every project runs it</span>;
+  if (a.always_offered) return <div className="grid gap-1"><span className="text-xs text-muted-foreground" data-offered="always">Every project runs it</span><NewWork a={a} /></div>;
   const id = `account-offer-${a.id}`;
   const flip = async (on: boolean) => {
     setBusy(true);
@@ -197,12 +201,31 @@ function Offered({ a }: { a: Account }) {
     setBusy(false);
   };
   return (
+    <div className="grid gap-1">
     <label htmlFor={id} className="flex items-center gap-2 text-xs text-muted-foreground" data-offered={a.offered ? "yes" : "no"}
       title="Whether New task offers it. Offering one asks you again in “Before you start” before an agent starts.">
       <Switch id={id} checked={a.offered} disabled={busy} onCheckedChange={(v: boolean) => void flip(v)} />
       Offered for new tasks
     </label>
+    <NewWork a={a} />
+    </div>
   );
+}
+
+/** What new work runs as when nobody chooses: a task, a quick chat, a webhook's or a schedule's item, a new agent.
+ *  One account is it; an offered one can be made it. The agent every project runs is it when no other is chosen. */
+function NewWork({ a }: { a: Account }) {
+  const [busy, setBusy] = useState(false);
+  if (a.new_work_default) return <span className="text-xs font-medium text-primary" data-new-work="yes" title="A task, quick chat or item that names no agent runs as it">New work runs as it</span>;
+  if (!a.offered && !a.always_offered) return null;
+  const use = async () => {
+    setBusy(true);
+    // The agent every project runs is the default with nothing set: the setting is taken out rather than naming it.
+    await send("/api/settings", a.always_offered ? { key: "agent.default", unset: true } : { key: "agent.default", value: a.id }, KEYS);
+    setBusy(false);
+  };
+  return <button type="button" id={`account-default-${a.id}`} className="w-fit text-xs text-primary underline-offset-2 hover:underline disabled:opacity-50" disabled={busy}
+    data-new-work="no" title="A task, quick chat or item that names no agent runs as it from now on" onClick={() => void use()}>Use for new work</button>;
 }
 
 /** Where the account reaches, in one mono line: its login folder, its server and model, or its provider. */
@@ -221,6 +244,7 @@ function StateBadge({ a, way }: { a: Account; way: Way }) {
   if (!a.found) return <Pill icon={CircleDashed} title={a.version_error ?? undefined}>Program not found</Pill>;
   if (a.resting_until) return <Pill tone="amber" icon={Hourglass} title={`It reached its usage limit${a.resting_kind ? ` (${a.resting_kind})` : ""}. No turn starts on it until then, and a turn the limit cut starts again by itself.`}>Resting until {restEnds(a.resting_until)}</Pill>;
   if (way === "signin") {
+    if (a.sign_in_hidden) return <Pill tone="amber" icon={CircleAlert} title={a.sign_in_unknown_why ?? undefined}>No sign-in for agents</Pill>;
     if (a.signed_in === "yes") return <Pill tone="green" icon={CircleCheck} title={a.sign_in_method ?? undefined}>Signed in</Pill>;
     if (a.signed_in === "no") return <Pill tone="amber" icon={CircleAlert}>Not signed in</Pill>;
     return <Pill icon={CircleHelp} title={a.sign_in_unknown_why ?? "The program has no command that says whether it is signed in."}>Can’t tell</Pill>;
@@ -348,7 +372,7 @@ const signinKinds = (programs: Program[]): PickOption[] => [
   { value: "acp", label: "Another ACP agent", description: "Any program that speaks the Agent Client Protocol" },
 ];
 
-function AccountDialog({ account, programs, onClose }: { account: Account | null; programs: Program[]; onClose: () => void }) {
+function AccountDialog({ account, programs, current, onClose }: { account: Account | null; programs: Program[]; current?: Account; onClose: () => void }) {
   const editing = account !== null;
   const start = useMemo(() => (account ? formOf(account) : blank), [account]);
   const [f, setF] = useState<Form>(start);
@@ -358,6 +382,10 @@ function AccountDialog({ account, programs, onClose }: { account: Account | null
   const [done, setDone] = useState<{ id: string; command: string | null; said: string; keyNote: string | null; offered: boolean } | null>(null);
   // A new account is offered for new tasks unless the person says not: what most tools do once a login is added.
   const [offer, setOffer] = useState(true);
+  // New work runs as it when what it runs as now cannot run: no account yet, or one that is not signed in for agents.
+  // A person with a working sign-in keeps it unless they say otherwise.
+  const currentReady = !!current && (current.signed_in === "yes" || current.signed_in === "none");
+  const [useIt, setUseIt] = useState(!currentReady);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((s) => ({ ...s, [k]: v }));
   const missing = tried ? missingIn(f) : {};
 
@@ -375,7 +403,7 @@ function AccountDialog({ account, programs, onClose }: { account: Account | null
     } else {
       const fresh = Object.fromEntries(Object.entries(body).filter(([, v]) => v !== ""));
       if (f.id.trim()) fresh.id = f.id.trim();
-      ({ r, error } = await send("/api/accounts", { ...fresh, offer }, KEYS, null));
+      ({ r, error } = await send("/api/accounts", { ...fresh, offer, default: offer && useIt }, KEYS, null));
     }
     if (!r) { setBusy(false); setRefused(error); return; }
     let keyNote: string | null = null;
@@ -501,6 +529,13 @@ function AccountDialog({ account, programs, onClose }: { account: Account | null
           <Switch id="account-offer" className="mt-0.5" checked={offer} onCheckedChange={(v: boolean) => setOffer(v)} />
           <span className="grid gap-0.5"><span className="font-medium">Offer it for new tasks</span>
             <span className="text-xs text-muted-foreground">New task lists it as an agent to run as. “Before you start” asks you again before an agent starts.</span></span>
+        </label>
+      )}
+      {!editing && offer && (
+        <label htmlFor="account-default" className="flex items-start gap-3 rounded-lg border px-3 py-2.5 text-sm">
+          <Switch id="account-default" className="mt-0.5" checked={useIt} onCheckedChange={(v: boolean) => setUseIt(v)} />
+          <span className="grid gap-0.5"><span className="font-medium">Use it for new work</span>
+            <span className="text-xs text-muted-foreground">{`A task, quick chat or item that names no agent runs as it${current ? `, in place of ${current.label}${currentReady ? "" : `, which ${current.sign_in_hidden ? "agents get no sign-in of" : "is not signed in"}`}` : ""}. You can change it on this page.`}</span></span>
         </label>
       )}
       <Refusal text={refused} />

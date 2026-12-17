@@ -224,6 +224,54 @@ def local_models(base, others):
               and "context_tokens" not in cfg.read_text(),
               "a context size out of its bounds is refused and the file left as it was, and an empty one takes it out", f"{status} {said}"[:300] + str(cleared)[:300])
 
+        # What new work runs as when nobody chooses (agent.default): the person's own model server, not the sign-in nobody
+        # picked. A word that is not offered is refused; the form lists the default first; a task, a quick chat and a
+        # chat carried into a task that name no agent run as it; it cannot be taken away while it is the default.
+        status, said = h.call("POST", "/api/settings", {"key": "agent.default", "value": "down"})
+        check(status == 400 and "agent.default" in said.get("error", "") and "agent.default" not in cfg.read_text(),
+              "a default that tasks are not offered is refused, and nothing is written", f"{status} {said}"[:300])
+        h.ok("POST", "/api/settings", {"key": "agent.default", "value": "local"})
+        st = h.ok("GET", "/api/state")
+        kinds = next(p for p in st["projects"] if p["id"] == project)["kinds"]
+        rows = {a["id"]: a for a in h.ok("GET", "/api/accounts")["accounts"]}
+        check(kinds[0]["word"] == "local" and kinds[0]["default"] is True and kinds[0]["server"] is True and kinds[0]["own"] is False
+              and [k["word"] for k in kinds if k["own"]] == ["claude"] and st["chat_kinds"][0]["word"] == "local"
+              and rows["local"]["new_work_default"] is True and rows["claude"]["new_work_default"] is False
+              and h.ok("GET", "/api/consent")["accepted"] is True,
+              "the default is listed first for a task and a quick chat, the Accounts list says which it is, and it asks nothing again",
+              json.dumps(kinds)[:500] + json.dumps(st["chat_kinds"])[:300])
+        tn = h.ok("POST", "/api/tasks", {"project_id": project, "title": "No agent chosen", "prompt": "say on the default"})
+        tchosen = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Claude chosen", "prompt": "say x", "kind": "claude"})
+        chat = h.ok("POST", "/api/chats", {"prompt": "say chat on the default"})
+        vchat = h.wait(chat["id"], idle)
+        carried = h.ok("GET", f"/api/tasks/{chat['id']}/carry")
+        check(tn["kind"] == "local" and record_of(h, tn["id"], "task.create")[-1]["account"] == "local" and tchosen["kind"] == ""
+              and vchat["task"]["kind"] == "local" and record_of(h, chat["id"], "turn.end")[-1]["account"] == "local" and carried["kind"] == "local",
+              "a task and a quick chat that name no agent run as the default; one that names the program's login keeps it; a carried chat says what it ran as",
+              str((tn["kind"], tchosen["kind"], vchat["task"]["kind"], carried.get("kind"))))
+        s_off, said_off = h.call("POST", "/api/accounts/local/offer", {"offer": False})
+        s_rm, said_rm = h.call("POST", "/api/accounts/local/remove")
+        check(s_off == 409 and s_rm == 409 and "agent.default" in said_off.get("error", "") and "agent.default" in said_rm.get("error", "")
+              and "[accounts.local]" in cfg.read_text(),
+              "the default cannot be taken out of the offer or removed: the work would quietly run as another", f"{said_off} {said_rm}"[:400])
+        h.ok("POST", "/api/settings", {"key": "agent.default", "unset": True})
+        back = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Default unset", "prompt": "say x"})
+        check(back["kind"] == "" and "agent.default" not in cfg.read_text(), "with the default unset, a task runs what its project runs again", str(back["kind"]))
+        # Added with "Use it for new work": the same write offers it and makes it the default.
+        made = h.ok("POST", "/api/accounts", {"id": "second", "kind": "claude", "base_url": url, "model": "m2", "offer": True, "default": True})
+        check(made["default"] is True and 'default = "second"' in cfg.read_text() and "New work runs as it" in made["said"],
+              "an account added for new work is offered and made the default in one write", str(made)[:300])
+        h.ok("POST", "/api/settings", {"key": "agent.default", "unset": True})
+        # "Before you start" asks again (a new account is offered): a move into a step that starts its agent is refused
+        # before the item moves, in the words that open the dialog, and the state says it waits to be read.
+        tm = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Moved before reading", "prompt": "say x", "workflow": "local-flow"})["id"]
+        s_mv, said_mv = h.call("POST", f"/api/tasks/{tm}/move", {"step": "build"})
+        vm = h.ok("GET", f"/api/tasks/{tm}")
+        check(s_mv == 409 and "Before you start" in said_mv.get("error", "") and vm["task"]["step"] == "todo" and h.ok("GET", "/api/state")["consent_needed"] is True,
+              "while Before you start waits, a move into a step that starts its agent is refused and the item stays", f"{s_mv} {said_mv} {vm['task'].get('step')}")
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        check(h.ok("GET", "/api/state")["consent_needed"] is False, "once read, the state says nothing waits")
+
         # A server that is gone: the turn says so, and the request is counted as one that did not pass.
         server.close()
         h.ok("POST", f"/api/tasks/{tl}/prompt", {"text": "model again"})

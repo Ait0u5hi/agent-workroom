@@ -1,7 +1,7 @@
 """The flow check's `accounts` part, in a Workroom of its own: `flow.py WORKROOM --only accounts` runs it alone.
 What the parts share is in flowlib.py."""
 import json, os, pathlib, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
-from flowlib import check, FAKE_ACP, idle, new_repo, record_of, says, Workroom
+from flowlib import check, FAKE_ACP, idle, new_repo, record_of, says, Workroom, WORKROOM
 
 
 def accounts(base, others):
@@ -78,6 +78,16 @@ def accounts(base, others):
               and b.get("found") is True and b.get("version", "").startswith("9.9.9") and b.get("sign_in_command") == command and b.get("offered") is False,
               "the account is listed with its program, its folder written from the home folder, its sign-in and the command", json.dumps(b)[:600])
         check("example.com" not in json.dumps(rows), "what the program says of whose account it is is not kept")
+        # Agents given no sign-in (agent.login_file = none): the default login is not called signed in, whatever its
+        # program says of this machine, and no sign-in command is offered for it. The account beside it is asked as before.
+        cenv = dict(h.env, WORKROOM_CONFIG=str(cfg))
+        subprocess.run([WORKROOM, "config", "set", "agent.login_file", "none"], env=cenv, check=True, capture_output=True)
+        hid = {a["id"]: a for a in h.ok("GET", "/api/accounts")["accounts"]}
+        progs = {a["kind"]: a for a in h.ok("GET", "/api/agent-programs")["agents"]}
+        subprocess.run([WORKROOM, "config", "unset", "agent.login_file"], env=cenv, check=True, capture_output=True)
+        check(hid["claude"]["signed_in"] == "no" and hid["claude"]["sign_in_hidden"] is True and "login_file" in (hid["claude"]["sign_in_unknown_why"] or "")
+              and hid["b"]["signed_in"] == "yes" and hid["b"]["sign_in_hidden"] is False and progs["claude"]["sign_in"]["signed_in"] is False,
+              "with agent.login_file none the default login is said to give agents no sign-in, on Accounts and Agents", json.dumps(hid["claude"])[:400] + json.dumps(progs["claude"].get("sign_in"))[:200])
         os.rename(second, second.with_name("away"))
         gone = {a["id"]: a for a in h.ok("GET", "/api/accounts")["accounts"]}
         check(gone["b"]["signed_in"] == "no" and gone["b"]["sign_in_file_there"] is False and gone["claude"]["signed_in"] == "yes",
@@ -94,7 +104,8 @@ def accounts(base, others):
               "offering the account asks \"Before you start\" again, which names it and its sign-in file", text[:600])
         h.ok("POST", "/api/consent", {"hash": c["hash"]})
         kinds = next(p["kinds"] for p in h.ok("GET", "/api/state")["projects"] if p["id"] == project)
-        check(kinds == [{"word": "claude", "name": "Claude Code", "kind": "claude"}, {"word": "b", "name": "Second plan", "kind": "claude"}],
+        check(kinds == [{"word": "claude", "name": "Claude Code", "kind": "claude", "default": True, "own": True, "server": False},
+                        {"word": "b", "name": "Second plan", "kind": "claude", "default": False, "own": False, "server": False}],
               "the project offers its own agent, then the account by its id and label", str(kinds))
 
         # The Accounts page's switch: offer a login or stop, as agent.kinds; the agent every project runs is always offered.

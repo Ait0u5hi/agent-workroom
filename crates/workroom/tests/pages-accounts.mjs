@@ -68,6 +68,24 @@ try {
     "a model server added through the page is in GET /api/accounts with its address, model and context size", JSON.stringify(acc));
   await b.wait("#account-list li[data-account=llama-on-this-machine]");
   ok(/Model server on this machine/i.test(await b.text("#account-list")), "it is listed as a model server on this machine");
+  // Offering it asks "Before you start" again: the page says so at once, with no reload.
+  await b.until("!document.querySelector('#consent-banner').hidden", "the Before you start banner");
+  ok((await get("/api/state")).consent_needed === true && /No agent starts until you read/.test(await b.text("#consent-banner")),
+    "after an account is offered, the page shows that Before you start waits to be read, without a reload");
+
+  // Agents here get no sign-in of Claude Code's own login (agent.login_file is none), so the new server was made what
+  // new work runs as; the list says which one is, and another offered one can be made it with one press.
+  ok(acc.new_work_default === true && (await get("/api/accounts")).accounts.find((a) => a.id === "claude").sign_in_hidden === true,
+    "a server added while the agents' sign-in is none is made what new work runs as", JSON.stringify(acc));
+  await b.until("!!document.querySelector('#account-list li[data-account=llama-on-this-machine] [data-new-work=yes]')", "the row to say new work runs as it");
+  ok((await get("/api/accounts")).accounts.find((a) => a.id === "claude").signed_in === "no" && !/claude auth login/.test(await b.text("#account-list li[data-account=claude]")),
+    "the login agents are given none of is not called signed in, and no sign-in command is offered for it");
+  const kindsNow = (await get("/api/state")).projects.find((p) => p.id === w.project.id).kinds;
+  ok(kindsNow[0].word === "llama-on-this-machine" && kindsNow[0].default === true, "a new task lists it first", JSON.stringify(kindsNow));
+  await b.click("#account-default-claude");
+  await b.until("!!document.querySelector('#account-list li[data-account=claude] [data-new-work=yes]')", "Claude Code's own login to be what new work runs as");
+  ok(!(await get("/api/settings")).settings?.some?.((x) => x.key === "agent.default" && x.file_value) && (await get("/api/accounts")).accounts.find((a) => a.id === "claude").new_work_default === true,
+    "Use for new work on the login every project runs takes the setting out again");
 
   // A sign-in: the page shows the command and asks for no password.
   await b.click("#account-add"); await b.wait("#account-form");

@@ -53,6 +53,14 @@ fn kinds_with(named: Option<String>, id: &str, offer: bool) -> Option<Option<Str
     Some((!words.is_empty()).then(|| words.join(",")))
 }
 
+/// Why an account new work runs as by default is not taken away: the work would quietly run as another.
+fn default_named(id: &str) -> String {
+    format!(
+        "new work runs as {id} when nobody chooses (agent.default): make another the default first, on Accounts \
+         (Use for new work) or with workroom config set agent.default WORD"
+    )
+}
+
 /// One login as the list shows it, before its program is asked.
 struct Row {
     id: String,
@@ -207,17 +215,32 @@ impl Engine {
                 server: a.server.clone(),
             });
         }
+        // What new work runs as when nobody chooses: `agent.default`, else what every project runs.
+        let new_work = match now.default_word("") {
+            w if w.is_empty() => now.every.id.clone(),
+            w => w,
+        };
+        // Agents are given no sign-in of the agent every project runs (`agent.login_file = none`): its program on this
+        // machine may be signed in, but a task of it is not, and the list says so rather than what the program says.
+        let hidden = |row: &Row| row.default && now.sign_in_none && row.id == now.every.id;
         let mut out = Vec::new();
         std::thread::scope(|scope| {
             let asked: Vec<_> = rows
                 .iter()
                 .map(|row| {
                     let home = home.clone();
+                    let hidden = hidden(row);
+                    let new_work = new_work == row.id;
                     scope.spawn(move || {
                         let (said, status) = match &row.program {
                             // A local-model account has no sign-in: the program is not asked about one, which
                             // would be the default login's.
                             Some(p) if row.server.is_some() => (version(p), json!({"known": false})),
+                            Some(p) if hidden => (
+                                version(p),
+                                json!({"known": true, "signed_in": false,
+                                    "why": "the settings give agents no sign-in (agent.login_file is none), so a task that runs as this login is not signed in"}),
+                            ),
                             Some(p) => (version(p), sign_in_status(row.kind, p, &row.env)),
                             None => (
                                 Err("not found on PATH".to_string()),
@@ -292,6 +315,10 @@ impl Engine {
                             "offered": row.offered,
                             // The agent every project runs: offered always, so it has no switch.
                             "always_offered": row.always,
+                            // What new work runs as when nobody chooses (`agent.default`).
+                            "new_work_default": new_work,
+                            // Agents get no sign-in of it, whatever its program says (`agent.login_file = none`).
+                            "sign_in_hidden": hidden,
                         })
                     })
                 })
@@ -405,10 +432,16 @@ impl Engine {
                 after.put("agent.kinds", kinds.as_deref());
             }
         }
+        // New work runs as it when nobody chooses (`agent.default`), in the same write: only an offered one can be.
+        let default = offer && body["default"] == json!(true);
+        if default {
+            after.put(settings::AGENT_DEFAULT, Some(&id));
+        }
         let (account, text) = self.account_in(&after, &id)?;
         let shown = static_json(&account, &text);
         let mut detail = shown.clone();
         detail["offered"] = json!(offer);
+        detail["default"] = json!(default);
         let file = self.save_accounts(&before, &after, "settings.account.add", detail, None)?;
         let mut said = vec![format!("Account {id} saved to {}.", file.display())];
         if let Some(command) = account.sign_in_command() {
@@ -428,13 +461,16 @@ impl Engine {
             )),
             None => {}
         }
+        if default {
+            said.push("New work runs as it unless you choose another.".to_string());
+        }
         said.push(if offer {
             "It is offered for new tasks; \"Before you start\" asks you again before an agent starts.".to_string()
         } else {
             format!("A task can run as it once it is offered (agent.kinds names {id}); \"Before you start\" asks you again then.")
         });
         Ok(json!({
-            "ok": true, "account": shown, "said": said.join(" "), "offered": offer,
+            "ok": true, "account": shown, "said": said.join(" "), "offered": offer, "default": default,
             "consent_needed": self.require_consent().is_err(),
         }))
     }
@@ -535,6 +571,9 @@ impl Engine {
                 format!("{id} is the agent every project runs, so it is always offered"),
             ));
         }
+        if !offer && now.default == id {
+            return Err(no(409, default_named(id)));
+        }
         let named = Settings::load()
             .map_err(unusable)?
             .file_value("agent.kinds");
@@ -565,6 +604,12 @@ impl Engine {
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
         let before = Settings::load().map_err(unusable)?;
         let was = self.written(&before, id)?;
+        if before
+            .var("WORKROOM_AGENT_DEFAULT")
+            .is_some_and(|w| w.trim() == id)
+        {
+            return Err(no(409, default_named(id)));
+        }
         // agent.kinds as the program reads it: a list in its environment wins over the file's, and Workroom does not
         // change its own environment. Taken out of the file alone, the account would still be named, and the
         // settings refused.

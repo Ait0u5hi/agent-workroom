@@ -385,9 +385,26 @@ pub fn suggest_prefix(
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ':')
             && !w.starts_with('-')
     };
-    let prefix = match words.next().filter(|w| plain(w)) {
-        Some(sub) => format!("{program} {sub}"),
-        None => program.to_string(),
+    // A program that runs whatever code it is handed (python3, node, bash ...) is never offered alone: "python3" would
+    // let every script and every `python3 -c` through. It is offered with the one thing it runs: a module
+    // (`python3 -m unittest`) or a script (`python3 scripts/x.py`); code given on the line itself gets no prefix.
+    let path = |w: &str| {
+        !w.starts_with('-')
+            && w.chars().all(|c| {
+                c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | '@')
+            })
+    };
+    let prefix = if runs_any_code(program) {
+        match words.next()? {
+            "-m" => format!("{program} -m {}", words.next().filter(|m| path(m))?),
+            w if path(w) => format!("{program} {w}"),
+            _ => return None,
+        }
+    } else {
+        match words.next().filter(|w| plain(w)) {
+            Some(sub) => format!("{program} {sub}"),
+            None => program.to_string(),
+        }
     };
     // Asked as `decide` would be once the words are granted, with the rule on commands at "ask" (the only rule under
     // which a command is put to the person): a grant must be what lets the line through, and this one must be needed.
@@ -403,6 +420,52 @@ pub fn suggest_prefix(
         project: false,
     });
     (!by_grant(grants) && by_grant(&with)).then_some(prefix)
+}
+
+/// A program that runs any code it is handed, on its line or in a file: an interpreter, a shell, or a runner of any
+/// package (`npx`). Named by its file name, so `/usr/bin/python3` and `python3.12` are among them.
+pub fn runs_any_code(program: &str) -> bool {
+    let name = program.rsplit('/').next().unwrap_or(program);
+    let base = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    [
+        "python",
+        "pypy",
+        "node",
+        "nodejs",
+        "deno",
+        "bun",
+        "bunx",
+        "npx",
+        "uvx",
+        "pipx",
+        "bash",
+        "sh",
+        "zsh",
+        "dash",
+        "fish",
+        "ksh",
+        "perl",
+        "ruby",
+        "php",
+        "lua",
+        "luajit",
+        "rscript",
+        "pwsh",
+        "powershell",
+        "osascript",
+        "tclsh",
+        "awk",
+        "gawk",
+        "env",
+        "xargs",
+        "eval",
+        "exec",
+        "sudo",
+        "nohup",
+        "timeout",
+        "nice",
+    ]
+    .contains(&base.to_ascii_lowercase().as_str())
 }
 
 /// How Claude Code names Workroom's own message tools (`mcp::WORKROOM`).
@@ -785,9 +848,39 @@ mod tests {
             suggest_prefix("Bash", "ls -la", &[], &Rules::default()).as_deref(),
             Some("ls")
         );
-        assert_eq!(
-            suggest_prefix("Bash", "python3 scripts/x.py", &[], &Rules::default()).as_deref(),
-            Some("python3")
+        // A program that runs any code is offered with what it runs, never alone (it would let any script through).
+        for (line, offered) in [
+            ("python3 scripts/x.py", Some("python3 scripts/x.py")),
+            (
+                "python3 -m unittest discover -v",
+                Some("python3 -m unittest"),
+            ),
+            ("python3 -c 'import os'", None),
+            (
+                "/usr/bin/python3.12 -m pytest -q",
+                Some("/usr/bin/python3.12 -m pytest"),
+            ),
+            ("bash -c 'rm -rf x'", None),
+            ("bash scripts/ci.sh", Some("bash scripts/ci.sh")),
+            ("node", None),
+            ("npx prettier --check .", Some("npx prettier")),
+            ("env FOO=1 make", None),
+            (
+                "cd a && python3 -m unittest 2>&1 | tail",
+                Some("python3 -m unittest"),
+            ),
+        ] {
+            assert_eq!(
+                suggest_prefix("Bash", line, &[], &Rules::default()).as_deref(),
+                offered,
+                "{line}"
+            );
+        }
+        assert!(
+            runs_any_code("Python3")
+                && runs_any_code("/bin/sh")
+                && !runs_any_code("cargo")
+                && !runs_any_code("make")
         );
         // On a line of several commands, the one that does more than read.
         assert_eq!(
@@ -938,7 +1031,8 @@ mod tests {
         for (line, offered, strictly) in [
             // A word with a brace, a quote or a carriage return in it offers its program, and comes back.
             ("cargo run -- '{}'", Some("cargo run"), Some("cargo run")),
-            ("perl -pe 's/a/b/' {x}", Some("perl"), Some("perl")),
+            // perl runs the code it is given on the line: no words could allow only this.
+            ("perl -pe 's/a/b/' {x}", None, None),
             ("cargo run -- '\r'", Some("cargo run"), Some("cargo run")),
             ("cargo run -- a '}' b", Some("cargo run"), Some("cargo run")),
             // One command with a redirection that this check reads through.
