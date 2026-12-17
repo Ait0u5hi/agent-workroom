@@ -95,8 +95,9 @@ With `needs_reply` and `wait_seconds`, `send_message` waits for the answer and g
 marked as the other agent's words, so the asking agent can carry on in the same turn. The answer starts no turn of its
 own. The wait ends sooner when the other agent waits for you (a permission request, or a step that asks you), when
 its item has ended, when its turn ends without an answer, or when it could not start on the message. An answer that
-comes after the wait is given as any message is. Two agents never wait for each other: an agent whose recipient
-already waits for its answer is told to answer that first.
+comes after the wait is given as any message is. Agents never wait for each other in a ring: an agent whose
+recipient already waits for its answer, itself or through other agents each waiting for the next, is not kept waiting,
+and is told which message to answer first.
 
 A wait is at most 300 seconds for Claude Code, which Workroom tells to give the call 330 seconds (its own limit for
 a server over HTTP is 60 seconds otherwise). For a program that speaks the Agent Client Protocol it is at most 50

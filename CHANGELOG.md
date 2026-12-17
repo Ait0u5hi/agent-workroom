@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Messages: two agents that ask each other with `wait_seconds` at the same moment, or three or more that ask round
+  in a ring, no longer all wait to the end of their waits; the call that would close the ring comes back at once.
 - Messages: two `send_message` calls of one agent that wait for answers side by side no longer undo each other; the
   first to end left the other's answer to go into the turn instead of to its call.
 - An account added on the Accounts page is offered for new tasks at once, as most tools list a login once it is added;

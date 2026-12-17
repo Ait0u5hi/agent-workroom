@@ -86,24 +86,68 @@ impl Awaiting {
         self.0.contains_key(&(task, asked))
     }
 
-    /// A call of item `from` waits for item `to`'s answer to message `asked`.
-    fn begin(&mut self, from: i64, asked: i64, to: i64) {
+    /// A call of item `from` waits for item `to`'s answer to message `asked`, unless `to` already waits, itself or
+    /// through other items each waiting for the next, for `from`: then each would wait for another for good, and
+    /// the call does not wait. The ring is given back, from `to` to the item that waits for `from`, each item with
+    /// the message it waits on. One look and the entry under one lock, so two calls that would close a ring at the
+    /// same time cannot both wait.
+    fn begin(&mut self, from: i64, asked: i64, to: i64) -> Result<(), Vec<(i64, i64)>> {
+        if let Some(ring) = self.path(to, from) {
+            return Err(ring);
+        }
         self.0.insert((from, asked), to);
+        Ok(())
+    }
+
+    /// The items `start` waits for, through any number of others, up to `goal`: each with the message it waits on.
+    fn path(&self, start: i64, goal: i64) -> Option<Vec<(i64, i64)>> {
+        let mut seen = HashSet::from([start]);
+        let mut todo = vec![(start, Vec::new())];
+        while let Some((item, path)) = todo.pop() {
+            let mut next: Vec<_> = self
+                .0
+                .iter()
+                .filter(|((t, _), _)| *t == item)
+                .map(|((_, asked), to)| (*asked, *to))
+                .collect();
+            next.sort_unstable();
+            for (asked, to) in next {
+                let mut further = path.clone();
+                further.push((item, asked));
+                if to == goal {
+                    return Some(further);
+                }
+                if seen.insert(to) {
+                    todo.push((to, further));
+                }
+            }
+        }
+        None
     }
 
     /// That call has stopped waiting. Another call of the same item still waits.
     fn end(&mut self, from: i64, asked: i64) {
         self.0.remove(&(from, asked));
     }
+}
 
-    /// A message item `task` waits on that asked item `of`, if any.
-    fn asked_of(&self, task: i64, of: i64) -> Option<i64> {
-        self.0
-            .iter()
-            .filter(|((t, _), to)| *t == task && **to == of)
-            .map(|((_, asked), _)| *asked)
-            .min()
+/// Why a call does not wait for item `to`'s answer: `to` waits, itself or through the items of `ring`, for the
+/// caller's answer to the last item's message, which the caller can answer at once.
+fn not_waited(to: i64, ring: &[(i64, i64)]) -> String {
+    let Some(&(last, asked)) = ring.last() else {
+        return format!("not waited: item {to}'s agent waits for you");
+    };
+    if ring.len() == 1 {
+        return format!(
+            "not waited: item {to}'s agent itself waits for your answer to its message {asked}; answer it with reply_to={asked}"
+        );
     }
+    let through: Vec<String> = ring[1..].iter().map(|(t, _)| format!("item {t}")).collect();
+    format!(
+        "not waited: item {to}'s agent waits for {}, whose agent waits for your answer to its message {asked}; each \
+         would wait for the next for good. Answer item {last}'s message with reply_to={asked} first",
+        through.join(", which waits for ")
+    )
 }
 
 /// Who is calling: the session's task and its running turn, and the agent at work in it.
@@ -702,14 +746,11 @@ impl Engine {
         to: i64,
         wait: i64,
     ) -> (Option<String>, String) {
-        // The recipient waits for the caller: neither may wait for the other.
-        let theirs = lock(&self.awaiting).asked_of(to, caller.task_id);
-        if let Some(asked) = theirs {
-            return (None, format!(
-                "not waited: item {to}'s agent itself waits for your answer to its message {asked}; answer it with reply_to={asked}"
-            ));
+        // The recipient waits for the caller, itself or through others: none may wait for another for good.
+        let begun = lock(&self.awaiting).begin(caller.task_id, id, to);
+        if let Err(ring) = begun {
+            return (None, not_waited(to, &ring));
         }
-        lock(&self.awaiting).begin(caller.task_id, id, to);
         let out = self.wait_loop(caller, id, to, wait);
         lock(&self.awaiting).end(caller.task_id, id);
         // An answer that came as the wait ended is not lost: it waits for the caller's next step or turn.
@@ -1455,16 +1496,52 @@ mod tests {
     #[test]
     fn two_waiting_calls_of_one_item_are_kept_apart() {
         let mut awaiting = Awaiting::default();
-        awaiting.begin(1, 10, 2);
-        awaiting.begin(1, 11, 3);
+        awaiting.begin(1, 10, 2).unwrap();
+        awaiting.begin(1, 11, 3).unwrap();
         assert!(awaiting.awaits(1, 10) && awaiting.awaits(1, 11));
         awaiting.end(1, 10);
         assert!(!awaiting.awaits(1, 10));
         assert!(awaiting.awaits(1, 11), "the other call still waits");
-        assert_eq!(awaiting.asked_of(1, 3), Some(11));
-        assert_eq!(awaiting.asked_of(1, 2), None);
         awaiting.end(1, 11);
         assert!(!awaiting.awaits(1, 11));
+    }
+
+    /// Items that would each wait for the next for good: two that ask each other, and a ring of three or more. The
+    /// one call that would close the ring does not wait, and is told whose message to answer.
+    #[test]
+    fn no_call_waits_in_a_ring_of_waiting_items() {
+        let mut awaiting = Awaiting::default();
+        awaiting.begin(1, 10, 2).unwrap();
+        assert_eq!(awaiting.begin(2, 20, 1), Err(vec![(1, 10)]));
+        assert!(!awaiting.awaits(2, 20));
+        let said = not_waited(1, &[(1, 10)]);
+        assert!(
+            said.contains("itself waits for your answer to its message 10")
+                && said.contains("reply_to=10")
+        );
+        // 1 waits for 2, 2 for 3: 3 may not wait for 1.
+        awaiting.begin(2, 21, 3).unwrap();
+        let ring = awaiting.begin(3, 30, 1).unwrap_err();
+        assert_eq!(ring, vec![(1, 10), (2, 21)]);
+        let said = not_waited(1, &ring);
+        assert!(
+            said.contains("waits for item 2, whose agent waits for your answer to its message 21")
+                && said.contains("reply_to=21"),
+            "{said}"
+        );
+        // Four long, through a branch: 1 also waits for 4, which waits for 5.
+        awaiting.begin(1, 11, 4).unwrap();
+        awaiting.begin(4, 40, 5).unwrap();
+        assert_eq!(
+            awaiting.begin(5, 50, 1).unwrap_err(),
+            vec![(1, 11), (4, 40)]
+        );
+        // Not a ring: 3 may wait for 5, and 6 for anyone.
+        awaiting.begin(3, 31, 5).unwrap();
+        awaiting.begin(6, 60, 1).unwrap();
+        // Once 2 stops waiting for 3, 3 may wait for 1.
+        awaiting.end(2, 21);
+        awaiting.begin(3, 32, 1).unwrap();
     }
 
     #[test]
