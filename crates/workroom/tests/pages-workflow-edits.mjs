@@ -96,5 +96,24 @@ try {
     await b.wait("[data-outcome=go-on]", 5000);
     ok(true, "a word of letters and dashes is taken");
   });
+  await part("a value before a comment", async () => {
+    // A value written where a key had none but a comment: a space is kept between them, or both would be read as the value.
+    await fresh("value-comment");
+    await b.tap("#wf-tab-text");
+    await b.wait("#wf-text");
+    await b.type("#wf-text", (await view("value-comment")).text.replace("    name: Check\n", "    name:   # named later\n"));
+    await sleep(600);
+    await b.tap("#wf-tab-graph");
+    await b.wait(node("check"));
+    await b.evaluate(`document.querySelector(${JSON.stringify(node("check"))}).click()`);
+    await b.wait("#wf-step-name");
+    await fill("#wf-step-name", "Checking");
+    await sleep(300);
+    await b.click("#wf-save");
+    await saved().catch(() => {});
+    const vc = await view("value-comment");
+    ok(vc.workflow?.steps.find((s) => s.id === "check")?.name === "Checking" && vc.text.includes("name:   Checking # named later"),
+      "a name given in the panel to a key with only a comment keeps the comment apart", vc.text);
+  });
 } catch (e) { await w.done(e); }
 await w.done();

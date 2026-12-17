@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Workflows: a value set from the graph on a line that had no value but a comment (`name:   # later`) is kept
+  apart from the comment. It was written against it (`Checking# later`), which reads as one value.
 - Workflows: renaming an outcome in a step's panel takes the words the program takes: a lower-case letter, then
   lower-case letters, digits and dashes, 40 at most. It took `_` and any length, and the file was then refused.
 - Workflows: a check of the text that comes back after a later change is dropped. It put back the steps as they

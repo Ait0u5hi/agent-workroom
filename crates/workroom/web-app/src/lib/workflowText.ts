@@ -149,10 +149,13 @@ function item(lines: string[], id: string): Item {
   return it;
 }
 
+// The value of a key replaced, its comment kept. A key written with no value but a comment (`agent:  # later`) gets a
+// space between the new value and the comment: `reviewer# later` would be read as one value.
 function setValue(lines: string[], e: Entry, v: string) {
   const l = lines[e.line];
   const gap = e.kv.valueAt === l.length && !l.endsWith(" ") ? " " : "";
-  lines.splice(e.line, e.end - e.line, l.slice(0, e.kv.valueAt) + gap + v + e.kv.tail);
+  const sep = e.kv.tail && !/^\s/.test(e.kv.tail) ? " " : "";
+  lines.splice(e.line, e.end - e.line, l.slice(0, e.kv.valueAt) + gap + v + sep + e.kv.tail);
 }
 
 function setTopLine(lines: string[], key: string, v: string) {
@@ -258,7 +261,7 @@ function textOp(lines: string[], o: Op) {
       if (!e) { lines.splice(lastContent(lines, it) + 1, 0, `${pad(it.keyIndent)}outcomes:`, `${pad(it.keyIndent + 2)}${scalar(o.word)}: ${scalar(o.to)}`); return; }
       const c = children(lines, e);
       const hit = c.list.find((k) => k.key === o.word);
-      if (hit) { const l = lines[hit.line]; lines[hit.line] = l.slice(0, hit.kv.valueAt) + scalar(o.to) + hit.kv.tail; return; }
+      if (hit) { setValue(lines, { key: hit.key, line: hit.line, end: hit.line + 1, kv: hit.kv }, scalar(o.to)); return; }
       if (e.kv.value === "{}") lines[e.line] = lines[e.line].slice(0, e.kv.valueAt).trimEnd() + e.kv.tail.replace(/^\s*$/, "");
       const at = c.list.length ? c.list[c.list.length - 1].line + 1 : e.line + 1;
       lines.splice(at, 0, `${pad(c.indent >= 0 ? c.indent : it.keyIndent + 2)}${scalar(o.word)}: ${scalar(o.to)}`);
