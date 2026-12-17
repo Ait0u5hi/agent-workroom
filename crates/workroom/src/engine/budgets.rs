@@ -18,7 +18,8 @@
 //!   through in the period (`budget.allow`; each turn that uses one writes `budget.pass`), or the person raises
 //!   the limit. An allowed turn is used only by a turn that is made: one let through that then cannot start (its
 //!   sandbox cannot be made) keeps it, and writes no `budget.pass` or warning; one that is made and whose program
-//!   never starts (the meter's `not_started`) gives it back, with `budget.return` beside its `budget.pass`. Workroom never raises one, and never moves work to another account because one is used up.
+//!   never starts (the meter's `not_started`) gives it back, with `budget.return` beside its `budget.pass`. Workroom never raises one, and never moves work to another account because one is used up
+//!   (only an account's own usage limit can, and only with `agent.fallback`: `rest.rs`).
 //! - **A command of a workflow is not a turn**: `run_command` calls no model, so no budget counts it, not one in
 //!   `turns` either.
 //!

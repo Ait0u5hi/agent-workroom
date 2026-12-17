@@ -17,6 +17,7 @@ export const SETTING_WORDS: Record<string, [string, string, string]> = {
   "rules.other_tools": ["rules", "Other tools", "Anything else an agent asks to use."],
   home: ["advanced", "Data folder", "Workroom's own data, one folder for all projects in the usual place on Linux: each task's working copy, the record of what happened, and its database."],
   "agent.kind": ["agent", "Kind of agent", "Which agent program runs, and how Workroom talks to it."],
+  "agent.fallback": ["agent", "Accounts to go on with at a usage limit", "In order. An item whose account reached its usage limit goes on with the next one that is free, in a new conversation in the same work. None: it waits for the reset."],
   "agent.kinds": ["agent", "More agents to choose for a task", "Each one a person may pick in a new task instead, with its own sign-in and network list. Its program must be installed."],
   "agent.args": ["agent", "Words that start its ACP mode", "For an agent that speaks ACP. Split at spaces."],
   "intake.schedules": ["general", "Schedules", "Whether the schedules written in workflow files make items by themselves on this machine."],

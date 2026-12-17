@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `agent.fallback` lists accounts in order. An item whose account reaches its usage limit goes on at once with the
+  next account of the list that does not rest, in a new conversation in the same work, and the record and the item
+  say so. Off by default, when an item waits for its account's reset. This reverses "Workroom never moves work
+  between accounts" for that one case, which you set up.
 - Workflows and Agents: a workflow made or removed, or an agent saved or removed, after you went to another page
   while it was being done, no longer takes you back to it, nor writes over the address you went to.
 - A link to a workflow or agent of another organization keeps it open when the organization this browser had chosen

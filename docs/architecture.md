@@ -93,8 +93,9 @@ own command in their own terminal, and to ask "am I signed in?" Workroom sets th
 (`CLAUDE_CONFIG_DIR`, `COPILOT_HOME`) for that one run of the program. A task runs as the account it was made for or
 not at all: its sandbox is shown that account's sign-in file, in the same place and behind the same wall as the default
 login's, and a task whose account is gone does not start with another login. Every agent, whichever account it runs
-as, is refused a tool folder or a read-only bind (`agent.extra_ro`) that holds or lies in any account's login folder. And Workroom never moves or spreads work
-between accounts by itself. A login folder is checked by its name and by where links lead (inside the home folder,
+as, is refused a tool folder or a read-only bind (`agent.extra_ro`) that holds or lies in any account's login folder. And Workroom moves work between accounts only
+where the person listed accounts to go on with when one reaches its usage limit (`agent.fallback`, off by default),
+and spreads no work otherwise. A login folder is checked by its name and by where links lead (inside the home folder,
 outside the data folder and every project), not by looking into it; the same holds the other way round, so a folder
 that holds or lies in a login folder is not added as a project or started with git, and an account written by hand
 into a project Workroom knows leaves the settings file unused. Named agents (`agent_files.rs`) are Markdown files in
