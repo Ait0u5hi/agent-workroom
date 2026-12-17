@@ -77,6 +77,15 @@ pub fn id_ok(id: &str) -> Result<(), String> {
             "{id:?} is not a tool's id: lower-case letters, digits and dashes, at most {MAX_ID}"
         ));
     }
+    if id == WORKROOM {
+        // A tool of this name was the person's own before Workroom took the name for its message tools: say how to
+        // move it, not only that the name is taken.
+        return Err(format!(
+            "{id:?} is the name of Workroom's own server now (its tools for messages between agents); give your tool \
+             another id: rename its table in the settings file (as [mcp.{id}-tools]) and the id in the tools list of \
+             each agent file that names it"
+        ));
+    }
     if RESERVED.contains(&id) {
         return Err(format!(
             "{id:?} is a name the agent program or Workroom keeps for a server of its own; give another id"
@@ -521,12 +530,21 @@ mod tests {
         ] {
             assert!(id_ok(id).is_err(), "{id:?}");
         }
-        for id in RESERVED {
+        for id in RESERVED.iter().filter(|id| **id != WORKROOM) {
             assert!(
                 id_ok(id).unwrap_err().contains("keeps for a server"),
                 "{id}"
             );
         }
+        // A tool of the person's that had Workroom's name is told how to move.
+        let why = id_ok(WORKROOM).unwrap_err();
+        assert!(
+            why.contains("Workroom's own server")
+                && why.contains("rename its table")
+                && why.contains("[mcp.workroom-tools]")
+                && why.contains("tools list of each agent file"),
+            "{why}"
+        );
     }
 
     #[test]

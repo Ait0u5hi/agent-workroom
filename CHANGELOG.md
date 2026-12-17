@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Upgrading: a tool of your own named `workroom` (`[mcp.workroom]`) must be renamed, since Workroom's message tools
+  take that name. The settings file is refused until it is, and the refusal now says how: rename the table (as
+  `[mcp.workroom-tools]`) and the id in the `tools` list of each agent file that names it.
 - The sandbox listens on `127.0.0.1:8081` only when its agent has the message tools, which are reached there. Before,
   every sandbox with a way out took the port, so a program the agent ran could not listen on it even with messages
   off. `workroom-fence` has `--workroom-port` for it.

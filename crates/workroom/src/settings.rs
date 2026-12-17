@@ -3728,6 +3728,11 @@ mod tests {
                 "[mcp.workspace]\ncommand = \"/opt/x\"\n",
                 "keeps for a server of its own",
             ),
+            // A tool of this name from before Workroom took it: the refusal says how to rename it.
+            (
+                "[mcp.workroom]\ncommand = \"/opt/x\"\n",
+                "[mcp.workroom]: \"workroom\" is the name of Workroom's own server now",
+            ),
             (
                 "[mcp.docs]\ncommand = \"/opt/x\"\nheaders = { Authorization = \"x\" }\n",
                 "no place for a key or a header",
