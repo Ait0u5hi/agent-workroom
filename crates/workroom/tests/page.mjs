@@ -72,7 +72,7 @@ try {
   // Settings: seen and changed on the page, saved to the file, used without a restart.
   fs.mkdirSync(`${base}/tools/bin`, { recursive: true });
   await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
-  ok(await b.evaluate("document.querySelectorAll('#settings .setting:not([data-key^=\"browser.\"])').length") === 20 && /given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "the Settings panel lists every setting and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));
+  ok(await b.evaluate("document.querySelectorAll('#settings .setting:not([data-key^=\"browser.\"])').length") === 21 && /given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "the Settings panel lists every setting and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));
   ok(await b.evaluate("!document.querySelector('[data-key=home] input')"), "the data folder is not changed from the page");
   ok(await b.evaluate("[...document.querySelectorAll('#settings-nav [data-section]')].map((x) => x.textContent.replace(/\\d+$/, '')).join(',')") === "General,Agent,Network,Rules,Files and projects"
     && await b.evaluate("document.querySelectorAll('#settings .settings-sec:not([hidden])').length") === 1, "Settings is in sections, one shown at a time", await b.text("#settings-nav"));

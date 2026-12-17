@@ -107,7 +107,7 @@ use agent::mcp::McpServer;
 use toml_edit::{value, Array, DocumentMut, InlineTable, Item, Table};
 
 /// Every setting: its key in the file, the environment variable that wins over it, and what it is.
-pub const KEYS: [(&str, &str, &str); 20] = [
+pub const KEYS: [(&str, &str, &str); 21] = [
     (
         "home",
         "WORKROOM_HOME",
@@ -174,6 +174,11 @@ pub const KEYS: [(&str, &str, &str); 20] = [
         "how many minutes an agent's turn may go without a word from its program before Workroom ends it; time it waits for your answer does not count (default 30; 0: never)",
     ),
     (
+        BACKUP_KEEP,
+        "WORKROOM_BACKUP_KEEP",
+        "how many daily backups of Workroom's own data (its database, the record, the settings folder, keys) to keep in the backups folder of the data folder (default 7; 0: none are made)",
+    ),
+    (
         "rules.edits",
         "WORKROOM_RULES_EDITS",
         "when an agent asks to change a file: allow, ask or deny (default ask)",
@@ -237,6 +242,13 @@ pub const QUIET_MINUTES: &str = "agent.quiet_minutes";
 pub const QUIET_MINUTES_DEFAULT: u64 = 30;
 /// The most it may be: a day.
 pub const QUIET_MINUTES_MOST: u64 = 24 * 60;
+
+/// How many daily backups of Workroom's own data are kept ([`Settings::backup_keep`], `backup.rs`); 0 makes none.
+pub const BACKUP_KEEP: &str = "backup.keep";
+/// What [`BACKUP_KEEP`] is when it is not set: a week.
+pub const BACKUP_KEEP_DEFAULT: usize = 7;
+/// The most it may be: a year of days.
+pub const BACKUP_KEEP_MOST: usize = 366;
 
 /// Whether the schedules of workflow files fire. Off unless the person turns it on, on this machine: an
 /// organization's folder that was copied here starts nothing by being here.
@@ -380,8 +392,9 @@ const MCP: &str = "mcp";
 pub const MCP_KEYS: [&str; 4] = ["command", "args", "env", "url"];
 
 /// Settings whose empty value means the default, not none.
-const EMPTY_IS_DEFAULT: [&str; 13] = [
+const EMPTY_IS_DEFAULT: [&str; 14] = [
     QUIET_MINUTES,
+    BACKUP_KEEP,
     INTAKE_SCHEDULES,
     MESSAGES_REACH,
     INTAKE_HOOKS_START,
@@ -1169,6 +1182,19 @@ impl Settings {
         minutes * 60
     }
 
+    /// How many daily backups to keep, 0 for none ([`BACKUP_KEEP`]). A value the file check would refuse reads as
+    /// the default.
+    pub fn backup_keep(&self) -> usize {
+        match self.get(BACKUP_KEEP).map(|(v, _)| v) {
+            Some(v) if !v.is_empty() => v
+                .parse::<usize>()
+                .ok()
+                .filter(|n| *n <= BACKUP_KEEP_MOST)
+                .unwrap_or(BACKUP_KEEP_DEFAULT),
+            _ => BACKUP_KEEP_DEFAULT,
+        }
+    }
+
     /// Which agents an agent may message: `project`, `family` or `off` ([`MESSAGES_REACH`]). A word that is not one
     /// of them is refused where the file is checked; here it reads as `off`, the narrowest.
     pub fn messages_reach(&self) -> &'static str {
@@ -1671,6 +1697,14 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
                 "{QUIET_MINUTES} is a whole number of minutes from 0 (never) to {QUIET_MINUTES_MOST}, not {m:?}"
             ))?;
     }
+    if let Some(n) = pick(BACKUP_KEEP).filter(|n| !n.is_empty()) {
+        n.parse::<usize>()
+            .ok()
+            .filter(|n| *n <= BACKUP_KEEP_MOST)
+            .ok_or(format!(
+                "{BACKUP_KEEP} is a whole number of backups from 0 (none) to {BACKUP_KEEP_MOST}, not {n:?}"
+            ))?;
+    }
     for (key, words) in [
         (INTAKE_SCHEDULES, ["off", "on"]),
         (INTAKE_HOOKS_START, ["wait", "run"]),
@@ -2010,6 +2044,8 @@ pub struct Agents {
     pub messages_reach: &'static str,
     /// `agent.quiet_minutes`, in seconds: how long a turn may go without a line from its agent; 0 for never.
     pub quiet_secs: u64,
+    /// `backup.keep`: how many daily backups are kept; 0 makes none.
+    pub backup_keep: usize,
     /// The accounts an item moves along when its account reaches its usage limit ([`FALLBACK`]).
     pub fallback: Vec<String>,
     /// The tools (MCP servers) of the settings file, which a named agent names by their ids.
@@ -2057,6 +2093,7 @@ impl Agents {
             hooks_run: settings.hooks_run(),
             messages_reach: settings.messages_reach(),
             quiet_secs: settings.quiet_secs(),
+            backup_keep: settings.backup_keep(),
             fallback: settings.fallback(),
             orgs,
             every,
@@ -4285,6 +4322,7 @@ mod tests {
             hooks_run: false,
             messages_reach: "project",
             quiet_secs: QUIET_MINUTES_DEFAULT * 60,
+            backup_keep: BACKUP_KEEP_DEFAULT,
             fallback: Vec::new(),
             mcp: vec![],
             sign_in_none: false,

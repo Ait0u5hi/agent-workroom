@@ -2,6 +2,7 @@
 
 mod agent_files;
 mod api;
+mod backup;
 mod budgets;
 mod consent;
 mod cron;

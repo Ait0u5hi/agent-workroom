@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Workroom backs up its own data once a day, soon after a start when no backup is a day old: its database (a
+  consistent copy, `VACUUM INTO`), the record (taken at the same moment), the keys it keeps and the settings folder,
+  into `backups/YYYYMMDD-HHMMSS` of the data folder, readable by you only. The newest 7 are kept; `backup.keep` says
+  how many, and `0` turns them off. A backup is a data folder of its own, so `workroom record verify --home` checks it.
+  It is on the same disk: copy the folder elsewhere to guard against losing the disk.
 - The page's record check, every 20 seconds, works out only the entries added since the last check that found the
   record intact, when every earlier byte and anchor is unchanged; otherwise it checks everything, as before. Its answer
   is the same either way. At 100,000 entries a check took about a second and held writes back meanwhile.

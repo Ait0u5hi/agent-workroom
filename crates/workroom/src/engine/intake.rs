@@ -203,6 +203,8 @@ impl Engine {
                     // A turn that its account's usage limit cut starts again once the limit has reset.
                     engine.resume_tick(now());
                     engine.schedules_tick(clock());
+                    // The daily backup, on the same clock (which the flow check can move).
+                    engine.backup_tick(clock());
                 }));
                 if ran.is_err() {
                     eprintln!("workroom: a look at the schedules failed; the next one is tried");
