@@ -8,7 +8,8 @@ import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { live, type LiveEvent } from "../live";
 import { queryClient } from "../lib/query";
-import { agentName, CHAT_IDLE, CHECK_WORDS, failWords, hm, isHeld, isResting, money, restWords, short, seconds, stageOf, STATE_WORDS, turnFailed } from "../lib/words";
+import { agentName, failWords, hm, isResting, money, short, seconds, stageOf, turnFailed } from "../lib/words";
+import { CheckPill, StatePill } from "./pills";
 import { PermissionCard, QuestionCard } from "./Asks";
 import { chatView, reportOf, steersIn } from "./chatView";
 import { BlockView } from "./Conversation";
@@ -26,19 +27,6 @@ import { useConfirm } from "@/components/workbench/confirm";
 
 export type Tab = "session" | "changes" | "record" | "messages";
 
-export function StatePill({ task, id }: { task: any; id?: string }) {
-  if (task.pending > 0) return <span id={id} className="pill bad">needs your answer</span>;
-  if (isResting(task)) return <span id={id} className="pill info" title="Its account reached its usage limit; Workroom starts the cut turn again by itself then">{restWords(task)}</span>;
-  if (turnFailed(task)) return <span id={id} className="pill bad" title={task.last_turn.outcome ?? ""}>turn failed</span>;
-  if (isHeld(task)) return <span id={id} className="pill warn">waits to be let in</span>;
-  const [word, cls] = task.chat && task.state === "idle" ? CHAT_IDLE : STATE_WORDS[task.state] ?? [task.state, ""];
-  return <span id={id} className={`pill ${cls} ${task.state === "working" ? "live" : ""}`}>{word}</span>;
-}
-export function CheckPill({ c, title }: { c: any; title?: string }) {
-  if (!c) return null;
-  const [text, cls] = CHECK_WORDS[c.state] ?? [`check: ${c.state}`, ""];
-  return <span className={`pill ${c.current || c.state === "running" ? cls : ""}`} title={title ?? (c.current ? "on the commit the task is at" : "on an earlier commit")}>{c.current || c.state === "running" ? text : `${text} (earlier commit)`}</span>;
-}
 
 // The task, and every event of it the page has seen: what /api/tasks/:id said, and what came live since.
 function useTask(id: number) {

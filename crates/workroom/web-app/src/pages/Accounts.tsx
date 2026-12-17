@@ -8,7 +8,8 @@ import { useAccounts, useAgentPrograms, useAgentsOf, type NamedAgent as Named, t
 import type { Account, Quota } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
-import { ConsentNote, ListCard, Pill, ProblemNote, RowMenu, restEnds, when, whole } from "./accounts-shared";
+import { ConsentNote, ListCard, ProblemNote, RowMenu, restEnds, when, whole } from "./accounts-shared";
+import { Pill } from "@/components/app/pill";
 import { CopyText } from "@/components/app/copy";
 import { Field, FormDialog, NAME_FIRST, Refusal, Segmented, TextInput } from "@/components/app/form";
 import { send } from "@/lib/api";

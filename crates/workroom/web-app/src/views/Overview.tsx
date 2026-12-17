@@ -15,7 +15,7 @@ import { actionWords, whoWords } from "../lib/recordWords";
 import { AskNew, AskWrites, COMMAND_TOOLS, useAnswer } from "../task/Asks";
 import { taskAgentName } from "../task/chatView";
 import { stepWords } from "../task/conversation";
-import { CheckPill, StatePill } from "../task/TaskView";
+import { CheckPill, StatePill } from "../task/pills";
 import { toast } from "../shell/toast";
 import { openTask } from "../shell/Shell";
 import { openProjectDialog } from "./AddProject";

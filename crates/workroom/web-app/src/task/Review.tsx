@@ -6,7 +6,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { seconds, short } from "../lib/words";
-import { CheckPill } from "./TaskView";
+import { CheckPill } from "./pills";
 import { Markdown } from "../lib/Markdown";
 import { useVerified } from "../shell/record";
 

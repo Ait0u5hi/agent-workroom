@@ -24,6 +24,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { NAME_FIRST } from "@/components/app/form";
 import { CopyText } from "@/components/app/copy";
+import { Pill, type Tone } from "@/components/app/pill";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { useOrgPlace } from "../lib/org";
@@ -83,16 +84,10 @@ function readyOf(a: { kind: string; account: string }, accounts: any[] | undefin
   if (acct.signed_in === "no") return { tone: "warn", words: "Not signed in", why: `Sign it in: ${acct.sign_in_command}` };
   return { tone: "quiet", words: "Sign-in not known", why: acct.sign_in_unknown_why ?? "The program cannot say; a turn says if its sign-in does not work." };
 }
+const READY_TONE: Record<Ready["tone"], Tone> = { ok: "green", warn: "amber", bad: "red", quiet: "muted" };
 function ReadyChip({ r, className }: { r: Ready | null; className?: string }) {
   if (!r) return <span role="status" aria-busy="true" className={cn("h-5 w-16 animate-pulse rounded-full bg-muted", className)}><span className="sr-only">Asking whether it is signed in…</span></span>;
-  const Ic = r.tone === "ok" ? Check : r.tone === "quiet" ? CircleDashed : AlertTriangle;
-  return (
-    <span title={r.why} className={cn("ag-ready inline-flex flex-none items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap",
-      r.tone === "ok" && "bg-wb-s-green-bg text-wb-s-green", r.tone === "warn" && "bg-wb-s-amber-bg text-wb-s-amber",
-      r.tone === "bad" && "bg-destructive/10 text-destructive", r.tone === "quiet" && "bg-muted font-medium text-muted-foreground", className)}>
-      <Ic className="size-3" aria-hidden />{r.words}
-    </span>
-  );
+  return <Pill tone={READY_TONE[r.tone]} title={r.why} className={cn("ag-ready", className)} icon={r.tone === "ok" ? Check : r.tone === "quiet" ? CircleDashed : AlertTriangle}>{r.words}</Pill>;
 }
 
 // ------------------------------------------------------------------ the list

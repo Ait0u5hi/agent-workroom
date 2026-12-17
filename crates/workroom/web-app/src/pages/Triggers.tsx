@@ -18,7 +18,8 @@ import { useWorkflows, useWorkflowsLive, workflowPlace } from "@/lib/workflows";
 import { toast } from "@/shell/toast";
 import { openSettings } from "@/views/Settings";
 import { Page } from "./Page";
-import { ListCard, Pill, RowMenu, when, whole } from "./accounts-shared";
+import { ListCard, RowMenu, when, whole } from "./accounts-shared";
+import { Pill } from "@/components/app/pill";
 import { CopyText } from "@/components/app/copy";
 import { Field, FormDialog, Refusal, TextInput } from "@/components/app/form";
 

@@ -8,7 +8,8 @@ import { useOrgs } from "@/lib/org";
 import { useAccounts, useBudgets, type Budget, type BudgetStatus as Status } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
-import { compact, dollars, ListCard, Pill, ProblemNote, RowMenu, whole } from "./accounts-shared";
+import { compact, dollars, ListCard, ProblemNote, RowMenu, whole } from "./accounts-shared";
+import { Pill } from "@/components/app/pill";
 import { Field, FormDialog, Refusal, Segmented, TextInput } from "@/components/app/form";
 
 // Usage and budgets: what the meter holds, added up (GET /api/usage), and the limits checked before each turn

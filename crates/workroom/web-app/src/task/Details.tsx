@@ -2,7 +2,8 @@
 // phone it opens over the task from Info.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { ReactNode } from "react";
-import { CHAT_IDLE, CHECK_WORDS, isResting, local, money, restWords, short, stageOf, turnFailed } from "../lib/words";
+import { CHECK_WORDS, local, money, restWords, short, stageOf } from "../lib/words";
+import { StatePill } from "./pills";
 import { CHAT_WORDS } from "../lib/chats";
 import { runsAsName, taskAgentName } from "./chatView";
 import type { DiffFile } from "./Review";
@@ -43,11 +44,7 @@ export function Details({ v, st, files, diffPending, fileCount, onClose, childre
   const fence: string[] = [...v.events].reverse().find((e: any) => e.kind === "note" && /^Sandbox ready/.test(e.data?.text ?? ""))?.data?.lines ?? [];
   const sees = fence.find((l) => /sees/.test(l));
   const chat = !!v.chat;
-  const [word, cls] = chat && task.state === "idle" ? CHAT_IDLE : ({ new: ["not started", ""], working: ["agent working", "info"], idle: ["ready for you", "warn"], merged: ["finished", "ok"], discarded: ["discarded", ""] } as Record<string, [string, string]>)[task.state] ?? [task.state, ""];
-  const pill = pending > 0 ? <span className="pill bad">needs your answer</span>
-    : isResting(task) ? <span className="pill info">{restWords(task)}</span>
-    : turnFailed(task) ? <span className="pill bad" title={task.last_turn.outcome ?? ""}>turn failed</span>
-    : <span className={`pill ${cls} ${task.state === "working" ? "live" : ""}`}>{word}</span>;
+  const pill = <StatePill task={{ ...task, pending }} />;
   const c = v.check;
   return (
     <aside id="details" className="details" aria-label="Details of this task">

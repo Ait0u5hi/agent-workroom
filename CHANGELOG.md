@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A held item's Details say "waits to be let in", as its head does, not "not started". The state pills of Accounts,
+  Agents, Usage and budgets, Tools, Triggers and an item's messages are drawn alike, in the theme's status colours.
 - Every copy button (a sign-in or install command, a webhook's address or key) says "Copied the …" in a toast, and
   says so when the browser refuses to copy; on Agents a refusal was silent.
 - The dialogs for a new organization, a new team chat, a new workflow, using a workflow for a project and a step's

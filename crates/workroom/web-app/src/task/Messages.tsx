@@ -10,6 +10,7 @@ import { useConfirm } from "@/components/workbench/confirm";
 import { EmptyState } from "@/components/workbench/empty-state";
 import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
 import { cn } from "@/lib/utils";
+import { Pill, type Tone } from "@/components/app/pill";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { queryClient } from "../lib/query";
@@ -25,11 +26,11 @@ export type Peer = { item: number; title: string; step: string; agent: string; w
 type Box = { messages: Message[]; held: number; waiting: number; reach: string; peers: Peer[] };
 
 // Each state in the person's words, and how it looks. Held is the one that waits on the person.
-export const MESSAGE_STATES: Record<string, [string, string, string]> = {
-  waiting: ["waiting", "Kept until its agent's next turn, or until it reads its messages", "bg-muted text-muted-foreground"],
-  delivered: ["delivered", "Given to the agent", "bg-wb-s-green-bg text-wb-s-green"],
-  held: ["held for you", "Kept, not given: it waits for you to release or drop it", "bg-wb-s-amber-bg text-wb-s-amber"],
-  dropped: ["dropped", "Given to nobody", "bg-muted text-muted-foreground line-through"],
+export const MESSAGE_STATES: Record<string, [string, string, Tone]> = {
+  waiting: ["waiting", "Kept until its agent's next turn, or until it reads its messages", "muted"],
+  delivered: ["delivered", "Given to the agent", "green"],
+  held: ["held for you", "Kept, not given: it waits for you to release or drop it", "amber"],
+  dropped: ["dropped", "Given to nobody", "muted"],
 };
 const REACH_WORDS: Record<string, string> = {
   project: "Its agent can message the agent of every other open item of this project.",
@@ -70,15 +71,15 @@ export async function dropMessage(id: number, confirm: ReturnType<typeof useConf
 }
 
 const titleOf = (st: any, id: number) => st?.tasks?.find((t: any) => t.id === id)?.title as string | undefined;
-const pillBase = "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap";
-
 export function MessageState({ state, how }: { state: string; how?: string }) {
-  const [word, help, cls] = MESSAGE_STATES[state] ?? [state, "", "bg-muted text-muted-foreground"];
+  const [word, help, tone] = MESSAGE_STATES[state] ?? [state, "", "muted"];
   const Icon = state === "delivered" ? Check : state === "held" ? Hand : state === "dropped" ? X : CircleDashed;
-  return <span data-slot="msg" data-state={state} title={how === "reply_wait" ? `${help}: an answer, returned inside the asking agent's call` : help} className={cn(pillBase, cls)}><Icon className="size-3" aria-hidden="true" />{word}</span>;
+  return <Pill data-slot="msg" data-state={state} tone={tone} icon={Icon} className={cn(state === "dropped" && "line-through")}
+    title={how === "reply_wait" ? `${help}: an answer, returned inside the asking agent's call` : help}>{word}</Pill>;
 }
+const AskIcon = ({ className }: { className?: string }) => <MessageCircleQuestion className={cn(className, "text-primary")} />;
 export function AsksAnswer() {
-  return <span data-slot="msg" className={cn(pillBase, "border border-primary/40 text-foreground")} title="The sender asked for an answer"><MessageCircleQuestion className="size-3 text-primary" aria-hidden="true" />asks for an answer</span>;
+  return <Pill data-slot="msg" className="border border-primary/40 bg-transparent text-foreground" title="The sender asked for an answer" icon={AskIcon}>asks for an answer</Pill>;
 }
 
 // A link to an item, by its number and title.
@@ -134,7 +135,7 @@ function PeerRow({ p }: { p: Peer }) {
         <ItemLink id={p.item} title={p.title} className="truncate text-sm" />
         <span data-slot="msg" className="truncate text-xs text-muted-foreground">{[p.agent, p.step ? `step ${p.step}` : "", p.working ? "working now" : p.started === false ? "not started" : "", p.relation].filter(Boolean).join(" · ")}</span>
       </div>
-      {p.waits_for_person ? <span data-slot="msg" className={cn(pillBase, "max-w-[45%] bg-wb-s-amber-bg text-wb-s-amber")} title={p.waits_for_person}><Hand className="size-3 flex-none" aria-hidden="true" /><span data-slot="msg" className="truncate">waits for you</span></span> : null}
+      {p.waits_for_person ? <Pill data-slot="msg" tone="amber" icon={Hand} className="max-w-[45%]" title={p.waits_for_person}>waits for you</Pill> : null}
     </li>
   );
 }

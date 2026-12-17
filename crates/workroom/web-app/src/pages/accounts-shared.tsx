@@ -5,7 +5,6 @@ import { type ReactNode } from "react";
 import { AlertTriangle, MoreHorizontal, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { cn } from "@/lib/utils";
 import { loadConsent } from "@/lib/consent";
 
 /** "Before you start" must be read again before the next agent starts: said once, with the button that opens it. */
@@ -65,21 +64,6 @@ export function restEnds(ts: number) {
   const d = new Date(ts * 1000);
   const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })} ${time}`;
-}
-
-/** A short pill that names a state in words, with its icon; the tone is a status role, never a colour of its own. */
-export function Pill({ tone = "muted", icon: Icon, children, title }: {
-  tone?: "green" | "amber" | "red" | "muted" | "primary"; icon?: React.ComponentType<{ className?: string }>; children: ReactNode; title?: string;
-}) {
-  const tones = {
-    green: "bg-wb-s-green/10 text-wb-s-green", amber: "bg-wb-s-amber/10 text-wb-s-amber", red: "bg-wb-s-red/10 text-wb-s-red",
-    muted: "bg-muted text-muted-foreground", primary: "bg-primary/10 text-primary",
-  };
-  return (
-    <span title={title} className={cn("inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold", tones[tone])}>
-      {Icon && <Icon className="size-3.5 shrink-0" />}<span className="truncate">{children}</span>
-    </span>
-  );
 }
 
 /** The card a list of rows sits in, with its heading and actions. */
