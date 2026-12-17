@@ -23,7 +23,8 @@ There are no dates. The order is what the next piece needs.
   the command line; a task knows its workflow, the version it was made with and its step; a board per project
   ([workflows.md](workflows.md)). On the page, the Workflows view shows each workflow as a graph whose boxes you
   place and as its text, and a step's panel sets its agent, outcomes and prompt file; the Board view moves items
-  between columns
+  between columns, and a card opens in a panel beside the board, with what its agent said last, a box to message
+  it, and a move to another step with a note for the next agent
 - Workflows that run: a step's triggers and actions carried out (start an agent, follow the outcome it reports,
   run a command in a sandbox with no network, wait for you, make items under an item), with limits on what runs by
   itself ([workflows.md](workflows.md#how-a-workflow-runs)). Workroom places none of these steps itself. An item's
@@ -54,6 +55,17 @@ There are no dates. The order is what the next piece needs.
   serves itself; a question starts an idle agent, every message is in the record, and loops are held for you
   ([messages.md](messages.md)). Over the API, and on the page: each item's Messages tab, and held messages in
   Needs you
+- Team chats: you and two to six agents of an organization in one conversation, each answering in turn and asking a
+  teammate by @mentioning it ([team-chats.md](team-chats.md)). Over the API, and on the page under Team chats
+- Notifications and What's new: a bell that lists what happened (an item ready, an ask, a failed turn, a held
+  message, a budget warning, an item a schedule or webhook made, a team chat's round), and a window of the changes
+  you will notice after an update ([notices.md](notices.md))
+- Looking after its own data: a backup of the database, the record and the settings once a day, the newest seven
+  kept (`backup.keep`); `GET /api/health` for a deploy script or a monitor on the machine; a merged task's worktree
+  and branch cleared, and agents' raw lines forgotten after 30 days
+- The Overview, called the Cockpit before, with its Summary and Board switch
+- A release workflow and `make dist`: an archive of both programs for each architecture, with checksums and a signed
+  statement of how it was built, and README's steps to install from one
 
 ## Next
 
@@ -63,9 +75,10 @@ There are no dates. The order is what the next piece needs.
   signatures (`v1a`), and a list of addresses a hook takes requests from.
 - **A first real project**: one feature of a real program, driven through Workroom from the task to the person's own
   push.
-- **An installed program and a service**: a prebuilt release and a systemd user unit, so a first run needs no Rust.
-  The first run itself is in [first-run.md](first-run.md).
-- **A first release**, made by the release workflow described in [publishing.md](publishing.md). There is none yet.
+- **A service**: a systemd user unit, so Workroom starts with the session and comes back after a crash. The archive
+  and the steps to install it are here; the first run itself is in [first-run.md](first-run.md).
+- **A first release**, made by the release workflow described in [publishing.md](publishing.md). There is none yet,
+  so a first run still needs Rust to build the program.
 
 ## Later
 
@@ -76,8 +89,9 @@ There are no dates. The order is what the next piece needs.
   keeping an ACP agent from loading MCP servers a repository names
 - API keys, what is left: the key in the system's keyring in place of a file; providers whose API is not
   Anthropic's, each with a program that speaks it; a first real turn with a real key
-- Messages, what is left: a workflow that starts on a message, messages to a team or a channel, an agent that
-  asks you through the same tools, and an A2A endpoint so agents elsewhere can reach Workroom's items
+- Messages, what is left: a workflow that starts on a message, messages from an item's agent to a team chat or a
+  channel (team chats themselves are here), an agent that asks you through the same tools, and an A2A endpoint so
+  agents elsewhere can reach Workroom's items
 - A final name
 
 ## Not in the first version, on purpose
