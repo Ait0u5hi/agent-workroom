@@ -3,7 +3,7 @@
 // back; a workflow copied, a step of it removed, and the copy removed; a phone's width.
 //   node pages-workflows.mjs WORKROOM [PICTURE-FOLDER]
 import fs from "node:fs";
-import { startWorkroom, sleep } from "./kitpage.mjs";
+import { MENU_ITEM, startWorkroom, sleep } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-workflows");
 const { b, ok, get, post, choose, press } = w;
@@ -285,8 +285,8 @@ try {
     await b.evaluate(`document.querySelector(${JSON.stringify(node("todo"))}).click()`);
     await b.wait("#wf-panel [aria-label='Agent']");
     await b.click("#wf-panel [aria-label='Agent']");
-    await b.wait(ITEM);
-    const words = await b.evaluate(`[...document.querySelectorAll(${JSON.stringify(ITEM)})].map((e) => e.innerText).join(" | ")`);
+    await b.wait(MENU_ITEM);
+    const words = await b.evaluate(`[...document.querySelectorAll(${JSON.stringify(MENU_ITEM)})].map((e) => e.innerText).join(" | ")`);
     await b.key("Escape");
     return words;
   };

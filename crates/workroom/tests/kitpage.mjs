@@ -87,7 +87,7 @@ export async function waitFor(fn, what, ms = 60000) {
 export const FITS = "document.scrollingElement.scrollWidth <= innerWidth && (document.querySelector('#app')?.scrollWidth ?? 0) <= innerWidth";
 
 const DIALOG_BUTTONS = "[data-slot=dialog-content] button, [data-slot=alert-dialog-content] button";
-const MENU_ITEM = "[data-slot=popover-content] [data-slot=command-item]";
+export const MENU_ITEM = "[data-slot=popover-content] [data-slot=command-item]";
 
 // What the checks do on the page with the design kit's parts, in browser `b` (startWorkroom gives them with its own).
 export function kit(b) {
