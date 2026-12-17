@@ -8,7 +8,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useState, useSyncExternalStore, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Bell, CheckCheck, CheckCircle2, Gauge, MessageSquareWarning, ShieldQuestion, Sparkles, Trash2, Users, X } from "lucide-react";
+import { AlertTriangle, Bell, CheckCheck, CheckCircle2, Gauge, Megaphone, MessageSquareWarning, ShieldQuestion, Sparkles, Trash2, Users, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -24,6 +24,7 @@ import { queryClient } from "../lib/query";
 import { go, useRoute } from "../lib/route";
 import { ago } from "../lib/words";
 import { toast } from "./toast";
+import { openNews } from "./WhatsNew";
 
 export type Notice = {
   id: number; key: string; kind: string; task_id: number; room_id: number; title: string; body: string; ts: number;
@@ -39,6 +40,7 @@ const KIND: Record<string, { icon: ComponentType<{ className?: string }>; tone: 
   budget: { icon: Gauge, tone: "text-wb-s-amber", words: "Budget" },
   made: { icon: Sparkles, tone: "text-primary", words: "New item" },
   room: { icon: Users, tone: "text-primary", words: "Team chat" },
+  news: { icon: Megaphone, tone: "text-primary", words: "What’s new" },
 };
 
 let listening = false;
@@ -130,7 +132,8 @@ function NoticesPanel({ close, sheet }: { close: () => void; sheet?: boolean }) 
     logAction("notice.open", { id: n.id, kind: n.kind });
     if (!n.read) void mark("read", { ids: [n.id] });
     close();
-    go(n.open);
+    // What's new is a window of its own, not a place in the page.
+    if (n.open === "news") openNews(); else go(n.open);
   };
   return (
     <div id="notices" className="flex min-h-0 flex-col">

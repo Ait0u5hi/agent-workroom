@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- What's new: a window that lists the changes you will notice, newest first, where things you knew have moved, and a
+  way to open each. After an update, one notification behind the bell tells what is new since the last start; the
+  window also opens from the ··· menu beside Settings. A new install is told nothing. API `GET /api/news`
+  (docs/notices.md).
 - Notifications: a bell above Settings (and in a phone's top bar) lists what happened, newest first, with a count of
   what is unread: an item ready for you, an ask, a failed turn, a held message, a budget warning, an item a schedule
   or webhook made, a team chat's round. Each opens what it tells of and stays until you clear it; what you have open

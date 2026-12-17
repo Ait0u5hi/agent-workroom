@@ -615,7 +615,8 @@ try {
   await b.click("#queue .q-now"); await b.until("/from the queue/.test(document.querySelector('#stream').textContent)", "the waiting message to go", 30000);
   ok(await b.evaluate("document.querySelector('#queue').children.length") === 0, "after a stop a waiting message is held, and Send now sends it");
   // How full the conversation is: numbers by a ring, and words in its menu.
-  await b.until("!document.querySelector('#cm-ctx').hidden", "the context ring", 30000);
+  // The ring is drawn from the newest turn's numbers, so it can go and come back while the sent message's turn starts.
+  await b.until("/K \\//.test(document.querySelector('#cm-ctx')?.innerText ?? '')", "the context ring", 30000).catch(() => {});
   ok(/K \/ 400K/.test(await b.text("#cm-ctx")), "the context ring says the tokens in the conversation and the model's window", await b.text("#cm-ctx"));
   await b.tap("#cm-ctx"); await b.wait("#cm-menu[data-menu=ctx] [data-compact]", 5000);
   ok(/of 400,000 tokens/.test(await b.text("#cm-menu")) && /by itself at about 367,000/.test(await b.text("#cm-menu")),
