@@ -4,13 +4,13 @@ use super::*;
 
 impl Engine {
     /// Turns that were running when the last Workroom ended: end what is left of them, bring back what the agent had
-    /// written, and mark them. The session stays; the next prompt resumes the agent's conversation.
+    /// written (not for a turn that only read the work), and mark them. The session stays; the next prompt resumes the agent's conversation.
     pub(super) fn recover(&self) {
         let running = self
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT t.id AS turn, t.unit, t.session_id, s.task_id, s.role FROM turns t JOIN sessions s ON s.id = t.session_id WHERE t.state = 'running'",
+                    "SELECT t.id AS turn, t.unit, t.session_id, t.read_only, s.task_id, s.role FROM turns t JOIN sessions s ON s.id = t.session_id WHERE t.state = 'running'",
                     [],
                 )
             })
@@ -37,8 +37,16 @@ impl Engine {
             // A turn of a review that an earlier version ran in a sandbox of its own: it wrote nothing to bring
             // back, and its session is closed.
             let author = r["role"] == "author";
+            // A turn that only read the work (`access: read`) promised that nothing of it reaches the worktree or
+            // the branch: its work copy is emptied, and nothing is copied out or committed, as at its end.
+            let read_only = r["read_only"].as_i64().unwrap_or(0) != 0;
             let mut commit = String::new();
-            if author {
+            if author && read_only {
+                let dir = self.home.join("sessions").join(format!("s{sid}"));
+                if let Ok(top) = fence::sys::open_dir_readable(&dir) {
+                    let _ = fence::remove::empty_dir(&top);
+                }
+            } else if author {
                 commit = self.recover_work(sid, task_id).unwrap_or_default();
             }
             let _ = self.db(|c| {
@@ -58,7 +66,9 @@ impl Engine {
                     params![now(), turn],
                 )
             });
-            let text = if author {
+            let text = if author && read_only {
+                "Workroom was stopped while this turn ran. The agent's processes are gone; the turn only read the work, so nothing of it was brought back or committed. Send a follow-up to resume the conversation."
+            } else if author {
                 "Workroom was stopped while this turn ran. The agent's processes are gone; what it had written was brought back. Send a follow-up to resume the conversation."
             } else {
                 "Workroom was stopped while a review of an earlier version ran. This version runs no review of its own: a second agent that reads a change is a step of a workflow you write."
@@ -68,7 +78,8 @@ impl Engine {
                 task_id,
                 "workroom",
                 "workroom.recover",
-                json!({"session": sid, "turn": turn, "unit": unit, "unit_was_running": unit_stopped, "recovered_commit": commit}),
+                json!({"session": sid, "turn": turn, "unit": unit, "unit_was_running": unit_stopped, "recovered_commit": commit,
+                    "read_only": read_only}),
             );
             self.set_task(task_id, "idle", "interrupted by a restart of Workroom");
         }

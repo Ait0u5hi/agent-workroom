@@ -190,9 +190,9 @@ impl Engine {
         }))
     }
 
-    /// A prompt written whole, made where it was not. With `base_sha`, refused when the file is another version
-    /// by now; with `"new": true`, refused when there is a file there already. The record has the text, and the
-    /// text it replaced by its hash.
+    /// A prompt written whole, made where it was not. A file that is there is changed only with `base_sha`, and
+    /// refused when the file is another version by now; with `"new": true`, refused when there is a file there
+    /// already. The record has the text, and the text it replaced by its hash.
     pub fn write_prompt(&self, org: &str, body: &Value) -> R<Value> {
         let root = root()?;
         usable(org)?;
@@ -226,6 +226,8 @@ impl Engine {
         }
         let folder = orgs::folder_of(&root, org);
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        // Looked at again under the lock an organization is removed under.
+        usable(org)?;
         no_links(&folder, path)?;
         let file = folder.join(path);
         let before = match std::fs::read_to_string(&file) {
@@ -240,13 +242,23 @@ impl Engine {
                 format!("there is a prompt {path:?} already: open it to change it, or give this one another name"),
             ));
         }
-        if let Some(base) = body["base_sha"].as_str() {
-            if was.as_deref() != Some(base) {
+        match body["base_sha"].as_str() {
+            Some(base) if was.as_deref() != Some(base) => {
                 return Err(no(
                     409,
                     "not saved: the file was changed since you read it. Read it again, then change it.",
                 ));
             }
+            Some(_) => {}
+            // A file that is there is changed only from a reading of it: a write that names no version would put
+            // its text over whatever someone else saved meanwhile.
+            None if before.is_some() => {
+                return Err(no(
+                    409,
+                    format!("not saved: there is a prompt {path:?} already. Read it, then send its sha as base_sha to change it"),
+                ));
+            }
+            None => {}
         }
         let sha = workflows::sha_of(text);
         if before.as_deref() == Some(text) {
@@ -280,8 +292,54 @@ impl Engine {
         }))
     }
 
+    /// The open tasks of an organization whose version of their workflow has a step that names `path`, by id and
+    /// title, oldest first.
+    fn open_tasks_naming(&self, org: &str, path: &str) -> R<Vec<(i64, String)>> {
+        let tasks = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT id, title, org, workflow_sha FROM tasks WHERE state NOT IN ('merged', 'discarded') \
+                 AND workflow != ?1 ORDER BY id",
+                params![workflows::BUILTIN],
+            )
+        })?;
+        let mut versions: HashMap<String, bool> = HashMap::new();
+        let mut out = Vec::new();
+        for t in tasks {
+            let of = t["org"]
+                .as_str()
+                .filter(|o| !o.is_empty())
+                .unwrap_or(orgs::DEFAULT);
+            if of != org {
+                continue;
+            }
+            let sha = t["workflow_sha"].as_str().unwrap_or("").to_string();
+            let names = match versions.get(&sha) {
+                Some(n) => *n,
+                None => {
+                    // A version that cannot be read names nothing that can be checked: the task is stuck already.
+                    let n = self.version(&sha).is_ok_and(|v| {
+                        v["steps"].as_array().is_some_and(|steps| {
+                            steps.iter().any(|s| s["prompt"].as_str() == Some(path))
+                        })
+                    });
+                    versions.insert(sha, n);
+                    n
+                }
+            };
+            if names {
+                out.push((
+                    t["id"].as_i64().unwrap_or(0),
+                    t["title"].as_str().unwrap_or("").to_string(),
+                ));
+            }
+        }
+        Ok(out)
+    }
+
     /// A prompt taken away. Refused while a step of the organization's workflows names it, since that workflow
-    /// would no longer be used. The record keeps the text.
+    /// would no longer be used, and while an open task follows a version of a workflow that names it, since its
+    /// next step would not start. The record keeps the text.
     pub fn remove_prompt(&self, org: &str, body: &Value) -> R<Value> {
         let root = root()?;
         usable(org)?;
@@ -291,6 +349,8 @@ impl Engine {
         writable(path)?;
         let folder = orgs::folder_of(&root, org);
         let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        // Looked at again under the lock an organization is removed under.
+        usable(org)?;
         no_links(&folder, path)?;
         let file = folder.join(path);
         let text = std::fs::read_to_string(&file)
@@ -318,6 +378,28 @@ impl Engine {
                     },
                     named.join(", "),
                     if uses.len() == 1 { "that step" } else { "each" }
+                ),
+            ));
+        }
+        // A task follows the version of its workflow it was made with, and reads the prompt again at each start
+        // of a step: a version that names the file is still in use while a task on it is open, whatever the
+        // workflow's file says now.
+        let open = self.open_tasks_naming(org, path)?;
+        if !open.is_empty() {
+            let named: Vec<String> = open
+                .iter()
+                .take(5)
+                .map(|(id, title)| format!("{id} ({title})"))
+                .collect();
+            return Err(no(
+                409,
+                format!(
+                    "prompt {path:?} is named by the version of a workflow that {} still {}: {}{}. Merge or discard {} first",
+                    if open.len() == 1 { "this open item" } else { "these open items" },
+                    if open.len() == 1 { "follows" } else { "follow" },
+                    named.join(", "),
+                    if open.len() > 5 { format!(" and {} more", open.len() - 5) } else { String::new() },
+                    if open.len() == 1 { "it" } else { "them" },
                 ),
             ));
         }

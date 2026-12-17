@@ -43,6 +43,64 @@ const TICK: Duration = Duration::from_secs(5);
 /// How late a firing may be and still happen. Later than this it is let pass.
 pub(crate) const GRACE: i64 = 5 * 60;
 
+/// The clock the schedules go by: the machine's. Only a debug build can be told to move it (`test_clock`).
+fn clock() -> i64 {
+    now() + test_clock::offset()
+}
+
+/// A clock the flow check can move, so that it sees a schedule fire at a whole minute, and the next minute skipped,
+/// without waiting for the minutes to pass. `WORKROOM_TEST_CLOCK_FILE` names a file holding a whole number of
+/// seconds that the schedules' clock is ahead of the machine's; while it is set the clock is looked at every second.
+/// Unset, nothing changes. This is in debug builds only: a release build is compiled without it
+/// (`cfg(debug_assertions)`), so no setting, file or environment of an installed Workroom moves its clock, and
+/// `make dist` refuses a release program that holds the variable's name.
+#[cfg(debug_assertions)]
+mod test_clock {
+    use std::ffi::OsString;
+    use std::time::Duration;
+
+    const VAR: &str = "WORKROOM_TEST_CLOCK_FILE";
+
+    fn file() -> Option<OsString> {
+        std::env::var_os(VAR).filter(|v| !v.is_empty())
+    }
+
+    pub(super) fn offset() -> i64 {
+        offset_in(file())
+    }
+
+    pub(super) fn tick() -> Duration {
+        tick_for(file())
+    }
+
+    /// The seconds the file holds; nothing, when there is no file or it holds no whole number.
+    pub(super) fn offset_in(file: Option<OsString>) -> i64 {
+        file.and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|text| text.trim().parse().ok())
+            .unwrap_or(0)
+    }
+
+    pub(super) fn tick_for(file: Option<OsString>) -> Duration {
+        if file.is_some() {
+            Duration::from_secs(1)
+        } else {
+            super::TICK
+        }
+    }
+}
+
+/// A release build: the machine's clock, looked at every `TICK`, and nothing that could change either.
+#[cfg(not(debug_assertions))]
+mod test_clock {
+    pub(super) const fn offset() -> i64 {
+        0
+    }
+
+    pub(super) const fn tick() -> std::time::Duration {
+        super::TICK
+    }
+}
+
 /// What is kept in memory of schedules and hooks. A restart starts it again: the next time of each schedule is
 /// worked out from the clock then, and the counts of refused requests begin at nothing.
 #[derive(Default)]
@@ -137,14 +195,19 @@ impl Engine {
         let _ = std::thread::Builder::new()
             .name("schedules".into())
             .spawn(move || loop {
-                std::thread::sleep(TICK);
+                std::thread::sleep(test_clock::tick());
                 let Some(engine) = me.upgrade() else {
                     return;
                 };
+                engine.ticked.store(now(), Ordering::Relaxed);
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     // A turn that its account's usage limit cut starts again once the limit has reset.
                     engine.resume_tick(now());
-                    engine.schedules_tick(now());
+                    // Merged tasks' worktrees and branches, once a day.
+                    engine.tidy_tick(now());
+                    engine.schedules_tick(clock());
+                    // The daily backup, on the same clock (which the flow check can move).
+                    engine.backup_tick(clock());
                 }));
                 if ran.is_err() {
                     eprintln!("workroom: a look at the schedules failed; the next one is tried");
@@ -337,6 +400,21 @@ impl Engine {
             hold: None,
         };
         let task = self.create_task_by(&body, &who, Some(by))?;
+        if principal != "person" {
+            let tid = task["id"].as_i64().unwrap_or(0);
+            self.notice(notices::Notice {
+                key: format!("made-{tid}"),
+                kind: "made",
+                task_id: tid,
+                room_id: 0,
+                title: format!(
+                    "The schedule {} made “{}”",
+                    f.s.id,
+                    task["title"].as_str().unwrap_or("")
+                ),
+                body: format!("Workflow {}", f.workflow),
+            });
+        }
         let detail = json!({
             "org": f.org, "workflow": f.workflow, "workflow_sha": f.sha, "schedule": f.s.id, "principal": principal,
             "task": task["id"], "project": project["id"], "cron": f.s.cron,
@@ -352,7 +430,7 @@ impl Engine {
     /// none, when it would not.
     pub fn schedules_view(&self) -> R<Value> {
         let on = self.agents().schedules_on;
-        let at = now();
+        let at = clock();
         let rows: Vec<Value> = self
             .schedules_found()
             .iter()
@@ -808,19 +886,34 @@ impl Engine {
         ) {
             eprintln!("workroom: NOT RECORDED (hook.receive): {e}");
         }
+        let tid = task["id"].as_i64().unwrap_or(0);
+        self.notice(notices::Notice {
+            key: format!("made-{tid}"),
+            kind: "made",
+            task_id: tid,
+            room_id: 0,
+            title: format!(
+                "The webhook {id} made “{}”",
+                task["title"].as_str().unwrap_or("")
+            ),
+            body: if run {
+                String::new()
+            } else {
+                "It waits for you to read it and let it in.".to_string()
+            },
+        });
         lock(&self.intake).counters.taken(id);
         (200, json!({"ok": true, "task": task["id"], "held": !run}))
     }
 
-    /// A request to a hook declared more than a hook takes, and was not read: counted, as any refused one.
+    /// A request to a hook declared more than a hook takes, and was not read: counted, as any refused one. It is
+    /// not signed as far as anyone knows, so it uses up nothing of the hook's limit, which is for signed requests.
     pub(crate) fn hook_too_large(&self, id: &str) {
         let known = hooks::id_ok(id) && self.agents().hooks.contains_key(id);
         let name = if known { id } else { hooks::UNKNOWN };
-        let mut intake = lock(&self.intake);
-        let at = now();
-        if intake.counters.admit(name, at) {
-            intake.counters.refused(name, "too large", at);
-        }
+        lock(&self.intake)
+            .counters
+            .refused(name, "too large", now());
     }
 
     /// Are there hooks at all? Asked before a request from another account of this machine is read.
@@ -869,5 +962,26 @@ mod tests {
         // The line was changed in its file: the next time is worked out again, and nothing is owed.
         assert_eq!(look(&mut timer, "b", noon + 9 * 3600, next), Due::No);
         assert_eq!(timer.as_ref().unwrap().next, Some(noon + 10 * 3600));
+    }
+
+    /// The flow check's clock, in a debug build: unset it is the machine's, looked at every `TICK`; set, it is
+    /// ahead by what its file holds, and a file that holds no whole number moves nothing.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_debug_build_moves_the_schedules_clock_only_by_its_test_file() {
+        use std::ffi::OsString;
+        let dir = std::env::temp_dir().join(format!("workroom-test-clock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("offset");
+        let named = || Some(OsString::from(&file));
+        assert_eq!(test_clock::offset_in(None), 0);
+        assert_eq!(test_clock::tick_for(None), TICK);
+        assert_eq!(test_clock::offset_in(named()), 0, "no file yet");
+        std::fs::write(&file, "125\n").unwrap();
+        assert_eq!(test_clock::offset_in(named()), 125);
+        assert_eq!(test_clock::tick_for(named()), Duration::from_secs(1));
+        std::fs::write(&file, "soon").unwrap();
+        assert_eq!(test_clock::offset_in(named()), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -48,13 +48,7 @@ jobs:
           grep -q "^## $version\b" CHANGELOG.md \
             || { echo "::error::CHANGELOG.md has no section '## $version'"; exit 1; }
       - name: Install the sandbox
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q bubblewrap socat
-          # Newer Ubuntu keeps unprivileged programs from making user namespaces, and bubblewrap needs one.
-          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
+        run: scripts/ci_install_sandbox.sh
       - name: Test on the machine that builds the release
         env:
           CI: "true"

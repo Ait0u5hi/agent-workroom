@@ -93,6 +93,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const { v, events, error, textBack } = useTask(id);
   const [tab, setTab] = useState<Tab>(want?.tab ?? "session");
   useEffect(() => { if (want) setTab(want.tab); }, [want?.n]);
+  // A quick chat has no Messages tab: asked for it, the conversation shows.
+  useEffect(() => { if (v?.chat && tab === "messages") setTab("session"); }, [v?.chat, tab]);
   const [info, setInfo] = useState(false);
   const [looked, setLooked] = useState<string | null>(null);
   const task = v?.task;

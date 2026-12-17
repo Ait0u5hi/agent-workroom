@@ -1,0 +1,146 @@
+// Team chats on the page: a new one is made from the left column with two agents of the organization; a message to
+// everyone is answered by each agent in turn, and the answers show as Markdown; an @ chip asks one agent; Stop ends a
+// round; the agents' own chats are the room's, not quick chats; the room is in the address. Then the room on a
+// desktop and a phone, light and dark: readable, and nothing pushed out sideways.
+//   node pages-team.mjs WORKROOM [PICTURE-FOLDER]
+import { startWorkroom, sleep } from "./kitpage.mjs";
+
+const w = await startWorkroom("pages-team");
+const { b, ok, get, post } = w;
+async function waitFor(fn, what, ms = 60000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn().catch(() => null);
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(200);
+  }
+}
+const room = (id) => get(`/api/rooms/${id}`);
+const settled = (v) => v.answering === null && v.next.length === 0 && v.lines.length && v.lines.at(-1).who === "workroom";
+// Contrast of the room's title against the room: WCAG's ratio of their luminances.
+const CONTRAST = `(() => {
+  const rgb = (c) => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+  const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+  const p = document.querySelector('#room');
+  const t = p.querySelector('#room-title');
+  const [a, z] = [lum(rgb(getComputedStyle(t).color)), lum(rgb(getComputedStyle(p).backgroundColor))].sort((x, y) => y - x);
+  return Math.round(((a + 0.05) / (z + 0.05)) * 10) / 10;
+})()`;
+
+try {
+  for (const [name, about] of [["Planner", "Breaks a goal into steps"], ["Writer", "Drafts the words"], ["Checker", "Reads for mistakes"]]) {
+    await post("/api/agents", { name, kind: "claude", about, instructions: `${name.toLowerCase()}-rule` });
+  }
+
+  // ----------------------------------------------------------------------------------------------- the empty page
+  await w.open("team");
+  ok(/Team chats/.test(await b.text("#view-team")) && /No team chat yet/.test(await b.text("#view-team")),
+    "the page opens with its title, and says how to start when there is no team chat", (await b.text("#view-team")).slice(0, 300));
+  ok(/Talk with several agents/.test(await b.text("#team-chats")), "the left column offers team chats");
+
+  // ------------------------------------------------------------------------------------- a new one, from the column
+  await b.click("#team-new-side");
+  await b.wait("#team-form", 10000);
+  await b.wait("#team-agents [data-pick=planner]", 15000);
+  await b.click("#team-agents [data-pick=planner]");
+  await b.click("#team-make");
+  await b.wait("#team-why", 5000);
+  ok(/at least 2 agents/.test(await b.text("#team-why")) && (await get("/api/rooms")).rooms.length === 0,
+    "with one agent picked, Make it says what is missing and makes nothing", await b.text("#team-why"));
+  await b.click("#team-agents [data-pick=writer]");
+  ok(await b.evaluate(`document.querySelector('#team-agents [data-pick=writer]').getAttribute('aria-pressed') === 'true'`)
+    && /2 of 6/.test(await b.text("#team-form")), "picked agents are marked, and the count says how many of six", await b.text("#team-form"));
+  await b.type("#team-name", "Spring newsletter");
+  await b.click("#team-make");
+  await b.wait("#room #room-title", 15000);
+  const listed = (await get("/api/rooms")).rooms;
+  const id = listed[0]?.id;
+  ok(listed.length === 1 && listed[0].name === "Spring newsletter" && listed[0].agents.map((a) => a.id).join() === "planner,writer",
+    "Make it makes the team chat with the agents in the order picked", JSON.stringify(listed));
+  ok((await b.evaluate("location.hash")) === `#team/${id}` && (await b.text("#room-title")) === "Spring newsletter",
+    "the new team chat opens, and its address names it", await b.evaluate("location.hash"));
+  ok(/Planner/.test(await b.text("#room-agents")) && /@writer/.test(await b.text("#room-agents")) && /Nothing said yet/.test(await b.text("#room-lines")),
+    "the room shows its agents with their handles, and that nothing is said yet", await b.text("#room-agents"));
+  await b.until(`!!document.querySelector('#team-chats [data-room="${id}"]')`, "the room in the column", 10000).catch(() => {});
+  ok(await b.evaluate(`!!document.querySelector('#team-chats [data-room="${id}"]')`), "the left column lists it under Team chats");
+
+  // ---------------------------------------------------------------------------------- a message to everyone, then one
+  await b.click("#room-send");
+  ok(/Write something first/.test(await b.text("#room-say")), "Send with nothing written says what is missing");
+  await b.type("#room-text", "md Here is **my** plan.");
+  await b.click("#room-send");
+  const first = await waitFor(async () => { const v = await room(id); return settled(v) ? v : null; }, "both agents to answer");
+  ok(first.lines.filter((l) => l.who === "agent").map((l) => l.name).join() === "Planner,Writer",
+    "a message to everyone is answered by each agent, in the order picked", JSON.stringify(first.lines.map((l) => [l.who, l.name, l.text])));
+  await b.until(`document.querySelectorAll('#room-lines [data-line=agent]').length === 2 && /Settled/.test(document.querySelector('#room-lines').innerText)`, "the answers on the page", 15000).catch(() => {});
+  ok(await b.evaluate(`[...document.querySelectorAll('#room-lines [data-line=agent] strong')].map((e) => e.innerText).join() === 'my,my'`),
+    "the answers show in the room, as Markdown", await b.text("#room-lines"));
+  ok(/Settled: nobody else was asked/.test(await b.text("#room-lines")) && /Nobody is answering/.test(await b.text("#room-status")),
+    "the room says when the round has settled", await b.text("#room-status"));
+  ok(await b.evaluate(`document.querySelector('#room-text').value === ''`), "the message box is emptied after sending");
+
+  await b.click("#room-say [data-mention=writer]");
+  ok(await b.evaluate(`document.querySelector('#room-text').value === '@writer '`), "an @ chip puts the agent's handle in the message", await b.evaluate(`document.querySelector('#room-text').value`));
+  await b.type("#room-text", "@writer\nsay only the writer answers");
+  await b.click("#room-send");
+  const second = await waitFor(async () => { const v = await room(id); return v.lines.length > first.lines.length + 2 && settled(v) ? v : null; }, "the writer to answer");
+  const newer = second.lines.slice(first.lines.length).filter((l) => l.who === "agent");
+  ok(newer.length === 1 && newer[0].name === "Writer" && newer[0].text === "only the writer answers",
+    "a message that @mentions one agent is answered by that agent alone", JSON.stringify(newer));
+
+  // ------------------------------------------------------------------------------------------------------- Stop
+  await b.type("#room-text", "sleep 30");
+  await b.click("#room-send");
+  await b.wait("#room-stop", 15000);
+  await b.until(`/Planner/.test(document.querySelector('#room-status')?.innerText ?? '') && /is answering/.test(document.querySelector('#room-status')?.innerText ?? '')`, "the status", 15000).catch(() => {});
+  ok(/Planner is answering; then Writer/.test(await b.text("#room-status")), "while one answers, the room says who answers now and who is next", await b.text("#room-status"));
+  await w.shot?.("team-answering.png");
+  await b.click("#room-stop");
+  const stopped = await waitFor(async () => { const v = await room(id); return v.answering === null && v.lines.at(-1)?.text === "Stopped by you." ? v : null; }, "the stop");
+  await b.until(`!document.querySelector('#room-stop')`, "Stop to go", 10000).catch(() => {});
+  ok(stopped.next.length === 0 && !(await b.evaluate(`!!document.querySelector('#room-stop')`)) && /Stopped by you/.test(await b.text("#room-lines")),
+    "Stop ends the round: nobody else is asked, and the room says so", await b.text("#room-status"));
+
+  // ----------------------------------------------------------------------------- the agents' chats are the room's
+  const st = await get("/api/state");
+  const chats = st.tasks.filter((t) => t.room === String(id)).map((t) => t.id);
+  ok(chats.length === 2 && await b.evaluate(`![...document.querySelectorAll('#chats a, #chats [data-task]')].some((e) => ${JSON.stringify(chats)}.some((c) => (e.getAttribute('href') ?? e.dataset.task ?? '').includes(String(c))))`),
+    "the agents' own chats are not listed with the quick chats", JSON.stringify(chats));
+  await b.click(`#room-agents [data-agent=writer] a`);
+  const writer = stopped.agents.find((a) => a.id === "writer").task;
+  await b.wait(`#t-key[data-id="${writer}"]`, 20000);
+  ok((await b.evaluate("location.hash")) === `#task-${writer}`, "an agent's chip opens that agent's own chat", await b.evaluate("location.hash"));
+  await b.goto(`${w.url}#team/${id}`);
+  await b.reload();
+  await b.wait("#room #room-title", 15000);
+  ok((await b.text("#room-title")) === "Spring newsletter" && (await b.evaluate(`document.querySelectorAll('#room-lines [data-line=agent]').length`)) >= 3,
+    "a reload opens the same room with what was said");
+
+  // ------------------------------------------------------------------------------ desktop and phone, light and dark
+  for (const [size, wd, ht] of [["desktop", 1440, 900], ["phone", 390, 844]]) {
+    for (const theme of ["light", "dark"]) {
+      if (size === "phone") await b.viewport(wd, ht); else await b.viewport();
+      await b.evaluate(`localStorage.setItem('workroom.theme', '${theme}')`);
+      await b.goto(`${w.url}#team/${id}`);
+      await b.reload();
+      await b.wait("#room #room-title", 15000);
+      await sleep(600);
+      const dark = await b.evaluate("document.documentElement.classList.contains('dark')");
+      ok(dark === (theme === "dark"), `${size} ${theme}: the page is in the ${theme} look`);
+      const ratio = await b.evaluate(CONTRAST);
+      ok(ratio >= 7, `${size} ${theme}: the room's title reads against the room (contrast ${ratio}:1)`, String(ratio));
+      ok(await b.evaluate(`[...document.querySelectorAll('#room *')].every((e) => e.getBoundingClientRect().right <= innerWidth + 1)`),
+        `${size} ${theme}: nothing in the room is pushed out sideways`);
+      ok(await b.evaluate(`document.scrollingElement.scrollWidth <= innerWidth + 1`), `${size} ${theme}: the page does not scroll sideways`);
+      const listShown = await b.evaluate(`!!document.querySelector('#rooms-list')`);
+      ok(size === "phone" ? !listShown : listShown, size === "phone" ? "phone: the open room takes the whole width, without the list beside it" : "desktop: the list of team chats stands beside the room");
+      if (size === "phone") ok(await b.evaluate(`document.querySelector('#room-back')?.getAttribute('href') === '#team'`), "phone: the room has a way back to all team chats");
+      const send = await b.evaluate(`(() => { const r = document.querySelector('#room-send').getBoundingClientRect(); return [r.width, r.height]; })()`);
+      ok(send[1] >= 36, `${size} ${theme}: Send is big enough to press`, JSON.stringify(send));
+      await w.shot?.(`team-${size}-${theme}.png`);
+    }
+  }
+  await b.viewport();
+} catch (e) { await w.done(e); }
+await w.done();

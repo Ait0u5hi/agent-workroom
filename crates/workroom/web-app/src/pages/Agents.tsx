@@ -27,7 +27,7 @@ import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { useOrgPlace } from "../lib/org";
 import { queryClient } from "../lib/query";
-import { go, place, replace } from "../lib/route";
+import { go, place } from "../lib/route";
 import { toast } from "../shell/toast";
 import { newTask } from "../views/NewTask";
 import { Page } from "./Page";
@@ -206,17 +206,22 @@ function AgentPanel({ org, orgName, start, kinds, messagesKnown, onClose, onSave
   const accounts: any[] | undefined = accountsQ.data?.accounts;
   const toolsQ = useTools();
   const budgetsQ = useBudgets();
+  const defaultKind: string | undefined = programs.find((p) => p.default)?.kind;
   // A new agent runs as what new work runs as when nobody chooses (agent.default), until the person picks another.
-  const newWork = accounts?.find((x) => x.new_work_default);
-  const first: Draft = start ? draftOf(start) : newWork ? { ...BLANK, kind: newWork.kind, account: newWork.default ? "" : newWork.id }
-    : { ...BLANK, kind: programs.find((p) => p.default)?.kind ?? "claude" };
+  // (The agent every project runs is the default with nothing set: that is the machine's default program below.)
+  const newWork = accounts?.find((x) => x.new_work_default && !x.always_offered);
+  const asNewWork = (x: Draft): Draft => (newWork ? { ...x, kind: newWork.kind, account: newWork.default ? "" : newWork.id } : x);
+  const first: Draft = start ? draftOf(start) : newWork ? asNewWork(BLANK) : { ...BLANK, kind: defaultKind ?? "claude" };
   const [d, setD] = useState<Draft>(first);
-  const [seenDefault, setSeenDefault] = useState(!!newWork || !!start);
+  // A new agent opened before the programs and accounts have answered starts on "claude". Once they answer it takes
+  // what new work runs as, else this machine's default program, unless the person has already chosen how it thinks.
+  const [chose, setChose] = useState(false);
   useEffect(() => {
-    if (seenDefault || !newWork) return;
-    setSeenDefault(true);
-    setD((x) => (x.kind === BLANK.kind && !x.account ? { ...x, kind: newWork.kind, account: newWork.default ? "" : newWork.id } : x));
-  }, [newWork, seenDefault]);
+    if (start || chose) return;
+    if (newWork) { setD((x) => (x.model || x.effort ? x : asNewWork(x))); return; }
+    if (!defaultKind) return;
+    setD((x) => (x.kind === defaultKind || x.account || x.model || x.effort ? x : { ...x, kind: defaultKind }));
+  }, [start, chose, defaultKind, newWork?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [busy, setBusy] = useState(false);
   const [missing, setMissing] = useState(false);
   const [confirmDialog, confirm] = useConfirm();
@@ -312,7 +317,7 @@ function AgentPanel({ org, orgName, start, kinds, messagesKnown, onClose, onSave
       <Section id="ag-thinks" title="How it thinks" icon={Brain} hint="The program it runs, the account whose login or key it runs with, and its model and thinking level.">
         <Row label="Program" help={prog && !prog.found ? `${prog.name} is not installed on this machine: see Agent programs below.` : undefined}>
           <div id="ag-kind"><Picker name="agent-kind" className="max-w-none" label="Program" options={progOptions} value={d.kind}
-            onChange={(v) => setD((x) => ({ ...x, kind: v, account: v === x.kind ? x.account : "", model: v === x.kind ? x.model : "", effort: v === x.kind ? x.effort : "" }))} /></div>
+            onChange={(v) => { setChose(true); setD((x) => ({ ...x, kind: v, account: v === x.kind ? x.account : "", model: v === x.kind ? x.model : "", effort: v === x.kind ? x.effort : "" })); }} /></div>
         </Row>
         <Row label="Account" help={accountsQ.isError ? `Accounts didn’t load: ${(accountsQ.error as Error).message}` : acct ? readyOf(d, accounts)?.why : undefined}>
           <div id="ag-account"><Picker name="agent-account" className="max-w-none" label="Account" options={acctOptions} value={d.account} onChange={(v) => set("account", v)} /></div>
@@ -502,7 +507,7 @@ function Programs() {
 export default function AgentsPage() {
   // The agent open in the panel is the address's (#agents/ORG/ID), so a link opens it and a reload keeps it. A new
   // one, not yet a file, has no address of its own.
-  const { org, orgs, rest } = useOrgPlace("agents");
+  const { org, orgs, rest, placeHere } = useOrgPlace("agents");
   const orgRow = orgs.find((o) => o.id === org);
   const orgName = orgRow?.name ?? (org === "default" ? "Default" : org);
   const q = useAgents(org);
@@ -512,7 +517,8 @@ export default function AgentsPage() {
   // What the panel shows: an agent by its id, a new one ("" ), or nothing (null).
   const [making, setMaking] = useState(false);
   const open = making ? "" : rest[0] ?? null;
-  const setOpen = (id: string | null) => { setMaking(id === ""); replace(id ? place("agents", [org, id]) : "agents"); };
+  // Also called when an answer comes back (an agent saved, one removed): not once the person is elsewhere.
+  const setOpen = (id: string | null) => { setMaking(id === ""); placeHere(org, id ? place("agents", [org, id]) : "agents"); };
   const [n, setN] = useState(0);
   const agents: Agent[] = q.data?.agents ?? [];
   // The messages choice shows only where Workroom's agents carry the key.
@@ -523,9 +529,13 @@ export default function AgentsPage() {
   const show = (id: string | null) => { logAction("agent.open", { id }); setOpen(id); setN((x) => x + 1); };
   const project = projectOf(st, org);
   const canStart = project === undefined ? noProject(org, orgName) : null;
+  // A new agent's draft is of the organization it was opened in: another one picked in the side column closes it.
+  useEffect(() => setMaking(false), [org]);
 
   const panel = panelOpen ? (
-    <AgentPanel key={`${open}-${n}`} org={org} orgName={orgName} start={shown} kinds={kinds} messagesKnown={shown ? shown.ok && "messages" in shown : messagesKnown} onClose={() => setOpen(null)} onSaved={(id) => show(id)} />
+    // Keyed by the organization too: two organizations can each have an agent of the same id, and the panel's draft
+    // of one must never be saved into the other.
+    <AgentPanel key={`${org}/${open}-${n}`} org={org} orgName={orgName} start={shown} kinds={kinds} messagesKnown={shown ? shown.ok && "messages" in shown : messagesKnown} onClose={() => setOpen(null)} onSaved={(id) => show(id)} />
   ) : null;
 
   return (

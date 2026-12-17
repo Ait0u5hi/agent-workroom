@@ -725,6 +725,14 @@ impl Engine {
         (base.join(key), base.join(format!("{key}.index")))
     }
 
+    /// Remove the copies a task's work was run on, when the task ends: its check's (`tN`), and its workflow's
+    /// commands' (`actions::command_copy`). Every way a task ends (merged, discarded, finished again with nothing
+    /// new) removes both.
+    pub(super) fn drop_task_copies(&self, task_id: i64) {
+        self.drop_check_copy(&format!("t{task_id}"));
+        self.drop_check_copy(&super::actions::command_copy(task_id));
+    }
+
     /// Remove a check copy and its index: when it is not to be used again, and when its task ends.
     pub(super) fn drop_check_copy(&self, key: &str) {
         let (copy, index) = self.check_copy_paths(key);

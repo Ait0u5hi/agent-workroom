@@ -56,8 +56,8 @@ fn users() -> Vec<(User, PathBuf)> {
 }
 
 /// A tool's values from the page's JSON. With `was`, a key the body does not hold keeps its value; a body that
-/// gives a `url` and no `command` makes a remote tool of it (and the other way round), since a tool is one of the
-/// two.
+/// gives a `url` and no `command` (or an empty one) makes a remote tool of it (and the other way round), since a
+/// tool is one of the two.
 fn text_of(body: &Value, was: Option<&McpText>) -> R<McpText> {
     let word = |key: &str| match body.get(key) {
         None | Some(Value::Null) => Ok(None),
@@ -94,7 +94,7 @@ fn text_of(body: &Value, was: Option<&McpText>) -> R<McpText> {
     };
     let mut text = was.cloned().unwrap_or_default();
     let set = |v: &Option<String>| v.as_ref().is_some_and(|v| !v.is_empty());
-    if set(&url) && !set(&command) && command.is_none() {
+    if set(&url) && !set(&command) {
         text = McpText::default();
     }
     if set(&command) && url.is_none() {
@@ -181,13 +181,16 @@ impl Engine {
     }
 
     /// Write the settings file as `after` says, when the program would start with it, and write the change to the
-    /// record. A change the record could not take is taken back.
+    /// record. A change the record could not take is taken back. With `changed`, the tool of that id was changed or
+    /// taken out: every "always allow" answer for one of its tools (`mcp__ID__...`), of a task or of a project, is
+    /// taken out with it, since it was given for what the tool was, and the record says how many.
     fn save_mcp(
         self: &Arc<Self>,
         before: &Settings,
         after: &Settings,
         action: &str,
         mut detail: Value,
+        changed: Option<&str>,
     ) -> R<PathBuf> {
         // With this Workroom's own data folder, which a flag may have named: a program is not shown from inside it.
         let user_home = std::env::var_os("HOME")
@@ -200,6 +203,11 @@ impl Engine {
             })
             .map_err(|why| no(400, format!("not saved: {why}")))?;
         settings::check_all(after, None).map_err(|why| no(400, format!("not saved: {why}")))?;
+        // Before the file: an answer that cannot be taken out keeps the tool as it was. One taken out for a change
+        // the file then does not take asks again, which is the safe side.
+        if let Some(id) = changed {
+            detail["grants_dropped"] = json!(self.drop_tool_grants(id)?);
+        }
         let file = after
             .save()
             .map_err(|why| no(500, format!("not saved: {why}")))?;
@@ -220,6 +228,34 @@ impl Engine {
             ));
         }
         Ok(file)
+    }
+
+    /// Take out every "always allow" answer for a tool of the server `id`, of every task and every project. Its
+    /// tools are named `mcp__ID__TOOL`; the name is compared as text, so the `_` of the name is no pattern.
+    pub(crate) fn drop_tool_grants(&self, id: &str) -> R<usize> {
+        let prefix = format!("mcp__{id}__");
+        self.db(|c| {
+            let tasks = db::exec(
+                c,
+                "DELETE FROM rules WHERE substr(tool, 1, length(?1)) = ?1",
+                params![prefix],
+            )?;
+            let projects = db::exec(
+                c,
+                "DELETE FROM project_rules WHERE substr(tool, 1, length(?1)) = ?1",
+                params![prefix],
+            )?;
+            Ok(tasks + projects)
+        })
+        .map_err(|e| {
+            no(
+                500,
+                format!(
+                    "the tool's \"always allow\" answers could not be taken out: {}",
+                    e.text
+                ),
+            )
+        })
     }
 
     /// The tool `id` as the file `s` has it, read and checked: what the record and the answer show.
@@ -243,7 +279,7 @@ impl Engine {
         let mut after = before.clone();
         after.put_mcp(&id, Some(&text));
         let shown = self.mcp_in(&after, &id)?;
-        let file = self.save_mcp(&before, &after, "settings.mcp.add", shown.clone())?;
+        let file = self.save_mcp(&before, &after, "settings.mcp.add", shown.clone(), None)?;
         Ok(json!({
             "ok": true, "tool": shown,
             "said": format!(
@@ -269,7 +305,13 @@ impl Engine {
         let mut after = before.clone();
         after.put_mcp(id, Some(&text));
         let shown = self.mcp_in(&after, id)?;
-        let file = self.save_mcp(&before, &after, "settings.mcp.change", shown.clone())?;
+        let file = self.save_mcp(
+            &before,
+            &after,
+            "settings.mcp.change",
+            shown.clone(),
+            Some(id),
+        )?;
         let consent_needed = self.require_consent().is_err();
         let mut said = format!(
             "Tool {id} saved to {}. Tasks that use it get it as it is now, from their next turn.",
@@ -320,7 +362,7 @@ impl Engine {
             .unwrap_or_else(|_| json!({"id": id}));
         let mut after = before.clone();
         after.put_mcp(id, None);
-        let file = self.save_mcp(&before, &after, "settings.mcp.remove", shown)?;
+        let file = self.save_mcp(&before, &after, "settings.mcp.remove", shown, Some(id))?;
         Ok(json!({
             "ok": true,
             "said": format!(
@@ -360,6 +402,13 @@ mod tests {
                 ..McpText::default()
             }
         );
+        // The page sends both keys, the program's empty: the same.
+        let emptied = text_of(
+            &json!({"command": "", "url": "https://mcp.example.com/mcp"}),
+            Some(&was),
+        )
+        .unwrap();
+        assert_eq!(emptied, remote);
         let back = text_of(&json!({"command": "docs-server"}), Some(&remote)).unwrap();
         assert_eq!(
             (back.command.as_str(), back.url.as_str()),

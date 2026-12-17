@@ -26,6 +26,9 @@ export function Toast({ el }: { el: HTMLElement }) {
   const [held, setHeld] = useState(false);
   useLayoutEffect(() => {
     if (!t) return;
+    // Held only by the pointer on it now, or by focus in a strip that was showing: a strip put away with focus on its
+    // × hears no focusout in some browsers, and that focus would otherwise keep every later note on screen.
+    setHeld(el.matches(":hover") || (!el.hidden && el.contains(document.activeElement)));
     el.className = t.bad ? "bad" : "";
     el.hidden = false;
     // Each new one comes in afresh, also when it replaces one already showing.

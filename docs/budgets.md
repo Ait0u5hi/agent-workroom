@@ -41,9 +41,16 @@ What each program reports (read from their documentation on 2026-12-15):
 
 A turn that ran before this version is not in the meter: the meter starts empty.
 
-`GET /api/usage?by=account|org|item|model|day&since=DAY` adds the meter up (`since` is a day as `2026-12-01` or
-seconds since 1970; without it, this month). By `model` is by the model the program said it used; a turn that said
-none (one still running, or one that failed first) is under an empty name. Each row has `turns`, `cost_usd`, the four token sums, and beside them
+`GET /api/usage?by=account|org|item|model|day&since=DAY&tz=ZONE` adds the meter up (`since` is a day as `2026-12-01`
+or seconds since 1970; without it, this month). `tz` is the time zone whose calendar the day of `since` and the days
+of `by=day` are in, by its name in the system's time zone database (`Europe/Berlin`); without it, the machine's own,
+and a name this machine does not know is refused. The page sends the browser's, so its days are the person's own; the
+answer says the zone it counted in (`tz`). By `model` is by the last model: the model of the turn's last answer, as
+the program said it, with the whole turn's cost and tokens under it. A turn whose answers used more than one model (a
+fallback, a subagent's) is not split between them: Claude Code's result does name each model's share (`modelUsage`),
+but as totals of the whole conversation and with its subagents in them, while the meter's tokens are of each answer of
+the main conversation, so the two would not add up. The page and `workroom usage` call this grouping the last model. A
+turn that said none (one still running, or one that failed first) is under an empty name. Each row has `turns`, `cost_usd`, the four token sums, and beside them
 `turns_without_cost` and `turns_without_tokens`: a sum is of what was reported, and a row where nothing was
 reported has `null`, not 0. `workroom usage [--by ...] [--since DAY] [--json] [--home DIR]` prints the same as a
 short table, with your budgets under it; it reads the data folder and needs no running Workroom.
@@ -114,7 +121,9 @@ Only you lift a stop:
 
 - `POST /api/budgets/ID/allow {"turns": 3}` lets three more turns that the budget counts start in the period it
   is in now (for an `item` budget, add `"item": N`). It is in the record (`budget.allow`), and so is each turn that
-  uses one (`budget.pass`). Then send your message again, or move the item again.
+  uses one (`budget.pass`). A turn that uses one and whose program then never starts (`not_started`, above) gives
+  it back, and says so on the item and in the record (`budget.return`). Then send your message again, or move the
+  item again.
 - Or raise the limit: `POST /api/budgets/ID {"limit": 80}`, or in the file. It holds from the next turn, with no
   restart.
 
@@ -131,7 +140,8 @@ Only you lift a stop:
 
 In the record: `settings.budget.add`, `settings.budget.change` and `settings.budget.remove` and `budget.allow` by
 `person`; `budget.warn`, `budget.stop`, `budget.pass` and `budget.unmeasured` by `workroom`, each with the budget,
-what it had counted, its limit and period, the account, and who asked for the turn.
+what it had counted, its limit and period, the account, and who asked for the turn; and `budget.return` by
+`workroom`, with the budget, its period, the turn whose program never started and the allowed turns left.
 
 `workroom doctor` lists each budget, and warns of one in `usd` or `tokens` on an account whose program may not
 report that.

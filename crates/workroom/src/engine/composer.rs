@@ -41,6 +41,9 @@ pub(super) struct Extra {
     /// Messages from other agents that are given with this turn (`messages.rs`), as the agent is told them. They
     /// come first, and are not shown as the person's.
     pub messages: String,
+    /// The messages from other agents a wake took for this turn (`messages.rs`), as their rows. The turn takes their
+    /// chain on before it can run, so a message it sends at once is one hop further along it.
+    pub woken: Vec<Value>,
     /// The waiting message this turn sends, by its id in `queued`. It leaves the line in the same step that writes
     /// the turn and makes the task working, so that no one reading the task sees the message in neither place, or a
     /// turn running in a task that says it is idle.
@@ -54,6 +57,15 @@ impl Extra {
             "images": self.images.iter().map(|(t, d, n)| json!({"type": t, "data": d, "name": n})).collect::<Vec<_>>(),
             "files": self.files.iter().map(|(n, t)| json!({"name": n, "text": t})).collect::<Vec<_>>(),
         })
+    }
+
+    /// The attachments of a waiting message's row, as its `extra` column keeps them.
+    pub(super) fn stored_in(row: &Value) -> Extra {
+        row["extra"]
+            .as_str()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .map(|v| Extra::from_stored(&v))
+            .unwrap_or_default()
     }
 
     pub(super) fn from_stored(v: &Value) -> Extra {
@@ -74,6 +86,7 @@ impl Extra {
             mentions: Vec::new(),
             preface: String::new(),
             messages: String::new(),
+            woken: Vec::new(),
             queued: None,
         }
     }
@@ -650,9 +663,11 @@ impl Engine {
         let task = self.row("tasks", task_id)?;
         // Messages held back after a turn that failed stay held: one written now, with nothing running, goes now.
         let waiting = self.queued(task_id)?;
-        // While the item's account rests after its usage limit, a message waits for the reset, as it waits for a
-        // running turn, and goes by itself then (`rest.rs`).
-        let resting = task["state"] != "new" && self.resting(&self.agent_id(task_id)).is_some();
+        // While the item's account rests after its usage limit, and no account of `agent.fallback` can take the
+        // item, a message waits for the reset, as it waits for a running turn, and goes by itself then (`rest.rs`).
+        let resting = task["state"] != "new"
+            && self.resting(&self.agent_id(task_id)).is_some()
+            && self.fallback_to(task_id).is_none();
         if resting || self.running_session(task_id)?.is_some() {
             if waiting.len() >= MAX_QUEUED {
                 return Err(no(
@@ -847,6 +862,10 @@ impl Engine {
 
     /// After a turn: the first waiting message is sent, when the task is free for it. A turn that failed holds the
     /// messages back, unless the person asked for one to go now, so that nothing goes on from a state no one has seen.
+    /// On a workflow of the person's own the message goes as one written now would: not while the workflow acts on
+    /// the item (the end of that run sends it, `flow_done`), and through the step's `comment` list where it has
+    /// one. An item that waits for the person (its step asked, or the workflow stopped) keeps it in the line, shown,
+    /// until the person sends it.
     pub(super) fn send_queued(self: &Arc<Self>, task_id: i64) {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
@@ -854,8 +873,11 @@ impl Engine {
         if task["state"] != "idle" || !matches!(self.running_session(task_id), Ok(None)) {
             return;
         }
+        if self.not_while_flowing(task_id).is_err() {
+            return;
+        }
         // Its account rests: the message waits for the reset, when `resume_tick` sends it.
-        if self.resting(&self.agent_id(task_id)).is_some() {
+        if self.resting(&self.agent_id(task_id)).is_some() && self.fallback_to(task_id).is_none() {
             return;
         }
         let Ok(Some(next)) = self.db(|c| {
@@ -876,30 +898,45 @@ impl Engine {
             .and_then(|t| t["state"].as_str())
             .unwrap_or("done")
             .to_string();
-        if next["now"].as_i64() != Some(1) && last_state != "done" {
+        let now = next["now"].as_i64() == Some(1);
+        if !now && last_state != "done" {
+            return;
+        }
+        if !now && !actions::Flow::of(&task).waiting_for_person().is_empty() {
             return;
         }
         let id = next["id"].as_i64().unwrap_or(0);
-        let mut extra = next["extra"]
-            .as_str()
-            .and_then(|s| serde_json::from_str::<Value>(s).ok())
-            .map(|v| Extra::from_stored(&v))
-            .unwrap_or_default();
+        let mut extra = Extra::stored_in(&next);
+        let text = next["text"].as_str().unwrap_or("").to_string();
+        if self.takes_comment(&task).unwrap_or(false) {
+            // The step's list is what happens with the message. The item is held for it before the message leaves
+            // the line, so that no reader finds the message gone and nothing at work on the item.
+            let Ok(claim) = self.flow_claim(task_id) else {
+                return;
+            };
+            // What goes is the message as it is when it leaves the line, with any change the person made till then.
+            let Ok(Some(taken)) = self.db(|c| take_queued(c, id)) else {
+                return;
+            };
+            let text = taken["text"].as_str().unwrap_or("").to_string();
+            let extra = Extra::stored_in(&taken);
+            if let Err(e) = self.flow_comment_held(claim, &task, &text, &extra) {
+                self.emit(task_id, 0, "note", json!({"text": format!("A waiting message could not be sent: {}. It is back in the box.", e.text), "error": true, "text_back": text}));
+            }
+            if let Ok(q) = self.queued(task_id) {
+                self.emit(task_id, 0, "queue", json!({"queued": q}));
+            }
+            return;
+        }
         // The message leaves the line as its turn begins (`begin_turn_with`), not before.
         extra.queued = Some(id);
-        let text = next["text"].as_str().unwrap_or("").to_string();
         let started = self.author_session(task_id).and_then(|s| {
             self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "person", extra)
         });
         if let Err(e) = started {
-            // Given back to the person, unless another turn took it or the person dropped it meanwhile.
-            let taken = self
-                .db(|c| {
-                    c.execute("DELETE FROM queued WHERE id = ?1", params![id])
-                        .map_err(|e| e.to_string())
-                })
-                .unwrap_or(0);
-            if taken > 0 {
+            // Given back to the person, as it is now, unless another turn took it or the person dropped it meanwhile.
+            if let Ok(Some(taken)) = self.db(|c| take_queued(c, id)) {
+                let text = taken["text"].as_str().unwrap_or("");
                 self.emit(task_id, 0, "note", json!({"text": format!("A waiting message could not be sent: {}. It is back in the box.", e.text), "error": true, "text_back": text}));
             }
         }
@@ -907,6 +944,34 @@ impl Engine {
             self.emit(task_id, 0, "queue", json!({"queued": q}));
         }
     }
+}
+
+/// Take a waiting message out of the line, and give its row as it was then: `None` when it is not waiting any more.
+/// What is sent is what this gives, so that a change the person made until it left the line is what goes.
+pub(super) fn take_queued(c: &Connection, id: i64) -> Result<Option<Value>, String> {
+    db::one(
+        c,
+        "DELETE FROM queued WHERE id = ?1 RETURNING *",
+        params![id],
+    )
+}
+
+/// Put a message that [`take_queued`] took back in the line, as it was and where it was: what was to send it did not.
+pub(super) fn queued_back(c: &Connection, row: &Value) -> Result<(), String> {
+    db::exec(
+        c,
+        "INSERT INTO queued (id, task_id, text, extra, now, created_ts, pos) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            row["id"].as_i64(),
+            row["task_id"].as_i64(),
+            row["text"].as_str().unwrap_or(""),
+            row["extra"].as_str().unwrap_or(""),
+            row["now"].as_i64().unwrap_or(0),
+            row["created_ts"].as_i64().unwrap_or(0),
+            row["pos"].as_i64().unwrap_or(0)
+        ],
+    )
+    .map(|_| ())
 }
 
 /// The messages that wait in a task, oldest first, without their attachments' contents.

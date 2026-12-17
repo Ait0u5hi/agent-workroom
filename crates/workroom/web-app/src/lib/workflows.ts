@@ -17,7 +17,7 @@ export type Listed = {
 export type WorkflowList = { org: string; folder: string; default: string; categories: string[]; workflows: Listed[] };
 export type WorkflowView = Listed & {
   org: string; text: string; projects: number[];
-  workflow: { id: string; name: string; about: string; start: string; steps: Step[] } | null;
+  workflow: { id: string; name: string; about: string; start: string; steps: Step[]; schedules?: unknown[] } | null;
   edges: (Edge & { back: boolean })[];
   layout: { schema: 1; positions: Record<string, { x: number; y: number }>; problem: string | null };
 };

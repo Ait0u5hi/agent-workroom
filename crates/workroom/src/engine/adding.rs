@@ -88,6 +88,8 @@ impl Engine {
         if data.starts_with(dir) || dir.starts_with(&data) {
             return Err("Workroom's own data is there".into());
         }
+        // Its first commit would take an account's sign-in with the rest.
+        self.login_in(dir)?;
         worktree::can_start_tracking(dir)
     }
 

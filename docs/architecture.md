@@ -17,7 +17,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    project's list for another agent. A listed name is never joined to an address of this machine, a link-local one
    (where a cloud answers metadata requests) or a multicast one, whatever DNS says the name is: only an address
    written in the list, or `localhost`, reaches those. A list that names this page's own port is refused when the
-   session would start (409), as a model server on it is (below). Both have a test (`crates/proxy`, `tests/flow.py`).
+   session would start (409), as a model server on it is (below). Both have a test (`crates/proxy`, `tests/flow_local_models.py`).
    A task chosen to run as an account, a second login of the same program
    ([agents.md](agents.md#accounts)), is shown that account's sign-in file and no other. A task that runs as a
    local-model account ([agents.md](agents.md#local-models)) reaches the person's own model server and no other
@@ -37,6 +37,13 @@ copy of your files. What it wrote comes back through one checked path, and you r
 7. You read the diff, and merge it or discard it. Workroom runs no review of its own: an agent that reviews is a step
    of a workflow the person writes ([workflows.md](workflows.md)), an agent like any other, with no boundary of its
    own.
+   After a merge the task's worktree is removed, and its branch deleted only when the base branch holds its last
+   commit and no worktree has it out (`engine/tidy.rs`); a worktree with anything not committed in it stays. Tasks
+   merged earlier are looked at the same way after a start and once a day (`workroom.tidy`). The diff of a task
+   whose worktree is gone is read in the project folder; a message to it makes worktree and branch again from the
+   base branch. A discarded task's worktree is removed and its branch kept, since its work is nowhere else.
+   The same daily look forgets the raw lines to and from agents' programs (`frames`) older than 30 days; the
+   events a task's conversation is read from stay.
 
 Each step goes into the record.
 
@@ -46,6 +53,11 @@ of it: steps 2 to 6 are the same, so the agent has the same sandbox, network and
 empty. Step 7 is not there: a chat is never checked, updated or merged. A chat that turns into work is carried
 into a new task on one of the person's projects, whose prompt holds what was said in the chat; the files stay with
 the chat.
+
+A team chat is one conversation between the person and two to six named agents ([team-chats.md](team-chats.md)).
+Each of its agents speaks in a quick chat of its own, so each runs with the same sandbox, network and rules as any
+chat; the team chat only decides whose turn it is (the agents a message @mentions, in order) and tells each agent
+what was said since it last spoke. It gives no agent anything a quick chat does not have.
 
 ## The parts
 
@@ -74,6 +86,21 @@ intended is never taken in or cut, so damage anywhere else, a line added by hand
 write-ahead logs, etcd, Kafka, Redis, immudb), with the bytes kept as etcd keeps them. It does not guard against
 someone who can change both the file and the database: the anchor copy never did.
 
+Once a day (`backup.rs`, from the clock thread) Workroom backs up what it could not make again: the database with
+SQLite's `VACUUM INTO` and the record copied while the record's lock keeps appends out, so the two are of one moment,
+with the settings folder; keys stay out, as each is promised to be in one file only. A backup is written as `.partial-NAME` and renamed when whole, into
+`backups/` of the data folder, folders and files readable by their owner only; it is a data folder of its own, which
+`workroom record verify --home` checks. The newest `backup.keep` (7) are kept. Projects are not in it: they are the
+person's repositories and hold every task's branch.
+
+The page checks the record every 20 seconds while it is open. That check goes on from the last one that found the
+record intact (`report::verify_since`): when every byte that check read is still there unchanged (a SHA-256 of them,
+read again each time) and the anchor copy holds the same entries up to there, only the entries added since are worked
+out, from where the chain stood. Anything else, and every entry is worked out again. Either way the answer is the one
+`workroom record verify` gives, so an edit anywhere, of any size, is still named at the next check; what is saved is
+working every earlier entry out again (about a second for 100,000 entries, 45 MB, against some 60 ms to read and hash their bytes).
+"Check it all again" on the page, and the command, always work out every entry.
+
 The Agents page (`engine/agents_page.rs`) runs each agent program on the host, outside the sandbox, when the page asks:
 its `--version`, and its own question "am I signed in?" where it has one (`claude auth status`, `agy login --status`).
 Each runs with the person's own home folder, as the program would in their terminal, in the system's temporary folder,
@@ -88,9 +115,12 @@ own command in their own terminal, and to ask "am I signed in?" Workroom sets th
 (`CLAUDE_CONFIG_DIR`, `COPILOT_HOME`) for that one run of the program. A task runs as the account it was made for or
 not at all: its sandbox is shown that account's sign-in file, in the same place and behind the same wall as the default
 login's, and a task whose account is gone does not start with another login. Every agent, whichever account it runs
-as, is refused a tool folder that holds or lies in any account's login folder. And Workroom never moves or spreads work
-between accounts by itself. A login folder is checked by its name and by where links lead (inside the home folder,
-outside the data folder and every project), not by looking into it. Named agents (`agent_files.rs`) are Markdown files in
+as, is refused a tool folder or a read-only bind (`agent.extra_ro`) that holds or lies in any account's login folder. And Workroom moves work between accounts only
+where the person listed accounts to go on with when one reaches its usage limit (`agent.fallback`, off by default),
+and spreads no work otherwise. A login folder is checked by its name and by where links lead (inside the home folder,
+outside the data folder and every project), not by looking into it; the same holds the other way round, so a folder
+that holds or lies in a login folder is not added as a project or started with git, and an account written by hand
+into a project Workroom knows leaves the settings file unused. Named agents (`agent_files.rs`) are Markdown files in
 the `agents/` folder of their organization; they choose among what the settings already allow and widen nothing. A task started
 as one keeps a copy of its instructions in its own row, so what its author agent is told cannot change under it; they
 are the person's words.
@@ -120,7 +150,8 @@ it was before. What is promised of them:
 - **A workflow file holds nothing of the machine and cannot widen what the settings allow.** Its keys are a closed
   set, none for a sign-in, a rule, the network or a folder, and a file with another key is refused whole. A step
   names an agent by the id of a named agent of the same organization, and a prompt by a `.md` or `.txt` file whose
-  real place, links followed, is inside the organization's folder. The file is read as a strict part of YAML
+  real place, links followed, is inside the organization's folder (for the built-in one, whose folder is the
+  settings folder, not under its `orgs/`). The file is read as a strict part of YAML
   (`yaml.rs`): an anchor, an alias, a tag or a second document refuses it, so what a file says is what it shows.
 - **A file is used whole or not at all.** One that is wrong is said, with the line and the step, and no task is made
   on it; the organization's other workflows still load. A text sent over the API is checked before it is written,
@@ -149,7 +180,7 @@ it was before. What is promised of them:
   `timeout` (an hour at most) and is ended with everything it started. It starts only after "Before you start" is
   accepted. That text does not name workflow commands: a command reaches less than the agent the text already
   describes (the same fence, no network, no sign-in), and a change that only lets less happen asks nothing
-  (`consent::covers`). A test in `tests/flow.py` holds the fence: the command cannot read a file outside the
+  (`consent::covers`). A test in `tests/flow_workflow_actions.py` holds the fence: the command cannot read a file outside the
   task's files or reach a port of this machine, both of which the same command does outside the fence.
 - **A step can give its agent the work to read and nothing to change** (`access: read`). It is decided when a
   turn starts, from the step the task is in, for every turn that starts there: the workflow's `start_agent` and
@@ -162,7 +193,9 @@ it was before. What is promised of them:
   login folder and `/tmp` stay writable, as its program needs them. At the end of the turn nothing is copied out
   of the sandbox and nothing is committed: the code that brings work back and commits it is not run, and the
   sandbox with its copy is removed, so no later turn brings it back either (the record has `work.read_only`
-  with the commit the branch stayed at, and `session.sandbox` says `work: read-only`). And a request to change
+  with the commit the branch stayed at, and `session.sandbox` says `work: read-only`). The same holds when
+  Workroom stopped while such a turn ran: the turn's row says it only read (`turns.read_only`), and the start after
+  empties its work copy and brings nothing back (`workroom.recover` has `read_only: true`). And a request to change
   a file, or to run a command that does more than read (`reading::only_reads`), is refused before the person's
   rules and grants are asked; a mode that accepts edits without asking does not apply. The project's
   instructions (its `CLAUDE.md`, which Workroom hands to Claude Code) are given to such a turn as the file was at
@@ -170,7 +203,7 @@ it was before. What is promised of them:
   an agent with its network list, its sign-in and its conversation, which reads the whole work copy, the
   worktree as it was when the turn started. It can still tell its model's service what it read. Two tests hold
   the boundary: the fence's live check (`crates/fence/tests/live.py`) writes, adds and removes in a read-only
-  work copy and finds it as it was, and `tests/flow.py` runs an agent that writes a file without asking, asks
+  work copy and finds it as it was, and `tests/flow_step_options.py` runs an agent that writes a file without asking, asks
   to write one and runs a command that writes, in such a step, and finds the task's branch and worktree
   unchanged; each fails when its half is taken out.
 - **What one agent wrote reaches the next only where the step says so, and as what it is.** A step's `show`
@@ -226,7 +259,10 @@ above. What is promised of it:
   that show "Before you start" again when they are turned on, and its text names them.
 - **A schedule makes a new item, never runs an old one**, and a time that passed while Workroom was not running,
   or more than five minutes before it next looked at the clock, is let pass. While the item a schedule made last
-  has not ended it makes no other, unless its file says `overlap: allow`.
+  has not ended it makes no other, unless its file says `overlap: allow`. The clock is the machine's. A debug build
+  alone can be told to move it, so that the flow check sees whole minutes pass in seconds
+  (`WORKROOM_TEST_CLOCK_FILE`); a release build is compiled without that code (`cfg(debug_assertions)`), and
+  `make dist` refuses a release program that holds the variable's name.
 - **One address is answered without the page password: `POST /hooks/ID`.** It is handled before the password is
   asked for (`api.rs`, `handle`), for any sender that reaches the port, and reaches only `Engine::hook_receive`:
   no route of `/api/`, no file of the page. What guards it, in order: a body over 256 KB is refused before it is
@@ -244,7 +280,8 @@ above. What is promised of it:
 - **An item from outside does not run by itself.** Its text holds the request's body between two marker lines
   with a random word in them, said to be data. Its first step's actions wait for the person
   (`intake.hooks_start = wait`, the default; `Engine::release_task`), because an agent may follow what a
-  stranger wrote. With `run` they start at once, and "Before you start" says so.
+  stranger wrote. Running its step again (`again` on a move) is refused while it waits: that would be its first
+  run. With `run` they start at once, and "Before you start" says so.
 - **It is in the record by its own name.** `schedule.fire` by `schedule:ORG/WORKFLOW/ID`, `hook.receive` by
   `hook:ID`, the item's `task.create` by the same actor, and that actor as the principal of what the item's
   workflow then does.
@@ -270,10 +307,15 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   "Before you start" names each tool and asks again when one is added or changed.
 - **A program is fenced as the agent is.** It is started by the agent program inside the session's sandbox: the same
   files, and no network but the task's list. Its one file is shown read-only when the sandbox does not show it
-  already, and a path among private files or at any account's sign-in is refused, as for a tool folder.
-- **A remote server widens one task's list by one place.** Its host and port are added to the network list of the
-  entry built for a task whose agent names it (`AgentEntry::with_mcp`), never to the settings' own entries: another
-  agent, or the same project's task without that tool, is refused the place by the proxy. A tool's address that is
+  already, and a path among private files or at any account's sign-in is refused, as for a tool folder. One the
+  sandbox could not run (a name on PATH that links out of what the sandbox shows, a script whose runner it does not
+  show) is refused when the task starts, as the agent program is.
+- **A remote server widens one task's list by one place, and only when its agent is given it.** Its host and port
+  are added to the network list of the entry built for a task whose agent names it (`AgentEntry::with_mcp`), never
+  to the settings' own entries: another agent, or the same project's task without that tool, is refused the place
+  by the proxy. For an ACP agent the place is held back when the sandbox is made, and the session's proxy opens it
+  (`Proxy::allow_also`) only once the program has said at `initialize` that it takes remote servers, before any
+  prompt is sent; a program that does not is not given the tool and is refused its place. A tool's address that is
   this page is refused, as a model server's is.
 - **No key is held.** A table has no key for a header or a secret, and a value shaped like one is refused before it
   is written or recorded. The proxy still adds nothing.
@@ -285,7 +327,7 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   its hook looks at an MCP tool's input as at any other, but a server is not held by rules on paths. The check for
   keys goes by shape. An ACP agent's own lists of MCP servers in the work copy are not kept out: ACP cannot say
   "no other", so what a repository brings to those programs runs inside the same sandbox, with the same network
-  list. A test in `tests/flow.py` holds the rest: only the agent's servers are passed, a repository's `.mcp.json`
+  list. A test in `tests/flow_mcp_tools.py` holds the rest: only the agent's servers are passed, a repository's `.mcp.json`
   is not loaded, the remote place is reached by the task that uses it and refused to one that does not, and the
   program does not see a file of the host.
 
@@ -297,10 +339,16 @@ MCP server named `workroom`, to the agent of every item while `messages.reach` i
   that keeps connections open by address never sends a model request down this one. The proxy is the session's
   own, and it answers a request on the path `/.workroom/` with the session's function (`Proxy::start_local`), on
   that connection only, and never passes it on: it goes to no place, is counted under `(workroom)`, and a request
-  for another path on the same connection is refused. The function knows the session, so a message is stamped with
+  for another path on the same connection is refused. The function can ask whether the program still holds the
+  connection open, and is told whether its answer was written to it, so an answer made for a program that gave up
+  on the call is not taken as given. The function knows the session, so a message is stamped with
   its item, turn and agent; a call with no turn running is refused. A session with messages off has no function,
   and the path is refused (404). A test in `crates/proxy` holds that the path reaches neither a listed place nor the
-  model server; `crates/fence/tests/network.rs` holds the second port.
+  model server; `crates/fence/tests/network.rs` holds the second port. Inside the sandbox `NO_PROXY` names that one
+  address (`127.0.0.1:8081`) and nothing else of this machine, so a place on `localhost` or `127.0.0.1` that the
+  network list names is still reached through the proxy, not straight, where nothing listens. The second port is
+  listened on only in a session with messages on (`--workroom-port`); there `127.0.0.1:8081` is taken, and a
+  program of the agent's own cannot listen on it. Without messages the port is free, which the same test holds.
 - **A message moves nothing.** It is given to the recipient's agent as words marked as another agent's, not the
   person's: in a running Claude Code turn between steps, at the next turn, or, when it asks for an answer and the
   recipient is idle, as a turn of its own started through the one path every turn takes (`begin_turn_with`), with
@@ -310,7 +358,7 @@ MCP server named `workroom`, to the agent of every item while `messages.reach` i
 - **What runs by itself ends by itself.** A chain of agents starting each other is held after 4 messages, and so is
   a ninth message from one item to another within 30 minutes; a held message starts nobody until the person
   releases it. One turn sends at most 10 messages, of at most 16,000 characters, and an item holds at most 50
-  unread. A test in `tests/flow.py` holds a chain of two stand-in agents answering each other: it is held at the
+  unread. A test in `tests/flow_messages.py` holds a chain of two stand-in agents answering each other: it is held at the
   fifth message, held again four after a release, and still after a drop.
 - **An agent file narrows, never widens.** A named agent's `messages` (`send`, `receive`, `off`) takes tools or
   peers away; with `messages.reach` off no file gives them back. A call that waits for an answer holds only the
@@ -344,9 +392,11 @@ What is promised of it:
   counted under the server's name, as a tunnel is; the requests inside one connection are not counted one by one,
   as the bytes inside a tunnel are not read.
 - **It is never this page.** A server address on this page's own port, on a loopback address, `localhost`, every
-  address, or the host the page was started on, is refused when the session would start (409): the page takes no
-  password from this machine and answers the agent's own permission requests, so an agent joined to it could approve
-  itself. A test in `tests/flow.py` holds it.
+  address, or the host the page was started on, or a name that resolves to one of these, is refused when the session
+  would start (409): the page takes no password from this machine and answers the agent's own permission requests,
+  so an agent joined to it could approve itself. A test in `tests/flow_local_models.py` holds it. And a server's name is joined
+  as a listed name is (step 4 above): never to an address of this machine, whatever DNS says, unless the name is an
+  address or `localhost`. A test in `crates/proxy` holds that.
 - **It has no sign-in and no key.** No sign-in file is shown to its sandbox, the default login's neither. The token
   the program is given is a fixed placeholder that says what it is. Only such an account, and one with an API key
   (below), is given a base address and a token: an account with a sign-in never is, because Claude Code prefers
@@ -361,8 +411,12 @@ Hermes Agent (`agent/src/hermes.rs`) runs only on such an account, and adds to i
   manager name are bound read-only at their own paths; the rest of `~/.hermes`, where Hermes keeps provider keys
   (`.env`, `auth.json`), settings and memory, is not. An install folder that is the home folder, `~/.hermes` or an
   ancestor of it, a folder in `~/.hermes` outside its install places, one that meets a login folder or Workroom's data
-  folder, or one that holds `.env` or `auth.json` is refused before the turn. Its own folder (`HERMES_HOME`) is a new
-  one in the session's. A test in `tests/flow.py` holds it with a stand-in install whose `.env` is not seen.
+  folder, or one that holds a `.env` or an `auth.json` anywhere in it (looked for without following links, down to 40
+  folders deep and through at most 300,000 entries; a folder past either is refused, as one that cannot be read is;
+  a folder in the system's `/usr`, which the sandbox shows anyway, is not looked through) is refused before the turn.
+  The install is found when the settings are read, and its folders and its Python are checked so again before every
+  turn, since a folder bound by its path shows what was written into it since.
+  Its own folder (`HERMES_HOME`) is a new one in the session's. A test in `tests/flow_hermes_flow.py` holds it with a stand-in install whose `.env` is not seen.
 - **Its settings are Workroom's.** Hermes' managed settings, which win over its user settings leaf by leaf, are
   written by Workroom and bound read-only at `/etc/hermes`: the server, model, placeholder key, `approvals.mode:
   manual` and the local terminal. The test checks they cannot be written from the sandbox. What Hermes does without
@@ -376,7 +430,7 @@ is added. This is the one place where the proxy reads what passes and adds to it
 - **The key is never in the sandbox.** Not in the fenced program's environment, its arguments, or a file it can
   read: the program is given the bridge's address and a placeholder for a token, and speaks plain HTTP. The key is
   read outside the fence, by the proxy, when a connection opens, and written into the head of each request there.
-  A test in `tests/flow.py` holds it: the stand-in program looks for the key in its environment, in the
+  A test in `tests/flow_api_keys.py` holds it: the stand-in program looks for the key in its environment, in the
   environment and command line of every process it can see, and in every file it can read, and finds it nowhere,
   while the stand-in provider receives it; the same search finds the placeholder, and fails when the key is put
   into the environment.
@@ -392,12 +446,14 @@ is added. This is the one place where the proxy reads what passes and adds to it
 - **Only to a server whose certificate is checked.** The proxy speaks TLS 1.2 or 1.3 itself (rustls) and checks
   the certificate against the machine's certificate authorities and the place's name before a byte of a request
   is sent. Nothing switches that off. `WORKROOM_EXTRA_ROOTS` names a file of more authorities to trust; it only
-  adds, and `workroom doctor` says when it is set.
+  adds, and `workroom doctor` says when it is set. The machine's store is found as OpenSSL finds it, so
+  `SSL_CERT_FILE` and `SSL_CERT_DIR` put another in its place, and `workroom doctor` says when either is set.
 - **What the program sent as a credential does not pass.** `Authorization`, `X-Api-Key`, `Proxy-Authorization`
   and any header of the key's own name are taken out, `Host` is set to the place, and `Upgrade` is taken out so
   that every request on a connection passes the rewriting. A request whose framing could be read two ways (two
-  lengths, a length and `chunked`, a folded header, a line feed alone) is refused, and so are `TRACE` and
-  `CONNECT`.
+  lengths, a length and `chunked`, `chunked` on HTTP/1.0, a folded header, a line feed alone, a header's name with
+  `_`, which some servers read as `-`, a chunk's line with a carriage return, a NUL or a space in it, a trailer
+  after the last chunk) is refused, and so are `TRACE` and `CONNECT`.
 - **An answer is not held back.** It goes to the program as its bytes arrive, so a stream of events streams.
 - **What this does not hold.** The agent cannot read the key and can still spend it: every request it sends to
   that one place carries the key, so it can use whatever the key allows there, on any endpoint and any model, up to

@@ -1,0 +1,206 @@
+//! Daily backups of what Workroom could not make again: its database, the record and the settings folder (the
+//! settings file, organizations, workflows, named agents and prompts). Not the projects, which are the person's own
+//! repositories and hold every task's branch, nor what a task works in (worktrees, sandbox copies, check copies),
+//! which Workroom makes again. Nor the keys (`keys/`, and the hooks' in `hooks/`): each is promised to be in one file
+//! and no other place (`keys.rs`, `hooks.rs`), so after going back to a backup they are set again.
+//!
+//! A backup is a folder `backups/YYYYMMDD-HHMMSS` (UTC) in the data folder, readable by its owner only. The database
+//! is written with SQLite's `VACUUM INTO`, a consistent copy of a database in use, and the record is copied while the
+//! record's lock keeps every append out, so the two agree: the backup folder is a data folder of its own, and
+//! `workroom record verify --home` that folder checks it. It is written as `.partial-NAME` and renamed when whole, so
+//! a backup that is there is whole. The newest `backup.keep` are kept (7 by default; 0 makes none).
+//!
+//! What it does not do: keep a copy anywhere else. A backup on the same disk guards against a mistake, a bad upgrade
+//! or a damaged file, not against losing the disk; copy the backups folder elsewhere for that, or make it a link to
+//! another disk.
+
+use std::fs;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::path::Path;
+
+/// The folder of the data folder the backups are in.
+pub const FOLDER: &str = "backups";
+/// How often one is made.
+pub const EVERY_SECS: i64 = 24 * 3600;
+/// After a backup that failed, how long before the next try.
+pub const AGAIN_SECS: i64 = 3600;
+/// A file of the settings folder larger than this is left out: that folder holds words, and something this large
+/// was put there for another reason.
+const MOST_FILE: u64 = 16 << 20;
+const NAME: &str = "%Y%m%d-%H%M%S";
+
+/// A backup made.
+pub struct Made {
+    pub name: String,
+    pub bytes: u64,
+    /// The older backups removed to keep `keep`.
+    pub removed: Vec<String>,
+}
+
+/// The name of a backup made at `ts`.
+pub fn name_of(ts: i64) -> String {
+    jiff::Timestamp::from_second(ts)
+        .map(|t| t.strftime(NAME).to_string())
+        .unwrap_or_default()
+}
+
+/// When a backup of this name was made; none for a name that is not one.
+pub fn time_of(name: &str) -> Option<i64> {
+    if name.len() != 15 {
+        return None;
+    }
+    jiff::civil::DateTime::strptime(NAME, name)
+        .ok()?
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .ok()
+        .map(|z| z.timestamp().as_second())
+}
+
+/// The backups there are, oldest first.
+pub fn list(home: &Path) -> Vec<(i64, String)> {
+    let mut out: Vec<(i64, String)> = fs::read_dir(home.join(FOLDER))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            time_of(&name).map(|t| (t, name))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+fn private_dir(path: &Path) -> Result<(), String> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)
+        .map_err(|e| format!("{} could not be made: {e}", path.display()))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+        .map_err(|e| format!("{} could not be made private: {e}", path.display()))
+}
+
+/// Copy a folder's folders and plain files, readable by their owner only; no link is followed or copied, nothing
+/// under `skip` is copied, and a file larger than `most` is left out. Gives the bytes copied.
+fn copy_tree(from: &Path, to: &Path, skip: &Path, most: u64) -> Result<u64, String> {
+    private_dir(to)?;
+    let mut bytes = 0;
+    let entries =
+        fs::read_dir(from).map_err(|e| format!("{} could not be read: {e}", from.display()))?;
+    for e in entries.flatten() {
+        let path = e.path();
+        if path.starts_with(skip) {
+            continue;
+        }
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let target = to.join(e.file_name());
+        if meta.is_dir() {
+            bytes += copy_tree(&path, &target, skip, most)?;
+        } else if meta.is_file() && meta.len() <= most {
+            fs::copy(&path, &target)
+                .map_err(|e| format!("{} could not be copied: {e}", path.display()))?;
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o600))
+                .map_err(|e| format!("{} could not be made private: {e}", target.display()))?;
+            bytes += meta.len();
+        }
+    }
+    Ok(bytes)
+}
+
+const README: &str = "A backup of Workroom's own data, made by Workroom.\n\n\
+This folder is a data folder of its own: `workroom record verify --home THIS-FOLDER` checks its record against its\n\
+database. To go back to it, stop Workroom, move the data folder's workroom.db (and any workroom.db-wal and\n\
+workroom.db-shm beside it) and record aside, copy those of this folder in their place, copy settings/ over the\n\
+settings folder (~/.config/workroom), and start Workroom again. Keys are not in a backup (each is kept in one file\n\
+only): if they were lost too, set the accounts' keys and the webhooks' keys again.\n";
+
+/// Make a backup of the data folder `home`, with the settings folder when there is one, and keep the newest `keep`.
+pub fn make(
+    home: &Path,
+    settings_dir: Option<&Path>,
+    keep: usize,
+    now: i64,
+) -> Result<Made, String> {
+    let root = home.join(FOLDER);
+    private_dir(&root)?;
+    let name = name_of(now);
+    if name.is_empty() {
+        return Err(format!("no name for a backup at {now}"));
+    }
+    let partial = root.join(format!(".partial-{name}"));
+    let _ = fs::remove_dir_all(&partial);
+    private_dir(&partial)?;
+    let made = (|| -> Result<u64, String> {
+        let record = home.join("record");
+        let db = home.join("workroom.db");
+        let into = partial.join("workroom.db");
+        let mut bytes = {
+            // No entry is appended meanwhile, so the record and its anchor copy are of one moment.
+            let _held = ledger::record::read_lock(&record.join("ledger.ndjson"));
+            let conn = rusqlite::Connection::open_with_flags(
+                &db,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                    | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )
+            .map_err(|e| format!("the database could not be opened: {e}"))?;
+            conn.busy_timeout(std::time::Duration::from_secs(30))
+                .map_err(|e| e.to_string())?;
+            conn.execute("VACUUM INTO ?1", [into.to_string_lossy()])
+                .map_err(|e| format!("the database could not be copied: {e}"))?;
+            fs::set_permissions(&into, fs::Permissions::from_mode(0o600))
+                .map_err(|e| e.to_string())?;
+            let mut bytes = fs::metadata(&into).map(|m| m.len()).unwrap_or(0);
+            if record.is_dir() {
+                bytes += copy_tree(&record, &partial.join("record"), &root, u64::MAX)?;
+            }
+            bytes
+        };
+        if let Some(s) = settings_dir.filter(|s| s.is_dir()) {
+            // A data folder inside the settings folder is not copied into its own backup.
+            bytes += copy_tree(s, &partial.join("settings"), home, MOST_FILE)?;
+        }
+        fs::write(partial.join("README.txt"), README).map_err(|e| e.to_string())?;
+        Ok(bytes)
+    })();
+    let bytes = match made {
+        Ok(b) => b,
+        Err(e) => {
+            let _ = fs::remove_dir_all(&partial);
+            return Err(e);
+        }
+    };
+    let done = root.join(&name);
+    let _ = fs::remove_dir_all(&done);
+    fs::rename(&partial, &done)
+        .map_err(|e| format!("the backup could not be put in place: {e}"))?;
+    let mut removed = Vec::new();
+    let all = list(home);
+    for (_, old) in all.iter().take(all.len().saturating_sub(keep.max(1))) {
+        if fs::remove_dir_all(root.join(old)).is_ok() {
+            removed.push(old.clone());
+        }
+    }
+    Ok(Made {
+        name,
+        bytes,
+        removed,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_backups_name_is_its_time() {
+        let t = crate::cron::utc(2026, 12, 17, 9, 5);
+        assert_eq!(name_of(t), "20261217-090500");
+        assert_eq!(time_of("20261217-090500"), Some(t));
+        assert_eq!(time_of(".partial-20261217-090500"), None);
+        assert_eq!(time_of("notes"), None);
+    }
+}

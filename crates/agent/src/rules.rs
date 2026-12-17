@@ -206,7 +206,9 @@ impl Grant {
         }
     }
 
-    /// Does this grant cover a request to use `tool`, with `command` when the tool runs one?
+    /// Does this grant cover a request to use `tool`, with `command` when the tool runs one? A prefix covers one
+    /// command that starts with its words: a simple one, or one that `reading::parts` reads through as a single
+    /// command (`cargo test 2>&1`, `make < in`, `cargo run -- '{}'`).
     pub fn covers(&self, tool: &str, command: Option<&str>) -> bool {
         if self.tool != tool {
             return false;
@@ -214,7 +216,13 @@ impl Grant {
         if self.prefix.is_empty() {
             return true;
         }
-        command.is_some_and(|c| starts_with(c, &self.prefix))
+        command.is_some_and(|c| {
+            starts_with(c, &self.prefix)
+                || (is_simple(&self.prefix)
+                    && crate::reading::parts(c).is_some_and(|parts| {
+                        parts.len() == 1 && parts[0].starts_with(&self.prefix)
+                    }))
+        })
     }
 
     /// In words, for the task's header and the project's list.
@@ -232,8 +240,11 @@ pub fn runs_command(tool: &str) -> bool {
     tool == "Bash" || tool == "acp:execute"
 }
 
-/// The command a request runs, when its tool runs one: Claude Code's `Bash` gives it as `command`, and an ACP agent's
-/// `execute` call as `command`, a string or a list of words.
+/// The command a request runs, when its tool runs one, as a shell line: Claude Code's `Bash` gives it as `command`,
+/// and an ACP agent's `execute` call as `command`, a string or a list of words. A list is one program and its words,
+/// run as they are: it becomes the line that runs exactly those words, each quoted where the shell would read more
+/// into it (`quote_word`). So a `;` or `|` given as a word of its own is a word, never the end of a command, and the
+/// rules judge the one program the list runs (`["find", ".", ";", "ls", "-delete"]` is `find . ';' ls -delete`).
 pub fn command_of(tool: &str, input: &serde_json::Value) -> Option<String> {
     if !runs_command(tool) {
         return None;
@@ -242,10 +253,32 @@ pub fn command_of(tool: &str, input: &serde_json::Value) -> Option<String> {
         serde_json::Value::String(s) => Some(s.clone()),
         serde_json::Value::Array(words) => words
             .iter()
-            .map(|w| w.as_str().map(str::to_string))
+            .enumerate()
+            .map(|(i, w)| w.as_str().map(|w| quote_word(w, i == 0)))
             .collect::<Option<Vec<_>>>()
             .map(|w| w.join(" ")),
         _ => None,
+    }
+}
+
+/// One word of a list as the shell would give it to the program unchanged: as it is when it is plain, else in single
+/// quotes, or in double quotes when it holds a single quote. A word that neither can hold as it is (both quotes, or a
+/// single quote with `$`, `` ` `` or `\`) is written with escapes, which no check here reads through: it asks. The
+/// first word, the program, is quoted when it holds `=`, as the shell would otherwise take it to set a variable.
+fn quote_word(word: &str, program: bool) -> String {
+    let plain = |c: char| {
+        c.is_ascii_alphanumeric()
+            || matches!(c, '-' | '_' | '.' | '/' | ':' | '@' | '%' | '+' | ',')
+            || (c == '=' && !program)
+    };
+    if !word.is_empty() && word.chars().all(plain) {
+        word.to_string()
+    } else if !word.contains('\'') {
+        format!("'{word}'")
+    } else if !word.contains(['"', '$', '`', '\\']) {
+        format!("\"{word}\"")
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
     }
 }
 
@@ -282,7 +315,8 @@ pub fn names(line: &str, prefix: &str) -> bool {
 
 /// Is each command of `line` either one a grant's words cover (`granted`) or, where `reads_ok`, one that only reads?
 /// At least one must be granted: a line that only reads is the rules' to let through (`reading::only_reads`).
-/// False when the line is one command or cannot be read through: then the whole line is what a grant must cover.
+/// False when the line is one command or cannot be read through: then the whole line is what a grant must cover
+/// (`Grant::covers`).
 fn each_part_covered(
     line: &str,
     granted: &dyn Fn(&crate::reading::Part) -> bool,
@@ -305,22 +339,42 @@ fn each_part_covered(
     any
 }
 
-/// The prefix to offer for "always allow" on a command: its program and, when the next word is a plain word (a
-/// subcommand such as `test` in `cargo test`), that word too. On a line of several commands joined by pipes, `;`,
-/// `&&` or `||`, it is the one command in it that does more than read (`cd x && cargo test 2>&1 | tail` offers
-/// `cargo test`). None when no prefix could cover the line: a line this check cannot read through, or with more than
-/// one command that does more than read.
-pub fn suggest_prefix(command: &str) -> Option<String> {
-    if !is_simple(command) {
-        let parts = crate::reading::parts(command)?;
-        let mut doing = parts.iter().filter(|p| !p.reads());
-        let one = doing.next()?;
-        if doing.next().is_some() {
-            return None;
+/// The prefix to offer for "always allow" on a request to use `tool` to run `command`: its program and, when the next
+/// word is a plain word (a subcommand such as `test` in `cargo test`), that word too. On a line of several commands
+/// joined by pipes, `;`, `&&` or `||`, it is the one command in it that the `grants` already given do not cover and
+/// that does more than read, or reads where `rules` ask about that (`cd x && cargo test 2>&1 | tail` offers `cargo
+/// test`). None when no prefix could cover the line: a line this check cannot read through, or with more than one
+/// such command. The words are offered only when, granted, they would let this very line through (`decide`), so what
+/// is offered is what is then allowed.
+pub fn suggest_prefix(
+    tool: &str,
+    command: &str,
+    grants: &[Grant],
+    rules: &Rules,
+) -> Option<String> {
+    let parts = crate::reading::parts(command);
+    let words: Vec<&str> = match &parts {
+        Some(parts) => {
+            let covered = |p: &crate::reading::Part| {
+                (rules.read_commands && p.reads())
+                    || grants
+                        .iter()
+                        .any(|g| g.tool == tool && is_simple(&g.prefix) && p.starts_with(&g.prefix))
+            };
+            let mut open = parts.iter().filter(|p| !covered(p));
+            // One command that only reads offers its own words, as a simple one does (`ls -la` offers `ls`).
+            let one = match (open.next(), open.next()) {
+                (Some(one), None) => one,
+                (None, _) if parts.len() == 1 => &parts[0],
+                _ => return None,
+            };
+            one.plain_words()?
         }
-        return suggest_prefix(&one.plain_words()?.join(" ")).filter(|p| is_simple(p));
-    }
-    let mut words = command.split_whitespace();
+        // A simple command this check does not read through (one with a comment) is taken by its words.
+        None if is_simple(command) => command.split_whitespace().collect(),
+        None => return None,
+    };
+    let mut words = words.into_iter();
     let program = words.next()?;
     // A command that starts by setting a variable (`A=1 make`) is offered no prefix: the variable is the point of it.
     if program.contains('=') {
@@ -334,27 +388,38 @@ pub fn suggest_prefix(command: &str) -> Option<String> {
     // A program that runs whatever code it is handed (python3, node, bash ...) is never offered alone: "python3" would
     // let every script and every `python3 -c` through. It is offered with the one thing it runs: a module
     // (`python3 -m unittest`) or a script (`python3 scripts/x.py`); code given on the line itself gets no prefix.
-    if runs_any_code(program) {
-        let first = words.next()?;
-        let path = |w: &str| {
-            !w.starts_with('-')
-                && w.chars().all(|c| {
-                    c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | '@')
-                })
-        };
-        return match first {
-            "-m" => words
-                .next()
-                .filter(|m| path(m))
-                .map(|m| format!("{program} -m {m}")),
-            w if path(w) => Some(format!("{program} {w}")),
-            _ => None,
-        };
-    }
-    Some(match words.next().filter(|w| plain(w)) {
-        Some(sub) => format!("{program} {sub}"),
-        None => program.to_string(),
-    })
+    let path = |w: &str| {
+        !w.starts_with('-')
+            && w.chars().all(|c| {
+                c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | '@')
+            })
+    };
+    let prefix = if runs_any_code(program) {
+        match words.next()? {
+            "-m" => format!("{program} -m {}", words.next().filter(|m| path(m))?),
+            w if path(w) => format!("{program} {w}"),
+            _ => return None,
+        }
+    } else {
+        match words.next().filter(|w| plain(w)) {
+            Some(sub) => format!("{program} {sub}"),
+            None => program.to_string(),
+        }
+    };
+    // Asked as `decide` would be once the words are granted, with the rule on commands at "ask" (the only rule under
+    // which a command is put to the person): a grant must be what lets the line through, and this one must be needed.
+    let asked = Rules {
+        commands: Answer::Ask,
+        ..rules.clone()
+    };
+    let by_grant = |grants: &[Grant]| matches!(decide(tool, Some(command), grants, &asked), Decision::Allow(why) if why != READS);
+    let mut with = grants.to_vec();
+    with.push(Grant {
+        tool: tool.into(),
+        prefix: prefix.clone(),
+        project: false,
+    });
+    (!by_grant(grants) && by_grant(&with)).then_some(prefix)
 }
 
 /// A program that runs any code it is handed, on its line or in a file: an interpreter, a shell, or a runner of any
@@ -772,40 +837,45 @@ mod tests {
     #[test]
     fn the_offered_prefix_is_the_program_and_its_subcommand() {
         assert_eq!(
-            suggest_prefix("cargo test -p x").as_deref(),
+            suggest_prefix("Bash", "cargo test -p x", &[], &Rules::default()).as_deref(),
             Some("cargo test")
         );
-        assert_eq!(suggest_prefix("npm run lint").as_deref(), Some("npm run"));
-        assert_eq!(suggest_prefix("ls -la").as_deref(), Some("ls"));
+        assert_eq!(
+            suggest_prefix("Bash", "npm run lint", &[], &Rules::default()).as_deref(),
+            Some("npm run")
+        );
+        assert_eq!(
+            suggest_prefix("Bash", "ls -la", &[], &Rules::default()).as_deref(),
+            Some("ls")
+        );
         // A program that runs any code is offered with what it runs, never alone (it would let any script through).
-        assert_eq!(
-            suggest_prefix("python3 scripts/x.py").as_deref(),
-            Some("python3 scripts/x.py")
-        );
-        assert_eq!(
-            suggest_prefix("python3 -m unittest discover -v").as_deref(),
-            Some("python3 -m unittest")
-        );
-        assert_eq!(suggest_prefix("python3 -c 'import os'"), None);
-        assert_eq!(
-            suggest_prefix("/usr/bin/python3.12 -m pytest -q").as_deref(),
-            Some("/usr/bin/python3.12 -m pytest")
-        );
-        assert_eq!(suggest_prefix("bash -c 'rm -rf x'"), None);
-        assert_eq!(
-            suggest_prefix("bash scripts/ci.sh").as_deref(),
-            Some("bash scripts/ci.sh")
-        );
-        assert_eq!(suggest_prefix("node"), None);
-        assert_eq!(
-            suggest_prefix("npx prettier --check .").as_deref(),
-            Some("npx prettier")
-        );
-        assert_eq!(suggest_prefix("env FOO=1 make"), None);
-        assert_eq!(
-            suggest_prefix("cd a && python3 -m unittest 2>&1 | tail").as_deref(),
-            Some("python3 -m unittest")
-        );
+        for (line, offered) in [
+            ("python3 scripts/x.py", Some("python3 scripts/x.py")),
+            (
+                "python3 -m unittest discover -v",
+                Some("python3 -m unittest"),
+            ),
+            ("python3 -c 'import os'", None),
+            (
+                "/usr/bin/python3.12 -m pytest -q",
+                Some("/usr/bin/python3.12 -m pytest"),
+            ),
+            ("bash -c 'rm -rf x'", None),
+            ("bash scripts/ci.sh", Some("bash scripts/ci.sh")),
+            ("node", None),
+            ("npx prettier --check .", Some("npx prettier")),
+            ("env FOO=1 make", None),
+            (
+                "cd a && python3 -m unittest 2>&1 | tail",
+                Some("python3 -m unittest"),
+            ),
+        ] {
+            assert_eq!(
+                suggest_prefix("Bash", line, &[], &Rules::default()).as_deref(),
+                offered,
+                "{line}"
+            );
+        }
         assert!(
             runs_any_code("Python3")
                 && runs_any_code("/bin/sh")
@@ -813,9 +883,15 @@ mod tests {
                 && !runs_any_code("make")
         );
         // On a line of several commands, the one that does more than read.
-        assert_eq!(suggest_prefix("cd a && make").as_deref(), Some("make"));
-        assert_eq!(suggest_prefix("A=1 make"), None);
-        assert_eq!(suggest_prefix("  "), None);
+        assert_eq!(
+            suggest_prefix("Bash", "cd a && make", &[], &Rules::default()).as_deref(),
+            Some("make")
+        );
+        assert_eq!(
+            suggest_prefix("Bash", "A=1 make", &[], &Rules::default()),
+            None
+        );
+        assert_eq!(suggest_prefix("Bash", "  ", &[], &Rules::default()), None);
     }
 
     #[test]
@@ -913,18 +989,174 @@ mod tests {
         assert!(!names("cargo test $(id) | tail", "cargo test"));
         assert!(!names("cargo test | tail", "cargo;"));
         assert_eq!(
-            suggest_prefix("cd crates/x && cargo test -p x 2>&1 | tail -30").as_deref(),
+            suggest_prefix(
+                "Bash",
+                "cd crates/x && cargo test -p x 2>&1 | tail -30",
+                &[],
+                &Rules::default()
+            )
+            .as_deref(),
             Some("cargo test")
         );
         assert_eq!(
-            suggest_prefix("npm run lint | head").as_deref(),
+            suggest_prefix("Bash", "npm run lint | head", &[], &Rules::default()).as_deref(),
             Some("npm run")
         );
         // More than one command that does more than read, or a line not read through: nothing to offer.
-        assert_eq!(suggest_prefix("cargo build && cargo test"), None);
-        assert_eq!(suggest_prefix("cargo test > log"), None);
-        assert_eq!(suggest_prefix("ls | head"), None);
-        assert_eq!(suggest_prefix("A=1 make | tail"), None);
+        assert_eq!(
+            suggest_prefix("Bash", "cargo build && cargo test", &[], &Rules::default()),
+            None
+        );
+        assert_eq!(
+            suggest_prefix("Bash", "cargo test > log", &[], &Rules::default()),
+            None
+        );
+        assert_eq!(
+            suggest_prefix("Bash", "ls | head", &[], &Rules::default()),
+            None
+        );
+        assert_eq!(
+            suggest_prefix("Bash", "A=1 make | tail", &[], &Rules::default()),
+            None
+        );
+    }
+
+    #[test]
+    fn what_is_offered_is_what_a_grant_of_it_lets_through() {
+        let strict = Rules {
+            read_commands: false,
+            ..Rules::default()
+        };
+        // Each line, the words offered under the default rules and under rules that ask about reading commands.
+        for (line, offered, strictly) in [
+            // A word with a brace, a quote or a carriage return in it offers its program, and comes back.
+            ("cargo run -- '{}'", Some("cargo run"), Some("cargo run")),
+            // perl runs the code it is given on the line: no words could allow only this.
+            ("perl -pe 's/a/b/' {x}", None, None),
+            ("cargo run -- '\r'", Some("cargo run"), Some("cargo run")),
+            ("cargo run -- a '}' b", Some("cargo run"), Some("cargo run")),
+            // One command with a redirection that this check reads through.
+            ("cargo test 2>&1", Some("cargo test"), Some("cargo test")),
+            (
+                "cargo test >/dev/null",
+                Some("cargo test"),
+                Some("cargo test"),
+            ),
+            ("make < in", Some("make"), Some("make")),
+            // A line with reading commands in it: covered only where the rules let those go.
+            ("cd crates/x && cargo test | tail", Some("cargo test"), None),
+            ("cargo test 2>&1 | grep FAIL", Some("cargo test"), None),
+            ("cargo test", Some("cargo test"), Some("cargo test")),
+            ("ls 2>&1", Some("ls"), Some("ls")),
+            // Nothing a prefix could cover.
+            ("cargo test > log", None, None),
+            ("cargo build && cargo test", None, None),
+            ("ls | head", None, None),
+        ] {
+            for (rules, want) in [(&Rules::default(), offered), (&strict, strictly)] {
+                let got = suggest_prefix("Bash", line, &[], rules);
+                assert_eq!(got.as_deref(), want, "{line:?} {rules:?}");
+                let Some(prefix) = got else { continue };
+                // The person takes the offer: the same line, asked again, goes ahead by it.
+                let g = Grant {
+                    tool: "Bash".into(),
+                    prefix,
+                    project: false,
+                };
+                assert!(
+                    matches!(
+                        decide("Bash", Some(line), std::slice::from_ref(&g), rules),
+                        Decision::Allow(why) if why != READS
+                    ),
+                    "{line:?} was offered {:?} and asked again",
+                    g.prefix
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_offer_counts_what_is_already_allowed() {
+        let given = |prefix: &str| Grant {
+            tool: "Bash".into(),
+            prefix: prefix.into(),
+            project: true,
+        };
+        let strict = Rules {
+            read_commands: false,
+            ..Rules::default()
+        };
+        // With reading commands asked about, the one command no grant covers yet is offered.
+        for (line, grants, want) in [
+            (
+                "echo five; touch sneaky",
+                vec![given("echo")],
+                Some("touch sneaky"),
+            ),
+            (
+                "cd x && cargo test",
+                vec![given("cargo test")],
+                Some("cd x"),
+            ),
+            ("cd x && cargo test", vec![], None),
+            ("cd x && cargo test | tail", vec![given("cd x")], None),
+        ] {
+            let got = suggest_prefix("Bash", line, &grants, &strict);
+            assert_eq!(got.as_deref(), want, "{line:?}");
+            if let Some(prefix) = got {
+                let mut with = grants.clone();
+                with.push(given(&prefix));
+                assert_eq!(
+                    decide("Bash", Some(line), &with, &strict),
+                    Decision::Allow(EACH_PART),
+                    "{line:?}"
+                );
+            }
+        }
+        // A grant of another tool does not count.
+        assert_eq!(
+            suggest_prefix(
+                "acp:execute",
+                "echo five; touch sneaky",
+                &[given("echo")],
+                &strict
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_prefix_covers_one_command_with_a_redirection_but_nothing_after_it() {
+        let g = Grant {
+            tool: "Bash".into(),
+            prefix: "cargo test".into(),
+            project: false,
+        };
+        let ask = |c: &str| decide("Bash", Some(c), std::slice::from_ref(&g), &Rules::default());
+        for fine in [
+            "cargo test 2>&1",
+            "cargo test >/dev/null",
+            "cargo test < in",
+            "cargo test -- '{}'",
+            "\"cargo\" test",
+        ] {
+            assert_eq!(
+                ask(fine),
+                Decision::Allow("allowed for the rest of this task by a person"),
+                "{fine:?}"
+            );
+        }
+        for sneaky in [
+            "cargo test > out",
+            "cargo test 2>&1 >log",
+            "cargo test $(id)",
+            "cargo test & rm x",
+            "cargo testx 2>&1",
+            "'cargo test' 2>&1",
+            "car* test 2>&1",
+        ] {
+            assert_eq!(ask(sneaky), Decision::Ask, "{sneaky:?} was covered");
+        }
     }
 
     #[test]
@@ -938,6 +1170,92 @@ mod tests {
             command_of("acp:execute", &serde_json::json!({"command": 3})),
             None
         );
+    }
+
+    #[test]
+    fn a_command_given_as_words_is_one_program_whatever_its_words_say() {
+        let line = |words: &[&str]| {
+            command_of("acp:execute", &serde_json::json!({ "command": words })).unwrap()
+        };
+        let g = Grant {
+            tool: "acp:execute".into(),
+            prefix: "cargo test".into(),
+            project: false,
+        };
+        let r = Rules::default();
+        // A `;` given as a word is a word `find` gets: the list runs `find`, with `-exec rm` and `-delete`.
+        let exec = line(&["find", ".", ";", "cargo", "test", "-exec", "rm", "{}", "+"]);
+        assert_eq!(
+            decide("acp:execute", Some(&exec), std::slice::from_ref(&g), &r),
+            Decision::Ask,
+            "{exec:?}"
+        );
+        let delete = line(&["find", ".", ";", "ls", "-delete"]);
+        assert_eq!(decide("acp:execute", Some(&delete), &[], &r), Decision::Ask);
+        assert!(read_only_refuses("acp:execute", Some(&delete)).is_some());
+        for words in [&["sort", "in", "|", "-o", "out"][..], &["A=1", "ls"]] {
+            let l = line(words);
+            assert_eq!(
+                decide("acp:execute", Some(&l), &[], &r),
+                Decision::Ask,
+                "{l:?}"
+            );
+        }
+        // And `&&` given as a word is a file `cat` reads, as is `rm`: no second command runs.
+        assert_eq!(
+            line(&["cat", "a", "&&", "rm", "-rf", "x"]),
+            "cat a '&&' rm -rf x"
+        );
+        // What a list runs is what the shell reads from its line: each word as it was given, one command.
+        for words in [
+            &["cargo", "test", "-p", "x"][..],
+            &["find", ".", ";", "ls", "-delete"],
+            &["grep", "-rn", "fn main", "src"],
+            &[
+                "cargo", "run", "--", "{}", "*", "~", "#x", "a b", "", ">out", "a\nb",
+            ],
+            &[
+                "cargo",
+                "run",
+                "--",
+                "it's",
+                "say \"hi\"",
+                "$HOME",
+                "`id`",
+                "--x=1",
+            ],
+            &["A=1", "ls"],
+        ] {
+            let l = line(words);
+            let parts = crate::reading::parts(&l).unwrap_or_else(|| panic!("{l:?}"));
+            assert_eq!(parts.len(), 1, "{l:?}");
+            assert_eq!(parts[0].plain_words().as_deref(), Some(words), "{l:?}");
+        }
+        assert_eq!(line(&["cargo", "test", "-p", "x"]), "cargo test -p x");
+        assert_eq!(line(&["A=1", "ls"]), "'A=1' ls");
+        // Still allowed: a list that only reads, and one a grant's words cover.
+        assert_eq!(
+            decide(
+                "acp:execute",
+                Some(&line(&["grep", "-rn", "fn main", "src"])),
+                &[],
+                &r
+            ),
+            Decision::Allow(READS)
+        );
+        assert!(matches!(
+            decide(
+                "acp:execute",
+                Some(&line(&["cargo", "test", "--", "it's", "{}"])),
+                std::slice::from_ref(&g),
+                &r
+            ),
+            Decision::Allow(_)
+        ));
+        // A word no quote can hold as it is is written with an escape, which is not read through: it asks.
+        let odd = line(&["cat", "it's $HOME"]);
+        assert!(crate::reading::parts(&odd).is_none(), "{odd:?}");
+        assert_eq!(decide("acp:execute", Some(&odd), &[], &r), Decision::Ask);
     }
 
     #[test]

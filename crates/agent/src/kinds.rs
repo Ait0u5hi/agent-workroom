@@ -45,6 +45,16 @@ impl AgentKind {
         AgentKind::Acp,
     ];
 
+    /// The kind whose word `id` is, when that word names an agent of its own with no account: the program's own
+    /// default login (Claude Code, Antigravity CLI, Copilot CLI) or the settings' `agent.kind` (`acp`). Such a word
+    /// is no account's id. A kind that runs only on a model server of the person's own (Hermes Agent) has no such
+    /// agent, so its word is free for an account, as it was before Workroom knew the kind.
+    pub fn of_default_login(id: &str) -> Option<AgentKind> {
+        AgentKind::ALL
+            .into_iter()
+            .find(|k| k.word() == id && !k.needs_model_server())
+    }
+
     /// The kind's word in the settings (`agent.kind`).
     pub fn word(self) -> &'static str {
         match self {

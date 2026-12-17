@@ -1,9 +1,10 @@
 // Messages between agents on the page: two items of one project, one stand-in agent messages the other, and both
 // items' Messages tab show it (in, out, state, a link to the other item); a question starts the other agent, and its
 // conversation shows that turn as started by the message, with a link back; a chain of agents answering each other is
-// held, shows in the item's head, the side column and Needs you, and is released from the item's tab and dropped from
-// Needs you (after a Keep it), each checked in the API; the setting's words in Settings; the agent's messages choice
-// where the API has it; and a phone's width with nothing pushed out sideways.
+// held, shows in the item's head, the side column and Needs you, opens its item on Messages from there (and only that
+// item), and is released from the item's tab and dropped from Needs you (after a Keep it), each checked in the API;
+// the setting's words in Settings; the agent's messages choice where the API has it; and a phone's width with nothing
+// pushed out sideways.
 //   node pages-messages.mjs WORKROOM [PICTURE-FOLDER]
 import { startWorkroom, sleep } from "./kitpage.mjs";
 
@@ -122,6 +123,23 @@ try {
   const st = await get("/api/state");
   ok((await b.text("#needs-count")).trim() === String(st.tasks.filter((t) => t.state === "idle").length + st.held_messages.length), "the side column's count takes the held message in", await b.text("#needs-count"));
   await w.shot("messages-needs.png");
+  // Open its messages opens that item on its Messages tab, and only that one: an item or a quick chat opened after it
+  // opens on its conversation.
+  const onTab = () => b.evaluate("document.querySelector('#tabs button.on')?.dataset.tab ?? ''");
+  await b.click(`#needs-list .held-msg[data-message="${again.id}"] .need-open-msgs`);
+  await b.wait(`#t-key[data-id="${again.to_task}"]`, 20000);
+  const first = await onTab();
+  const other = again.to_task === qa ? sec : qa;
+  await b.goto(`${w.url}#task-${other}`); await b.wait(`#t-key[data-id="${other}"]`, 20000);
+  const later = await onTab();
+  const quick = (await post("/api/chats", { title: "A quick one", prompt: "say Here it is." })).id;
+  await b.goto(`${w.url}#task-${quick}`); await b.wait(`#t-key[data-id="${quick}"]`, 20000);
+  await b.until("!document.querySelector('#tabs [data-tab=messages]')", "the chat's tabs", 10000);
+  const chatTab = await onTab();
+  const chatShown = await b.evaluate("!document.querySelector('#pane-session').hidden");
+  ok(first === "messages" && later === "session" && chatTab === "session" && chatShown,
+    "Open its messages opens its item on Messages, and an item or chat opened later on its conversation", JSON.stringify({ first, later, chatTab, chatShown }));
+  await w.open("needs"); await b.wait(`#needs-list .held-msg[data-message="${again.id}"]`, 10000);
   await b.click(`#needs-list .held-msg[data-message="${again.id}"] .need-drop`);
   await answer("Keep it");
   ok((await box(again.to_task)).messages.find((m) => m.id === again.id).state === "held", "Drop asks first, and Keep it keeps it held");

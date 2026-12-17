@@ -10,7 +10,9 @@
 //! no host) is joined to that server, whatever the request says: the fenced program names no place, so it cannot
 //! choose another. A request that names a place (`GET http://other/`) is refused as before. Nothing is added to or
 //! taken from what passes, the `Host` line included, and the connection is counted under the server's name like a
-//! tunnel. Without a model server set, such a request is refused as it always was.
+//! tunnel. The server's name is joined to an address as a listed name is: never to one of this machine's own unless
+//! the name is an address or `localhost` ([`is_inner`]). Without a model server set, such a request is refused as it
+//! always was.
 //!
 //! The third way out is a place with a key ([`Proxy::start_keyed`], [`Keyed`]): the one provider or gateway a key
 //! account's program is pointed at. The fenced program speaks plain HTTP to this proxy, with a placeholder for a
@@ -20,9 +22,11 @@
 //! read outside the fence at each connection and never passes into it.
 //!
 //! - Here, and only here, this proxy reads what passes: the head of each request, and as much of a body as says
-//!   where it ends. A request whose framing could be read two ways (two lengths, a length and `chunked`, a folded
-//!   header line) is refused, and so are `TRACE`, which asks a server to send the request's headers back, and
-//!   `CONNECT`. `Upgrade` is taken out: every request on the connection must pass the rewriting.
+//!   where it ends. A request whose framing could be read two ways (two lengths, a length and `chunked`, `chunked`
+//!   on HTTP/1.0, a folded header line, a header's name with `_`, a chunk's line with a carriage return, a NUL or a
+//!   space in it, a trailer after the last chunk) is refused, and so are `TRACE`, which asks a server to send the
+//!   request's headers back, and `CONNECT`. `Upgrade` is taken out: every request on the connection must pass the
+//!   rewriting.
 //! - An answer goes back as its bytes arrive, each read written on at once: a stream of events is not held back.
 //! - What this is not: a limit on what the key is used for. The fenced program can send that one place any request
 //!   the key allows. And a place that sends a request's headers back in its answer would show the key: this proxy
@@ -58,7 +62,7 @@ use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 const MAX_HEAD: usize = 8192;
@@ -100,7 +104,8 @@ fn host_is_plain(host: &str) -> bool {
 }
 
 /// Gives the value of the key's header, read when a connection opens, or why there is none. What it says on
-/// failure is shown to the fenced program: it must hold nothing of a key.
+/// failure is not shown to the fenced program, which is told only that there is no usable key: it may name files
+/// of this machine. It must hold nothing of a key all the same.
 pub type KeyValue = Arc<dyn Fn() -> Result<String, String> + Send + Sync>;
 
 /// A place with a key: the one provider or gateway a key account's program reaches, and how its key is added.
@@ -141,7 +146,51 @@ pub struct LocalRequest {
     /// The headers, names in lower case, in their order.
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// Whether the program still waits for the answer, for a function that takes long to make one.
+    pub caller: Caller,
 }
+
+/// The connection a [`LocalRequest`] came on, asked whether the program still holds it open: a program that gave up
+/// on the request (its own time ran out, or the person stopped it) closes it, and an answer made then reaches nobody.
+#[derive(Clone, Default)]
+pub struct Caller(Option<Arc<UnixStream>>);
+
+impl Caller {
+    /// Does the program still hold the connection open? It closed it once a look finds the end of what it sends
+    /// (or the connection is broken); a request it sent after this one, or nothing yet, is open. A request made by
+    /// hand, with no connection, is always open. The look takes nothing off the connection.
+    pub fn waits(&self) -> bool {
+        use rustix::net::{recv, RecvFlags};
+        let Some(conn) = &self.0 else {
+            return true;
+        };
+        let mut one = [0u8; 1];
+        match recv(&**conn, &mut one, RecvFlags::PEEK | RecvFlags::DONTWAIT) {
+            Ok((_, 0)) => false,
+            Ok(_) => true,
+            Err(e) => e == rustix::io::Errno::AGAIN || e == rustix::io::Errno::INTR,
+        }
+    }
+}
+
+impl std::fmt::Debug for Caller {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() {
+            "Caller(connection)"
+        } else {
+            "Caller(none)"
+        })
+    }
+}
+
+/// Two requests are the same by what they say, not by the connection they came on.
+impl PartialEq for Caller {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Caller {}
 
 impl LocalRequest {
     /// The first header of this name (lower case).
@@ -159,7 +208,45 @@ pub struct LocalAnswer {
     pub status: u16,
     pub content_type: String,
     pub body: Vec<u8>,
+    /// Told, once the answer was sent, whether it was written whole to the connection.
+    pub sent: Sent,
 }
+
+/// What to do once an answer was sent: told true when it was written whole to the connection, false when it could
+/// not be (the program had closed it). Written is not read: it says only that the connection took it.
+#[derive(Clone, Default)]
+pub struct Sent(Option<Arc<dyn Fn(bool) + Send + Sync>>);
+
+impl Sent {
+    pub fn then(f: impl Fn(bool) + Send + Sync + 'static) -> Self {
+        Sent(Some(Arc::new(f)))
+    }
+
+    fn tell(&self, written: bool) {
+        if let Some(f) = &self.0 {
+            f(written);
+        }
+    }
+}
+
+impl std::fmt::Debug for Sent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() {
+            "Sent(then)"
+        } else {
+            "Sent(none)"
+        })
+    }
+}
+
+/// Two answers are the same by what they say, not by what follows them.
+impl PartialEq for Sent {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Sent {}
 
 /// The function that answers [`LOCAL_PATH`] for one session.
 pub type Local = Arc<dyn Fn(LocalRequest) -> LocalAnswer + Send + Sync>;
@@ -184,7 +271,8 @@ pub struct Roots {
 /// against the machine's certificate authorities and its name. `more` is a PEM file of certificate authorities to
 /// trust besides: it only adds, for a gateway whose authority the machine does not know, and for the tests.
 ///
-/// Nothing here can switch the check off.
+/// Nothing here can switch the check off. The machine's own store is found as OpenSSL finds it, so `SSL_CERT_FILE`
+/// and `SSL_CERT_DIR` put another in its place (`workroom doctor` says when they are set).
 pub fn tls_config(more: Option<&Path>) -> Result<(Arc<rustls::ClientConfig>, Roots), String> {
     use rustls::pki_types::pem::PemObject;
     let mut roots = rustls::RootCertStore::empty();
@@ -238,6 +326,9 @@ pub struct Proxy {
     /// at the path is then that proxy's, and this one leaves it.
     made: Option<(u64, u64)>,
     counts: Counts,
+    /// The places a tunnel may go to. It only grows ([`Proxy::allow_also`]); each connection reads it once, when
+    /// it is taken.
+    allow: Arc<RwLock<Vec<(String, u16)>>>,
 }
 
 /// The device and inode of the file at `path`, without following a link.
@@ -454,13 +545,29 @@ fn serve_one(
                 None => return,
             };
             let place = format!("{host}:{port}");
-            let Some(mut far) = reach(host, *port) else {
-                count(counts, &place, false);
-                return refuse(
-                    &conn,
-                    "502 Bad Gateway",
-                    &format!("the model server {place} could not be reached"),
-                );
+            // The same rule as a listed place: a name is never joined to an address of this machine. Workroom's page
+            // trusts this user's programs, and a name whose DNS answer turned to 127.0.0.1 would reach it.
+            let mut far = match reach_listed(host, *port) {
+                Ok(far) => far,
+                Err(why) => {
+                    count(counts, &place, false);
+                    return if why.starts_with("refused") {
+                        refuse(
+                            &conn,
+                            "403 Forbidden",
+                            &format!(
+                                "refused: the model server's name {host} resolves to an address of this machine or a \
+                                 link-local one; write the address itself in the account's base_url if that is meant"
+                            ),
+                        )
+                    } else {
+                        refuse(
+                            &conn,
+                            "502 Bad Gateway",
+                            &format!("the model server {place} could not be reached"),
+                        )
+                    };
+                }
             };
             // The head goes on as it was read: nothing in it chose the place, and nothing is added to it.
             if far.write_all(&head).is_err() {
@@ -605,6 +712,7 @@ fn local_request(
         path,
         headers,
         body,
+        caller: Caller::default(),
     })
 }
 
@@ -637,7 +745,10 @@ fn serve_local(conn: UnixStream, first: Vec<u8>, local: &Local, counts: &Counts)
             return;
         };
         let request = match local_request(&this, &mut reader) {
-            Ok(request) => request,
+            Ok(mut request) => {
+                request.caller = Caller(conn.try_clone().ok().map(Arc::new));
+                request
+            }
             Err((code, why)) => {
                 count(counts, LOCAL_PLACE, false);
                 return refuse(&conn, code, &why);
@@ -667,7 +778,9 @@ fn serve_local(conn: UnixStream, first: Vec<u8>, local: &Local, counts: &Counts)
         });
         let mut bytes = out.into_bytes();
         bytes.extend_from_slice(body);
-        if (&conn).write_all(&bytes).is_err() || close {
+        let written = (&conn).write_all(&bytes).is_ok();
+        answer.sent.tell(written);
+        if !written || close {
             return;
         }
     }
@@ -703,7 +816,8 @@ fn header_value_ok(value: &str) -> bool {
 /// The request line stays. `Host` names the place; the key's header is set to `value`; the headers of
 /// [`NEVER_PASSED`] and any header of the key's own name that the program sent are left out. Everything else passes
 /// as it was. A head that could be read two ways is refused with why: a line that is not `name: value`, a folded
-/// line, a bare line feed, two lengths, a length with `chunked`, or a transfer coding other than `chunked`.
+/// line, a bare line feed, a header's name with `_` (which some servers read as `-`), two lengths, a length with
+/// `chunked`, a transfer coding other than `chunked` or on HTTP/1.0, or a version other than HTTP/1.1 and 1.0.
 fn rewrite_head(head: &[u8], keyed: &Keyed, value: &str) -> Result<(Vec<u8>, Body), String> {
     let text = head
         .strip_suffix(b"\r\n\r\n")
@@ -729,6 +843,10 @@ fn rewrite_head(head: &[u8], keyed: &Keyed, value: &str) -> Result<(Vec<u8>, Bod
         return Err("only a request to a path passes, as `POST /v1/messages HTTP/1.1`".into());
     }
     let method = first.split(' ').next().unwrap_or_default();
+    let version = first.rsplit(' ').next().unwrap_or_default();
+    if version != "HTTP/1.1" && version != "HTTP/1.0" {
+        return Err("only HTTP/1.1 and HTTP/1.0 pass".into());
+    }
     if method == "TRACE" {
         return Err(
             "TRACE asks a server to send the request's headers back, and is refused".into(),
@@ -757,6 +875,10 @@ fn rewrite_head(head: &[u8], keyed: &Keyed, value: &str) -> Result<(Vec<u8>, Bod
                 .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(b));
         if !token {
             return Err("a header's name is not one word (a folded line is refused too)".into());
+        }
+        // Some servers (CGI and WSGI among them) read `_` as `-`: `Content_Length` would be a second length there.
+        if name.contains(&b'_') {
+            return Err("a header's name with `_` in it is refused".into());
         }
         let name = String::from_utf8_lossy(name).to_ascii_lowercase();
         let said = String::from_utf8_lossy(&line[colon + 1..]);
@@ -788,6 +910,9 @@ fn rewrite_head(head: &[u8], keyed: &Keyed, value: &str) -> Result<(Vec<u8>, Bod
         out.extend_from_slice(b"\r\n");
     }
     out.extend_from_slice(b"\r\n");
+    if chunked && version == "HTTP/1.0" {
+        return Err("an HTTP/1.0 request has no transfer coding".into());
+    }
     let body = match (length, chunked) {
         (Some(_), true) => return Err("a request has a length or is chunked, not both".into()),
         (None, true) => Body::Chunked,
@@ -799,12 +924,45 @@ fn rewrite_head(head: &[u8], keyed: &Keyed, value: &str) -> Result<(Vec<u8>, Bod
 
 /// The far side of a connection to a place with a key: TLS, or for this crate's tests a plain connection.
 ///
-/// One thread writes requests and another reads answers. The TLS state is shared behind a lock; the socket is read
-/// outside it, so an answer that is slow to come never holds a request back.
+/// One thread writes requests and another reads answers. The TLS state is shared behind a lock that is held only to
+/// move bytes in and out of it, never while the socket is read or written: a place that answers early and stops
+/// reading a long request blocks the thread that writes, and its answer still reaches the program.
 #[derive(Clone)]
 enum Far {
     Plain(Arc<TcpStream>),
-    Tls(Arc<Mutex<rustls::ClientConnection>>, Arc<TcpStream>),
+    Tls(Arc<TlsFar>),
+}
+
+/// The TLS side of a [`Far`].
+struct TlsFar {
+    /// The TLS state, and the records it made that are not yet on the socket, in the order they were made.
+    tls: Mutex<(rustls::ClientConnection, Vec<u8>)>,
+    /// Held by whoever writes to the socket, so records go out in the order they were made.
+    writing: Mutex<()>,
+    tcp: TcpStream,
+}
+
+impl TlsFar {
+    /// Write the records that are waiting, in order. The caller holds `writing`; the TLS lock is let go before the
+    /// socket is written to.
+    fn send_waiting(&self) -> std::io::Result<()> {
+        loop {
+            let out = std::mem::take(&mut self.tls.lock().unwrap_or_else(|e| e.into_inner()).1);
+            if out.is_empty() {
+                return Ok(());
+            }
+            (&self.tcp).write_all(&out)?;
+        }
+    }
+}
+
+/// Move what TLS has to send into the records that wait for the socket.
+fn take_records(tls: &mut (rustls::ClientConnection, Vec<u8>)) -> std::io::Result<()> {
+    let (conn, out) = tls;
+    while conn.wants_write() {
+        conn.write_tls(out)?;
+    }
+    Ok(())
 }
 
 impl Far {
@@ -825,20 +983,26 @@ impl Far {
         let _ = tcp.set_read_timeout(None);
         // A place that stops reading for a minute while it is written to ends the connection.
         let _ = tcp.set_write_timeout(Some(Duration::from_secs(60)));
-        Ok(Far::Tls(Arc::new(Mutex::new(tls)), Arc::new(tcp)))
+        Ok(Far::Tls(Arc::new(TlsFar {
+            tls: Mutex::new((tls, Vec::new())),
+            writing: Mutex::new(()),
+            tcp,
+        })))
     }
 
     fn write_all(&self, mut data: &[u8]) -> std::io::Result<()> {
         match self {
             Far::Plain(tcp) => (&**tcp).write_all(data),
-            Far::Tls(tls, tcp) => {
+            Far::Tls(far) => {
+                let _writing = far.writing.lock().unwrap_or_else(|e| e.into_inner());
                 while !data.is_empty() {
-                    let mut tls = tls.lock().unwrap_or_else(|e| e.into_inner());
-                    let n = tls.writer().write(data)?;
-                    data = &data[n..];
-                    while tls.wants_write() {
-                        tls.write_tls(&mut &**tcp)?;
+                    {
+                        let mut tls = far.tls.lock().unwrap_or_else(|e| e.into_inner());
+                        let n = tls.0.writer().write(data)?;
+                        data = &data[n..];
+                        take_records(&mut tls)?;
                     }
+                    far.send_waiting()?;
                 }
                 Ok(())
             }
@@ -851,30 +1015,33 @@ impl Far {
             Far::Plain(tcp) => {
                 let _ = tcp.shutdown(Shutdown::Write);
             }
-            Far::Tls(tls, tcp) => {
-                let mut tls = tls.lock().unwrap_or_else(|e| e.into_inner());
-                tls.send_close_notify();
-                while tls.wants_write() {
-                    if tls.write_tls(&mut &**tcp).is_err() {
-                        break;
-                    }
+            Far::Tls(far) => {
+                let _writing = far.writing.lock().unwrap_or_else(|e| e.into_inner());
+                {
+                    let mut tls = far.tls.lock().unwrap_or_else(|e| e.into_inner());
+                    tls.0.send_close_notify();
+                    let _ = take_records(&mut tls);
                 }
-                let _ = tcp.shutdown(Shutdown::Write);
+                let _ = far.send_waiting();
+                let _ = far.tcp.shutdown(Shutdown::Write);
             }
         }
     }
 
     /// End the connection both ways, so a thread that waits on it stops waiting.
     fn close(&self) {
-        let (Far::Plain(tcp) | Far::Tls(_, tcp)) = self;
+        let tcp = match self {
+            Far::Plain(tcp) => &**tcp,
+            Far::Tls(far) => &far.tcp,
+        };
         let _ = tcp.shutdown(Shutdown::Both);
     }
 
     /// Pass what the far side sends to the fenced side until one of them closes. Each read is written on at once.
     fn pump_down(&self, mut to: &UnixStream) {
-        let (tls, tcp) = match self {
+        let far = match self {
             Far::Plain(tcp) => return pump(&**tcp, to),
-            Far::Tls(tls, tcp) => (tls, tcp),
+            Far::Tls(far) => far,
         };
         let mut raw = [0u8; 16384];
         let mut plain = Vec::new();
@@ -882,21 +1049,21 @@ impl Far {
         loop {
             let mut open = true;
             {
-                let mut tls = tls.lock().unwrap_or_else(|e| e.into_inner());
+                let mut tls = far.tls.lock().unwrap_or_else(|e| e.into_inner());
                 let mut taken = &raw[..read];
                 loop {
                     if !taken.is_empty() {
-                        match tls.read_tls(&mut taken) {
+                        match tls.0.read_tls(&mut taken) {
                             Ok(n) if n > 0 => {}
                             _ => open = false,
                         }
                     }
-                    if tls.process_new_packets().is_err() {
+                    if tls.0.process_new_packets().is_err() {
                         open = false;
                     }
                     let mut buf = [0u8; 16384];
                     loop {
-                        match tls.reader().read(&mut buf) {
+                        match tls.0.reader().read(&mut buf) {
                             Ok(0) => {
                                 // The far side said it is done.
                                 open = false;
@@ -914,12 +1081,12 @@ impl Far {
                         break;
                     }
                 }
-                // What TLS itself answers (an alert, a new key) goes out here.
-                while tls.wants_write() {
-                    if tls.write_tls(&mut &**tcp).is_err() {
-                        break;
-                    }
-                }
+                // What TLS itself answers (an alert, a new key) waits behind the records made before it.
+                let _ = take_records(&mut tls);
+            }
+            // It goes out now unless the writing thread holds the socket: that thread sends it after its own.
+            if let Ok(_writing) = far.writing.try_lock() {
+                let _ = far.send_waiting();
             }
             if !plain.is_empty() {
                 if to.write_all(&plain).is_err() {
@@ -930,7 +1097,7 @@ impl Far {
             if !open {
                 return;
             }
-            read = match (&**tcp).read(&mut raw) {
+            read = match (&far.tcp).read(&mut raw) {
                 Ok(0) | Err(_) => return,
                 Ok(n) => n,
             };
@@ -970,8 +1137,10 @@ fn pass_exact(from: &mut impl BufRead, far: &Far, mut n: u64) -> std::io::Result
     Ok(())
 }
 
-/// Read one line of a chunked body, with its CR LF, and pass it on.
-fn pass_line(from: &mut impl BufRead, far: &Far) -> std::io::Result<Vec<u8>> {
+/// Read one line of a chunked body: a chunk's size, or the empty line that ends a chunk or the body. Given without
+/// its CR LF. A line that a server could read another way is refused: one that ends with a line feed alone, or
+/// holds anything but visible ASCII (a carriage return, a NUL, a space or a tab, as in a folded line).
+fn chunk_line(from: &mut impl BufRead) -> std::io::Result<Vec<u8>> {
     let bad = || std::io::Error::from(std::io::ErrorKind::InvalidData);
     let mut line = Vec::new();
     from.take(MAX_CHUNK_LINE as u64)
@@ -979,34 +1148,44 @@ fn pass_line(from: &mut impl BufRead, far: &Far) -> std::io::Result<Vec<u8>> {
     if !line.ends_with(b"\r\n") {
         return Err(bad());
     }
-    far.write_all(&line)?;
     line.truncate(line.len() - 2);
+    if !line.iter().all(|b| b.is_ascii_graphic()) {
+        return Err(bad());
+    }
     Ok(line)
 }
 
-/// Pass a request's body on, to where it ends.
+/// Pass a request's body on, to where it ends. Each line of a chunked body is checked before it is passed on. A
+/// trailer (a header after the last chunk) is refused: it would be read by the place as a header that the head's
+/// rewriting never saw.
 fn pass_body(from: &mut impl BufRead, far: &Far, body: Body) -> std::io::Result<()> {
     let bad = || std::io::Error::from(std::io::ErrorKind::InvalidData);
     match body {
         Body::None => Ok(()),
         Body::Length(n) => pass_exact(from, far, n),
         Body::Chunked => loop {
-            let line = pass_line(from, far)?;
+            let mut line = chunk_line(from)?;
             let size = line.split(|b| *b == b';').next().unwrap_or_default();
             let size = std::str::from_utf8(size).map_err(|_| bad())?;
             if size.is_empty() || size.len() > 15 || !size.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Err(bad());
             }
             let size = u64::from_str_radix(size, 16).map_err(|_| bad())?;
+            line.extend_from_slice(b"\r\n");
             if size == 0 {
-                // The trailers, to the empty line.
-                while !pass_line(from, far)?.is_empty() {}
-                return Ok(());
+                // No trailers: the body ends with the empty line that follows.
+                if !chunk_line(from)?.is_empty() {
+                    return Err(bad());
+                }
+                line.extend_from_slice(b"\r\n");
+                return far.write_all(&line);
             }
+            far.write_all(&line)?;
             pass_exact(from, far, size)?;
-            if !pass_line(from, far)?.is_empty() {
+            if !chunk_line(from)?.is_empty() {
                 return Err(bad());
             }
+            far.write_all(b"\r\n")?;
         },
     }
 }
@@ -1027,7 +1206,14 @@ fn serve_keyed(conn: UnixStream, head: &[u8], keyed: &Keyed, counts: &Counts) {
                 &format!("the key kept for {place} is not one line of plain text"),
             )
         }
-        Err(why) => return fail("502 Bad Gateway", &format!("no key for {place}: {why}")),
+        // Why is not said here: it names the key's file and the account on this machine. `workroom doctor` and
+        // the page say it to the person.
+        Err(_) => {
+            return fail(
+                "502 Bad Gateway",
+                &format!("no usable key for {place}; see `workroom doctor`"),
+            )
+        }
     };
     let (first, body) = match rewrite_head(head, keyed, &value) {
         Ok(made) => made,
@@ -1160,7 +1346,8 @@ impl Proxy {
         let stop = Arc::new(AtomicBool::new(false));
         let counts: Counts = Arc::new(Mutex::new(BTreeMap::new()));
         let (stop2, counts2) = (stop.clone(), counts.clone());
-        let allow = Arc::new(allow);
+        let allow = Arc::new(RwLock::new(allow));
+        let allowed = allow.clone();
         let server = Arc::new(server);
         let local = Arc::new(local);
         let open = Arc::new(AtomicUsize::new(0));
@@ -1178,7 +1365,8 @@ impl Proxy {
                             );
                             continue;
                         }
-                        let (allow, counts, open) = (allow.clone(), counts2.clone(), open.clone());
+                        let allow = allow.read().unwrap_or_else(|e| e.into_inner()).clone();
+                        let (counts, open) = (counts2.clone(), open.clone());
                         let (server, local) = (server.clone(), local.clone());
                         open.fetch_add(1, Ordering::Relaxed);
                         std::thread::spawn(move || {
@@ -1203,7 +1391,20 @@ impl Proxy {
             path: sock.to_path_buf(),
             made,
             counts,
+            allow: allowed,
         })
+    }
+
+    /// More places a tunnel may go to, from the next connection on: a place that is known only once the program
+    /// in the sandbox has said what it takes (a remote tool of an agent that speaks ACP). Nothing is ever taken
+    /// off the list here; a narrower list is a new proxy.
+    pub fn allow_also(&self, places: &[(String, u16)]) {
+        let mut allow = self.allow.write().unwrap_or_else(|e| e.into_inner());
+        for place in places {
+            if !allow.contains(place) {
+                allow.push(place.clone());
+            }
+        }
     }
 
     /// The counts so far: for each place, how many requests passed and how many were refused.
@@ -1382,6 +1583,33 @@ mod tests {
         );
     }
 
+    /// A place known only once the program in the sandbox has said what it takes is refused until it is allowed,
+    /// and reached from then on.
+    #[test]
+    fn a_place_allowed_later_is_refused_until_then() {
+        let far = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = far.local_addr().unwrap().port();
+        std::thread::spawn(move || for _ in far.incoming() {});
+        let place = Place::new("later");
+        let sock = place.0.join("relay.sock");
+        let proxy = Proxy::start(&sock, vec![("example.com".into(), 443)]).unwrap();
+        let connect = format!("CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\n");
+        assert_eq!(ask(&sock, &connect).0, "HTTP/1.1 403 Forbidden");
+        proxy.allow_also(&[("127.0.0.1".into(), port), ("127.0.0.1".into(), port)]);
+        assert_eq!(
+            ask(&sock, &connect).0,
+            "HTTP/1.1 200 Connection established"
+        );
+        assert_eq!(
+            *proxy.allow.read().unwrap(),
+            vec![
+                ("example.com".to_string(), 443),
+                ("127.0.0.1".to_string(), port)
+            ],
+            "a place is listed once"
+        );
+    }
+
     /// A session's next sandbox starts its proxy at the same path while the last one's turn is still ending. The
     /// old proxy ending later must leave the new socket: removing it cut the next agent off from the network
     /// ("relay.sock: No such file or directory") for the rest of the session.
@@ -1524,6 +1752,42 @@ mod tests {
         let (status, _) = ask(&sock, "GET /v1/models HTTP/1.1\r\n\r\n");
         assert_eq!(status, "HTTP/1.1 502 Bad Gateway");
         assert_eq!(proxy.summary()[&format!("127.0.0.1:{port}")], (0, 1));
+    }
+
+    #[test]
+    fn a_model_server_s_name_is_never_joined_to_this_machine() {
+        let port = echo_server();
+        let place = Place::new("server-inner");
+        let sock = place.0.join("relay.sock");
+        // `127.1` is no address to this crate, but the system's resolver reads it as 127.0.0.1: a name whose DNS
+        // answer is this machine, as a name of the person's own model server could come to be.
+        let proxy =
+            Proxy::start_with_server(&sock, Vec::new(), Some(("127.1".into(), port))).unwrap();
+        let mut conn = UnixStream::connect(&sock).unwrap();
+        conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        conn.write_all(b"GET /v1/models HTTP/1.1\r\n\r\n").unwrap();
+        let mut said = String::new();
+        let _ = conn.read_to_string(&mut said);
+        assert!(
+            said.starts_with("HTTP/1.1 403 Forbidden\r\n")
+                && said.contains("resolves to an address of this machine"),
+            "{said}"
+        );
+        assert_eq!(proxy.summary()[&format!("127.1:{port}")], (0, 1));
+        drop(proxy);
+        // The address itself, or localhost, is joined: the person wrote that it is this machine.
+        for own in ["127.0.0.1", "localhost"] {
+            let proxy =
+                Proxy::start_with_server(&sock, Vec::new(), Some((own.into(), port))).unwrap();
+            let mut conn = BufReader::new(UnixStream::connect(&sock).unwrap());
+            let (status, body) = round(&mut conn, "GET /v1/models HTTP/1.1\r\n\r\n", 23);
+            assert_eq!(
+                (status.as_str(), body.as_str()),
+                ("HTTP/1.1 200 OK", "GET /v1/models HTTP/1.1"),
+                "{own}"
+            );
+            assert_eq!(proxy.summary()[&format!("{own}:{port}")], (1, 0));
+        }
     }
 
     #[test]
@@ -1732,7 +1996,7 @@ mod tests {
         assert!(!got.contains("placeholder") && !got.contains("other.example"));
 
         // A second request on the same connection is rewritten too, and a chunked body passes as it was sent.
-        let chunks = "4\r\nwiki\r\n5;x=y\r\npedia\r\n0\r\nTrailer-Of-Mine: 1\r\n\r\n";
+        let chunks = "4\r\nwiki\r\n5;x=y\r\npedia\r\n0\r\n\r\n";
         let (_, got) = exchange(
             &mut conn,
             format!("POST /v1/messages HTTP/1.1\r\nTransfer-Encoding: chunked\r\nAuthorization: Bearer placeholder-5\r\n\r\n{chunks}").as_bytes(),
@@ -1793,6 +2057,18 @@ mod tests {
                 "POST / HTTP/1.1\r\nX-A: 1\nX-B: 2\r\n\r\n",
                 "carriage return",
             ),
+            // A server that reads `_` as `-` would see a second length, or a transfer coding.
+            ("POST / HTTP/1.1\r\nContent_Length: 5\r\n\r\n", "`_`"),
+            (
+                "POST / HTTP/1.1\r\nContent-Length: 1\r\nTransfer_Encoding: chunked\r\n\r\nx",
+                "`_`",
+            ),
+            // HTTP/1.0 has no transfer coding: a server may take the body as running to the end of the connection.
+            (
+                "POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+                "HTTP/1.0",
+            ),
+            ("GET / HTTP/1.2\r\n\r\n", "HTTP/1.1 and HTTP/1.0"),
         ] {
             let mut conn = BufReader::new(UnixStream::connect(&sock).unwrap());
             let (status, body) = exchange(&mut conn, bad.as_bytes());
@@ -1806,7 +2082,30 @@ mod tests {
             "only the tunnel that was refused"
         );
         assert_eq!(counts[&format!("127.0.0.1:{other}")], (0, 1));
-        assert_eq!(counts[NOT_A_TUNNEL], (0, 12));
+        assert_eq!(counts[NOT_A_TUNNEL], (0, 16));
+
+        // A chunked body whose lines a server could read another way: the head has gone on, so the connection is
+        // ended with no answer, and the place never gets a whole request.
+        for bad in [
+            "4;a\rb\r\nwiki\r\n0\r\n\r\n",
+            "4;a\0b\r\nwiki\r\n0\r\n\r\n",
+            "4 ;a=b\r\nwiki\r\n0\r\n\r\n",
+            "4\r\nwiki\r\n0\r\nX-Api-Key: smuggled\r\n\r\n",
+            "4\r\nwiki\r\n0\r\nX-A: 1\r\n folded\r\n\r\n",
+        ] {
+            let mut conn = BufReader::new(UnixStream::connect(&sock).unwrap());
+            conn.get_mut()
+                .write_all(
+                    format!(
+                        "POST /v1/messages HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n{bad}"
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+            let mut rest = String::new();
+            let _ = conn.read_to_string(&mut rest);
+            assert_eq!(rest, "", "{bad:?}");
+        }
 
         // A later request that may not pass ends the connection, and is not sent on.
         let mut conn = BufReader::new(UnixStream::connect(&sock).unwrap());
@@ -1826,8 +2125,9 @@ mod tests {
         let port = mirror();
         let place = Place::new("keyed-gone");
         let sock = place.0.join("relay.sock");
-        let held: Arc<Mutex<Result<String, String>>> =
-            Arc::new(Mutex::new(Err("none is set".into())));
+        let held: Arc<Mutex<Result<String, String>>> = Arc::new(Mutex::new(Err(
+            "the key file /srv/workroom-data/keys/work.json is not one Workroom wrote".into(),
+        )));
         let source = held.clone();
         let mut way = keyed(port, None);
         way.value = Arc::new(move || source.lock().unwrap().clone());
@@ -1838,7 +2138,14 @@ mod tests {
         };
         let (status, body) = ask(&sock);
         assert_eq!(status, "HTTP/1.1 502 Bad Gateway");
-        assert!(body.contains("none is set"), "{body}");
+        // Said without why: why names the key's file on this machine.
+        assert!(
+            body.contains(&format!(
+                "no usable key for 127.0.0.1:{port}; see `workroom doctor`"
+            )) && !body.contains("/srv/")
+                && !body.contains("key file"),
+            "{body}"
+        );
         // A value that would end the header's line is never written.
         *held.lock().unwrap() = Ok("two\r\nInjected: lines".into());
         let (status, body) = ask(&sock);
@@ -2005,8 +2312,94 @@ mod tests {
         assert!(tls_config(Some(&place.0.join("gone.pem"))).is_err());
     }
 
+    #[test]
+    fn an_answer_comes_back_while_a_long_request_is_still_being_sent_to_a_place_that_stopped_reading(
+    ) {
+        const ANSWER: usize = 4 << 20;
+        let place = Place::new("keyed-early");
+        let ours = authority(&place.0, "127.0.0.1");
+        // A stand-in that reads the head and nothing more, holding the connection open, and answers once every buffer
+        // on the way is full.
+        // Its receive buffer is small and fixed, so what it has not read closes the window and keeps it closed.
+        let far = TcpListener::bind("127.0.0.1:0").unwrap();
+        rustix::net::sockopt::set_socket_recv_buffer_size(&far, 4096).unwrap();
+        let port = far.local_addr().unwrap().port();
+        let server = ours.server.clone();
+        std::thread::spawn(move || {
+            let Some(Ok(conn)) = far.incoming().next() else {
+                return;
+            };
+            let tls = rustls::ServerConnection::new(server).unwrap();
+            let mut stream = rustls::StreamOwned::new(tls, conn);
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                if stream.read(&mut byte).unwrap_or(0) == 0 {
+                    return;
+                }
+                head.push(byte[0]);
+            }
+            std::thread::sleep(Duration::from_secs(2));
+            // A long answer, written without reading a byte more (a rustls stream would read while it writes).
+            let mut answer =
+                format!("HTTP/1.1 413 Content Too Large\r\nContent-Length: {ANSWER}\r\n\r\n")
+                    .into_bytes();
+            answer.resize(answer.len() + ANSWER, b'a');
+            for piece in answer.chunks(4096) {
+                let _ = stream.conn.writer().write_all(piece);
+                while stream.conn.wants_write() {
+                    if stream.conn.write_tls(&mut stream.sock).is_err() {
+                        return;
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_secs(30));
+        });
+        let (config, _) = tls_config(Some(&ours.roots_file)).unwrap();
+        let sock = place.0.join("relay.sock");
+        let _proxy = Proxy::start_keyed(&sock, Vec::new(), keyed(port, Some(config))).unwrap();
+
+        let conn = UnixStream::connect(&sock).unwrap();
+        // Far more than every buffer on the way holds: the thread that sends it is left blocked.
+        let size: usize = 64 << 20;
+        let mut up = conn.try_clone().unwrap();
+        up.set_write_timeout(Some(Duration::from_secs(20))).unwrap();
+        std::thread::spawn(move || {
+            let _ = up.write_all(
+                format!("POST /v1/messages HTTP/1.1\r\nContent-Length: {size}\r\n\r\n").as_bytes(),
+            );
+            let chunk = vec![b'x'; 1 << 20];
+            for _ in 0..size >> 20 {
+                if up.write_all(&chunk).is_err() {
+                    return;
+                }
+            }
+        });
+        // The answer is here long before the proxy would give up writing (a minute).
+        let mut reader = BufReader::new(conn);
+        reader
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let mut status = String::new();
+        reader
+            .read_line(&mut status)
+            .expect("the place's answer arrives while the request is still being sent");
+        assert_eq!(status.trim(), "HTTP/1.1 413 Content Too Large");
+        // And the rest of it, which takes the proxy's TLS state many times over, while the request waits.
+        let (mut got, mut buf) = (0, vec![0u8; 65536]);
+        while got < ANSWER {
+            let n = reader
+                .read(&mut buf)
+                .expect("the whole answer arrives while the request is still being sent");
+            assert!(n > 0, "the answer was cut short");
+            got += n;
+        }
+    }
+
     fn local_echo() -> Local {
         Arc::new(|r: LocalRequest| LocalAnswer {
+            sent: Sent::default(),
             status: if r.method == "DELETE" { 202 } else { 200 },
             content_type: "application/json".into(),
             body: format!(
@@ -2037,6 +2430,70 @@ mod tests {
         let mut body = vec![0u8; length];
         reader.read_exact(&mut body).unwrap();
         (status.trim().to_string(), String::from_utf8(body).unwrap())
+    }
+
+    /// A function that takes long to answer (a call that waits for another agent) can ask whether the program still
+    /// waits for it, and hears whether its answer was written: an answer made for a program that gave up reaches
+    /// nobody, and the function must not take it as given.
+    #[test]
+    fn a_local_answer_knows_whether_the_program_still_waits_and_got_it() {
+        use std::sync::Mutex;
+        let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen2 = seen.clone();
+        let local: Local = Arc::new(move |r: LocalRequest| {
+            let log = seen2.clone();
+            log.lock()
+                .unwrap()
+                .push(format!("waits {}", r.caller.waits()));
+            if r.path.contains("slow") {
+                // Wait, as a call waits for an answer, until the program gives up.
+                let end = std::time::Instant::now() + Duration::from_secs(10);
+                while r.caller.waits() && std::time::Instant::now() < end {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                log.lock()
+                    .unwrap()
+                    .push(format!("gave up {}", !r.caller.waits()));
+            }
+            let log = seen2.clone();
+            LocalAnswer {
+                status: 200,
+                content_type: "application/json".into(),
+                body: b"{}".to_vec(),
+                sent: Sent::then(move |written| {
+                    log.lock().unwrap().push(format!("written {written}"))
+                }),
+            }
+        });
+        let place = Place::new("local-sent");
+        let sock = place.0.join("relay.sock");
+        let _proxy = Proxy::start_local(&sock, vec![], None, None, Some(local)).unwrap();
+        // A program that waits for its answer: it is asked about as waiting, and the answer is written.
+        let (status, _) = ask(
+            &sock,
+            "POST /.workroom/mcp HTTP/1.1\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+        );
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        let wait_for = |n: usize| {
+            let end = std::time::Instant::now() + Duration::from_secs(10);
+            while seen.lock().unwrap().len() < n && std::time::Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            seen.lock().unwrap().clone()
+        };
+        assert_eq!(wait_for(2), ["waits true", "written true"]);
+        // A program that gives up on its request and closes the connection: the function sees it gone, and hears
+        // that its answer was not written.
+        seen.lock().unwrap().clear();
+        let mut conn = UnixStream::connect(&sock).unwrap();
+        conn.write_all(b"POST /.workroom/mcp?slow HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}")
+            .unwrap();
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while seen.lock().unwrap().is_empty() && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(conn);
+        assert_eq!(wait_for(3), ["waits true", "gave up true", "written false"]);
     }
 
     #[test]
