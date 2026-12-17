@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Workflows: renaming an outcome in a step's panel takes the words the program takes: a lower-case letter, then
+  lower-case letters, digits and dashes, 40 at most. It took `_` and any length, and the file was then refused.
 - Workflows: a check of the text that comes back after a later change is dropped. It put back the steps as they
   were before that change, so a step you had just added left the graph, and the next one added could take the same
   id and be refused on Save.

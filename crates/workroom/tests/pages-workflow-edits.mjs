@@ -78,5 +78,23 @@ try {
     ok(JSON.stringify(late.workflow?.steps.map((s) => s.id)) === JSON.stringify(["draft", "check", "tidy", "gone", "new-step", "new-step-2", "new-step-3"]),
       "the next step added takes a new id, and Save writes all three", late.text);
   });
+  await part("outcome words", async () => {
+    // An outcome word follows the program's rule: no underscore, at most 40 characters.
+    await fresh("outcome-words");
+    await b.evaluate(`document.querySelector(${JSON.stringify(node("draft"))}).click()`);
+    await b.wait("#wf-word-next");
+    await b.evaluate("document.querySelector('#toast').hidden = true");
+    await fill("#wf-word-next", "go_on");
+    await sleep(300);
+    ok(!(await b.evaluate("!!document.querySelector('[data-outcome=go_on]')")) && /dashes/.test(await toast()),
+      "an outcome word with an underscore is refused on the page, in the program's words", await toast());
+    await fill("#wf-word-next", "a".repeat(41));
+    await sleep(300);
+    ok(!(await b.evaluate(`!!document.querySelector('[data-outcome=${"a".repeat(41)}]')`)) && (await b.evaluate("!!document.querySelector('[data-outcome=next]')")),
+      "an outcome word longer than 40 is refused");
+    await fill("#wf-word-next", "go-on");
+    await b.wait("[data-outcome=go-on]", 5000);
+    ok(true, "a word of letters and dashes is taken");
+  });
 } catch (e) { await w.done(e); }
 await w.done();

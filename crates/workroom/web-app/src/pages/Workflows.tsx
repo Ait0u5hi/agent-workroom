@@ -433,7 +433,8 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
       onStart={() => change({ op: "top", key: "start", value: step.id })}
       onOutcome={(w, to) => change({ op: "outcome", step: step.id, word: w, to })}
       onRename={(w, to) => {
-        if (!/^[a-z][a-z0-9_-]*$/.test(to)) { toast("An outcome word is lower-case letters, digits, - and _, starting with a letter.", true); return; }
+        // The program's rule for a word of a workflow (workflows.rs, word_ok), said in its words.
+        if (!/^[a-z][a-z0-9-]*$/.test(to) || to.length > 40) { toast("An outcome word is a lower-case letter, then lower-case letters, digits and dashes, 40 at most.", true); return; }
         if (to !== w && step.outcomes && to in step.outcomes) { toast(`This step has the word ${to} already.`, true); return; }
         change({ op: "rename-outcome", step: step.id, word: w, to });
       }}
