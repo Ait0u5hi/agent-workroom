@@ -5604,6 +5604,30 @@ def messages(base, others):
     v = turn(listener, f'wr send_message {{"to": {qa}, "text": "say from the listener"}}')
     check(any("does not send messages" in x for x in says(v)), "an agent that is messaged but does not send is refused, though it calls the tool", str(says(v)[-1:]))
 
+    # An item whose agent becomes one that is not messaged, as a workflow's step can put one there: what waits for it
+    # is kept, not given to that agent, and is given once an agent that is messaged is on the item again.
+    h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("hands", "talk",
+        step_yaml("talk", "Talking", "active", on={"enter": ["start_agent"]}),
+        step_yaml("hush", "Hushed", "active", agent="teller", on={"enter": ["start_agent"]}),
+        step_yaml("done", "Done", "done"))})
+    hand = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Changes hands", "prompt": "say ready", "workflow": "hands"})["id"]
+    h.wait(hand, lambda v: idle(v) and len(v["turns"]) == 1)
+    v = turn(sec, f'wr send_message {{"to": {hand}, "text": "say kept for the next agent"}}')
+    check(said_json(v).get("state") == "waiting", "a note waits for the item", str(said_json(v)))
+    h.ok("POST", f"/api/tasks/{hand}/move", {"step": "hush"})
+    v = h.wait(hand, lambda v: idle(v) and len(v["turns"]) == 2)
+    kept = [m for m in h.ok("GET", f"/api/tasks/{hand}/messages")["messages"] if m["text"] == "say kept for the next agent"]
+    check(h.task(hand)["task"]["step"] == "hush" and kept and kept[0]["state"] == "waiting"
+          and not any("kept for the next agent" in x for x in says(v)),
+          "a message that waits for an item whose agent is not messaged is kept, not given to that agent", str(kept)[:300] + str(says(v)[-2:]))
+    v = turn(sec, f'wr send_message {{"to": {hand}, "text": "say hi"}}')
+    check(any("not one you can message" in x for x in says(v)), "and that item is no one's peer meanwhile", str(says(v)[-1:]))
+    h.ok("POST", f"/api/tasks/{hand}/move", {"step": "talk"})
+    v = h.wait(hand, lambda v: idle(v) and len(v["turns"]) == 3)
+    kept = [m for m in h.ok("GET", f"/api/tasks/{hand}/messages")["messages"] if m["text"] == "say kept for the next agent"]
+    check(kept and kept[0]["state"] == "delivered" and "kept for the next agent" in says(v),
+          "it is given once an agent that is messaged is on the item again", str(kept)[:300] + str(says(v)[-2:]))
+
     # An item that ends with a message still waiting for it: the message is closed, and the sender's item hears why.
     ends = started(project, "Ends unread")
     v = turn(sec, f'wr send_message {{"to": {ends}, "text": "say never read"}}')

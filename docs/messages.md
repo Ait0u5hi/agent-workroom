@@ -72,7 +72,11 @@ A [named agent's file](agents.md#named-agents) can narrow what its agent does wi
 | `off` | Neither: it is given no message tools at all |
 
 It can only narrow what `messages.reach` allows. A task keeps the word its named agent had when the task was made, or
-when a workflow's step put that agent on it.
+when a workflow's step put that agent on it. When a step puts an agent that is not messaged (`send` or `off`) on an item, the messages
+that wait for the item are kept, not given to that agent: they are given once an agent that is messaged is on the
+item again, or dropped when the item ends, or by you. A call that waits for an answer from that item stops waiting,
+and says why. An agent with no message tools that reaches them all the same is told its own reason: the machine's
+setting, a quick chat, or its file.
 
 ## What a message does
 

@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Messages: when a workflow's step puts an agent that is not messaged (`send` or `off`) on an item, the messages
+  waiting for it are kept for the next agent there that is, instead of given to that agent; and an agent whose file
+  says `off` is told so, not that messages are off on this machine.
 - Agents: `POST /api/agents/ID` with `"messages": null` keeps the agent's word, as leaving the key out does; it
   had widened an agent whose file said `off` to `both`. A value that is not a word is refused.
 - Messages: a message that asks for an answer from an agent whose file says `messages: receive` is refused: that

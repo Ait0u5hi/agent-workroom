@@ -150,6 +150,17 @@ fn not_waited(to: i64, ring: &[(i64, i64)]) -> String {
     )
 }
 
+/// Why an agent has no message tools, in words for it: the machine's setting, a quick chat, or its own file.
+fn no_messages_why(reach: &str, chat: bool, word: &str) -> String {
+    if reach == "off" {
+        "messages between agents are off on this machine (messages.reach)".into()
+    } else if chat {
+        "a quick chat's agent has no messages".into()
+    } else {
+        format!("your agent has no messages: its file says messages: {word}")
+    }
+}
+
 /// Who is calling: the session's task and its running turn, and the agent at work in it.
 struct Caller {
     task_id: i64,
@@ -438,6 +449,9 @@ impl Watch for ReplyWatch<'_> {
         if e.ended(&task) {
             return Recipient::Done(format!("stopped waiting: item {to} has ended"));
         }
+        if !e.receives(to) {
+            return Recipient::Done(format!("stopped waiting: item {to}'s agent takes no messages now; your message waits for an agent there that does"));
+        }
         if matches!(e.running_session(to), Ok(Some(_))) {
             return Recipient::Working;
         }
@@ -469,13 +483,24 @@ impl Engine {
             && self.may(task_id) != (false, false)
     }
 
+    /// The word of a task's named agent for messages (`messages`), as the task keeps it; empty is `both`.
+    fn messages_word(&self, task_id: i64) -> String {
+        self.row("tasks", task_id)
+            .map(|t| t["agent_messages"].as_str().unwrap_or("").to_string())
+            .unwrap_or_default()
+    }
+
+    /// Is the agent at work on a task given messages now? Messages that wait for an item whose agent is not (its file
+    /// says `send` or `off`, as when a workflow's step put such an agent on it) are kept, not given, until an agent
+    /// that is messaged is on the item again, the item ends, or the person drops them.
+    fn receives(&self, task_id: i64) -> bool {
+        self.messaging_for(task_id) && self.may(task_id).1
+    }
+
     /// What the agent at work on a task may do with messages, as its named agent's file says (`messages`): send, and
     /// be messaged. An agent with no word, and a task with no named agent, may both.
     pub(super) fn may(&self, task_id: i64) -> (bool, bool) {
-        let word = self
-            .row("tasks", task_id)
-            .map(|t| t["agent_messages"].as_str().unwrap_or("").to_string())
-            .unwrap_or_default();
+        let word = self.messages_word(task_id);
         match word.as_str() {
             "send" => (true, false),
             "receive" => (false, true),
@@ -658,7 +683,11 @@ impl Engine {
         if !self.messaging_for(task_id) {
             return Err(no(
                 409,
-                "messages between agents are off on this machine (messages.reach)",
+                no_messages_why(
+                    self.agents().messages_reach,
+                    self.is_chat(task_id),
+                    &self.messages_word(task_id),
+                ),
             ));
         }
         Ok(Caller {
@@ -1046,6 +1075,9 @@ impl Engine {
         if self.row("tasks", to).is_err() {
             return "the item is gone".into();
         }
+        if !self.receives(to) {
+            return format!("item {to}'s agent takes no messages now; your message waits for an agent there that does");
+        }
         if let Ok(Some(s)) = self.running_session(to) {
             let reply_to = m["reply_to"].as_i64().unwrap_or(0);
             let awaited = reply_to != 0 && lock(&self.awaiting).awaits(to, reply_to);
@@ -1098,6 +1130,9 @@ impl Engine {
         }
         if self.not_while_flowing(task_id).is_err() {
             return Err(format!("item {task_id}'s workflow is acting on it"));
+        }
+        if !self.receives(task_id) {
+            return Err(format!("item {task_id}'s agent takes no messages now"));
         }
         let waiting = self.waiting_for(task_id);
         if !waiting.iter().any(|m| self.wakes(m)) {
@@ -1323,6 +1358,9 @@ impl Engine {
         let Some(ctx) = lock(&live.steerable).clone() else {
             return 0;
         };
+        if !self.receives(ctx.task_id) {
+            return 0;
+        }
         // An answer a call of this turn waits for goes to that call, not into the turn.
         let waiting: Vec<Value> = {
             let awaiting = lock(&self.awaiting);
@@ -1374,7 +1412,7 @@ impl Engine {
     /// At the start of any turn: the messages that wait for the item are taken, to be told to its agent before
     /// what started the turn. Gives the text to put first and the messages, when there are any.
     fn messages_at_turn_start(&self, task_id: i64) -> Option<(String, Vec<Value>)> {
-        if !self.messaging_for(task_id) {
+        if !self.receives(task_id) {
             return None;
         }
         let waiting = self.waiting_for(task_id);
@@ -1405,6 +1443,12 @@ impl Engine {
 
     /// `read_messages`: every message that waits for the caller's item, given now.
     fn read_messages(&self, caller: &Caller) -> R<String> {
+        if !self.receives(caller.task_id) {
+            return Ok(
+                "No agent messages yours (its file says messages: send); none are given to it."
+                    .into(),
+            );
+        }
         let waiting = self.waiting_for(caller.task_id);
         let mut given = Vec::new();
         for m in &waiting {
@@ -1429,7 +1473,7 @@ impl Engine {
     /// After a turn has ended on an item: a message that waits and wakes it starts its next turn, when nothing else
     /// started one.
     pub(super) fn messages_after_turn(self: &Arc<Self>, task_id: i64) {
-        if !self.messaging_for(task_id) || !matches!(self.running_session(task_id), Ok(None)) {
+        if !self.receives(task_id) || !matches!(self.running_session(task_id), Ok(None)) {
             return;
         }
         let waiting = self.waiting_for(task_id);
@@ -1865,6 +1909,18 @@ mod tests {
             script.looks.get(),
             3,
             "no look was made for the answer once the caller was gone"
+        );
+    }
+
+    /// An agent with no message tools that reaches the server all the same is told the reason that holds for it.
+    #[test]
+    fn an_agent_without_messages_is_told_why() {
+        assert!(no_messages_why("off", false, "").contains("messages.reach"));
+        assert!(no_messages_why("project", true, "").contains("quick chat"));
+        let own = no_messages_why("project", false, "off");
+        assert!(
+            own.contains("its file says messages: off") && !own.contains("messages.reach"),
+            "{own}"
         );
     }
 
