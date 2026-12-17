@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- docs/first-run.md shows what `workroom doctor` and `workroom setup` print now. It named a `--fix-text` flag that
+  does not exist.
 - The page checks share their helpers for the kit's menus and dialogs, for waiting and for a page that fits the
   window (kitpage.mjs), instead of a copy in each file.
 - `make test-page` makes its throwaway repositories as the flow check does, without the git settings of whoever runs
