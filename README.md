@@ -236,6 +236,8 @@ as you: `curl -fsS http://127.0.0.1:7480/api/health`.
 - [docs/workflows.md](docs/workflows.md): writing a workflow, how one runs, and schedules
 - [docs/intake.md](docs/intake.md): webhooks, work that starts from outside
 - [docs/messages.md](docs/messages.md): messages between agents
+- [docs/team-chats.md](docs/team-chats.md): you and several agents in one conversation
+- [docs/notices.md](docs/notices.md): the notifications behind the bell, and What's new
 - [docs/budgets.md](docs/budgets.md): what agents use, and the limits you set on it
 - [docs/roadmap.md](docs/roadmap.md): what is here, what is next, and what the first version leaves out
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to set up a clone and propose a change
