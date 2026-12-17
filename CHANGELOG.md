@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- "Before you start" names the folders of Hermes Agent's install that a Hermes account shows to its agent, and asks
+  again when they change (after `hermes update` made another environment, say). It named only the launcher.
 - A settings file with an account named `hermes` of another kind is read again. Since Workroom knew Hermes Agent, the
   whole file was refused, saying `hermes` was Hermes Agent's own default login, which it does not have.
 - Hermes Agent's install folders are checked for key files, and its Python for being there, before every turn. They
